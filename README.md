@@ -2,7 +2,6 @@
 
 ![mathtype-rs](assets/banner.svg)
 
-[![CI](https://github.com/ouyangjiahong26/mathtype-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/ouyangjiahong26/mathtype-rs/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#许可)
 
 用 Rust 重建的公式编辑与互通能力，对标商业公式编辑器 MathType 的功能面与文档互通能力。
@@ -175,7 +174,7 @@ flowchart TB
 ## 安装
 
 ```bash
-git clone https://github.com/ouyangjiahong26/mathtype-rs
+git clone https://jihulab.com/cislunarspace/mathtype-rs
 cd mathtype-rs
 cargo build --release
 # 二进制：target/release/mathtype

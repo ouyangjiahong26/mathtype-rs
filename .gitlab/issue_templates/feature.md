@@ -2,8 +2,7 @@
 name: Feature
 about: 新增或有意改变可观察行为
 title: '[FEAT] '
-labels: [enhancement]
-assignees: ''
+labels: enhancement
 ---
 
 <!-- 标题以 [FEAT] 开头（已预填），AI 生成的前面加 [AI Generated]。写一句中文结果句。 -->

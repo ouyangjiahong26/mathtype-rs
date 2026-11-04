@@ -2,8 +2,7 @@
 name: Bug
 about: 记录现有预期行为的失效
 title: '[BUG] '
-labels: [bug]
-assignees: ''
+labels: bug
 ---
 
 <!-- 标题以 [BUG] 开头（已预填），AI 生成的前面加 [AI Generated]。写一句中文结果句。 -->

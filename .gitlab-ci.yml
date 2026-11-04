@@ -1,0 +1,51 @@
+# GitLab CI：格式、lint 与测试，对应原先 GitHub Actions 的 test 任务。
+#
+# 原先的 check-windows 没有迁移。jihulab 的共享 runner 只有 Linux amd64 镜像，
+# apps/word-addin 与 apps/ole-server 在这里编译不了，Linux 工作区把两者当作空 crate。
+# 这两个 crate 的编译与 lint 需要在本地用 Windows 工具链跑
+# `cargo clippy --workspace --all-targets -- -D warnings`。
+
+stages:
+  - check
+  - test
+
+variables:
+  CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
+  CARGO_TERM_COLOR: always
+  GIT_DEPTH: "20"
+
+default:
+  image: rust:latest
+  interruptible: true
+  cache:
+    key:
+      files:
+        - Cargo.lock
+    paths:
+      - .cargo/registry/
+      - .cargo/git/
+      - target/
+
+fmt:
+  stage: check
+  script:
+    - rustup component add rustfmt
+    - cargo fmt --all -- --check
+
+# 警告即失败，避免逐个放开又慢慢长回来。
+clippy:
+  stage: check
+  script:
+    - rustup component add clippy
+    - cargo clippy --workspace --all-targets -- -D warnings
+
+test:
+  stage: test
+  before_script:
+    # mt-docx 与 mt-html 的交叉验证测试、mt-render 的 EMF 测试都调用 soffice（LibreOffice）。
+    # 镜像没有预装，缺了会让这些测试直接失败。libreoffice-math 是公式模块，缺了 Writer 读
+    # OMML 时会把公式降级成纯文本。
+    - apt-get update
+    - apt-get install -y --no-install-recommends libreoffice-writer libreoffice-draw libreoffice-math
+  script:
+    - cargo test --workspace --no-fail-fast
