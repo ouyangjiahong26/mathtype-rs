@@ -1,62 +1,45 @@
-# Issue tracker: GitHub
+# Issue tracker: Jihulab
 
-本仓库的 issue 和规格存放在 GitHub Issues 中。所有操作使用 `gh` CLI。
+本仓库的 issue 和规格存放在 Jihulab 的 GitLab Issues 中（`cislunarspace/mathtype-rs`）。所有操作使用 `glab` CLI，在 clone 内运行时自动识别项目，跨仓库时用 `-R <group>/<project>`。
 
 ## 约定
 
-- **创建 issue**：`gh issue create --title "..." --body "..."`。多行正文用 heredoc。
-- **AI 贡献标记**：AI 提交的 issue 与 PR 标题以 `[AI Generated][<类型>]` 开头（类型是大写标签，如 `[FIX]`、`[DOCS]`）；AI 写的评论首行用 `> **[AI Generated]** 本评论由 AI 完成。` 或 `> **[AI Assisted]** 本评论由 AI 辅助完成。`
-- **读取 issue**：`gh issue view <number> --comments`，用 `jq` 过滤评论，同时获取标签。
-- **列出 issue**：`gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'`，按需加 `--label` 和 `--state` 过滤。
-- **评论 issue**：`gh issue comment <number> --body "..."`
-- **添加 / 移除标签**：`gh issue edit <number> --add-label "..."` / `--remove-label "..."`
-- **关闭**：`gh issue close <number> --comment "..."`
+创建 issue：`glab issue create -t "..." -d "..."`，多行正文用 `--description-file -` 从标准输入读。
 
-从 `git remote -v` 推导仓库，`gh` 在 clone 内运行时自动识别。
+AI 贡献标记：AI 提交的 issue 与 MR 标题以 `[AI Generated][<类型>]` 开头（类型是大写标签，如 `[FIX]`、`[DOCS]`、`[FEAT]`）。AI 写的评论首行用 `> **[AI Generated]** 本评论由 AI 完成。` 或 `> **[AI Assisted]** 本评论由 AI 辅助完成。`
 
-## Pull request 作为分诊渠道
+读取 issue：`glab issue view <iid>`。要连评论一起看，用 `glab api "projects/<id>/issues/<iid>/notes?per_page=100"`。项目数字 ID 用 `glab api projects/cislunarspace%2Fmathtype-rs | jq -r .id` 取，`glab api` 没有 `--jq`，过滤交给本机的 `jq`。
 
-**PR 作为请求渠道：否。**
+列出 issue：`glab issue list --opened --label <label>`。需要正文与评论时用 `glab api "projects/<id>/issues?state=opened&per_page=100" | jq`。
 
-设为 `是` 时，PR 与 issue 走相同的标签和状态，使用 `gh pr` 等价命令：
+评论 issue：`glab issue note <iid> -m "..."`，长正文用 `glab issue note <iid> -m "$(cat body.md)"`。
 
-- **读取 PR**：`gh pr view <number> --comments`，`gh pr diff <number>` 看 diff。
-- **列出待分诊的外部 PR**：`gh pr list --state open --json number,title,body,labels,author,authorAssociation,comments`，只保留 `authorAssociation` 为 `CONTRIBUTOR`、`FIRST_TIME_CONTRIBUTOR` 或 `NONE` 的（去掉 `OWNER`/`MEMBER`/`COLLABORATOR`）。
-- **评论 / 打标签 / 关闭**：`gh pr comment`、`gh pr edit --add-label`/`--remove-label`、`gh pr close`。
+添加或移除标签：`glab issue update <iid> --label "..." --unlabel "..."`。
 
-GitHub 的 issue 和 PR 共享编号空间，所以 `#42` 可能是其中任一，用 `gh pr view 42` 确认，回退到 `gh issue view 42`。
+关闭：先发评论，再 `glab issue close <iid>`。
 
-## 当技能说"发布到 issue tracker"时
+## Merge request 作为分诊渠道
 
-创建一个 GitHub issue。
+MR 作为请求渠道：否。
 
-## 当技能说"获取相关工单"时
+设为是时用 `glab mr` 的等价命令：
 
-运行 `gh issue view <number> --comments`。
+- 读取 MR：`glab mr view <iid>` 与 `glab mr diff <iid>`。
+- 列出待分诊的外部 MR：`glab api "projects/<id>/merge_requests?state=opened&per_page=100"`，只保留作者不是项目成员的条目。
+- 评论、打标签、关闭：`glab mr note`、`glab mr update --label`、`glab mr close`。
 
-## GitHub Project
+## 编号空间
 
-**使用 Project：是。**
+GitLab 的 issue 与 MR 各有独立编号。`#42` 只表示 issue，`!42` 表示 MR，解析引用时按前缀判断，不要互相回退。
 
-| 项 | 值 |
-| --- | --- |
-| Owner | `ouyangjiahong26` |
-| Project 编号 | `14` |
-| Project ID | `PVT_kwHOCpw4xM4Bmgvq` |
-| Status 字段 ID | `PVTSSF_lAHOCpw4xM4BmgvqzhlJe8k` |
+## 工作状态
 
-字段名是**「工作状态」**（`gh` 侧以 ID 读写，名称仅作标识；本项目另有 GitHub 默认的 `Status` 字段 `Todo`/`In Progress`/`Done`，技能不写它）。
+项目没有 issue board，状态只用标签表达。分诊后按技能要求打上状态标签，不做额外的状态字段同步。
 
-Status 选项 ID：
+## 当技能说“发布到 issue tracker”时
 
-| 选项 | 选项 ID |
-| --- | --- |
-| `Inbox` | `8c68be5e` |
-| `Backlog` | `b04cb435` |
-| `Ready` | `3876a530` |
-| `In progress` | `b5f9e9d5` |
-| `In review` | `2e7a06f2` |
-| `Done` | `83f6a891` |
-| `No action` | `f20f04aa` |
+创建一个 GitLab issue。
 
-`Priority`（`P0`–`P3`）、`Start Date` 等其他字段按同样格式记录字段 ID 与选项 ID；没记录的字段，技能不写。状态迁移规则见 `/github-project`。
+## 当技能说“获取相关工单”时
+
+运行 `glab issue view <iid>`。
