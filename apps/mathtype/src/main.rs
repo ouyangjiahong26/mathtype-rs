@@ -694,8 +694,6 @@ struct App {
     presets: Vec<StylePreset>,
     /// Which entry of `presets` the style comes from.
     preset_index: usize,
-    /// Which palette's fly-out panel is open, if any.
-    open_palette: Option<usize>,
     /// Whether the style/library side panel is open; closed by default so the canvas has the room.
     show_side_panel: bool,
     /// The formula library the side panel searches and inserts from.
@@ -829,7 +827,6 @@ impl App {
             style,
             presets,
             preset_index: 0,
-            open_palette: None,
             show_side_panel: false,
             library,
             library_name: String::new(),
@@ -1472,27 +1469,7 @@ impl eframe::App for App {
         if self.web_dialog {
             self.show_web_dialog(ui.ctx());
         }
-        // One button per palette, wearing a few of its own entries on its face: clicking it opens
-        // the palette's entries in a panel anchored under the button, the way MathType's palettes
-        // work, so nothing in the toolbar has to be read off a name.
-        let mut anchor: Option<egui::Rect> = None;
         egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (index, palette) in palettes().iter().enumerate() {
-                    let response = palette_button(ui, palette, &self.metrics);
-                    if response.clicked() {
-                        self.open_palette = if self.open_palette == Some(index) {
-                            None
-                        } else {
-                            Some(index)
-                        };
-                    }
-                    if self.open_palette == Some(index) {
-                        anchor = Some(response.rect);
-                    }
-                }
-            });
-            ui.separator();
             // Commands are filed the way MathType files them, so a command's place says what it
             // does: the toolbar keeps only the few that are reached for constantly, each with its
             // explanation on hover, and the status bar at the bottom says what is being typed.
@@ -1740,6 +1717,37 @@ impl eframe::App for App {
                     self.save();
                 }
             });
+            ui.separator();
+            // Every palette keeps its entries on the toolbar: one row per palette, its name at
+            // the left and its entries in reading order to the right, so a symbol is one click
+            // away and never something to identify from a name. The block gets a fixed height of
+            // its own and scrolls, so a short window costs the palette area rather than the
+            // canvas. The cap comes from the window height, not from the space left in this
+            // panel: asking the panel would feed its own height back into the next frame.
+            let width = ui.available_width();
+            let rows = palette_rows(palettes(), Pos2::ZERO, width, PALETTE_ROW_GAP);
+            let needed = palette_rows_height(&rows);
+            let height_cap = ui
+                .ctx()
+                .input(|state| state.viewport().inner_rect)
+                .map_or(560.0, |rect| rect.height() * 0.4)
+                .clamp(64.0, 360.0);
+            let area_height = needed.min(height_cap);
+            let mut chosen = None;
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, area_height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::ScrollArea::both()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            chosen = draw_palette_rows(ui, &rows, &self.metrics);
+                        });
+                },
+            );
+            if let Some(item) = chosen {
+                self.apply_palette_item(item);
+            }
         });
         if self.show_side_panel {
             egui::Panel::right("presets")
@@ -1747,41 +1755,6 @@ impl eframe::App for App {
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| self.draw_side_panel(ui));
                 });
-        }
-
-        // The open palette's entries: a framed panel hanging under its button, in the window
-        // rather than beside it, so it reads as part of the toolbar. A press anywhere outside the
-        // button and the panel closes it.
-        if let (Some(index), Some(anchor)) = (self.open_palette, anchor) {
-            let palette = palettes()[index];
-            let position = egui::pos2(anchor.left(), anchor.bottom() + 4.0);
-            let shown = egui::Area::new(egui::Id::new("palette-fly-out"))
-                .order(egui::Order::Foreground)
-                .fixed_pos(position)
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_max_width(620.0);
-                        ui.horizontal_wrapped(|ui| {
-                            for column in palette.columns {
-                                for item in *column {
-                                    if palette_entry_button(ui, *item, &self.metrics).clicked() {
-                                        self.apply_palette_item(*item);
-                                        self.open_palette = None;
-                                    }
-                                }
-                            }
-                        });
-                    });
-                });
-            let panel = shown.response.rect;
-            let pressed = ui.ctx().input(|state| {
-                state.pointer.interact_pos().is_some_and(|point| {
-                    state.pointer.any_pressed() && !panel.contains(point) && !anchor.contains(point)
-                })
-            });
-            if pressed {
-                self.open_palette = None;
-            }
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -1898,32 +1871,41 @@ impl eframe::App for App {
 /// so clicking far from the equation drops the selection instead of teleporting the caret.
 const MAX_HIT_COST: f32 = 600.0;
 
-/// One palette entry drawn at `center`: a symbol draws its own glyph, a template is laid out —
-/// empty slots and all — and drawn scaled around the point, and an explicit space keeps its name.
+/// One palette entry drawn inside `cell`: a symbol draws its own glyph, a template is laid out
+/// with its empty slots and scaled down to fit, and an explicit space keeps its name.
 fn draw_palette_item(
     painter: &egui::Painter,
-    center: Pos2,
+    cell: egui::Rect,
     item: PaletteItem,
     metrics: &FaceMetrics,
     color: egui::Color32,
-    glyph_size: f32,
 ) {
+    let center = cell.center();
     let math_font = |size: f64| FontId::new(size as f32, FontFamily::Name(MATH_FAMILY.into()));
     match item {
         PaletteItem::Symbol { ch, .. } => {
-            painter.text(
-                center,
-                Align2::CENTER_CENTER,
-                ch,
-                math_font(f64::from(glyph_size)),
-                color,
-            );
+            let size = f64::from(cell.height()) * 0.62;
+            painter.text(center, Align2::CENTER_CENTER, ch, math_font(size), color);
         }
         PaletteItem::Template(template) => {
             let math = mt_core::Math::new(template.build().0);
-            let style = LayoutStyle::display(f64::from(glyph_size) * 0.62);
-            let boxes = layout(&math, metrics, &style);
-            let origin = Pos2::new(center.x - boxes.width() as f32 / 2.0, center.y);
+            // A template is laid out once at a probe size and then again at the size that makes
+            // it fit the cell, so narrow cells get a smaller preview instead of a clipped one.
+            let probe_size = 12.0;
+            let probe = layout(&math, metrics, &LayoutStyle::display(probe_size));
+            let ink_width = probe.width().max(0.01);
+            let ink_height = (probe.height() + probe.depth()).max(0.01);
+            let room = egui::vec2(cell.width() - 4.0, cell.height() - 4.0);
+            let scale = f64::min(
+                f64::from(room.x) / ink_width,
+                f64::from(room.y) / ink_height,
+            );
+            let size = (probe_size * scale).clamp(3.0, 64.0);
+            let boxes = layout(&math, metrics, &LayoutStyle::display(size));
+            let origin = Pos2::new(
+                center.x - boxes.width() as f32 / 2.0,
+                center.y + ((boxes.height() - boxes.depth()) / 2.0) as f32,
+            );
             draw_boxes(painter, &boxes, origin, metrics, color, &math_font);
         }
         PaletteItem::Space(_) => {
@@ -1938,76 +1920,148 @@ fn draw_palette_item(
     }
 }
 
-/// A palette as a toolbar button: its first few entries drawn on the face are what says which
-/// kind of symbols are behind it.
-fn palette_button(ui: &mut egui::Ui, palette: &Palette, metrics: &FaceMetrics) -> egui::Response {
-    // Spaces have no glyph to wear, so the face is taken from the entries that have one; a palette
-    // that is nothing but spaces falls back to naming itself.
-    let face: Vec<PaletteItem> = palette
-        .columns
-        .iter()
-        .flat_map(|column| column.iter().copied())
-        .filter(|item| !matches!(item, PaletteItem::Space(_)))
-        .take(2)
-        .collect();
-    let name_only = face.is_empty();
-    let width = if name_only {
-        64.0
-    } else {
-        34.0 * face.len() as f32 + 14.0
-    };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 48.0), Sense::click());
-    let visuals = ui.style().interact(&response);
-    ui.painter().rect_filled(rect, 3.0, visuals.weak_bg_fill);
-    let painter = ui.painter().with_clip_rect(rect.shrink(1.0));
-    if name_only {
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            palette.name,
-            FontId::new(12.0, FontFamily::Proportional),
-            visuals.text_color(),
-        );
-    }
-    let step = (rect.width() - 14.0) / face.len().max(1) as f32;
-    for (index, item) in face.iter().enumerate() {
-        let center = Pos2::new(
-            rect.left() + 7.0 + step * (index as f32 + 0.5),
-            rect.center().y,
-        );
-        draw_palette_item(&painter, center, *item, metrics, visuals.text_color(), 30.0);
-    }
-    response.on_hover_text(format!("{}：点击展开同类条目", palette.name))
+/// Size of one entry cell in the always-visible palette rows.
+const PALETTE_CELL: egui::Vec2 = egui::Vec2::new(36.0, 30.0);
+/// Space entries carry a name instead of a glyph, so their cell is wider.
+const PALETTE_SPACE_CELL: egui::Vec2 = egui::Vec2::new(72.0, 30.0);
+/// Gap between neighbouring entries of one palette.
+const PALETTE_GAP: f32 = 3.0;
+/// Extra gap that keeps the groups of a palette apart from one another.
+const PALETTE_GROUP_GAP: f32 = 14.0;
+/// Gap between one palette row and the next.
+const PALETTE_ROW_GAP: f32 = 4.0;
+/// Room the palette's name takes at the left of its row.
+const PALETTE_NAME_WIDTH: f32 = 126.0;
+
+/// One always-visible palette row: the palette's name, its entry cells, and the height it takes.
+struct PaletteRow {
+    name: &'static str,
+    top: f32,
+    height: f32,
+    cells: Vec<(PaletteItem, egui::Rect)>,
 }
 
-/// One entry inside an open palette panel, at a size that can be told apart at a glance.
-fn palette_entry_button(
+/// The cell one entry is drawn in.
+fn palette_cell_size(item: PaletteItem) -> egui::Vec2 {
+    match item {
+        PaletteItem::Space(_) => PALETTE_SPACE_CELL,
+        _ => PALETTE_CELL,
+    }
+}
+
+/// Height the rows take together, from the top of the first row to the bottom of the lowest.
+fn palette_rows_height(rows: &[PaletteRow]) -> f32 {
+    let top = rows.first().map_or(0.0, |row| row.top);
+    rows.iter()
+        .map(|row| row.top + row.height)
+        .fold(top, f32::max)
+        - top
+}
+
+/// Lay the palettes out as rows stacked down from `origin.y`. Each row keeps the palette's name
+/// at the left and flows its entries, column by column, to the right of the name, wrapping at
+/// the available width. Wrapping happens between entries, so a row can be several lines tall.
+fn palette_rows(palettes: &[Palette], origin: Pos2, width: f32, row_gap: f32) -> Vec<PaletteRow> {
+    let left = origin.x + PALETTE_NAME_WIDTH;
+    let right = origin.x + width;
+    let mut top = origin.y;
+    let mut rows = Vec::new();
+    for palette in palettes {
+        let mut cells = Vec::new();
+        let mut x = left;
+        let mut y = top;
+        let mut line_height = 0.0f32;
+        let mut line_start = true;
+        for (column_index, column) in palette.columns.iter().enumerate() {
+            for (item_index, item) in column.iter().enumerate() {
+                let size = palette_cell_size(*item);
+                let mut gap = if line_start {
+                    0.0
+                } else if item_index == 0 && column_index > 0 {
+                    PALETTE_GROUP_GAP
+                } else {
+                    PALETTE_GAP
+                };
+                if !line_start && x + gap + size.x > right {
+                    y += line_height + PALETTE_GAP;
+                    x = left;
+                    line_height = 0.0;
+                    gap = 0.0;
+                }
+                let rect = egui::Rect::from_min_size(Pos2::new(x + gap, y), size);
+                cells.push((*item, rect));
+                x = rect.right();
+                line_start = false;
+                line_height = line_height.max(size.y);
+            }
+        }
+        let height = (y + line_height - top).max(PALETTE_CELL.y);
+        rows.push(PaletteRow {
+            name: palette.name,
+            top,
+            height,
+            cells,
+        });
+        top += height + row_gap;
+    }
+    rows
+}
+
+/// Draw the palette rows into the current toolbar and report the entry a click landed on.
+/// Rows carry coordinates relative to the block's top left corner.
+fn draw_palette_rows(
     ui: &mut egui::Ui,
-    item: PaletteItem,
+    rows: &[PaletteRow],
     metrics: &FaceMetrics,
-) -> egui::Response {
-    let size = match item {
-        PaletteItem::Space(_) => egui::vec2(84.0, 52.0),
-        _ => egui::vec2(56.0, 52.0),
-    };
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let visuals = ui.style().interact(&response);
-    ui.painter().rect_filled(rect, 3.0, visuals.weak_bg_fill);
-    let painter = ui.painter().with_clip_rect(rect.shrink(1.0));
-    let glyph = if matches!(item, PaletteItem::Template(_)) {
-        40.0
-    } else {
-        32.0
-    };
-    draw_palette_item(
-        &painter,
-        rect.center(),
-        item,
-        metrics,
-        visuals.text_color(),
-        glyph,
-    );
-    response.on_hover_text(item.label())
+) -> Option<PaletteItem> {
+    let origin = ui.cursor().min;
+    let offset = origin.to_vec2();
+    let content_width = rows
+        .iter()
+        .flat_map(|row| row.cells.iter())
+        .map(|(_, rect)| rect.right())
+        .fold(ui.available_width(), f32::max);
+    let content_height = palette_rows_height(rows);
+    ui.allocate_exact_size(egui::vec2(content_width, content_height), Sense::hover());
+    let theme = ui.visuals().clone();
+    let mut chosen = None;
+    for (row_index, row) in rows.iter().enumerate() {
+        let band = egui::Rect::from_min_size(
+            Pos2::new(origin.x, origin.y + row.top),
+            egui::vec2(content_width, row.height),
+        );
+        ui.painter().rect_filled(band, 3.0, theme.faint_bg_color);
+        ui.painter().text(
+            Pos2::new(band.left() + 6.0, band.top() + 6.0),
+            Align2::LEFT_TOP,
+            row.name,
+            FontId::new(11.0, FontFamily::Proportional),
+            theme.text_color(),
+        );
+        for (cell_index, (item, rect)) in row.cells.iter().enumerate() {
+            let rect = rect.translate(offset);
+            let response = ui.interact(
+                rect,
+                ui.id().with(("palette-cell", row_index, cell_index)),
+                Sense::click(),
+            );
+            let visuals = ui.style().interact(&response);
+            ui.painter().rect_filled(rect, 2.0, visuals.weak_bg_fill);
+            let painter = ui.painter().with_clip_rect(rect.shrink(1.0));
+            draw_palette_item(
+                &painter,
+                rect.shrink(2.0),
+                *item,
+                metrics,
+                visuals.text_color(),
+            );
+            if response.clicked() {
+                chosen = Some(*item);
+            }
+            response.on_hover_text(item.label());
+        }
+    }
+    chosen
 }
 
 /// Nearest insertion position to `point`, weighted so that staying on the caret's own line wins
@@ -2731,5 +2785,223 @@ mod tests {
         let math = mt_tex::parse("y").unwrap();
         let bytes = equation_save_bytes(&math, &shape, None);
         assert_eq!(bytes, b"y");
+    }
+
+    /// Draw a palette block for a few frames and click at `at`, which is relative to the block's
+    /// top left corner, then report the entry the rows handed back.
+    fn click_palette_block(rows: &[PaletteRow], at: Pos2) -> Option<PaletteItem> {
+        let context = egui::Context::default();
+        install_fonts(&context);
+        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("font parses");
+        let mut click = None;
+        let mut chosen = None;
+        for frame in 0..4 {
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+                ..Default::default()
+            };
+            if let Some(point) = click {
+                input.events.push(egui::Event::PointerMoved(point));
+                if frame >= 2 {
+                    input.events.push(egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed: frame == 2,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            let output = context.run_ui(input, |ui| {
+                if click.is_none() {
+                    click = Some(ui.cursor().min + at.to_vec2());
+                }
+                if let Some(item) = draw_palette_rows(ui, rows, &metrics) {
+                    chosen = Some(item);
+                }
+            });
+            output.drop_without_applying_deltas();
+        }
+        chosen
+    }
+
+    #[test]
+    fn clicking_a_palette_cell_reports_its_entry() {
+        let rows = palette_rows(palettes(), Pos2::ZERO, 900.0, PALETTE_ROW_GAP);
+        let (wanted, cell) = rows[0].cells[0];
+        assert_eq!(click_palette_block(&rows, cell.center()), Some(wanted));
+    }
+
+    #[test]
+    fn clicking_a_palette_name_reports_nothing() {
+        let rows = palette_rows(palettes(), Pos2::ZERO, 900.0, PALETTE_ROW_GAP);
+        let name = Pos2::new(4.0, rows[0].cells[0].1.center().y);
+        assert_eq!(click_palette_block(&rows, name), None);
+    }
+
+    #[test]
+    fn the_palette_block_scrolls_when_it_is_taller_than_its_area() {
+        let context = egui::Context::default();
+        install_fonts(&context);
+        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("font parses");
+        let width = 900.0;
+        let area = 200.0;
+        let rows = palette_rows(palettes(), Pos2::ZERO, width, PALETTE_ROW_GAP);
+        let mut content = 0.0;
+        let mut offset = 0.0;
+        for frame in 0..3 {
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 600.0))),
+                ..Default::default()
+            };
+            if frame >= 1 {
+                input
+                    .events
+                    .push(egui::Event::PointerMoved(egui::pos2(400.0, 100.0)));
+                input.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -120.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Default::default(),
+                });
+            }
+            let output = context.run_ui(input, |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, area),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        let out =
+                            egui::ScrollArea::both()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    draw_palette_rows(ui, &rows, &metrics);
+                                });
+                        content = out.content_size.y;
+                        offset = out.state.offset.y;
+                    },
+                );
+            });
+            output.drop_without_applying_deltas();
+        }
+        assert!(content > area, "内容比面板区高才谈得上滚动：{content}");
+        assert!(offset > 0.0, "滚轮没有移动面板区：{offset}");
+    }
+
+    /// The entries of one row, in the order it lays them out.
+    fn row_items(row: &PaletteRow) -> Vec<PaletteItem> {
+        row.cells.iter().map(|(item, _)| *item).collect()
+    }
+
+    /// The entries of a palette in reading order, columns left to right.
+    fn palette_items(palette: &Palette) -> Vec<PaletteItem> {
+        palette
+            .columns
+            .iter()
+            .flat_map(|column| column.iter().copied())
+            .collect()
+    }
+
+    #[test]
+    fn each_palette_gets_its_own_row_in_toolbar_order() {
+        let origin = Pos2::new(10.0, 20.0);
+        let rows = palette_rows(palettes(), origin, 1600.0, PALETTE_ROW_GAP);
+        assert_eq!(rows.len(), palettes().len());
+        for (row, palette) in rows.iter().zip(palettes()) {
+            assert_eq!(row.name, palette.name);
+            assert_eq!(
+                row_items(row),
+                palette_items(palette),
+                "{} 的条目顺序",
+                palette.name
+            );
+        }
+        assert_eq!(rows[0].top, origin.y);
+        for pair in rows.windows(2) {
+            assert!(
+                pair[1].top >= pair[0].top + pair[0].height,
+                "行与行不得重叠：{} 与 {}",
+                pair[0].name,
+                pair[1].name
+            );
+        }
+    }
+
+    #[test]
+    fn a_wide_row_keeps_its_entries_on_one_line() {
+        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, PALETTE_ROW_GAP);
+        for row in &rows {
+            assert!(
+                row.cells.iter().all(|(_, rect)| rect.top() == row.top),
+                "{} 在宽窗口里折了行",
+                row.name
+            );
+            assert_eq!(row.height, PALETTE_CELL.y);
+        }
+    }
+
+    #[test]
+    fn a_narrow_row_wraps_inside_the_available_width() {
+        let origin = Pos2::new(4.0, 6.0);
+        let width = PALETTE_NAME_WIDTH + 180.0;
+        let rows = palette_rows(palettes(), origin, width, PALETTE_ROW_GAP);
+        let row = rows.first().expect("a row");
+        assert!(row.height > PALETTE_CELL.y, "宽度不足时应折行");
+        for (item, rect) in &row.cells {
+            assert!(
+                rect.left() >= origin.x + PALETTE_NAME_WIDTH,
+                "{item:?} 压到面板名上"
+            );
+            assert!(
+                rect.right() <= origin.x + width,
+                "{item:?} 超出可用宽度：{} > {}",
+                rect.right(),
+                origin.x + width
+            );
+        }
+    }
+
+    #[test]
+    fn space_entries_get_a_wider_cell() {
+        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, PALETTE_ROW_GAP);
+        let mut saw_space = false;
+        for row in &rows {
+            for (item, rect) in &row.cells {
+                match item {
+                    PaletteItem::Space(_) => {
+                        assert_eq!(rect.width(), PALETTE_SPACE_CELL.x);
+                        saw_space = true;
+                    }
+                    _ => assert_eq!(rect.width(), PALETTE_CELL.x),
+                }
+            }
+        }
+        assert!(saw_space, "面板里至少有一个间距条目");
+    }
+
+    #[test]
+    fn a_row_reports_the_height_its_entries_use() {
+        let origin = Pos2::ZERO;
+        let rows = palette_rows(palettes(), origin, 700.0, PALETTE_ROW_GAP);
+        for row in &rows {
+            let bottom = row
+                .cells
+                .iter()
+                .map(|(_, rect)| rect.bottom())
+                .fold(row.top, f32::max);
+            assert_eq!(row.height, bottom - row.top);
+        }
+    }
+
+    #[test]
+    fn row_entries_start_to_the_right_of_the_palette_name() {
+        let rows = palette_rows(palettes(), Pos2::ZERO, 1200.0, PALETTE_ROW_GAP);
+        for row in &rows {
+            for (_, rect) in &row.cells {
+                assert!(
+                    rect.left() >= PALETTE_NAME_WIDTH,
+                    "{} 的条目压到面板名上",
+                    row.name
+                );
+            }
+        }
     }
 }
