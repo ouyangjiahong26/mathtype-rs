@@ -446,6 +446,222 @@ static PALETTES: [Palette; 11] = [
     },
 ];
 
+/// The tabbed panels MathType keeps beside the always-visible ones: each tab swaps one extra
+/// row of entries for another family of templates and symbols.
+pub fn category_palettes() -> &'static [Palette] {
+    &CATEGORY_PALETTES
+}
+
+static CATEGORY_PALETTES: [Palette; 7] = [
+    // Algebra: roots, powers and the rearrangements that go with them.
+    Palette {
+        name: "代数",
+        columns: &[
+            &[
+                PaletteItem::Template(Template::Fraction),
+                PaletteItem::Template(Template::SlashFraction),
+                PaletteItem::Template(Template::Binomial),
+            ],
+            &[
+                PaletteItem::Template(Template::SquareRoot),
+                PaletteItem::Template(Template::NthRoot),
+            ],
+            &[
+                PaletteItem::Template(Template::Superscript),
+                PaletteItem::Template(Template::Subscript),
+                PaletteItem::Template(Template::SubSuperscript),
+            ],
+            &[
+                PaletteItem::Template(Template::Pile),
+                PaletteItem::Template(Template::Accent(AccentKind::Bar)),
+            ],
+        ],
+    },
+    // Derivatives: the d, the partial, the primes, and the operators they sit next to.
+    Palette {
+        name: "导数",
+        columns: &[
+            &[
+                PaletteItem::variable('d'),
+                PaletteItem::symbol('\u{2202}', Class::Ord),
+                PaletteItem::symbol('\u{2032}', Class::Ord),
+                PaletteItem::symbol('\u{2033}', Class::Ord),
+                PaletteItem::symbol('\u{0394}', Class::Ord),
+                PaletteItem::symbol('\u{2207}', Class::Ord),
+            ],
+            &[
+                PaletteItem::Template(Template::Fraction),
+                PaletteItem::Template(Template::LimitAbove),
+                PaletteItem::Template(Template::LimitBelow),
+            ],
+            &[
+                PaletteItem::Template(Template::Integral),
+                PaletteItem::Template(Template::DoubleIntegral),
+            ],
+        ],
+    },
+    // Statistics: the large operators and the marks distributions are written with.
+    Palette {
+        name: "统计",
+        columns: &[
+            &[
+                PaletteItem::Template(Template::Sum),
+                PaletteItem::Template(Template::Product),
+                PaletteItem::Template(Template::Coproduct),
+            ],
+            &[
+                PaletteItem::Template(Template::Accent(AccentKind::Bar)),
+                PaletteItem::Template(Template::OverBar),
+                PaletteItem::Template(Template::Accent(AccentKind::Hat)),
+            ],
+            &[
+                PaletteItem::greek('\u{03C3}'),
+                PaletteItem::greek('\u{03BC}'),
+                PaletteItem::greek('\u{03C1}'),
+            ],
+            &[
+                PaletteItem::Template(Template::Fence(Delim::Paren, Delim::Paren)),
+                PaletteItem::Template(Template::Fence(Delim::Bracket, Delim::Bracket)),
+            ],
+        ],
+    },
+    // Matrices: the usual shapes, plus the determinant and piecewise forms.
+    Palette {
+        name: "矩阵",
+        columns: &[
+            &[
+                PaletteItem::Template(Template::Matrix {
+                    rows: 2,
+                    cols: 2,
+                    kind: MatrixKind::Matrix,
+                    delims: Some((Delim::Paren, Delim::Paren)),
+                }),
+                PaletteItem::Template(Template::Matrix {
+                    rows: 2,
+                    cols: 2,
+                    kind: MatrixKind::Matrix,
+                    delims: Some((Delim::Bracket, Delim::Bracket)),
+                }),
+                PaletteItem::Template(Template::Matrix {
+                    rows: 3,
+                    cols: 3,
+                    kind: MatrixKind::Matrix,
+                    delims: Some((Delim::Paren, Delim::Paren)),
+                }),
+            ],
+            &[
+                PaletteItem::Template(Template::Matrix {
+                    rows: 2,
+                    cols: 2,
+                    kind: MatrixKind::Matrix,
+                    delims: Some((Delim::Abs, Delim::Abs)),
+                }),
+                PaletteItem::Template(Template::Matrix {
+                    rows: 2,
+                    cols: 1,
+                    kind: MatrixKind::Cases,
+                    delims: Some((Delim::Brace, Delim::None)),
+                }),
+                PaletteItem::Template(Template::Matrix {
+                    rows: 2,
+                    cols: 1,
+                    kind: MatrixKind::Aligned,
+                    delims: None,
+                }),
+            ],
+            &[
+                PaletteItem::Template(Template::Matrix {
+                    rows: 1,
+                    cols: 2,
+                    kind: MatrixKind::Matrix,
+                    delims: Some((Delim::Paren, Delim::Paren)),
+                }),
+                PaletteItem::Template(Template::Matrix {
+                    rows: 3,
+                    cols: 1,
+                    kind: MatrixKind::Matrix,
+                    delims: Some((Delim::Bracket, Delim::Bracket)),
+                }),
+            ],
+        ],
+    },
+    // Sets: membership, containment and the operations between sets.
+    Palette {
+        name: "集合",
+        columns: &[
+            &[
+                PaletteItem::symbol('\u{2208}', Class::Rel),
+                PaletteItem::symbol('\u{2209}', Class::Rel),
+                PaletteItem::symbol('\u{2282}', Class::Rel),
+                PaletteItem::symbol('\u{2283}', Class::Rel),
+                PaletteItem::symbol('\u{2286}', Class::Rel),
+                PaletteItem::symbol('\u{2287}', Class::Rel),
+            ],
+            &[
+                PaletteItem::symbol('\u{222A}', Class::Bin),
+                PaletteItem::symbol('\u{2229}', Class::Bin),
+                PaletteItem::symbol('\u{2216}', Class::Bin),
+                PaletteItem::symbol('\u{2205}', Class::Ord),
+                PaletteItem::symbol('\u{2135}', Class::Ord),
+            ],
+            &[
+                PaletteItem::Template(Template::Fence(Delim::Brace, Delim::Brace)),
+                PaletteItem::Template(Template::Fence(Delim::Angle, Delim::Angle)),
+            ],
+        ],
+    },
+    // Trigonometry: the function names and the angles they take.
+    Palette {
+        name: "三角",
+        columns: &[
+            &[
+                PaletteItem::Template(Template::Function("sin")),
+                PaletteItem::Template(Template::Function("cos")),
+                PaletteItem::Template(Template::Function("tan")),
+            ],
+            &[
+                PaletteItem::Template(Template::Function("arcsin")),
+                PaletteItem::Template(Template::Function("arccos")),
+                PaletteItem::Template(Template::Function("arctan")),
+            ],
+            &[
+                PaletteItem::Template(Template::Function("sinh")),
+                PaletteItem::Template(Template::Function("cosh")),
+                PaletteItem::Template(Template::Function("tanh")),
+            ],
+            &[
+                PaletteItem::symbol('\u{2220}', Class::Ord),
+                PaletteItem::symbol('\u{00B0}', Class::Ord),
+                PaletteItem::greek('\u{03C0}'),
+            ],
+        ],
+    },
+    // Geometry: relations between figures and the marks drawn on them.
+    Palette {
+        name: "几何",
+        columns: &[
+            &[
+                PaletteItem::symbol('\u{2220}', Class::Ord),
+                PaletteItem::symbol('\u{22A5}', Class::Rel),
+                PaletteItem::symbol('\u{2225}', Class::Rel),
+                PaletteItem::symbol('\u{2245}', Class::Rel),
+                PaletteItem::symbol('\u{223C}', Class::Rel),
+            ],
+            &[
+                PaletteItem::symbol('\u{00B0}', Class::Ord),
+                PaletteItem::symbol('\u{25B3}', Class::Ord),
+                PaletteItem::symbol('\u{25CB}', Class::Ord),
+                PaletteItem::symbol('\u{25A1}', Class::Ord),
+            ],
+            &[
+                PaletteItem::Template(Template::OverArrow),
+                PaletteItem::Template(Template::Fence(Delim::Abs, Delim::Abs)),
+                PaletteItem::Template(Template::Fence(Delim::Norm, Delim::Norm)),
+            ],
+        ],
+    },
+];
+
 /// Explicit spacing commands, kept apart from the palettes because they have no glyph.
 pub fn spacing_commands() -> &'static [(&'static str, Space)] {
     &[
@@ -461,6 +677,62 @@ pub fn spacing_commands() -> &'static [(&'static str, Space)] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn category_palettes_are_the_seven_tabbed_panels() {
+        let names: Vec<&str> = category_palettes().iter().map(|p| p.name).collect();
+        assert_eq!(
+            names,
+            ["代数", "导数", "统计", "矩阵", "集合", "三角", "几何"]
+        );
+        for palette in category_palettes() {
+            assert!(
+                !palettes()
+                    .iter()
+                    .any(|constant| constant.name == palette.name),
+                "{} 与常显面板重名",
+                palette.name
+            );
+        }
+    }
+
+    #[test]
+    fn every_category_is_populated_and_builds_its_templates() {
+        for palette in category_palettes() {
+            assert!(!palette.columns.is_empty(), "{} 没有列", palette.name);
+            for column in palette.columns {
+                assert!(!column.is_empty(), "{} 有空列", palette.name);
+            }
+            for column in palette.columns {
+                for item in *column {
+                    let PaletteItem::Template(template) = item else {
+                        continue;
+                    };
+                    let (node, entry) = template.build();
+                    assert!(
+                        node.slot_count() > 0,
+                        "{} 的模板 {} 建出空节点",
+                        palette.name,
+                        template.name()
+                    );
+                    assert!(
+                        !entry.is_empty(),
+                        "{} 的模板 {} 没有入口槽位",
+                        palette.name,
+                        template.name()
+                    );
+                    for slot in &entry {
+                        assert!(
+                            *slot < node.slot_count(),
+                            "{} 的模板 {} 入口槽位越界",
+                            palette.name,
+                            template.name()
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn every_palette_is_populated_and_has_consistent_columns() {

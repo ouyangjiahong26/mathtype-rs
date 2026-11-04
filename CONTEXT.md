@@ -23,6 +23,7 @@ MathType 的功能面与文档互通能力。
 | 字号预设 (size preset) | 全尺寸/正文/一级脚本/二级脚本四档 | `mt_core::MathStyle` |
 | 光标 (cursor) | 所在行 + 行内插入位置 | `mt_edit::Cursor` |
 | 面板 (palette) | 工具栏里成组的符号与模板条目 | `mt_edit::Palette` |
+| 分类面板 (category palette) | 标签页切换的附加面板，与 11 个常显面板并列 | `mt_edit::category_palettes` |
 | 转换器 (translator) | 公式树与某外部格式之间的双向映射 | `mt-tex` / `mt-mathml` / `mt-omml` / `mt-mtef` |
 | 嵌入对象 (embedded object) | Word/WPS 文档中以对象形式存的公式，带可重新编辑的数据流 | `mt-mtef` |
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS）|

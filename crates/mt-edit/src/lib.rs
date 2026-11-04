@@ -21,7 +21,7 @@ use mt_core::{
     Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
 };
 
-pub use palette::{Palette, PaletteItem, palettes};
+pub use palette::{Palette, PaletteItem, category_palettes, palettes};
 
 /// Number of undo steps kept.
 const HISTORY_LIMIT: usize = 256;
