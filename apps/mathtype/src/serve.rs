@@ -615,7 +615,8 @@ fn activate(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, Str
         let picture = if preview.ends_with(".emf") {
             crate::write_emf(&math, &style)
         } else {
-            crate::write_math_with_style(&math, crate::Format::Png, &style, 3.0).unwrap_or_default()
+            crate::write_math_with_style(&math, crate::Format::Png, &style, 3.0, [0, 0, 0, 255])
+                .unwrap_or_default()
         };
         if !picture.is_empty() {
             if let Some((pixel_width, pixel_height)) = png_size(&picture) {
@@ -728,7 +729,13 @@ fn objectize(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, St
 
     // A freshly rendered preview, sized in points at the render scale (3 px per point).
     let style = mt_layout::LayoutStyle::display(18.0);
-    let picture = match crate::write_math_with_style(&math, crate::Format::Png, &style, 3.0) {
+    let picture = match crate::write_math_with_style(
+        &math,
+        crate::Format::Png,
+        &style,
+        3.0,
+        [0, 0, 0, 255],
+    ) {
         Ok(bytes) => bytes,
         Err(error) => {
             return respond(

@@ -30,6 +30,7 @@ pub fn payload(math: &mt_core::Math) -> Result<Payload, String> {
         super::Format::Png,
         &mt_layout::LayoutStyle::display(18.0),
         3.0,
+        [0, 0, 0, 255],
     )?;
     Ok(Payload {
         latex,

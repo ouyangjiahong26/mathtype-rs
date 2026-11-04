@@ -20,7 +20,7 @@ use eframe::egui::{
     Stroke, Vec2, ViewportCommand,
 };
 use mt_core::{Font, MathStyle, Side};
-use mt_edit::{Cursor, Editor, Palette, PaletteItem, palettes};
+use mt_edit::{Cursor, Editor, Palette, PaletteItem, category_palettes, palettes};
 use mt_layout::{Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors, to_svg};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
 use mt_style_preset::StylePreset;
@@ -481,6 +481,7 @@ fn render_image_with_style(
     to: Format,
     style: &LayoutStyle,
     scale: f64,
+    foreground: [u8; 4],
 ) -> Result<Vec<u8>, String> {
     let metrics =
         FaceMetrics::parse(MATH_FONT, 0).ok_or("bundled math font could not be parsed")?;
@@ -490,6 +491,7 @@ fn render_image_with_style(
         Format::Png => {
             let options = mt_render::RenderOptions {
                 scale,
+                foreground,
                 ..Default::default()
             };
             // The bounds decide the allocation inside `render_png`, so measure them first and
@@ -499,35 +501,42 @@ fn render_image_with_style(
             mt_render::render_png(&boxes, style, metrics.face(), &options)
                 .map_err(|error| format!("cannot rasterise: {error}"))
         }
-        Format::Eps => Ok(mt_render::render_eps(
-            &boxes,
-            style,
-            metrics.face(),
-            &mt_render::RenderOptions::default(),
-        )
-        .into_bytes()),
+        Format::Eps => {
+            let options = mt_render::RenderOptions {
+                foreground,
+                ..Default::default()
+            };
+            Ok(mt_render::render_eps(&boxes, style, metrics.face(), &options).into_bytes())
+        }
         _ => Err(format!("{} is not an image format", to.name())),
     }
 }
 
+/// The ink of exports that have no colour setting of their own.
+const BLACK_INK: [u8; 4] = [0, 0, 0, 255];
+
 /// Write an equation out in the requested format.
 fn write_math(math: &mt_core::Math, to: Format, size: f64, scale: f64) -> Result<Vec<u8>, String> {
-    write_math_with_style(math, to, &LayoutStyle::display(size), scale)
+    write_math_with_style(math, to, &LayoutStyle::display(size), scale, BLACK_INK)
 }
 
 /// Write an equation out under the full preset `style`, so exports follow the active preset.
+/// `foreground` is the ink the image formats draw with.
 pub(crate) fn write_math_with_style(
     math: &mt_core::Math,
     to: Format,
     style: &LayoutStyle,
     scale: f64,
+    foreground: [u8; 4],
 ) -> Result<Vec<u8>, String> {
     Ok(match to {
         Format::Latex => mt_tex::to_latex(math).into_bytes(),
         Format::MathMl => mt_mathml::write(math).into_bytes(),
         Format::Omml => mt_omml::write(math).into_bytes(),
         Format::Mtef => mt_mtef::write(math),
-        Format::Svg | Format::Png | Format::Eps => render_image_with_style(math, to, style, scale)?,
+        Format::Svg | Format::Png | Format::Eps => {
+            render_image_with_style(math, to, style, scale, foreground)?
+        }
     })
 }
 
@@ -706,6 +715,12 @@ struct App {
     preset_path: String,
     /// Path the library import/export buttons act on.
     library_path: String,
+    /// Which tabbed category panel is showing.
+    category: usize,
+    /// Display zoom of the canvas; exports keep the preset size.
+    zoom: f32,
+    /// Ink colour of the equation, on the canvas and in raster exports.
+    ink: Color32,
     tex_input: String,
     status: String,
     /// LaTeX parse failure to point at inside the input box: message and byte offset.
@@ -833,6 +848,9 @@ impl App {
             library_query: String::new(),
             preset_path: "preset.ini".to_owned(),
             library_path,
+            category: 0,
+            zoom: 1.0,
+            ink: cc.egui_ctx.global_style().visuals.text_color(),
             tex_input: String::from(r"\frac{a}{b} + \sqrt{x_i^2}"),
             status: "输入字符或点选面板插入模板；左右方向键在槽位间移动".to_owned(),
             path: None,
@@ -1170,7 +1188,13 @@ impl App {
                 &mt_style_preset::to_preferences(&self.presets[self.preset_index]),
             ));
         }
-        write_math_with_style(self.editor.math(), format, &self.style, 3.0)
+        write_math_with_style(
+            self.editor.math(),
+            format,
+            &self.style,
+            3.0,
+            ink_rgba(self.ink),
+        )
     }
 
     /// Put the equation on the clipboard in one of the interchange formats.
@@ -1278,7 +1302,12 @@ impl App {
 
     /// Lay the current equation out once per frame; drawing and hit testing share the result.
     fn geometry(&self) -> (LayoutBox, Vec<RowAnchor>) {
-        layout_with_anchors(self.editor.math(), &self.metrics, &self.style)
+        layout_with_anchors(self.editor.math(), &self.metrics, &self.canvas_style())
+    }
+
+    /// The layout style the canvas draws with, zoom included.
+    fn canvas_style(&self) -> LayoutStyle {
+        zoomed_style(&self.style, self.zoom)
     }
 
     /// Draw the insertion point where the caret currently sits.
@@ -1297,7 +1326,7 @@ impl App {
         let offset = anchor.offsets[cursor.index.min(last)];
         let x = origin.x + (anchor.origin.0 + offset) as f32;
         let baseline = origin.y + anchor.origin.1 as f32;
-        let size = self.style.size as f32;
+        let size = self.canvas_style().size as f32;
         let caret = Rect::from_min_max(
             Pos2::new(x, baseline - size * 0.85),
             Pos2::new(x + 1.5, baseline + size * 0.25),
@@ -1324,7 +1353,7 @@ impl App {
         let x0 = origin.x + (anchor.origin.0 + anchor.offsets[start.min(last)]) as f32;
         let x1 = origin.x + (anchor.origin.0 + anchor.offsets[end.min(last)]) as f32;
         let baseline = origin.y + anchor.origin.1 as f32;
-        let size = self.style.size as f32;
+        let size = self.canvas_style().size as f32;
         let span = Rect::from_min_max(
             Pos2::new(x0, baseline - size * 0.85),
             Pos2::new(x1, baseline + size * 0.25),
@@ -1748,6 +1777,36 @@ impl eframe::App for App {
             if let Some(item) = chosen {
                 self.apply_palette_item(item);
             }
+            ui.separator();
+            // The tabbed panels sit under the constant ones the way MathType keeps its category
+            // tabs: the strip picks the family, the row below it shows that family's entries.
+            ui.horizontal_wrapped(|ui| {
+                for (index, palette) in category_palettes().iter().enumerate() {
+                    if ui
+                        .selectable_label(self.category == index, palette.name)
+                        .on_hover_text("切换分类面板")
+                        .clicked()
+                    {
+                        self.category = index;
+                    }
+                }
+            });
+            let categories = category_palettes();
+            let category = &categories[self.category.min(categories.len().saturating_sub(1))];
+            let category_rows =
+                palette_rows(std::slice::from_ref(category), Pos2::ZERO, width, PALETTE_ROW_GAP);
+            let category_height = palette_rows_height(&category_rows);
+            let mut chosen_category = None;
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, category_height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    chosen_category = draw_palette_rows(ui, &category_rows, &self.metrics);
+                },
+            );
+            if let Some(item) = chosen_category {
+                self.apply_palette_item(item);
+            }
         });
         if self.show_side_panel {
             egui::Panel::right("presets")
@@ -1770,6 +1829,43 @@ impl eframe::App for App {
                     ui.label(format!("显示字号 {:.0} pt", self.style.size));
                     ui.separator();
                     ui.label(&self.status);
+                });
+                // The bottom bar keeps the three display settings MathType keeps under the
+                // canvas: the preset, the zoom, and the ink colour.
+                ui.horizontal(|ui| {
+                    ui.label("样式");
+                    let names: Vec<String> = self
+                        .presets
+                        .iter()
+                        .map(|preset| preset.name.clone())
+                        .collect();
+                    let mut pick = None;
+                    egui::ComboBox::from_id_salt("bottom-preset")
+                        .selected_text(names.get(self.preset_index).cloned().unwrap_or_default())
+                        .show_ui(ui, |ui| {
+                            for (index, name) in names.iter().enumerate() {
+                                if ui
+                                    .selectable_label(self.preset_index == index, name)
+                                    .clicked()
+                                {
+                                    pick = Some(index);
+                                }
+                            }
+                        });
+                    if let Some(index) = pick {
+                        self.apply_preset(index);
+                    }
+                    ui.separator();
+                    ui.add(
+                        egui::Slider::new(&mut self.zoom, 0.5..=3.0)
+                            .text("缩放")
+                            .fixed_decimals(2),
+                    )
+                    .on_hover_text("画布的显示倍率；导出的字号仍取显示字号");
+                    ui.separator();
+                    ui.label("颜色");
+                    ui.color_edit_button_srgba(&mut self.ink)
+                        .on_hover_text("公式的颜色；画布与 PNG、EPS 导出跟着变");
                 });
                 if let Some(failure) = &self.parse_error {
                     let marker = error_marker(&self.tex_input, failure.offset);
@@ -1812,16 +1908,21 @@ impl eframe::App for App {
                     Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
                     egui::StrokeKind::Inside,
                 );
-                let color = ui.visuals().text_color();
+                // The ruler takes the top edge of the canvas; the equation is drawn in what is
+                // left, so the two never sit on top of one another.
+                let plot =
+                    Rect::from_min_max(Pos2::new(rect.left(), rect.top() + RULER_HEIGHT), rect.max);
+                draw_ruler(&painter, rect, ui.visuals());
+                let color = self.ink;
                 let (boxes, anchors) = self.geometry();
                 let origin = match self.presets[self.preset_index].alignment {
-                    Side::Left => Pos2::new(rect.left() + 24.0, rect.center().y),
+                    Side::Left => Pos2::new(plot.left() + 24.0, plot.center().y),
                     Side::Center => Pos2::new(
-                        rect.center().x - boxes.width() as f32 / 2.0,
-                        rect.center().y,
+                        plot.center().x - boxes.width() as f32 / 2.0,
+                        plot.center().y,
                     ),
                     Side::Right => {
-                        Pos2::new(rect.right() - 24.0 - boxes.width() as f32, rect.center().y)
+                        Pos2::new(plot.right() - 24.0 - boxes.width() as f32, plot.center().y)
                     }
                 };
                 let font_id =
@@ -1870,6 +1971,61 @@ impl eframe::App for App {
 /// Beyond this weighted distance a point counts as blank canvas rather than a caret position,
 /// so clicking far from the equation drops the selection instead of teleporting the caret.
 const MAX_HIT_COST: f32 = 600.0;
+
+/// Height of the ruler the canvas wears along its top edge.
+const RULER_HEIGHT: f32 = 18.0;
+/// Spaces between two minor ruler ticks, in points.
+const RULER_MINOR: f32 = 10.0;
+/// Minor ticks between two labelled ticks.
+const RULER_MAJOR_EVERY: usize = 5;
+
+/// The style the canvas draws with. Zoom is a display setting: exports keep the preset size.
+fn zoomed_style(style: &LayoutStyle, zoom: f32) -> LayoutStyle {
+    let mut zoomed = *style;
+    zoomed.size = style.size * f64::from(zoom);
+    zoomed
+}
+
+/// Tick offsets across a ruler `width` points wide, paired with whether the tick carries a label.
+fn ruler_ticks(width: f32) -> Vec<(f32, bool)> {
+    let count = (width / RULER_MINOR).floor().max(0.0) as usize;
+    (0..=count)
+        .map(|index| (index as f32 * RULER_MINOR, index % RULER_MAJOR_EVERY == 0))
+        .collect()
+}
+
+/// The renderer takes straight RGBA.
+fn ink_rgba(color: Color32) -> [u8; 4] {
+    color.to_srgba_unmultiplied()
+}
+
+/// Draw the horizontal ruler along the top of the canvas, marked in points.
+fn draw_ruler(painter: &egui::Painter, rect: Rect, visuals: &egui::Visuals) {
+    let band = Rect::from_min_size(rect.min, egui::vec2(rect.width(), RULER_HEIGHT));
+    painter.rect_filled(band, 0.0, visuals.faint_bg_color);
+    let ink = visuals.weak_text_color();
+    let stroke = Stroke::new(1.0, ink);
+    for (offset, major) in ruler_ticks(rect.width() - 8.0) {
+        let x = rect.left() + 4.0 + offset;
+        let length = if major { 8.0 } else { 4.0 };
+        painter.line_segment(
+            [
+                Pos2::new(x, band.bottom() - length),
+                Pos2::new(x, band.bottom() - 1.0),
+            ],
+            stroke,
+        );
+        if major {
+            painter.text(
+                Pos2::new(x + 2.0, band.top() + 1.0),
+                Align2::LEFT_TOP,
+                format!("{offset:.0}"),
+                FontId::new(9.0, FontFamily::Proportional),
+                ink,
+            );
+        }
+    }
+}
 
 /// One palette entry drawn inside `cell`: a symbol draws its own glyph, a template is laid out
 /// with its empty slots and scaled down to fit, and an explicit space keeps its name.
@@ -2829,6 +2985,112 @@ mod tests {
         let rows = palette_rows(palettes(), Pos2::ZERO, 900.0, PALETTE_ROW_GAP);
         let (wanted, cell) = rows[0].cells[0];
         assert_eq!(click_palette_block(&rows, cell.center()), Some(wanted));
+    }
+
+    #[test]
+    fn category_rows_lay_out_like_the_constant_ones() {
+        let rows = palette_rows(category_palettes(), Pos2::ZERO, 900.0, PALETTE_ROW_GAP);
+        assert_eq!(rows.len(), category_palettes().len());
+        for (row, palette) in rows.iter().zip(category_palettes()) {
+            assert_eq!(row.name, palette.name);
+            assert_eq!(row_items(row), palette_items(palette));
+            assert!(row.height >= PALETTE_CELL.y);
+        }
+    }
+
+    #[test]
+    fn a_category_row_reports_clicks_from_its_own_area() {
+        // The toolbar draws the selected category in a fixed-height area of its own, the same
+        // way it draws the scrolling block; a click there must still name the entry.
+        let context = egui::Context::default();
+        install_fonts(&context);
+        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("font parses");
+        let rows = palette_rows(
+            &category_palettes()[3..4],
+            Pos2::ZERO,
+            900.0,
+            PALETTE_ROW_GAP,
+        );
+        let (wanted, cell) = rows[0].cells[0];
+        let area = palette_rows_height(&rows);
+        let mut click = None;
+        let mut chosen = None;
+        for frame in 0..4 {
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+                ..Default::default()
+            };
+            if let Some(point) = click {
+                input.events.push(egui::Event::PointerMoved(point));
+                if frame >= 2 {
+                    input.events.push(egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed: frame == 2,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            let output = context.run_ui(input, |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(900.0, area),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        if click.is_none() {
+                            click = Some(ui.cursor().min + cell.center().to_vec2());
+                        }
+                        if let Some(item) = draw_palette_rows(ui, &rows, &metrics) {
+                            chosen = Some(item);
+                        }
+                    },
+                );
+            });
+            output.drop_without_applying_deltas();
+        }
+        assert_eq!(chosen, Some(wanted));
+    }
+
+    #[test]
+    fn zoom_scales_the_canvas_size_only() {
+        let style = LayoutStyle::display(18.0);
+        let zoomed = zoomed_style(&style, 1.5);
+        assert!((zoomed.size - 27.0).abs() < f64::EPSILON);
+        assert_eq!(zoomed.spacing, style.spacing);
+        assert_eq!(zoomed.fonts, style.fonts);
+        assert_eq!(zoomed.script_scale, style.script_scale);
+    }
+
+    #[test]
+    fn ruler_ticks_step_in_points_and_label_every_fifth() {
+        let ticks = ruler_ticks(100.0);
+        assert_eq!(ticks.len(), 11);
+        assert_eq!(ticks[0], (0.0, true));
+        assert_eq!(ticks[1], (10.0, false));
+        assert_eq!(ticks[5], (50.0, true));
+        assert_eq!(ticks[10], (100.0, true));
+        assert_eq!(ruler_ticks(0.0), vec![(0.0, true)]);
+        assert_eq!(ruler_ticks(-4.0), vec![(0.0, true)]);
+    }
+
+    #[test]
+    fn ink_reaches_the_image_exports() {
+        let math = mt_tex::parse("x").unwrap();
+        let style = LayoutStyle::display(18.0);
+        let red = [255, 0, 0, 255];
+        for format in [Format::Png, Format::Eps] {
+            let black = write_math_with_style(&math, format, &style, 3.0, BLACK_INK).unwrap();
+            let tinted = write_math_with_style(&math, format, &style, 3.0, red).unwrap();
+            assert_ne!(black, tinted, "{} 没有用上给定的颜色", format.name());
+        }
+    }
+
+    #[test]
+    fn ink_rgba_keeps_the_alpha() {
+        assert_eq!(ink_rgba(Color32::from_rgb(255, 0, 0)), [255, 0, 0, 255]);
+        assert_eq!(
+            ink_rgba(Color32::from_rgba_unmultiplied(0, 0, 0, 128)),
+            [0, 0, 0, 128]
+        );
     }
 
     #[test]
