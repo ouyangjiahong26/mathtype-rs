@@ -273,7 +273,7 @@ cargo test --workspace
 
 ## 文档
 
-- [CONTEXT.md](CONTEXT.md)：领域词汇与代码地图，提到领域概念时以它为准
+- [GLOSSARY.md](GLOSSARY.md)：领域词汇与代码地图，提到领域概念时以它为准
 - [docs/adr](docs/adr)：架构决策记录，公式模型与 crate 划分、宿主集成、Linux 宿主集成
 - [docs/wps-activation-report.md](docs/wps-activation-report.md)：WPS 对象激活能力的实测报告
 - [AGENTS.md](AGENTS.md)：协作与写作约定
