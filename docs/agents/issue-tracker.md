@@ -4,13 +4,13 @@
 
 ## 约定
 
-创建 issue：`glab issue create -t "..." -d "..."`，多行正文用 `--description-file -` 从标准输入读。
+创建 issue：`glab issue create -t "..." -d "..."`，多行正文用 `-d "$(cat body.md)"` 传入。
 
 AI 贡献标记：AI 提交的 issue 与 MR 标题以 `[AI Generated][<类型>]` 开头（类型是大写标签，如 `[FIX]`、`[DOCS]`、`[FEAT]`）。AI 写的评论在最后一行加标记，语言跟正文一致，写明 harness 与模型：中文用 `> 本评论由 <Harness> 的 <模型> 完成。` 或 `> 本评论由 <Harness> 的 <模型> 辅助完成。`，英文用 `> Written by <Harness> using <model>.` 或 `> Drafted by <Harness> using <model>, edited by a human.`
 
 读取 issue：`glab issue view <iid>`。要连评论一起看，用 `glab api "projects/<id>/issues/<iid>/notes?per_page=100"`。项目数字 ID 用 `glab api projects/cislunarspace%2Fmathtype-rs | jq -r .id` 取，`glab api` 没有 `--jq`，过滤交给本机的 `jq`。
 
-列出 issue：`glab issue list --opened --label <label>`。需要正文与评论时用 `glab api "projects/<id>/issues?state=opened&per_page=100" | jq`。
+列出 issue：`glab issue list --label <label>`，不带 `--closed` 时默认只列打开的 issue。需要正文与评论时用 `glab api "projects/<id>/issues?state=opened&per_page=100" | jq`。
 
 评论 issue：`glab issue note <iid> -m "..."`，长正文用 `glab issue note <iid> -m "$(cat body.md)"`。
 
