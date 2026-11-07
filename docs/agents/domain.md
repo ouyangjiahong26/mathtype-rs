@@ -18,9 +18,10 @@
 /
 ├── GLOSSARY.md
 ├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
+│   ├── 0001-equation-model-and-crates.md
+│   └── 0002-host-integration.md
+├── crates/
+└── apps/
 ```
 
 多上下文仓库（根目录存在 `GLOSSARY-MAP.md`）：
@@ -29,7 +30,7 @@
 /
 ├── GLOSSARY-MAP.md
 ├── docs/adr/                          ← 系统级决策
-└── src/
+└── crates/
     ├── ordering/
     │   ├── GLOSSARY.md
     │   └── docs/adr/                  ← 上下文专属决策

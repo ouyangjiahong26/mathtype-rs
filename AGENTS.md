@@ -2,15 +2,15 @@
 
 ## Agent skills
 
-本仓库工程技能的配置入口。`/triage`、`/code-review`、`/implement`、`/to-spec`、`/open-pr`、`/merge-pr`、`/domain-modeling` 等技能运行时读取：
+本仓库工程技能的配置入口。`/triage`、`/code-review`、`/implement`、`/open-pr`、`/merge-pr`、`/git-commit`、`/repo-governance`、`/resolving-merge-conflicts`、`/domain-modeling` 等技能运行时读取：
 
-- `docs/agents/issue-tracker.md` — issue 与任务要求的存放位置、`glab` CLI 约定、MR 与标签约定
-- `docs/agents/triage-labels.md` — 分诊角色到本仓库标签字符串的映射
-- `docs/agents/domain.md` — 领域文档（`GLOSSARY.md`、`docs/adr/`）的读取与使用方式
+- `docs/agents/issue-tracker.md`：issue 与任务要求的存放位置、`glab` CLI 约定、MR 与标签约定
+- `docs/agents/triage-labels.md`：分诊角色到本仓库标签字符串的映射
+- `docs/agents/domain.md`：领域文档（`GLOSSARY.md`、`docs/adr/`）的读取与使用方式
 
 ## 写作要求
 
-所有供人阅读的文本（注释、GLOSSARY.md、ADR、issue 评论、PR 描述、agent brief、分诊记录、文档、Agent 回复）应当：
+所有供人阅读的文本（注释、GLOSSARY.md、ADR、issue 评论、MR 描述、agent brief、分诊记录、文档、Agent 回复）应当：
 
 - 准确、清楚、简洁。先理解材料，再提炼结论。
 - 按逻辑组织，区分相近概念。不用空泛、夸大的修饰语。
