@@ -599,11 +599,6 @@ impl Writer<'_> {
         if is_symbol_face(ch) {
             return TF_SYMBOL;
         }
-        let class = if class_of_char(ch) == Class::Op {
-            Class::Op
-        } else {
-            class
-        };
         standard_typeface(font, class).unwrap_or_else(|| {
             let (name, bits) = explicit_font(font);
             let index = self
@@ -938,5 +933,21 @@ mod tests {
                 .any(|window| window == [0x02, 0x00, 0x88, 0x31]),
             "a digit is written with typeface 8"
         );
+        let read = crate::parse(&bytes).expect("the written stream is readable");
+        assert_eq!(
+            crate::write(&read),
+            bytes,
+            "the read-back writes the same bytes"
+        );
+        match &read.body {
+            Node::Row(row) => match row.first() {
+                Some(Node::Char(ch)) => {
+                    assert_eq!(ch.ch, '1');
+                    assert_eq!(ch.font, Font::Upright);
+                }
+                other => panic!("expected a character, got {other:?}"),
+            },
+            other => panic!("expected a row, got {other:?}"),
+        }
     }
 }
