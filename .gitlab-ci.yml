@@ -1,8 +1,7 @@
-# GitLab CI：格式、lint 与测试，对应原先 GitHub Actions 的 test 任务。
+# GitLab CI：格式、lint 与测试。
 #
-# 原先的 check-windows 没有迁移。jihulab 的共享 runner 只有 Linux amd64 镜像，
-# apps/word-addin 与 apps/ole-server 在这里编译不了，Linux 工作区把两者当作空 crate。
-# 这两个 crate 的编译与 lint 需要在本地用 Windows 工具链跑
+# 共享 runner 只有 Linux amd64 镜像，apps/word-addin 与 apps/ole-server 在这里编译不了，
+# Linux 工作区把两者当作空 crate。这两个 crate 的编译与 lint 需要在本地用 Windows 工具链跑
 # `cargo clippy --workspace --all-targets -- -D warnings`。
 
 stages:
