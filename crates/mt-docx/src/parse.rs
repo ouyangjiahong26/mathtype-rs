@@ -358,7 +358,9 @@ impl<'a> Scanner<'a> {
             match event {
                 Event::Start(element) => match element.local_name().as_ref() {
                     "rPr" => self.read_run_properties(&mut run_style)?,
-                    "object" => object = Some(self.scan_object(range.start, range.end)?),
+                    "object" => {
+                        object = Some(self.scan_object(&element, range.start, range.end)?)
+                    }
                     "drawing" | "pict" => picture = Some(self.scan_picture(range.start)?),
                     "t" => {
                         let piece = self.read_text()?;
@@ -424,13 +426,20 @@ impl<'a> Scanner<'a> {
     ///
     /// The references sit at any depth — `o:OLEObject` at the top, `v:imagedata` inside the
     /// preview shape — so nested elements are walked rather than skipped.
-    fn scan_object(&mut self, start: usize, open_end: usize) -> Result<ObjectFindings, DocxError> {
+    fn scan_object(
+        &mut self,
+        element: &BytesStart<'_>,
+        start: usize,
+        open_end: usize,
+    ) -> Result<ObjectFindings, DocxError> {
         let mut findings = ObjectFindings {
             element_range: start..self.length,
             preview_range: None,
             prog_id: None,
             data_rel_id: None,
             preview_rel_id: None,
+            shape_id: None,
+            extent_twips: object_extent(element),
         };
         let mut depth = 0usize;
         let end = loop {
@@ -467,9 +476,17 @@ impl<'a> Scanner<'a> {
         findings: &mut ObjectFindings,
     ) {
         match element.local_name().as_ref() {
+            "shape" => {
+                if findings.shape_id.is_none() {
+                    findings.shape_id = attribute(element, "id");
+                }
+            }
             "OLEObject" => {
                 findings.prog_id = attribute(element, "ProgID");
                 findings.data_rel_id = attribute(element, "id");
+                if let Some(shape_id) = attribute(element, "ShapeID") {
+                    findings.shape_id = Some(shape_id);
+                }
                 findings.preview_range = Some(open_end..range.start);
             }
             "imagedata" => findings.preview_rel_id = attribute(element, "id"),
@@ -520,6 +537,15 @@ struct ObjectFindings {
     prog_id: Option<String>,
     data_rel_id: Option<String>,
     preview_rel_id: Option<String>,
+    shape_id: Option<String>,
+    extent_twips: Option<(u32, u32)>,
+}
+
+/// The object's natural size, `w:dxaOrig` and `w:dyaOrig` in twips.
+fn object_extent(element: &BytesStart<'_>) -> Option<(u32, u32)> {
+    let dxa = attribute(element, "dxaOrig")?.parse().ok()?;
+    let dya = attribute(element, "dyaOrig")?.parse().ok()?;
+    Some((dxa, dya))
 }
 
 /// What the scanner found inside a `w:drawing` or `w:pict`.
@@ -578,6 +604,8 @@ fn classify_run(
             prog_id: findings.prog_id,
             data_rel_id: findings.data_rel_id,
             preview_rel_id: findings.preview_rel_id,
+            shape_id: findings.shape_id,
+            extent_twips: findings.extent_twips,
         };
     }
     if let Some(findings) = picture {

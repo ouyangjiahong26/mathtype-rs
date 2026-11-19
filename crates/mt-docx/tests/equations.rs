@@ -539,3 +539,248 @@ fn resizing_an_object_preview_rewrites_shape_and_extent() {
         "dyaOrig is 20 twips per point"
     );
 }
+
+/// The quoted value of `attribute` in the first tag of `xml` starting with `anchor`.
+fn attribute_after(xml: &str, anchor: &str, attribute: &str) -> String {
+    let start = xml.find(anchor).expect("the element is present");
+    let tag = &xml[start..];
+    let opener = format!("{attribute}=\"");
+    let at = tag.find(&opener).expect("the attribute is present") + opener.len();
+    let rest = &tag[at..];
+    let end = rest.find('"').expect("the attribute closes");
+    rest[..end].to_owned()
+}
+
+/// A new object with a preview: size markup on both carriers, a bound shape, the picture part.
+#[test]
+fn a_new_object_with_a_preview_carries_its_size_and_a_bound_shape() {
+    let mut document = open(&realistic_docx());
+    let equation = document.equations().into_iter().next().expect("a formula");
+    let picture: &[u8] = b"\x01\x00\x00\x00EMF preview";
+    let preview = ImageData {
+        bytes: picture.to_vec(),
+        extension: "emf".to_owned(),
+        content_type: "image/x-emf".to_owned(),
+        name: "equation.emf".to_owned(),
+        extent_emu: (1_143_000, 508_000),
+    };
+    document
+        .replace(
+            equation.block,
+            equation.item,
+            Replacement::Ole {
+                math: parse_tex("x+1").unwrap(),
+                prog_id: None,
+                preview: Some(preview),
+            },
+        )
+        .expect("the formula becomes an object");
+
+    let xml = document.document_xml().to_owned();
+    assert!(
+        xml.contains("w:dxaOrig=\"1800\""),
+        "dxaOrig is 20 twips per point: {xml}"
+    );
+    assert!(
+        xml.contains("w:dyaOrig=\"800\""),
+        "dyaOrig is 20 twips per point: {xml}"
+    );
+    assert!(
+        xml.contains("width:90.0pt;height:40.0pt"),
+        "the shape has the natural size: {xml}"
+    );
+    let shape_id = attribute_after(&xml, "<v:shape", "id");
+    assert_eq!(
+        attribute_after(&xml, "<o:OLEObject", "ShapeID"),
+        shape_id,
+        "the object is bound to its preview shape"
+    );
+    let preview_rel = attribute_after(&xml, "<v:imagedata", "r:id");
+    let part = document
+        .relationship_part(&preview_rel)
+        .expect("the preview relationship resolves");
+    assert_eq!(
+        document
+            .part(&part)
+            .expect("the part reads")
+            .expect("the part"),
+        picture,
+        "the media part holds the given bytes"
+    );
+
+    let written = document.into_bytes().expect("written");
+    let parts = parts_of(&written);
+    let content_types = String::from_utf8_lossy(
+        &parts
+            .iter()
+            .find(|(name, _)| name == "[Content_Types].xml")
+            .expect("the content types part")
+            .1,
+    )
+    .into_owned();
+    assert!(
+        content_types.contains("Extension=\"emf\"") && content_types.contains("image/x-emf"),
+        "the preview extension is registered"
+    );
+
+    let reopened = open(&written);
+    let after = reopened
+        .equations()
+        .into_iter()
+        .next()
+        .expect("still a formula");
+    assert!(same_tree(
+        after.math.as_ref().expect("the stream reads"),
+        &parse_tex("x+1").unwrap()
+    ));
+}
+
+/// A new object without a preview: no shape, no size, still a readable object.
+#[test]
+fn a_new_object_without_a_preview_writes_no_preview_markup() {
+    let body = format!("<w:p>{}</w:p>", util::omml("x+1", false));
+    let mut document = open(&minimal_docx(&body));
+    let equation = document.equations().into_iter().next().expect("a formula");
+    document
+        .replace(
+            equation.block,
+            equation.item,
+            Replacement::Ole {
+                math: parse_tex("x+1").unwrap(),
+                prog_id: None,
+                preview: None,
+            },
+        )
+        .expect("the formula becomes an object");
+
+    let xml = document.document_xml().to_owned();
+    assert!(xml.contains("<o:OLEObject"), "the object is written: {xml}");
+    assert!(!xml.contains("dxaOrig"), "no size without a preview");
+    assert!(!xml.contains("imagedata"), "no preview shape");
+    assert!(
+        !xml.contains("ShapeID="),
+        "no binding to a shape that does not exist"
+    );
+    let written = document.into_bytes().expect("written");
+    let reopened = open(&written);
+    let after = reopened
+        .equations()
+        .into_iter()
+        .next()
+        .expect("still a formula");
+    assert_eq!(
+        after.math.as_ref().map(to_latex),
+        Some(to_latex(&parse_tex("x+1").unwrap()))
+    );
+}
+
+/// Rewriting an existing object keeps its shape binding and the object's original size.
+#[test]
+fn rewriting_an_object_keeps_its_preview_binding_and_size() {
+    let mut document = open(&realistic_docx());
+    let object = document
+        .equations()
+        .into_iter()
+        .find(|equation| matches!(equation.kind, EquationKind::Ole { .. }))
+        .expect("an object formula");
+    let before = document.document_xml().to_owned();
+    let sizes_before = before.matches("w:dxaOrig=\"1440\"").count();
+    let bindings_before = before.matches("ShapeID=\"ole-shape\"").count();
+    document
+        .replace(
+            object.block,
+            object.item,
+            Replacement::Ole {
+                math: parse_tex("x+1").unwrap(),
+                prog_id: None,
+                preview: None,
+            },
+        )
+        .expect("the object is rewritten");
+
+    let xml = document.document_xml().to_owned();
+    assert_eq!(
+        xml.matches("w:dxaOrig=\"1440\"").count(),
+        sizes_before,
+        "the object keeps its size"
+    );
+    assert_eq!(
+        xml.matches("ShapeID=\"ole-shape\"").count(),
+        bindings_before,
+        "the object keeps its preview binding"
+    );
+    assert!(
+        xml.contains("<v:imagedata r:id=\"rId4\""),
+        "the preview stays"
+    );
+}
+
+/// An object whose `ShapeID` is missing still binds to the shape its preview markup names.
+#[test]
+fn rewriting_an_object_without_a_shape_id_uses_the_preview_shape() {
+    let mut document = open(&realistic_docx());
+    let xml = document.document_xml().to_owned();
+    let broken = xml.replacen(" ShapeID=\"ole-shape\"", "", 1);
+    document
+        .splice_range(0..xml.len(), &broken)
+        .expect("the document accepts the edit");
+    let object = document
+        .equations()
+        .into_iter()
+        .find(|equation| matches!(equation.kind, EquationKind::Ole { .. }))
+        .expect("an object formula");
+    document
+        .replace(
+            object.block,
+            object.item,
+            Replacement::Ole {
+                math: parse_tex("x+1").unwrap(),
+                prog_id: None,
+                preview: None,
+            },
+        )
+        .expect("the object is rewritten");
+
+    let xml = document.document_xml().to_owned();
+    assert_eq!(
+        xml.matches("ShapeID=\"ole-shape\"").count(),
+        2,
+        "the object picks up the preview's shape id: {xml}"
+    );
+    assert!(
+        !xml.contains("_mt_shape_"),
+        "no generated shape id is invented"
+    );
+}
+
+/// New objects stay clear of ids the document already spells.
+#[test]
+fn generated_shape_ids_avoid_existing_ones() {
+    let body = format!(
+        "<w:p><w:r><w:t>_mt_shape_1000</w:t></w:r></w:p><w:p>{}</w:p>",
+        util::omml("x+1", false)
+    );
+    let mut document = open(&minimal_docx(&body));
+    let equation = document.equations().into_iter().next().expect("a formula");
+    let preview = ImageData {
+        bytes: util::PNG.to_vec(),
+        extension: "png".to_owned(),
+        content_type: "image/png".to_owned(),
+        name: "equation.png".to_owned(),
+        extent_emu: (114_300, 50_800),
+    };
+    document
+        .replace(
+            equation.block,
+            equation.item,
+            Replacement::Ole {
+                math: parse_tex("x+1").unwrap(),
+                prog_id: None,
+                preview: Some(preview),
+            },
+        )
+        .expect("the formula becomes an object");
+
+    let shape_id = attribute_after(document.document_xml(), "<v:shape", "id");
+    assert_ne!(shape_id, "_mt_shape_1000", "the taken id is skipped");
+}

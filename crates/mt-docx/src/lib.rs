@@ -113,9 +113,11 @@ pub enum Replacement {
     /// `Equation Native` stream.
     ///
     /// When the item being replaced is already an object, the stream is rewritten inside the
-    /// existing compound file — its other streams, and the markup that shows its preview, are
-    /// kept. Otherwise a minimal compound file is added as a new part, with no preview picture:
-    /// hosts open such an object and show a placeholder box until the object is edited once.
+    /// existing compound file — its other streams, its preview picture, its shape binding and its
+    /// size are kept. Otherwise a minimal compound file is added as a new part. A preview given
+    /// here becomes a media part and the VML shape around it; its size becomes the object's
+    /// natural size, so hosts show the picture by it without stretching. Without one, hosts show
+    /// a placeholder box until the object is edited once.
     Ole {
         /// The equation.
         math: Math,
@@ -343,10 +345,16 @@ impl Document {
                 prog_id,
                 preview,
             } => {
-                let (rel_id, prog_id, preview) =
+                let object =
                     self.ole_replacement(&target, &math, prog_id.as_deref(), preview.as_ref())?;
-                let id = self.take_generated_id();
-                fragment::object_run(&rel_id, &prog_id, preview.as_deref(), id)
+                fragment::object_run(
+                    &object.data_rel_id,
+                    &object.prog_id,
+                    object.preview.as_deref(),
+                    object.shape_id.as_deref(),
+                    &object.object_id,
+                    object.extent_twips,
+                )
             }
             Replacement::Raw(xml) => xml,
         };
@@ -371,11 +379,15 @@ impl Document {
                 data_rel_id,
                 prog_id,
                 preview_range,
+                shape_id,
+                extent_twips,
                 ..
             } => ObjectTarget {
                 rel_id: data_rel_id.clone(),
                 prog_id: prog_id.clone(),
                 preview_range: preview_range.clone(),
+                shape_id: shape_id.clone(),
+                extent_twips: *extent_twips,
             },
             _ => ObjectTarget::default(),
         };
@@ -524,6 +536,19 @@ impl Document {
         id
     }
 
+    /// An id pair for a generated object: the VML shape name `o:OLEObject/@ShapeID` points at,
+    /// and the object's own name. Neither may already appear in the document.
+    fn generated_object_ids(&mut self) -> (String, String) {
+        loop {
+            let id = self.take_generated_id();
+            let shape_id = format!("_mt_shape_{id}");
+            let object_id = format!("_mt_object_{id}");
+            if !self.xml.contains(&shape_id) && !self.xml.contains(&object_id) {
+                return (shape_id, object_id);
+            }
+        }
+    }
+
     /// Adds a media part and its relationship; returns the relationship id.
     fn add_media_part(&mut self, data: &ImageData) -> Result<String, DocxError> {
         let part = self.unused_part_name("word/media", "image", &data.extension);
@@ -541,14 +566,14 @@ impl Document {
     }
 
     /// Rewrites or creates the compound file behind an equation object; returns the relationship
-    /// id, the ProgID, and the preview markup to put back.
+    /// id, the ProgID, and the markup and shape facts to put back.
     fn ole_replacement(
         &mut self,
         target: &ObjectTarget,
         math: &Math,
         wanted_prog_id: Option<&str>,
         wanted_preview: Option<&ImageData>,
-    ) -> Result<(String, String, Option<String>), DocxError> {
+    ) -> Result<ObjectMarkup, DocxError> {
         let stream = mt_mtef::write(math);
         if let Some(rel_id) = &target.rel_id {
             if let Some(part) = self.relationship_part(rel_id) {
@@ -563,7 +588,15 @@ impl Document {
                             .prog_id
                             .clone()
                             .unwrap_or_else(|| DEFAULT_PROG_ID.to_owned());
-                        return Ok((rel_id.clone(), prog_id, preview));
+                        let (_, object_id) = self.generated_object_ids();
+                        return Ok(ObjectMarkup {
+                            data_rel_id: rel_id.clone(),
+                            prog_id,
+                            preview,
+                            shape_id: target.shape_id.clone(),
+                            object_id,
+                            extent_twips: target.extent_twips,
+                        });
                     }
                 }
             }
@@ -578,13 +611,13 @@ impl Document {
 
     /// Creates a fresh equation object — a compound-file part holding `math`, an optional
     /// preview picture part — and returns the relationship id, the ProgID, and the preview
-    /// markup to embed.
+    /// markup and shape facts to embed.
     fn create_equation_object(
         &mut self,
         math: &Math,
         prog_id: &str,
         preview: Option<&ImageData>,
-    ) -> Result<(String, String, Option<String>), DocxError> {
+    ) -> Result<ObjectMarkup, DocxError> {
         let stream = mt_mtef::write(math);
         let bytes = mt_mtef::create_ole(&stream)
             .map_err(|error| DocxError::Xml(format!("building an object failed: {error}")))?;
@@ -594,17 +627,31 @@ impl Document {
             self.dirty_content_types = true;
         }
         self.package.set_part(&part, bytes);
-        let rel_id = self.rels.add(kinds::OLE_OBJECT, &rel_target, false);
+        let data_rel_id = self.rels.add(kinds::OLE_OBJECT, &rel_target, false);
         self.dirty_rels = true;
-        let preview = match preview {
+        let (shape_id, object_id) = self.generated_object_ids();
+        let (preview, extent_twips, shape_id) = match preview {
             Some(picture) => {
                 let image_rel = self.add_media_part(picture)?;
-                let id = self.take_generated_id();
-                Some(fragment::object_preview(&image_rel, picture.extent_emu, id))
+                // The shape id is the binding `o:OLEObject/@ShapeID` points at, so both carriers
+                // must spell it the same way.
+                let markup = fragment::object_preview(&image_rel, picture.extent_emu, &shape_id);
+                (
+                    Some(markup),
+                    Some(emu_to_twips(picture.extent_emu)),
+                    Some(shape_id),
+                )
             }
-            None => None,
+            None => (None, None, None),
         };
-        Ok((rel_id, prog_id.to_owned(), preview))
+        Ok(ObjectMarkup {
+            data_rel_id,
+            prog_id: prog_id.to_owned(),
+            preview,
+            shape_id,
+            object_id,
+            extent_twips,
+        })
     }
 
     /// The run markup embedding a fresh equation object, ready to splice into any paragraph:
@@ -616,13 +663,14 @@ impl Document {
         prog_id: &str,
         preview: Option<&ImageData>,
     ) -> Result<String, DocxError> {
-        let (rel_id, _prog_id, preview) = self.create_equation_object(math, prog_id, preview)?;
-        let id = self.take_generated_id();
+        let object = self.create_equation_object(math, prog_id, preview)?;
         Ok(fragment::object_run(
-            &rel_id,
-            prog_id,
-            preview.as_deref(),
-            id,
+            &object.data_rel_id,
+            &object.prog_id,
+            object.preview.as_deref(),
+            object.shape_id.as_deref(),
+            &object.object_id,
+            object.extent_twips,
         ))
     }
 
@@ -669,6 +717,25 @@ struct ObjectTarget {
     rel_id: Option<String>,
     prog_id: Option<String>,
     preview_range: Option<Range<usize>>,
+    shape_id: Option<String>,
+    extent_twips: Option<(u32, u32)>,
+}
+
+/// What goes into a new or rewritten object run: its data part, its ProgID, the preview markup
+/// to put back, and the shape facts the preview and `o:OLEObject` must agree on.
+struct ObjectMarkup {
+    data_rel_id: String,
+    prog_id: String,
+    preview: Option<String>,
+    shape_id: Option<String>,
+    object_id: String,
+    extent_twips: Option<(u32, u32)>,
+}
+
+/// Twips (20 to the point) from English Metric Units (914400 to the inch).
+fn emu_to_twips((width, height): (u32, u32)) -> (u32, u32) {
+    let twips = |emu: u32| ((f64::from(emu) / 635.0).round()) as u32;
+    (twips(width), twips(height))
 }
 
 /// Rewrites a `v:shape`'s `style` width/height (points) to the given natural size.

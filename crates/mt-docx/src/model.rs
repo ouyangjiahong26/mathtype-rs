@@ -71,6 +71,11 @@ pub enum Item {
         data_rel_id: Option<String>,
         /// The relationship id of the preview image, `r:id` on `v:imagedata`.
         preview_rel_id: Option<String>,
+        /// `o:OLEObject/@ShapeID` names the shape the object is bound to. When the object does
+        /// not name one, the preview `v:shape/@id` does.
+        shape_id: Option<String>,
+        /// `w:dxaOrig` and `w:dyaOrig` in twips, the object's natural size.
+        extent_twips: Option<(u32, u32)>,
     },
     /// A picture: a `w:drawing` or `w:pict` inside a run.
     Image {

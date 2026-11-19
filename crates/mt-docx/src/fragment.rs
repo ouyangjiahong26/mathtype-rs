@@ -138,7 +138,7 @@ pub(crate) fn image_run(rel_id: &str, name: &str, extent: (u32, u32), doc_pr_id:
 
 /// The cached view of an embedded object: a VML shape around the preview picture, the shape
 /// Word writes for `w:object` previews.
-pub(crate) fn object_preview(rel_id: &str, extent_emu: (u32, u32), shape_id: u32) -> String {
+pub(crate) fn object_preview(rel_id: &str, extent_emu: (u32, u32), shape_id: &str) -> String {
     // The size in points, as VML style wants it (914400 EMU per inch, 72 points per inch).
     let width_pt = extent_emu.0 as f64 / 12700.0;
     let height_pt = extent_emu.1 as f64 / 12700.0;
@@ -148,8 +148,8 @@ pub(crate) fn object_preview(rel_id: &str, extent_emu: (u32, u32), shape_id: u32
     out.push_str(O);
     out.push_str("\" xmlns:r=\"");
     out.push_str(R);
-    out.push_str("\" id=\"_mt_shape_");
-    out.push_str(&shape_id.to_string());
+    out.push_str("\" id=\"");
+    escape_into(&mut out, shape_id);
     out.push_str("\" type=\"#_x0000_t75\" style=\"width:");
     out.push_str(&format!("{width_pt:.1}pt;height:{height_pt:.1}pt"));
     out.push_str("\"><v:imagedata r:id=\"");
@@ -158,17 +158,29 @@ pub(crate) fn object_preview(rel_id: &str, extent_emu: (u32, u32), shape_id: u32
     out
 }
 
-/// An embedded object run: the `w:object` markup with its OLE reference, and the original
-/// preview markup put back when there is some.
+/// An embedded object run: the `w:object` markup with its OLE reference, its natural size, and
+/// the original preview markup put back when there is some. `shape_id` names the preview shape,
+/// written to bind `o:OLEObject` to it only when such a shape exists; `object_id` names the
+/// object itself.
 pub(crate) fn object_run(
     data_rel_id: &str,
     prog_id: &str,
     preview: Option<&str>,
-    shape_id: u32,
+    shape_id: Option<&str>,
+    object_id: &str,
+    extent_twips: Option<(u32, u32)>,
 ) -> String {
     let mut out = String::from("<w:r xmlns:w=\"");
     out.push_str(W);
-    out.push_str("\"><w:object>");
+    out.push_str("\"><w:object");
+    if let Some((width, height)) = extent_twips {
+        out.push_str(" w:dxaOrig=\"");
+        out.push_str(&width.to_string());
+        out.push_str("\" w:dyaOrig=\"");
+        out.push_str(&height.to_string());
+        out.push('"');
+    }
+    out.push('>');
     if let Some(preview) = preview {
         out.push_str(preview);
     }
@@ -178,10 +190,14 @@ pub(crate) fn object_run(
     out.push_str(R);
     out.push_str("\" Type=\"Embed\" ProgID=\"");
     escape_into(&mut out, prog_id);
-    out.push_str("\" ShapeID=\"_mt_shape_");
-    out.push_str(&shape_id.to_string());
-    out.push_str("\" DrawAspect=\"Content\" ObjectID=\"_mt_object_");
-    out.push_str(&shape_id.to_string());
+    out.push('"');
+    if let Some(shape_id) = shape_id {
+        out.push_str(" ShapeID=\"");
+        escape_into(&mut out, shape_id);
+        out.push('"');
+    }
+    out.push_str(" DrawAspect=\"Content\" ObjectID=\"");
+    escape_into(&mut out, object_id);
     out.push_str("\" r:id=\"");
     escape_into(&mut out, data_rel_id);
     out.push_str("\"/></w:object></w:r>");
@@ -219,9 +235,19 @@ mod tests {
 
     #[test]
     fn object_runs_reference_their_part() {
-        let xml = object_run("rId5", "Equation.3", None, 7);
+        let xml = object_run(
+            "rId5",
+            "Equation.3",
+            None,
+            Some("_mt_shape_7"),
+            "_mt_object_7",
+            Some((1800, 800)),
+        );
         assert!(xml.contains("ProgID=\"Equation.3\""));
         assert!(xml.contains("r:id=\"rId5\""));
+        assert!(xml.contains("ShapeID=\"_mt_shape_7\""));
         assert!(xml.contains("ObjectID=\"_mt_object_7\""));
+        assert!(xml.contains("w:dxaOrig=\"1800\""));
+        assert!(xml.contains("w:dyaOrig=\"800\""));
     }
 }
