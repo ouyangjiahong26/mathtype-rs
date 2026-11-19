@@ -1,7 +1,7 @@
 //! `mathtype batch-convert`: every formula of a document to another form at once (#13).
 //!
 //! ```text
-//! mathtype batch-convert <in.docx> [--to latex|mathml|omath|png] [--mode report|replace|export]
+//! mathtype batch-convert <in.docx> [--to latex|mathml|omath|png|ole] [--mode report|replace|export]
 //!     [--dpi N] [--size pt] [--out <path>] [--json] [--dry-run]
 //! ```
 //!
@@ -43,7 +43,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         match argument {
             "--help" | "-h" => {
                 println!(
-                    "mathtype batch-convert <in.docx> [--to latex|mathml|omath|png] \
+                    "mathtype batch-convert <in.docx> [--to latex|mathml|omath|png|ole] \
                      [--mode report|replace|export] [--dpi N] [--size pt] [--out <path>] \
                      [--json] [--dry-run]\n\
                      \n\
@@ -61,8 +61,9 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             }
             "--to" => {
                 let name = value("--to")?;
-                format = TargetFormat::parse(&name)
-                    .ok_or_else(|| format!("unknown --to {name}: latex, mathml, omath, or png"))?;
+                format = TargetFormat::parse(&name).ok_or_else(|| {
+                    format!("unknown --to {name}: latex, mathml, omath, png, or ole")
+                })?;
             }
             "--mode" => {
                 let name = value("--mode")?;
@@ -92,10 +93,6 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
     let stem = file_stem(&input);
 
-    if mode == Mode::Export || mode == Mode::Report {
-        // Report mode lists converted text inline, but the report still lands somewhere.
-        mt_batch::ensure_export_dir(&export_dir(&input, &out, &stem))?;
-    }
     let options = Options {
         format,
         mode,
@@ -105,6 +102,10 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         scope: None,
     };
     options.validate()?;
+    if mode == Mode::Export || mode == Mode::Report {
+        // Report mode lists converted text inline, but the report still lands somewhere.
+        mt_batch::ensure_export_dir(&options.export_dir)?;
+    }
 
     let document = mt_docx::Document::open(&bytes)
         .map_err(|error| format!("cannot open {}: {error}", input.display()))?;

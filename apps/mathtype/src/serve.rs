@@ -276,7 +276,7 @@ fn export_html(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, 
     }
 }
 
-/// POST /batch?to=latex|mathml|omath|png&mode=report|replace|export&dpi=N&size=pt[&out=dir],
+/// POST /batch?to=latex|mathml|omath|png|ole&mode=report|replace|export&dpi=N&size=pt[&out=dir],
 /// body a .docx container: the document-level batch conversion (#13), same options as
 /// `mathtype batch-convert`.
 ///
@@ -296,7 +296,7 @@ fn batch(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, String
             None => {
                 return bad(
                     stream,
-                    format!("unknown ?to= {name}: latex, mathml, omath, or png"),
+                    format!("unknown ?to= {name}: latex, mathml, omath, png, or ole"),
                 );
             }
         },
@@ -331,11 +331,6 @@ fn batch(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, String
     let export_dir = parameter(query, "out")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("mathtype-batch"));
-    if mode != mt_batch::Mode::Replace {
-        if let Err(message) = mt_batch::ensure_export_dir(&export_dir) {
-            return bad(stream, message);
-        }
-    }
     let options = mt_batch::Options {
         format,
         mode,
@@ -344,6 +339,14 @@ fn batch(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, String
         export_dir,
         scope: None,
     };
+    if let Err(message) = options.validate() {
+        return bad(stream, message);
+    }
+    if mode != mt_batch::Mode::Replace {
+        if let Err(message) = mt_batch::ensure_export_dir(&options.export_dir) {
+            return bad(stream, message);
+        }
+    }
     let outcome = mt_batch::run(body, &options, &mut |progress| {
         // The bridge's own log is where a host watches the run go by.
         println!(

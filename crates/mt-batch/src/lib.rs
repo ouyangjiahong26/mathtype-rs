@@ -19,7 +19,7 @@
 //! * [`Mode::Export`] — the document is not modified; one product file per formula
 //!   (`eq001.tex` / `.mml` / `.omml` / `.png`) is written into the export directory.
 //! * [`Mode::Replace`] — the document is rewritten: every formula item becomes the target form
-//!   (LaTeX/MathML text run, Office Math, or an embedded picture).
+//!   (LaTeX/MathML text run, Office Math, an embedded picture, or an embedded equation object).
 //!
 //! # Scope
 //!
@@ -47,11 +47,13 @@ pub enum TargetFormat {
     OMath,
     /// A rendered PNG picture.
     Png,
+    /// An embedded equation object (an OLE compound file holding the `Equation Native` stream).
+    Ole,
 }
 
 impl TargetFormat {
     /// The name the CLI and the bridge accept.
-    pub const NAMES: [&'static str; 4] = ["latex", "mathml", "omath", "png"];
+    pub const NAMES: [&'static str; 5] = ["latex", "mathml", "omath", "png", "ole"];
 
     /// Parses a `--to` / `?to=` value.
     pub fn parse(name: &str) -> Option<Self> {
@@ -60,6 +62,7 @@ impl TargetFormat {
             "mathml" => Some(Self::MathMl),
             "omath" => Some(Self::OMath),
             "png" => Some(Self::Png),
+            "ole" => Some(Self::Ole),
             _ => None,
         }
     }
@@ -71,6 +74,7 @@ impl TargetFormat {
             Self::MathMl => "mathml",
             Self::OMath => "omath",
             Self::Png => "png",
+            Self::Ole => "ole",
         }
     }
 
@@ -81,6 +85,7 @@ impl TargetFormat {
             Self::MathMl => "MathML 文本",
             Self::OMath => "Office 原生公式",
             Self::Png => "PNG 图片",
+            Self::Ole => "MathType 嵌入对象",
         }
     }
 
@@ -91,6 +96,7 @@ impl TargetFormat {
             Self::MathMl => "mml",
             Self::OMath => "omml",
             Self::Png => "png",
+            Self::Ole => "bin",
         }
     }
 }
@@ -171,6 +177,12 @@ impl Options {
         }
         if !(MIN_SIZE..=200.0).contains(&self.size) || !self.size.is_finite() {
             return Err(format!("size must lie between {MIN_SIZE} and 200 points"));
+        }
+        if self.format == TargetFormat::Ole && self.mode == Mode::Export {
+            return Err(
+                "ole is a document object, not a product file. Use report or replace mode."
+                    .to_owned(),
+            );
         }
         Ok(())
     }
@@ -459,6 +471,131 @@ pub struct Outcome {
 /// Largest PNG a batch will allocate, matching the single-conversion CLI's guard.
 const MAX_RENDER_PIXELS: u64 = 1 << 27;
 
+/// The ProgID of a newly created equation object: MathType's own, so MathType opens it too
+/// (ADR 0003). An object that already exists keeps its own ProgID.
+const MATHTYPE_PROG_ID: &str = "Equation.DSMT4";
+
+/// The WordprocessingML namespace, declared on property elements spliced into a paragraph.
+const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+/// What a paragraph's properties already say about justification, or where justification goes
+/// when they say nothing.
+enum Justification {
+    /// The properties already carry a `jc` element.
+    Present,
+    /// Justification belongs at this offset: after the properties the schema orders before it,
+    /// and before the first one it orders after it.
+    Insert(usize),
+}
+
+/// Property elements the schema orders after justification.
+const AFTER_JUSTIFICATION: [&str; 9] = [
+    "textDirection",
+    "textAlignment",
+    "textboxTightWrap",
+    "outlineLvl",
+    "divId",
+    "cnfStyle",
+    "rPr",
+    "sectPr",
+    "pPrChange",
+];
+
+/// Reads a paragraph's property children from just past the `w:pPr` start tag and reports
+/// whether justification is already set, or the offset where it belongs.
+fn justification_slot(xml: &str, properties_start: usize) -> Option<Justification> {
+    let mut index = properties_start;
+    let mut depth = 0usize;
+    while let Some(relative) = xml[index..].find('<') {
+        let start = index + relative;
+        let rest = &xml[start..];
+        if rest.starts_with("<!--") {
+            index = start + rest.find("-->")? + 3;
+            continue;
+        }
+        let close = start + rest.find('>')?;
+        let tag = xml[start + 1..close].trim();
+        index = close + 1;
+        if tag.starts_with('?') || tag.starts_with('!') {
+            continue;
+        }
+        if tag.starts_with('/') {
+            // The closing tag of `w:pPr` itself: justification goes at the end.
+            if depth == 0 {
+                return Some(Justification::Insert(start));
+            }
+            depth -= 1;
+            continue;
+        }
+        let self_closing = tag.ends_with('/');
+        let name = tag
+            .trim_end_matches('/')
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if depth == 0 {
+            if local == "jc" {
+                return Some(Justification::Present);
+            }
+            if AFTER_JUSTIFICATION.contains(&local) {
+                return Some(Justification::Insert(start));
+            }
+        }
+        if !self_closing {
+            depth += 1;
+        }
+    }
+    None
+}
+
+/// Centres the paragraphs that held a display equation, after their contents were replaced.
+///
+/// The display form carries its centring inside the element the replacement cuts, so the
+/// paragraph has to carry it instead. A paragraph without properties gets a fresh `w:pPr`, a
+/// paragraph with properties gets `w:jc` at its schema position. Doing this after the run leaves
+/// every item coordinate and any caller-supplied `scope` untouched.
+fn centre_display_paragraphs(doc: &mut Document, blocks: &[usize]) -> Result<(), String> {
+    let mut blocks = blocks.to_vec();
+    blocks.sort_unstable();
+    blocks.dedup();
+    for block in blocks.into_iter().rev() {
+        let (open_tag_end, properties_start, empty) = {
+            let Some(mt_docx::Block::Paragraph(paragraph)) = doc.blocks().get(block) else {
+                return Err(format!("block {block} is not a paragraph"));
+            };
+            (
+                paragraph.open_tag_end,
+                paragraph.properties_open_end,
+                paragraph.text().trim().is_empty(),
+            )
+        };
+        // Centring a paragraph that also holds visible text would move that text.
+        if !empty {
+            continue;
+        }
+        let xml = format!("<w:jc xmlns:w=\"{W_NS}\" w:val=\"center\"/>");
+        match properties_start {
+            Some(properties_start) => {
+                let Some(slot) = justification_slot(doc.document_xml(), properties_start) else {
+                    return Err(format!("cannot place the alignment of block {block}"));
+                };
+                let Justification::Insert(offset) = slot else {
+                    continue;
+                };
+                doc.splice_range(offset..offset, &xml)
+                    .map_err(|error| format!("cannot centre block {block}: {error}"))?;
+            }
+            None => {
+                let properties = format!("<w:pPr xmlns:w=\"{W_NS}\">{xml}</w:pPr>");
+                doc.splice_range(open_tag_end..open_tag_end, &properties)
+                    .map_err(|error| format!("cannot centre block {block}: {error}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Executes the plan item by item.
 ///
 /// The `progress` callback is invoked before each item; returning `false` aborts the run, keeping
@@ -473,6 +610,8 @@ pub fn run(
     let mut doc =
         Document::open(bytes).map_err(|error| format!("cannot open the document: {error}"))?;
     let (mut pairs, stats) = enumerate(&doc, options);
+    let centre = options.mode == Mode::Replace && options.format == TargetFormat::Ole;
+    let mut display_blocks: Vec<usize> = Vec::new();
     let mut report = Report {
         format: options.format,
         mode: options.mode,
@@ -502,6 +641,9 @@ pub fn run(
         match convert_item(&mut doc, &equation, &item, options) {
             Ok(output) => {
                 report.succeeded += 1;
+                if centre && item.display {
+                    display_blocks.push(item.block);
+                }
                 report.entries.push(Entry {
                     index: item.index,
                     location: item.location.clone(),
@@ -520,6 +662,9 @@ pub fn run(
     // Reports read in document order whatever order the work ran in.
     report.entries.sort_by_key(|entry| entry.index);
     report.failures.sort_by_key(|failure| failure.index);
+    if centre {
+        centre_display_paragraphs(&mut doc, &display_blocks)?;
+    }
     let docx = if options.mode == Mode::Replace {
         Some(
             doc.into_bytes()
@@ -606,6 +751,31 @@ fn convert_item(
                 }
             }
         }
+        TargetFormat::Ole => match options.mode {
+            Mode::Report => Ok(match &equation.kind {
+                EquationKind::Ole { prog_id, .. } => format!(
+                    "改写原嵌入对象（ProgID {}，保留预览）",
+                    prog_id.as_deref().unwrap_or("未知")
+                ),
+                EquationKind::Omath { .. } => format!(
+                    "{MATHTYPE_PROG_ID} 嵌入对象（清单模式不写出对象，用 --mode replace 写入文档）"
+                ),
+            }),
+            Mode::Export => Err("ole 目标不支持 export 模式".to_owned()),
+            Mode::Replace => {
+                doc.replace(
+                    equation.block,
+                    equation.item,
+                    Replacement::Ole {
+                        math,
+                        prog_id: Some(MATHTYPE_PROG_ID.to_owned()),
+                        preview: None,
+                    },
+                )
+                .map_err(|error| format!("替换失败: {error}"))?;
+                Ok("已替换为 MathType 嵌入对象".to_owned())
+            }
+        },
     }
 }
 

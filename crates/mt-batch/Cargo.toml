@@ -17,4 +17,5 @@ mt-render.workspace = true
 mt-tex.workspace = true
 
 [dev-dependencies]
+mt-mtef.workspace = true
 zip = { version = "9.0", default-features = false, features = ["deflate"] }
