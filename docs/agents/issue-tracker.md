@@ -56,6 +56,18 @@ node "<merge-pr 技能目录>/scripts/mr-status.js" <MR 编号> \
 
 合并方式：`squash`。`/merge-pr` 与 `/issue-pipeline` 先取调用参数，没给时读这一行，两者都没有就用 `squash`。
 
+项目设置把“Squash commits when merging”设为 Always，并开启“Pipelines must succeed”与“All threads must be resolved”。管线未通过、出现未解决会话或 MR 关联管线仍运行时，平台拒绝合并，预检要等管线结束后再判定。
+
+`merge_method` 保持 `merge`。GitLab 的 `merge_method` 只接受 `merge`、`rebase_merge`、`ff`，取 `squash` 会被平台拒绝（HTTP 400），强制 squash 由 `squash_option=always` 完成，不要为它改 `merge_method`。
+
+设置位于仓库之外，随时可能被改回，预检时读回确认：
+
+```bash
+glab api projects/:id | jq -c '{merge_method, squash_option, only_allow_merge_if_pipeline_succeeds, only_allow_merge_if_all_discussions_are_resolved}'
+```
+
+期望输出 `{"merge_method":"merge","squash_option":"always","only_allow_merge_if_pipeline_succeeds":true,"only_allow_merge_if_all_discussions_are_resolved":true}`。
+
 ```bash
 glab mr merge <MR 编号> --squash --remove-source-branch --yes \
   --squash-message "<提交标题>"
