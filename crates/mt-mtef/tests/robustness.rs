@@ -2,7 +2,7 @@
 //! or an error, never as a panic.
 
 use mt_core::{Class, Delim, Fence, Font, Frac, FracKind, Math, Node, Sqrt};
-use mt_mtef::{MtefError, parse_bare, read_bare, write_bare};
+use mt_mtef::{MtefError, parse_bare, read, read_bare, write_bare};
 
 /// An equation that uses most of the records the writer emits.
 fn rich_equation() -> Math {
@@ -58,25 +58,82 @@ fn bare_header() -> Vec<u8> {
 }
 
 #[test]
-fn a_ruler_line_nesting_in_itself_is_rejected() {
-    // Each `TAG_LINE` with `OPT_LP_RULER` reads another record, which is another line: the
-    // recursion never enters an object list, so before the gate this looped until the stack or
-    // the input ran out.
+fn a_line_reads_the_ruler_that_follows_its_options() {
+    // A line with OPT_LP_RULER carries the ruler inline, without a record tag of its own.
     let mut bytes = bare_header();
-    for _ in 0..10_000 {
-        bytes.extend_from_slice(&[0x01, 0x02]); // TAG_LINE, OPT_LP_RULER
-    }
-    assert_eq!(read_bare(&bytes).unwrap_err(), MtefError::Nesting);
+    bytes.extend_from_slice(&[
+        0x01, 0x02, // TAG_LINE, OPT_LP_RULER
+        0x01, 0x00, 0x34, 0x12, // one left stop at 0x1234
+        0x00, // END of the line
+        0x00, // END of the equation
+    ]);
+    let parsed = read_bare(&bytes).expect("the line with its ruler reads");
+    assert!(parsed.math.body == Node::row([]));
+    assert_eq!(parsed.report.skipped, 1, "the ruler adds no content");
 }
 
 #[test]
-fn a_ruler_pile_nesting_in_itself_is_rejected() {
+fn a_pile_reads_the_ruler_that_follows_its_options() {
     let mut bytes = bare_header();
-    for _ in 0..10_000 {
-        // TAG_PILE, OPT_LP_RULER, then the two alignment bytes.
-        bytes.extend_from_slice(&[0x04, 0x02, 0x00, 0x00]);
-    }
-    assert_eq!(read_bare(&bytes).unwrap_err(), MtefError::Nesting);
+    bytes.extend_from_slice(&[
+        0x04, 0x02, // TAG_PILE, OPT_LP_RULER
+        0x02, 0x00, // halign, valign
+        0x01, 0x00, 0x34, 0x12, // one left stop at 0x1234
+        0x01, 0x00, // TAG_LINE, no options
+        0x00, // END of the line
+        0x00, // END of the pile
+        0x00, // END of the equation
+    ]);
+    let parsed = read_bare(&bytes).expect("the pile with its ruler reads");
+    assert!(matches!(
+        &parsed.math.body,
+        Node::Row(row) if matches!(row.as_slice(), [Node::Matrix(matrix)] if matrix.kind == mt_core::MatrixKind::Pile)
+    ));
+    assert_eq!(parsed.report.skipped, 1, "the ruler adds no content");
+}
+
+#[test]
+fn a_ruler_cut_short_is_rejected() {
+    let mut bytes = bare_header();
+    bytes.extend_from_slice(&[
+        0x01, 0x02, // TAG_LINE, OPT_LP_RULER
+        0x01, // one stop, whose bytes are missing
+    ]);
+    assert_eq!(read_bare(&bytes).unwrap_err(), MtefError::Truncated);
+}
+
+#[test]
+fn an_unknown_record_names_its_tag_offset_and_progress() {
+    let mut bytes = bare_header();
+    bytes.push(0x1B);
+    assert_eq!(
+        read_bare(&bytes).unwrap_err(),
+        MtefError::UnknownRecord {
+            tag: 0x1B,
+            offset: bare_header().len(),
+            records: 0,
+        }
+    );
+    assert_eq!(
+        read_bare(&bytes).unwrap_err().to_string(),
+        "unknown record tag 0x1B at offset 0x0007 after 0 records"
+    );
+}
+
+#[test]
+fn a_full_stream_offsets_the_error_from_its_start() {
+    let mut stream = vec![0u8; 28];
+    stream[..4].copy_from_slice(&28u32.to_le_bytes());
+    stream.extend_from_slice(&bare_header());
+    stream.push(0x1B);
+    let expected = MtefError::UnknownRecord {
+        tag: 0x1B,
+        offset: 28 + bare_header().len(),
+        records: 0,
+    };
+    assert_eq!(read(&stream).unwrap_err(), expected);
+    let split = mt_mtef::Stream::split(&stream).expect("the stream splits");
+    assert_eq!(split.parse().unwrap_err(), expected);
 }
 
 #[test]

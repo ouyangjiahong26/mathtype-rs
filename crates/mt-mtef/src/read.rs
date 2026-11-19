@@ -315,7 +315,9 @@ impl<'a> Parser<'a> {
     // --------------------------------------------------------------- records
 
     fn item(&mut self, lines: bool) -> Result<Item, MtefError> {
+        let offset = self.reader.pos;
         let tag = self.reader.u8()?;
+        let records = self.report.records;
         self.report.records += 1;
         match tag {
             TAG_LINE => self.line(lines),
@@ -382,7 +384,11 @@ impl<'a> Parser<'a> {
                 self.report.skipped += 1;
                 Ok(Item::Nodes(Vec::new()))
             }
-            other => Err(MtefError::UnknownRecord(other)),
+            other => Err(MtefError::UnknownRecord {
+                tag: other,
+                offset,
+                records,
+            }),
         }
     }
 
@@ -395,10 +401,9 @@ impl<'a> Parser<'a> {
             self.reader.u16()?;
         }
         if options & OPT_LP_RULER != 0 {
-            self.enter()?;
-            let result = self.item(true);
-            self.leave();
-            result?;
+            self.ruler()?;
+            self.report.records += 1;
+            self.report.skipped += 1;
         }
         if options & OPT_LINE_NULL != 0 {
             return Ok(if lines {
@@ -510,6 +515,8 @@ impl<'a> Parser<'a> {
         self.reader.u8()
     }
 
+    /// Read the tab stops of a ruler. A ruler written after a line or pile carries no tag of its
+    /// own: its stops follow the record's own fields directly.
     fn ruler(&mut self) -> Result<(), MtefError> {
         let stops = self.reader.u8()?;
         for _ in 0..stops {
@@ -875,10 +882,9 @@ impl<'a> Parser<'a> {
         let horizontal = self.reader.u8()?;
         let _vertical = self.reader.u8()?;
         if options & OPT_LP_RULER != 0 {
-            self.enter()?;
-            let result = self.item(true);
-            self.leave();
-            result?;
+            self.ruler()?;
+            self.report.records += 1;
+            self.report.skipped += 1;
         }
         let rows = self.rows()?;
         Ok(Item::Nodes(vec![Node::Matrix(Box::new(Matrix {
