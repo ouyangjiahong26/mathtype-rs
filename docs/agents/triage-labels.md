@@ -4,6 +4,8 @@
 
 | 本技能集内的标签 | 本 tracker 中的标签 | 含义 |
 | --- | --- | --- |
+| `bug` | `bug` | 缺陷报告，行为与文档或预期不符 |
+| `enhancement` | `enhancement` | 功能请求，新增或改进能力 |
 | `needs-triage` | `needs-triage` | 维护者需要评估此 issue |
 | `needs-info` | `needs-info` | 等待报告者补充更多信息 |
 | `ready-for-agent` | `ready-for-agent` | 任务要求完整，AFK agent 可直接开始 |
@@ -11,3 +13,5 @@
 | `wontfix` | `wontfix` | 不予处理 |
 
 当技能提到某个角色时（如“打上 AFK 就绪的分诊标签”），使用本表中对应的标签字符串。
+
+分类标签与状态标签同时使用：新 issue 打上 `bug` 或 `enhancement`，再打上 `needs-triage` 进入待分诊队列。

@@ -29,6 +29,40 @@ glab auth login --hostname jihulab.com
 
 之后在克隆内运行 `glab` 会自动读取 `origin`，不必重复指定项目。个人访问令牌在个人设置的“访问令牌”页创建，范围勾选 `api`。
 
+## bot 评审与 CI 读取契约
+
+`/merge-pr` 的预检用该技能自带的 `scripts/mr-status.js` 读取状态，等待期由同目录的 `scripts/mr-wait.js` 在进程内反复调用它，并读取 `merge_requests/<iid>/discussions` 判断评审会话内容变化。本仓库的取值为：
+
+- bot 用户名：`cislunarspace-bot`
+- 结论评论标题行：`## 结论`
+- 可合并判定词：`可以合并`
+- 阻塞判定词：`改掉`
+- 结论位置：`merge_requests/<iid>/notes` 中该 bot 发布的非系统评论。标题行是正文第一行非空内容，判定词取标题行之后的第一行非空内容
+- 审批：`merge_requests/<iid>/approvals` 的 `approvals_required`、`approvals_left`
+- MR 关联管线：`merge_requests/<iid>` 的 `head_pipeline.status`，不按分支查 `pipelines?ref=`
+- 未解决会话：`merge_requests/<iid>/discussions` 中任一可解决评论未解决的会话数
+
+脚本参数从本节抄：
+
+```bash
+node "<merge-pr 技能目录>/scripts/mr-status.js" <MR 编号> \
+  --bot cislunarspace-bot --conclusion-heading '## 结论' \
+  --mergeable '可以合并' --blocking '改掉'
+```
+
+两类结论都写在同一行，形如“改掉 2 条应改后可合并。”与“可以合并，另有 1 条建议不影响合并。”，按 `改掉` 优先判断。
+
+## 合并约定
+
+合并方式：`squash`。`/merge-pr` 与 `/issue-pipeline` 先取调用参数，没给时读这一行，两者都没有就用 `squash`。
+
+```bash
+glab mr merge <MR 编号> --squash --remove-source-branch --yes \
+  --squash-message "<提交标题>"
+```
+
+squash 合并后源分支不在 base 历史中，本地清理用 `git branch -D`。
+
 ## Merge request 作为分诊渠道
 
 MR 作为请求渠道：否。
