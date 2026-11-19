@@ -1,9 +1,10 @@
 //! Writing the equation tree as an equation byte stream.
 //!
-//! The writer emits a complete definition section — one encoding definition, the font
-//! definitions the named styles refer to, the equation preferences and one font style
-//! definition per extra face the tree uses — followed by the equation itself. Only fields whose
-//! meaning is established are written, and the reader undoes exactly this encoding.
+//! The writer emits a fixed definition section — two encoding definitions, the five font
+//! definitions MathType 7 writes, the equation preferences and a font definition for each extra
+//! face the equation needs — then the equation. Extra font definitions follow the preferences,
+//! and their style definitions sit at the start of the equation data. Only fields whose meaning
+//! is established are written, and the reader undoes exactly this encoding.
 
 use mt_core::{
     Char, Class, Delim, Font, FracKind, Math, MathStyle, Matrix, MatrixKind, Node, Row, Styled,
@@ -15,24 +16,35 @@ use crate::{Dimension, Preferences, StyleDef};
 
 /// The twenty-four bytes an equation object carries in front of the equation data.
 ///
-/// They describe the object's frame rather than the equation, and are written unchanged so that
+/// They describe the object's frame rather than the equation. The fourth word holds the length
+/// of the equation data, which [`with_preamble`] fills in; the rest is written unchanged so that
 /// a stream this crate produces can be embedded wherever an object written by MathType can.
 const HOST_HEADER: [u8; 24] = [
-    0x02, 0x00, 0x22, 0xC3, 0xC0, 0x00, 0x00, 0x00, 0x54, 0x00, 0xE3, 0x00, 0x50, 0xF1, 0x55, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x0C, 0x00, 0xE3, 0x00,
+    0x02, 0x00, 0x32, 0xC3, 0x00, 0x00, 0x00, 0x00, 0x34, 0x0B, 0xAA, 0x00, 0x00, 0xC7, 0x54, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xF4, 0x0A, 0xAA, 0x00,
 ];
 
 /// Length of the preamble a written stream opens with: the length field and the host header.
 pub(crate) const STREAM_HEADER_LENGTH: u32 = 28;
 
-/// A complete stream: the preamble followed by the equation data.
-pub(crate) fn stream(math: &Math) -> Vec<u8> {
-    let body = document(math);
+/// Font definitions the header block declares: Times New Roman, Symbol, Courier New, MT Extra
+/// and the CJK face. Extra faces start at the next index.
+const FIXED_FONTS: usize = 5;
+
+/// The equation data behind the preamble, with the object header's length word filled in.
+fn with_preamble(body: Vec<u8>) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + STREAM_HEADER_LENGTH as usize);
     out.extend_from_slice(&STREAM_HEADER_LENGTH.to_le_bytes());
     out.extend_from_slice(&HOST_HEADER);
     out.extend_from_slice(&body);
+    let length = u32::try_from(body.len()).unwrap_or(u32::MAX);
+    out[8..12].copy_from_slice(&length.to_le_bytes());
     out
+}
+
+/// A complete stream: the preamble followed by the equation data.
+pub(crate) fn stream(math: &Math) -> Vec<u8> {
+    with_preamble(document(math))
 }
 
 /// A bare equation byte stream, without the preamble.
@@ -80,6 +92,7 @@ pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) 
     writer.header();
     writer.definitions();
     writer.size(math.style);
+    writer.font_styles();
     writer.write_line(&Slot::Node(&body));
     writer.out.push(TAG_END);
     writer.out
@@ -88,12 +101,7 @@ pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) 
 /// A complete stream: the preamble followed by the equation data, declaring the given equation
 /// preferences.
 pub(crate) fn stream_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
-    let body = document_with_preferences(math, preferences);
-    let mut out = Vec::with_capacity(body.len() + STREAM_HEADER_LENGTH as usize);
-    out.extend_from_slice(&STREAM_HEADER_LENGTH.to_le_bytes());
-    out.extend_from_slice(&HOST_HEADER);
-    out.extend_from_slice(&body);
-    out
+    with_preamble(document_with_preferences(math, preferences))
 }
 
 /// One slot of a template: a line, or a line that is not drawn.
@@ -110,8 +118,8 @@ enum Slot<'a> {
 
 struct Writer<'a> {
     out: Vec<u8>,
-    /// Extra faces the tree uses, in first-use order. Index `i` is font definition `5 + i` and
-    /// font style `i + 1`.
+    /// Extra faces the tree uses, in first-use order. A face whose name the fixed block already
+    /// defines reuses that index; the others take indices from `FIXED_FONTS + 1` upward.
     fonts: Vec<(String, u8)>,
     /// The equation preferences the stream declares.
     prefs: &'a Preferences,
@@ -123,31 +131,53 @@ impl Writer<'_> {
     fn header(&mut self) {
         // Version, platform (Windows), product (MathType), product version and subversion,
         // application key, equation options.
-        self.out.extend_from_slice(&[5, 1, 0, 6, 5]);
-        self.out.extend_from_slice(b"DSMT6\0");
-        self.out.push(0);
+        self.out.extend_from_slice(&[5, 1, 0, 6, 9]);
+        self.out.extend_from_slice(b"DSMT4\0");
+        self.out.push(1);
     }
 
     fn definitions(&mut self) {
-        self.out.push(TAG_ENCODING_DEF);
-        self.string(DEFAULT_ENCODING);
-        for (name, encoding) in STANDARD_FONTS {
-            self.out.push(TAG_FONT_DEF);
-            self.unsigned(encoding);
-            self.string(name);
-        }
-        let extras = self.fonts.clone();
+        // The encoding and font definitions MathType 7 writes: the default encoding, the four
+        // standard faces the named styles refer to, a second encoding and the CJK face.
+        self.out.extend_from_slice(&[
+            0x13, 0x57, 0x69, 0x6e, 0x41, 0x6c, 0x6c, 0x42, 0x61, 0x73, 0x69, 0x63, 0x43, 0x6f,
+            0x64, 0x65, 0x50, 0x61, 0x67, 0x65, 0x73, 0x00, 0x11, 0x05, 0x54, 0x69, 0x6d, 0x65,
+            0x73, 0x20, 0x4e, 0x65, 0x77, 0x20, 0x52, 0x6f, 0x6d, 0x61, 0x6e, 0x00, 0x11, 0x03,
+            0x53, 0x79, 0x6d, 0x62, 0x6f, 0x6c, 0x00, 0x11, 0x05, 0x43, 0x6f, 0x75, 0x72, 0x69,
+            0x65, 0x72, 0x20, 0x4e, 0x65, 0x77, 0x00, 0x11, 0x04, 0x4d, 0x54, 0x20, 0x45, 0x78,
+            0x74, 0x72, 0x61, 0x00, 0x13, 0x57, 0x69, 0x6e, 0x41, 0x6c, 0x6c, 0x43, 0x6f, 0x64,
+            0x65, 0x50, 0x61, 0x67, 0x65, 0x73, 0x00, 0x11, 0x06, 0xcb, 0xce, 0xcc, 0xe5, 0x00,
+        ]);
+        self.preferences();
+        // The faces the tree needs beyond the standard styles follow. Their style definitions
+        // are written with the equation data, where the character typefaces refer to them.
+        let extras = std::mem::take(&mut self.fonts);
         for (name, _) in &extras {
-            self.out.push(TAG_FONT_DEF);
-            self.unsigned(ENC_FIRST_DEFINED);
-            self.string(name);
+            if fixed_font_index(name).is_none() {
+                self.out.push(TAG_FONT_DEF);
+                self.unsigned(ENC_FIRST_DEFINED);
+                self.string(name);
+            }
         }
-        for (position, (_, style)) in extras.iter().enumerate() {
+        self.fonts = extras;
+    }
+
+    /// Write the style definitions of the extra faces, at the start of the equation data. A
+    /// face the fixed block already defines reuses its font index; the others follow it.
+    fn font_styles(&mut self) {
+        let extras = std::mem::take(&mut self.fonts);
+        let mut next = FIXED_FONTS + 1;
+        for (name, style) in &extras {
+            let index = fixed_font_index(name).unwrap_or_else(|| {
+                let index = next;
+                next += 1;
+                index
+            });
             self.out.push(TAG_FONT_STYLE_DEF);
-            self.unsigned(STANDARD_FONTS.len() + 1 + position);
+            self.unsigned(index);
             self.out.push(*style);
         }
-        self.preferences();
+        self.fonts = extras;
     }
 
     fn preferences(&mut self) {
@@ -249,7 +279,9 @@ impl Writer<'_> {
                 self.node(&scripts.base);
                 match (&scripts.sub, &scripts.sup) {
                     (None, None) => {}
-                    (Some(sub), None) => self.template(27, 0, &[Slot::Node(sub)], &[]),
+                    (Some(sub), None) => {
+                        self.template(27, 0, &[Slot::Node(sub), Slot::Absent], &[])
+                    }
                     (None, Some(sup)) => {
                         self.template(28, 0, &[Slot::Absent, Slot::Node(sup)], &[])
                     }
@@ -259,9 +291,7 @@ impl Writer<'_> {
                 }
             }
             Node::Limits(limits) => {
-                let under = optional_slot(limits.under.as_ref());
-                let over = optional_slot(limits.over.as_ref());
-                self.template(23, 0, &[Slot::Node(&limits.base), under, over], &[]);
+                self.limits(&limits.base, limits.under.as_ref(), limits.over.as_ref())
             }
             Node::Fence(fence) => self.fence(fence.open, fence.close, Slot::Node(&fence.body)),
             Node::Matrix(matrix) => self.matrix(matrix),
@@ -285,9 +315,7 @@ impl Writer<'_> {
             Node::Big(big) => match &big.base {
                 Node::Char(ch) => self.big_op(big, ch.ch),
                 _ if big.sub.is_some() || big.sup.is_some() => {
-                    let under = optional_slot(big.sub.as_ref());
-                    let over = optional_slot(big.sup.as_ref());
-                    self.template(23, 0, &[Slot::Node(&big.base), under, over], &[]);
+                    self.limits(&big.base, big.sub.as_ref(), big.sup.as_ref());
                 }
                 _ => self.node(&big.base),
             },
@@ -300,6 +328,19 @@ impl Writer<'_> {
                 }
             }
         }
+    }
+
+    /// Write a limits template. The variation names the slots that are present, which is what
+    /// MathType reads; a missing slot still keeps its line so the order stays fixed.
+    fn limits(&mut self, base: &Node, under: Option<&Node>, over: Option<&Node>) {
+        let variation =
+            if under.is_some() { 0x0010 } else { 0 } | if over.is_some() { 0x0020 } else { 0 };
+        self.template(
+            23,
+            variation,
+            &[Slot::Node(base), optional_slot(under), optional_slot(over)],
+            &[],
+        );
     }
 
     /// Write a fence around a slot. A fence that draws nothing is written as a box.
@@ -359,16 +400,18 @@ impl Writer<'_> {
     }
 
     /// A table record, whose cell lines carry the writer's font definitions.
+    ///
+    /// The two vertical fields are written as 3, the value MathType 7 writes in its own matrix
+    /// records. The reader drops them, so they only matter to MathType. The middle field is the
+    /// column alignment the tree carries.
     fn matrix_record(&self, matrix: &Matrix) -> Vec<u8> {
         let columns = matrix.col_count();
         let mut out = vec![
             TAG_MATRIX,
             0,
-            // The vertical alignment within the container and the horizontal alignment of the
-            // columns; the tree carries only the horizontal one.
-            4,
+            3,
             side_value(matrix.align),
-            2,
+            3,
             matrix.row_count().min(255) as u8,
             columns.min(255) as u8,
         ];
@@ -543,10 +586,19 @@ impl Writer<'_> {
         self.out.extend_from_slice(&value.to_le_bytes());
     }
 
-    /// The typeface a character is written with. A character that is a large operator in its
-    /// own right reads back as one whatever class the tree gives it, so it is written in the
-    /// function style to keep the stream stable under a round trip.
+    /// The typeface a character is written with. Operators, relations and large operators
+    /// outside ASCII use the Symbol face, which is the face MathType draws them from. A digit in
+    /// the upright face uses the Number style, as MathType writes it. Every other face maps to
+    /// its standard typeface, or to an explicit font definition for faces without one.
     fn typeface(&self, ch: char, font: Font, class: Class) -> i32 {
+        if ch.is_ascii_digit() && font == Font::Upright {
+            return TF_NUMBER;
+        }
+        // Operators and relations, like the large operator glyphs, are drawn from the Symbol
+        // face; the text face has no glyph for most of them.
+        if is_symbol_face(ch) {
+            return TF_SYMBOL;
+        }
         let class = if class_of_char(ch) == Class::Op {
             Class::Op
         } else {
@@ -561,6 +613,17 @@ impl Writer<'_> {
                 .map_or(1, |position| position + 1);
             -(index as i32)
         })
+    }
+}
+
+/// The font index of a name the fixed definition block already declares.
+fn fixed_font_index(name: &str) -> Option<usize> {
+    match name {
+        "Times New Roman" => Some(1),
+        "Symbol" => Some(2),
+        "Courier New" => Some(3),
+        "MT Extra" => Some(4),
+        _ => None,
     }
 }
 
@@ -613,6 +676,13 @@ fn fence_template(
         (_, Some(family)) if !left && natural_side(close, family, false) => {
             (family.0, 0x0002, [Some(family.2), None])
         }
+        // A matched pair of custom glyphs is drawn by the parenthesis template with both
+        // glyphs; MathType refines the drawing by them.
+        _ if left && right && matches!((open, close), (Delim::Custom(_), Delim::Custom(_))) => (
+            1,
+            0x0003,
+            [delimiter_char(open, true), delimiter_char(close, false)],
+        ),
         _ => {
             let variation =
                 interval_code(open, true).unwrap_or(0) | interval_code(close, false).unwrap_or(0);
@@ -665,8 +735,12 @@ pub(crate) fn big_selector(ch: char) -> u8 {
 fn collect_fonts(node: &Node, fonts: &mut Vec<(String, u8)>) {
     node.walk(&mut |node| {
         let font = match node {
-            Node::Char(ch) => Some(ch.font),
-            Node::Text(text) => Some(text.font),
+            // A symbol-face character is written in the Symbol face whatever font the tree
+            // gives it, so it needs no definition of its own.
+            Node::Char(ch) if !is_symbol_face(ch.ch) => Some(ch.font),
+            Node::Char(_) => None,
+            Node::Text(text) if text.text.chars().any(|ch| !is_symbol_face(ch)) => Some(text.font),
+            Node::Text(_) => None,
             Node::Space(_) => Some(Font::Upright),
             _ => None,
         };
@@ -848,5 +922,21 @@ mod tests {
         // A unit nibble, the digits of the value, a terminator nibble, and a padding nibble to
         // fill the last byte out.
         assert_eq!(writer.out, vec![2, 0x21, 0x2F, 0x40, 0xA5, 0xF0]);
+    }
+
+    #[test]
+    fn digits_use_the_number_style() {
+        let math = Math::new(Node::row([Node::Char(Char {
+            ch: '1',
+            class: Class::Ord,
+            font: Font::Upright,
+        })]));
+        let bytes = stream(&math);
+        assert!(
+            bytes
+                .windows(4)
+                .any(|window| window == [0x02, 0x00, 0x88, 0x31]),
+            "a digit is written with typeface 8"
+        );
     }
 }

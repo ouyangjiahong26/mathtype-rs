@@ -458,7 +458,13 @@ impl<'a> Parser<'a> {
             Node::Char(mt_core::Char {
                 ch,
                 class: class_of(ch, typeface),
-                font: self.font_of(typeface),
+                // The Symbol face is the format's way of drawing operators and relations;
+                // the tree spells the same character in the text face.
+                font: if is_symbol_face(ch) {
+                    Font::Upright
+                } else {
+                    self.font_of(typeface)
+                },
             })
         };
         if options & OPT_CHAR_EMBELL != 0 {

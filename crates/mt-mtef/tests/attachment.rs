@@ -20,4 +20,12 @@ fn reads_an_equation_with_an_inline_ruler() {
 
     let again = read(&write(&parsed.math)).expect("the written equation reads");
     assert_eq!(again.math, parsed.math);
+
+    // MathType reads the equation by the length word in the object header; a stale length makes
+    // the object fail to open.
+    let written = write(&parsed.math);
+    let start = u32::from_le_bytes(written[..4].try_into().unwrap()) as usize;
+    let stated = u32::from_le_bytes(written[8..12].try_into().unwrap()) as usize;
+    assert_eq!(start, 28);
+    assert_eq!(stated, written.len() - start);
 }

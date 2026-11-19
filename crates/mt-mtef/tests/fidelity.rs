@@ -297,6 +297,13 @@ fn exception_cases() -> Vec<Case> {
                 ch('b', Class::Ord, Font::Upright),
             ]),
         ),
+        // A symbol glyph in a non-standard face is written in the Symbol face and reads back
+        // as the upright face, so no font definition for the original face survives.
+        lost(
+            "symbol glyph in a sans face",
+            ch('\u{2264}', Class::Rel, Font::SansSerif),
+            ch('\u{2264}', Class::Rel, Font::Upright),
+        ),
         lost(
             "error node",
             Node::Error("??".to_owned()),
@@ -703,8 +710,10 @@ fn exact_cases() -> Vec<Case> {
                 Node::variable('a'),
             ]),
         ),
-        // Faces: the named styles and the ones that need a font definition.
-        case(
+        // Faces: the named styles and the ones that need a font definition. The script,
+        // fraktur and double-struck faces have no installed font of their own, so they are
+        // written in the nearest standard face and read back as that face.
+        lost(
             "faces",
             Node::row([
                 ch('x', Class::Ord, Font::Upright),
@@ -721,6 +730,24 @@ fn exact_cases() -> Vec<Case> {
                 ch('x', Class::Ord, Font::Fraktur),
                 ch('x', Class::Ord, Font::BoldFraktur),
                 ch('x', Class::Ord, Font::DoubleStruck),
+                ch('x', Class::Ord, Font::Symbol),
+                ch('x', Class::Ord, Font::Extra),
+            ]),
+            Node::row([
+                ch('x', Class::Ord, Font::Upright),
+                ch('x', Class::Ord, Font::Italic),
+                ch('x', Class::Ord, Font::Bold),
+                ch('x', Class::Ord, Font::BoldItalic),
+                ch('x', Class::Ord, Font::SansSerif),
+                ch('x', Class::Ord, Font::SansSerifBold),
+                ch('x', Class::Ord, Font::SansSerifItalic),
+                ch('x', Class::Ord, Font::SansSerifBoldItalic),
+                ch('x', Class::Ord, Font::Monospace),
+                ch('x', Class::Ord, Font::Italic),
+                ch('x', Class::Ord, Font::Bold),
+                ch('x', Class::Ord, Font::Italic),
+                ch('x', Class::Ord, Font::Bold),
+                ch('x', Class::Ord, Font::Italic),
                 ch('x', Class::Ord, Font::Symbol),
                 ch('x', Class::Ord, Font::Extra),
             ]),
