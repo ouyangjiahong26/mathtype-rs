@@ -26,7 +26,7 @@ mathtype-rs 把这条链路整体重做一遍，用好几个可以独立测试�
 | 格式互通（`mt-tex`、`mt-mathml`、`mt-omml`、`mt-mtef`） | 可用。四种格式都与公式树双向转换。转换器互不调用，需要串联时由上层负责，避免出现隐式转换链。 |
 | 排版与绘制（`mt-layout`、`mt-render`） | 可用。盒子树与终端输出格式解耦，同一棵树导出 SVG 与 PNG 的结果由同一套盒子决定。位图之外另提供 EMF 矢量预览。 |
 | 文档读写（`mt-docx`） | 可用。轻索引定位段落、公式、嵌入对象与图片，只改需要改的部件，其余部件原样写回。 |
-| 批量转换（`mt-batch`） | 可用。清单、导出、替换三种模式，失败逐项记录并回调，不因单条公式失败中断整篇。 |
+| 批量转换（`mt-batch`） | 可用。清单、导出、替换三种模式，目标可为 LaTeX、MathML、Office Math、PNG 或 MathType 嵌入对象，失败逐项记录并回调，不因单条公式失败中断整篇。 |
 | 公式编号与交叉引用（`mt-numbering`） | 可用。编号由 Word 域（MACROBUTTON 加 SEQ）生成，引用是指向编号书签的 REF 域，更新域即重排，支持按章与按节复位计数器。 |
 | 网页导出（`mt-html`） | 可用。文档结构映射为 HTML，公式为行内 MathML 或 PNG，可选 MathJax 与 KaTeX 脚本，图片写进 `media/` 目录或内嵌为 data URI。 |
 | 桌面编辑器（`apps/mathtype`） | 可用。11 个常显面板与 7 个分类面板插入模板与符号，画布直接编辑并带标尺，底栏管样式、缩放与颜色，附公式库。同一份二进制还提供命令行与回环 HTTP 转换接口。 |
@@ -221,9 +221,10 @@ mathtype '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 ```bash
 mathtype batch-convert doc.docx --to latex --mode export --out out/
 mathtype batch-convert doc.docx --to omath --mode replace --json
+mathtype batch-convert doc.docx --to ole --mode replace
 ```
 
-`--mode` 取 `report`（默认，只出清单与统计，不改文档）、`export`（逐项产出文件，不改文档）、`replace`（文档内替换，默认写 `<名>-converted.docx`）。`--dry-run` 只打印预览统计，`--json` 额外写出机器可读的 `report.json`。
+`--mode` 取 `report`（默认，只出清单与统计，不改文档）、`export`（逐项产出文件，不改文档）、`replace`（文档内替换，默认写 `<名>-converted.docx`）。`--to` 取 `latex`、`mathml`、`omath`、`png`、`ole`。`ole` 把公式写成 MathType 嵌入对象，只适用于 `report` 与 `replace`，新建对象使用 `Equation.DSMT4`，不带预览图。`--dry-run` 只打印预览统计，`--json` 额外写出机器可读的 `report.json`。
 
 ### 公式编号与交叉引用
 

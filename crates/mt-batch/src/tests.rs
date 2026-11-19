@@ -23,15 +23,7 @@ fn formulas() -> Vec<&'static str> {
 
 /// Builds a .docx container: `count` Office Math paragraphs plus two broken OLE object paragraphs.
 fn fixture(count: usize) -> Vec<u8> {
-    use zip::ZipWriter;
-    use zip::write::SimpleFileOptions;
-    let mut xml = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
-         xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" \
-         xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" \
-         xmlns:o=\"urn:schemas-microsoft-com:office:office\"><w:body>",
-    );
+    let mut xml = documents_open();
     for source in formulas().into_iter().take(count) {
         let math = mt_tex::parse(source).unwrap();
         let markup = mt_omml::write(&math);
@@ -52,23 +44,99 @@ fn fixture(count: usize) -> Vec<u8> {
         <Relationship Id=\"rIdBad1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject\" Target=\"embeddings/bad1.bin\"/>\
         <Relationship Id=\"rIdBad2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject\" Target=\"embeddings/bad2.bin\"/>\
         </Relationships>";
+    pack(
+        &xml,
+        rels,
+        &[
+            ("word/embeddings/bad1.bin", b"this is not a compound file"),
+            ("word/embeddings/bad2.bin", &[0xde, 0xad, 0xbe, 0xef]),
+        ],
+    )
+}
 
+/// One inline formula inside a text paragraph and one display formula in a paragraph of its own.
+fn display_fixture() -> Vec<u8> {
+    display_fixture_with("")
+}
+
+/// The display fixture with the given paragraph properties before its display formula.
+fn display_fixture_with(properties: &str) -> Vec<u8> {
+    let mut xml = documents_open();
+    let inline = mt_omml::write(&mt_tex::parse("x^2").unwrap());
+    xml.push_str("<w:p><w:r><w:t>before </w:t></w:r>");
+    xml.push_str(&inline);
+    xml.push_str("<w:r><w:t> after</w:t></w:r></w:p>");
+    let display = mt_omml::write_paragraph(&mt_tex::parse("\\frac{a}{b}").unwrap(), Some("center"));
+    xml.push_str("<w:p>");
+    xml.push_str(properties);
+    xml.push_str(&display);
+    xml.push_str("</w:p></w:body></w:document>");
+    pack(&xml, empty_rels(), &[])
+}
+
+/// Two display formulas, each in a paragraph of its own.
+fn two_display_fixture() -> Vec<u8> {
+    let mut xml = documents_open();
+    for source in ["x^2", "\\frac{a}{b}"] {
+        let display = mt_omml::write_paragraph(&mt_tex::parse(source).unwrap(), Some("center"));
+        xml.push_str("<w:p>");
+        xml.push_str(&display);
+        xml.push_str("</w:p>");
+    }
+    xml.push_str("</w:body></w:document>");
+    pack(&xml, empty_rels(), &[])
+}
+
+/// A container holding one real equation object, with MathType's ProgID and no preview.
+fn object_fixture() -> Vec<u8> {
+    let math = mt_tex::parse("\\sqrt{2}").unwrap();
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
+    let mut xml = documents_open();
+    xml.push_str(
+        "<w:p><w:r><w:object><o:OLEObject Type=\"Embed\" ProgID=\"MathTypeRs.Equation.1\" \
+         ShapeID=\"_s1\" DrawAspect=\"Content\" ObjectID=\"_o1\" r:id=\"rIdObj1\"/></w:object></w:r></w:p>\
+         </w:body></w:document>",
+    );
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rIdObj1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject\" Target=\"embeddings/oleObject1.bin\"/>\
+        </Relationships>";
+    pack(&xml, rels, &[("word/embeddings/oleObject1.bin", &ole)])
+}
+
+/// The document root and namespaces the fixtures below start from.
+fn documents_open() -> String {
+    String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
+         xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" \
+         xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" \
+         xmlns:o=\"urn:schemas-microsoft-com:office:office\"><w:body>",
+    )
+}
+
+/// A relationship part with no relationships.
+fn empty_rels() -> &'static str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+     <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"/>"
+}
+
+/// Writes a container from the main document, its relationships, and any extra parts.
+fn pack(document_xml: &str, rels: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
+    use zip::ZipWriter;
+    use zip::write::SimpleFileOptions;
     let mut writer = ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default();
     writer.start_file("word/document.xml", options).unwrap();
-    writer.write_all(xml.as_bytes()).unwrap();
+    writer.write_all(document_xml.as_bytes()).unwrap();
     writer
         .start_file("word/_rels/document.xml.rels", options)
         .unwrap();
     writer.write_all(rels.as_bytes()).unwrap();
-    writer
-        .start_file("word/embeddings/bad1.bin", options)
-        .unwrap();
-    writer.write_all(b"this is not a compound file").unwrap();
-    writer
-        .start_file("word/embeddings/bad2.bin", options)
-        .unwrap();
-    writer.write_all(&[0xde, 0xad, 0xbe, 0xef]).unwrap();
+    for (name, bytes) in parts {
+        writer.start_file(*name, options).unwrap();
+        writer.write_all(bytes).unwrap();
+    }
     writer.finish().unwrap().into_inner()
 }
 
@@ -363,6 +431,308 @@ fn scope_limits_the_run_to_formulas_inside_it() {
     assert_eq!(outcome.report.total, 1);
     assert_eq!(outcome.report.succeeded, 1);
     drop(dir);
+}
+
+#[test]
+fn replace_mode_turns_every_formula_into_an_embedded_object() {
+    let bytes = fixture(22);
+    let dir = temp_dir("replace-ole");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert!(!outcome.report.aborted);
+    assert_eq!(outcome.report.succeeded, 22);
+    assert_eq!(outcome.report.failures.len(), 2);
+    let rewritten = outcome.docx.expect("replace mode returns the container");
+    let doc = Document::open(&rewritten).unwrap();
+    let equations = doc.equations();
+    assert_eq!(
+        equations.len(),
+        24,
+        "22 new objects plus the two broken ones"
+    );
+    for (position, equation) in equations.iter().take(22).enumerate() {
+        let mt_docx::EquationKind::Ole { prog_id, .. } = &equation.kind else {
+            panic!("equation {position} is not an object");
+        };
+        assert_eq!(prog_id.as_deref(), Some("Equation.DSMT4"));
+        let expected = mt_tex::to_latex(&mt_tex::parse(formulas()[position]).unwrap());
+        let actual = mt_tex::to_latex(equation.math.as_ref().unwrap());
+        assert_eq!(actual, expected, "equation {position} changed meaning");
+    }
+    // Every new object part holds an Equation Native stream the reader turns back into a tree.
+    let mut objects = 0;
+    for (name, part) in embedding_parts(&rewritten) {
+        let Ok(Some(stream)) = mt_mtef::read_from_ole(&part) else {
+            assert!(
+                name.ends_with("bad1.bin") || name.ends_with("bad2.bin"),
+                "{name}"
+            );
+            continue;
+        };
+        let math = mt_mtef::read(&stream).unwrap().math;
+        let _ = mt_tex::to_latex(&math);
+        objects += 1;
+    }
+    assert_eq!(objects, 22);
+    drop(dir);
+}
+
+#[test]
+fn ole_replace_keeps_inline_and_display_placement() {
+    let bytes = display_fixture();
+    let dir = temp_dir("replace-ole-display");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert_eq!(outcome.report.succeeded, 2);
+    let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+    let mt_docx::Block::Paragraph(inline) = &doc.blocks()[0] else {
+        panic!("the inline paragraph vanished");
+    };
+    let kinds: Vec<&'static str> = inline.items.iter().map(mt_docx::Item::kind).collect();
+    assert_eq!(kinds, vec!["text", "object", "text"]);
+    assert_eq!(inline.text(), "before  after");
+    let mt_docx::Block::Paragraph(display) = &doc.blocks()[1] else {
+        panic!("the display paragraph vanished");
+    };
+    let objects = display
+        .items
+        .iter()
+        .filter(|item| item.kind() == "object")
+        .count();
+    assert_eq!(objects, 1);
+    assert_eq!(display.text(), "");
+    let paragraph = &doc.document_xml()[display.range.clone()];
+    assert!(paragraph.contains("w:jc"), "{paragraph}");
+    assert!(paragraph.contains("w:val=\"center\""), "{paragraph}");
+    drop(dir);
+}
+
+#[test]
+fn ole_replace_rewrites_an_existing_object_in_place() {
+    let bytes = object_fixture();
+    let dir = temp_dir("replace-ole-existing");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert_eq!(outcome.report.succeeded, 1);
+    let rewritten = outcome.docx.unwrap();
+    let doc = Document::open(&rewritten).unwrap();
+    let equations = doc.equations();
+    assert_eq!(equations.len(), 1);
+    let mt_docx::EquationKind::Ole { prog_id, .. } = &equations[0].kind else {
+        panic!("the object did not stay an object");
+    };
+    assert_eq!(prog_id.as_deref(), Some("MathTypeRs.Equation.1"));
+    let expected = mt_tex::to_latex(&mt_tex::parse("\\sqrt{2}").unwrap());
+    assert_eq!(
+        mt_tex::to_latex(equations[0].math.as_ref().unwrap()),
+        expected
+    );
+    // The stream was rewritten inside the existing part, not added as a second one.
+    assert_eq!(embedding_parts(&rewritten).len(), 1);
+    drop(dir);
+}
+
+#[test]
+fn ole_centring_respects_paragraph_property_order() {
+    let bytes = display_fixture_with(
+        "<w:pPr><w:pStyle w:val=\"Normal\"/><w:spacing w:after=\"120\"/>\
+         <w:rPr><w:sz w:val=\"20\"/></w:rPr></w:pPr>",
+    );
+    let dir = temp_dir("replace-ole-properties");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert_eq!(outcome.report.succeeded, 2);
+    let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+    let mt_docx::Block::Paragraph(display) = &doc.blocks()[1] else {
+        panic!("the display paragraph vanished");
+    };
+    let paragraph = &doc.document_xml()[display.range.clone()];
+    let style = paragraph.find("w:pStyle").unwrap();
+    let spacing = paragraph.find("w:spacing").unwrap();
+    let justification = paragraph.find("w:jc").unwrap();
+    let run_properties = paragraph.find("<w:rPr>").unwrap();
+    assert!(
+        style < spacing && spacing < justification && justification < run_properties,
+        "w:jc is not between w:spacing and w:rPr: {paragraph}"
+    );
+    drop(dir);
+}
+
+#[test]
+fn ole_centring_appends_before_the_property_close() {
+    let bytes = display_fixture_with("<w:pPr><w:spacing w:after=\"120\"/></w:pPr>");
+    let dir = temp_dir("replace-ole-properties-tail");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+    let mt_docx::Block::Paragraph(display) = &doc.blocks()[1] else {
+        panic!("the display paragraph vanished");
+    };
+    let paragraph = &doc.document_xml()[display.range.clone()];
+    let spacing = paragraph.find("w:spacing").unwrap();
+    let justification = paragraph.find("w:jc").unwrap();
+    let close = paragraph.find("</w:pPr>").unwrap();
+    assert!(
+        spacing < justification && justification < close,
+        "w:jc is not the last property before the close tag: {paragraph}"
+    );
+    drop(dir);
+}
+
+#[test]
+fn ole_centring_keeps_an_existing_alignment() {
+    let bytes = display_fixture_with("<w:pPr><w:jc w:val=\"left\"/></w:pPr>");
+    let dir = temp_dir("replace-ole-alignment");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+    let mt_docx::Block::Paragraph(display) = &doc.blocks()[1] else {
+        panic!("the display paragraph vanished");
+    };
+    let paragraph = &doc.document_xml()[display.range.clone()];
+    assert_eq!(paragraph.matches("w:jc").count(), 1, "{paragraph}");
+    assert!(paragraph.contains("w:val=\"left\""), "{paragraph}");
+    drop(dir);
+}
+
+#[test]
+fn ole_centring_does_not_invalidate_a_scope() {
+    let bytes = two_display_fixture();
+    let doc = Document::open(&bytes).unwrap();
+    let range = {
+        let mt_docx::Block::Paragraph(paragraph) = &doc.blocks()[1] else {
+            panic!("the second paragraph vanished");
+        };
+        paragraph.items[0].edit_range()
+    };
+    let dir = temp_dir("replace-ole-scope");
+    let scoped = Options {
+        scope: Some((range.start, range.end)),
+        ..options(TargetFormat::Ole, Mode::Replace, &dir)
+    };
+    let outcome = run(&bytes, &scoped, &mut keep_going).unwrap();
+    assert_eq!(outcome.report.total, 1);
+    assert_eq!(outcome.report.succeeded, 1);
+    let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+    let mt_docx::Block::Paragraph(first) = &doc.blocks()[0] else {
+        panic!("the first paragraph vanished");
+    };
+    assert_eq!(first.items[0].kind(), "omath", "outside the scope");
+    let mt_docx::Block::Paragraph(second) = &doc.blocks()[1] else {
+        panic!("the second paragraph vanished");
+    };
+    assert!(
+        second.items.iter().any(|item| item.kind() == "object"),
+        "the scoped formula was skipped"
+    );
+    let paragraph = &doc.document_xml()[second.range.clone()];
+    assert!(paragraph.contains("w:jc"), "{paragraph}");
+    assert!(paragraph.contains("w:val=\"center\""), "{paragraph}");
+    drop(dir);
+}
+
+#[test]
+fn ole_report_names_the_progid_of_an_existing_object() {
+    let dir = temp_dir("report-ole-object");
+    let outcome = run(
+        &object_fixture(),
+        &options(TargetFormat::Ole, Mode::Report, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert_eq!(outcome.report.succeeded, 1);
+    let output = &outcome.report.entries[0].output;
+    assert!(output.contains("改写"), "{output}");
+    assert!(output.contains("MathTypeRs.Equation.1"), "{output}");
+    drop(dir);
+}
+
+#[test]
+fn ole_report_lists_the_object_without_rewriting() {
+    let bytes = display_fixture();
+    let dir = temp_dir("report-ole");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Report, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert!(outcome.docx.is_none());
+    assert_eq!(outcome.report.succeeded, 2);
+    assert!(
+        outcome
+            .report
+            .entries
+            .iter()
+            .all(|entry| entry.output.contains("Equation.DSMT4")),
+        "{:?}",
+        outcome.report.entries
+    );
+    drop(dir);
+}
+
+#[test]
+fn ole_export_is_rejected_before_the_document_is_read() {
+    let mut seen = false;
+    let error = match run(
+        b"not a document",
+        &options(
+            TargetFormat::Ole,
+            Mode::Export,
+            std::path::Path::new("/tmp"),
+        ),
+        &mut |_progress| {
+            seen = true;
+            true
+        },
+    ) {
+        Ok(_) => panic!("export mode accepted the ole target"),
+        Err(error) => error,
+    };
+    assert!(error.contains("report or replace"), "{error}");
+    assert!(!seen);
+}
+
+/// The bytes of every embedding part, by part name.
+fn embedding_parts(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).unwrap();
+    let mut parts = Vec::new();
+    for index in 0..archive.len() {
+        let mut file = archive.by_index(index).unwrap();
+        let name = file.name().unwrap().into_owned();
+        if name.starts_with("word/embeddings/") {
+            let mut contents = Vec::new();
+            file.read_to_end(&mut contents).unwrap();
+            parts.push((name, contents));
+        }
+    }
+    parts.sort_by(|left, right| left.0.cmp(&right.0));
+    parts
 }
 
 #[test]
