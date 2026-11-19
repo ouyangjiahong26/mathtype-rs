@@ -1,8 +1,19 @@
 //! Serialisation of the equation tree back to LaTeX.
 //!
-//! The output is chosen so that re-parsing it yields a tree equal to the input after
-//! [`mt_core::Node::normalize`]. In particular every macro the parser understands has a
+//! [`Flavor::Dialect`] output is chosen so that re-parsing it yields a tree equal to the input
+//! after [`mt_core::Node::normalize`]. In particular every macro the parser understands has a
 //! canonical spelling here.
+//!
+//! # Flavors
+//!
+//! [`Flavor::Standard`] targets a document that loads amsmath and amssymb and is intentionally
+//! lossy. It drops [`mt_core::Font::Symbol`] and [`mt_core::Font::Extra`], restores script
+//! letters stored in MathType's private use area as `\mathcal`, writes slashed and rule-less
+//! fractions inline, replaces a multi-column pile with `matrix`, promotes scripted set operators
+//! to the large operator, and writes arrow or custom non-delimiter fences as ordinary symbols
+//! beside the body. Characters with no standard spelling are written literally, which needs an
+//! engine that handles Unicode. Use it
+//! when the output must compile, and the dialect flavor when the tree must round trip.
 //!
 //! # Canonical forms
 //!
@@ -10,7 +21,7 @@
 //! unrelated macro (which would silently change the face on re-read) every face gets a distinct
 //! canonical control word, [`Font::SansSerifBold`] as `\mathsfbf` and [`Font::Extra`] as
 //! `\mathextra` for example; the parser accepts exactly the names this module writes. See
-//! [`font_macro`].
+//! [`push_font_wrapper`].
 //!
 //! [`mt_core::Delim::Arrow`] is written as the `→` character, matching mt-mathml and mt-omml, and
 //! is read back as `Delim::Arrow` rather than as a custom character.
@@ -37,59 +48,71 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, MathStyle,
-    Matrix, MatrixKind, Node, Side, Space, Styled, TextRun,
+    Matrix, MatrixKind, Node, Scripts, Side, Space, Styled, TextRun,
 };
 
 use crate::{parse::char_class, symbols};
 
+/// Which spelling the serialiser writes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flavor {
+    /// Canonical MathType spelling, chosen so every macro reads back to the same tree.
+    Dialect,
+    /// Standard LaTeX, chosen so the output compiles under amsmath and amssymb.
+    Standard,
+}
+
+/// [`Flavor`] plus whether the current cell is inside an `aligned` environment, the one context
+/// where [`Node::Align`] has a parseable spelling.
+#[derive(Clone, Copy)]
+struct Ctx {
+    flavor: Flavor,
+    aligned: bool,
+}
+
 /// Render a node to a LaTeX fragment.
-pub(crate) fn render_to_string(node: &Node) -> String {
+pub(crate) fn render_to_string(node: &Node, flavor: Flavor) -> String {
     let mut out = String::new();
-    render(node, &mut out, false);
+    render(
+        node,
+        &mut out,
+        Ctx {
+            flavor,
+            aligned: false,
+        },
+    );
     out
 }
 
-/// `aligned` is true while rendering inside an `aligned` environment cell, the one context where
-/// [`Node::Align`] has a parseable spelling.
-fn render(node: &Node, out: &mut String, aligned: bool) {
+fn render(node: &Node, out: &mut String, ctx: Ctx) {
     match node {
         Node::Row(row) => {
             for item in row {
-                render(item, out, aligned);
+                render(item, out, ctx);
             }
         }
-        Node::Char(ch) => render_char_node(ch, out),
+        Node::Char(ch) => render_char_node(ch, out, ctx),
         Node::Text(text) => render_text(text, out),
         Node::Space(space) => push_delim(out, space_tex(*space)),
-        Node::Frac(frac) => render_frac(frac, out, aligned),
+        Node::Frac(frac) => render_frac(frac, out, ctx),
         Node::Sqrt(sqrt) => {
             out.push_str("\\sqrt");
             if let Some(index) = &sqrt.index {
                 out.push('[');
-                render(index, out, aligned);
+                render(index, out, ctx);
                 out.push(']');
             }
-            render_always(&sqrt.radicand, out, aligned);
+            render_always(&sqrt.radicand, out, ctx);
         }
-        Node::Scripts(scripts) => {
-            render_braced(&scripts.base, out, aligned);
-            if let Some(sub) = &scripts.sub {
-                out.push('_');
-                render_braced(sub, out, aligned);
-            }
-            if let Some(sup) = &scripts.sup {
-                out.push('^');
-                render_braced(sup, out, aligned);
-            }
-        }
-        Node::Limits(limits) => render_limits(limits, out, aligned),
-        Node::Fence(fence) => render_fence(fence, out, aligned),
-        Node::Matrix(matrix) => render_matrix(matrix, out),
-        Node::Accent(accent) => render_accent(accent, out, aligned),
-        Node::Big(big) => render_big(big, out, aligned),
-        Node::Styled(styled) => render_styled(styled, out, aligned),
+        Node::Scripts(scripts) => render_scripts(scripts, out, ctx),
+        Node::Limits(limits) => render_limits(limits, out, ctx),
+        Node::Fence(fence) => render_fence(fence, out, ctx),
+        Node::Matrix(matrix) => render_matrix(matrix, out, ctx),
+        Node::Accent(accent) => render_accent(accent, out, ctx),
+        Node::Big(big) => render_big(big, out, ctx),
+        Node::Styled(styled) => render_styled(styled, out, ctx),
         Node::Align => {
-            if aligned {
+            if ctx.aligned {
                 out.push_str(" & ");
             } else {
                 // Outside an `aligned` cell there is no parseable spelling; see the module docs.
@@ -105,27 +128,58 @@ fn render(node: &Node, out: &mut String, aligned: bool) {
     }
 }
 
+fn render_scripts(scripts: &Scripts, out: &mut String, ctx: Ctx) {
+    // In standard LaTeX a set operator with a script is the large operator, not the binary one.
+    // `\cup_{c\in J}` would still draw a small cup.
+    if ctx.flavor == Flavor::Standard && (scripts.sub.is_some() || scripts.sup.is_some()) {
+        if let Node::Char(ch) = &scripts.base {
+            if let Some(name) = symbols::big_op_alternative(ch.ch) {
+                out.push('\\');
+                out.push_str(name);
+                if let Some(sub) = &scripts.sub {
+                    out.push('_');
+                    render_braced(sub, out, ctx);
+                }
+                if let Some(sup) = &scripts.sup {
+                    out.push('^');
+                    render_braced(sup, out, ctx);
+                }
+                return;
+            }
+        }
+    }
+    render_braced(&scripts.base, out, ctx);
+    if let Some(sub) = &scripts.sub {
+        out.push('_');
+        render_braced(sub, out, ctx);
+    }
+    if let Some(sup) = &scripts.sup {
+        out.push('^');
+        render_braced(sup, out, ctx);
+    }
+}
+
 /// Render `node`, wrapping it in braces when a bare rendering would not bind as one argument.
 ///
 /// A [`Node::Row`] renders as several atoms; [`Node::Scripts`] and [`Node::Big`] render as one
 /// atom followed by their own scripts. Both must be delimited, otherwise `a^{b^c}` is written
 /// `a^b^c` and rejected on re-read as a double superscript.
-fn render_braced(node: &Node, out: &mut String, aligned: bool) {
+fn render_braced(node: &Node, out: &mut String, ctx: Ctx) {
     if node.is_row() || matches!(node, Node::Scripts(_) | Node::Big(_)) {
         out.push('{');
-        render(node, out, aligned);
+        render(node, out, ctx);
         out.push('}');
     } else {
-        render(node, out, aligned);
+        render(node, out, ctx);
     }
 }
 
 /// Render a template argument, always delimited so a control word cannot absorb it and its
 /// shape (bare node versus row) is irrelevant. Re-parsing strips the braces back to the
 /// canonical form of the argument.
-fn render_always(node: &Node, out: &mut String, aligned: bool) {
+fn render_always(node: &Node, out: &mut String, ctx: Ctx) {
     out.push('{');
-    render(node, out, aligned);
+    render(node, out, ctx);
     out.push('}');
 }
 
@@ -148,10 +202,49 @@ fn push_delim(out: &mut String, text: &str) {
     }
 }
 
-fn render_char(ch: char, out: &mut String) {
+fn render_char(ch: char, out: &mut String, ctx: Ctx) {
+    // `\degree` is not defined by amsmath or amssymb, so the standard flavor writes its shape.
+    if ctx.flavor == Flavor::Standard && ch == '°' {
+        out.push_str("^{\\circ}");
+        return;
+    }
+    // In math mode `\^` and `\~` are accents that need an argument, not literal glyphs.
+    if ctx.flavor == Flavor::Standard {
+        match ch {
+            '^' => {
+                out.push_str("\\text{\\textasciicircum}");
+                return;
+            }
+            '~' => {
+                out.push_str("\\text{\\textasciitilde}");
+                return;
+            }
+            // LaTeX defines no `\omicron`. The Latin letter draws the same shape.
+            'ο' => {
+                out.push('o');
+                return;
+            }
+            _ => {}
+        }
+    }
     if let Some(name) = symbols::macro_for(ch) {
         push_macro(out, name);
-    } else if ch == '\\' {
+    } else if ctx.flavor == Flavor::Standard {
+        // mt-mathml leaves a large operator without scripts as a plain character. The symbol
+        // table does not hold it, so the large-operator table is the next spelling to try.
+        if let Some(name) = symbols::big_op_macro(ch) {
+            push_macro(out, name);
+        } else {
+            push_literal_char(ch, out);
+        }
+    } else {
+        push_literal_char(ch, out);
+    }
+}
+
+/// Write a character that has no control word, escaping the ones TeX reserves.
+fn push_literal_char(ch: char, out: &mut String) {
+    if ch == '\\' {
         // `\\` means a row separator, so a literal backslash needs its own control word.
         out.push_str("\\backslash");
     } else if matches!(ch, '{' | '}' | '$' | '%' | '&' | '#' | '_' | '^' | '~') {
@@ -185,11 +278,31 @@ fn class_macro(class: Class) -> Option<&'static str> {
 /// Render a character, wrapping it in the canonical font and class macros when it differs from
 /// what the parser would give the bare character. A character in its default font and class
 /// writes directly; anything else is wrapped so the font and class survive a re-read.
-fn render_char_node(ch: &Char, out: &mut String) {
+fn render_char_node(ch: &Char, out: &mut String, ctx: Ctx) {
+    // MathType stores script letters as private-use glyphs. The standard flavor restores the
+    // letter and its face; the dialect flavor keeps the glyph so the tree round trips.
+    let mapped;
+    let ch = match symbols::script_letter(ch.ch) {
+        Some(letter) if ctx.flavor == Flavor::Standard => {
+            mapped = Char {
+                ch: letter,
+                class: Class::Ord,
+                font: Font::Script,
+            };
+            &mapped
+        }
+        _ => ch,
+    };
     let natural = natural_class(ch.ch);
     let default_font = symbols::char_font(ch.ch);
-    if ch.class == natural && ch.font == default_font {
-        return render_char(ch.ch, out);
+    // A face with no standard counterpart is dropped rather than written with an undefined macro.
+    let font = if ctx.flavor == Flavor::Standard && matches!(ch.font, Font::Symbol | Font::Extra) {
+        default_font
+    } else {
+        ch.font
+    };
+    if ch.class == natural && font == default_font {
+        return render_char(ch.ch, out, ctx);
     }
     let mut depth = 0;
     if ch.class != natural {
@@ -199,12 +312,10 @@ fn render_char_node(ch: &Char, out: &mut String) {
             depth += 1;
         }
     }
-    if ch.font != default_font {
-        push_macro(out, font_macro(ch.font));
-        out.push('{');
-        depth += 1;
+    if font != default_font {
+        depth += push_font_wrapper(font, out, ctx.flavor, ctx.flavor == Flavor::Dialect);
     }
-    render_char(ch.ch, out);
+    render_char(ch.ch, out, ctx);
     for _ in 0..depth {
         out.push('}');
     }
@@ -252,16 +363,29 @@ fn escape_text(text: &str, out: &mut String) {
     }
 }
 
-fn render_frac(frac: &Frac, out: &mut String, aligned: bool) {
+fn render_frac(frac: &Frac, out: &mut String, ctx: Ctx) {
+    if ctx.flavor == Flavor::Standard
+        && matches!(
+            frac.kind,
+            FracKind::Linear | FracKind::Slash | FracKind::NoBar
+        )
+    {
+        // Standard LaTeX has no bevelled fraction and `\genfrac` with an empty thickness draws
+        // a rule. An inline slash matches the preview and needs no package.
+        render_braced(&frac.num, out, ctx);
+        out.push('/');
+        render_braced(&frac.den, out, ctx);
+        return;
+    }
     match frac.kind {
         FracKind::Bar => {
             out.push_str("\\frac");
         }
         FracKind::Linear => {
             out.push('{');
-            render(&frac.num, out, aligned);
+            render(&frac.num, out, ctx);
             out.push_str("}/{");
-            render(&frac.den, out, aligned);
+            render(&frac.den, out, ctx);
             out.push('}');
             return;
         }
@@ -270,11 +394,11 @@ fn render_frac(frac: &Frac, out: &mut String, aligned: bool) {
             out.push_str("\\genfrac{}{}{}{}");
         }
     }
-    render_always(&frac.num, out, aligned);
-    render_always(&frac.den, out, aligned);
+    render_always(&frac.num, out, ctx);
+    render_always(&frac.den, out, ctx);
 }
 
-fn render_fence(fence: &Fence, out: &mut String, aligned: bool) {
+fn render_fence(fence: &Fence, out: &mut String, ctx: Ctx) {
     if fence.open == Delim::Paren && fence.close == Delim::Paren {
         let inner = match &fence.body {
             Node::Row(row) if row.len() == 1 => &row[0],
@@ -283,25 +407,43 @@ fn render_fence(fence: &Fence, out: &mut String, aligned: bool) {
         if let Node::Frac(frac) = inner {
             if frac.kind == FracKind::NoBar {
                 out.push_str("\\binom");
-                render_always(&frac.num, out, aligned);
-                render_always(&frac.den, out, aligned);
+                render_always(&frac.num, out, ctx);
+                render_always(&frac.den, out, ctx);
                 return;
             }
         }
     }
+    // TeX has no horizontal arrow delimiter: `\left\rightarrow` is rejected. A custom delimiter
+    // character may have no delimiter spelling either. Write those as ordinary symbols beside the
+    // body instead, so the standard output compiles; a custom character that is a delimiter keeps
+    // the stretchy form.
+    if ctx.flavor == Flavor::Standard
+        && [fence.open, fence.close]
+            .iter()
+            .any(|delim| needs_symbol_fence(*delim))
+    {
+        if fence.open != Delim::None {
+            push_delim(out, &delim_open_tex(fence.open, ctx.flavor));
+        }
+        render(&fence.body, out, ctx);
+        if fence.close != Delim::None {
+            push_delim(out, &delim_close_tex(fence.close, ctx.flavor));
+        }
+        return;
+    }
     out.push_str("\\left");
-    push_delim(out, &delim_open_tex(fence.open));
-    render(&fence.body, out, aligned);
+    push_delim(out, &delim_open_tex(fence.open, ctx.flavor));
+    render(&fence.body, out, ctx);
     out.push_str("\\right");
-    push_delim(out, &delim_close_tex(fence.close));
+    push_delim(out, &delim_close_tex(fence.close, ctx.flavor));
 }
 
-fn render_limits(limits: &Limits, out: &mut String, aligned: bool) {
+fn render_limits(limits: &Limits, out: &mut String, ctx: Ctx) {
     if limits.under.is_none() {
         if let Some(Node::Char(ch)) = limits.over.as_ref() {
             if ch.ch == '↔' {
                 out.push_str("\\overleftrightarrow");
-                render_always(&limits.base, out, aligned);
+                render_always(&limits.base, out, ctx);
                 return;
             }
         }
@@ -309,33 +451,44 @@ fn render_limits(limits: &Limits, out: &mut String, aligned: bool) {
     match (&limits.under, &limits.over) {
         (None, Some(over)) => {
             out.push_str("\\overset");
-            render_always(over, out, aligned);
-            render_always(&limits.base, out, aligned);
+            render_always(over, out, ctx);
+            render_always(&limits.base, out, ctx);
         }
         (Some(under), None) => {
             out.push_str("\\underset");
-            render_always(under, out, aligned);
-            render_always(&limits.base, out, aligned);
+            render_always(under, out, ctx);
+            render_always(&limits.base, out, ctx);
         }
         (Some(under), Some(over)) => {
             out.push_str("\\overset");
-            render_always(over, out, aligned);
+            render_always(over, out, ctx);
             out.push('{');
             out.push_str("\\underset");
-            render_always(under, out, aligned);
-            render_always(&limits.base, out, aligned);
+            render_always(under, out, ctx);
+            render_always(&limits.base, out, ctx);
             out.push('}');
         }
-        (None, None) => render_always(&limits.base, out, aligned),
+        (None, None) => render_always(&limits.base, out, ctx),
     }
 }
 
-fn render_accent(accent: &Accent, out: &mut String, aligned: bool) {
-    push_macro(out, accent_macro(accent.kind, accent.under));
-    render_always(&accent.base, out, aligned);
+fn render_accent(accent: &Accent, out: &mut String, ctx: Ctx) {
+    push_macro(out, accent_macro(accent.kind, accent.under, ctx.flavor));
+    render_always(&accent.base, out, ctx);
 }
 
-fn accent_macro(kind: AccentKind, under: bool) -> &'static str {
+fn accent_macro(kind: AccentKind, under: bool, flavor: Flavor) -> &'static str {
+    if flavor == Flavor::Standard {
+        match kind {
+            // mathtools defines the bracket accents and MathType's paren accents have no
+            // standard macro. The horizontal decorations are the closest compiled shapes.
+            AccentKind::OverBracket => return "overline",
+            AccentKind::UnderBracket => return "underline",
+            AccentKind::OverParen => return "overbrace",
+            AccentKind::UnderParen => return "underbrace",
+            _ => {}
+        }
+    }
     match kind {
         AccentKind::Hat => "hat",
         AccentKind::WideHat => "widehat",
@@ -370,13 +523,13 @@ fn accent_macro(kind: AccentKind, under: bool) -> &'static str {
     }
 }
 
-fn render_big(big: &BigOp, out: &mut String, aligned: bool) {
+fn render_big(big: &BigOp, out: &mut String, ctx: Ctx) {
     let default_limits = match &big.base {
         Node::Char(ch) => {
             if let Some(name) = symbols::big_op_macro(ch.ch) {
                 push_macro(out, name);
             } else {
-                render_char(ch.ch, out);
+                render_char(ch.ch, out, ctx);
             }
             symbols::big_op_limits(ch.ch).unwrap_or(true)
         }
@@ -390,7 +543,7 @@ fn render_big(big: &BigOp, out: &mut String, aligned: bool) {
             }
         }
         other => {
-            render_braced(other, out, aligned);
+            render_braced(other, out, ctx);
             true
         }
     };
@@ -399,34 +552,34 @@ fn render_big(big: &BigOp, out: &mut String, aligned: bool) {
     }
     if let Some(sub) = &big.sub {
         out.push('_');
-        render_braced(sub, out, aligned);
+        render_braced(sub, out, ctx);
     }
     if let Some(sup) = &big.sup {
         out.push('^');
-        render_braced(sup, out, aligned);
+        render_braced(sup, out, ctx);
     }
 }
 
-fn render_styled(styled: &Styled, out: &mut String, aligned: bool) {
+fn render_styled(styled: &Styled, out: &mut String, ctx: Ctx) {
     // The class macro scopes the whole atom, so it wraps every other wrapper; `Op` and `Inner`
     // have no macro (module docs) and fall through.
     if let Some(name) = styled.class.and_then(class_macro) {
         push_macro(out, name);
         out.push('{');
-        render_styled_body(styled, out, aligned);
+        render_styled_body(styled, out, ctx);
         out.push('}');
         return;
     }
-    render_styled_body(styled, out, aligned);
+    render_styled_body(styled, out, ctx);
 }
 
-fn render_styled_body(styled: &Styled, out: &mut String, aligned: bool) {
+fn render_styled_body(styled: &Styled, out: &mut String, ctx: Ctx) {
     if let Some(font) = styled.font {
-        out.push('\\');
-        out.push_str(font_macro(font));
-        out.push('{');
-        render(&styled.body, out, aligned);
-        out.push('}');
+        let depth = push_font_wrapper(font, out, ctx.flavor, false);
+        render(&styled.body, out, ctx);
+        for _ in 0..depth {
+            out.push('}');
+        }
         return;
     }
     if styled.class == Some(Class::Op) {
@@ -441,14 +594,14 @@ fn render_styled_body(styled: &Styled, out: &mut String, aligned: bool) {
                 match style {
                     MathStyle::Full => {
                         out.push_str("\\dfrac");
-                        render_always(&frac.num, out, aligned);
-                        render_always(&frac.den, out, aligned);
+                        render_always(&frac.num, out, ctx);
+                        render_always(&frac.den, out, ctx);
                         return;
                     }
                     MathStyle::Text => {
                         out.push_str("\\tfrac");
-                        render_always(&frac.num, out, aligned);
-                        render_always(&frac.den, out, aligned);
+                        render_always(&frac.num, out, ctx);
+                        render_always(&frac.den, out, ctx);
                         return;
                     }
                     _ => {}
@@ -458,11 +611,11 @@ fn render_styled_body(styled: &Styled, out: &mut String, aligned: bool) {
         out.push('{');
         out.push_str(style_macro(style));
         out.push(' ');
-        render(&styled.body, out, aligned);
+        render(&styled.body, out, ctx);
         out.push('}');
         return;
     }
-    render(&styled.body, out, aligned);
+    render(&styled.body, out, ctx);
 }
 
 fn style_macro(style: MathStyle) -> &'static str {
@@ -474,36 +627,67 @@ fn style_macro(style: MathStyle) -> &'static str {
     }
 }
 
-/// Canonical control word for a font, the inverse of `parse::font_macro`.
+/// Open the macros that spell a font, returning how many braces must be closed.
 ///
-/// Names are the standard LaTeX macros where one exists and dedicated spellings elsewhere, so
-/// that every [`Font`] round trips through LaTeX instead of being folded onto another face.
-fn font_macro(font: Font) -> &'static str {
-    match font {
-        Font::DoubleStruck => "mathbb",
-        Font::Script => "mathcal",
-        Font::BoldScript => "mathbfcal",
-        Font::Fraktur => "mathfrak",
-        Font::BoldFraktur => "mathbffrak",
-        Font::Bold => "mathbf",
-        Font::Italic => "mathit",
-        Font::BoldItalic => "boldsymbol",
-        Font::Upright => "mathrm",
-        Font::SansSerif => "mathsf",
-        Font::SansSerifBold => "mathsfbf",
-        Font::SansSerifItalic => "mathsfit",
-        Font::SansSerifBoldItalic => "mathsfbfit",
-        Font::Monospace => "mathtt",
-        Font::Symbol => "mathsymbol",
-        Font::Extra => "mathextra",
+/// The dialect flavor writes the canonical control words of [`parse::font_macro`], which round
+/// trip every face. The standard flavor uses only macros amsmath, amssymb or the LaTeX kernel
+/// define, nesting a bold macro around the closest standard face when the face itself has none.
+fn push_font_wrapper(font: Font, out: &mut String, flavor: Flavor, spaced: bool) -> usize {
+    let names: &[&str] = match flavor {
+        Flavor::Dialect => match font {
+            Font::DoubleStruck => &["mathbb"],
+            Font::Script => &["mathcal"],
+            Font::BoldScript => &["mathbfcal"],
+            Font::Fraktur => &["mathfrak"],
+            Font::BoldFraktur => &["mathbffrak"],
+            Font::Bold => &["mathbf"],
+            Font::Italic => &["mathit"],
+            Font::BoldItalic => &["boldsymbol"],
+            Font::Upright => &["mathrm"],
+            Font::SansSerif => &["mathsf"],
+            Font::SansSerifBold => &["mathsfbf"],
+            Font::SansSerifItalic => &["mathsfit"],
+            Font::SansSerifBoldItalic => &["mathsfbfit"],
+            Font::Monospace => &["mathtt"],
+            Font::Symbol => &["mathsymbol"],
+            Font::Extra => &["mathextra"],
+        },
+        Flavor::Standard => match font {
+            Font::DoubleStruck => &["mathbb"],
+            Font::Script => &["mathcal"],
+            Font::BoldScript => &["boldsymbol", "mathcal"],
+            Font::Fraktur => &["mathfrak"],
+            Font::BoldFraktur => &["boldsymbol", "mathfrak"],
+            Font::Bold => &["mathbf"],
+            Font::Italic => &["mathit"],
+            Font::BoldItalic => &["boldsymbol"],
+            Font::Upright => &["mathrm"],
+            Font::SansSerif => &["mathsf"],
+            Font::SansSerifBold => &["boldsymbol", "mathsf"],
+            Font::SansSerifItalic => &["mathsf"],
+            Font::SansSerifBoldItalic => &["boldsymbol", "mathsf"],
+            Font::Monospace => &["mathtt"],
+            // Neither face has a standard counterpart, so the body keeps its own face.
+            Font::Symbol | Font::Extra => &[],
+        },
+    };
+    for name in names {
+        if spaced {
+            push_macro(out, name);
+        } else {
+            out.push('\\');
+            out.push_str(name);
+        }
+        out.push('{');
     }
+    names.len()
 }
 
-fn render_matrix(matrix: &Matrix, out: &mut String) {
+fn render_matrix(matrix: &Matrix, out: &mut String, ctx: Ctx) {
     let (name, spec) = if matrix.kind == MatrixKind::Array {
         ("array", Some(column_spec(matrix)))
     } else {
-        (environment_name(matrix), None)
+        (environment_name(matrix, ctx.flavor), None)
     };
     out.push_str("\\begin{");
     out.push_str(name);
@@ -516,6 +700,7 @@ fn render_matrix(matrix: &Matrix, out: &mut String) {
     // Inside an `aligned` row a `&` spells an alignment point, the one context where
     // `Node::Align` has a parseable spelling.
     let aligned = matrix.kind == MatrixKind::Aligned;
+    let cell_ctx = Ctx { aligned, ..ctx };
     for (row_index, row) in matrix.rows.iter().enumerate() {
         if row_index > 0 {
             out.push_str(" \\\\ ");
@@ -524,7 +709,7 @@ fn render_matrix(matrix: &Matrix, out: &mut String) {
             if cell_index > 0 {
                 out.push_str(" & ");
             }
-            render(cell, out, aligned);
+            render(cell, out, cell_ctx);
         }
     }
     out.push_str("\\end{");
@@ -532,7 +717,7 @@ fn render_matrix(matrix: &Matrix, out: &mut String) {
     out.push('}');
 }
 
-fn environment_name(matrix: &Matrix) -> &'static str {
+fn environment_name(matrix: &Matrix, flavor: Flavor) -> &'static str {
     match matrix.kind {
         MatrixKind::Matrix => match matrix.delims {
             Some((Delim::Paren, Delim::Paren)) => "pmatrix",
@@ -544,6 +729,13 @@ fn environment_name(matrix: &Matrix) -> &'static str {
         },
         MatrixKind::Cases => "cases",
         MatrixKind::Aligned => "aligned",
+        // A standard `gathered` takes one alignment column. A pile with several cells per row
+        // needs `matrix`, which accepts every `&`; nested matrices keep their own cells.
+        MatrixKind::Pile
+            if flavor == Flavor::Standard && matrix.rows.iter().any(|row| row.len() > 1) =>
+        {
+            "matrix"
+        }
         MatrixKind::Pile => "gathered",
         MatrixKind::Array | MatrixKind::LongDivision => "array",
     }
@@ -570,9 +762,9 @@ fn column_spec(matrix: &Matrix) -> String {
     std::iter::repeat_n(ch, count).collect()
 }
 
-fn delim_open_tex(delim: Delim) -> String {
+fn delim_open_tex(delim: Delim, flavor: Flavor) -> String {
     match delim {
-        Delim::Custom(ch) => return custom_delim_tex(ch),
+        Delim::Custom(ch) => return custom_delim_tex(ch, flavor),
         Delim::Paren => "(",
         Delim::Bracket => "[",
         Delim::Brace => "\\{",
@@ -582,15 +774,16 @@ fn delim_open_tex(delim: Delim) -> String {
         Delim::Floor => "\\lfloor",
         Delim::Ceil => "\\lceil",
         Delim::None => ".",
+        Delim::Arrow if flavor == Flavor::Standard => "\\rightarrow",
         Delim::Arrow => "→",
         Delim::DoubleBar => "\\|",
     }
     .to_owned()
 }
 
-fn delim_close_tex(delim: Delim) -> String {
+fn delim_close_tex(delim: Delim, flavor: Flavor) -> String {
     match delim {
-        Delim::Custom(ch) => return custom_delim_tex(ch),
+        Delim::Custom(ch) => return custom_delim_tex(ch, flavor),
         Delim::Paren => ")",
         Delim::Bracket => "]",
         Delim::Brace => "\\}",
@@ -600,14 +793,74 @@ fn delim_close_tex(delim: Delim) -> String {
         Delim::Floor => "\\rfloor",
         Delim::Ceil => "\\rceil",
         Delim::None => ".",
+        Delim::Arrow if flavor == Flavor::Standard => "\\rightarrow",
         Delim::Arrow => "→",
         Delim::DoubleBar => "\\|",
     }
     .to_owned()
 }
 
+/// Whether a fence side must be written beside the body instead of after `\left` or `\right`.
+fn needs_symbol_fence(delim: Delim) -> bool {
+    match delim {
+        Delim::Arrow => true,
+        Delim::Custom(ch) => custom_delim_spelling(ch).is_none(),
+        _ => false,
+    }
+}
+
+/// TeX delimiter spelling for a custom character, or `None` when the character cannot follow
+/// `\left` or `\right`.
+fn custom_delim_spelling(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        '(' => "(",
+        ')' => ")",
+        '[' => "[",
+        ']' => "]",
+        '{' => "\\{",
+        '}' => "\\}",
+        '|' => "|",
+        '‖' => "\\|",
+        '⟨' => "\\langle",
+        '⟩' => "\\rangle",
+        '⌊' => "\\lfloor",
+        '⌋' => "\\rfloor",
+        '⌈' => "\\lceil",
+        '⌉' => "\\rceil",
+        '/' => "/",
+        '\\' => "\\backslash",
+        '↑' => "\\uparrow",
+        '↓' => "\\downarrow",
+        '↕' => "\\updownarrow",
+        _ => return None,
+    })
+}
+
 /// LaTeX for a custom delimiter character, preferring its macro spelling.
-fn custom_delim_tex(ch: char) -> String {
+///
+/// The standard flavor reuses the character rewrites of [`render_char`] so a delimiter never
+/// writes a macro that amsmath or amssymb does not define, and escapes characters TeX reserves.
+fn custom_delim_tex(ch: char, flavor: Flavor) -> String {
+    if flavor == Flavor::Standard {
+        if let Some(spelling) = custom_delim_spelling(ch) {
+            return spelling.to_owned();
+        }
+        return match ch {
+            '°' => "\\circ".to_owned(),
+            'ο' => "o".to_owned(),
+            '^' => "\\text{\\textasciicircum}".to_owned(),
+            '~' => "\\text{\\textasciitilde}".to_owned(),
+            _ => {
+                if let Some(name) = symbols::macro_for(ch).or_else(|| symbols::big_op_macro(ch)) {
+                    format!("\\{name}")
+                } else {
+                    let mut out = String::new();
+                    push_literal_char(ch, &mut out);
+                    out
+                }
+            }
+        };
+    }
     match symbols::macro_for(ch) {
         Some(name) => format!("\\{name}"),
         None => ch.to_string(),

@@ -171,6 +171,44 @@ pub(crate) fn lookup_by_char(ch: char) -> Option<(char, Class)> {
         .map(|(_, ch, class)| (*ch, *class))
 }
 
+/// The letter a MathType private-use script glyph stands for.
+///
+/// MathType stores the script alphabet at `U+F100` in font order: uppercase `A` through `Z`,
+/// then lowercase `a` through `z`. The dialect flavor keeps the glyph, the standard flavor
+/// restores the letter and writes `\mathcal`.
+pub(crate) fn script_letter(ch: char) -> Option<char> {
+    let code = ch as u32;
+    let index = code.checked_sub(0xF100)?;
+    let letter = if index < 26 {
+        char::from_u32('A' as u32 + index)?
+    } else if index < 52 {
+        char::from_u32('a' as u32 + index - 26)?
+    } else {
+        return None;
+    };
+    Some(letter)
+}
+
+/// The large-operator macro for a character that is normally a binary set operator.
+///
+/// A script on such a character means the operator draws large: `\cup_{c\in J}` keeps the small
+/// cup, so standard LaTeX needs `\bigcup_{c\in J}`.
+pub(crate) fn big_op_alternative(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        '∪' => "bigcup",
+        '∩' => "bigcap",
+        '∨' => "bigvee",
+        '∧' => "bigwedge",
+        '⊕' => "bigoplus",
+        '⊗' => "bigotimes",
+        '⊙' => "bigodot",
+        '⨄' => "biguplus",
+        '⨆' => "bigsqcup",
+        '∐' => "coprod",
+        _ => return None,
+    })
+}
+
 /// Large operators, with a flag saying whether they take limits above and below by default.
 pub(crate) const BIG_OPS: &[(&str, char, bool)] = &[
     ("sum", '∑', true),

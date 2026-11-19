@@ -1251,3 +1251,547 @@ fn error_nodes_write_escaped_text() {
         }))])
     );
 }
+
+// ------------------------------------------------------------------ standard LaTeX output
+
+#[test]
+fn standard_output_unwraps_symbol_faces() {
+    use crate::to_latex_standard;
+    let math = parse("\\mathsymbol{\\delta}+\\mathextra{\\ell}").unwrap();
+    assert_eq!(to_latex_standard(&math), "\\delta +\\ell ");
+}
+
+#[test]
+fn standard_maps_private_use_script_letters() {
+    use crate::to_latex_standard_fragment;
+    for (glyph, expected) in [
+        ('\u{f102}', "\\mathcal{C}"),
+        ('\u{f113}', "\\mathcal{T}"),
+        ('\u{f116}', "\\mathcal{W}"),
+        ('\u{f103}', "\\mathcal{D}"),
+        ('\u{f11a}', "\\mathcal{a}"),
+    ] {
+        let node = Node::Char(Char {
+            ch: glyph,
+            class: Class::Ord,
+            font: Font::Upright,
+        });
+        assert_eq!(to_latex_standard_fragment(&node), expected, "{glyph:?}");
+    }
+}
+
+#[test]
+fn standard_writes_omicron_as_the_latin_letter() {
+    use crate::to_latex_standard;
+    let math = parse("\\omicron").unwrap();
+    assert_eq!(to_latex(&math), "\\omicron ");
+    assert_eq!(to_latex_standard(&math), "o");
+}
+
+#[test]
+fn standard_writes_slashed_fractions_inline() {
+    use crate::to_latex_standard;
+    let no_bar = parse("\\genfrac{}{}{}{}{T}{2}").unwrap();
+    assert_eq!(to_latex_standard(&no_bar), "T/2");
+
+    let slash = Math::new(frac(v('T'), sym('2', Class::Ord), FracKind::Slash));
+    assert_eq!(to_latex_standard(&slash), "T/2");
+
+    let linear = Math::new(frac(v('a'), v('b'), FracKind::Linear));
+    assert_eq!(to_latex_standard(&linear), "a/b");
+
+    let bar = parse("\\frac{T}{2}").unwrap();
+    assert_eq!(to_latex_standard(&bar), "\\frac{T}{2}");
+
+    let binomial = parse("\\binom{n}{k}").unwrap();
+    assert_eq!(to_latex_standard(&binomial), "\\binom{n}{k}");
+}
+
+#[test]
+fn standard_piles_use_an_environment_that_accepts_every_cell() {
+    use crate::to_latex_standard;
+    let multi = parse("\\begin{gathered} a & b \\\\ c & d \\end{gathered}").unwrap();
+    let latex = to_latex_standard(&multi);
+    assert!(latex.starts_with("\\begin{matrix}"), "{latex}");
+    assert!(latex.contains("a & b"), "{latex}");
+    assert!(!latex.contains("gathered"), "{latex}");
+
+    let single = parse("\\begin{gathered} a \\\\ b \\end{gathered}").unwrap();
+    assert_eq!(
+        to_latex_standard(&single),
+        "\\begin{gathered}a \\\\ b\\end{gathered}"
+    );
+
+    let nested =
+        parse("\\begin{gathered} \\begin{matrix} a & b \\end{matrix} \\end{gathered}").unwrap();
+    let latex = to_latex_standard(&nested);
+    assert!(latex.starts_with("\\begin{gathered}"), "{latex}");
+    assert!(
+        latex.contains("\\begin{matrix}a & b\\end{matrix}"),
+        "{latex}"
+    );
+}
+
+#[test]
+fn standard_promotes_scripted_set_operators() {
+    use crate::to_latex_standard;
+    let union = parse("\\cup _{c\\in J}").unwrap();
+    assert_eq!(to_latex_standard(&union), "\\bigcup_{c\\in J}");
+
+    let intersection = parse("\\cap_{i}").unwrap();
+    assert_eq!(to_latex_standard(&intersection), "\\bigcap_i");
+
+    let bare = parse("A\\cup B").unwrap();
+    assert_eq!(to_latex_standard(&bare), "A\\cup B");
+}
+
+/// Macros the standard flavor may write. Each one is defined by the LaTeX kernel, amsmath or
+/// amssymb. A new macro in the output must be added here deliberately, after checking that the
+/// standard packages define it.
+const STANDARD_MACROS: &[&str] = &[
+    // structures
+    "begin",
+    "end",
+    "frac",
+    "dfrac",
+    "tfrac",
+    "sqrt",
+    "binom",
+    "left",
+    "right",
+    "overset",
+    "underset",
+    "overleftrightarrow",
+    "limits",
+    "nolimits",
+    "operatorname",
+    "text",
+    "textbf",
+    "textit",
+    "texttt",
+    "textsf",
+    "displaystyle",
+    "textstyle",
+    "scriptstyle",
+    "scriptscriptstyle",
+    "backslash",
+    "hspace",
+    "textasciicircum",
+    "textasciitilde",
+    // classes
+    "mathord",
+    "mathbin",
+    "mathrel",
+    "mathopen",
+    "mathclose",
+    "mathpunct",
+    // fonts
+    "mathbb",
+    "mathcal",
+    "mathfrak",
+    "boldsymbol",
+    "mathbf",
+    "mathit",
+    "mathrm",
+    "mathsf",
+    "mathtt",
+    // big operators
+    "sum",
+    "prod",
+    "coprod",
+    "bigcup",
+    "bigcap",
+    "bigvee",
+    "bigwedge",
+    "bigoplus",
+    "bigotimes",
+    "bigodot",
+    "biguplus",
+    "bigsqcup",
+    "int",
+    "iint",
+    "iiint",
+    "oint",
+    // accents
+    "hat",
+    "widehat",
+    "tilde",
+    "widetilde",
+    "bar",
+    "vec",
+    "dot",
+    "ddot",
+    "dddot",
+    "breve",
+    "check",
+    "acute",
+    "grave",
+    "mathring",
+    "underline",
+    "overline",
+    "overbrace",
+    "underbrace",
+    "overrightarrow",
+    "overleftarrow",
+    "not",
+    "circ",
+    // spacing
+    "quad",
+    "qquad",
+    // named operators
+    "lim",
+    "max",
+    "min",
+    "sup",
+    "inf",
+    "det",
+    "gcd",
+    "limsup",
+    "liminf",
+    "log",
+    "ln",
+    "exp",
+    "sin",
+    "cos",
+    "tan",
+    "cot",
+    "sec",
+    "csc",
+    "arcsin",
+    "arccos",
+    "arctan",
+    "sinh",
+    "cosh",
+    "tanh",
+    // greek
+    "alpha",
+    "beta",
+    "gamma",
+    "delta",
+    "epsilon",
+    "varepsilon",
+    "zeta",
+    "eta",
+    "theta",
+    "vartheta",
+    "iota",
+    "kappa",
+    "varkappa",
+    "lambda",
+    "mu",
+    "nu",
+    "xi",
+    "pi",
+    "varpi",
+    "rho",
+    "varrho",
+    "sigma",
+    "varsigma",
+    "tau",
+    "upsilon",
+    "phi",
+    "varphi",
+    "chi",
+    "psi",
+    "omega",
+    "Gamma",
+    "Delta",
+    "Theta",
+    "Lambda",
+    "Xi",
+    "Pi",
+    "Sigma",
+    "Upsilon",
+    "Phi",
+    "Psi",
+    "Omega",
+    // ordinary symbols
+    "infty",
+    "partial",
+    "nabla",
+    "forall",
+    "exists",
+    "nexists",
+    "emptyset",
+    "varnothing",
+    "angle",
+    "aleph",
+    "hbar",
+    "ell",
+    "Re",
+    "Im",
+    "prime",
+    "ldots",
+    "cdots",
+    "vdots",
+    "ddots",
+    // binary operators and relations
+    "pm",
+    "mp",
+    "times",
+    "div",
+    "cdot",
+    "ast",
+    "star",
+    "circ",
+    "bullet",
+    "oplus",
+    "otimes",
+    "odot",
+    "setminus",
+    "cup",
+    "cap",
+    "vee",
+    "wedge",
+    "leq",
+    "le",
+    "geq",
+    "ge",
+    "neq",
+    "ne",
+    "approx",
+    "equiv",
+    "sim",
+    "simeq",
+    "cong",
+    "propto",
+    "ll",
+    "gg",
+    "subset",
+    "supset",
+    "subseteq",
+    "supseteq",
+    "in",
+    "notin",
+    "ni",
+    "perp",
+    "parallel",
+    "mid",
+    "nmid",
+    "to",
+    "rightarrow",
+    "leftarrow",
+    "leftrightarrow",
+    "Rightarrow",
+    "Leftarrow",
+    "Leftrightarrow",
+    "mapsto",
+    "uparrow",
+    "downarrow",
+    "implies",
+    "iff",
+    "lbrace",
+    "rbrace",
+    "Vert",
+    "langle",
+    "rangle",
+    "lfloor",
+    "rfloor",
+    "lceil",
+    "rceil",
+];
+
+fn macros_in(latex: &str) -> Vec<&str> {
+    let bytes = latex.as_bytes();
+    let mut names = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && bytes.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
+            let start = i + 1;
+            let mut end = start;
+            while bytes.get(end).is_some_and(u8::is_ascii_alphabetic) {
+                end += 1;
+            }
+            names.push(&latex[start..end]);
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    names
+}
+
+fn standard_samples() -> Vec<Math> {
+    let mut samples: Vec<Math> = [
+        "\\mathsymbol{\\delta}+\\mathextra{\\ell}",
+        "\\genfrac{}{}{}{}{T}{2}",
+        "\\begin{gathered} a & b \\\\ c & d \\end{gathered}",
+        "\\cup _{c\\in J}",
+        "\\frac{a}{b}+\\sqrt{x_i^2}",
+        "30\\degree",
+        "\\omicron",
+        "\\left→x\\right→",
+    ]
+    .iter()
+    .map(|input| parse(input).unwrap())
+    .collect();
+    samples.push(Math::new(Node::Char(Char {
+        ch: '\u{f102}',
+        class: Class::Ord,
+        font: Font::Upright,
+    })));
+    samples.push(Math::new(frac(v('a'), v('b'), FracKind::Slash)));
+    samples.push(Math::new(Node::Char(Char {
+        ch: '∑',
+        class: Class::Op,
+        font: Font::Upright,
+    })));
+    samples.push(Math::new(Node::Fence(Box::new(Fence {
+        open: Delim::Custom('°'),
+        close: Delim::Custom('ο'),
+        body: v('x'),
+    }))));
+    samples.push(Math::new(Node::Fence(Box::new(Fence {
+        open: Delim::Bracket,
+        close: Delim::Custom(')'),
+        body: v('x'),
+    }))));
+    samples.push(Math::new(Node::Fence(Box::new(Fence {
+        open: Delim::Custom('&'),
+        close: Delim::Custom('&'),
+        body: v('x'),
+    }))));
+    for kind in [AccentKind::OverBracket, AccentKind::UnderParen] {
+        samples.push(Math::new(Node::Accent(Box::new(Accent {
+            kind,
+            base: v('a'),
+            under: false,
+        }))));
+    }
+    for font in [
+        Font::BoldScript,
+        Font::BoldFraktur,
+        Font::SansSerifBold,
+        Font::SansSerifItalic,
+        Font::SansSerifBoldItalic,
+        Font::Monospace,
+        Font::Symbol,
+        Font::Extra,
+    ] {
+        samples.push(Math::new(Node::Styled(Box::new(Styled {
+            body: v('A'),
+            style: None,
+            font: Some(font),
+            class: None,
+        }))));
+    }
+    samples
+}
+
+#[test]
+fn standard_output_only_writes_known_macros() {
+    use crate::to_latex_standard;
+    for math in standard_samples() {
+        let latex = to_latex_standard(&math);
+        for name in macros_in(&latex) {
+            assert!(
+                STANDARD_MACROS.contains(&name),
+                "`{latex}` writes `\\{name}`, which is not in the standard macro list"
+            );
+        }
+    }
+}
+
+/// Compiles the standard output with amsmath and amssymb. Needs `pdflatex` and is ignored by
+/// default because the CI test image has no TeX. Run it with
+/// `cargo test -p mt-tex -- --ignored standard_output_compiles_with_amsmath`.
+#[test]
+#[ignore = "requires pdflatex"]
+fn standard_output_compiles_with_amsmath() {
+    use crate::to_latex_standard;
+    let mut lines = String::new();
+    for math in standard_samples() {
+        lines.push_str(&to_latex_standard(&math));
+        lines.push_str(" \\\\\n");
+    }
+    for input in CORPUS {
+        let math = parse(input).unwrap();
+        lines.push_str(&to_latex_standard(&math));
+        lines.push_str(" \\\\\n");
+    }
+    let document = format!(
+        "\\documentclass{{article}}\n\
+         \\usepackage{{amsmath}}\n\
+         \\usepackage{{amssymb}}\n\
+         \\begin{{document}}\n\
+         \\begin{{gather*}}\n\
+         {lines}\
+         \\end{{gather*}}\n\
+         \\end{{document}}\n"
+    );
+    let dir = std::env::temp_dir().join(format!("mt-tex-standard-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    std::fs::write(dir.join("main.tex"), document).expect("write document");
+    let output = std::process::Command::new("pdflatex")
+        .args([
+            "-interaction=nonstopmode",
+            "-halt-on-error",
+            "-no-shell-escape",
+            "-output-directory",
+        ])
+        .arg(&dir)
+        .arg(dir.join("main.tex"))
+        .output();
+    let result = output.expect("pdflatex must be installed to run this test");
+    let log = std::fs::read_to_string(dir.join("main.log")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        result.status.success(),
+        "standard output did not compile:\n{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        log
+    );
+}
+
+#[test]
+fn standard_writes_bare_large_operators_as_macros() {
+    use crate::to_latex_standard_fragment;
+    let node = Node::Char(Char {
+        ch: '∑',
+        class: Class::Op,
+        font: Font::Upright,
+    });
+    assert_eq!(to_latex_standard_fragment(&node), "\\sum ");
+}
+
+#[test]
+fn standard_writes_fences_without_stretchy_delimiters_when_it_must() {
+    use crate::to_latex_standard;
+    let arrow = parse("\\left→x\\right→").unwrap();
+    assert_eq!(to_latex_standard(&arrow), "\\rightarrow x\\rightarrow ");
+
+    let custom = Math::new(Node::Fence(Box::new(Fence {
+        open: Delim::Custom('°'),
+        close: Delim::Custom('ο'),
+        body: v('x'),
+    })));
+    let latex = to_latex_standard(&custom);
+    assert_eq!(latex, "\\circ xo ");
+    assert!(!latex.contains("\\left"), "{latex}");
+    assert!(!latex.contains("\\degree"), "{latex}");
+    assert!(!latex.contains("\\omicron"), "{latex}");
+
+    let half_open = Math::new(Node::Fence(Box::new(Fence {
+        open: Delim::Bracket,
+        close: Delim::Custom(')'),
+        body: v('x'),
+    })));
+    assert_eq!(to_latex_standard(&half_open), "\\left[x\\right)");
+
+    let angle = Math::new(Node::Fence(Box::new(Fence {
+        open: Delim::Custom('⟨'),
+        close: Delim::Custom('⟩'),
+        body: v('x'),
+    })));
+    assert_eq!(
+        to_latex_standard(&angle),
+        "\\left\\langle x\\right\\rangle "
+    );
+
+    let escaped = Math::new(Node::Fence(Box::new(Fence {
+        open: Delim::Custom('&'),
+        close: Delim::Custom('&'),
+        body: v('x'),
+    })));
+    assert_eq!(to_latex_standard(&escaped), "\\&x\\&");
+}
