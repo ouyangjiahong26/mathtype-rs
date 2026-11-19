@@ -172,12 +172,15 @@ impl Stream {
 
     /// Read the equation data of the stream.
     pub fn parse(&self) -> Result<Math, MtefError> {
-        parse_bare(&self.body)
+        self.read().map(|parsed| parsed.math)
     }
 
     /// Read the equation and everything the stream says about itself.
+    ///
+    /// An error that names a position reports it from the start of the whole stream, header
+    /// included.
     pub fn read(&self) -> Result<Parsed, MtefError> {
-        read_bare(&self.body)
+        read_bare(&self.body).map_err(|error| error.shifted(self.preamble.len()))
     }
 }
 
@@ -398,7 +401,15 @@ pub enum MtefError {
     /// The header does not say where the equation data starts.
     Header,
     /// A record tag that is neither defined nor carries its own length.
-    UnknownRecord(u8),
+    UnknownRecord {
+        /// The unrecognized tag.
+        tag: u8,
+        /// Position of the tag from the start of the stream, or from the start of the bare
+        /// equation data when reading a body.
+        offset: usize,
+        /// Records read before the tag.
+        records: usize,
+    },
     /// The object lists nest deeper than the reader accepts.
     Nesting,
     /// The compound file around the equation could not be read or written.
@@ -415,15 +426,39 @@ impl fmt::Display for MtefError {
             MtefError::Header => {
                 f.write_str("the stream header does not give the offset of the equation data")
             }
-            MtefError::UnknownRecord(tag) => write!(f, "unknown record tag {tag:#04X}"),
+            MtefError::UnknownRecord {
+                tag,
+                offset,
+                records,
+            } => write!(
+                f,
+                "unknown record tag {tag:#04X} at offset {offset:#06X} after {records} records"
+            ),
             MtefError::Nesting => f.write_str("the object lists nest too deeply"),
             MtefError::Ole(reason) => write!(f, "compound file error: {reason}"),
         }
     }
 }
 
-impl std::error::Error for MtefError {}
+impl MtefError {
+    /// Move the position an error names from the equation data into the whole stream.
+    fn shifted(self, base: usize) -> Self {
+        match self {
+            MtefError::UnknownRecord {
+                tag,
+                offset,
+                records,
+            } => MtefError::UnknownRecord {
+                tag,
+                offset: offset.saturating_add(base),
+                records,
+            },
+            other => other,
+        }
+    }
+}
 
+impl std::error::Error for MtefError {}
 impl From<std::io::Error> for MtefError {
     fn from(error: std::io::Error) -> Self {
         MtefError::Ole(error.to_string())
