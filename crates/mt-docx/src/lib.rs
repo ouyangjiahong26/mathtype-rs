@@ -601,12 +601,22 @@ impl Document {
                 }
             }
         }
-        // No usable object behind the item: a new minimal one.
-        self.create_equation_object(
+        // No usable object behind the item: a new minimal one. An existing object's own preview
+        // markup still shows the equation and its size is what the old object claimed, so put
+        // both back rather than leaving an unreferenced picture behind.
+        let mut object = self.create_equation_object(
             math,
             wanted_prog_id.unwrap_or(DEFAULT_PROG_ID),
             wanted_preview,
-        )
+        )?;
+        if object.preview.is_none() {
+            if let Some(range) = target.preview_range.clone() {
+                object.preview = Some(self.xml[range].to_owned());
+                object.shape_id = target.shape_id.clone();
+                object.extent_twips = target.extent_twips;
+            }
+        }
+        Ok(object)
     }
 
     /// Creates a fresh equation object — a compound-file part holding `math`, an optional

@@ -784,3 +784,86 @@ fn generated_shape_ids_avoid_existing_ones() {
     let shape_id = attribute_after(document.document_xml(), "<v:shape", "id");
     assert_ne!(shape_id, "_mt_shape_1000", "the taken id is skipped");
 }
+
+/// A document whose object names a preview and an embedding part that is not in the package.
+fn object_with_a_missing_part() -> Vec<u8> {
+    let document = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
+        xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" \
+        xmlns:o=\"urn:schemas-microsoft-com:office:office\"><w:body><w:p><w:r>\
+        <w:object w:dxaOrig=\"240\" w:dyaOrig=\"120\">\
+        <v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" id=\"keep-shape\" \
+        type=\"#_x0000_t75\" style=\"width:12.0pt;height:6.0pt\">\
+        <v:imagedata r:id=\"rIdImg\" o:title=\"\"/></v:shape>\
+        <o:OLEObject Type=\"Embed\" ProgID=\"Equation.3\" ShapeID=\"keep-shape\" \
+        DrawAspect=\"Content\" ObjectID=\"_old\" r:id=\"rIdOle\"/></w:object>\
+        </w:r></w:p></w:body></w:document>";
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rIdOle\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject\" Target=\"embeddings/missing.bin\"/>\
+        <Relationship Id=\"rIdImg\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image1.png\"/>\
+        </Relationships>";
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+        <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+        <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+        <Default Extension=\"png\" ContentType=\"image/png\"/>\
+        <Default Extension=\"bin\" ContentType=\"application/vnd.openxmlformats-officedocument.oleObject\"/>\
+        <Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>";
+    util::build_docx(&[
+        ("[Content_Types].xml", content_types.as_bytes().to_vec()),
+        (
+            "_rels/.rels",
+            b"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+              <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+              <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"
+                .to_vec(),
+        ),
+        ("word/document.xml", document.as_bytes().to_vec()),
+        ("word/_rels/document.xml.rels", rels.as_bytes().to_vec()),
+        ("word/media/image1.png", util::PNG.to_vec()),
+    ])
+}
+
+/// An object whose data part is missing falls back to a new object and keeps its preview.
+#[test]
+fn an_unrewritable_object_keeps_its_preview() {
+    let mut document = open(&object_with_a_missing_part());
+    let equation = document.equations().into_iter().next().expect("an object");
+    document
+        .replace(
+            equation.block,
+            equation.item,
+            Replacement::Ole {
+                math: parse_tex("x+1").unwrap(),
+                prog_id: None,
+                preview: None,
+            },
+        )
+        .expect("the object is replaced");
+
+    let xml = document.document_xml().to_owned();
+    assert!(xml.contains("v:imagedata r:id=\"rIdImg\""), "{xml}");
+    assert!(xml.contains("id=\"keep-shape\""), "{xml}");
+    assert!(xml.contains("ShapeID=\"keep-shape\""), "{xml}");
+    assert!(xml.contains("w:dxaOrig=\"240\""), "{xml}");
+    assert!(xml.contains("w:dyaOrig=\"120\""), "{xml}");
+
+    let written = document.into_bytes().expect("written");
+    let parts = parts_of(&written);
+    assert!(
+        parts
+            .iter()
+            .any(|(name, _)| name.starts_with("word/embeddings/oleObject")),
+        "a new object part was created"
+    );
+    assert_eq!(
+        parts
+            .iter()
+            .find(|(name, _)| name == "word/media/image1.png")
+            .expect("the preview part")
+            .1,
+        util::PNG,
+        "the original picture is untouched"
+    );
+}
