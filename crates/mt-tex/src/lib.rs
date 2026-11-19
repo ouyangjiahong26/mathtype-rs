@@ -34,5 +34,25 @@ pub fn to_latex(math: &Math) -> String {
 
 /// Serialise a single node to a LaTeX fragment.
 pub fn to_latex_fragment(node: &Node) -> String {
-    latex::render_to_string(node)
+    latex::render_to_string(node, latex::Flavor::Dialect)
+}
+
+/// Serialise a whole equation to standard LaTeX that compiles under amsmath and amssymb.
+///
+/// Unlike [`to_latex`], which keeps MathType spellings so every face and fraction round trips,
+/// this output drops faces with no standard macro, restores script letters stored in MathType's
+/// private use area, writes fractions and piles in their standard forms, and promotes set
+/// operators with scripts to the large operator. The wrapping rule matches [`to_latex`].
+pub fn to_latex_standard(math: &Math) -> String {
+    let fragment = to_latex_standard_fragment(&math.body);
+    if math.style == MathStyle::Full {
+        fragment
+    } else {
+        format!("${fragment}$")
+    }
+}
+
+/// Serialise a single node to a standard LaTeX fragment.
+pub fn to_latex_standard_fragment(node: &Node) -> String {
+    latex::render_to_string(node, latex::Flavor::Standard)
 }
