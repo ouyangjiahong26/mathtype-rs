@@ -55,6 +55,7 @@ pub(crate) const STYLE_ITALIC: u8 = 0x02;
 pub(crate) const TF_TEXT: i32 = 1;
 pub(crate) const TF_FUNCTION: i32 = 2;
 pub(crate) const TF_VARIABLE: i32 = 3;
+pub(crate) const TF_NUMBER: i32 = 8;
 pub(crate) const TF_LCGREEK: i32 = 4;
 pub(crate) const TF_SYMBOL: i32 = 6;
 pub(crate) const TF_VECTOR: i32 = 7;
@@ -64,23 +65,8 @@ pub(crate) const TF_EXPAND: i32 = 22;
 /// Typeface of characters used as explicit horizontal space.
 pub(crate) const TF_SPACE: i32 = 24;
 
-/// Indices of the encodings every stream has without a definition record.
-pub(crate) const ENC_SYMBOL: usize = 3;
-pub(crate) const ENC_MT_EXTRA: usize = 4;
 /// Index the first `ENCODING_DEF` record in a stream receives.
 pub(crate) const ENC_FIRST_DEFINED: usize = 5;
-
-/// Encoding this crate writes its font definitions in.
-pub(crate) const DEFAULT_ENCODING: &str = "WinAllBasicCodePages";
-
-/// Fonts every written stream defines, in this order, so that the standard styles can refer to
-/// them by index.
-pub(crate) const STANDARD_FONTS: [(&str, usize); 4] = [
-    ("Times New Roman", ENC_FIRST_DEFINED),
-    ("Symbol", ENC_SYMBOL),
-    ("Courier New", ENC_FIRST_DEFINED),
-    ("MT Extra", ENC_MT_EXTRA),
-];
 
 /// The font name and character style a face outside the standard styles is defined with.
 ///
@@ -96,9 +82,6 @@ pub(crate) fn explicit_font(font: Font) -> (&'static str, u8) {
         | Font::SansSerifItalic
         | Font::SansSerifBoldItalic => "Arial",
         Font::Monospace => "Courier New",
-        Font::Script | Font::BoldScript => "MT Script",
-        Font::Fraktur | Font::BoldFraktur => "MT Fraktur",
-        Font::DoubleStruck => "MT DoubleStruck",
         _ => "Times New Roman",
     };
     (name, bits)
@@ -158,6 +141,7 @@ pub(crate) fn style_font(typeface: i32) -> Font {
 pub(crate) fn standard_typeface(font: Font, class: Class) -> Option<i32> {
     Some(match font {
         Font::Italic => TF_VARIABLE,
+        Font::Bold => TF_VECTOR,
         Font::Upright => {
             if class == Class::Op {
                 TF_FUNCTION
@@ -167,6 +151,10 @@ pub(crate) fn standard_typeface(font: Font, class: Class) -> Option<i32> {
         }
         Font::Symbol => TF_SYMBOL,
         Font::Extra => TF_MTEXTRA,
+        // The MathType faces for script, fraktur and double-struck are not installed
+        // everywhere; their letters are written in the nearest standard face instead.
+        Font::Script | Font::Fraktur | Font::DoubleStruck => TF_VARIABLE,
+        Font::BoldScript | Font::BoldFraktur => TF_VECTOR,
         _ => return None,
     })
 }
@@ -223,6 +211,28 @@ pub(crate) fn class_of(ch: char, typeface: i32) -> Class {
     } else {
         class_of_char(ch)
     }
+}
+
+/// Whether MathType draws the character from the Symbol face: operators, relations and the
+/// ordinary symbols the text face has no glyph for.
+pub(crate) fn is_symbol_face(ch: char) -> bool {
+    if ch.is_ascii() {
+        return false;
+    }
+    is_large_op(ch)
+        || matches!(class_of_char(ch), Class::Bin | Class::Rel)
+        || matches!(
+            ch,
+            '\u{2205}'
+                | '\u{221E}'
+                | '\u{2202}'
+                | '\u{2207}'
+                | '\u{210F}'
+                | '\u{2113}'
+                | '\u{2135}'
+                | '\u{2118}'
+                | '\u{2220}'
+        )
 }
 
 /// The character a typesize record stands for, used when a template carries no operator glyph.
