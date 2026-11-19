@@ -737,14 +737,7 @@ fn convert_item(
                     Ok(name)
                 }
                 Mode::Replace => {
-                    let emu = pixels_to_emu(width, height, options.dpi);
-                    let data = mt_docx::ImageData {
-                        bytes,
-                        extension: "png".to_owned(),
-                        content_type: "image/png".to_owned(),
-                        name: format!("equation-{}", item.index),
-                        extent_emu: emu,
-                    };
+                    let data = image_data(bytes, width, height, item, options);
                     doc.replace(equation.block, equation.item, Replacement::Image(data))
                         .map_err(|error| format!("替换失败: {error}"))?;
                     Ok(format!("已替换为图片 {width}×{height} px").to_string())
@@ -763,17 +756,30 @@ fn convert_item(
             }),
             Mode::Export => Err("ole 目标不支持 export 模式".to_owned()),
             Mode::Replace => {
+                // A new object needs a picture for hosts to show before activation. An existing
+                // object keeps its own preview and size when its part is rewritten, so no picture
+                // is rendered for it.
+                let (preview, note) = match &equation.kind {
+                    EquationKind::Omath { .. } => {
+                        let (bytes, width, height) = render_png(&math, options)?;
+                        (
+                            Some(image_data(bytes, width, height, item, options)),
+                            format!("，预览 {width}×{height} px"),
+                        )
+                    }
+                    EquationKind::Ole { .. } => (None, String::new()),
+                };
                 doc.replace(
                     equation.block,
                     equation.item,
                     Replacement::Ole {
                         math,
                         prog_id: Some(MATHTYPE_PROG_ID.to_owned()),
-                        preview: None,
+                        preview,
                     },
                 )
                 .map_err(|error| format!("替换失败: {error}"))?;
-                Ok("已替换为 MathType 嵌入对象".to_owned())
+                Ok(format!("已替换为 MathType 嵌入对象{note}"))
             }
         },
     }
@@ -815,6 +821,24 @@ fn export_text(
 /// `eq001.tex`, zero-padded so the files sort in document order.
 fn product_name(item: &PlanItem, extension: &str) -> String {
     format!("eq{:03}.{extension}", item.index)
+}
+
+/// The picture a replaced formula becomes: PNG bytes, its extent in EMUs, and its name. The name
+/// is used by picture replacement; an object replacement uses only the bytes and extent.
+fn image_data(
+    bytes: Vec<u8>,
+    width: u32,
+    height: u32,
+    item: &PlanItem,
+    options: &Options,
+) -> mt_docx::ImageData {
+    mt_docx::ImageData {
+        bytes,
+        extension: "png".to_owned(),
+        content_type: "image/png".to_owned(),
+        name: format!("equation-{}", item.index),
+        extent_emu: pixels_to_emu(width, height, options.dpi),
+    }
 }
 
 /// Renders one tree to PNG bytes and its pixel size.

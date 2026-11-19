@@ -760,3 +760,158 @@ fn json_report_escapes_and_lists_everything() {
     assert!(json.contains("\\n"), "{json}");
     let _ = (report.format, report.mode);
 }
+
+/// A 1×1 transparent PNG.
+const TINY_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x62, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+];
+
+/// A container holding one equation object with a preview picture and an explicit size.
+fn object_with_preview_fixture() -> Vec<u8> {
+    let math = mt_tex::parse("\\sqrt{2}").unwrap();
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
+    let mut xml = documents_open();
+    xml.push_str(
+        "<w:p><w:r><w:object w:dxaOrig=\"240\" w:dyaOrig=\"120\">\
+         <v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" \
+         xmlns:o=\"urn:schemas-microsoft-com:office:office\" \
+         xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" \
+         id=\"_s1\" type=\"#_x0000_t75\" style=\"width:12.0pt;height:6.0pt\">\
+         <v:imagedata r:id=\"rIdImg\" o:title=\"\"/></v:shape>\
+         <o:OLEObject Type=\"Embed\" ProgID=\"MathTypeRs.Equation.1\" ShapeID=\"_s1\" \
+         DrawAspect=\"Content\" ObjectID=\"_o1\" r:id=\"rIdObj1\"/></w:object></w:r></w:p>\
+         </w:body></w:document>",
+    );
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rIdObj1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject\" Target=\"embeddings/oleObject1.bin\"/>\
+        <Relationship Id=\"rIdImg\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image1.png\"/>\
+        </Relationships>";
+    pack(
+        &xml,
+        rels,
+        &[
+            ("word/embeddings/oleObject1.bin", &ole),
+            ("word/media/image1.png", TINY_PNG),
+        ],
+    )
+}
+
+/// Every media part's bytes, by part name.
+fn media_parts(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).unwrap();
+    let mut parts = Vec::new();
+    for index in 0..archive.len() {
+        let mut file = archive.by_index(index).unwrap();
+        let name = file.name().unwrap().into_owned();
+        if name.starts_with("word/media/") {
+            let mut contents = Vec::new();
+            file.read_to_end(&mut contents).unwrap();
+            parts.push((name, contents));
+        }
+    }
+    parts.sort_by(|left, right| left.0.cmp(&right.0));
+    parts
+}
+
+/// The value of `attribute` in `markup`, the first occurrence.
+fn attribute_in(markup: &str, attribute: &str) -> String {
+    let opener = format!("{attribute}=\"");
+    let at = markup.find(&opener).expect("the attribute is present") + opener.len();
+    let rest = &markup[at..];
+    let end = rest.find('"').expect("the attribute closes");
+    rest[..end].to_owned()
+}
+
+/// New objects carry a rendered PNG whose size the shape and the object agree on.
+#[test]
+fn ole_replace_writes_a_preview_with_a_matching_size() {
+    let bytes = fixture(2);
+    let dir = temp_dir("replace-ole-preview");
+    let options = options(TargetFormat::Ole, Mode::Replace, &dir);
+    let outcome = run(&bytes, &options, &mut keep_going).unwrap();
+    assert_eq!(outcome.report.succeeded, 2);
+    let rewritten = outcome.docx.expect("replace mode returns the container");
+
+    let media = media_parts(&rewritten);
+    assert_eq!(media.len(), 2, "one picture per new object");
+    let doc = Document::open(&rewritten).unwrap();
+    let equations = doc.equations();
+    for (position, equation) in equations.iter().take(2).enumerate() {
+        let mt_docx::Block::Paragraph(paragraph) = &doc.blocks()[equation.block] else {
+            panic!("not a paragraph");
+        };
+        let mt_docx::Item::Object {
+            range,
+            preview_rel_id,
+            ..
+        } = &paragraph.items[equation.item]
+        else {
+            panic!("equation {position} is not an object");
+        };
+        let markup = &doc.document_xml()[range.clone()];
+        let relationship = preview_rel_id.as_deref().expect("a preview relationship");
+        let part = doc
+            .relationship_part(relationship)
+            .expect("the part resolves");
+        let picture = doc.part(&part).expect("the part reads").expect("the part");
+        assert_eq!(&picture[..4], b"\x89PNG", "the preview is a PNG");
+        let width = u32::from_be_bytes(picture[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(picture[20..24].try_into().unwrap());
+        let twips =
+            |pixels: u32| (f64::from(pixels) * 914400.0 / options.dpi / 635.0).round() as u32;
+        assert_eq!(
+            attribute_in(markup, "w:dxaOrig"),
+            twips(width).to_string(),
+            "object width agrees with the picture"
+        );
+        assert_eq!(
+            attribute_in(markup, "w:dyaOrig"),
+            twips(height).to_string(),
+            "object height agrees with the picture"
+        );
+        let points = |pixels: u32| f64::from(pixels) * 72.0 / options.dpi;
+        assert!(
+            markup.contains(&format!("width:{:.1}pt", points(width))),
+            "shape width agrees with the picture: {markup}"
+        );
+        assert!(
+            markup.contains(&format!("height:{:.1}pt", points(height))),
+            "shape height agrees with the picture: {markup}"
+        );
+    }
+    drop(dir);
+}
+
+/// Rewriting an existing object keeps its preview picture and original size.
+#[test]
+fn ole_replace_preserves_an_existing_object_preview() {
+    let bytes = object_with_preview_fixture();
+    let dir = temp_dir("replace-ole-preview-existing");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert_eq!(outcome.report.succeeded, 1);
+    let rewritten = outcome.docx.expect("replace mode returns the container");
+    let media = media_parts(&rewritten);
+    assert_eq!(media.len(), 1, "no second picture was added");
+    assert_eq!(media[0].1, TINY_PNG, "the original picture is untouched");
+
+    let doc = Document::open(&rewritten).unwrap();
+    let xml = doc.document_xml();
+    assert!(xml.contains("w:dxaOrig=\"240\""), "{xml}");
+    assert!(xml.contains("w:dyaOrig=\"120\""), "{xml}");
+    assert!(xml.contains("id=\"_s1\""), "{xml}");
+    assert!(xml.contains("ShapeID=\"_s1\""), "{xml}");
+    assert!(xml.contains("r:id=\"rIdImg\""), "{xml}");
+    assert!(!xml.contains("_mt_shape_"), "no generated shape is added");
+    drop(dir);
+}
