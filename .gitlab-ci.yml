@@ -14,7 +14,7 @@ variables:
   GIT_DEPTH: "20"
 
 default:
-  image: rust:latest
+  image: rust:1.99.1
   interruptible: true
   cache:
     key:
@@ -40,11 +40,8 @@ clippy:
 
 test:
   stage: test
-  before_script:
-    # mt-docx 与 mt-html 的交叉验证测试、mt-render 的 EMF 测试都调用 soffice（LibreOffice）。
-    # 镜像没有预装，缺了会让这些测试直接失败。libreoffice-math 是公式模块，缺了 Writer 读
-    # OMML 时会把公式降级成纯文本。
-    - apt-get update
-    - apt-get install -y --no-install-recommends libreoffice-writer libreoffice-draw libreoffice-math
+  # 预装 LibreOffice 的镜像，构建与钉住方式见 ci/README.md。共享镜像每次都从
+  # deb.debian.org 下载 100 MB 依赖，test 作业会多花二十分钟。
+  image: $CI_REGISTRY_IMAGE/ci@sha256:d21e0917a6302c8a44691ec6afc523d8393336818b436ad9c2cb21ae4da58e5c
   script:
     - cargo test --workspace --no-fail-fast
