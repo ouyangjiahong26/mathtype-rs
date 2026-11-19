@@ -5,11 +5,12 @@
 //! slots; the stream's 30-entry spacing table follows MathType's own percent-of-full semantics
 //! that the layout engine does not use, so it keeps the stream defaults in both directions.
 //!
-//! Style slots can only name one of the four fonts every stream defines (Times New Roman,
-//! Symbol, Courier New, MT Extra) plus bold and italic bits, so faces outside that set — script,
-//! fraktur, double-struck, sans-serif — convert to the Times slot with their bold bit and read
-//! back as the Times face. Sizes survive exactly; `text` has no slot of its own in a stream and
-//! reads back as the full size.
+//! Style slots can only name one of the four fonts the named styles use (Times New Roman,
+//! Symbol, Courier New, MT Extra) plus bold and italic bits. The stream also defines a CJK
+//! face, but no style slot points to it. Faces outside that set, namely script, fraktur,
+//! double-struck and sans-serif, convert to the Times slot with their bold bit and read back as
+//! the Times face. Sizes survive exactly; `text` has no slot of its own in a stream and reads
+//! back as the full size.
 
 use mt_core::Font;
 use mt_layout::StyleFonts;
