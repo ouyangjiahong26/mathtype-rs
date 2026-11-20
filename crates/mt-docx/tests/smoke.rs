@@ -18,8 +18,8 @@ fn soffice_opens(directory: &std::path::Path, path: &std::path::Path) -> bool {
     let status = Command::new("soffice")
         .arg("--headless")
         .arg(format!(
-            "-env:UserInstallation=file://{}/profile",
-            directory.display()
+            "-env:UserInstallation={}",
+            util::file_url(&directory.join("profile"))
         ))
         .arg("--convert-to")
         .arg("docx:MS Word 2007 XML")
@@ -111,8 +111,8 @@ fn a_libreoffice_document_round_trips() {
     let converted = Command::new("soffice")
         .arg("--headless")
         .arg(format!(
-            "-env:UserInstallation=file://{}/profile",
-            directory.display()
+            "-env:UserInstallation={}",
+            util::file_url(&directory.join("profile"))
         ))
         .arg("--convert-to")
         .arg("docx:MS Word 2007 XML")
