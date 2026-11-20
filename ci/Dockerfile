@@ -1,7 +1,14 @@
-# 测试镜像：rust 工具链加 LibreOffice，供 `cargo test` 调用 soffice。
+# CI 镜像：rust 工具链加 clippy、rustfmt 与 LibreOffice，三条作业共用。
 #
 # 构建与推送命令、镜像版本与平台要求见 ci/README.md。
 FROM rust:1.99.1
+
+# 作业里不再执行 `rustup component add`，省掉每次运行从 static.rust-lang.org
+# 下载组件的一到两分钟。
+RUN rustup component add clippy rustfmt \
+    && rustup component list --installed \
+    && cargo clippy --version \
+    && cargo fmt --version
 
 RUN sed -i 's|http://deb.debian.org/debian-security|https://mirrors.aliyun.com/debian-security|g; s|http://deb.debian.org/debian|https://mirrors.aliyun.com/debian|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update \

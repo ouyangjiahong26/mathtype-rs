@@ -14,34 +14,40 @@ variables:
   GIT_DEPTH: "20"
 
 default:
-  image: rust:1.99.1
+  # 预装 clippy、rustfmt 与 LibreOffice 的镜像，构建方式见 ci/README.md。三条作业共用，
+  # 组件与 soffice 依赖都不必在作业里下载。
+  image: $CI_REGISTRY_IMAGE/ci@sha256:fe33132623533531e5528a56e0de190d81d791c59bbe89fcb96eb0faf0b41418
+  # 本项目专用 runner，/cache 是共享命名卷，缓存不随并发槽位漂移。见 ci/README.md。
+  tags:
+    - mathtype-ci
   interruptible: true
   cache:
-    key:
-      files:
-        - Cargo.lock
-    paths:
-      - .cargo/registry/
-      - .cargo/git/
-      - target/
+    # 下载的 crate 与依赖锁内容无关，用固定键，锁文件变化时不再重新下载。
+    - key: cargo-registry
+      paths:
+        - .cargo/registry/
+    # 编译产物与锁内容相关，按作业分键，检查产物与测试产物互不覆盖。
+    - key:
+        files:
+          - Cargo.lock
+        prefix: cargo-target-$CI_JOB_NAME
+      paths:
+        - target/
 
 fmt:
   stage: check
   script:
-    - rustup component add rustfmt
     - cargo fmt --all -- --check
 
 # 警告即失败，避免逐个放开又慢慢长回来。
 clippy:
   stage: check
   script:
-    - rustup component add clippy
     - cargo clippy --workspace --all-targets -- -D warnings
 
 test:
   stage: test
-  # 预装 LibreOffice 的镜像，构建与钉住方式见 ci/README.md。共享镜像每次都从
-  # deb.debian.org 下载 100 MB 依赖，test 作业会多花二十分钟。
-  image: $CI_REGISTRY_IMAGE/ci@sha256:d21e0917a6302c8a44691ec6afc523d8393336818b436ad9c2cb21ae4da58e5c
+  # 与 check 阶段并行。clippy 与 test 的耗时接近，串行会让整条时间相加。
+  needs: []
   script:
     - cargo test --workspace --no-fail-fast
