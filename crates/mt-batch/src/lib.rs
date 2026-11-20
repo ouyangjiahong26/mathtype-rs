@@ -738,24 +738,7 @@ fn convert_item(
                     Ok(name)
                 }
                 Mode::Replace => {
-                    // A picture meets the text baseline only when the paragraph carries text
-                    // around it. A formula alone in its paragraph is a display equation whether
-                    // an Office Math run or a MathType object carries it, so the paragraph
-                    // decides, not the carrier's display flag.
-                    let inline = match doc.blocks().get(equation.block) {
-                        Some(mt_docx::Block::Paragraph(paragraph)) => {
-                            !paragraph.text().trim().is_empty()
-                        }
-                        _ => false,
-                    };
-                    let placed = if inline {
-                        preview
-                    } else {
-                        Preview {
-                            baseline_emu: 0,
-                            ..preview
-                        }
-                    };
+                    let placed = placed_preview(doc, equation.block, preview);
                     let data = image_data(placed, item, options);
                     doc.replace(equation.block, equation.item, Replacement::Image(data))
                         .map_err(|error| format!("替换失败: {error}"))?;
@@ -782,17 +765,9 @@ fn convert_item(
                     EquationKind::Omath { .. } => {
                         let preview = render_png(&math, options)?;
                         let (width, height) = (preview.width, preview.height);
-                        // The picture is the cached view of an object, not a placed drawing, so
-                        // the baseline offset has no carrier there.
+                        let placed = placed_preview(doc, equation.block, preview);
                         (
-                            Some(image_data(
-                                Preview {
-                                    baseline_emu: 0,
-                                    ..preview
-                                },
-                                item,
-                                options,
-                            )),
+                            Some(image_data(placed, item, options)),
                             format!("，预览 {width}×{height} px"),
                         )
                     }
@@ -811,6 +786,25 @@ fn convert_item(
                 Ok(format!("已替换为 MathType 嵌入对象{note}"))
             }
         },
+    }
+}
+
+/// The preview a replacement embeds or places. A formula meets the text baseline only when the
+/// paragraph carries text around it: a formula alone in its paragraph is a display equation
+/// whether an Office Math run or a MathType object carries it, so the paragraph decides, not the
+/// carrier's display flag.
+fn placed_preview(doc: &Document, block: usize, preview: Preview) -> Preview {
+    let inline = match doc.blocks().get(block) {
+        Some(mt_docx::Block::Paragraph(paragraph)) => !paragraph.text().trim().is_empty(),
+        _ => false,
+    };
+    if inline {
+        preview
+    } else {
+        Preview {
+            baseline_emu: 0,
+            ..preview
+        }
     }
 }
 
@@ -865,7 +859,7 @@ struct Preview {
 
 /// The picture a replaced formula becomes: PNG bytes, its extent in EMUs, its name, and the
 /// baseline offset the host is told to lower it by. The name is used by picture replacement; an
-/// object replacement uses only the bytes and extent.
+/// object replacement uses the bytes, the extent and the baseline.
 fn image_data(preview: Preview, item: &PlanItem, options: &Options) -> mt_docx::ImageData {
     let Preview {
         bytes,

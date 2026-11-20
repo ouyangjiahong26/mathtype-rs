@@ -517,6 +517,120 @@ fn an_objects_paragraph_decides_whether_its_picture_is_lowered() {
     }
 }
 
+/// An object replacing an inline formula is lowered by the preview's distance to the formula
+/// baseline, the same offset an inline picture gets: without it the bottom padding and the
+/// layout depth raise the object above the surrounding text.
+#[test]
+fn inline_objects_are_lowered_by_the_formula_baseline() {
+    let mut seen: Vec<i32> = Vec::new();
+    for source in ["T", "g", "x_0"] {
+        let bytes = inline_formula_fixture(source);
+        let dir = temp_dir("object-lowering");
+        let options = options(TargetFormat::Ole, Mode::Replace, &dir);
+        let outcome = run(&bytes, &options, &mut keep_going).unwrap();
+        let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+        let xml = doc.document_xml().to_owned();
+        assert_eq!(
+            doc.equations().len(),
+            1,
+            "{source} did not become an object: {xml}"
+        );
+        let lowering =
+            picture_lowering(&xml).unwrap_or_else(|| panic!("{source} is not lowered: {xml}"));
+        assert_eq!(
+            lowering,
+            -expected_lowering(source, &options),
+            "{source} is lowered by the wrong amount"
+        );
+        seen.push(lowering);
+        drop(dir);
+    }
+    // Each formula's depth is its own, so one constant cannot serve all three.
+    assert!(
+        seen.iter().collect::<std::collections::HashSet<_>>().len() == seen.len(),
+        "the formulas share a lowering: {seen:?}"
+    );
+}
+
+/// An object alone in its paragraph is a display equation whether an Office Math run or a MathType
+/// object carries it, so it is placed by its box and carries no lowering.
+#[test]
+fn display_objects_are_not_lowered() {
+    let bytes = two_display_fixture();
+    let dir = temp_dir("object-display");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+    let xml = doc.document_xml().to_owned();
+    assert_eq!(
+        doc.equations().len(),
+        2,
+        "both formulas became objects: {xml}"
+    );
+    assert!(
+        !xml.contains("w:position"),
+        "a display object is lowered: {xml}"
+    );
+    drop(dir);
+}
+
+/// An existing object keeps its own preview, and the metafile previews MathType writes carry the
+/// baseline in a comment Word already honours. Rewriting such an object must not lower it again.
+#[test]
+fn rewriting_an_existing_object_leaves_its_placement_alone() {
+    let bytes = object_with_preview_between("前文 ", " 后文");
+    let dir = temp_dir("object-existing-lowering");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+    let xml = doc.document_xml().to_owned();
+    assert_eq!(doc.equations().len(), 1, "the object vanished: {xml}");
+    assert!(
+        !xml.contains("w:position"),
+        "the rewritten object is lowered: {xml}"
+    );
+    drop(dir);
+}
+
+/// Converting a document this pipeline already converted keeps each object's lowering: the first
+/// pass wrote it on the run, and the second pass rewrites that same run.
+#[test]
+fn a_second_replace_keeps_the_lowering_of_the_first() {
+    let bytes = inline_formula_fixture("T");
+    let dir = temp_dir("object-lowering-twice");
+    let options = options(TargetFormat::Ole, Mode::Replace, &dir);
+    let expected = -expected_lowering("T", &options);
+    let first = run(&bytes, &options, &mut keep_going)
+        .unwrap()
+        .docx
+        .unwrap();
+    let first_xml = Document::open(&first).unwrap().document_xml().to_owned();
+    assert_eq!(
+        picture_lowering(&first_xml),
+        Some(expected),
+        "the first pass did not lower the object: {first_xml}"
+    );
+    let second = run(&first, &options, &mut keep_going)
+        .unwrap()
+        .docx
+        .unwrap();
+    let second_xml = Document::open(&second).unwrap().document_xml().to_owned();
+    assert_eq!(
+        picture_lowering(&second_xml),
+        Some(expected),
+        "the second pass lost the lowering: {second_xml}"
+    );
+    drop(dir);
+}
+
 #[test]
 fn a_failure_is_recorded_and_the_run_continues() {
     // Covered by every fixture test (two broken objects among the readable ones); this one pins
@@ -943,20 +1057,32 @@ const TINY_PNG: &[u8] = &[
 
 /// A container holding one equation object with a preview picture and an explicit size.
 fn object_with_preview_fixture() -> Vec<u8> {
+    object_with_preview_between("", "")
+}
+
+/// The same object, alone in its paragraph or between text runs.
+fn object_with_preview_between(before: &str, after: &str) -> Vec<u8> {
     let math = mt_tex::parse("\\sqrt{2}").unwrap();
     let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
     let mut xml = documents_open();
+    xml.push_str("<w:p>");
+    if !before.is_empty() {
+        xml.push_str(&format!("<w:r><w:t>{before}</w:t></w:r>"));
+    }
     xml.push_str(
-        "<w:p><w:r><w:object w:dxaOrig=\"240\" w:dyaOrig=\"120\">\
+        "<w:r><w:object w:dxaOrig=\"240\" w:dyaOrig=\"120\">\
          <v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" \
          xmlns:o=\"urn:schemas-microsoft-com:office:office\" \
          xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" \
          id=\"_s1\" type=\"#_x0000_t75\" style=\"width:12.0pt;height:6.0pt\">\
          <v:imagedata r:id=\"rIdImg\" o:title=\"\"/></v:shape>\
          <o:OLEObject Type=\"Embed\" ProgID=\"MathTypeRs.Equation.1\" ShapeID=\"_s1\" \
-         DrawAspect=\"Content\" ObjectID=\"_o1\" r:id=\"rIdObj1\"/></w:object></w:r></w:p>\
-         </w:body></w:document>",
+         DrawAspect=\"Content\" ObjectID=\"_o1\" r:id=\"rIdObj1\"/></w:object></w:r>",
     );
+    if !after.is_empty() {
+        xml.push_str(&format!("<w:r><w:t>{after}</w:t></w:r>"));
+    }
+    xml.push_str("</w:p></w:body></w:document>");
     let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
         <Relationship Id=\"rIdObj1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject\" Target=\"embeddings/oleObject1.bin\"/>\
