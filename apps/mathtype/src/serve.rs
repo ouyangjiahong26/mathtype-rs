@@ -760,6 +760,8 @@ fn objectize(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, St
         content_type: "image/png".to_owned(),
         name: "equation.png".to_owned(),
         extent_emu: (to_emu(pixel_width), to_emu(pixel_height)),
+        // The picture is the cached view of an embedded object, not a placed drawing.
+        baseline_emu: 0,
     };
     let runs = match document.new_equation_object_runs(&math, &prog_id, Some(&preview)) {
         Ok(runs) => runs,

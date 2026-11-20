@@ -74,6 +74,16 @@ fn display_fixture_with(properties: &str) -> Vec<u8> {
     pack(&xml, empty_rels(), &[])
 }
 
+/// One inline formula between two text runs, the shape a document body paragraph takes.
+fn inline_formula_fixture(source: &str) -> Vec<u8> {
+    let mut xml = documents_open();
+    let inline = mt_omml::write(&mt_tex::parse(source).unwrap());
+    xml.push_str("<w:p><w:r><w:t>前文</w:t></w:r>");
+    xml.push_str(&inline);
+    xml.push_str("<w:r><w:t>后文</w:t></w:r></w:p></w:body></w:document>");
+    pack(&xml, empty_rels(), &[])
+}
+
 /// Two display formulas, each in a paragraph of its own.
 fn two_display_fixture() -> Vec<u8> {
     let mut xml = documents_open();
@@ -89,14 +99,26 @@ fn two_display_fixture() -> Vec<u8> {
 
 /// A container holding one real equation object, with MathType's ProgID and no preview.
 fn object_fixture() -> Vec<u8> {
+    object_between("", "")
+}
+
+/// The same object, alone in its paragraph or between text runs.
+fn object_between(before: &str, after: &str) -> Vec<u8> {
     let math = mt_tex::parse("\\sqrt{2}").unwrap();
     let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
     let mut xml = documents_open();
+    xml.push_str("<w:p>");
+    if !before.is_empty() {
+        xml.push_str(&format!("<w:r><w:t>{before}</w:t></w:r>"));
+    }
     xml.push_str(
-        "<w:p><w:r><w:object><o:OLEObject Type=\"Embed\" ProgID=\"MathTypeRs.Equation.1\" \
-         ShapeID=\"_s1\" DrawAspect=\"Content\" ObjectID=\"_o1\" r:id=\"rIdObj1\"/></w:object></w:r></w:p>\
-         </w:body></w:document>",
+        "<w:r><w:object><o:OLEObject Type=\"Embed\" ProgID=\"MathTypeRs.Equation.1\" \
+         ShapeID=\"_s1\" DrawAspect=\"Content\" ObjectID=\"_o1\" r:id=\"rIdObj1\"/></w:object></w:r>",
     );
+    if !after.is_empty() {
+        xml.push_str(&format!("<w:r><w:t>{after}</w:t></w:r>"));
+    }
+    xml.push_str("</w:p></w:body></w:document>");
     let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
         <Relationship Id=\"rIdObj1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject\" Target=\"embeddings/oleObject1.bin\"/>\
@@ -344,6 +366,102 @@ fn replace_mode_to_png_embeds_pictures() {
         .count();
     assert_eq!(images, 22, "every readable formula became a picture");
     drop(dir);
+}
+
+/// An inline picture is lowered far enough that the equation's own baseline meets the text
+/// baseline: the offset is the layout depth plus the bottom padding, and differs per formula.
+#[test]
+fn inline_pictures_are_lowered_by_the_formula_baseline() {
+    // (source, `w:position` half-points, picture size in EMU at 300 dpi)
+    for (source, position, extent) in [
+        ("T", "-7", (201_168, 195_072)),
+        ("g", "-12", (164_592, 192_024)),
+        ("x_0", "-11", (240_792, 185_928)),
+    ] {
+        let bytes = inline_formula_fixture(source);
+        let dir = temp_dir("baseline");
+        let outcome = run(
+            &bytes,
+            &options(TargetFormat::Png, Mode::Replace, &dir),
+            &mut keep_going,
+        )
+        .unwrap();
+        let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+        let xml = doc.document_xml().to_owned();
+        assert!(
+            doc.equations().is_empty(),
+            "{source} is still a formula: {xml}"
+        );
+        assert!(
+            xml.contains(&format!(
+                "<w:rPr><w:position w:val=\"{position}\"/></w:rPr>"
+            )),
+            "{source} is not lowered: {xml}"
+        );
+        assert!(
+            xml.contains(&format!(
+                "<wp:extent cx=\"{}\" cy=\"{}\"/>",
+                extent.0, extent.1
+            )),
+            "{source} has an unexpected extent: {xml}"
+        );
+        drop(dir);
+    }
+}
+
+/// A display formula fills its own paragraph, so its picture is placed by its box and carries no
+/// lowering; only an inline picture meets the surrounding text's baseline.
+#[test]
+fn display_pictures_are_not_lowered() {
+    let bytes = two_display_fixture();
+    let dir = temp_dir("display-baseline");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Png, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+    assert!(doc.equations().is_empty(), "both formulas became pictures");
+    let xml = doc.document_xml().to_owned();
+    assert!(!xml.contains("w:position"), "{xml}");
+    assert_eq!(xml.matches("<wp:inline").count(), 2, "{xml}");
+    drop(dir);
+}
+
+/// A MathType object alone in its paragraph is a display equation whatever its carrier says, so
+/// its picture keeps the layout's box; the same object between text runs meets their baseline.
+#[test]
+fn an_objects_paragraph_decides_whether_its_picture_is_lowered() {
+    for (before, after, position) in [("", "", None), ("前文 ", " 后文", Some("-12"))] {
+        let bytes = object_between(before, after);
+        let dir = temp_dir("object-baseline");
+        let outcome = run(
+            &bytes,
+            &options(TargetFormat::Png, Mode::Replace, &dir),
+            &mut keep_going,
+        )
+        .unwrap();
+        let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+        let xml = doc.document_xml().to_owned();
+        assert!(
+            doc.equations().is_empty(),
+            "the object is still there: {xml}"
+        );
+        match position {
+            Some(position) => assert!(
+                xml.contains(&format!(
+                    "<w:rPr><w:position w:val=\"{position}\"/></w:rPr>"
+                )),
+                "the inline picture is not lowered: {xml}"
+            ),
+            None => assert!(
+                !xml.contains("w:position"),
+                "the display picture is lowered: {xml}"
+            ),
+        }
+        drop(dir);
+    }
 }
 
 #[test]

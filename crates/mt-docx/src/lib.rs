@@ -89,6 +89,12 @@ pub struct ImageData {
     pub name: String,
     /// The size, in English Metric Units: 914400 per inch.
     pub extent_emu: (u32, u32),
+    /// The distance from the picture's bottom edge up to the equation's baseline, in English
+    /// Metric Units. A host puts the bottom edge of an inline picture on the text baseline, so
+    /// the offset lowers the picture until the equation's own baseline meets it. Zero places the
+    /// picture by its box alone. An object preview is a cached view, not a placed drawing, and
+    /// ignores this.
+    pub baseline_emu: u32,
 }
 
 /// What an item is replaced with, in [`Document::replace`].
@@ -338,7 +344,7 @@ impl Document {
             Replacement::Image(data) => {
                 let rel_id = self.add_media_part(&data)?;
                 let id = self.take_generated_id();
-                fragment::image_run(&rel_id, &data.name, data.extent_emu, id)
+                fragment::image_run(&rel_id, &data.name, data.extent_emu, data.baseline_emu, id)
             }
             Replacement::Ole {
                 math,
