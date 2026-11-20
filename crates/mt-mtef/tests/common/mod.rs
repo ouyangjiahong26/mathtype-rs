@@ -1,6 +1,6 @@
 //! Helpers shared by the tests that read recorded equations.
 
-use mt_core::{Font, Node};
+use mt_core::{Delim, Font, Node};
 
 /// Whether `node` draws something in `font`, through every container a recorded equation uses.
 pub fn has_font(node: &Node, font: Font) -> bool {
@@ -46,4 +46,27 @@ pub fn has_font(node: &Node, font: Font) -> bool {
         Node::Styled(styled) => has_font(&styled.body, font),
         Node::Space(_) | Node::Align | Node::Error(_) => false,
     }
+}
+
+/// Whether `node` draws a double-bar fence anywhere.
+pub fn has_double_bar_fence(node: &Node) -> bool {
+    let mut found = false;
+    node.walk(&mut |node| {
+        found |= matches!(
+            node,
+            Node::Fence(fence)
+                if matches!(fence.open, Delim::DoubleBar | Delim::Norm)
+                    || matches!(fence.close, Delim::DoubleBar | Delim::Norm)
+        );
+    });
+    found
+}
+
+/// Whether `node` spells a character in Unicode's private use area.
+pub fn has_private_use(node: &Node) -> bool {
+    let mut found = false;
+    node.walk(&mut |node| {
+        found |= matches!(node, Node::Char(ch) if ('\u{E000}'..='\u{F8FF}').contains(&ch.ch));
+    });
+    found
 }
