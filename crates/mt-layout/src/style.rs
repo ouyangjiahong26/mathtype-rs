@@ -5,11 +5,13 @@ use crate::spacing::Spacing;
 /// The functional style slots a preset fills, each naming the face that slot is set in.
 ///
 /// A character of the equation tree is drawn in the face of the slot its role names: variables in
-/// `variable`, digits in `number`, Greek in `greek`, bold letters in `vector`, upright
-/// operator-like letters in `function`, and every other operator, relation and punctuation in
-/// `symbol`. Faces outside this system — script, fraktur, double-struck, sans-serif, monospace,
-/// symbol, extra — are explicit formatting and pass through untouched, as does anything under a
-/// [`mt_core::Node::Styled`] override.
+/// `variable`, upright digits in `number`, Greek in `greek`, bold letters and digits in `vector`,
+/// upright operator-like letters in `function`, and every other operator, relation and
+/// punctuation in `symbol`. Faces outside this system — script, fraktur, double-struck,
+/// sans-serif, monospace, symbol, extra — are explicit formatting and pass through untouched, as
+/// does anything under a [`mt_core::Node::Styled`] override. Bold italic passes through the same
+/// way: an equation stream names it with an explicit font definition, not a style slot, so its
+/// slant is kept.
 ///
 /// [`Default`] is the identity mapping: every slot keeps the face the tree already carries, which
 /// is the classic look (italic variables, upright everything else).
@@ -25,9 +27,9 @@ pub struct StyleFonts {
     pub greek: Font,
     /// Operators, relations and punctuation.
     pub symbol: Font,
-    /// Bold letters, the vector-matrix convention.
+    /// Bold letters and digits, the vector-matrix convention.
     pub vector: Font,
-    /// Digits.
+    /// Upright digits.
     pub number: Font,
 }
 
@@ -47,6 +49,11 @@ impl Default for StyleFonts {
 
 impl StyleFonts {
     /// The face a character with `class` and tree font `font` is drawn in.
+    ///
+    /// Bold italic is explicit formatting: an equation stream names it with an explicit font
+    /// definition rather than one of the functional style slots, so its slant survives whatever
+    /// the slots hold. Digits follow the weight and slant the tree records: upright digits take
+    /// the `number` slot, italic digits stay italic, and bold digits take the `vector` slot.
     pub fn resolve(&self, ch: char, class: Class, font: Font) -> Font {
         if !matches!(
             font,
@@ -54,18 +61,25 @@ impl StyleFonts {
         ) {
             return font;
         }
+        if font == Font::BoldItalic {
+            return Font::BoldItalic;
+        }
         if ch.is_ascii_digit() {
-            return self.number;
+            return match font {
+                Font::Bold => self.vector,
+                Font::Italic => Font::Italic,
+                _ => self.number,
+            };
         }
         if is_greek(ch) {
-            return if font.is_bold() {
+            return if font == Font::Bold {
                 self.vector
             } else {
                 self.greek
             };
         }
         if ch.is_ascii_alphabetic() {
-            if font.is_bold() {
+            if font == Font::Bold {
                 return self.vector;
             }
             if class == Class::Op {
@@ -197,6 +211,46 @@ mod tests {
         assert_eq!(slots.resolve('v', Class::Ord, Font::Bold), Font::Bold);
         assert_eq!(slots.resolve('x', Class::Ord, Font::Script), Font::Script);
         assert_eq!(slots.resolve('∑', Class::Op, Font::Upright), Font::Upright);
+    }
+
+    #[test]
+    fn bold_italic_keeps_its_slant_whatever_the_slots_say() {
+        let slots = StyleFonts {
+            vector: Font::BoldFraktur,
+            ..StyleFonts::default()
+        };
+        for (ch, class) in [
+            ('x', Class::Ord),
+            ('α', Class::Ord),
+            ('1', Class::Ord),
+            ('+', Class::Bin),
+        ] {
+            assert_eq!(
+                slots.resolve(ch, class, Font::BoldItalic),
+                Font::BoldItalic,
+                "{ch} set bold italic is an explicit face"
+            );
+        }
+    }
+
+    #[test]
+    fn digits_follow_the_weight_and_slant_of_the_tree() {
+        let mut slots = StyleFonts {
+            vector: Font::BoldFraktur,
+            number: Font::Monospace,
+            ..StyleFonts::default()
+        };
+        assert_eq!(
+            slots.resolve('1', Class::Ord, Font::Upright),
+            Font::Monospace
+        );
+        assert_eq!(slots.resolve('1', Class::Ord, Font::Italic), Font::Italic);
+        assert_eq!(
+            slots.resolve('1', Class::Ord, Font::Bold),
+            Font::BoldFraktur
+        );
+        slots.vector = Font::Bold;
+        assert_eq!(slots.resolve('1', Class::Ord, Font::Bold), Font::Bold);
     }
 
     #[test]
