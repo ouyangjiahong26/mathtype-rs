@@ -6,8 +6,8 @@
 //! definition and a font style definition after the equation preferences, at the character that
 //! first uses the face, and the character points at the style with a negative typeface.
 
-use mt_core::Font;
-use mt_mtef::read;
+use mt_core::{Font, MatrixKind, Node};
+use mt_mtef::{parse_bare, read, write_bare};
 
 mod common;
 
@@ -17,6 +17,8 @@ const FRAKTUR: &[u8] = include_bytes!("data/euclid-fraktur.bin");
 const DOUBLE_STRUCK: &[u8] = include_bytes!("data/euclid-doublestruck.bin");
 /// `\mathcal{A}`, saved by MathType 7.
 const SCRIPT: &[u8] = include_bytes!("data/euclid-script.bin");
+/// An equation holding a pile and nested tables, saved by MathType 7.
+const MATRIX_PILE: &[u8] = include_bytes!("data/matrix-pile.bin");
 
 #[test]
 fn reads_the_fraktur_definition_math_type_writes() {
@@ -34,6 +36,52 @@ fn reads_the_fraktur_definition_math_type_writes() {
 #[test]
 fn reads_the_script_definition_math_type_writes() {
     assert_recorded_face(SCRIPT, "EuclidMath1", "Euclid Math One", Font::Script);
+}
+
+#[test]
+fn writes_the_vertical_alignment_math_type_records() {
+    let parsed = read(MATRIX_PILE).expect("the recorded stream reads");
+    assert_eq!(parsed.header.creator, "DSMT7");
+
+    // The recorded stream holds MathType's own `04 00 01 01` and
+    // `05 00 01 01 01 02 01` records. The matrix side of the writer is covered by the fidelity
+    // tests; this test pins the recorded pile and the one-column canonical form.
+    for record in [
+        &[0x04, 0x00, 0x01, 0x01][..],
+        &[0x05, 0x00, 0x01, 0x01, 0x01, 0x02, 0x01][..],
+    ] {
+        assert!(
+            MATRIX_PILE
+                .windows(record.len())
+                .any(|window| window == record),
+            "the recorded stream holds MathType's {record:02x?}"
+        );
+    }
+    let written = write_bare(&parsed.math);
+    let pile = [0x04, 0x00, 0x01, 0x01];
+    assert!(
+        written.windows(pile.len()).any(|window| window == pile),
+        "the written pile keeps MathType's vertical field: {written:02x?}"
+    );
+    let read_back = parse_bare(&written).expect("the written stream reads");
+    assert_eq!(
+        count_piles(&read_back.body),
+        count_piles(&parsed.math.body) + 1,
+        "the one-column table writes as another pile: {:#?}",
+        read_back.body
+    );
+}
+
+/// Number of piles in the tree, including nested tables.
+fn count_piles(node: &Node) -> usize {
+    let mut count =
+        usize::from(matches!(node, Node::Matrix(matrix) if matrix.kind == MatrixKind::Pile));
+    for index in 0..node.slot_count() {
+        if let Some(slot) = node.slot(index) {
+            count += count_piles(slot);
+        }
+    }
+    count
 }
 
 #[test]

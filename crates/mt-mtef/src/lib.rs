@@ -102,9 +102,17 @@
 //!   carrying those delimiters, which is the same construct spelled the other way round.
 //! * A [`mt_core::Matrix`] reads back with an empty column list: the format aligns a whole table
 //!   in one step. A table that draws cell rules reads back as
-//!   [`mt_core::MatrixKind::Array`], one without as [`mt_core::MatrixKind::Matrix`], and
-//!   [`mt_core::MatrixKind::Aligned`] has no spelling at all. A long division without a
-//!   quotient row reads back with an empty one.
+//!   [`mt_core::MatrixKind::Array`]. A table that carries only a left brace and is left aligned
+//!   reads back as [`mt_core::MatrixKind::Cases`]. A one-column
+//!   [`mt_core::MatrixKind::Aligned`] that draws no cell rules, with or without delimiters, and
+//!   an undelimited one-column [`mt_core::MatrixKind::Matrix`] that draws no cell rules are
+//!   written as the pile MathType uses for gathered material and read back as
+//!   [`mt_core::MatrixKind::Pile`], except for that left-brace form. A delimited one-column
+//!   [`mt_core::MatrixKind::Matrix`] keeps its table, and any other aligned table reads back as
+//!   [`mt_core::MatrixKind::Matrix`]. A long division without a quotient row reads back with an
+//!   empty one.
+//! * The vertical alignment fields of a pile and a table are written as the values MathType 7
+//!   writes, centred on the baseline of the centre line, and are not read back.
 //! * A large operator template takes a single operator glyph, so a [`mt_core::Big`] whose base
 //!   spells more — a function name like `lim` — is written as the limits template with its
 //!   scripts as under/over material when it carries any, and as the text it spells when it
