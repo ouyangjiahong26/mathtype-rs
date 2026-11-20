@@ -61,6 +61,10 @@ pub(crate) const TF_LCGREEK: i32 = 4;
 pub(crate) const TF_SYMBOL: i32 = 6;
 pub(crate) const TF_VECTOR: i32 = 7;
 pub(crate) const TF_MTEXTRA: i32 = 11;
+/// Typeface that draws CJK characters from the face MathType declares for them.
+pub(crate) const TF_CJK: i32 = 12;
+/// The font definition MathType declares for the CJK face.
+pub(crate) const CJK_NAME: &str = "宋体";
 /// Typeface used for the glyphs that decorate templates (fence characters, accents).
 pub(crate) const TF_EXPAND: i32 = 22;
 /// Typeface of characters used as explicit horizontal space.
@@ -295,7 +299,7 @@ pub(crate) fn standard_typeface(font: Font, class: Class) -> Option<i32> {
 
 // --------------------------------------------------------------------------- classes
 
-pub(crate) use mt_core::faces::{class_of_char, is_symbol_face};
+pub(crate) use mt_core::faces::{class_of_char, is_cjk, is_symbol_face};
 
 /// The atom class of a character read from a stream.
 ///
@@ -734,6 +738,10 @@ pub(crate) const DEFAULT_SPACES: [(Unit, &str); 30] = [
 ];
 
 /// The character style each standard style is defined with, in typeface order.
+///
+/// The last slot is the CJK style. MathType declares 宋体 as font definition 5 and points this
+/// slot at it in every stream it writes, so a written stream declares the same table; the
+/// recorded streams in `tests/data` end their style table with font definition 5.
 pub(crate) const DEFAULT_STYLES: [(Option<usize>, u8); 12] = [
     (Some(1), 0),
     (Some(1), 0),
@@ -746,5 +754,5 @@ pub(crate) const DEFAULT_STYLES: [(Option<usize>, u8); 12] = [
     (Some(3), 0),
     (Some(1), 0),
     (Some(4), 0),
-    (None, 0),
+    (Some(5), 0),
 ];

@@ -350,12 +350,14 @@ fn usage() {
          --font-report    list the file, family, version and PostScript name of every preview face\n\
          \n\
          MATHTYPE_RS_FONT_DIR  directory holding the preview fonts. A face it lacks falls back\n\
-                               to the machine for the text, sans, mono, symbol and extra faces,\n\
-                               and to Latin Modern Math for the Euclid letter faces. The\n\
+                               to the machine for the text, sans, mono, symbol, extra and CJK\n\
+                               faces, and to Latin Modern Math for the Euclid letter faces. The\n\
                                directory may hold the Euclid letter faces eumat1.ttf, eumat1b.ttf,\n\
                                eumat2.ttf, eufrak.ttf, eufrakb.ttf, and times.ttf, timesi.ttf,\n\
                                timesbd.ttf, timesbi.ttf, arial.ttf, ariali.ttf, arialbd.ttf,\n\
-                               arialbi.ttf, cour.ttf, symbol.ttf, mtextra.ttf\n\
+                               arialbi.ttf, cour.ttf, symbol.ttf, mtextra.ttf, simsun.ttc,\n\
+                               simsun.ttf (CJK; otherwise the system's SimSun, Noto CJK,\n\
+                               Source Han Serif, PingFang or Songti is used)\n\
          \n\
          Examples:\n\
          mathtype '\\frac{{a}}{{b}}' --to omml\n\

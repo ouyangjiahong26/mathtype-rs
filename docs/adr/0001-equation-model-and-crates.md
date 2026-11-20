@@ -26,6 +26,10 @@ Word/WPS 的加载项和多种外部格式的互通。这些能力差异很大�
 5. **字符分类与分面约定放进 `mt-core`。** `mt_core::faces` 提供字符到 `Class` 的分类与"该字符是否由 Symbol 面绘制"的判定。
    MTEF 的读取与写入、预览的选面都调用它，两边不各自维护字符表，预览与嵌入对象不会各算各的。这是 `mt-core`
    唯一超出公式树的内容，新增类似约定时也按这个位置放。
+6. 汉字面共用同一份字符判定。`mt_core::faces` 另提供 `is_cjk`，覆盖 CJK 标点、假名、谚文、统一汉字、兼容区段。
+   MTEF 写侧据此把汉字写成 typeface 12，并让样式槽 12 指向固定块里的宋体字体定义 5。粗体与斜体汉字另写宋体样式定义的负 typeface。
+   预览据此新增 CJK 槽，先取宋体，取不到时按本机的 Noto CJK、PingFang、Songti 等中文面补齐，字体集合按面序号取简体中文面。
+   预览的 CJK 面只有一份字重，粗体与斜体汉字按正体绘制。
 
 ## 备选方案
 
@@ -63,6 +67,6 @@ LPPL 1.3c 许可（`crates/mt-render/assets/fonts/LM-MATH-LICENSE.txt` 随字体
 Euclid Math Two、Euclid Fraktur、粗体变体，用于预览的手写体、双线体、哥特体字形。这五个字体只在仓库里
 供开发使用，不进入发布包，由 `MATHTYPE_RS_FONT_DIR` 在运行时加载，见 ADR-0004，来源、版权、使用范围见
 同目录 `NOTICE`，不得对外再分发。其余字体运行时从本机读取，不入库：预览的正文字体 Times New Roman、
-无衬线 Arial、等宽 Courier New、符号 Symbol、补充记号 MT Extra 按槽位分别查找，顺序是
+无衬线 Arial、等宽 Courier New、符号 Symbol、补充记号 MT Extra、汉字宋体（CJK 面）按槽位分别查找，顺序是
 `MATHTYPE_RS_FONT_DIR` 目录、系统字体（Windows 字体目录、macOS 字体目录、Unix 上的 fontconfig）、Latin Modern Math
-回退。正文字面、无衬线只在家族名、字重、倾斜都匹配时采用，等宽、Symbol、MT Extra 只核对家族名，不用度量兼容字体替代。
+回退。CJK 面的候选家族、文件名、集合面序号由 `mt-render` 的一张表维护。正文字面、无衬线只在家族名、字重、倾斜都匹配时采用，等宽、Symbol、MT Extra 只核对家族名，不用度量兼容字体替代。

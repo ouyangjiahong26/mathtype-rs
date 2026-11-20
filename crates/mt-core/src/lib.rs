@@ -17,4 +17,6 @@ pub use ast::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
     MathStyle, Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
 };
-pub use faces::{Convention, class_of_char, class_of_char_with, is_large_op_with, is_symbol_face};
+pub use faces::{
+    Convention, class_of_char, class_of_char_with, is_cjk, is_large_op_with, is_symbol_face,
+};
