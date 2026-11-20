@@ -7,11 +7,11 @@
 //! Latin Modern Math is the fallback for every glyph and the source of the math constants. A
 //! preview also uses the faces MathType writes with: Times New Roman for text, Arial for
 //! sans-serif, Courier New for monospace, Symbol for the symbol face, MT Extra for the extra
-//! face, and MathType's Euclid fonts for script, double-struck and fraktur. The text, sans, mono,
-//! symbol and extra faces are read from the directory [`FONT_DIR_ENV`] names or from the machine.
-//! The Euclid letter faces are read from that directory alone, since they are not installed with
-//! anything. Latin Modern Math is the only face compiled in, because it is the only one of them
-//! the package may ship.
+//! face, 宋体 for CJK characters, and MathType's Euclid fonts for script, double-struck and
+//! fraktur. The text, sans, mono, symbol, extra and CJK faces are read from the directory
+//! [`FONT_DIR_ENV`] names or from the machine. The Euclid letter faces are read from that
+//! directory alone, since they are not installed with anything. Latin Modern Math is the only
+//! face compiled in, because it is the only one of them the package may ship.
 //!
 //! The three face families resolve a character differently. Euclid letter faces carry no cmap
 //! entry for the Mathematical Alphanumeric Symbols block, so a letter is found by its PostScript
@@ -26,7 +26,7 @@
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-use mt_core::{Font, is_symbol_face};
+use mt_core::{Font, is_cjk, is_symbol_face};
 use mt_layout::{FontMetrics, GlyphVariant, math_base, math_variant};
 use ttf_parser::{Face, GlyphId, PlatformId};
 
@@ -45,6 +45,51 @@ const MONO_FILE: &str = "cour.ttf";
 const SYMBOL_FILE: &str = "symbol.ttf";
 const EXTRA_FILE: &str = "mtextra.ttf";
 
+/// One family that can supply the CJK face, with the files and collection indices that carry it.
+struct CjkSource {
+    family: &'static str,
+    files: &'static [(&'static str, u32)],
+}
+
+/// The families and files that can supply the CJK face, best first. MathType draws CJK
+/// characters with 宋体, so SimSun comes first; the open Noto CJK collections stand in where
+/// SimSun is not installed, and their face at index 2 is the Simplified Chinese one. The same
+/// table drives the configured directory, fontconfig, the Windows font directory and macOS.
+const CJK_SOURCES: [CjkSource; 7] = [
+    CjkSource {
+        family: "SimSun",
+        files: &[("simsun.ttc", 0), ("simsun.ttf", 0)],
+    },
+    CjkSource {
+        family: "宋体",
+        files: &[("simsun.ttc", 0), ("simsun.ttf", 0)],
+    },
+    CjkSource {
+        family: "Noto Serif CJK SC",
+        files: &[("NotoSerifCJK-Regular.ttc", 2)],
+    },
+    CjkSource {
+        family: "Source Han Serif SC",
+        files: &[("SourceHanSerifSC-Regular.otf", 0)],
+    },
+    CjkSource {
+        family: "PingFang SC",
+        files: &[
+            ("PingFang.ttc", 0),
+            ("PingFang.ttc", 1),
+            ("PingFang.ttc", 2),
+        ],
+    },
+    CjkSource {
+        family: "Songti SC",
+        files: &[("Songti.ttc", 0)],
+    },
+    CjkSource {
+        family: "Noto Sans CJK SC",
+        files: &[("NotoSansCJK-Regular.ttc", 2)],
+    },
+];
+
 /// A face slot a preview can fill independently of the others.
 #[derive(Clone, Copy)]
 enum Slot {
@@ -53,6 +98,7 @@ enum Slot {
     Mono,
     Symbol,
     Extra,
+    Cjk,
     Script,
     BoldScript,
     DoubleStruck,
@@ -78,7 +124,7 @@ struct Spec {
 }
 
 /// Every slot a preview fills, in the order the report lists them.
-static SPECS: [Spec; 16] = [
+static SPECS: [Spec; 17] = [
     Spec {
         slot: Slot::Text(0),
         label: "Times New Roman Regular",
@@ -176,6 +222,17 @@ static SPECS: [Spec; 16] = [
         style: None,
         postscript: "MT-Extra",
         units_per_em: 1000,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Cjk,
+        label: "SimSun",
+        family: "SimSun",
+        style: Some((false, false)),
+        postscript: "SimSun",
+        // SimSun's head table records 256 units per em in the versions Windows and Office ship;
+        // the em is part of what identifies the genuine face in the report.
+        units_per_em: 256,
         installed: true,
     },
     Spec {
@@ -376,12 +433,13 @@ struct Loaded {
     source: FaceSource,
 }
 
-/// The faces a preview is drawn with: the main math face, the optional text faces and the
-/// optional MathType letter faces.
+/// The faces a preview is drawn with: the main math face, the optional text faces, the CJK face
+/// and the optional MathType letter faces.
 ///
 /// Every glyph is resolved through [`Faces::glyph`], which looks in the face named by the
-/// [`Font`] first and falls back to the main face. Metrics go through the same lookup, so a
-/// laid-out box and the picture drawn from it always use the same glyph.
+/// [`Font`] first and falls back to the main face. A CJK character is drawn from the CJK face.
+/// Metrics go through the same lookup, so a laid-out box and the picture drawn from it always use
+/// the same glyph.
 pub struct Faces {
     main: Face<'static>,
     text: [Option<Loaded>; 4],
@@ -389,6 +447,7 @@ pub struct Faces {
     mono: Option<Loaded>,
     symbol: Option<Loaded>,
     extra: Option<Loaded>,
+    cjk: Option<Loaded>,
     script: Option<Loaded>,
     bold_script: Option<Loaded>,
     double_struck: Option<Loaded>,
@@ -407,6 +466,7 @@ impl Faces {
             mono: None,
             symbol: None,
             extra: None,
+            cjk: None,
             script: None,
             bold_script: None,
             double_struck: None,
@@ -425,12 +485,13 @@ impl Faces {
     /// Load the optional faces from `dir`, keeping the compiled-in Latin Modern Math as main face.
     ///
     /// The directory may hold any subset of `eumat1.ttf`, `eumat1b.ttf`, `eumat2.ttf`,
-    /// `eufrak.ttf`, `eufrakb.ttf` and the text faces named by [`TEXT_FILES`], [`SANS_FILES`],
-    /// [`MONO_FILE`], [`SYMBOL_FILE`] and [`EXTRA_FILE`]. Names are matched case-insensitively.
-    /// A file that is absent or unreadable leaves its slot empty, so the main face covers it. The
-    /// bytes are leaked because a [`Face`] borrows its data for as long
-    /// as it lives. [`Faces::load`] caches the result, so the configured directory is read once
-    /// per process. Calling `from_dir` directly loads and leaks a set per call.
+    /// `eufrak.ttf`, `eufrakb.ttf`, one of the CJK faces named by [`CJK_SOURCES`] and the text faces
+    /// named by [`TEXT_FILES`], [`SANS_FILES`], [`MONO_FILE`], [`SYMBOL_FILE`] and [`EXTRA_FILE`].
+    /// Names are matched case-insensitively. A file that is absent or unreadable leaves its slot
+    /// empty, so the main face covers it. The bytes are leaked because a [`Face`] borrows its
+    /// data for as long as it lives. [`Faces::load`] caches the result, so the configured
+    /// directory is read once per process. Calling `from_dir` directly loads and leaks a set per
+    /// call.
     pub fn from_dir(dir: &Path) -> Option<Self> {
         let mut faces = Self::latin_modern()?;
         faces.directory = Some(dir.to_path_buf());
@@ -450,26 +511,48 @@ impl Faces {
             (Slot::Symbol, SYMBOL_FILE),
             (Slot::Extra, EXTRA_FILE),
         ] {
-            if let Some(face) = read_face(dir, name) {
+            if let Some(face) = read_face(dir, name, 0) {
                 self.set_slot(slot, face);
             }
         }
+        for source in &CJK_SOURCES {
+            let mut loaded = false;
+            for (name, index) in source.files {
+                if let Some(face) = read_face(dir, name, *index) {
+                    self.set_slot(Slot::Cjk, face);
+                    loaded = true;
+                    break;
+                }
+            }
+            if loaded {
+                break;
+            }
+        }
         for (index, name) in TEXT_FILES.iter().enumerate() {
-            if let Some(face) = read_face(dir, name) {
+            if let Some(face) = read_face(dir, name, 0) {
                 self.set_slot(Slot::Text(index), face);
             }
         }
         for (index, name) in SANS_FILES.iter().enumerate() {
-            if let Some(face) = read_face(dir, name) {
+            if let Some(face) = read_face(dir, name, 0) {
                 self.set_slot(Slot::Sans(index), face);
             }
         }
     }
 
-    /// Fill the empty text slots from the machine's installed fonts.
+    /// Fill the empty slots the machine can supply from its installed fonts.
     fn load_system(&mut self) {
         for spec in SPECS.iter().filter(|spec| spec.installed) {
             if self.slot(spec.slot).is_some() {
+                continue;
+            }
+            if let Slot::Cjk = spec.slot {
+                for source in &CJK_SOURCES {
+                    if let Some(loaded) = system_face(source.family, None) {
+                        self.set_slot(Slot::Cjk, loaded);
+                        break;
+                    }
+                }
                 continue;
             }
             if let Some(loaded) = system_face(spec.family, spec.style) {
@@ -486,6 +569,7 @@ impl Faces {
             Slot::Mono => self.mono.as_ref(),
             Slot::Symbol => self.symbol.as_ref(),
             Slot::Extra => self.extra.as_ref(),
+            Slot::Cjk => self.cjk.as_ref(),
             Slot::Script => self.script.as_ref(),
             Slot::BoldScript => self.bold_script.as_ref(),
             Slot::DoubleStruck => self.double_struck.as_ref(),
@@ -505,6 +589,7 @@ impl Faces {
             Slot::Mono => &mut self.mono,
             Slot::Symbol => &mut self.symbol,
             Slot::Extra => &mut self.extra,
+            Slot::Cjk => &mut self.cjk,
             Slot::Script => &mut self.script,
             Slot::BoldScript => &mut self.bold_script,
             Slot::DoubleStruck => &mut self.double_struck,
@@ -544,9 +629,9 @@ impl Faces {
     /// The faces the process should draw with, loaded once and shared afterwards.
     ///
     /// Latin Modern Math comes first, a configured [`FONT_DIR_ENV`] directory fills the slots it
-    /// holds files for, and the machine's installed fonts fill the text, sans, mono, symbol and
-    /// extra slots that are still empty. The letter faces have no installed counterpart, so a
-    /// missing one stays on the main face. Rendering never fails for want of a font.
+    /// holds files for, and the machine's installed fonts fill the text, sans, mono, symbol,
+    /// extra and CJK slots that are still empty. The letter faces have no installed counterpart,
+    /// so a missing one stays on the main face. Rendering never fails for want of a font.
     pub fn load() -> Arc<Self> {
         static SHARED: LazyLock<Arc<Faces>> = LazyLock::new(|| Arc::new(Faces::load_owned()));
         Arc::clone(&SHARED)
@@ -599,16 +684,30 @@ impl Faces {
         }
     }
 
+    /// The CJK face, or `None` when the machine and the configured directory have none.
+    pub fn cjk_face(&self) -> Option<&Face<'static>> {
+        self.slot(Slot::Cjk)
+    }
+
     /// The face and glyph `ch` is drawn with, or `None` when no face has ink for it.
     ///
-    /// A letter face is consulted only for an ASCII letter. The box carries the mathematical
-    /// alphanumeric variant codepoint, so the variant is mapped back to the plain letter, named
-    /// `A`, `a` and so on in the Euclid fonts. A text face looks the plain letter up directly.
-    /// Symbol and MT Extra place their characters at legacy code positions, so `ch` is
-    /// translated before lookup. A character MathType writes in the Symbol face is drawn from that
-    /// face whatever font the tree gives it, so the preview and the embedded object agree.
-    /// Whatever the selected face lacks falls back to the main face.
+    /// A CJK character is drawn from the CJK face, which MathType draws it with; that face
+    /// carries one weight, so a bold or italic CJK character is drawn upright. A letter face is
+    /// consulted only for an ASCII letter. The box carries the mathematical alphanumeric variant
+    /// codepoint, so the variant is mapped back to the plain letter, named `A`, `a` and so on in
+    /// the Euclid fonts. A text face looks the plain letter up directly. Symbol and MT Extra place
+    /// their characters at legacy code positions, so `ch` is translated before lookup. A character
+    /// MathType writes in the Symbol face is drawn from that face whatever font the tree gives it,
+    /// so the preview and the embedded object agree. Whatever the selected face lacks falls back
+    /// to the main face.
     pub fn glyph(&self, ch: char, font: Font) -> Option<(&Face<'static>, GlyphId)> {
+        if is_cjk(ch) {
+            if let Some(face) = self.slot(Slot::Cjk) {
+                if let Some(glyph) = face.glyph_index(ch) {
+                    return Some((face, glyph));
+                }
+            }
+        }
         if let Some(face) = self.letter_face(font) {
             let base = math_base(ch).unwrap_or(ch);
             if base.is_ascii_alphabetic() {
@@ -990,10 +1089,11 @@ fn face_path(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
     None
 }
 
-/// Read and parse one face from `dir`, matching `name` case-insensitively.
-fn read_face(dir: &Path, name: &str) -> Option<Loaded> {
+/// Read and parse one face from `dir`, matching `name` case-insensitively. `index` selects the
+/// face inside a font collection.
+fn read_face(dir: &Path, name: &str, index: u32) -> Option<Loaded> {
     let path = face_path(dir, name)?;
-    let face = parse_leaked(std::fs::read(&path).ok()?)?;
+    let face = parse_leaked(std::fs::read(&path).ok()?, index)?;
     Some(Loaded {
         face,
         source: FaceSource::Directory(path),
@@ -1002,16 +1102,23 @@ fn read_face(dir: &Path, name: &str) -> Option<Loaded> {
 
 /// Read `path` when it carries `family` and the requested style, leaking only an accepted face.
 ///
-/// A rejected candidate is parsed against borrowed bytes, so a metric-compatible face that
-/// `fc-match` offers for a missing family does not stay in memory for the process lifetime.
+/// `index` selects the face inside a font collection, which is where the Simplified Chinese
+/// faces of the Noto CJK collections live. A rejected candidate is parsed against borrowed
+/// bytes, so a metric-compatible face that `fc-match` offers for a missing family does not stay
+/// in memory for the process lifetime.
 #[cfg(any(unix, windows))]
-fn read_matching_face(path: &Path, family: &str, style: Option<(bool, bool)>) -> Option<Loaded> {
+fn read_matching_face(
+    path: &Path,
+    index: u32,
+    family: &str,
+    style: Option<(bool, bool)>,
+) -> Option<Loaded> {
     let bytes = std::fs::read(path).ok()?;
-    let face = Face::parse(&bytes, 0).ok()?;
+    let face = Face::parse(&bytes, index).ok()?;
     if face.units_per_em() == 0 || !matches_face(&face, family, style) {
         return None;
     }
-    let face = parse_leaked(bytes)?;
+    let face = parse_leaked(bytes, index)?;
     Some(Loaded {
         face,
         source: FaceSource::System(path.to_path_buf()),
@@ -1019,9 +1126,10 @@ fn read_matching_face(path: &Path, family: &str, style: Option<(bool, bool)>) ->
 }
 
 /// Parse `bytes` as a face, leaking them for the face's lifetime.
-fn parse_leaked(bytes: Vec<u8>) -> Option<Face<'static>> {
+fn parse_leaked(bytes: Vec<u8>, index: u32) -> Option<Face<'static>> {
     let bytes: &'static [u8] = Box::leak(bytes.into_boxed_slice());
-    parse_face(bytes)
+    let face = Face::parse(bytes, index).ok()?;
+    (face.units_per_em() > 0).then_some(face)
 }
 
 /// A face installed on this machine, or `None` when it is absent or has the wrong style.
@@ -1043,11 +1151,16 @@ fn fc_match_face(family: &str, style: Option<(bool, bool)>) -> Option<Loaded> {
         None => family.to_owned(),
     };
     let output = std::process::Command::new("fc-match")
-        .args(["-f", "%{file}", &pattern])
+        .args(["-f", "%{file}\t%{index}", &pattern])
         .output()
         .ok()?;
-    let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    read_matching_face(Path::new(&path), family, style)
+    let resolved = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let (path, index) = resolved
+        .rsplit_once('\t')
+        .map_or((resolved.as_str(), 0), |(path, index)| {
+            (path, index.parse().unwrap_or(0))
+        });
+    read_matching_face(Path::new(path), index, family, style)
 }
 
 /// The face the platform's font directories hold for `family` and `style`.
@@ -1060,9 +1173,9 @@ fn platform_face(family: &str, style: Option<(bool, bool)>) -> Option<Loaded> {
         "/Library/Fonts",
         "/System/Library/Fonts",
     ] {
-        for name in names {
+        for (name, index) in names {
             if let Some(path) = face_path(Path::new(directory), name) {
-                if let Some(face) = read_matching_face(&path, family, style) {
+                if let Some(face) = read_matching_face(&path, *index, family, style) {
                     return Some(face);
                 }
             }
@@ -1071,23 +1184,32 @@ fn platform_face(family: &str, style: Option<(bool, bool)>) -> Option<Loaded> {
     None
 }
 
-/// The file names macOS gives the face for `family` and `style`.
+/// The file names macOS gives the face for `family` and `style`, with the face index inside a
+/// font collection. The Noto CJK collections keep their Simplified Chinese face at index 2.
 ///
 /// The table stays compiled on every platform so the Linux test run type-checks and covers it.
 #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
-fn mac_face_names(family: &str, style: Option<(bool, bool)>) -> Option<&'static [&'static str]> {
+fn mac_face_names(
+    family: &str,
+    style: Option<(bool, bool)>,
+) -> Option<&'static [(&'static str, u32)]> {
+    if style.is_none() {
+        if let Some(source) = CJK_SOURCES.iter().find(|source| source.family == family) {
+            return Some(source.files);
+        }
+    }
     Some(match (family, style) {
-        ("Times New Roman", Some((false, false))) => &["Times New Roman.ttf"],
-        ("Times New Roman", Some((false, true))) => &["Times New Roman Italic.ttf"],
-        ("Times New Roman", Some((true, false))) => &["Times New Roman Bold.ttf"],
-        ("Times New Roman", Some((true, true))) => &["Times New Roman Bold Italic.ttf"],
-        ("Arial", Some((false, false))) => &["Arial.ttf"],
-        ("Arial", Some((false, true))) => &["Arial Italic.ttf"],
-        ("Arial", Some((true, false))) => &["Arial Bold.ttf"],
-        ("Arial", Some((true, true))) => &["Arial Bold Italic.ttf"],
-        ("Courier New", None) => &["Courier New.ttf"],
-        ("Symbol", None) => &["Symbol.ttf"],
-        ("MT Extra", None) => &["MTEXTRA.TTF"],
+        ("Times New Roman", Some((false, false))) => &[("Times New Roman.ttf", 0)],
+        ("Times New Roman", Some((false, true))) => &[("Times New Roman Italic.ttf", 0)],
+        ("Times New Roman", Some((true, false))) => &[("Times New Roman Bold.ttf", 0)],
+        ("Times New Roman", Some((true, true))) => &[("Times New Roman Bold Italic.ttf", 0)],
+        ("Arial", Some((false, false))) => &[("Arial.ttf", 0)],
+        ("Arial", Some((false, true))) => &[("Arial Italic.ttf", 0)],
+        ("Arial", Some((true, false))) => &[("Arial Bold.ttf", 0)],
+        ("Arial", Some((true, true))) => &[("Arial Bold Italic.ttf", 0)],
+        ("Courier New", None) => &[("Courier New.ttf", 0)],
+        ("Symbol", None) => &[("Symbol.ttf", 0)],
+        ("MT Extra", None) => &[("MTEXTRA.TTF", 0)],
         _ => return None,
     })
 }
@@ -1105,13 +1227,23 @@ fn system_face(family: &str, style: Option<(bool, bool)>) -> Option<Loaded> {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
         .join("Fonts");
-    let names: &[&str] = match family {
-        "Times New Roman" => &TEXT_FILES,
-        "Arial" => &SANS_FILES,
-        "Courier New" => &[MONO_FILE],
-        "Symbol" => &[SYMBOL_FILE],
-        _ => &[EXTRA_FILE],
+    let (names, face_index): (&[&str], u32) = match family {
+        "Times New Roman" => (&TEXT_FILES, 0),
+        "Arial" => (&SANS_FILES, 0),
+        "Courier New" => (&[MONO_FILE], 0),
+        "Symbol" => (&[SYMBOL_FILE], 0),
+        _ => (&[EXTRA_FILE], 0),
     };
+    if let Some(source) = CJK_SOURCES.iter().find(|source| source.family == family) {
+        for (name, index) in source.files {
+            if let Some(path) = face_path(&directory, name) {
+                if let Some(face) = read_matching_face(&path, *index, family, style) {
+                    return Some(face);
+                }
+            }
+        }
+        return None;
+    }
     let index = match style {
         None => 0,
         Some((bold, italic)) => match (bold, italic) {
@@ -1123,7 +1255,7 @@ fn system_face(family: &str, style: Option<(bool, bool)>) -> Option<Loaded> {
     };
     let name = names.get(index)?;
     let path = face_path(&directory, name)?;
-    read_matching_face(&path, family, style)
+    read_matching_face(&path, face_index, family, style)
 }
 
 /// Other platforms have no font lookup this crate can rely on.
@@ -1585,17 +1717,63 @@ mod tests {
     fn the_macos_table_covers_the_mono_and_extra_slots() {
         assert_eq!(
             super::mac_face_names("Courier New", None),
-            Some(&["Courier New.ttf"][..])
+            Some(&[("Courier New.ttf", 0)][..])
         );
         assert_eq!(
             super::mac_face_names("MT Extra", None),
-            Some(&["MTEXTRA.TTF"][..])
+            Some(&[("MTEXTRA.TTF", 0)][..])
         );
         assert_eq!(
             super::mac_face_names("Times New Roman", Some((true, true))),
-            Some(&["Times New Roman Bold Italic.ttf"][..])
+            Some(&[("Times New Roman Bold Italic.ttf", 0)][..])
+        );
+        assert_eq!(
+            super::mac_face_names("Songti SC", None),
+            Some(&[("Songti.ttc", 0)][..])
+        );
+        assert_eq!(
+            super::mac_face_names("PingFang SC", None),
+            Some(
+                &[
+                    ("PingFang.ttc", 0),
+                    ("PingFang.ttc", 1),
+                    ("PingFang.ttc", 2)
+                ][..]
+            )
+        );
+        assert_eq!(
+            super::mac_face_names("Noto Serif CJK SC", None),
+            Some(&[("NotoSerifCJK-Regular.ttc", 2)][..]),
+            "the face at collection index 2 is the Simplified Chinese one"
         );
         assert_eq!(super::mac_face_names("Arial", None), None);
+    }
+
+    #[test]
+    fn a_noto_collection_resolves_its_simplified_chinese_face() {
+        let Some(loaded) = super::system_face("Noto Serif CJK SC", None) else {
+            eprintln!("skipping: this machine has no Noto Serif CJK SC");
+            return;
+        };
+        assert_eq!(
+            super::identity(&loaded.face).family,
+            "Noto Serif CJK SC",
+            "the face is the collection's Simplified Chinese one, not its first face"
+        );
+    }
+
+    #[test]
+    fn a_genuine_simsun_fills_the_cjk_slot() {
+        let Some(loaded) = super::system_face("SimSun", None) else {
+            eprintln!("skipping: this machine has no SimSun");
+            return;
+        };
+        let spec = super::spec_of("SimSun").expect("the report has a SimSun slot");
+        let identity = super::identity(&loaded.face);
+        assert!(
+            super::is_genuine(spec, &loaded.face, &identity),
+            "SimSun is the face MathType draws the CJK slot with: {identity:#?}"
+        );
     }
 
     #[test]
@@ -1699,7 +1877,7 @@ mod tests {
         let dir = fixture(&[("timesi.ttf", super::MATH_FONT)]);
         let faces = Faces::from_dir(&dir).expect("the faces load");
         let report = faces.report();
-        assert_eq!(report.entries().len(), 16, "every slot is listed once");
+        assert_eq!(report.entries().len(), 17, "every slot is listed once");
         let italic = report
             .entries()
             .iter()
@@ -1742,7 +1920,7 @@ mod tests {
         assert!(symbol.source().is_none(), "nothing filled the slot");
         assert!(symbol.identity().is_none());
         assert!(!symbol.genuine());
-        assert_eq!(report.missing(), 16);
+        assert_eq!(report.missing(), 17);
         let text = report.to_string();
         assert!(
             text.contains("MathType's glyph shapes for this slot are unavailable"),

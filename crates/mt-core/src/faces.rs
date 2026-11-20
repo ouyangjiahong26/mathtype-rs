@@ -140,10 +140,86 @@ pub fn is_symbol_face(ch: char) -> bool {
         )
 }
 
+/// Whether MathType draws the character from the CJK face.
+///
+/// The CJK face covers the writing systems of Chinese, Japanese and Korean: their punctuation,
+/// kana and ideographs, including the compatibility and extension blocks. MathType declares that
+/// face in every stream it writes and selects it with typeface 12.
+pub fn is_cjk(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x1100..=0x11FF      // hangul jamo
+        | 0x2E80..=0x2FDF    // CJK radicals and Kangxi radicals
+        | 0x2FF0..=0x2FFF    // ideographic description characters
+        | 0x3000..=0x30FF    // CJK punctuation, hiragana and katakana
+        | 0x3100..=0x312F    // bopomofo
+        | 0x3130..=0x318F    // hangul compatibility jamo
+        | 0x3190..=0x319F    // kanbun
+        | 0x31A0..=0x31BF    // bopomofo extended
+        | 0x31C0..=0x31EF    // CJK strokes
+        | 0x31F0..=0x31FF    // katakana phonetic extensions
+        | 0x3200..=0x33FF    // enclosed CJK letters and months, compatibility
+        | 0x3400..=0x4DBF    // CJK unified ideographs extension A
+        | 0x4E00..=0x9FFF    // CJK unified ideographs
+        | 0xA960..=0xA97F    // hangul jamo extended-A
+        | 0xAC00..=0xD7AF    // hangul syllables
+        | 0xD7B0..=0xD7FF    // hangul jamo extended-B
+        | 0xF900..=0xFAFF    // CJK compatibility ideographs
+        | 0xFE10..=0xFE1F    // vertical forms
+        | 0xFE30..=0xFE4F    // CJK compatibility forms
+        | 0xFE50..=0xFE6F    // small form variants
+        | 0xFF00..=0xFFEF    // halfwidth and fullwidth forms
+        | 0x1B000..=0x1B16F  // kana supplement and extended
+        | 0x1F200..=0x1F2FF  // enclosed ideographic supplement
+        | 0x20000..=0x3FFFF  // CJK unified ideographs extensions B and later
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Convention, class_of_char, class_of_char_with, is_large_op_with, is_symbol_face};
+    use super::{
+        Convention, class_of_char, class_of_char_with, is_cjk, is_large_op_with, is_symbol_face,
+    };
     use crate::Class;
+
+    #[test]
+    fn cjk_letters_and_punctuation_take_the_cjk_face() {
+        for ch in [
+            '\u{4E3A}',
+            '\u{4E2D}',
+            '\u{3001}',
+            '\u{3002}',
+            '\u{300C}',
+            '\u{3042}',
+            '\u{30A2}',
+            '\u{2FF0}',
+            '\u{31B0}',
+            '\u{31F0}',
+            '\u{FF08}',
+            '\u{FF11}',
+            '\u{FA0E}',
+            '\u{1B000}',
+            '\u{1F200}',
+            '\u{20000}',
+            '\u{1100}',
+            '\u{3131}',
+            '\u{AC00}',
+            '\u{3190}',
+            '\u{FE10}',
+            '\u{FE50}',
+        ] {
+            assert!(is_cjk(ch), "{ch:?} is drawn from the CJK face");
+        }
+    }
+
+    #[test]
+    fn latin_letters_greek_and_math_symbols_stay_out_of_the_cjk_face() {
+        for ch in [
+            'A', 'x', '0', '\u{03B1}', '\u{2211}', '\u{2192}', '\u{00E9}',
+        ] {
+            assert!(!is_cjk(ch), "{ch:?} is not drawn from the CJK face");
+        }
+    }
 
     #[test]
     fn operators_relations_and_large_operators_take_the_symbol_face() {

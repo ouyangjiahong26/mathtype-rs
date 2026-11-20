@@ -76,6 +76,14 @@
 //!   class the tree carries but the glyph does not spell is lost.
 //! * Operators, relations and large operators outside ASCII are written in the Symbol face and
 //!   read back in the text face, which is the face the parsers give them.
+//! * CJK characters are written in the CJK face MathType declares (typeface 12, whose style slot
+//!   names the 宋体 font definition) and read back in the text face, which is the face the
+//!   parsers give them; writing them again puts them back in the CJK face. A bold or italic CJK
+//!   character is written with a style definition of the same font, so its face survives the
+//!   round trip.
+//! * A character outside the BMP has no 16-bit character code in a character record, so it is
+//!   written as [`char::REPLACEMENT_CHARACTER`]. A preview can still draw it from a face that
+//!   carries it.
 //! * Script, fraktur and double-struck letters are written in the Euclid faces MathType ships,
 //!   with the font position carrying the letter. A double-struck capital Unicode spells in the
 //!   BMP is written as that character in the face for characters the standard faces do not

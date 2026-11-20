@@ -88,11 +88,12 @@ pub(crate) fn default_preferences() -> Preferences {
 pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
     let mut fonts = Vec::new();
     let body = applied_fonts(&math.body);
+    let preferences = preferences_with_cjk(preferences, &body);
     collect_fonts(&body, &mut fonts);
     let mut writer = Writer {
         out: Vec::new(),
         fonts,
-        prefs: preferences,
+        prefs: &preferences,
         style: math.style,
     };
     writer.header();
@@ -101,6 +102,48 @@ pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) 
     writer.write_line(&Slot::Node(&body));
     writer.out.push(TAG_END);
     writer.out
+}
+
+/// The font definition the fixed block declares for the CJK face, by one-based index.
+const CJK_FONT: usize = 5;
+
+/// The preferences a stream declares: the caller's, with style slot 12 pointing at the CJK font
+/// definition when the equation draws a CJK character.
+///
+/// Every stream's definition block declares 宋体 at font definition 5, so the character records
+/// only need a style that resolves to it. A caller that passes a shorter style table would
+/// otherwise leave typeface 12 undefined.
+fn preferences_with_cjk<'a>(
+    preferences: &'a Preferences,
+    body: &Node,
+) -> std::borrow::Cow<'a, Preferences> {
+    let slot = TF_CJK as usize;
+    let style = StyleDef {
+        font: Some(CJK_FONT),
+        style: 0,
+    };
+    if !uses_cjk(body) || preferences.styles.get(slot - 1) == Some(&style) {
+        return std::borrow::Cow::Borrowed(preferences);
+    }
+    let mut owned = preferences.clone();
+    if owned.styles.len() < slot {
+        owned.styles.resize(slot, StyleDef::default());
+    }
+    owned.styles[slot - 1] = style;
+    std::borrow::Cow::Owned(owned)
+}
+
+/// Whether the tree draws any CJK character.
+fn uses_cjk(node: &Node) -> bool {
+    let mut found = false;
+    node.walk(&mut |node| match node {
+        Node::Char(ch) => found |= is_cjk(ch.ch),
+        Node::Text(text) => found |= text.text.chars().any(is_cjk),
+        // An error node is written as its text, character by character.
+        Node::Error(text) => found |= text.chars().any(is_cjk),
+        _ => {}
+    });
+    found
 }
 
 /// A complete stream: the preamble followed by the equation data, declaring the given equation
@@ -692,11 +735,27 @@ impl Writer<'_> {
         (ch, self.typeface(ch, font, class), None)
     }
 
-    /// The typeface a character is written with. Operators, relations and large operators
-    /// outside ASCII use the Symbol face, which is the face MathType draws them from. A digit in
-    /// the upright face uses the Number style, as MathType writes it. Every other face maps to
-    /// its standard typeface, or to an explicit font definition for faces without one.
+    /// The typeface a character is written with. A CJK character takes the CJK face MathType
+    /// declares, which the fixed definition block names and style slot 12 points at; a bold or
+    /// italic CJK character takes a style definition of the same font, written as a negative
+    /// typeface. Operators, relations and large operators outside ASCII use the Symbol face,
+    /// which is the face MathType draws them from. A digit in the upright face uses the Number
+    /// style, as MathType writes it. Every other face maps to its standard typeface, or to an
+    /// explicit font definition for faces without one.
     fn typeface(&self, ch: char, font: Font, class: Class) -> i32 {
+        if is_cjk(ch) {
+            let bits = style_bits(font);
+            if bits != 0 {
+                if let Some(position) = self
+                    .fonts
+                    .iter()
+                    .position(|(name, seen_bits)| name == CJK_NAME && *seen_bits == bits)
+                {
+                    return -((position + 1) as i32);
+                }
+            }
+            return TF_CJK;
+        }
         if ch.is_ascii_digit() && font == Font::Upright {
             return TF_NUMBER;
         }
@@ -724,6 +783,7 @@ fn fixed_font_index(name: &str) -> Option<usize> {
         "Symbol" => Some(2),
         "Courier New" => Some(3),
         "MT Extra" => Some(4),
+        CJK_NAME => Some(5),
         _ => None,
     }
 }
@@ -833,40 +893,71 @@ pub(crate) fn big_selector(ch: char) -> u8 {
 }
 
 /// Collect the faces a tree needs font definitions for, in first-use order.
+///
+/// A CJK character normally needs no definition, because the fixed block declares the CJK face
+/// and typeface 12 names it. A bold or italic CJK character needs a style definition of that
+/// fixed font with the matching bits, which is written as a negative typeface.
 fn collect_fonts(node: &Node, fonts: &mut Vec<(String, u8)>) {
-    node.walk(&mut |node| {
-        let font = match node {
-            // A symbol-face character is written in the Symbol face whatever font the tree
-            // gives it, so it needs no definition of its own. Neither does a double-struck
-            // capital Unicode spells in the BMP: it is written as that character.
-            Node::Char(ch) if !is_symbol_face(ch.ch) => {
-                let bmp = math_alphabet(ch.font, ch.ch).and_then(|(_, bmp)| bmp);
-                if bmp.is_some() { None } else { Some(ch.font) }
+    node.walk(&mut |node| match node {
+        // A symbol-face character is written in the Symbol face whatever font the tree gives
+        // it, so it needs no definition of its own. Neither does an upright CJK character,
+        // which is written in the CJK face, or a double-struck capital Unicode spells in the
+        // BMP, which is written as that character.
+        Node::Char(ch) if is_cjk(ch.ch) => {
+            let bits = style_bits(ch.font);
+            if bits != 0 {
+                push_font(fonts, CJK_NAME, bits);
             }
-            Node::Char(_) => None,
-            Node::Text(text) => text
-                .text
-                .chars()
-                .any(|ch| {
-                    !is_symbol_face(ch)
-                        && math_alphabet(text.font, ch).is_none_or(|(_, bmp)| bmp.is_none())
-                })
-                .then_some(text.font),
-            Node::Space(_) => Some(Font::Upright),
-            _ => None,
-        };
-        if let Some(font) = font {
-            if standard_typeface(font, Class::Ord).is_none() {
-                let (name, bits) = explicit_font(font);
-                if !fonts
-                    .iter()
-                    .any(|(seen, seen_bits)| seen == name && *seen_bits == bits)
+        }
+        Node::Char(ch) if !is_symbol_face(ch.ch) => {
+            let bmp = math_alphabet(ch.font, ch.ch).and_then(|(_, bmp)| bmp);
+            if bmp.is_none() {
+                collect_explicit_face(fonts, ch.font);
+            }
+        }
+        Node::Char(_) => {}
+        Node::Text(text) => {
+            // Register in character order: reading the stream turns the run into characters, and
+            // writing those again must allocate the same negative typefaces in the same order.
+            for ch in text.text.chars() {
+                if is_cjk(ch) {
+                    let bits = style_bits(text.font);
+                    if bits != 0 {
+                        push_font(fonts, CJK_NAME, bits);
+                    }
+                } else if !is_symbol_face(ch)
+                    && math_alphabet(text.font, ch).is_none_or(|(_, bmp)| bmp.is_none())
                 {
-                    fonts.push((name.to_owned(), bits));
+                    collect_explicit_face(fonts, text.font);
                 }
             }
         }
+        Node::Space(_) => collect_explicit_face(fonts, Font::Upright),
+        _ => {}
     });
+}
+
+/// The bold and italic bits a face is defined with.
+fn style_bits(font: Font) -> u8 {
+    u8::from(font.is_bold()) | u8::from(font.is_italic()) << 1
+}
+
+/// Record the explicit definition a face outside the standard styles needs, once.
+fn collect_explicit_face(fonts: &mut Vec<(String, u8)>, font: Font) {
+    if standard_typeface(font, Class::Ord).is_none() {
+        let (name, bits) = explicit_font(font);
+        push_font(fonts, name, bits);
+    }
+}
+
+/// Add one font definition to the list unless the same name and bits are already there.
+fn push_font(fonts: &mut Vec<(String, u8)>, name: &str, bits: u8) {
+    if !fonts
+        .iter()
+        .any(|(seen, seen_bits)| seen == name && *seen_bits == bits)
+    {
+        fonts.push((name.to_owned(), bits));
+    }
 }
 
 /// The tree with every font override applied to the characters and text runs it covers.

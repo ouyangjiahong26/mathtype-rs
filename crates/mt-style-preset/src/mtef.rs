@@ -7,10 +7,11 @@
 //!
 //! Style slots can only name one of the four fonts the named styles use (Times New Roman,
 //! Symbol, Courier New, MT Extra) plus bold and italic bits. The stream also defines a CJK
-//! face, but no style slot points to it. Faces outside that set, namely script, fraktur,
-//! double-struck and sans-serif, convert to the Times slot with their bold bit and read back as
-//! the Times face. Sizes survive exactly; `text` has no slot of its own in a stream and reads
-//! back as the full size.
+//! face, and its style slot 12 points at it; the preset has no slot of its own for it, so that
+//! entry keeps the stream default. Faces outside that set, namely script, fraktur, double-struck
+//! and sans-serif, convert to the Times slot with their bold bit and read back as the Times
+//! face. Sizes survive exactly; `text` has no slot of its own in a stream and reads back as the
+//! full size.
 
 use mt_core::Font;
 use mt_layout::StyleFonts;
