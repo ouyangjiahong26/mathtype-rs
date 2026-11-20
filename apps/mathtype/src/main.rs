@@ -346,6 +346,7 @@ fn usage() {
          --out <file>     write the result to a file instead of standard output\n\
          --size <points>  full size used when laying the equation out (default: 18)\n\
          --scale <factor> device pixels per point for png (default: 3)\n\
+         --font-report    list the file, family, version and PostScript name of every preview face\n\
          \n\
          MATHTYPE_RS_FONT_DIR  directory holding the preview fonts. A face it lacks falls back\n\
                                to the machine for the text, sans, mono, symbol and extra faces,\n\
@@ -401,6 +402,10 @@ fn parse_job(args: &[String]) -> Result<Option<Job>, String> {
                     .map_err(|_| "--scale needs a positive number".to_owned())?;
                 job.scale =
                     validate_scale(value).map_err(|message| format!("--scale {message}"))?;
+            }
+            "--font-report" => {
+                print!("{}", mt_render::metrics::Faces::load().report());
+                return Ok(None);
             }
             other if other.starts_with("--") => return Err(format!("unknown option: {other}")),
             other => job.input = Some(other.to_owned()),
@@ -2565,6 +2570,15 @@ mod tests {
     fn help_returns_no_job() {
         assert!(parse_job(&args(&["--help"])).expect("parses").is_none());
         assert!(parse_job(&args(&["-h"])).expect("parses").is_none());
+    }
+
+    #[test]
+    fn font_report_returns_no_job() {
+        assert!(
+            parse_job(&args(&["--font-report"]))
+                .expect("parses")
+                .is_none()
+        );
     }
 
     #[test]

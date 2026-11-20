@@ -11,8 +11,10 @@
 #![forbid(unsafe_code)]
 
 pub mod ast;
+pub mod faces;
 
 pub use ast::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
     MathStyle, Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
 };
+pub use faces::{class_of_char, is_symbol_face};
