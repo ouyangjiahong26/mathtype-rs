@@ -636,17 +636,14 @@ fn matrix_columns_are_separated_and_rows_use_the_math_leading() {
 }
 
 #[test]
-fn matrices_are_centred_on_the_axis_and_fenced_by_kind() {
+fn matrices_are_centred_on_the_axis_and_draw_no_delimiters_of_their_own() {
     let mut matrix = Matrix::empty(1, 1);
     matrix.rows[0][0] = Node::variable('x');
     let boxes = lay(Node::Matrix(Box::new(matrix)));
     // A single row is shifted up until its centre sits on the axis, so the cell floats above the
-    // baseline; the parentheses surround the shifted table.
+    // baseline; a table without delimiters adds nothing around it.
     close(glyph(&boxes, 'x').y, -0.25);
-    // The parentheses are centred on the table's centre, which the shift put on the axis.
-    close(boxes.height(), 7.5);
-    close(boxes.depth(), 2.5);
-    assert_eq!(glyphs(&boxes).len(), 3);
+    assert_eq!(glyphs(&boxes).len(), 1, "the cell and nothing else");
 
     let mut cases = Matrix::empty(2, 2);
     cases.kind = MatrixKind::Cases;
@@ -657,6 +654,18 @@ fn matrices_are_centred_on_the_axis_and_fenced_by_kind() {
     assert_eq!(glyphs(&cases).len(), 2, "the brace and the one filled cell");
     assert!(glyphs(&cases).iter().all(|glyph| glyph.ch != '}'));
     assert_eq!(rules(&cases).iter().filter(|rule| rule.dashed).count(), 3);
+}
+
+#[test]
+fn a_table_draws_its_explicit_delimiters() {
+    let mut matrix = Matrix::empty(1, 1);
+    matrix.rows[0][0] = Node::variable('x');
+    matrix.delims = Some((Delim::Paren, Delim::Paren));
+    let boxes = lay(Node::Matrix(Box::new(matrix)));
+    // The parentheses are centred on the table's centre, which the shift put on the axis.
+    close(boxes.height(), 7.5);
+    close(boxes.depth(), 2.5);
+    assert_eq!(glyphs(&boxes).len(), 3);
 }
 
 #[test]
