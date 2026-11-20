@@ -464,6 +464,107 @@ fn second_nesting_level_uses_the_script_script_scale() {
     close(glyph(&fraction, 'a').size, 0.7 * 10.0); // a script inside the numerator
 }
 
+#[test]
+fn a_superscript_on_a_tall_base_clears_its_top() {
+    // A stretched bracket around three rows is several em tall, so the superscript cannot stay
+    // centred on the base: MathType and TeX both raise it to the base's top.
+    let base = fenced_body(Delim::Bracket, 3);
+    let plain = lay(base.clone());
+    for (sup, probe) in [
+        (Node::variable('+'), '+'),
+        (Node::row([Node::variable('-'), Node::variable('1')]), '-'),
+    ] {
+        let boxes = lay(Node::Scripts(Box::new(Scripts::attach(
+            base.clone(),
+            None,
+            Some(sup),
+        ))));
+        let script = glyph(&boxes, probe);
+        let bottom = script.y + ApproxMetrics.depth(probe, Font::Upright) * script.size;
+        let gap = -plain.height() - bottom;
+        assert!(
+            gap >= -1e-9,
+            "the superscript bottom {bottom} must clear the base top {}",
+            -plain.height()
+        );
+        assert!(
+            gap <= c::SCRIPT_MIN_GAP * 10.0 + 1e-9,
+            "the {gap} clearance above the base top is wider than SCRIPT_MIN_GAP"
+        );
+    }
+}
+
+#[test]
+fn a_tall_base_keeps_its_subscript_where_it_was() {
+    let base = fenced_body(Delim::Bracket, 3);
+    let plain = lay(base.clone());
+    let boxes = lay(Node::Scripts(Box::new(Scripts::attach(
+        base,
+        Some(Node::variable('i')),
+        Some(Node::variable('2')),
+    ))));
+    // The subscript still hangs below the base depth by SUBSCRIPT_OFFSET.
+    close(
+        glyph(&boxes, 'i').y,
+        plain.depth() + c::SUBSCRIPT_OFFSET * 10.0,
+    );
+    // The superscript still clears the base's top with the subscript beside it.
+    let two = glyph(&boxes, '2');
+    let bottom = two.y + ApproxMetrics.depth('2', Font::Upright) * two.size;
+    assert!(
+        bottom <= -plain.height() + 1e-9,
+        "the superscript bottom {bottom} must clear the base top {}",
+        -plain.height()
+    );
+}
+
+#[test]
+fn a_superscript_on_an_ordinary_base_stays_centred() {
+    // A parenthesis has an ordinary glyph height, so the base's centre still sets the raise.
+    let base = Node::Fence(Box::new(Fence {
+        open: Delim::Paren,
+        close: Delim::Paren,
+        body: Node::variable('x'),
+    }));
+    let plain = lay(base.clone());
+    let boxes = lay(Node::Scripts(Box::new(Scripts::attach(
+        base,
+        None,
+        Some(Node::variable('2')),
+    ))));
+    close(
+        glyph(&boxes, '2').y,
+        -((plain.height() - plain.depth()) / 2.0 + c::SCRIPT_OFFSET * 10.0),
+    );
+    close(glyph(&boxes, '2').y, -3.75);
+}
+
+#[test]
+fn a_paren_fence_past_the_threshold_anchors_its_superscript() {
+    // The rule keys off the base box's height, not off the kind of node it is. A delimiter is
+    // centred on its body, so parens around a capital reach 0.85 em and cross the threshold, while
+    // parens around a lowercase letter stay at 0.725 em and keep the centred raise.
+    let base = Node::Fence(Box::new(Fence {
+        open: Delim::Paren,
+        close: Delim::Paren,
+        body: Node::variable('A'),
+    }));
+    let plain = lay(base.clone());
+    close(plain.height(), 8.5);
+    let boxes = lay(Node::Scripts(Box::new(Scripts::attach(
+        base,
+        None,
+        Some(Node::variable('2')),
+    ))));
+    let two = glyph(&boxes, '2');
+    let bottom = two.y + ApproxMetrics.depth('2', Font::Upright) * two.size;
+    assert!(
+        bottom <= -plain.height() + 1e-9,
+        "the superscript bottom {bottom} must clear the base top {}",
+        -plain.height()
+    );
+}
+
 // -------------------------------------------------------------------------------------------
 // Inter-atom spacing
 // -------------------------------------------------------------------------------------------
