@@ -140,6 +140,160 @@ pub fn is_symbol_face(ch: char) -> bool {
         )
 }
 
+/// Unicode character and its code position in the Symbol font's legacy encoding.
+///
+/// Derived from the Adobe Symbol encoding: the code-to-name table of
+/// `StandardSymbolsPS.afm`, whose names the Adobe Glyph List maps to Unicode.
+/// MathType's Symbol face and its lower- and upper-case Greek styles draw from that font, so an
+/// equation stream names a glyph's position in the character record and a preview translates the
+/// character before it looks the glyph up. Characters outside the table keep their plain
+/// codepoint, if the face has one.
+///
+/// Sorted by character, for a binary search.
+const SYMBOL_CODES: &[(char, u8)] = &[
+    ('\u{00AC}', 0xD8),
+    ('\u{00B0}', 0xB0),
+    ('\u{00B1}', 0xB1),
+    ('\u{00B5}', 0x6D),
+    ('\u{00D7}', 0xB4),
+    ('\u{00F7}', 0xB8),
+    ('\u{0192}', 0xA6),
+    ('\u{0391}', 0x41),
+    ('\u{0392}', 0x42),
+    ('\u{0393}', 0x47),
+    ('\u{0394}', 0x44),
+    ('\u{0395}', 0x45),
+    ('\u{0396}', 0x5A),
+    ('\u{0397}', 0x48),
+    ('\u{0398}', 0x51),
+    ('\u{0399}', 0x49),
+    ('\u{039A}', 0x4B),
+    ('\u{039B}', 0x4C),
+    ('\u{039C}', 0x4D),
+    ('\u{039D}', 0x4E),
+    ('\u{039E}', 0x58),
+    ('\u{039F}', 0x4F),
+    ('\u{03A0}', 0x50),
+    ('\u{03A1}', 0x52),
+    ('\u{03A3}', 0x53),
+    ('\u{03A4}', 0x54),
+    ('\u{03A5}', 0x55),
+    ('\u{03A6}', 0x46),
+    ('\u{03A7}', 0x43),
+    ('\u{03A8}', 0x59),
+    ('\u{03A9}', 0x57),
+    ('\u{03B1}', 0x61),
+    ('\u{03B2}', 0x62),
+    ('\u{03B3}', 0x67),
+    ('\u{03B4}', 0x64),
+    ('\u{03B5}', 0x65),
+    ('\u{03B6}', 0x7A),
+    ('\u{03B7}', 0x68),
+    ('\u{03B8}', 0x71),
+    ('\u{03B9}', 0x69),
+    ('\u{03BA}', 0x6B),
+    ('\u{03BB}', 0x6C),
+    ('\u{03BC}', 0x6D),
+    ('\u{03BD}', 0x6E),
+    ('\u{03BE}', 0x78),
+    ('\u{03BF}', 0x6F),
+    ('\u{03C0}', 0x70),
+    ('\u{03C1}', 0x72),
+    ('\u{03C2}', 0x56),
+    ('\u{03C3}', 0x73),
+    ('\u{03C4}', 0x74),
+    ('\u{03C5}', 0x75),
+    ('\u{03C6}', 0x66),
+    ('\u{03C7}', 0x63),
+    ('\u{03C8}', 0x79),
+    ('\u{03C9}', 0x77),
+    ('\u{03D1}', 0x4A),
+    ('\u{03D2}', 0xA1),
+    ('\u{03D5}', 0x6A),
+    ('\u{03D6}', 0x76),
+    ('\u{2022}', 0xB7),
+    ('\u{2026}', 0xBC),
+    ('\u{2032}', 0xA2),
+    ('\u{2033}', 0xB2),
+    ('\u{2044}', 0xA4),
+    ('\u{20AC}', 0xA0),
+    ('\u{2111}', 0xC1),
+    ('\u{2118}', 0xC3),
+    ('\u{211C}', 0xC2),
+    ('\u{2126}', 0x57),
+    ('\u{2135}', 0xC0),
+    ('\u{2190}', 0xAC),
+    ('\u{2191}', 0xAD),
+    ('\u{2192}', 0xAE),
+    ('\u{2193}', 0xAF),
+    ('\u{2194}', 0xAB),
+    ('\u{21B5}', 0xBF),
+    ('\u{21D0}', 0xDC),
+    ('\u{21D1}', 0xDD),
+    ('\u{21D2}', 0xDE),
+    ('\u{21D3}', 0xDF),
+    ('\u{21D4}', 0xDB),
+    ('\u{2200}', 0x22),
+    ('\u{2202}', 0xB6),
+    ('\u{2203}', 0x24),
+    ('\u{2205}', 0xC6),
+    ('\u{2206}', 0x44),
+    ('\u{2207}', 0xD1),
+    ('\u{2208}', 0xCE),
+    ('\u{2209}', 0xCF),
+    ('\u{220B}', 0x27),
+    ('\u{220F}', 0xD5),
+    ('\u{2211}', 0xE5),
+    ('\u{2212}', 0x2D),
+    ('\u{2217}', 0x2A),
+    ('\u{221A}', 0xD6),
+    ('\u{221D}', 0xB5),
+    ('\u{221E}', 0xA5),
+    ('\u{2220}', 0xD0),
+    ('\u{2227}', 0xD9),
+    ('\u{2228}', 0xDA),
+    ('\u{2229}', 0xC7),
+    ('\u{222A}', 0xC8),
+    ('\u{222B}', 0xF2),
+    ('\u{2234}', 0x5C),
+    ('\u{223C}', 0x7E),
+    ('\u{2245}', 0x40),
+    ('\u{2248}', 0xBB),
+    ('\u{2260}', 0xB9),
+    ('\u{2261}', 0xBA),
+    ('\u{2264}', 0xA3),
+    ('\u{2265}', 0xB3),
+    ('\u{2282}', 0xCC),
+    ('\u{2283}', 0xC9),
+    ('\u{2284}', 0xCB),
+    ('\u{2286}', 0xCD),
+    ('\u{2287}', 0xCA),
+    ('\u{2295}', 0xC5),
+    ('\u{2297}', 0xC4),
+    ('\u{22A5}', 0x5E),
+    ('\u{22C5}', 0xD7),
+    ('\u{2320}', 0xF3),
+    ('\u{2321}', 0xF5),
+    ('\u{2329}', 0xE1),
+    ('\u{232A}', 0xF1),
+    ('\u{25CA}', 0xE0),
+    ('\u{2660}', 0xAA),
+    ('\u{2663}', 0xA7),
+    ('\u{2665}', 0xA9),
+    ('\u{2666}', 0xA8),
+];
+
+/// The code position a character takes in the Symbol font's legacy encoding.
+pub fn symbol_code(ch: char) -> Option<u8> {
+    if ch.is_ascii() {
+        return Some(ch as u8);
+    }
+    SYMBOL_CODES
+        .binary_search_by_key(&ch, |(character, _)| *character)
+        .ok()
+        .map(|index| SYMBOL_CODES[index].1)
+}
+
 /// Whether MathType draws the character from the CJK face.
 ///
 /// The CJK face covers the writing systems of Chinese, Japanese and Korean: their punctuation,
@@ -236,6 +390,7 @@ pub fn is_extra_face(ch: char) -> bool {
 mod tests {
     use super::{
         Convention, class_of_char, class_of_char_with, is_cjk, is_large_op_with, is_symbol_face,
+        symbol_code,
     };
     use crate::Class;
 
@@ -302,6 +457,26 @@ mod tests {
         ] {
             assert!(!is_symbol_face(ch), "{ch:?} is drawn from the text face");
         }
+    }
+
+    #[test]
+    fn the_symbol_table_names_the_legacy_positions() {
+        assert_eq!(symbol_code('A'), Some(0x41));
+        assert_eq!(symbol_code('\u{03B1}'), Some(0x61));
+        assert_eq!(symbol_code('\u{0394}'), Some(0x44));
+        assert_eq!(symbol_code('\u{03BC}'), Some(0x6D));
+        assert_eq!(symbol_code('\u{03A9}'), Some(0x57));
+        assert_eq!(symbol_code('\u{03C2}'), Some(0x56));
+        assert_eq!(symbol_code('\u{03C6}'), Some(0x66));
+        assert_eq!(
+            symbol_code('\u{03D5}'),
+            Some(0x6A),
+            "the straight phi sits at its own position, not the loopy phi's"
+        );
+        assert_eq!(symbol_code('\u{2211}'), Some(0xE5));
+        assert_eq!(symbol_code('\u{222B}'), Some(0xF2));
+        assert_eq!(symbol_code('\u{2264}'), Some(0xA3));
+        assert_eq!(symbol_code('\u{1D465}'), None);
     }
 
     #[test]

@@ -76,6 +76,10 @@
 //!   class the tree carries but the glyph does not spell is lost.
 //! * Operators, relations and large operators outside ASCII are written in the Symbol face and
 //!   read back in the text face, which is the face the parsers give them.
+//! * Greek letters are written in the lower- and upper-case Greek styles, which MathType draws
+//!   from the Symbol font, so their character records carry the glyph's legacy position and the
+//!   stream declares the Symbol definition for both slots. They read back as the italic and
+//!   upright characters the parsers give them.
 //! * CJK characters are written in the CJK face MathType declares (typeface 12, whose style slot
 //!   names the 宋体 font definition) and read back in the text face, which is the face the
 //!   parsers give them; writing them again puts them back in the CJK face. A bold or italic CJK
@@ -404,12 +408,17 @@ pub fn write_bare(math: &Math) -> Vec<u8> {
 /// Write an equation as a complete stream, declaring the given equation preferences.
 ///
 /// The preferences are the sizes, spacings and styles the stream lists before the equation, so
-/// a stream saved with the preferences a reader captured round-trips unchanged.
+/// a stream saved with the preferences a reader captured round-trips unchanged. Three style
+/// slots follow the equation instead of the caller: a stream holding a CJK character points slot
+/// 12 at the CJK face, and one holding Greek letters in the Greek styles points slots 4 and 5 at
+/// the Symbol definition, because those character records carry positions in that face.
 pub fn write_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
     write::stream_with_preferences(math, preferences)
 }
 
 /// Write an equation as a bare equation stream, declaring the given equation preferences.
+///
+/// The slot rules are those of [`write_with_preferences`].
 pub fn write_bare_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
     write::document_with_preferences(math, preferences)
 }
