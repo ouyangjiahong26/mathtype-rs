@@ -357,22 +357,21 @@ fn ink_extent(metrics: &FaceMetrics, ch: char, font: Font) -> (f64, f64) {
 /// The ink gap in em units between a glyph accent and the base below it.
 ///
 /// Both are measured from their real outlines, the way the rasterizer draws them.
-fn accent_ink_gap(kind: AccentKind, accent: char, base: Node) -> (f64, f64) {
-    let metrics = metrics();
+fn accent_ink_gap(metrics: &FaceMetrics, kind: AccentKind, accent: char, base: Node) -> (f64, f64) {
     let math = Math::new(Node::Accent(Box::new(Accent {
         kind,
         base,
         under: false,
     })));
-    let tree = boxes(&math, &metrics);
+    let tree = boxes(&math, metrics);
     let (accent_y, accent_size) = glyph_geometry(&tree, accent);
     let base_ch = match kind {
         AccentKind::WideHat | AccentKind::WideTilde => 'x',
         _ => 'y',
     };
     let (base_y, base_size) = glyph_geometry(&tree, math_variant(base_ch, Font::Italic));
-    let (accent_lower, _) = ink_extent(&metrics, accent, Font::Upright);
-    let (_, base_upper) = ink_extent(&metrics, math_variant(base_ch, Font::Italic), Font::Italic);
+    let (accent_lower, _) = ink_extent(metrics, accent, Font::Upright);
+    let (_, base_upper) = ink_extent(metrics, math_variant(base_ch, Font::Italic), Font::Italic);
     let accent_ink_bottom = accent_y - accent_lower * accent_size;
     let base_ink_top = base_y - base_upper * base_size;
     ((base_ink_top - accent_ink_bottom) / base_size, accent_size)
@@ -380,12 +379,13 @@ fn accent_ink_gap(kind: AccentKind, accent: char, base: Node) -> (f64, f64) {
 
 #[test]
 fn glyph_accents_sit_one_gap_above_the_base() {
+    let metrics = letter_face_metrics!();
     for (kind, accent) in [
         (AccentKind::Dot, '\u{02D9}'),
         (AccentKind::Hat, '\u{02C6}'),
         (AccentKind::Tilde, '~'),
     ] {
-        let (gap, _) = accent_ink_gap(kind, accent, Node::variable('y'));
+        let (gap, _) = accent_ink_gap(&metrics, kind, accent, Node::variable('y'));
         assert!(
             (gap - ACCENT_GAP).abs() < 0.01,
             "{kind:?} left a {gap} em gap, expected {ACCENT_GAP}"
@@ -395,12 +395,13 @@ fn glyph_accents_sit_one_gap_above_the_base() {
 
 #[test]
 fn stretched_accents_sit_one_gap_above_the_base() {
+    let metrics = letter_face_metrics!();
     for (kind, accent) in [
         (AccentKind::WideHat, '\u{02C6}'),
         (AccentKind::WideTilde, '~'),
     ] {
         let base = Node::row("xyz".chars().map(Node::variable));
-        let (gap, size) = accent_ink_gap(kind, accent, base);
+        let (gap, size) = accent_ink_gap(&metrics, kind, accent, base);
         assert!(size > 12.0, "{kind:?} was not stretched (size {size})");
         assert!(
             (gap - ACCENT_GAP).abs() < 0.01,
