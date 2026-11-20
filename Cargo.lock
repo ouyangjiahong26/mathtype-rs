@@ -1299,6 +1299,7 @@ name = "mt-layout"
 version = "0.2.0"
 dependencies = [
  "mt-core",
+ "mt-tex",
 ]
 
 [[package]]

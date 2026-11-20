@@ -17,6 +17,10 @@ pub const MEDIUM_KERN: f64 = 4.0 / 18.0;
 /// Space around relations in the "thick" class (5/18 em).
 pub const THICK_KERN: f64 = 5.0 / 18.0;
 
+/// Gap between a Chinese, Japanese or Korean character and a Latin letter, a digit or an ordinary
+/// math variable: Word's automatic Asian/Latin spacing, which MathType follows, of 1/4 em.
+pub const CJK_LATIN_KERN: f64 = 0.25;
+
 // ---------------------------------------------------------------------------------------------
 // Fractions
 // ---------------------------------------------------------------------------------------------

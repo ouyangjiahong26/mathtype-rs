@@ -576,6 +576,249 @@ fn explicit_spaces_add_to_the_automatic_kerns() {
 }
 
 // -------------------------------------------------------------------------------------------
+// CJK/Latin spacing
+// -------------------------------------------------------------------------------------------
+
+/// Number of 1/4 em CJK kerns in `boxes`, leaving operator and script kerns out of the count.
+fn quarter_em_kerns(boxes: &LBox) -> usize {
+    kerns(boxes)
+        .iter()
+        .filter(|kern| (**kern - c::CJK_LATIN_KERN * 10.0).abs() < 1e-9)
+        .count()
+}
+
+/// A CJK character laid out as literal text, as `\text{}` and a saved stream present it.
+fn cjk(text: &str) -> Node {
+    Node::text(text)
+}
+
+#[test]
+fn chinese_and_latin_get_a_quarter_em_between_them() {
+    // A Chinese character next to a Latin letter, a digit or an ordinary math variable gets the
+    // 1/4 em CJK kern, on top of both glyph advances. The formula (21) boundaries are `b`|`为`,
+    // `为`|`π` and `π_i`|`中`; a digit stands in for any Latin or numeric neighbour.
+    for (left, right) in [
+        (Node::variable('b'), cjk("为")),
+        (cjk("为"), Node::variable('\u{03C0}')),
+        (Node::char_with('1', Class::Ord, Font::Upright), cjk("中")),
+        (cjk("中"), Node::variable('x')),
+    ] {
+        let boxes = lay(Node::row([left, right]));
+        close_all(&kerns(&boxes), &[c::CJK_LATIN_KERN * 10.0]);
+        close(boxes.width(), 5.0 + c::CJK_LATIN_KERN * 10.0 + 5.0);
+    }
+}
+
+#[test]
+fn chinese_beside_an_operator_keeps_the_class_spacing() {
+    // `为 + b`: the operator already carries its medium kerns, so the CJK kern must not stack.
+    let boxes = lay(Node::row([
+        cjk("为"),
+        Node::symbol('+', Class::Bin),
+        Node::variable('b'),
+    ]));
+    close_all(
+        &kerns(&boxes),
+        &[c::MEDIUM_KERN * 10.0, c::MEDIUM_KERN * 10.0],
+    );
+    assert_eq!(quarter_em_kerns(&boxes), 0);
+}
+
+#[test]
+fn chinese_between_chinese_gets_no_extra_space() {
+    let atoms = lay(Node::row([cjk("中"), cjk("的")]));
+    assert!(
+        kerns(&atoms).is_empty(),
+        "Chinese keeps its face's own side bearing"
+    );
+    close(atoms.width(), 10.0);
+
+    let run = lay(cjk("中的"));
+    assert!(kerns(&run).is_empty(), "a run of Chinese is set solid");
+    close(run.width(), 10.0);
+}
+
+#[test]
+fn cjk_spacing_is_the_same_inside_and_outside_text_runs() {
+    // Inside a text run, a Latin letter or digit next to Chinese gets the same kern.
+    for run in ["为a", "a为", "为1", "1为"] {
+        let boxes = lay(cjk(run));
+        close_all(&kerns(&boxes), &[c::CJK_LATIN_KERN * 10.0]);
+    }
+    // A text atom next to a math variable gets the same kern as the run's own boundary.
+    let row = lay(Node::row([cjk("为"), Node::variable('x')]));
+    close_all(&kerns(&row), &[c::CJK_LATIN_KERN * 10.0]);
+}
+
+#[test]
+fn cjk_spacing_follows_the_script_edge() {
+    let script = Node::Scripts(Box::new(Scripts::attach(
+        Node::variable('\u{03C0}'),
+        Some(Node::variable('i')),
+        None,
+    )));
+    // `为 π_i` kerns against the base's left edge, `π_i 中` against the subscript's right edge.
+    let left = lay(Node::row([cjk("为"), script.clone()]));
+    assert_eq!(quarter_em_kerns(&left), 1);
+    let right = lay(Node::row([script, cjk("中")]));
+    assert_eq!(quarter_em_kerns(&right), 1);
+}
+
+#[test]
+fn the_chinese_in_formula_21_is_separated_from_the_math() {
+    let script = Node::Scripts(Box::new(Scripts::attach(
+        Node::variable('\u{03C0}'),
+        Some(Node::variable('i')),
+        None,
+    )));
+    let boxes = lay(Node::row([
+        Node::variable('b'),
+        cjk("为"),
+        script,
+        cjk("中的相邻事件"),
+    ]));
+    assert_eq!(
+        quarter_em_kerns(&boxes),
+        3,
+        "b|为, 为|π_i and π_i|中 each get one kern"
+    );
+}
+
+#[test]
+fn formula_21_end_to_end_separates_chinese_from_the_math() {
+    // The issue's formula, parsed and laid out as the preview would: at 12 pt the CJK kern is
+    // 3 pt, and no other kern of the classic table is that wide, so the three boundaries `b`|`为`,
+    // `为`|`π_i` and `π_i`|`中` appear as exactly three 3 pt kerns.
+    let math =
+        mt_tex::parse(r"W_{ab}=\sum_i w_i \mathbf{1}\{a\to b\text{为}\pi_i\text{中的相邻事件}\}")
+            .expect("formula 21 parses");
+    let boxes = layout(&math, &ApproxMetrics, &LayoutStyle::display(12.0));
+    let wide = kerns(&boxes)
+        .iter()
+        .filter(|kern| (**kern - c::CJK_LATIN_KERN * 12.0).abs() < 1e-9)
+        .count();
+    assert_eq!(wide, 3);
+}
+
+#[test]
+fn the_cjk_kern_scales_with_the_style_spacing() {
+    let mut style = LayoutStyle::display(10.0);
+    style.spacing.cjk_latin_kern = 0.3;
+    let boxes = layout(
+        &Math::new(Node::row([Node::variable('b'), cjk("为")])),
+        &ApproxMetrics,
+        &style,
+    );
+    close_all(&kerns(&boxes), &[3.0]);
+}
+
+#[test]
+fn a_western_formula_is_unaffected_by_the_cjk_rule() {
+    let boxes = lay(Node::row([
+        Node::variable('a'),
+        Node::symbol('+', Class::Bin),
+        Node::variable('b'),
+        Node::symbol('=', Class::Rel),
+        Node::variable('c'),
+    ]));
+    close_all(
+        &kerns(&boxes),
+        &[
+            c::MEDIUM_KERN * 10.0,
+            c::MEDIUM_KERN * 10.0,
+            c::THICK_KERN * 10.0,
+            c::THICK_KERN * 10.0,
+        ],
+    );
+    assert_eq!(quarter_em_kerns(&boxes), 0);
+}
+
+#[test]
+fn styled_edges_keep_their_own_classes() {
+    let styled = |body: Node, class: Option<Class>| {
+        Node::Styled(Box::new(Styled {
+            body,
+            style: None,
+            font: Some(Font::Bold),
+            class,
+        }))
+    };
+    // `\mathbf{a)}`: the right edge is `)`, a Close atom, so no CJK gap follows it, just as `a)`
+    // without the style gets none.
+    let closing = styled(
+        Node::row([Node::variable('a'), Node::symbol(')', Class::Close)]),
+        None,
+    );
+    assert_eq!(quarter_em_kerns(&lay(Node::row([closing, cjk("为")]))), 0);
+
+    // `\mathbf{(a}`: the right edge is `a`, an ordinary atom, so the CJK gap follows it.
+    let opening = styled(
+        Node::row([Node::symbol('(', Class::Open), Node::variable('a')]),
+        None,
+    );
+    assert_eq!(quarter_em_kerns(&lay(Node::row([opening, cjk("为")]))), 1);
+
+    // An explicit class override applies to both edges.
+    let overridden = styled(
+        Node::row([Node::variable('a'), Node::symbol(')', Class::Close)]),
+        Some(Class::Ord),
+    );
+    assert_eq!(
+        quarter_em_kerns(&lay(Node::row([overridden, cjk("为")]))),
+        1
+    );
+}
+
+#[test]
+fn a_fence_edge_takes_no_cjk_gap() {
+    let fence = |open, close| {
+        Node::Fence(Box::new(Fence {
+            open,
+            close,
+            body: Node::variable('a'),
+        }))
+    };
+    // `( a )为` and `为( a )`: a delimiter is not an ordinary atom, so no CJK gap follows it.
+    assert_eq!(
+        quarter_em_kerns(&lay(Node::row([
+            fence(Delim::Paren, Delim::Paren),
+            cjk("为")
+        ]))),
+        0
+    );
+    assert_eq!(
+        quarter_em_kerns(&lay(Node::row([
+            cjk("为"),
+            fence(Delim::Paren, Delim::Paren)
+        ]))),
+        0
+    );
+
+    // A missing delimiter drops both end points, so the fence takes no gap on either side.
+    assert_eq!(
+        quarter_em_kerns(&lay(Node::row([
+            fence(Delim::None, Delim::Paren),
+            cjk("为")
+        ]))),
+        0
+    );
+    assert_eq!(
+        quarter_em_kerns(&lay(Node::row([
+            cjk("为"),
+            fence(Delim::None, Delim::Paren)
+        ]))),
+        0
+    );
+    assert_eq!(
+        quarter_em_kerns(&lay(Node::row([
+            fence(Delim::Paren, Delim::None),
+            cjk("为")
+        ]))),
+        0
+    );
+}
+
+// -------------------------------------------------------------------------------------------
 // Delimiters
 // -------------------------------------------------------------------------------------------
 
