@@ -1,10 +1,10 @@
 //! Writing the equation tree as an equation byte stream.
 //!
 //! The writer emits a fixed definition section — two encoding definitions, the five font
-//! definitions MathType 7 writes, the equation preferences and a font definition for each extra
-//! face the equation needs — then the equation. Extra font definitions follow the preferences,
-//! and their style definitions sit at the start of the equation data. Only fields whose meaning
-//! is established are written, and the reader undoes exactly this encoding.
+//! definitions MathType 7 writes, a definition for each extra face the equation needs, the
+//! style definitions of those faces and the equation preferences — then the equation. Only
+//! fields whose meaning is established are written, and the reader undoes exactly this
+//! encoding.
 
 use mt_core::{
     Char, Class, Delim, Font, FracKind, Math, MathStyle, Matrix, MatrixKind, Node, Row, Styled,
@@ -30,6 +30,11 @@ pub(crate) const STREAM_HEADER_LENGTH: u32 = 28;
 /// Font definitions the header block declares: Times New Roman, Symbol, Courier New, MT Extra
 /// and the CJK face. Extra faces start at the next index.
 const FIXED_FONTS: usize = 5;
+
+/// Encoding definitions the header block declares: `WinAllBasicCodePages` and
+/// `WinAllCodePages`. MathType numbers encoding definitions in the order they appear, starting
+/// at [`ENC_FIRST_DEFINED`], so an extra face's encoding index is its position after these.
+const FIXED_ENCODINGS: usize = 2;
 
 /// The equation data behind the preamble, with the object header's length word filled in.
 fn with_preamble(body: Vec<u8>) -> Vec<u8> {
@@ -92,7 +97,6 @@ pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) 
     writer.header();
     writer.definitions();
     writer.size(math.style);
-    writer.font_styles();
     writer.write_line(&Slot::Node(&body));
     writer.out.push(TAG_END);
     writer.out
@@ -148,18 +152,40 @@ impl Writer<'_> {
             0x74, 0x72, 0x61, 0x00, 0x13, 0x57, 0x69, 0x6e, 0x41, 0x6c, 0x6c, 0x43, 0x6f, 0x64,
             0x65, 0x50, 0x61, 0x67, 0x65, 0x73, 0x00, 0x11, 0x06, 0xcb, 0xce, 0xcc, 0xe5, 0x00,
         ]);
-        self.preferences();
-        // The faces the tree needs beyond the standard styles follow. Their style definitions
-        // are written with the equation data, where the character typefaces refer to them.
+        // The faces the tree needs beyond the standard styles follow the fixed block. A face
+        // MathType ships an encoding for gets that encoding definition first, because a font
+        // definition names the encoding it is written in; the font definition follows. Their
+        // style definitions come next, then the preferences. MathType numbers encoding
+        // definitions in stream order from `ENC_FIRST_DEFINED`, so a face's index is its
+        // position after the ones the fixed block writes. Recorded MathType 7 streams also
+        // show the lazy form, where these records appear further on, at the character that
+        // first uses the face; both forms are legal.
         let extras = std::mem::take(&mut self.fonts);
+        let mut encodings: Vec<&'static str> = Vec::new();
         for (name, _) in &extras {
-            if fixed_font_index(name).is_none() {
+            if let Some(encoding) = explicit_encoding(name) {
+                if !encodings.contains(&encoding) {
+                    self.out.push(TAG_ENCODING_DEF);
+                    self.string(encoding);
+                    encodings.push(encoding);
+                }
+                let position = encodings
+                    .iter()
+                    .position(|seen| *seen == encoding)
+                    .unwrap_or_default();
+                let index = ENC_FIRST_DEFINED + FIXED_ENCODINGS + position;
+                self.out.push(TAG_FONT_DEF);
+                self.unsigned(index);
+                self.string(name);
+            } else if fixed_font_index(name).is_none() {
                 self.out.push(TAG_FONT_DEF);
                 self.unsigned(ENC_FIRST_DEFINED);
                 self.string(name);
             }
         }
         self.fonts = extras;
+        self.font_styles();
+        self.preferences();
     }
 
     /// Write the style definitions of the extra faces, at the start of the equation data. A
@@ -526,19 +552,42 @@ impl Writer<'_> {
 
     fn character(&mut self, ch: char, class: Class, font: Font, typeface: Option<i32>) {
         self.out.push(TAG_CHAR);
-        self.out.push(0);
-        let typeface = typeface.unwrap_or_else(|| self.typeface(ch, font, class));
-        self.signed(typeface);
-        self.u16(u16::try_from(ch as u32).unwrap_or(0xFFFD));
+        let (ch, typeface, private) = match typeface {
+            Some(typeface) => (ch, typeface, None),
+            None => self.encoded_character(ch, class, font),
+        };
+        match private {
+            Some((mtcode, position)) => {
+                self.out.push(OPT_CHAR_8BIT);
+                self.signed(typeface);
+                self.u16(mtcode);
+                self.out.push(position);
+            }
+            None => {
+                self.out.push(0);
+                self.signed(typeface);
+                self.u16(u16::try_from(ch as u32).unwrap_or(0xFFFD));
+            }
+        }
     }
 
     /// Write a character followed by its embellishment list, which decorates it.
     fn embellished_character(&mut self, ch: char, class: Class, font: Font, embellishments: &[u8]) {
         self.out.push(TAG_CHAR);
-        self.out.push(OPT_CHAR_EMBELL);
-        let typeface = self.typeface(ch, font, class);
+        let (ch, typeface, private) = self.encoded_character(ch, class, font);
+        let mut options = OPT_CHAR_EMBELL;
+        if private.is_some() {
+            options |= OPT_CHAR_8BIT;
+        }
+        self.out.push(options);
         self.signed(typeface);
-        self.u16(u16::try_from(ch as u32).unwrap_or(0xFFFD));
+        match private {
+            Some((mtcode, position)) => {
+                self.u16(mtcode);
+                self.out.push(position);
+            }
+            None => self.u16(u16::try_from(ch as u32).unwrap_or(0xFFFD)),
+        }
         for embellishment in embellishments {
             self.out.push(TAG_EMBELL);
             self.out.push(0);
@@ -584,6 +633,30 @@ impl Writer<'_> {
 
     fn u16(&mut self, value: u16) {
         self.out.extend_from_slice(&value.to_le_bytes());
+    }
+
+    /// The character and typeface a tree character is written as.
+    ///
+    /// A double-struck capital that Unicode already spells in the BMP is saved as that character
+    /// in the face MathType uses for characters its standard faces do not cover, because that is
+    /// what MathType writes for `\mathbb{R}` and its six siblings. Every other double-struck
+    /// letter has no BMP character, so it is written in the explicit Euclid Math Two face.
+    fn encoded_character(
+        &self,
+        ch: char,
+        class: Class,
+        font: Font,
+    ) -> (char, i32, Option<(u16, u8)>) {
+        if let Some((code, bmp)) = math_alphabet(font, ch) {
+            if let Some(mapped) = bmp {
+                return (mapped, TF_MTEXTRA, None);
+            }
+            let typeface = self.typeface(ch, font, class);
+            if typeface < 0 {
+                return (ch, typeface, Some((code, ch as u8)));
+            }
+        }
+        (ch, self.typeface(ch, font, class), None)
     }
 
     /// The typeface a character is written with. Operators, relations and large operators
@@ -731,11 +804,21 @@ fn collect_fonts(node: &Node, fonts: &mut Vec<(String, u8)>) {
     node.walk(&mut |node| {
         let font = match node {
             // A symbol-face character is written in the Symbol face whatever font the tree
-            // gives it, so it needs no definition of its own.
-            Node::Char(ch) if !is_symbol_face(ch.ch) => Some(ch.font),
+            // gives it, so it needs no definition of its own. Neither does a double-struck
+            // capital Unicode spells in the BMP: it is written as that character.
+            Node::Char(ch) if !is_symbol_face(ch.ch) => {
+                let bmp = math_alphabet(ch.font, ch.ch).and_then(|(_, bmp)| bmp);
+                if bmp.is_some() { None } else { Some(ch.font) }
+            }
             Node::Char(_) => None,
-            Node::Text(text) if text.text.chars().any(|ch| !is_symbol_face(ch)) => Some(text.font),
-            Node::Text(_) => None,
+            Node::Text(text) => text
+                .text
+                .chars()
+                .any(|ch| {
+                    !is_symbol_face(ch)
+                        && math_alphabet(text.font, ch).is_none_or(|(_, bmp)| bmp.is_none())
+                })
+                .then_some(text.font),
             Node::Space(_) => Some(Font::Upright),
             _ => None,
         };
@@ -917,6 +1000,37 @@ mod tests {
         // A unit nibble, the digits of the value, a terminator nibble, and a padding nibble to
         // fill the last byte out.
         assert_eq!(writer.out, vec![2, 0x21, 0x2F, 0x40, 0xA5, 0xF0]);
+    }
+
+    #[test]
+    fn math_alphabet_faces_use_the_font_position() {
+        for (font, letter) in [
+            (Font::Script, 'A'),
+            (Font::Fraktur, 'g'),
+            (Font::DoubleStruck, 'A'),
+        ] {
+            let math = Math::new(Node::row([Node::Char(Char {
+                ch: letter,
+                class: Class::Ord,
+                font,
+            })]));
+            let bytes = stream(&math);
+            let (code, _) = math_alphabet(font, letter).expect("a math alphabet letter");
+            let expected = [
+                0x02,
+                0x04,
+                0x7f,
+                (code & 0xFF) as u8,
+                (code >> 8) as u8,
+                letter as u8,
+            ];
+            assert!(
+                bytes.windows(6).any(|window| window == expected),
+                "{font:?} writes the private-use code and font position"
+            );
+            let read = crate::parse(&bytes).expect("the written stream is readable");
+            assert_eq!(crate::write(&read), bytes, "{font:?} round trips");
+        }
     }
 
     #[test]

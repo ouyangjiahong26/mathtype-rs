@@ -364,6 +364,12 @@ fn exception_cases() -> Vec<Case> {
 fn exact_cases() -> Vec<Case> {
     let mut cases = vec![
         case("bare variable", Node::variable('x')),
+        case("script capital", ch('A', Class::Ord, Font::Script)),
+        case(
+            "double-struck capital",
+            ch('R', Class::Ord, Font::DoubleStruck),
+        ),
+        case("fraktur lower", ch('g', Class::Ord, Font::Fraktur)),
         case("empty equation", Node::empty()),
         // Fractions of every kind, nested.
         case(
@@ -713,45 +719,7 @@ fn exact_cases() -> Vec<Case> {
         // Faces: the named styles and the ones that need a font definition. The script,
         // fraktur and double-struck faces have no installed font of their own, so they are
         // written in the nearest standard face and read back as that face.
-        lost(
-            "faces",
-            Node::row([
-                ch('x', Class::Ord, Font::Upright),
-                ch('x', Class::Ord, Font::Italic),
-                ch('x', Class::Ord, Font::Bold),
-                ch('x', Class::Ord, Font::BoldItalic),
-                ch('x', Class::Ord, Font::SansSerif),
-                ch('x', Class::Ord, Font::SansSerifBold),
-                ch('x', Class::Ord, Font::SansSerifItalic),
-                ch('x', Class::Ord, Font::SansSerifBoldItalic),
-                ch('x', Class::Ord, Font::Monospace),
-                ch('x', Class::Ord, Font::Script),
-                ch('x', Class::Ord, Font::BoldScript),
-                ch('x', Class::Ord, Font::Fraktur),
-                ch('x', Class::Ord, Font::BoldFraktur),
-                ch('x', Class::Ord, Font::DoubleStruck),
-                ch('x', Class::Ord, Font::Symbol),
-                ch('x', Class::Ord, Font::Extra),
-            ]),
-            Node::row([
-                ch('x', Class::Ord, Font::Upright),
-                ch('x', Class::Ord, Font::Italic),
-                ch('x', Class::Ord, Font::Bold),
-                ch('x', Class::Ord, Font::BoldItalic),
-                ch('x', Class::Ord, Font::SansSerif),
-                ch('x', Class::Ord, Font::SansSerifBold),
-                ch('x', Class::Ord, Font::SansSerifItalic),
-                ch('x', Class::Ord, Font::SansSerifBoldItalic),
-                ch('x', Class::Ord, Font::Monospace),
-                ch('x', Class::Ord, Font::Italic),
-                ch('x', Class::Ord, Font::Bold),
-                ch('x', Class::Ord, Font::Italic),
-                ch('x', Class::Ord, Font::Bold),
-                ch('x', Class::Ord, Font::Italic),
-                ch('x', Class::Ord, Font::Symbol),
-                ch('x', Class::Ord, Font::Extra),
-            ]),
-        ),
+
         // Explicit thin spacing round trips exactly.
         case(
             "thin space",

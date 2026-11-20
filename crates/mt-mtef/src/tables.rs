@@ -82,9 +82,140 @@ pub(crate) fn explicit_font(font: Font) -> (&'static str, u8) {
         | Font::SansSerifItalic
         | Font::SansSerifBoldItalic => "Arial",
         Font::Monospace => "Courier New",
+        Font::Script | Font::BoldScript => "Euclid Math One",
+        Font::DoubleStruck => "Euclid Math Two",
+        Font::Fraktur | Font::BoldFraktur => "Euclid Fraktur",
         _ => "Times New Roman",
     };
     (name, bits)
+}
+
+/// The encoding a custom face is written with, when MathType ships a font for it.
+///
+/// Euclid Math One draws script letters, Euclid Math Two draws double-struck letters and
+/// Euclid Fraktur draws fraktur letters. Each maps the ASCII letter position to the matching
+/// Unicode mathematical alphanumeric character, so the equation stream keeps the ASCII code
+/// and the font definition decides the glyph.
+pub(crate) fn explicit_encoding(name: &str) -> Option<&'static str> {
+    match name {
+        "Euclid Math One" => Some("EuclidMath1"),
+        "Euclid Math Two" => Some("EuclidMath2"),
+        "Euclid Fraktur" => Some("EuclidFraktur"),
+        _ => None,
+    }
+}
+
+/// The MathType private-use code and the BMP character of a mathematical alphabet letter.
+///
+/// MathType assigns each mathematical alphanumeric block a private-use range: fraktur starts at
+/// `F000`, double-struck at `F080`, script at `F100`. A letter the block has no BMP character
+/// for is written with the private-use code and the ASCII letter as its font position. Letters
+/// whose letterlike symbol exists in the BMP are written as that character instead.
+pub(crate) fn math_alphabet(font: Font, ch: char) -> Option<(u16, Option<char>)> {
+    let offset = match ch {
+        'A'..='Z' => ch as u16 - 'A' as u16,
+        'a'..='z' => 26 + ch as u16 - 'a' as u16,
+        _ => return None,
+    };
+    let (base, bmp): (u16, Option<char>) = match font {
+        Font::Script | Font::BoldScript => (0xF100, script_bmp(ch)),
+        Font::Fraktur | Font::BoldFraktur => (0xF000, fraktur_bmp(ch)),
+        Font::DoubleStruck => (0xF080, double_struck_bmp(ch)),
+        _ => return None,
+    };
+    Some((base + offset, bmp))
+}
+
+/// The letter and face a MathType private-use code stands for.
+pub(crate) fn math_alphabet_letter(code: u16) -> Option<(char, Font)> {
+    let (base, font) = match code {
+        0xF000..=0xF033 => (0xF000, Font::Fraktur),
+        0xF080..=0xF0B3 => (0xF080, Font::DoubleStruck),
+        0xF100..=0xF133 => (0xF100, Font::Script),
+        _ => return None,
+    };
+    let offset = code - base;
+    let ch = if offset < 26 {
+        char::from_u32('A' as u32 + u32::from(offset))?
+    } else {
+        char::from_u32('a' as u32 + u32::from(offset - 26))?
+    };
+    Some((ch, font))
+}
+
+fn script_bmp(ch: char) -> Option<char> {
+    Some(match ch {
+        'B' => '\u{212C}',
+        'E' => '\u{2130}',
+        'F' => '\u{2131}',
+        'H' => '\u{210B}',
+        'I' => '\u{2110}',
+        'L' => '\u{2112}',
+        'M' => '\u{2133}',
+        'R' => '\u{211B}',
+        'e' => '\u{212F}',
+        'g' => '\u{210A}',
+        'o' => '\u{2134}',
+        _ => return None,
+    })
+}
+
+fn fraktur_bmp(ch: char) -> Option<char> {
+    Some(match ch {
+        'C' => '\u{212D}',
+        'H' => '\u{210C}',
+        'I' => '\u{2111}',
+        'R' => '\u{211C}',
+        'Z' => '\u{2128}',
+        _ => return None,
+    })
+}
+
+fn bmp_alphabet(ch: char) -> Option<(char, Font)> {
+    Some(match ch {
+        '\u{212C}' => ('B', Font::Script),
+        '\u{2130}' => ('E', Font::Script),
+        '\u{2131}' => ('F', Font::Script),
+        '\u{210B}' => ('H', Font::Script),
+        '\u{2110}' => ('I', Font::Script),
+        '\u{2112}' => ('L', Font::Script),
+        '\u{2133}' => ('M', Font::Script),
+        '\u{211B}' => ('R', Font::Script),
+        '\u{212F}' => ('e', Font::Script),
+        '\u{210A}' => ('g', Font::Script),
+        '\u{2134}' => ('o', Font::Script),
+        '\u{212D}' => ('C', Font::Fraktur),
+        '\u{210C}' => ('H', Font::Fraktur),
+        '\u{2111}' => ('I', Font::Fraktur),
+        '\u{211C}' => ('R', Font::Fraktur),
+        '\u{2128}' => ('Z', Font::Fraktur),
+        '\u{2102}' => ('C', Font::DoubleStruck),
+        '\u{210D}' => ('H', Font::DoubleStruck),
+        '\u{2115}' => ('N', Font::DoubleStruck),
+        '\u{2119}' => ('P', Font::DoubleStruck),
+        '\u{211A}' => ('Q', Font::DoubleStruck),
+        '\u{211D}' => ('R', Font::DoubleStruck),
+        '\u{2124}' => ('Z', Font::DoubleStruck),
+        _ => return None,
+    })
+}
+
+pub(crate) fn double_struck_bmp(letter: char) -> Option<char> {
+    Some(match letter {
+        'C' => '\u{2102}',
+        'H' => '\u{210D}',
+        'N' => '\u{2115}',
+        'P' => '\u{2119}',
+        'Q' => '\u{211A}',
+        'R' => '\u{211D}',
+        'Z' => '\u{2124}',
+        _ => return None,
+    })
+}
+
+/// The letter a BMP double-struck code point stands for.
+pub(crate) fn bmp_letter(ch: char) -> Option<(char, Font)> {
+    bmp_alphabet(ch)
 }
 
 /// The face a font definition names, given its character style bits.
@@ -96,6 +227,10 @@ pub(crate) fn font_from(name: &str, style: u8) -> Font {
         Font::Symbol
     } else if lower.contains("extra") {
         Font::Extra
+    } else if lower.contains("euclid math one") {
+        if bold { Font::BoldScript } else { Font::Script }
+    } else if lower.contains("euclid math two") {
+        Font::DoubleStruck
     } else if lower.contains("script") {
         if bold { Font::BoldScript } else { Font::Script }
     } else if lower.contains("fraktur") {
@@ -151,10 +286,8 @@ pub(crate) fn standard_typeface(font: Font, class: Class) -> Option<i32> {
         }
         Font::Symbol => TF_SYMBOL,
         Font::Extra => TF_MTEXTRA,
-        // The MathType faces for script, fraktur and double-struck are not installed
-        // everywhere; their letters are written in the nearest standard face instead.
-        Font::Script | Font::Fraktur | Font::DoubleStruck => TF_VARIABLE,
-        Font::BoldScript | Font::BoldFraktur => TF_VECTOR,
+        // Script, fraktur and double-struck have no standard typeface code. They are written
+        // as explicit font definitions for the Euclid faces MathType ships.
         _ => return None,
     })
 }

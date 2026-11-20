@@ -76,9 +76,10 @@
 //!   class the tree carries but the glyph does not spell is lost.
 //! * Operators, relations and large operators outside ASCII are written in the Symbol face and
 //!   read back in the text face, which is the face the parsers give them.
-//! * The script, fraktur and double-struck faces are written in the nearest standard face and
-//!   read back as that face, so the tree keeps italic and bold letters where the installation
-//!   has no MathType font for them.
+//! * Script, fraktur and double-struck letters are written in the Euclid faces MathType ships,
+//!   with the font position carrying the letter. A double-struck capital Unicode spells in the
+//!   BMP is written as that character in the face for characters the standard faces do not
+//!   cover, and reads back as the letter in the double-struck face, which is the same construct.
 //! * Literal text ([`mt_core::Node::Text`]) is written as its characters and reads back as a row
 //!   of characters, and a construct the reader cannot represent ([`mt_core::Node::Error`]) is
 //!   written as its text for the same reason.
