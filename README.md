@@ -221,6 +221,7 @@ mathtype '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 目录里同时有 ViewPlus 的 `Tiger.ttf`、`Symbol Tiger.ttf`、`Mt Extra Tiger.ttf` 时，它们分别取代 Fences、Symbol、MT Extra 三个槽位的字面。这三款只在目录里选择，本机安装的同名字体不会被自动取用，`--font-report` 把它们标为替身。
 文件名大小写不敏感，缺少的文件只影响对应字面。编辑器画布不受这些设置影响，仍用 Latin Modern 绘制。
 运算符、关系符与大运算符按 MathType 的规则从 Symbol 面绘制，与嵌入对象用同一套判定，不受公式树里字体的影响。MathType 存进 MT Extra 的 BMP 字母面字符（`ℝ`、`ℤ`、`ℂ`、`ℚ`、`ℕ`）改从 MT Extra 取字形，该面没有的字形仍从 Euclid 字母面取，最后回退 Latin Modern Math。
+超过字形高度的高定界符与根号用 `fences.ttf` 的部件拼装，取不到该字面时退回纵向拉伸。角括号没有部件，不论有没有该字面都按 MathType 的画法画成两笔直线。
 
 要与 MathType 出图字形一致，正文需要正版 Times New Roman 四种样式，无衬线需要正版 Arial 四种样式，另有正版 Courier New、Symbol、MT Extra、宋体、Fences、五个 Euclid 字母面，公式流里出现 Euclid、Euclid Symbol、Euclid Extra 的字体定义时还需要这三个家族。改名为 Times New Roman 的度量兼容替身能通过家族名检查，字形与 MathType 不同，例如 TeX Gyre Termes 斜体被当作 Times New Roman 斜体时，`φ`、`δ` 的轮廓会变。
 `mathtype --font-report` 逐槽位列出实际使用的文件、来源、family、subfamily、版本、PostScript 名与 units per em，并标出缺失的槽位与替身字体：

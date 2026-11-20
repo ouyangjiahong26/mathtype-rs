@@ -996,6 +996,12 @@ impl Faces {
         let face = self.slot(Slot::Symbol)?;
         symbol_glyph(face, ch).map(|glyph| (face, glyph))
     }
+
+    /// The glyph `ch` takes in the Fences face, when that face is filled and carries the piece.
+    pub fn fence_glyph(&self, ch: char) -> Option<(&Face<'static>, GlyphId)> {
+        let face = self.slot(Slot::Fences)?;
+        fence_glyph(face, ch).map(|glyph| (face, glyph))
+    }
 }
 
 /// The plain character behind a styled variant in a text face.
@@ -1665,6 +1671,12 @@ impl FontMetrics for FaceMetrics {
             return None;
         }
         let (face, glyph) = self.faces.glyph_variant(ch, font, level)?;
+        variant_metrics(face, glyph)
+    }
+
+    fn fence_piece(&self, ch: char) -> Option<GlyphVariant> {
+        let face = self.faces.slot(Slot::Fences)?;
+        let glyph = fence_glyph(face, ch)?;
         variant_metrics(face, glyph)
     }
 }

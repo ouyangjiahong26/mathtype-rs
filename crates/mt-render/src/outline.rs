@@ -207,3 +207,49 @@ pub(crate) fn glyph_path(
         Some(builder.path)
     }
 }
+
+/// One stroked polyline as filled polygons: a rectangle per segment, square-ended.
+///
+/// Layout draws a delimiter that is neither a base glyph nor an assembled one as a polyline of
+/// given thickness, the way MathType draws a tall angle bracket. Every backend fills a [`Path`],
+/// so the stroke becomes a closed contour per segment whose ends are lengthened by half the
+/// thickness, which closes the joint where two segments meet.
+pub(crate) fn stroke_path(points: &[[f64; 2]], thickness: f64) -> Option<Path> {
+    let half = thickness / 2.0;
+    if half <= 0.0 {
+        return None;
+    }
+    let mut path = Path::default();
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length = (dx * dx + dy * dy).sqrt();
+        if length <= 0.0 {
+            continue;
+        }
+        let (ux, uy) = (dx / length, dy / length);
+        let (nx, ny) = (-uy * half, ux * half);
+        let start = [a[0] - ux * half, a[1] - uy * half];
+        let end = [b[0] + ux * half, b[1] + uy * half];
+        let corners = [
+            [start[0] + nx, start[1] + ny],
+            [end[0] + nx, end[1] + ny],
+            [end[0] - nx, end[1] - ny],
+            [start[0] - nx, start[1] - ny],
+        ];
+        for corner in corners {
+            path.track(corner);
+        }
+        let mut segs: Vec<Seg> = corners[1..].iter().map(|&point| Seg::Line(point)).collect();
+        segs.push(Seg::Line(corners[0]));
+        path.contours.push(Contour {
+            start: corners[0],
+            segs,
+        });
+    }
+    if path.contours.is_empty() {
+        None
+    } else {
+        Some(path)
+    }
+}

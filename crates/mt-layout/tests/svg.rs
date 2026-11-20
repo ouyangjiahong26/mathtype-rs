@@ -225,3 +225,97 @@ fn a_variant_grown_glyph_keeps_its_base_size_in_the_text_svg() {
         "the text preview does not stretch a variant-grown glyph: {svg}"
     );
 }
+
+/// Metrics carrying the Fences pieces, with the face's own measurements in em.
+///
+/// `F`/`H` are the left parenthesis hook and foot, `G` the segment between them, and `X`/`Y`/`Z`
+/// the radical's three pieces.
+struct FencesPieces;
+
+impl FontMetrics for FencesPieces {
+    fn advance(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.advance(ch, font)
+    }
+
+    fn height(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.height(ch, font)
+    }
+
+    fn depth(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.depth(ch, font)
+    }
+
+    fn fence_piece(&self, ch: char) -> Option<GlyphVariant> {
+        let (advance, height, depth) = match ch {
+            'F' | 'H' => (0.192, 0.463, 0.147),
+            'G' => (0.192, 0.463, 0.043),
+            'X' => (0.343, 0.461, 0.042),
+            'Y' => (0.137, 0.488, 0.044),
+            'Z' => (0.343, 0.461, 0.041),
+            _ => return None,
+        };
+        Some(GlyphVariant {
+            advance,
+            height,
+            depth,
+        })
+    }
+}
+
+/// A one-column table of `rows` variables inside a fence, laid out against `FencesPieces`.
+fn fenced(open: Delim, close: Delim, rows: usize) -> LBox {
+    let mut matrix = Matrix::empty(rows, 1);
+    for row in &mut matrix.rows {
+        row[0] = Node::variable('a');
+    }
+    let body = Node::Matrix(Box::new(matrix));
+    layout(
+        &Math::new(Node::Fence(Box::new(Fence { open, close, body }))),
+        &FencesPieces,
+        &style(),
+    )
+}
+
+#[test]
+fn an_assembled_delimiter_previews_each_piece_in_the_fences_face() {
+    let boxes = fenced(Delim::Paren, Delim::None, 3);
+    let svg = to_svg(&boxes, &style());
+
+    let mut pieces = Vec::new();
+    fn collect(node: &LBox, pieces: &mut Vec<char>) {
+        match node {
+            LBox::HBox { items, .. } | LBox::VBox { items, .. } => {
+                for item in items {
+                    collect(item, pieces);
+                }
+            }
+            LBox::FenceGlyph { ch, .. } => pieces.push(*ch),
+            _ => {}
+        }
+    }
+    collect(&boxes, &mut pieces);
+
+    assert!(pieces.len() >= 3, "F, a segment and H: {pieces:?}");
+    assert_eq!(pieces[0], 'F');
+    assert_eq!(*pieces.last().unwrap(), 'H');
+    // One text element per piece, each named in the Fences face. A reader without that face shows
+    // the piece's own letter; the module documents that limit and the outline SVG draws the
+    // pieces instead.
+    assert_eq!(svg.matches("font-family=\"Fences\"").count(), pieces.len());
+    assert!(svg.contains("font-size=\"10\" font-family=\"Fences\">F</text>"));
+    assert!(svg.contains("font-size=\"10\" font-family=\"Fences\">H</text>"));
+}
+
+#[test]
+fn a_stroked_delimiter_previews_square_capped_lines() {
+    let boxes = fenced(Delim::Angle, Delim::None, 3);
+    let svg = to_svg(&boxes, &style());
+    // Two arms from the outer edge to the vertex, drawn as lines rather than named as a glyph.
+    assert_eq!(
+        svg.matches("<line ").count(),
+        2,
+        "the bracket is stroked, not named: {svg}"
+    );
+    assert_eq!(svg.matches("stroke-linecap=\"square\"").count(), 2);
+    assert!(!svg.contains('\u{27E8}'));
+}

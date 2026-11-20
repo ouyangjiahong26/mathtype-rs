@@ -31,7 +31,7 @@ use mt_layout::constants::{PLACEHOLDER_DASH, PLACEHOLDER_STROKE};
 use mt_layout::{Box as LBox, LayoutStyle};
 
 use metrics::Faces;
-use outline::{Path, glyph_path};
+use outline::{Path, glyph_path, stroke_path};
 use raster::Mask;
 
 /// How the tree is turned into pixels or points.
@@ -160,6 +160,19 @@ fn collect(tree: &LBox, faces: &Faces) -> Vec<Item> {
                 return;
             };
             if let Some(path) = glyph_path(face, glyph, *x, *y, *size, *yscale) {
+                items.push(Item::Glyph { path });
+            }
+        }
+        LBox::FenceGlyph { ch, x, y, size } => {
+            let Some((face, glyph)) = faces.fence_glyph(*ch) else {
+                return;
+            };
+            if let Some(path) = glyph_path(face, glyph, *x, *y, *size, 1.0) {
+                items.push(Item::Glyph { path });
+            }
+        }
+        LBox::Stroke { points, thickness } => {
+            if let Some(path) = stroke_path(points, *thickness) {
                 items.push(Item::Glyph { path });
             }
         }

@@ -44,6 +44,22 @@ pub enum Box {
         yscale: f64,
         variant: u16,
     },
+    /// One piece of the Fences face, positioned by the baseline point of its left edge.
+    ///
+    /// MathType assembles a delimiter taller than its base glyph from pieces of that face: a top
+    /// hook, a repeating extension segment and a bottom hook. The pieces are ordinary codepoints
+    /// of the face and are drawn at the surrounding size, so their strokes keep the weight the
+    /// face gave them whatever the assembled height is.
+    FenceGlyph { ch: char, x: f64, y: f64, size: f64 },
+    /// A stroked polyline: the segments a delimiter is drawn with instead of glyphs.
+    ///
+    /// `points` are the vertices in layout point coordinates and `thickness` the width of the
+    /// stroke in points. A tall angle bracket is two such segments meeting at the middle of its
+    /// height, which is how MathType draws it: the face has no angled pieces to assemble.
+    Stroke {
+        points: Vec<[f64; 2]>,
+        thickness: f64,
+    },
     /// Filled rectangle, spanning `x .. x + width` horizontally and
     /// `y - height .. y + depth` vertically. `dashed` marks the placeholder of an empty slot.
     Rule {
@@ -61,34 +77,38 @@ pub enum Box {
 impl Box {
     /// Horizontal extent in points.
     ///
-    /// Zero for a bare glyph, whose extent lives in the box that encloses it.
+    /// Zero for a bare glyph or stroke, whose extent lives in the box that encloses it.
     pub fn width(&self) -> f64 {
         match self {
             Box::HBox { width, .. } | Box::VBox { width, .. } | Box::Rule { width, .. } => *width,
             Box::Kern { width } => *width,
-            Box::Glyph { .. } => 0.0,
+            Box::Glyph { .. } | Box::FenceGlyph { .. } | Box::Stroke { .. } => 0.0,
         }
     }
 
     /// Extent above the baseline in points.
     ///
-    /// Zero for a bare glyph, whose extent lives in the box that encloses it.
+    /// Zero for a bare glyph or stroke, whose extent lives in the box that encloses it.
     pub fn height(&self) -> f64 {
         match self {
             Box::HBox { height, .. } | Box::VBox { height, .. } => *height,
             Box::Rule { height, .. } => *height,
-            Box::Kern { .. } | Box::Glyph { .. } => 0.0,
+            Box::Kern { .. } | Box::Glyph { .. } | Box::FenceGlyph { .. } | Box::Stroke { .. } => {
+                0.0
+            }
         }
     }
 
     /// Extent below the baseline in points.
     ///
-    /// Zero for a bare glyph, whose extent lives in the box that encloses it.
+    /// Zero for a bare glyph or stroke, whose extent lives in the box that encloses it.
     pub fn depth(&self) -> f64 {
         match self {
             Box::HBox { depth, .. } | Box::VBox { depth, .. } => *depth,
             Box::Rule { depth, .. } => *depth,
-            Box::Kern { .. } | Box::Glyph { .. } => 0.0,
+            Box::Kern { .. } | Box::Glyph { .. } | Box::FenceGlyph { .. } | Box::Stroke { .. } => {
+                0.0
+            }
         }
     }
 

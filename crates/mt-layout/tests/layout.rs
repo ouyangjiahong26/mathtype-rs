@@ -154,6 +154,41 @@ fn kerns(node: &LBox) -> Vec<f64> {
     out
 }
 
+/// A Fences piece flattened out of the box tree for assertions.
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    ch: char,
+    x: f64,
+    y: f64,
+    size: f64,
+}
+
+fn fence_pieces(node: &LBox) -> Vec<Piece> {
+    let mut out = Vec::new();
+    walk(node, &mut |part| {
+        if let LBox::FenceGlyph { ch, x, y, size } = part {
+            out.push(Piece {
+                ch: *ch,
+                x: *x,
+                y: *y,
+                size: *size,
+            });
+        }
+    });
+    out
+}
+
+/// A stroked polyline flattened out of the box tree for assertions.
+fn strokes(node: &LBox) -> Vec<(Vec<[f64; 2]>, f64)> {
+    let mut out = Vec::new();
+    walk(node, &mut |part| {
+        if let LBox::Stroke { points, thickness } = part {
+            out.push((points.clone(), *thickness));
+        }
+    });
+    out
+}
+
 #[track_caller]
 fn close(actual: f64, expected: f64) {
     assert!(
@@ -686,6 +721,368 @@ fn a_growing_delimiter_uses_the_first_variant_that_covers_the_body() {
 }
 
 // -------------------------------------------------------------------------------------------
+// Delimiters assembled from the Fences face
+// -------------------------------------------------------------------------------------------
+
+/// Metrics that carry the Fences pieces, with the measurements of the face itself in em.
+///
+/// `F`/`G`/`H` are the left parenthesis hook, extension segment and foot, `I`/`J`/`K` the right
+/// parenthesis, `L`/`M`/`N` and `O`/`P`/`Q` the brackets, `R`/`|`/`S`/`T` and `U`/`|`/`V`/`W` the
+/// braces, and `X`/`Y`/`Z` the radical.
+struct FencesPieces;
+
+impl FontMetrics for FencesPieces {
+    fn advance(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.advance(ch, font)
+    }
+
+    fn height(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.height(ch, font)
+    }
+
+    fn depth(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.depth(ch, font)
+    }
+
+    fn fence_piece(&self, ch: char) -> Option<GlyphVariant> {
+        let (advance, height, depth) = match ch {
+            'F' | 'H' | 'I' | 'K' => (0.192, 0.463, 0.147),
+            'G' | 'J' => (0.192, 0.463, 0.043),
+            'L' | 'M' | 'N' | 'O' | 'P' | 'Q' => (0.192, 0.463, 0.040),
+            'R' | 'T' | 'U' | 'W' => (0.247, 0.463, 0.038),
+            'S' | 'V' => (0.247, 0.468, 0.043),
+            '|' => (0.247, 0.468, 0.040),
+            'X' => (0.343, 0.461, 0.042),
+            'Y' => (0.137, 0.488, 0.044),
+            'Z' => (0.343, 0.461, 0.041),
+            _ => return None,
+        };
+        Some(GlyphVariant {
+            advance,
+            height,
+            depth,
+        })
+    }
+}
+
+/// A Fences face that carries the extension segment and none of the hooks.
+struct SegmentOnlyFences;
+
+impl FontMetrics for SegmentOnlyFences {
+    fn advance(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.advance(ch, font)
+    }
+
+    fn height(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.height(ch, font)
+    }
+
+    fn depth(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.depth(ch, font)
+    }
+
+    fn fence_piece(&self, ch: char) -> Option<GlyphVariant> {
+        (ch == '|').then_some(GlyphVariant {
+            advance: 0.247,
+            height: 0.468,
+            depth: 0.040,
+        })
+    }
+}
+
+/// A one-column table of `rows` variables, the material each delimiter test encloses.
+fn table_body(rows: usize) -> Node {
+    let mut matrix = Matrix::empty(rows, 1);
+    for row in &mut matrix.rows {
+        row[0] = Node::variable('a');
+    }
+    Node::Matrix(Box::new(matrix))
+}
+
+fn fenced_body(delim: Delim, rows: usize) -> Node {
+    Node::Fence(Box::new(Fence {
+        open: delim,
+        close: delim,
+        body: table_body(rows),
+    }))
+}
+
+#[test]
+fn a_tall_delimiter_is_assembled_from_fences_pieces() {
+    let laid = lay_with(fenced_body(Delim::Paren, 3), &FencesPieces);
+    // The opening delimiter is drawn at the left edge; the closing one mirrors it further right.
+    let pieces: Vec<Piece> = fence_pieces(&laid)
+        .into_iter()
+        .filter(|piece| piece.x == 0.0)
+        .collect();
+    assert!(
+        pieces.len() >= 3,
+        "a top hook, extension segments and a foot: {pieces:?}"
+    );
+    assert_eq!(pieces[0].ch, 'F');
+    assert_eq!(pieces.last().unwrap().ch, 'H');
+    assert!(
+        pieces[1..pieces.len() - 1]
+            .iter()
+            .all(|piece| piece.ch == 'G'),
+        "only the extension segment repeats: {pieces:?}"
+    );
+    for piece in &pieces {
+        close(piece.size, 10.0);
+    }
+    // The pieces tile on the extension segment's own ink height, so their baselines step by it,
+    // less the hair each piece is drawn into the one below to keep the joint solid.
+    let step = (0.463 + 0.043) * 10.0 - 0.01;
+    for pair in pieces.windows(2) {
+        let offset = pair[1].y - pair[0].y;
+        assert!(
+            (offset - step).abs() < 1e-6,
+            "expected about {step}, got {offset}"
+        );
+    }
+    // The stack is centred on the material it encloses.
+    let body = lay_with(table_body(3), &FencesPieces);
+    let centre = (body.depth() - body.height()) / 2.0;
+    let top = pieces[0].y - 0.463 * 10.0;
+    let bottom = pieces.last().unwrap().y + 0.147 * 10.0;
+    close((top + bottom) / 2.0, centre);
+    close(laid.height(), -top);
+    close(laid.depth(), bottom);
+}
+
+#[test]
+fn a_delimiter_that_fits_its_base_glyph_keeps_the_glyph() {
+    let laid = lay_with(fenced_body(Delim::Paren, 1), &FencesPieces);
+    assert!(fence_pieces(&laid).is_empty());
+    let open = glyph(&laid, '(');
+    close(open.size, 10.0);
+    close(open.yscale, 1.0);
+}
+
+#[test]
+fn a_missing_fence_face_stretches_the_base_glyph() {
+    let laid = lay_with(fenced_body(Delim::Bracket, 3), &ApproxMetrics);
+    assert!(fence_pieces(&laid).is_empty());
+    let open = glyph(&laid, '[');
+    close(open.size, 10.0);
+    assert!(
+        open.yscale > 1.0,
+        "without the face the base glyph is stretched: {}",
+        open.yscale
+    );
+}
+
+#[test]
+fn a_face_missing_a_named_piece_stretches_the_base_glyph() {
+    // A brace names a top hook, a cusp and a foot besides its extension segment. A face that
+    // carries the segment alone cannot draw the delimiter, and a partial assembly would show up
+    // as a straight bar where a brace belongs.
+    let laid = lay_with(fenced_body(Delim::Brace, 3), &SegmentOnlyFences);
+    assert!(fence_pieces(&laid).is_empty());
+    let open = glyph(&laid, '{');
+    close(open.size, 10.0);
+    assert!(
+        open.yscale > 1.0,
+        "the missing hooks fall back to the stretched glyph: {}",
+        open.yscale
+    );
+}
+
+#[test]
+fn the_extension_segments_repeat_without_changing_the_other_pieces() {
+    let opening = |rows: usize| -> Vec<Piece> {
+        fence_pieces(&lay_with(fenced_body(Delim::Bracket, rows), &FencesPieces))
+            .into_iter()
+            .filter(|piece| piece.x == 0.0)
+            .collect()
+    };
+    let two = opening(3);
+    let five = opening(6);
+    assert!(
+        five.len() > two.len(),
+        "a taller body needs more segments: {two:?} then {five:?}"
+    );
+    for pieces in [&two, &five] {
+        assert_eq!(pieces[0].ch, 'L');
+        assert_eq!(pieces.last().unwrap().ch, 'N');
+        assert!(
+            pieces[1..pieces.len() - 1]
+                .iter()
+                .all(|piece| piece.ch == 'M'),
+            "the stem always comes from the same segment: {pieces:?}"
+        );
+    }
+}
+
+#[test]
+fn a_brace_assembly_puts_its_cusp_on_the_centre() {
+    let laid = lay_with(fenced_body(Delim::Brace, 4), &FencesPieces);
+    let pieces: Vec<Piece> = fence_pieces(&laid)
+        .into_iter()
+        .filter(|piece| piece.x == 0.0)
+        .collect();
+    assert_eq!(pieces[0].ch, 'R');
+    assert_eq!(pieces.last().unwrap().ch, 'T');
+    let cusp = pieces
+        .iter()
+        .position(|piece| piece.ch == 'S')
+        .expect("a brace carries a cusp");
+    let before = pieces[..cusp]
+        .iter()
+        .filter(|piece| piece.ch == '|')
+        .count();
+    let after = pieces[cusp + 1..]
+        .iter()
+        .filter(|piece| piece.ch == '|')
+        .count();
+    assert_eq!(
+        before, after,
+        "the cusp sits between equal runs of segments: {pieces:?}"
+    );
+}
+
+#[test]
+fn a_tall_angle_bracket_is_drawn_with_two_strokes() {
+    let laid = lay_with(fenced_body(Delim::Angle, 3), &FencesPieces);
+    let strokes = strokes(&laid);
+    assert_eq!(strokes.len(), 2, "one bracket per side");
+    let body = lay_with(table_body(3), &FencesPieces);
+    let need = body.height() + body.depth();
+    let width = c::ANGLE_STROKE_THICKNESS * 10.0 + (float(0.278) + need) / c::ANGLE_WIDTH_DIVISOR;
+    for (points, thickness) in &strokes {
+        assert_eq!(points.len(), 3);
+        close(*thickness, c::ANGLE_STROKE_THICKNESS * 10.0);
+        // The arms run from the outer edge to the vertex at mid-height.
+        close((points[0][1] + points[2][1]) / 2.0, points[1][1]);
+        close((points[0][0] - points[1][0]).abs(), width);
+    }
+    // The opening bracket points inwards, the closing one mirrors it.
+    assert!(strokes[0].0[0][0] > strokes[0].0[1][0]);
+    assert!(strokes[1].0[0][0] < strokes[1].0[1][0]);
+}
+
+#[test]
+fn a_custom_angle_bracket_is_drawn_with_two_strokes() {
+    // MathML and OMML read an unbalanced fence as a custom delimiter, so `⟨x|` arrives with
+    // `Custom('⟨')` on the opening side and a bar on the closing one.
+    let laid = lay_with(
+        Node::Fence(Box::new(Fence {
+            open: Delim::Custom('\u{27E8}'),
+            close: Delim::Custom('|'),
+            body: table_body(3),
+        })),
+        &FencesPieces,
+    );
+    assert_eq!(strokes(&laid).len(), 1, "the bracket is stroked");
+    assert!(
+        fence_pieces(&laid).iter().any(|piece| piece.ch == '|'),
+        "the bar is still assembled from pieces"
+    );
+}
+
+#[test]
+fn an_arrow_delimiter_keeps_its_glyph() {
+    // An arrow delimiter opens with the same codepoint as an angle bracket. It keeps the drawn
+    // glyph: only the angle bracket itself is drawn with strokes.
+    let laid = lay_with(fenced_body(Delim::Arrow, 3), &FencesPieces);
+    assert!(
+        strokes(&laid).is_empty(),
+        "an arrow is not an angle bracket"
+    );
+    let open = glyph(&laid, '\u{27E8}');
+    close(open.size, 10.0);
+}
+
+#[test]
+fn a_floor_and_a_ceiling_take_one_corner_and_the_stem() {
+    let opening = |delim: Delim| -> Vec<Piece> {
+        fence_pieces(&lay_with(fenced_body(delim, 3), &FencesPieces))
+            .into_iter()
+            .filter(|piece| piece.x == 0.0)
+            .collect()
+    };
+
+    // A floor carries its arm at the bottom only; the ceiling mirrors it.
+    let floor = opening(Delim::Floor);
+    assert_eq!(floor.first().map(|piece| piece.ch), Some('M'));
+    assert_eq!(floor.last().map(|piece| piece.ch), Some('N'));
+    assert!(
+        floor[..floor.len() - 1].iter().all(|piece| piece.ch == 'M'),
+        "the floor is a stem with one corner: {floor:?}"
+    );
+
+    let ceiling = opening(Delim::Ceil);
+    assert_eq!(ceiling.first().map(|piece| piece.ch), Some('L'));
+    assert_eq!(ceiling.last().map(|piece| piece.ch), Some('M'));
+    assert!(
+        ceiling[1..].iter().all(|piece| piece.ch == 'M'),
+        "the ceiling is one corner over a stem: {ceiling:?}"
+    );
+}
+
+#[test]
+fn a_vertical_bar_is_a_run_of_extension_segments() {
+    let pieces: Vec<Piece> = fence_pieces(&lay_with(fenced_body(Delim::Abs, 3), &FencesPieces))
+        .into_iter()
+        .filter(|piece| piece.x == 0.0)
+        .collect();
+    assert!(
+        pieces.len() >= 2,
+        "a tall bar is drawn from segments: {pieces:?}"
+    );
+    assert!(
+        pieces.iter().all(|piece| piece.ch == '|'),
+        "a bar has no hook to cap it: {pieces:?}"
+    );
+    let step = (0.468 + 0.040) * 10.0 - 0.01;
+    for pair in pieces.windows(2) {
+        assert!(
+            (pair[1].y - pair[0].y - step).abs() < 1e-6,
+            "the segments tile on their own height"
+        );
+    }
+}
+
+#[test]
+fn a_tall_radical_is_assembled_from_fences_pieces() {
+    let radicand = table_body(3);
+    let laid = lay_with(
+        Node::Sqrt(Box::new(Sqrt {
+            index: None,
+            radicand,
+        })),
+        &FencesPieces,
+    );
+    let pieces = fence_pieces(&laid);
+    assert!(pieces.len() >= 3, "X, a segment and Z: {pieces:?}");
+    assert_eq!(pieces[0].ch, 'X');
+    assert_eq!(pieces.last().unwrap().ch, 'Z');
+    // The assembly hangs from the overbar's top edge.
+    let overbar = rules(&laid)
+        .into_iter()
+        .find(|rule| !rule.dashed)
+        .expect("the radical draws an overbar");
+    close(pieces[0].y - 0.461 * 10.0, overbar.y - overbar.height);
+    // The bar starts at the sign's advance, where the top piece's diagonal ends, and reaches the
+    // radicand's right edge. `X` is the widest piece of the radical, so the advance is its width.
+    close(overbar.x, 0.343 * 10.0);
+    close(overbar.x + overbar.width, laid.width());
+
+    // A sign with no Fences face keeps the bar over the whole glyph, so the two paths differ by
+    // exactly the assembled sign's advance.
+    let stretched = lay_with(
+        Node::Sqrt(Box::new(Sqrt::square(table_body(3)))),
+        &ApproxMetrics,
+    );
+    let bar = rules(&stretched)
+        .into_iter()
+        .find(|rule| !rule.dashed)
+        .expect("the radical draws an overbar");
+    close(bar.x, glyph(&stretched, '\u{221A}').x);
+    close(overbar.x - bar.x, 0.343 * 10.0);
+}
+
+// -------------------------------------------------------------------------------------------
 // Matrices
 // -------------------------------------------------------------------------------------------
 
@@ -732,6 +1129,29 @@ fn matrix_columns_are_separated_and_rows_use_the_math_leading() {
     close(
         glyph(&stacked, 'n').y - glyph(&stacked, 'x').y,
         float(0.45) + leading,
+    );
+}
+
+#[test]
+fn a_matrix_delimiter_is_assembled_from_fences_pieces() {
+    // `\begin{bmatrix}` keeps its delimiters on `Matrix.delims`, which must take the same path as
+    // a fence's rather than stretching the base glyph.
+    let mut matrix = Matrix::empty(3, 1);
+    for row in &mut matrix.rows {
+        row[0] = Node::variable('a');
+    }
+    matrix.delims = Some((Delim::Bracket, Delim::Bracket));
+    let laid = lay_with(Node::Matrix(Box::new(matrix)), &FencesPieces);
+
+    let opening: Vec<Piece> = fence_pieces(&laid)
+        .into_iter()
+        .filter(|piece| piece.x == 0.0)
+        .collect();
+    assert_eq!(opening.first().map(|piece| piece.ch), Some('L'));
+    assert_eq!(opening.last().map(|piece| piece.ch), Some('N'));
+    assert!(
+        glyphs(&laid).iter().all(|glyph| glyph.ch != '['),
+        "the bracket is not drawn as a stretched base glyph"
     );
 }
 

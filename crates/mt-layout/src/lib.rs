@@ -29,6 +29,7 @@
 
 mod boxed;
 pub mod constants;
+mod fences;
 mod layout;
 mod metrics;
 mod spacing;
