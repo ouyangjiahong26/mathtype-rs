@@ -25,7 +25,7 @@ use mt_core::{
 use crate::constants::*;
 use crate::spacing::Spacing;
 use crate::variants::math_variant;
-use crate::{Box, FontMetrics, LayoutStyle};
+use crate::{Box, FontMetrics, LayoutStyle, PieceFace};
 
 /// A laid-out box together with its extents in points, relative to its own baseline origin.
 struct Laid {
@@ -797,7 +797,7 @@ struct Delimiter {
     items: Vec<Box>,
     height: f64,
     depth: f64,
-    /// Whether the shape is a stack of Fences pieces rather than one glyph.
+    /// Whether the shape is a stack of tall pieces rather than one glyph.
     ///
     /// A radical's overbar starts at the right edge of its sign; an assembled sign already reaches
     /// that far with its top piece, while a single glyph needs the overbar over its whole width.
@@ -806,13 +806,15 @@ struct Delimiter {
 
 /// The delimiter `ch`, drawn tall enough to cover `need` points.
 ///
-/// A delimiter that outgrows its base glyph is assembled from Fences pieces. An angle bracket has
-/// no pieces in that face, so it is drawn with two strokes meeting at mid-height, which is how
-/// MathType draws it too; a fence with an unbalanced side arrives as `Delim::Custom(ch)`, so the
-/// codepoint decides as well as the variant. Every other delimiter without pieces falls back to a
-/// stretched base glyph, which is the path a preview without the Fences face takes. `centre` is how
-/// far below the delimiter's baseline the centre of the material it encloses sits, and `(x, y)` is
-/// the baseline point of its left edge.
+/// A delimiter that outgrows its base glyph is assembled from the tall pieces of the face that
+/// carries them: the Symbol face's extended glyphs for parentheses, brackets and braces, the
+/// Fences face's pieces for the bar, the floor and ceiling corners and the radical. An angle
+/// bracket has no pieces in either face, so it is drawn with two strokes meeting at mid-height,
+/// which is how MathType draws it too; a fence with an unbalanced side arrives as
+/// `Delim::Custom(ch)`, so the codepoint decides as well as the variant. Every other delimiter
+/// without pieces falls back to a stretched base glyph, which is the path a preview without the
+/// face takes. `centre` is how far below the delimiter's baseline the centre of the material it
+/// encloses sits, and `(x, y)` is the baseline point of its left edge.
 fn delimiter(
     ctx: &Ctx,
     delim: Delim,
@@ -824,9 +826,10 @@ fn delimiter(
 ) -> Delimiter {
     let size = ctx.size();
     if need > base_extent(ctx, ch, font) {
-        if let Some(assembly) = crate::fences::assemble(ctx.metrics, ch, need / size) {
+        let face = crate::fences::face_of(ch);
+        if let Some(assembly) = crate::fences::assemble(ctx.metrics, face, ch, need / size) {
             let height = assembly.height * size;
-            return assembled(ctx, &assembly, x, centre - height / 2.0, y);
+            return assembled(ctx, face, &assembly, x, centre - height / 2.0, y);
         }
         if matches!(delim, Delim::Angle | Delim::Custom('\u{27E8}' | '\u{27E9}')) {
             if let Some(stroked) = angle_stroke(ctx, ch, font, need, centre, x, y) {
@@ -852,6 +855,7 @@ fn delimiter(
 /// measurements gave, so the picture is the face's design rather than a scaled glyph.
 fn assembled(
     ctx: &Ctx,
+    face: PieceFace,
     assembly: &crate::fences::Assembly,
     x: f64,
     ink_top: f64,
@@ -863,6 +867,7 @@ fn assembled(
         .pieces
         .iter()
         .map(|piece| Box::FenceGlyph {
+            face,
             ch: piece.ch,
             x,
             y: y + ink_top + piece.offset * size,
@@ -929,8 +934,10 @@ fn angle_stroke(
 fn radical_sign(ctx: &Ctx, font: Font, need: f64, top: f64, x: f64, y: f64) -> Delimiter {
     let size = ctx.size();
     if need > base_extent(ctx, '\u{221A}', font) {
-        if let Some(assembly) = crate::fences::assemble(ctx.metrics, '\u{221A}', need / size) {
-            return assembled(ctx, &assembly, x, -top, y);
+        if let Some(assembly) =
+            crate::fences::assemble(ctx.metrics, PieceFace::Fences, '\u{221A}', need / size)
+        {
+            return assembled(ctx, PieceFace::Fences, &assembly, x, -top, y);
         }
     }
     let fitted = fit_glyph(ctx, '\u{221A}', font, need);
@@ -1585,8 +1592,8 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let (open_delim, close_delim) = matrix.delims.unwrap_or_else(|| default_delims(matrix.kind));
     let need = table_h + table_d;
     let centre = (table_d - table_h) / 2.0;
-    // A table's delimiters take the same path as a fence's: assembled from Fences pieces, drawn
-    // with strokes for an angle bracket, stretched only when neither is possible.
+    // A table's delimiters take the same path as a fence's: assembled from the tall pieces of
+    // their face, drawn with strokes for an angle bracket, stretched only when neither is possible.
     let open = open_delim
         .open()
         .map(|ch| delimiter(ctx, open_delim, ch, font, need, centre, (ox, oy)));

@@ -3,12 +3,15 @@
 //! The output is a self-contained document: one `<text>` per glyph, one `<rect>` per rule and one
 //! `<line>` per stroked segment, with no external references, so it can be shown in a browser,
 //! embedded in a report or diffed in a test. Two elements do name a face a reader may not have:
-//! a piece of an assembled delimiter is set in the Fences face, which is usually absent from the
-//! machine, and a stroked angle bracket is drawn as lines instead of a glyph. [`to_svg`] documents
-//! those limits. Use `mt_render::render_svg` for a picture whose glyphs are outlines.
+//! a piece of an assembled delimiter is set in the Symbol face, a system font most Linux installs
+//! lack, or in the Fences face, which is MathType's own, and a stroked angle bracket is drawn as
+//! lines instead of a glyph. A viewer without the named face shows a missing-glyph box for a
+//! Symbol piece, which is a private-use codepoint, or the piece's own letter for a Fences piece.
+//! [`to_svg`] documents those limits. Use `mt_render::render_svg` for a picture whose glyphs are
+//! outlines.
 
 use crate::constants::{PLACEHOLDER_DASH, PLACEHOLDER_STROKE, SVG_PADDING};
-use crate::{Box, LayoutStyle};
+use crate::{Box, LayoutStyle, PieceFace};
 
 /// Font stack every glyph is set in.
 const FONT_FAMILY: &str = "Latin Modern Math, STIX Two Math, Cambria Math, serif";
@@ -35,9 +38,10 @@ pub fn view_box(root: &Box, style: &LayoutStyle) -> (f64, f64, f64, f64) {
 /// A `<text>` element names a character, not an OpenType MATH size variant. A delimiter or radical
 /// that the layout grew through a size variant is therefore drawn at the base shape's size here,
 /// smaller than the height its box reserved. A glyph that grew by vertical stretch keeps that
-/// stretch. The pieces of an assembled delimiter are named in the Fences face, which is a
-/// MathType font and is not installed everywhere: a viewer without it shows the piece's own letter
-/// instead of the delimiter. Use `mt_render::render_svg` for an exported picture that draws the
+/// stretch. The pieces of an assembled delimiter are named in the Symbol or Fences face. Symbol
+/// is a system font absent from most Linux installs, Fences is MathType's own. A viewer without
+/// the named face shows a missing-glyph box where a Symbol piece belongs, or the piece's own
+/// letter for a Fences piece. Use `mt_render::render_svg` for an exported picture that draws the
 /// chosen variant and the pieces as outlines.
 pub fn to_svg(root: &Box, style: &LayoutStyle) -> String {
     let (x, y, width, height) = view_box(root, style);
@@ -89,10 +93,20 @@ fn write_box(svg: &mut String, node: &Box) {
                 stretch,
             );
         }
-        // The Fences face is not installed everywhere, so the preview names it rather than the
-        // math font stack; a reader without it sees the piece's own letter instead.
-        Box::FenceGlyph { ch, x, y, size } => {
-            write_text(svg, *ch, (*x, *y, *size), "Fences", (false, false), None);
+        // The piece's face is not part of the math font stack, so the text names it; a reader
+        // without it sees the piece's own codepoint instead.
+        Box::FenceGlyph {
+            face,
+            ch,
+            x,
+            y,
+            size,
+        } => {
+            let family = match face {
+                PieceFace::Symbol => "Symbol",
+                PieceFace::Fences => "Fences",
+            };
+            write_text(svg, *ch, (*x, *y, *size), family, (false, false), None);
         }
         // Square caps extend each segment by half the stroke width, matching the outline backends,
         // which lengthen every segment the same way so two arms overlap at a shared vertex.

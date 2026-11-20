@@ -2,8 +2,8 @@
 
 use mt_core::{Class, Delim, Fence, Font, Frac, Math, Matrix, Node, Scripts, Sqrt};
 use mt_layout::{
-    ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, constants as c, layout,
-    to_svg, view_box,
+    ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, PieceFace, constants as c,
+    layout, to_svg, view_box,
 };
 
 fn style() -> LayoutStyle {
@@ -226,13 +226,13 @@ fn a_variant_grown_glyph_keeps_its_base_size_in_the_text_svg() {
     );
 }
 
-/// Metrics carrying the Fences pieces, with the face's own measurements in em.
+/// Metrics carrying the tall pieces, with the faces' own measurements in em.
 ///
-/// `F`/`H` are the left parenthesis hook and foot, `G` the segment between them, and `X`/`Y`/`Z`
-/// the radical's three pieces.
-struct FencesPieces;
+/// `U+F0E6`/`F0E7`/`F0E8` are the left parenthesis hook, segment and foot in the Symbol face;
+/// `X`/`Y`/`Z` are the radical's three pieces in the Fences face.
+struct Pieces;
 
-impl FontMetrics for FencesPieces {
+impl FontMetrics for Pieces {
     fn advance(&self, ch: char, font: Font) -> f64 {
         ApproxMetrics.advance(ch, font)
     }
@@ -245,13 +245,13 @@ impl FontMetrics for FencesPieces {
         ApproxMetrics.depth(ch, font)
     }
 
-    fn fence_piece(&self, ch: char) -> Option<GlyphVariant> {
-        let (advance, height, depth) = match ch {
-            'F' | 'H' => (0.192, 0.463, 0.147),
-            'G' => (0.192, 0.463, 0.043),
-            'X' => (0.343, 0.461, 0.042),
-            'Y' => (0.137, 0.488, 0.044),
-            'Z' => (0.343, 0.461, 0.041),
+    fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
+        let (advance, height, depth) = match (face, ch) {
+            (PieceFace::Symbol, '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}') => (0.384, 0.926, 0.081),
+            (PieceFace::Fences, '|') => (0.247, 0.468, 0.040),
+            (PieceFace::Fences, 'X') => (0.343, 0.461, 0.042),
+            (PieceFace::Fences, 'Y') => (0.137, 0.488, 0.044),
+            (PieceFace::Fences, 'Z') => (0.343, 0.461, 0.041),
             _ => return None,
         };
         Some(GlyphVariant {
@@ -262,7 +262,7 @@ impl FontMetrics for FencesPieces {
     }
 }
 
-/// A one-column table of `rows` variables inside a fence, laid out against `FencesPieces`.
+/// A one-column table of `rows` variables inside a fence, laid out against `Pieces`.
 fn fenced(open: Delim, close: Delim, rows: usize) -> LBox {
     let mut matrix = Matrix::empty(rows, 1);
     for row in &mut matrix.rows {
@@ -271,39 +271,70 @@ fn fenced(open: Delim, close: Delim, rows: usize) -> LBox {
     let body = Node::Matrix(Box::new(matrix));
     layout(
         &Math::new(Node::Fence(Box::new(Fence { open, close, body }))),
-        &FencesPieces,
+        &Pieces,
         &style(),
     )
 }
 
-#[test]
-fn an_assembled_delimiter_previews_each_piece_in_the_fences_face() {
-    let boxes = fenced(Delim::Paren, Delim::None, 3);
-    let svg = to_svg(&boxes, &style());
-
-    let mut pieces = Vec::new();
-    fn collect(node: &LBox, pieces: &mut Vec<char>) {
+/// Tall pieces flattened out of the box tree, paired with the face they are drawn from.
+fn pieces(node: &LBox) -> Vec<(char, PieceFace)> {
+    fn collect(node: &LBox, found: &mut Vec<(char, PieceFace)>) {
         match node {
             LBox::HBox { items, .. } | LBox::VBox { items, .. } => {
                 for item in items {
-                    collect(item, pieces);
+                    collect(item, found);
                 }
             }
-            LBox::FenceGlyph { ch, .. } => pieces.push(*ch),
+            LBox::FenceGlyph { face, ch, .. } => found.push((*ch, *face)),
             _ => {}
         }
     }
-    collect(&boxes, &mut pieces);
+    let mut found = Vec::new();
+    collect(node, &mut found);
+    found
+}
 
-    assert!(pieces.len() >= 3, "F, a segment and H: {pieces:?}");
-    assert_eq!(pieces[0], 'F');
-    assert_eq!(*pieces.last().unwrap(), 'H');
-    // One text element per piece, each named in the Fences face. A reader without that face shows
-    // the piece's own letter; the module documents that limit and the outline SVG draws the
+#[test]
+fn an_assembled_delimiter_previews_each_piece_in_the_symbol_face() {
+    let boxes = fenced(Delim::Paren, Delim::None, 3);
+    let svg = to_svg(&boxes, &style());
+    let pieces = pieces(&boxes);
+
+    assert!(
+        pieces.len() >= 2,
+        "a hook, a segment and a foot: {pieces:?}"
+    );
+    assert!(
+        pieces.iter().all(|(_, face)| *face == PieceFace::Symbol),
+        "a parenthesis takes its pieces from the Symbol face: {pieces:?}"
+    );
+    assert_eq!(pieces[0].0, '\u{F0E6}');
+    assert_eq!(pieces.last().unwrap().0, '\u{F0E8}');
+    // One text element per piece, each named in the Symbol face. A reader without that face shows
+    // the piece's own character; the module documents that limit and the outline SVG draws the
     // pieces instead.
+    assert_eq!(svg.matches("font-family=\"Symbol\"").count(), pieces.len());
+    assert!(svg.contains("font-size=\"10\" font-family=\"Symbol\">\u{F0E6}</text>"));
+    assert!(svg.contains("font-size=\"10\" font-family=\"Symbol\">\u{F0E8}</text>"));
+}
+
+#[test]
+fn a_fences_piece_delimiter_previews_in_the_fences_face() {
+    let boxes = fenced(Delim::Abs, Delim::None, 3);
+    let svg = to_svg(&boxes, &style());
+    let pieces = pieces(&boxes);
+
+    assert!(pieces.len() >= 2, "a bar grows by its segments: {pieces:?}");
+    assert!(
+        pieces
+            .iter()
+            .all(|(ch, face)| *ch == '|' && *face == PieceFace::Fences),
+        "a bar takes its segments from the Fences face: {pieces:?}"
+    );
+    // The Fences branch of the family dispatch is covered here: a swap of the two faces would
+    // name these pieces in the Symbol face and show a different glyph.
     assert_eq!(svg.matches("font-family=\"Fences\"").count(), pieces.len());
-    assert!(svg.contains("font-size=\"10\" font-family=\"Fences\">F</text>"));
-    assert!(svg.contains("font-size=\"10\" font-family=\"Fences\">H</text>"));
+    assert!(svg.contains("font-size=\"10\" font-family=\"Fences\">|</text>"));
 }
 
 #[test]

@@ -163,8 +163,14 @@ fn collect(tree: &LBox, faces: &Faces) -> Vec<Item> {
                 items.push(Item::Glyph { path });
             }
         }
-        LBox::FenceGlyph { ch, x, y, size } => {
-            let Some((face, glyph)) = faces.fence_glyph(*ch) else {
+        LBox::FenceGlyph {
+            face,
+            ch,
+            x,
+            y,
+            size,
+        } => {
+            let Some((face, glyph)) = faces.piece_glyph(*face, *ch) else {
                 return;
             };
             if let Some(path) = glyph_path(face, glyph, *x, *y, *size, 1.0) {

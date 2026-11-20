@@ -32,7 +32,7 @@ use std::sync::{Arc, LazyLock};
 
 use mt_core::faces::{extra_symbol, symbol_code};
 use mt_core::{Font, is_cjk, is_extra_face, is_symbol_face};
-use mt_layout::{FontMetrics, GlyphVariant, math_base, math_variant};
+use mt_layout::{FontMetrics, GlyphVariant, PieceFace, math_base, math_variant};
 use ttf_parser::{Face, GlyphId, PlatformId};
 
 /// Bundled open-licensed math font, the same face the editor draws with.
@@ -997,10 +997,22 @@ impl Faces {
         symbol_glyph(face, ch).map(|glyph| (face, glyph))
     }
 
-    /// The glyph `ch` takes in the Fences face, when that face is filled and carries the piece.
-    pub fn fence_glyph(&self, ch: char) -> Option<(&Face<'static>, GlyphId)> {
-        let face = self.slot(Slot::Fences)?;
-        fence_glyph(face, ch).map(|glyph| (face, glyph))
+    /// The face and glyph of the tall piece `ch` in `face`.
+    ///
+    /// The Symbol face names its extended delimiter glyphs by the private-use codepoints
+    /// MathType writes, which its cmap carries directly. The Fences face names its pieces by
+    /// letter, at the private codes of a symbol-encoded cmap or the letter itself.
+    pub fn piece_glyph(&self, face: PieceFace, ch: char) -> Option<(&Face<'static>, GlyphId)> {
+        match face {
+            PieceFace::Symbol => {
+                let face = self.slot(Slot::Symbol)?;
+                symbol_glyph(face, ch).map(|glyph| (face, glyph))
+            }
+            PieceFace::Fences => {
+                let face = self.slot(Slot::Fences)?;
+                fence_glyph(face, ch).map(|glyph| (face, glyph))
+            }
+        }
     }
 }
 
@@ -1066,8 +1078,24 @@ fn is_genuine(spec: &Spec, face: &Face<'_>, identity: &FaceIdentity) -> bool {
 /// The glyph `ch` takes in the Symbol face, whose characters sit at legacy code positions.
 fn symbol_glyph(face: &Face<'_>, ch: char) -> Option<GlyphId> {
     symbol_code(ch)
+        .or_else(|| private_use_code(ch))
         .and_then(|code| legacy_glyph(face, code))
         .or_else(|| face.glyph_index(ch))
+}
+
+/// The legacy code of a private-use character, when it names a position in the Symbol face's
+/// legacy encoding.
+///
+/// A symbol font's cmap is not a Unicode encoding, so the parser does not expose it through
+/// [`Face::glyph_index`]. MathType names the extended delimiter glyphs by the private-use
+/// codepoints `U+F0E6` through `U+F0FE`, whose low byte is the legacy position; the range also
+/// covers the ordinary Symbol glyphs at `U+F0F0` through `U+F0F5`. The private-use ranges
+/// MathType uses for styled letters, `U+F000` through `U+F033` and `U+F080` through `U+F0B3`, are
+/// not positions in the Symbol face: a letter is resolved by its letter face before any symbol
+/// lookup, so they stay excluded here.
+fn private_use_code(ch: char) -> Option<u8> {
+    let code = u32::from(ch);
+    (0xF0E6..=0xF0FE).contains(&code).then_some(code as u8)
 }
 
 /// Unicode character and its code position in MT Extra's legacy encoding.
@@ -1138,9 +1166,9 @@ fn extra_code(ch: char) -> Option<u8> {
 /// The glyph `ch` takes in the Fences face, whose glyphs sit at code positions of their own.
 ///
 /// The face maps ASCII code positions directly, so a character an equation stream recorded there
-/// is looked up by its own code before the Unicode cmap is asked. Its glyphs are the pieces
-/// MathType assembles a fence from, so a whole delimiter drawn here is a piece rather than the
-/// shape MathType shows.
+/// is looked up by its own code before the Unicode cmap is asked. Its glyphs are the pieces of the
+/// bar, the floor and ceiling corners and the radical, so a whole delimiter drawn here is a piece
+/// rather than the shape MathType shows.
 fn fence_glyph(face: &Face<'_>, ch: char) -> Option<GlyphId> {
     u8::try_from(u32::from(ch))
         .ok()
@@ -1525,9 +1553,8 @@ impl FontMetrics for FaceMetrics {
         variant_metrics(face, glyph)
     }
 
-    fn fence_piece(&self, ch: char) -> Option<GlyphVariant> {
-        let face = self.faces.slot(Slot::Fences)?;
-        let glyph = fence_glyph(face, ch)?;
+    fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
+        let (face, glyph) = self.faces.piece_glyph(face, ch)?;
         variant_metrics(face, glyph)
     }
 }
@@ -1841,7 +1868,45 @@ mod tests {
             .expect("Alpha resolves");
         assert!(std::ptr::eq(face, symbol), "Alpha took another face");
         assert_eq!(glyph, expected, "Alpha did not take the 0xF041 position");
+        // A private-use codepoint whose low byte names a Symbol position takes that position. The
+        // fixture's Windows subtable maps 0xF0F0, so the piece lookup is checked where a machine
+        // without a Symbol face cannot run the fence tests.
+        let extended = windows
+            .glyph_index(0xF000 + 0xF0)
+            .expect("the extended position maps a glyph");
+        let (piece_face, piece) = faces
+            .piece_glyph(super::PieceFace::Symbol, '\u{F0F0}')
+            .expect("a private-use piece resolves");
+        assert!(
+            std::ptr::eq(piece_face, symbol),
+            "the piece took another face"
+        );
+        assert_eq!(
+            piece, extended,
+            "the private-use codepoint did not take the legacy position"
+        );
+        assert!(
+            faces
+                .piece_glyph(super::PieceFace::Symbol, '\u{F041}')
+                .is_none(),
+            "a code outside the extended glyph range is not a Symbol piece"
+        );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn private_use_piece_codes_name_symbol_extended_glyphs() {
+        // The private-use codepoints `U+F0E6` through `U+F0FE` name the legacy positions of
+        // their low byte.
+        assert_eq!(super::private_use_code('\u{F0E6}'), Some(0xE6));
+        assert_eq!(super::private_use_code('\u{F0F0}'), Some(0xF0));
+        assert_eq!(super::private_use_code('\u{F0FE}'), Some(0xFE));
+        assert_eq!(super::private_use_code('\u{F0E5}'), None);
+        assert_eq!(super::private_use_code('\u{F0FF}'), None);
+        // Codes outside the range, the styled-letter ranges included, are not piece codes.
+        assert_eq!(super::private_use_code('\u{F000}'), None);
+        assert_eq!(super::private_use_code('\u{F041}'), None);
+        assert_eq!(super::private_use_code('\u{F0B3}'), None);
     }
 
     #[test]

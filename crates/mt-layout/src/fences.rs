@@ -1,27 +1,29 @@
-//! The Fences pieces a delimiter taller than its base glyph is assembled from.
+//! The tall pieces a delimiter taller than its base glyph is assembled from.
 //!
-//! MathType draws template delimiters from the Fences face, a piece font: each delimiter family
-//! carries a top hook, an extension segment and a bottom hook, and a brace adds a middle cusp.
-//! MathType registers those pieces as private codes and butts them together on the face's own
-//! design grid, so the stroke keeps the weight the face gave it however tall the assembly is.
+//! MathType draws a template delimiter taller than its base glyph from prepared glyphs of the
+//! Symbol face: each delimiter family carries a top hook, an extension segment and a bottom hook,
+//! and a brace adds a middle cusp. The pieces are the face's own extended characters, so the
+//! stroke keeps the weight the face gave it however tall the assembly is. This is the face
+//! MathType's own preview stacks, at the legacy codes its preview draws them with.
 //!
-//! The codepoints here are the pieces' own codepoints in that face. They match MathType's
-//! registration table: parentheses take `F`/`G`/`H` and `I`/`J`/`K`, brackets `L`/`M`/`N` and
-//! `O`/`P`/`Q`, braces `R`/`|`/`S`/`T` and `U`/`|`/`V`/`W`, the vertical bar the extension segment
-//! alone, and floor and ceiling one bracket corner with extension segments. A radical takes
-//! `X`/`Y`/`Z`: a top hook, an extension segment and a bottom piece.
+//! Parentheses take `U+F0E6`/`F0E7`/`F0E8` and `U+F0F6`/`F0F7`/`F0F8`, brackets
+//! `U+F0E9`/`F0EA`/`F0EB` and `U+F0F9`/`F0FA`/`F0FB`, braces `U+F0EC`/`F0EF`/`F0ED`/`F0EE` and
+//! `U+F0FC`/`F0EF`/`F0FD`/`F0FE`. The Fences face supplies the pieces MathType registers there:
+//! the vertical bar is extension segments alone, floor and ceiling one bracket corner with
+//! extension segments, and a radical takes `X`/`Y`/`Z`, a top hook, an extension segment and a
+//! bottom piece.
 
-use crate::{FontMetrics, GlyphVariant};
+use crate::{FontMetrics, GlyphVariant, PieceFace};
 
 /// One piece of an assembly, with the baseline offset it is drawn at.
 pub(crate) struct Piece {
-    /// Codepoint of the piece in the Fences face.
+    /// Codepoint of the piece in its face.
     pub(crate) ch: char,
     /// Baseline offset below the assembly's ink top, in em.
     pub(crate) offset: f64,
 }
 
-/// A delimiter measured as a stack of Fences pieces, in em at full size.
+/// A delimiter measured as a stack of pieces, in em at full size.
 pub(crate) struct Assembly {
     pub(crate) pieces: Vec<Piece>,
     /// Advance width of the assembly in em, the widest piece's.
@@ -38,26 +40,26 @@ struct Parts {
     bottom: Option<char>,
 }
 
-/// The pieces the delimiter `ch` is assembled from, or `None` when the face has no pieces for it.
-fn parts(ch: char) -> Option<Parts> {
-    let parts = match ch {
-        '(' => Parts::hooked('F', 'G', 'H'),
-        ')' => Parts::hooked('I', 'J', 'K'),
-        '[' => Parts::hooked('L', 'M', 'N'),
-        ']' => Parts::hooked('O', 'P', 'Q'),
-        '{' => Parts {
-            top: Some('R'),
-            extend: '|',
-            middle: Some('S'),
-            bottom: Some('T'),
+/// The pieces the delimiter `ch` is assembled from, or `None` when that face has none for it.
+fn parts(face: PieceFace, ch: char) -> Option<Parts> {
+    let parts = match (face, ch) {
+        (PieceFace::Symbol, '(') => Parts::hooked('\u{F0E6}', '\u{F0E7}', '\u{F0E8}'),
+        (PieceFace::Symbol, ')') => Parts::hooked('\u{F0F6}', '\u{F0F7}', '\u{F0F8}'),
+        (PieceFace::Symbol, '[') => Parts::hooked('\u{F0E9}', '\u{F0EA}', '\u{F0EB}'),
+        (PieceFace::Symbol, ']') => Parts::hooked('\u{F0F9}', '\u{F0FA}', '\u{F0FB}'),
+        (PieceFace::Symbol, '{') => Parts {
+            top: Some('\u{F0EC}'),
+            extend: '\u{F0EF}',
+            middle: Some('\u{F0ED}'),
+            bottom: Some('\u{F0EE}'),
         },
-        '}' => Parts {
-            top: Some('U'),
-            extend: '|',
-            middle: Some('V'),
-            bottom: Some('W'),
+        (PieceFace::Symbol, '}') => Parts {
+            top: Some('\u{F0FC}'),
+            extend: '\u{F0EF}',
+            middle: Some('\u{F0FD}'),
+            bottom: Some('\u{F0FE}'),
         },
-        '|' => Parts {
+        (PieceFace::Fences, '|') => Parts {
             top: None,
             extend: '|',
             middle: None,
@@ -65,11 +67,11 @@ fn parts(ch: char) -> Option<Parts> {
         },
         // A floor or a ceiling is one bracket corner plus extension segments: the corner carries
         // the arm on the side the bracket opens towards and the other end is a plain stem.
-        '\u{230A}' => Parts::ceiling_and_floor(None, 'M', Some('N')),
-        '\u{230B}' => Parts::ceiling_and_floor(None, 'P', Some('Q')),
-        '\u{2308}' => Parts::ceiling_and_floor(Some('L'), 'M', None),
-        '\u{2309}' => Parts::ceiling_and_floor(Some('O'), 'P', None),
-        '\u{221A}' => Parts {
+        (PieceFace::Fences, '\u{230A}') => Parts::ceiling_and_floor(None, 'M', Some('N')),
+        (PieceFace::Fences, '\u{230B}') => Parts::ceiling_and_floor(None, 'P', Some('Q')),
+        (PieceFace::Fences, '\u{2308}') => Parts::ceiling_and_floor(Some('L'), 'M', None),
+        (PieceFace::Fences, '\u{2309}') => Parts::ceiling_and_floor(Some('O'), 'P', None),
+        (PieceFace::Fences, '\u{221A}') => Parts {
             top: Some('X'),
             extend: 'Y',
             middle: None,
@@ -100,6 +102,18 @@ impl Parts {
     }
 }
 
+/// The face the pieces of the delimiter `ch` live in.
+///
+/// MathType draws parentheses, brackets and braces from the Symbol face's extended glyphs, and
+/// keeps the bar, the floor and ceiling corners in the Fences face. A delimiter with pieces in
+/// neither face falls through to the stretched base glyph in [`assemble`].
+pub(crate) fn face_of(ch: char) -> PieceFace {
+    match ch {
+        '(' | ')' | '[' | ']' | '{' | '}' => PieceFace::Symbol,
+        _ => PieceFace::Fences,
+    }
+}
+
 /// Assemble the delimiter `ch` so that it covers `need` em, or `None` when the face cannot.
 ///
 /// The pieces sit on the extension segment's own grid: each piece's baseline is one segment height
@@ -111,12 +125,17 @@ impl Parts {
 /// A part the table names but the face lacks is a failure, not an absent part: an assembly without
 /// its hook looks like a broken glyph, and a face that ships partial coverage would otherwise be
 /// drawn instead of falling back to the stretched base glyph.
-pub(crate) fn assemble(metrics: &dyn FontMetrics, ch: char, need: f64) -> Option<Assembly> {
-    let parts = parts(ch)?;
-    let extend = metrics.fence_piece(parts.extend)?;
+pub(crate) fn assemble(
+    metrics: &dyn FontMetrics,
+    face: PieceFace,
+    ch: char,
+    need: f64,
+) -> Option<Assembly> {
+    let parts = parts(face, ch)?;
+    let extend = metrics.fence_piece(face, parts.extend)?;
     let declared = |ch: Option<char>| -> Option<Option<GlyphVariant>> {
         match ch {
-            Some(ch) => metrics.fence_piece(ch).map(Some),
+            Some(ch) => metrics.fence_piece(face, ch).map(Some),
             None => Some(None),
         }
     };

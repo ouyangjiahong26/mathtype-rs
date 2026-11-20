@@ -1,12 +1,12 @@
 //! Previews of delimiters that outgrow their base glyph.
 //!
-//! MathType assembles a tall delimiter from pieces of its Fences face, and draws a tall angle
-//! bracket as two strokes instead. These tests follow the layout into the pictures the three
+//! MathType assembles a tall delimiter from the Symbol face's extended glyphs, and draws a tall
+//! angle bracket as two strokes instead. These tests follow the layout into the pictures the three
 //! backends produce: which pieces a delimiter is made of, that the stroke keeps its width however
-//! tall the assembly is, and that a missing Fences face falls back to the stretched glyph.
+//! tall the assembly is, and that a missing Symbol face falls back to the stretched glyph.
 
 use mt_core::{Delim, Fence, Math, Matrix, Node};
-use mt_layout::{Box as LBox, LayoutStyle, layout};
+use mt_layout::{Box as LBox, LayoutStyle, PieceFace, layout};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
 use mt_render::{RenderOptions, render, render_emf, render_svg};
 
@@ -31,20 +31,24 @@ fn fenced(delim: Delim, rows: usize) -> Math {
     })))
 }
 
-/// Metrics whose face set carries the Fences face, or a skipped test when there is none.
+/// Metrics whose face set carries the Symbol face, or a skipped test when there is none.
 ///
-/// The face is MathType's own and is never committed, so a checkout without MathType installed and
-/// without `MATHTYPE_RS_FONT_DIR` pointing at the face skips these tests and says why.
+/// The face is the Symbol font MathType draws with, which a machine without it does not have; a
+/// checkout without it skips these tests and says why.
 fn fence_metrics() -> Option<FaceMetrics> {
     let metrics = FaceMetrics::load();
-    if metrics.faces().fence_glyph('F').is_none() {
-        eprintln!("skipping: no Fences face in this environment");
+    if metrics
+        .faces()
+        .piece_glyph(PieceFace::Symbol, '\u{F0E9}')
+        .is_none()
+    {
+        eprintln!("skipping: no Symbol face in this environment");
         return None;
     }
     Some(metrics)
 }
 
-/// With no Fences face at all, the preview is the compiled-in Latin Modern Math.
+/// With no tall-piece face at all, the preview is the compiled-in Latin Modern Math.
 fn latin_metrics() -> FaceMetrics {
     FaceMetrics::parse(MATH_FONT, 0).expect("Latin Modern Math parses")
 }
@@ -78,7 +82,85 @@ fn stem_width(image: &mt_render::Image) -> u32 {
 }
 
 #[test]
-fn a_tall_bracket_is_assembled_from_fences_pieces() {
+fn a_tall_parenthesis_is_assembled_from_symbol_pieces() {
+    let Some(metrics) = fence_metrics() else {
+        return;
+    };
+    let tree = layout(&fenced(Delim::Paren, 3), &metrics, &style(12.0));
+    let mut pieces = Vec::new();
+    tree.visit(&mut |node| {
+        if let LBox::FenceGlyph { ch, .. } = node {
+            pieces.push(*ch);
+        }
+    });
+    assert_eq!(pieces.first(), Some(&'\u{F0E6}'));
+    assert_eq!(pieces.last(), Some(&'\u{F0F8}'));
+    assert!(
+        pieces.iter().all(|ch| matches!(
+            *ch,
+            '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}' | '\u{F0F6}' | '\u{F0F7}' | '\u{F0F8}'
+        )),
+        "a parenthesis is assembled from the parenthesis pieces only: {pieces:?}"
+    );
+}
+
+#[test]
+fn a_tall_brace_is_assembled_from_symbol_pieces() {
+    let Some(metrics) = fence_metrics() else {
+        return;
+    };
+    let tree = layout(&fenced(Delim::Brace, 3), &metrics, &style(12.0));
+    let mut pieces = Vec::new();
+    tree.visit(&mut |node| {
+        if let LBox::FenceGlyph { ch, .. } = node {
+            pieces.push(*ch);
+        }
+    });
+    assert_eq!(pieces.first(), Some(&'\u{F0EC}'));
+    assert_eq!(pieces.last(), Some(&'\u{F0FE}'));
+    assert!(
+        pieces
+            .iter()
+            .any(|ch| matches!(*ch, '\u{F0ED}' | '\u{F0FD}')),
+        "a brace carries a cusp piece: {pieces:?}"
+    );
+}
+
+#[test]
+fn a_tall_bar_is_assembled_from_fences_pieces() {
+    let metrics = FaceMetrics::load();
+    if metrics
+        .faces()
+        .piece_glyph(PieceFace::Fences, '|')
+        .is_none()
+    {
+        eprintln!("skipping: no Fences face in this environment");
+        return;
+    }
+    let tree = layout(&fenced(Delim::Abs, 3), &metrics, &style(12.0));
+    let mut pieces = Vec::new();
+    tree.visit(&mut |node| {
+        if let LBox::FenceGlyph { face, ch, .. } = node {
+            pieces.push((*ch, *face));
+        }
+    });
+    assert!(pieces.len() >= 2, "a bar grows by segments: {pieces:?}");
+    assert!(
+        pieces
+            .iter()
+            .all(|(ch, face)| *ch == '|' && *face == PieceFace::Fences),
+        "a bar takes its segments from the Fences face: {pieces:?}"
+    );
+    let options = RenderOptions {
+        scale: 8.0,
+        ..RenderOptions::default()
+    };
+    let image = render(&tree, &style(12.0), metrics.faces(), &options);
+    assert!(stem_width(&image) > 0, "the Fences pieces left no ink");
+}
+
+#[test]
+fn a_tall_bracket_is_assembled_from_symbol_pieces() {
     let Some(metrics) = fence_metrics() else {
         return;
     };
@@ -96,22 +178,28 @@ fn a_tall_bracket_is_assembled_from_fences_pieces() {
             }
         });
         assert!(
-            pieces.len() >= 6,
+            pieces.len() >= 4,
             "{rows} rows are drawn as two stacks of pieces: {pieces:?}"
         );
         assert!(
-            pieces
-                .iter()
-                .all(|ch| matches!(*ch, 'L' | 'M' | 'N' | 'O' | 'P' | 'Q')),
+            pieces.iter().all(|ch| matches!(
+                *ch,
+                '\u{F0E9}' | '\u{F0EA}' | '\u{F0EB}' | '\u{F0F9}' | '\u{F0FA}' | '\u{F0FB}'
+            )),
             "a bracket is assembled from the bracket pieces only: {pieces:?}"
         );
-        assert_eq!(pieces.first(), Some(&'L'));
-        assert_eq!(pieces.last(), Some(&'Q'));
-        let stems = pieces.iter().filter(|ch| matches!(**ch, 'M' | 'P')).count();
-        assert!(
-            stems >= 2,
-            "each side carries at least one stem segment: {pieces:?}"
-        );
+        assert_eq!(pieces.first(), Some(&'\u{F0E9}'));
+        assert_eq!(pieces.last(), Some(&'\u{F0FB}'));
+        let stems = pieces
+            .iter()
+            .filter(|ch| matches!(**ch, '\u{F0EA}' | '\u{F0FA}'))
+            .count();
+        if pieces.len() > 4 {
+            assert!(
+                stems >= 2,
+                "a body taller than two hooks carries stem segments: {pieces:?}"
+            );
+        }
         let image = render(&tree, &style(12.0), metrics.faces(), &options);
         let width = stem_width(&image);
         assert!(width > 0, "{rows} rows left no ink");
