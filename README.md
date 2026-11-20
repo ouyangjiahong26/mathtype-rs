@@ -181,7 +181,7 @@ cargo build --release
 ```
 
 - Rust 1.85 及以上，edition 2024。
-- 数学字体 Latin Modern Math 随 `mt-render` 一同分发，作为排版与渲染的保底。MathType 的 Euclid 字母面不随包分发，留在仓库的 `assets/fonts/mathtype/` 供开发使用，运行时由 `MATHTYPE_RS_FONT_DIR` 指向该目录，来源与使用范围见同目录 `NOTICE`。正文、无衬线、等宽、Symbol、MT Extra 字体运行时从本机读取，取不到时回退 Latin Modern Math。手写体、双线体与哥特体没有对应字体时同样回退 Latin Modern 自带的数学字母变体字形。
+- 数学字体 Latin Modern Math 随 `mt-render` 一同分发，作为排版与渲染的保底。MathType 的 Euclid 字母面不随包分发，留在仓库的 `assets/fonts/mathtype/` 供开发使用，运行时由 `MATHTYPE_RS_FONT_DIR` 指向该目录，来源与使用范围见同目录 `NOTICE`。正文、无衬线、等宽、Symbol、MT Extra 字体运行时从本机读取，取不到时回退到仍可用的面，最后是 Latin Modern Math。手写体、双线体与哥特体没有对应字体时同样回退 Latin Modern 自带的数学字母变体字形。
 - 图形编辑器需要桌面环境与 OpenGL，Linux 上走 Wayland 或 X11。
 - `apps/word-addin` 与 `apps/ole-server` 只在 Windows 编译，Linux 工作区构建时它们是空 crate。
 - 跑完整测试需要 `soffice`（LibreOffice）：`mt-docx` 与 `mt-html` 的交叉验证、`mt-render` 的 EMF 测试都用它做参考实现。Debian 与 Ubuntu 上装 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`。
@@ -219,6 +219,14 @@ mathtype '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 设置 `MATHTYPE_RS_FONT_DIR` 指向存放字体的目录可覆盖对应字面。
 Euclid 面为 `eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`，正文为 `times.ttf`、`timesi.ttf`、`timesbd.ttf`、`timesbi.ttf`，无衬线为 `arial.ttf`、`ariali.ttf`、`arialbd.ttf`、`arialbi.ttf`，另有 `cour.ttf`、`symbol.ttf`、`mtextra.ttf`。
 文件名大小写不敏感，缺少的文件只影响对应字面。编辑器画布不受这些设置影响，仍用 Latin Modern 绘制。
+运算符、关系符与大运算符按 MathType 的规则从 Symbol 面绘制，与嵌入对象用同一套判定，不受公式树里字体的影响。
+
+要与 MathType 出图字形一致，正文需要正版 Times New Roman 四种样式，无衬线需要正版 Arial 四种样式，另有正版 Courier New、Symbol、MT Extra 与五个 Euclid 字母面。改名为 Times New Roman 的度量兼容替身能通过家族名检查，字形与 MathType 不同，例如 TeX Gyre Termes 斜体被当作 Times New Roman 斜体时，`φ`、`δ` 的轮廓会变。
+`mathtype --font-report` 逐槽位列出实际使用的文件、来源、family、subfamily、版本、PostScript 名与 units per em，并标出缺失的槽位与替身字体：
+
+```bash
+mathtype --font-report
+```
 
 ### 文档级批处理
 

@@ -18,11 +18,15 @@
 //! glyph name after the variant codepoint is mapped back to the plain letter. Text faces look the
 //! plain letter up in their own cmap. Symbol and MT Extra place their characters at legacy code
 //! positions, so the character is translated before lookup.
+//!
+//! Which face draws a character is MathType's call rather than the equation tree's: a character
+//! the MTEF writer puts in the Symbol face is drawn from the Symbol face here too, whatever font
+//! the tree carries, so a preview and the embedded object carry the same glyph shapes.
 
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-use mt_core::Font;
+use mt_core::{Font, is_symbol_face};
 use mt_layout::{FontMetrics, math_base, math_variant};
 use ttf_parser::{Face, GlyphId, PlatformId};
 
@@ -56,6 +60,322 @@ enum Slot {
     BoldFraktur,
 }
 
+/// One preview slot: the face MathType draws it with, and whether the machine can supply it.
+struct Spec {
+    slot: Slot,
+    /// The slot's name in the font report.
+    label: &'static str,
+    /// The family the slot needs.
+    family: &'static str,
+    /// The bold and italic flags the slot needs, or `None` for a family with a single face.
+    style: Option<(bool, bool)>,
+    /// The PostScript name of the face MathType draws the slot with.
+    postscript: &'static str,
+    /// The units per em of the face MathType draws the slot with.
+    units_per_em: u16,
+    /// Whether the machine's installed fonts can fill the slot.
+    installed: bool,
+}
+
+/// Every slot a preview fills, in the order the report lists them.
+static SPECS: [Spec; 16] = [
+    Spec {
+        slot: Slot::Text(0),
+        label: "Times New Roman Regular",
+        family: "Times New Roman",
+        style: Some((false, false)),
+        postscript: "TimesNewRomanPSMT",
+        units_per_em: 2048,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Text(1),
+        label: "Times New Roman Italic",
+        family: "Times New Roman",
+        style: Some((false, true)),
+        postscript: "TimesNewRomanPS-ItalicMT",
+        units_per_em: 2048,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Text(2),
+        label: "Times New Roman Bold",
+        family: "Times New Roman",
+        style: Some((true, false)),
+        postscript: "TimesNewRomanPS-BoldMT",
+        units_per_em: 2048,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Text(3),
+        label: "Times New Roman Bold Italic",
+        family: "Times New Roman",
+        style: Some((true, true)),
+        postscript: "TimesNewRomanPS-BoldItalicMT",
+        units_per_em: 2048,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Sans(0),
+        label: "Arial Regular",
+        family: "Arial",
+        style: Some((false, false)),
+        postscript: "ArialMT",
+        units_per_em: 2048,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Sans(1),
+        label: "Arial Italic",
+        family: "Arial",
+        style: Some((false, true)),
+        postscript: "Arial-ItalicMT",
+        units_per_em: 2048,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Sans(2),
+        label: "Arial Bold",
+        family: "Arial",
+        style: Some((true, false)),
+        postscript: "Arial-BoldMT",
+        units_per_em: 2048,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Sans(3),
+        label: "Arial Bold Italic",
+        family: "Arial",
+        style: Some((true, true)),
+        postscript: "Arial-BoldItalicMT",
+        units_per_em: 2048,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Mono,
+        label: "Courier New",
+        family: "Courier New",
+        style: None,
+        postscript: "CourierNewPSMT",
+        units_per_em: 2048,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Symbol,
+        label: "Symbol",
+        family: "Symbol",
+        style: None,
+        postscript: "SymbolMT",
+        units_per_em: 2048,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Extra,
+        label: "MT Extra",
+        family: "MT Extra",
+        style: None,
+        postscript: "MT-Extra",
+        units_per_em: 1000,
+        installed: true,
+    },
+    Spec {
+        slot: Slot::Script,
+        label: "Euclid Math One",
+        family: "Euclid Math One",
+        style: Some((false, false)),
+        postscript: "EuclidMathOne",
+        units_per_em: 1000,
+        installed: false,
+    },
+    Spec {
+        slot: Slot::BoldScript,
+        label: "Euclid Math One Bold",
+        family: "Euclid Math One",
+        style: Some((true, false)),
+        postscript: "EuclidMathOne-Bold",
+        units_per_em: 1000,
+        installed: false,
+    },
+    Spec {
+        slot: Slot::DoubleStruck,
+        label: "Euclid Math Two",
+        family: "Euclid Math Two",
+        style: Some((false, false)),
+        postscript: "EuclidMathTwo",
+        units_per_em: 1000,
+        installed: false,
+    },
+    Spec {
+        slot: Slot::Fraktur,
+        label: "Euclid Fraktur",
+        family: "Euclid Fraktur",
+        style: Some((false, false)),
+        postscript: "EuclidFraktur",
+        units_per_em: 1000,
+        installed: false,
+    },
+    Spec {
+        slot: Slot::BoldFraktur,
+        label: "Euclid Fraktur Bold",
+        family: "Euclid Fraktur",
+        style: Some((true, false)),
+        postscript: "EuclidFraktur-Bold",
+        units_per_em: 1000,
+        installed: false,
+    },
+];
+
+/// The spec of a slot, found by the slot name the report prints.
+fn spec_of(label: &str) -> Option<&'static Spec> {
+    SPECS.iter().find(|spec| spec.label == label)
+}
+
+/// Where a preview face came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FaceSource {
+    /// A file under the directory [`FONT_DIR_ENV`] names.
+    Directory(std::path::PathBuf),
+    /// A file the machine's font lookup returned.
+    System(std::path::PathBuf),
+}
+
+/// The identity a font file records about itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FaceIdentity {
+    /// Family name, name ID 1.
+    pub family: String,
+    /// Subfamily name, name ID 2.
+    pub subfamily: String,
+    /// Version string, name ID 5.
+    pub version: String,
+    /// PostScript name, name ID 6.
+    pub postscript: String,
+    /// Design units per em.
+    pub units_per_em: u16,
+}
+
+/// What one preview slot resolved to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FaceEntry {
+    slot: &'static str,
+    source: Option<FaceSource>,
+    identity: Option<FaceIdentity>,
+    genuine: bool,
+}
+
+impl FaceEntry {
+    /// The slot's name, e.g. `Times New Roman Italic`.
+    pub fn slot(&self) -> &'static str {
+        self.slot
+    }
+
+    /// The file the face was read from, or `None` when nothing filled the slot.
+    pub fn source(&self) -> Option<&FaceSource> {
+        self.source.as_ref()
+    }
+
+    /// The identity the face records, when a face filled the slot.
+    pub fn identity(&self) -> Option<&FaceIdentity> {
+        self.identity.as_ref()
+    }
+
+    /// Whether the face is the one MathType draws the slot with.
+    pub fn genuine(&self) -> bool {
+        self.genuine
+    }
+}
+
+/// What every preview slot resolved to, for checking a machine's fonts.
+pub struct FaceReport {
+    directory: Option<std::path::PathBuf>,
+    entries: Vec<FaceEntry>,
+}
+
+impl FaceReport {
+    /// The directory [`FONT_DIR_ENV`] named, when it named one.
+    pub fn directory(&self) -> Option<&std::path::Path> {
+        self.directory.as_deref()
+    }
+
+    /// One entry per slot, in the order `--font-report` prints them.
+    pub fn entries(&self) -> &[FaceEntry] {
+        &self.entries
+    }
+
+    /// How many slots no face filled.
+    pub fn missing(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.source.is_none())
+            .count()
+    }
+
+    /// How many slots a face filled that is not the one MathType draws with.
+    pub fn substitutes(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.identity.is_some() && !entry.genuine)
+            .count()
+    }
+}
+
+impl std::fmt::Display for FaceReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, "mathtype preview font report")?;
+        match &self.directory {
+            Some(directory) => writeln!(f, "  {}: {}", FONT_DIR_ENV, directory.display())?,
+            None => writeln!(f, "  {}: not set", FONT_DIR_ENV)?,
+        }
+        for entry in &self.entries {
+            writeln!(f, "{}", entry.slot)?;
+            let (Some(source), Some(identity)) = (entry.source.as_ref(), entry.identity.as_ref())
+            else {
+                writeln!(
+                    f,
+                    "  no file found, MathType's glyph shapes for this slot are unavailable"
+                )?;
+                continue;
+            };
+            match source {
+                FaceSource::Directory(path) => {
+                    writeln!(f, "  source: directory {}", path.display())?;
+                }
+                FaceSource::System(path) => {
+                    writeln!(f, "  source: system {}", path.display())?;
+                }
+            }
+            writeln!(f, "  family: {} / {}", identity.family, identity.subfamily)?;
+            writeln!(f, "  version: {}", identity.version)?;
+            writeln!(f, "  postscript: {}", identity.postscript)?;
+            writeln!(f, "  units per em: {}", identity.units_per_em)?;
+            if entry.genuine {
+                writeln!(f, "  status: the face MathType draws this slot with")?;
+            } else if let Some(spec) = spec_of(entry.slot) {
+                writeln!(
+                    f,
+                    "  status: substitute, MathType draws this slot with {} at {} units per em",
+                    spec.postscript, spec.units_per_em
+                )?;
+            } else {
+                writeln!(f, "  status: not the face MathType draws this slot with")?;
+            }
+        }
+        writeln!(
+            f,
+            "{} of {} slots are missing, {} use a substitute face",
+            self.missing(),
+            self.entries.len(),
+            self.substitutes()
+        )
+    }
+}
+
+/// A face read from a file, with where it came from.
+struct Loaded {
+    face: Face<'static>,
+    source: FaceSource,
+}
+
 /// The faces a preview is drawn with: the main math face, the optional text faces and the
 /// optional MathType letter faces.
 ///
@@ -64,16 +384,17 @@ enum Slot {
 /// laid-out box and the picture drawn from it always use the same glyph.
 pub struct Faces {
     main: Face<'static>,
-    text: [Option<Face<'static>>; 4],
-    sans: [Option<Face<'static>>; 4],
-    mono: Option<Face<'static>>,
-    symbol: Option<Face<'static>>,
-    extra: Option<Face<'static>>,
-    script: Option<Face<'static>>,
-    bold_script: Option<Face<'static>>,
-    double_struck: Option<Face<'static>>,
-    fraktur: Option<Face<'static>>,
-    bold_fraktur: Option<Face<'static>>,
+    text: [Option<Loaded>; 4],
+    sans: [Option<Loaded>; 4],
+    mono: Option<Loaded>,
+    symbol: Option<Loaded>,
+    extra: Option<Loaded>,
+    script: Option<Loaded>,
+    bold_script: Option<Loaded>,
+    double_struck: Option<Loaded>,
+    fraktur: Option<Loaded>,
+    bold_fraktur: Option<Loaded>,
+    directory: Option<std::path::PathBuf>,
 }
 
 impl Faces {
@@ -91,6 +412,7 @@ impl Faces {
             double_struck: None,
             fraktur: None,
             bold_fraktur: None,
+            directory: None,
         }
     }
 
@@ -111,6 +433,7 @@ impl Faces {
     /// per process. Calling `from_dir` directly loads and leaks a set per call.
     pub fn from_dir(dir: &Path) -> Option<Self> {
         let mut faces = Self::latin_modern()?;
+        faces.directory = Some(dir.to_path_buf());
         faces.load_dir(dir);
         Some(faces)
     }
@@ -145,33 +468,18 @@ impl Faces {
 
     /// Fill the empty text slots from the machine's installed fonts.
     fn load_system(&mut self) {
-        for (slot, family) in [
-            (Slot::Text(0), "Times New Roman"),
-            (Slot::Text(1), "Times New Roman"),
-            (Slot::Text(2), "Times New Roman"),
-            (Slot::Text(3), "Times New Roman"),
-            (Slot::Sans(0), "Arial"),
-            (Slot::Sans(1), "Arial"),
-            (Slot::Sans(2), "Arial"),
-            (Slot::Sans(3), "Arial"),
-            (Slot::Mono, "Courier New"),
-            (Slot::Symbol, "Symbol"),
-            (Slot::Extra, "MT Extra"),
-        ] {
-            if self.slot(slot).is_some() {
+        for spec in SPECS.iter().filter(|spec| spec.installed) {
+            if self.slot(spec.slot).is_some() {
                 continue;
             }
-            let style = match slot {
-                Slot::Text(index) | Slot::Sans(index) => Some(style_of(index)),
-                _ => None,
-            };
-            if let Some(face) = system_face(family, style) {
-                self.set_slot(slot, face);
+            if let Some(loaded) = system_face(spec.family, spec.style) {
+                self.set_slot(spec.slot, loaded);
             }
         }
     }
 
-    fn slot(&self, slot: Slot) -> Option<&Face<'static>> {
+    /// The face loaded into `slot`, with where it came from.
+    fn loaded(&self, slot: Slot) -> Option<&Loaded> {
         match slot {
             Slot::Text(index) => self.text[index].as_ref(),
             Slot::Sans(index) => self.sans[index].as_ref(),
@@ -186,7 +494,11 @@ impl Faces {
         }
     }
 
-    fn set_slot(&mut self, slot: Slot, face: Face<'static>) {
+    fn slot(&self, slot: Slot) -> Option<&Face<'static>> {
+        self.loaded(slot).map(|loaded| &loaded.face)
+    }
+
+    fn set_slot(&mut self, slot: Slot, loaded: Loaded) {
         let target = match slot {
             Slot::Text(index) => &mut self.text[index],
             Slot::Sans(index) => &mut self.sans[index],
@@ -199,7 +511,34 @@ impl Faces {
             Slot::Fraktur => &mut self.fraktur,
             Slot::BoldFraktur => &mut self.bold_fraktur,
         };
-        *target = Some(face);
+        *target = Some(loaded);
+    }
+
+    /// What every slot resolved to, for checking a machine's fonts.
+    pub fn report(&self) -> FaceReport {
+        FaceReport {
+            directory: self.directory.clone(),
+            entries: SPECS
+                .iter()
+                .map(|spec| {
+                    let Some(loaded) = self.loaded(spec.slot) else {
+                        return FaceEntry {
+                            slot: spec.label,
+                            source: None,
+                            identity: None,
+                            genuine: false,
+                        };
+                    };
+                    let identity = identity(&loaded.face);
+                    FaceEntry {
+                        slot: spec.label,
+                        source: Some(loaded.source.clone()),
+                        genuine: is_genuine(spec, &loaded.face, &identity),
+                        identity: Some(identity),
+                    }
+                })
+                .collect(),
+        }
     }
 
     /// The faces the process should draw with, loaded once and shared afterwards.
@@ -217,7 +556,9 @@ impl Faces {
     fn load_owned() -> Self {
         let mut faces = Self::latin_modern().expect("the bundled Latin Modern Math font parses");
         if let Some(dir) = std::env::var_os(FONT_DIR_ENV) {
-            faces.load_dir(Path::new(&dir));
+            let dir = std::path::PathBuf::from(dir);
+            faces.directory = Some(dir.clone());
+            faces.load_dir(&dir);
         }
         faces.load_system();
         faces
@@ -231,11 +572,11 @@ impl Faces {
     /// The letter face `font` selects, or `None` when the font is drawn from the main face.
     pub fn letter_face(&self, font: Font) -> Option<&Face<'static>> {
         match font {
-            Font::Script => self.script.as_ref(),
-            Font::BoldScript => self.bold_script.as_ref(),
-            Font::DoubleStruck => self.double_struck.as_ref(),
-            Font::Fraktur => self.fraktur.as_ref(),
-            Font::BoldFraktur => self.bold_fraktur.as_ref(),
+            Font::Script => self.slot(Slot::Script),
+            Font::BoldScript => self.slot(Slot::BoldScript),
+            Font::DoubleStruck => self.slot(Slot::DoubleStruck),
+            Font::Fraktur => self.slot(Slot::Fraktur),
+            Font::BoldFraktur => self.slot(Slot::BoldFraktur),
             _ => None,
         }
     }
@@ -245,15 +586,15 @@ impl Faces {
     /// `None` when the face is missing, or when `font` is not a text face.
     pub fn text_face(&self, font: Font) -> Option<&Face<'static>> {
         match font {
-            Font::Upright => self.text[0].as_ref(),
-            Font::Italic => self.text[1].as_ref(),
-            Font::Bold => self.text[2].as_ref(),
-            Font::BoldItalic => self.text[3].as_ref(),
-            Font::SansSerif => self.sans[0].as_ref(),
-            Font::SansSerifItalic => self.sans[1].as_ref(),
-            Font::SansSerifBold => self.sans[2].as_ref(),
-            Font::SansSerifBoldItalic => self.sans[3].as_ref(),
-            Font::Monospace => self.mono.as_ref(),
+            Font::Upright => self.slot(Slot::Text(0)),
+            Font::Italic => self.slot(Slot::Text(1)),
+            Font::Bold => self.slot(Slot::Text(2)),
+            Font::BoldItalic => self.slot(Slot::Text(3)),
+            Font::SansSerif => self.slot(Slot::Sans(0)),
+            Font::SansSerifItalic => self.slot(Slot::Sans(1)),
+            Font::SansSerifBold => self.slot(Slot::Sans(2)),
+            Font::SansSerifBoldItalic => self.slot(Slot::Sans(3)),
+            Font::Monospace => self.slot(Slot::Mono),
             _ => None,
         }
     }
@@ -264,7 +605,9 @@ impl Faces {
     /// alphanumeric variant codepoint, so the variant is mapped back to the plain letter, named
     /// `A`, `a` and so on in the Euclid fonts. A text face looks the plain letter up directly.
     /// Symbol and MT Extra place their characters at legacy code positions, so `ch` is
-    /// translated before lookup. Whatever the selected face lacks falls back to the main face.
+    /// translated before lookup. A character MathType writes in the Symbol face is drawn from that
+    /// face whatever font the tree gives it, so the preview and the embedded object agree.
+    /// Whatever the selected face lacks falls back to the main face.
     pub fn glyph(&self, ch: char, font: Font) -> Option<(&Face<'static>, GlyphId)> {
         if let Some(face) = self.letter_face(font) {
             let base = math_base(ch).unwrap_or(ch);
@@ -275,14 +618,20 @@ impl Faces {
                 }
             }
         }
-        if font == Font::Symbol {
-            if let Some(face) = &self.symbol {
-                if let Some(glyph) = symbol_glyph(face, ch) {
-                    return Some((face, glyph));
-                }
+        // MathType writes operators, relations and the symbols the text face lacks in the Symbol
+        // face whatever font the tree gives them, so the preview draws them there too. That rule
+        // outranks the extra face: a mark such as `ℏ` or `ℓ` the tree carries as `Font::Extra` is
+        // still written in the Symbol face, and drawing it from MT Extra would disagree.
+        if font == Font::Symbol || is_symbol_face(ch) {
+            if let Some(selected) = self.symbol_face_glyph(ch) {
+                return Some(selected);
             }
-        } else if font == Font::Extra {
-            if let Some(face) = &self.extra {
+            if font == Font::Symbol {
+                return self.main.glyph_index(ch).map(|glyph| (&self.main, glyph));
+            }
+        }
+        if font == Font::Extra {
+            if let Some(face) = self.slot(Slot::Extra) {
                 if let Some(glyph) = extra_glyph(face, ch) {
                     return Some((face, glyph));
                 }
@@ -293,6 +642,12 @@ impl Faces {
             }
         }
         self.main.glyph_index(ch).map(|glyph| (&self.main, glyph))
+    }
+
+    /// The glyph `ch` takes in the Symbol face, when that face is filled and carries the character.
+    fn symbol_face_glyph(&self, ch: char) -> Option<(&Face<'static>, GlyphId)> {
+        let face = self.slot(Slot::Symbol)?;
+        symbol_glyph(face, ch).map(|glyph| (face, glyph))
     }
 }
 
@@ -307,14 +662,52 @@ fn text_base(ch: char, font: Font) -> char {
         .unwrap_or(ch)
 }
 
-/// The bold and italic flags a style slot carries, from its index in the file tables.
-fn style_of(index: usize) -> (bool, bool) {
-    match index {
-        1 => (false, true),
-        2 => (true, false),
-        3 => (true, true),
-        _ => (false, false),
+/// The identity records a face carries.
+fn identity(face: &Face<'_>) -> FaceIdentity {
+    FaceIdentity {
+        family: name_record(face, 1),
+        subfamily: name_record(face, 2),
+        version: name_record(face, 5),
+        postscript: name_record(face, 6),
+        units_per_em: face.units_per_em(),
     }
+}
+
+/// The name record `id` of `face`, preferring Windows English, then Unicode, then anything.
+fn name_record(face: &Face<'_>, id: u16) -> String {
+    let mut best: Option<(u8, String)> = None;
+    for name in face.names() {
+        if name.name_id != id {
+            continue;
+        }
+        let Some(text) = name.to_string() else {
+            continue;
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let score = match name.platform_id {
+            PlatformId::Windows if name.language_id == 0x0409 => 3,
+            PlatformId::Windows => 2,
+            PlatformId::Unicode => 1,
+            _ => 0,
+        };
+        if best.as_ref().is_none_or(|(seen, _)| score > *seen) {
+            best = Some((score, text.to_owned()));
+        }
+    }
+    best.map_or_else(String::new, |(_, text)| text)
+}
+
+/// Whether `face` is the face MathType draws `spec` with.
+fn is_genuine(spec: &Spec, face: &Face<'_>, identity: &FaceIdentity) -> bool {
+    let (bold, italic) = spec.style.unwrap_or((false, false));
+    face.is_bold() == bold
+        && face.is_italic() == italic
+        && identity.family.eq_ignore_ascii_case(spec.family)
+        && identity.postscript == spec.postscript
+        && identity.units_per_em == spec.units_per_em
 }
 
 /// Unicode character and its code position in the Symbol font's legacy encoding.
@@ -574,8 +967,13 @@ fn face_path(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
 }
 
 /// Read and parse one face from `dir`, matching `name` case-insensitively.
-fn read_face(dir: &Path, name: &str) -> Option<Face<'static>> {
-    parse_leaked(std::fs::read(face_path(dir, name)?).ok()?)
+fn read_face(dir: &Path, name: &str) -> Option<Loaded> {
+    let path = face_path(dir, name)?;
+    let face = parse_leaked(std::fs::read(&path).ok()?)?;
+    Some(Loaded {
+        face,
+        source: FaceSource::Directory(path),
+    })
 }
 
 /// Read `path` when it carries `family` and the requested style, leaking only an accepted face.
@@ -583,17 +981,17 @@ fn read_face(dir: &Path, name: &str) -> Option<Face<'static>> {
 /// A rejected candidate is parsed against borrowed bytes, so a metric-compatible face that
 /// `fc-match` offers for a missing family does not stay in memory for the process lifetime.
 #[cfg(any(unix, windows))]
-fn read_matching_face(
-    path: &Path,
-    family: &str,
-    style: Option<(bool, bool)>,
-) -> Option<Face<'static>> {
+fn read_matching_face(path: &Path, family: &str, style: Option<(bool, bool)>) -> Option<Loaded> {
     let bytes = std::fs::read(path).ok()?;
     let face = Face::parse(&bytes, 0).ok()?;
     if face.units_per_em() == 0 || !matches_face(&face, family, style) {
         return None;
     }
-    parse_leaked(bytes)
+    let face = parse_leaked(bytes)?;
+    Some(Loaded {
+        face,
+        source: FaceSource::System(path.to_path_buf()),
+    })
 }
 
 /// Parse `bytes` as a face, leaking them for the face's lifetime.
@@ -606,13 +1004,13 @@ fn parse_leaked(bytes: Vec<u8>) -> Option<Face<'static>> {
 ///
 /// `style` is the bold and italic flags to require; `None` accepts the family's only face.
 #[cfg(unix)]
-fn system_face(family: &str, style: Option<(bool, bool)>) -> Option<Face<'static>> {
+fn system_face(family: &str, style: Option<(bool, bool)>) -> Option<Loaded> {
     fc_match_face(family, style).or_else(|| platform_face(family, style))
 }
 
 /// The face fontconfig names for `family` and `style`.
 #[cfg(unix)]
-fn fc_match_face(family: &str, style: Option<(bool, bool)>) -> Option<Face<'static>> {
+fn fc_match_face(family: &str, style: Option<(bool, bool)>) -> Option<Loaded> {
     let pattern = match style {
         Some((false, false)) => format!("{family}:style=Regular"),
         Some((false, true)) => format!("{family}:style=Italic"),
@@ -630,7 +1028,7 @@ fn fc_match_face(family: &str, style: Option<(bool, bool)>) -> Option<Face<'stat
 
 /// The face the platform's font directories hold for `family` and `style`.
 #[cfg(target_os = "macos")]
-fn platform_face(family: &str, style: Option<(bool, bool)>) -> Option<Face<'static>> {
+fn platform_face(family: &str, style: Option<(bool, bool)>) -> Option<Loaded> {
     let names = mac_face_names(family, style)?;
     for directory in [
         "/System/Library/Fonts/Supplemental",
@@ -672,13 +1070,13 @@ fn mac_face_names(family: &str, style: Option<(bool, bool)>) -> Option<&'static 
 
 /// Font directories are only consulted on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
-fn platform_face(_family: &str, _style: Option<(bool, bool)>) -> Option<Face<'static>> {
+fn platform_face(_family: &str, _style: Option<(bool, bool)>) -> Option<Loaded> {
     None
 }
 
 /// A face installed in the Windows font directory.
 #[cfg(windows)]
-fn system_face(family: &str, style: Option<(bool, bool)>) -> Option<Face<'static>> {
+fn system_face(family: &str, style: Option<(bool, bool)>) -> Option<Loaded> {
     let directory = std::env::var_os("WINDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
@@ -706,7 +1104,7 @@ fn system_face(family: &str, style: Option<(bool, bool)>) -> Option<Face<'static
 
 /// Other platforms have no font lookup this crate can rely on.
 #[cfg(not(any(unix, windows)))]
-fn system_face(_family: &str, _style: Option<(bool, bool)>) -> Option<Face<'static>> {
+fn system_face(_family: &str, _style: Option<(bool, bool)>) -> Option<Loaded> {
     None
 }
 
@@ -834,7 +1232,7 @@ impl FontMetrics for FaceMetrics {
 
 #[cfg(test)]
 mod tests {
-    use super::{FaceMetrics, Faces};
+    use super::{FaceEntry, FaceIdentity, FaceMetrics, FaceReport, FaceSource, Faces};
     use mt_core::Font;
     use mt_layout::{FontMetrics, math_variant};
     use std::path::{Path, PathBuf};
@@ -1175,6 +1573,215 @@ mod tests {
                 .expect("the legacy code position is carried")
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_character_math_type_draws_from_the_symbol_face_takes_that_face() {
+        let dir = fixture(&[
+            ("times.ttf", super::MATH_FONT),
+            ("symbol.ttf", super::MATH_FONT),
+        ]);
+        let faces = Faces::from_dir(&dir).expect("the faces load");
+        let symbol = faces
+            .slot(super::Slot::Symbol)
+            .expect("the symbol slot is filled");
+        let text = faces
+            .slot(super::Slot::Text(0))
+            .expect("the text slot is filled");
+        for ch in ['\u{2212}', '\u{2211}', '\u{2208}', '\u{2205}'] {
+            let (face, _) = faces.glyph(ch, Font::Upright).expect("the glyph resolves");
+            assert!(
+                std::ptr::eq(face, symbol),
+                "{ch:?} did not take the Symbol face"
+            );
+        }
+        let (face, _) = faces.glyph('x', Font::Upright).expect("the glyph resolves");
+        assert!(std::ptr::eq(face, text), "x did not take the text face");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_symbol_face_character_is_measured_in_the_face_it_is_drawn_with() {
+        let dir = fixture(&[
+            ("times.ttf", super::MATH_FONT),
+            ("symbol.ttf", super::MATH_FONT),
+        ]);
+        let metrics = FaceMetrics::from_faces(Faces::from_dir(&dir).expect("the faces load"));
+        let symbol = metrics
+            .faces()
+            .slot(super::Slot::Symbol)
+            .expect("the symbol slot is filled");
+        // The drawing path is the oracle: measurement must take the advance of the face and glyph
+        // drawing puts on the page, not of the text face the tree named.
+        let (face, glyph) = metrics
+            .faces()
+            .glyph('\u{2212}', Font::Upright)
+            .expect("the glyph resolves");
+        assert!(
+            std::ptr::eq(face, symbol),
+            "the minus is not drawn from the Symbol face"
+        );
+        let expected = f64::from(face.glyph_hor_advance(glyph).expect("it has an advance"))
+            / f64::from(face.units_per_em());
+        assert_eq!(metrics.advance('\u{2212}', Font::Upright), expected);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_report_lists_every_slot_and_names_a_substitute_face() {
+        let dir = fixture(&[("timesi.ttf", super::MATH_FONT)]);
+        let faces = Faces::from_dir(&dir).expect("the faces load");
+        let report = faces.report();
+        assert_eq!(report.entries().len(), 16, "every slot is listed once");
+        let italic = report
+            .entries()
+            .iter()
+            .find(|entry| entry.slot == "Times New Roman Italic")
+            .expect("the italic slot is listed");
+        assert!(
+            !italic.genuine(),
+            "a Latin Modern face is not Times New Roman Italic"
+        );
+        assert_eq!(
+            italic.identity().expect("the slot has a face"),
+            &FaceIdentity {
+                family: "Latin Modern Math".to_owned(),
+                subfamily: "Regular".to_owned(),
+                version: "Version 1.959".to_owned(),
+                postscript: "LatinModernMath-Regular".to_owned(),
+                units_per_em: 1000,
+            }
+        );
+        assert!(matches!(
+            italic.source(),
+            Some(FaceSource::Directory(path)) if path.ends_with("timesi.ttf")
+        ));
+        assert!(report.substitutes() >= 1, "the substitute face is counted");
+        let text = report.to_string();
+        assert!(text.contains("substitute"), "{text}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_report_names_a_missing_slot() {
+        let dir = fixture(&[]);
+        let faces = Faces::from_dir(&dir).expect("the faces load");
+        let report = faces.report();
+        let symbol = report
+            .entries()
+            .iter()
+            .find(|entry| entry.slot == "Symbol")
+            .expect("the symbol slot is listed");
+        assert!(symbol.source().is_none(), "nothing filled the slot");
+        assert!(symbol.identity().is_none());
+        assert!(!symbol.genuine());
+        assert_eq!(report.missing(), 16);
+        let text = report.to_string();
+        assert!(
+            text.contains("MathType's glyph shapes for this slot are unavailable"),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_report_accepts_the_genuine_letter_face() {
+        let committed = committed_letter_faces!();
+        let script: &'static [u8] = Box::leak(
+            std::fs::read(committed.join("eumat1.ttf"))
+                .expect("the committed script face is readable")
+                .into_boxed_slice(),
+        );
+        let dir = fixture(&[("eumat1.ttf", script)]);
+        let faces = Faces::from_dir(&dir).expect("the faces load");
+        let report = faces.report();
+        let entry = report
+            .entries()
+            .iter()
+            .find(|entry| entry.slot == "Euclid Math One")
+            .expect("the script slot is listed");
+        assert!(
+            entry.genuine(),
+            "the committed script face is the one MathType draws with"
+        );
+        let text = report.to_string();
+        assert!(
+            text.contains("the face MathType draws this slot with"),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_extra_face_character_math_type_writes_as_a_symbol_takes_the_symbol_face() {
+        let dir = fixture(&[
+            ("symbol.ttf", super::MATH_FONT),
+            ("mtextra.ttf", super::MATH_FONT),
+        ]);
+        let faces = Faces::from_dir(&dir).expect("the faces load");
+        let symbol = faces
+            .slot(super::Slot::Symbol)
+            .expect("the symbol slot is filled");
+        for ch in ['\u{2113}', '\u{210F}'] {
+            let (face, _) = faces.glyph(ch, Font::Extra).expect("the glyph resolves");
+            assert!(
+                std::ptr::eq(face, symbol),
+                "{ch:?} is written in the Symbol face, so the preview must draw it there"
+            );
+        }
+        // A mark MathType keeps in MT Extra still comes from that face.
+        let extra = faces
+            .slot(super::Slot::Extra)
+            .expect("the extra slot is filled");
+        let (face, _) = faces
+            .glyph('\u{20D7}', Font::Extra)
+            .expect("the glyph resolves");
+        assert!(
+            std::ptr::eq(face, extra),
+            "the vector mark did not take the MT Extra face"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_report_prints_entries_it_did_not_build_itself() {
+        let identity = FaceIdentity {
+            family: "Times New Roman".to_owned(),
+            subfamily: "Italic".to_owned(),
+            version: "Version 1.0".to_owned(),
+            postscript: "TimesNewRomanPS-ItalicMT".to_owned(),
+            units_per_em: 2048,
+        };
+        let report = FaceReport {
+            directory: None,
+            entries: vec![
+                FaceEntry {
+                    slot: "Times New Roman Italic",
+                    source: None,
+                    identity: Some(identity.clone()),
+                    genuine: false,
+                },
+                FaceEntry {
+                    slot: "A slot this build does not know",
+                    source: Some(FaceSource::System("timesi.ttf".into())),
+                    identity: Some(identity),
+                    genuine: false,
+                },
+            ],
+        };
+        let text = report.to_string();
+        assert!(
+            text.contains("Times New Roman Italic"),
+            "the entry without a source is printed: {text}"
+        );
+        assert!(
+            text.contains("A slot this build does not know"),
+            "the unknown slot is printed: {text}"
+        );
+        assert!(
+            text.contains("not the face MathType draws this slot with"),
+            "the unknown slot gets a status: {text}"
+        );
     }
 
     #[test]
