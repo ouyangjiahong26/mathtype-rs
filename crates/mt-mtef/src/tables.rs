@@ -326,6 +326,15 @@ struct Family {
     close: char,
 }
 
+impl Family {
+    /// Whether `ch` spells this family's glyph on either side.
+    ///
+    /// The double-bar family draws a parallel sign, which Unicode spells two ways.
+    fn is_glyph(&self, ch: char) -> bool {
+        self.open == ch || self.close == ch || (self.selector == DOUBLE_BAR && ch == '\u{2225}')
+    }
+}
+
 const FAMILIES: [Family; 8] = [
     Family {
         selector: 0,
@@ -369,6 +378,38 @@ const FAMILIES: [Family; 8] = [
     },
 ];
 
+/// Selector of the double-bar fence template.
+const DOUBLE_BAR: u8 = 5;
+
+/// The glyphs MathType records for a double-bar fence, left and right.
+///
+/// Neither double-bar glyph has a character the faces the stream names draw, so MathType assigns
+/// them private MTCodes in the fences face and records those instead of a character.
+const DOUBLE_BAR_GLYPHS: (char, char) = ('\u{EC09}', '\u{EC0A}');
+
+/// The character MathType records for a fence decoration drawing `ch` on one side.
+///
+/// A parallel sign is drawn by the double-bar fence alone: both spellings of the sign stand for
+/// that family's glyph, which MathType records with the private MTCodes above.
+pub(crate) fn decoration_glyph(ch: char, opening: bool) -> char {
+    match (ch, opening) {
+        ('\u{2016}' | '\u{2225}', true) => DOUBLE_BAR_GLYPHS.0,
+        ('\u{2016}' | '\u{2225}', false) => DOUBLE_BAR_GLYPHS.1,
+        _ => ch,
+    }
+}
+
+/// The delimiter glyph a private MTCode in the fences face stands for.
+///
+/// MathType records the two double-bar glyphs this way because neither has a character of its
+/// own. The reader turns them back into the parallel sign the tree spells.
+pub(crate) fn expand_delimiter(code: u16) -> Option<char> {
+    match code {
+        0xEC09 | 0xEC0A => Some('\u{2225}'),
+        _ => None,
+    }
+}
+
 /// The family a delimiter belongs to, if any.
 ///
 /// A custom delimiter that spells the glyph one of the families draws belongs to that family, so
@@ -383,9 +424,7 @@ pub(crate) fn family_of(delim: Delim) -> Option<(u8, char, char)> {
         Delim::Norm | Delim::DoubleBar => &FAMILIES[5],
         Delim::Floor => &FAMILIES[6],
         Delim::Ceil => &FAMILIES[7],
-        Delim::Custom(ch) => FAMILIES
-            .iter()
-            .find(|family| family.open == ch || family.close == ch)?,
+        Delim::Custom(ch) => FAMILIES.iter().find(|family| family.is_glyph(ch))?,
         Delim::None => return None,
     };
     Some((found.selector, found.open, found.close))
@@ -395,7 +434,7 @@ pub(crate) fn family_of(delim: Delim) -> Option<(u8, char, char)> {
 pub(crate) fn natural_side(delim: Delim, family: (u8, char, char), opening: bool) -> bool {
     let natural = if opening { family.1 } else { family.2 };
     match delim {
-        Delim::Custom(ch) => ch == natural,
+        Delim::Custom(ch) => ch == natural || (family.0 == DOUBLE_BAR && ch == '\u{2225}'),
         _ => delimiter_char_of(delim, opening) == Some(natural),
     }
 }

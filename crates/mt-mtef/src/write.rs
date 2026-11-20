@@ -7,7 +7,7 @@
 //! encoding.
 
 use mt_core::{
-    Char, Class, Delim, Font, FracKind, Math, MathStyle, Matrix, MatrixKind, Node, Row, Side,
+    Char, Class, Delim, Font, FracKind, Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side,
     Styled, TextRun,
 };
 
@@ -159,7 +159,7 @@ enum Slot<'a> {
     /// A line holding one node.
     Node(&'a Node),
     /// A line holding a row's items.
-    Row(&'a Row),
+    Row(&'a [Node]),
     /// A line holding already encoded records, used for a table written inside delimiters.
     Ordered(&'a [u8]),
 }
@@ -311,17 +311,9 @@ impl Writer<'_> {
 
     fn node(&mut self, node: &Node) {
         match node {
-            Node::Row(row) => {
-                for item in row {
-                    self.node(item);
-                }
-            }
+            Node::Row(row) => self.row(row),
             Node::Char(ch) => self.character(ch.ch, ch.class, ch.font, None),
-            Node::Text(text) => {
-                for ch in text.text.chars() {
-                    self.character(ch, class_of_char(ch), text.font, None);
-                }
-            }
+            Node::Text(text) => self.text(&text.text, text.font),
             // Explicit spacing has no record of its own; it is written as a space in the
             // spacing style.
             Node::Space(_) => self.character(' ', Class::Ord, Font::Upright, Some(TF_SPACE)),
@@ -355,18 +347,7 @@ impl Writer<'_> {
             }
             Node::Scripts(scripts) => {
                 self.node(&scripts.base);
-                match (&scripts.sub, &scripts.sup) {
-                    (None, None) => {}
-                    (Some(sub), None) => {
-                        self.script_template(27, 0, &[Slot::Node(sub), Slot::Absent]);
-                    }
-                    (None, Some(sup)) => {
-                        self.script_template(28, 0, &[Slot::Absent, Slot::Node(sup)]);
-                    }
-                    (Some(sub), Some(sup)) => {
-                        self.script_template(29, 0, &[Slot::Node(sub), Slot::Node(sup)]);
-                    }
-                }
+                self.scripts(scripts);
             }
             Node::Limits(limits) => {
                 self.limits(&limits.base, limits.under.as_ref(), limits.over.as_ref())
@@ -400,11 +381,7 @@ impl Writer<'_> {
             // A style override has no record of its own; the body is written as it stands.
             Node::Styled(styled) => self.node(&styled.body),
             // A construct this crate could not represent is written as its text.
-            Node::Error(text) => {
-                for ch in text.chars() {
-                    self.character(ch, class_of_char(ch), Font::Upright, None);
-                }
-            }
+            Node::Error(text) => self.text(text, Font::Upright),
         }
     }
 
@@ -461,8 +438,14 @@ impl Writer<'_> {
     /// reader folds them into the table, so they decide whether the table reads back as cases.
     fn matrix_records(&self, matrix: &Matrix, outer: Option<(Delim, Delim)>) -> Vec<u8> {
         if matrix.kind == MatrixKind::LongDivision {
-            let dividend = matrix.rows.first().map_or(Slot::Absent, Slot::Row);
-            let quotient = matrix.rows.get(1).map_or(Slot::Absent, Slot::Row);
+            let dividend = matrix
+                .rows
+                .first()
+                .map_or(Slot::Absent, |row| Slot::Row(row));
+            let quotient = matrix
+                .rows
+                .get(1)
+                .map_or(Slot::Absent, |row| Slot::Row(row));
             let variation = u32::from(!matches!(quotient, Slot::Absent));
             let mut writer = self.blank();
             writer.template(26, variation, &[dividend, quotient], &[]);
@@ -638,6 +621,88 @@ impl Writer<'_> {
         self.size(outer);
     }
 
+    /// Write a run of text.
+    ///
+    /// A run whose characters spell a matched pair of parallel signs is written through the row
+    /// path so the pair becomes the double-bar fence MathType saves, the same as two characters
+    /// in a row.
+    fn text(&mut self, text: &str, font: Font) {
+        if text.chars().filter(|ch| spells_parallel(*ch)).count() < 2 {
+            for ch in text.chars() {
+                self.character(ch, class_of_char(ch), font, None);
+            }
+            return;
+        }
+        let nodes: Vec<Node> = text
+            .chars()
+            .map(|ch| {
+                Node::Char(Char {
+                    ch,
+                    class: class_of_char(ch),
+                    font,
+                })
+            })
+            .collect();
+        self.row(&nodes);
+    }
+
+    /// Write the script templates attached to the material just written.
+    fn scripts(&mut self, scripts: &Scripts) {
+        match (&scripts.sub, &scripts.sup) {
+            (None, None) => {}
+            (Some(sub), None) => {
+                self.script_template(27, 0, &[Slot::Node(sub), Slot::Absent]);
+            }
+            (None, Some(sup)) => {
+                self.script_template(28, 0, &[Slot::Absent, Slot::Node(sup)]);
+            }
+            (Some(sub), Some(sup)) => {
+                self.script_template(29, 0, &[Slot::Node(sub), Slot::Node(sup)]);
+            }
+        }
+    }
+
+    /// Write the items of a row.
+    ///
+    /// MathType's editor reads two parallel signs as the delimiters of a double-bar fence and
+    /// saves them as one template. A character record for the sign has no glyph in the faces the
+    /// stream names, so MathType draws a missing-character box. Writing each pair as the fence
+    /// keeps the stream in the form MathType saves, and the enclosed items become its body. A
+    /// closing sign that carries scripts draws the fence and then their templates, the way an
+    /// exponent follows the fence in MathType's own streams.
+    fn row(&mut self, items: &[Node]) {
+        let mut start = 0;
+        let mut index = 0;
+        while index < items.len() {
+            if is_parallel_sign(&items[index]) {
+                let close = items[index + 1..]
+                    .iter()
+                    .position(closes_double_bar)
+                    .map(|offset| index + 1 + offset);
+                if let Some(close) = close {
+                    for item in &items[start..index] {
+                        self.node(item);
+                    }
+                    self.fence(
+                        Delim::DoubleBar,
+                        Delim::DoubleBar,
+                        Slot::Row(&items[index + 1..close]),
+                    );
+                    if let Node::Scripts(scripts) = &items[close] {
+                        self.scripts(scripts);
+                    }
+                    start = close + 1;
+                    index = start;
+                    continue;
+                }
+            }
+            index += 1;
+        }
+        for item in &items[start..] {
+            self.node(item);
+        }
+    }
+
     /// Write a line record. [`Slot::Absent`] writes a line that is not drawn.
     fn write_line(&mut self, contents: &Slot<'_>) {
         self.out.push(TAG_LINE);
@@ -652,9 +717,7 @@ impl Writer<'_> {
             }
             Slot::Row(row) => {
                 self.out.push(0);
-                for item in *row {
-                    self.node(item);
-                }
+                self.row(row);
             }
             Slot::Ordered(records) => {
                 self.out.push(0);
@@ -866,21 +929,31 @@ fn fence_template(
             (
                 open_family.0,
                 0x0003,
-                [Some(open_family.1), Some(close_family.2)],
+                [
+                    Some(decoration_glyph(open_family.1, true)),
+                    Some(decoration_glyph(close_family.2, false)),
+                ],
             )
         }
-        (Some(family), _) if !right && natural_side(open, family, true) => {
-            (family.0, 0x0001, [Some(family.1), None])
-        }
-        (_, Some(family)) if !left && natural_side(close, family, false) => {
-            (family.0, 0x0002, [Some(family.2), None])
-        }
+        (Some(family), _) if !right && natural_side(open, family, true) => (
+            family.0,
+            0x0001,
+            [Some(decoration_glyph(family.1, true)), None],
+        ),
+        (_, Some(family)) if !left && natural_side(close, family, false) => (
+            family.0,
+            0x0002,
+            [Some(decoration_glyph(family.2, false)), None],
+        ),
         // A matched pair of custom glyphs is drawn by the parenthesis template with both
         // glyphs; MathType refines the drawing by them.
         _ if left && right && matches!((open, close), (Delim::Custom(_), Delim::Custom(_))) => (
             1,
             0x0003,
-            [delimiter_char(open, true), delimiter_char(close, false)],
+            [
+                delimiter_char(open, true).map(|ch| decoration_glyph(ch, true)),
+                delimiter_char(close, false).map(|ch| decoration_glyph(ch, false)),
+            ],
         ),
         _ => {
             let variation =
@@ -888,10 +961,35 @@ fn fence_template(
             (
                 9,
                 variation,
-                [delimiter_char(open, true), delimiter_char(close, false)],
+                [
+                    delimiter_char(open, true).map(|ch| decoration_glyph(ch, true)),
+                    delimiter_char(close, false).map(|ch| decoration_glyph(ch, false)),
+                ],
             )
         }
     }
+}
+
+/// Whether `node` draws a parallel sign, which MathType pairs into a double-bar fence.
+fn is_parallel_sign(node: &Node) -> bool {
+    matches!(node, Node::Char(ch) if spells_parallel(ch.ch))
+}
+
+/// Whether `node` closes a double-bar fence: a parallel sign, or one carrying scripts.
+///
+/// A subscript or exponent on the closing sign belongs to the fence in MathType's model, so the
+/// sign still closes the pair and its scripts follow the template.
+fn closes_double_bar(node: &Node) -> bool {
+    match node {
+        Node::Char(ch) => spells_parallel(ch.ch),
+        Node::Scripts(scripts) => is_parallel_sign(&scripts.base),
+        _ => false,
+    }
+}
+
+/// Whether `ch` spells a parallel sign.
+fn spells_parallel(ch: char) -> bool {
+    ch == '\u{2016}' || ch == '\u{2225}'
 }
 
 /// The character a delimiter is drawn with on one side.

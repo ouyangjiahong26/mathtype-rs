@@ -97,7 +97,13 @@
 //! * A delimiter that spells one of the drawn fences ([`mt_core::Delim::Custom`] holding one of
 //!   the glyphs a fence template draws) is written with that template and reads back as that
 //!   fence's delimiter, and [`mt_core::Delim::Norm`]/[`mt_core::Delim::DoubleBar`] and
-//!   [`mt_core::Delim::Arrow`]/[`mt_core::Delim::Angle`] are spellings of the same template.
+//!   [`mt_core::Delim::Arrow`]/[`mt_core::Delim::Angle`] are spellings of the same template. The
+//!   double-bar template draws both glyphs from private MTCodes in the fences face, because
+//!   neither has a character the faces the stream names draw, and reads them back as the
+//!   parallel sign.
+//! * Two parallel signs in a row (`U+2225` or `U+2016`) are written as the double-bar fence
+//!   MathType saves, with the material between them as its body, and read back as that fence. A
+//!   single sign keeps its character record.
 //! * A [`mt_core::Fence`] whose body is directly a [`mt_core::Matrix`] reads back as a matrix
 //!   carrying those delimiters, which is the same construct spelled the other way round.
 //! * A [`mt_core::Matrix`] reads back with an empty column list: the format aligns a whole table

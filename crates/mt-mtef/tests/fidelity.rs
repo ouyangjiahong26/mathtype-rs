@@ -1427,3 +1427,297 @@ fn the_reported_state_vector_is_a_pile_with_centred_rows() {
         "both one-row matrices centre vertically and keep six columns: {bytes:02x?}"
     );
 }
+
+// -------------------------------------------------------------- double bar fences
+
+/// The name MathType records for the two glyphs of a double-bar fence: private MTCodes in the
+/// fences face, since neither glyph has a Unicode character the faces the stream names draw.
+const DOUBLE_BAR_OPEN: [u8; 5] = [0x02, 0x00, 0x96, 0x09, 0xEC];
+const DOUBLE_BAR_CLOSE: [u8; 5] = [0x02, 0x00, 0x96, 0x0A, 0xEC];
+
+/// A character record writing the parallel sign itself, which MathType cannot draw.
+const PLAIN_PARALLEL: [u8; 5] = [0x02, 0x00, 0x86, 0x25, 0x22];
+
+fn parallel(class: Class) -> Node {
+    ch('\u{2225}', class, Font::Upright)
+}
+
+#[test]
+fn a_parallel_fence_is_written_as_the_double_bar_template() {
+    let math = Math::new(fence(
+        Delim::Custom('\u{2225}'),
+        Delim::Custom('\u{2225}'),
+        Node::variable('x'),
+    ));
+    let bytes = write_bare(&math);
+
+    assert!(
+        holds(&bytes, &[0x03, 0x00, 0x05, 0x03, 0x00]),
+        "both sides draw the double-bar template: {bytes:02x?}"
+    );
+    assert!(
+        holds(&bytes, &DOUBLE_BAR_OPEN) && holds(&bytes, &DOUBLE_BAR_CLOSE),
+        "the decorations are MathType's private glyphs: {bytes:02x?}"
+    );
+    assert!(
+        !holds(&bytes, &PLAIN_PARALLEL),
+        "the parallel sign is not written as a character: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    let expected = Node::row([fence(
+        Delim::DoubleBar,
+        Delim::DoubleBar,
+        Node::variable('x'),
+    )]);
+    assert_eq!(
+        read_back.body, expected,
+        "the fence reads back as a double bar"
+    );
+}
+
+#[test]
+fn every_spelling_of_the_double_bar_fence_writes_the_private_glyphs() {
+    for (label, open, close) in [
+        ("Norm", Delim::Norm, Delim::Norm),
+        ("DoubleBar", Delim::DoubleBar, Delim::DoubleBar),
+        (
+            "Custom double vertical line",
+            Delim::Custom('\u{2016}'),
+            Delim::Custom('\u{2016}'),
+        ),
+    ] {
+        let math = Math::new(fence(open, close, Node::variable('x')));
+        let bytes = write_bare(&math);
+        assert!(
+            holds(&bytes, &[0x03, 0x00, 0x05, 0x03, 0x00]),
+            "`{label}` draws the double-bar template: {bytes:02x?}"
+        );
+        assert!(
+            holds(&bytes, &DOUBLE_BAR_OPEN) && holds(&bytes, &DOUBLE_BAR_CLOSE),
+            "`{label}` writes MathType's private glyphs: {bytes:02x?}"
+        );
+        assert!(
+            !holds(&bytes, &[0x02, 0x00, 0x96, 0x16, 0x20]),
+            "`{label}` keeps the double vertical line out of the decoration records: {bytes:02x?}"
+        );
+        let read_back = parse_bare(&bytes).expect("the written stream reads");
+        assert_eq!(
+            read_back.body,
+            Node::row([fence(
+                Delim::DoubleBar,
+                Delim::DoubleBar,
+                Node::variable('x')
+            )]),
+            "`{label}` reads back as a double-bar fence"
+        );
+    }
+}
+
+#[test]
+fn one_sided_double_bars_write_their_own_variation_and_glyph() {
+    let left = write_bare(&Math::new(fence(
+        Delim::DoubleBar,
+        Delim::None,
+        Node::variable('x'),
+    )));
+    assert!(
+        holds(&left, &[0x03, 0x00, 0x05, 0x01, 0x00]),
+        "the left side alone draws the left variation: {left:02x?}"
+    );
+    assert!(
+        holds(&left, &DOUBLE_BAR_OPEN) && !holds(&left, &DOUBLE_BAR_CLOSE),
+        "the left side alone writes the opening glyph: {left:02x?}"
+    );
+
+    let right = write_bare(&Math::new(fence(
+        Delim::None,
+        Delim::DoubleBar,
+        Node::variable('x'),
+    )));
+    assert!(
+        holds(&right, &[0x03, 0x00, 0x05, 0x02, 0x00]),
+        "the right side alone draws the right variation: {right:02x?}"
+    );
+    assert!(
+        holds(&right, &DOUBLE_BAR_CLOSE) && !holds(&right, &DOUBLE_BAR_OPEN),
+        "the right side alone writes the closing glyph: {right:02x?}"
+    );
+}
+
+#[test]
+fn a_pair_of_parallel_signs_is_written_as_the_double_bar_fence() {
+    let math = Math::new(Node::row([
+        ch('D', Class::Ord, Font::Italic),
+        ch('=', Class::Rel, Font::Upright),
+        parallel(Class::Rel),
+        Node::variable('x'),
+        parallel(Class::Rel),
+    ]));
+    let bytes = write_bare(&math);
+
+    assert!(
+        holds(&bytes, &[0x03, 0x00, 0x05, 0x03, 0x00]),
+        "the pair draws the double-bar template: {bytes:02x?}"
+    );
+    assert!(
+        holds(&bytes, &DOUBLE_BAR_OPEN)
+            && holds(&bytes, &DOUBLE_BAR_CLOSE)
+            && !holds(&bytes, &PLAIN_PARALLEL),
+        "the pair writes MathType's glyphs instead of characters: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    let expected = Node::row([
+        ch('D', Class::Ord, Font::Italic),
+        ch('=', Class::Rel, Font::Upright),
+        fence(Delim::DoubleBar, Delim::DoubleBar, Node::variable('x')),
+    ]);
+    assert_eq!(
+        read_back.body, expected,
+        "the material between the signs becomes the fence body"
+    );
+    assert_eq!(
+        write_bare(&read_back),
+        bytes,
+        "writing the read-back reproduces the bytes"
+    );
+}
+
+#[test]
+fn two_pairs_of_parallel_signs_write_two_fences() {
+    let math = Math::new(Node::row([
+        parallel(Class::Rel),
+        Node::variable('a'),
+        parallel(Class::Rel),
+        ch('+', Class::Bin, Font::Upright),
+        parallel(Class::Rel),
+        Node::variable('b'),
+        parallel(Class::Rel),
+    ]));
+    let bytes = write_bare(&math);
+
+    let templates = bytes
+        .windows(5)
+        .filter(|window| *window == [0x03, 0x00, 0x05, 0x03, 0x00])
+        .count();
+    assert_eq!(
+        templates, 2,
+        "each pair draws its own template: {bytes:02x?}"
+    );
+    assert!(
+        !holds(&bytes, &PLAIN_PARALLEL),
+        "no parallel sign is left as a character: {bytes:02x?}"
+    );
+}
+
+#[test]
+fn an_unpaired_parallel_sign_keeps_its_character_record() {
+    let math = Math::new(Node::row([
+        Node::variable('a'),
+        parallel(Class::Rel),
+        Node::variable('b'),
+    ]));
+    let bytes = write_bare(&math);
+
+    assert!(
+        holds(&bytes, &PLAIN_PARALLEL),
+        "a single sign keeps the character record: {bytes:02x?}"
+    );
+    assert!(
+        !holds(&bytes, &[0x03, 0x00, 0x05]),
+        "a single sign draws no fence: {bytes:02x?}"
+    );
+}
+
+#[test]
+fn a_scripted_closing_sign_draws_the_fence_and_then_its_script() {
+    let sup = ch('2', Class::Ord, Font::Upright);
+    let math = Math::new(Node::row([
+        parallel(Class::Rel),
+        Node::variable('b'),
+        scripts(parallel(Class::Rel), None, Some(sup.clone())),
+    ]));
+    let bytes = write_bare(&math);
+
+    assert!(
+        holds(&bytes, &[0x03, 0x00, 0x05, 0x03, 0x00]),
+        "the scripted pair draws the double-bar template: {bytes:02x?}"
+    );
+    assert!(
+        !holds(&bytes, &PLAIN_PARALLEL),
+        "neither sign is left as a character: {bytes:02x?}"
+    );
+    assert!(
+        holds(&bytes, &[0x03, 0x00, 0x1C, 0x00, 0x00]),
+        "the script follows the fence as a superscript template: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    let expected = Node::row([scripts(
+        fence(Delim::DoubleBar, Delim::DoubleBar, Node::variable('b')),
+        None,
+        Some(sup),
+    )]);
+    assert_eq!(
+        read_back.body, expected,
+        "the sign's script attaches to the fence"
+    );
+    assert_eq!(
+        write_bare(&read_back),
+        bytes,
+        "writing the read-back reproduces the bytes"
+    );
+}
+
+#[test]
+fn a_text_run_with_a_pair_of_parallel_signs_writes_the_fence() {
+    let math = Math::new(Node::Text(Box::new(TextRun {
+        text: "\u{2225}x\u{2225}".to_owned(),
+        font: Font::Upright,
+    })));
+    let bytes = write_bare(&math);
+
+    assert!(
+        holds(&bytes, &[0x03, 0x00, 0x05, 0x03, 0x00])
+            && holds(&bytes, &DOUBLE_BAR_OPEN)
+            && holds(&bytes, &DOUBLE_BAR_CLOSE)
+            && !holds(&bytes, &PLAIN_PARALLEL),
+        "a run's pair draws the double-bar template: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(
+        read_back.body,
+        Node::row([fence(
+            Delim::DoubleBar,
+            Delim::DoubleBar,
+            ch('x', Class::Ord, Font::Upright),
+        )]),
+        "the run reads back as the fence"
+    );
+    assert_eq!(
+        write_bare(&read_back),
+        bytes,
+        "writing the read-back reproduces the bytes"
+    );
+}
+
+#[test]
+fn a_mixed_fence_writes_the_private_glyph_on_the_double_bar_side() {
+    let math = Math::new(fence(
+        Delim::Paren,
+        Delim::Custom('\u{2225}'),
+        Node::variable('x'),
+    ));
+    let bytes = write_bare(&math);
+
+    assert!(
+        holds(&bytes, &[0x02, 0x00, 0x96, 0x28, 0x00]),
+        "the parenthesis side keeps its own glyph: {bytes:02x?}"
+    );
+    assert!(
+        holds(&bytes, &DOUBLE_BAR_CLOSE),
+        "the double-bar side takes MathType's private glyph: {bytes:02x?}"
+    );
+}

@@ -448,7 +448,8 @@ impl<'a> Parser<'a> {
             None
         };
         let ch = code
-            .and_then(|value| char::from_u32(u32::from(value)))
+            .and_then(expand_delimiter)
+            .or_else(|| code.and_then(|value| char::from_u32(u32::from(value))))
             .or_else(|| sixteen.and_then(|value| char::from_u32(u32::from(value))))
             .or_else(|| eight.map(char::from))
             .unwrap_or('\u{FFFD}');
@@ -1097,9 +1098,8 @@ fn fence(open: Delim, close: Delim, body: Node) -> Node {
 /// The delimiter a fence character stands for inside a fence of `delimiter`'s family.
 fn refine_delim(delimiter: Delim, glyph: char, opening: bool) -> Delim {
     match family_of(delimiter) {
-        Some((_, natural_open, natural_close)) => {
-            let natural = if opening { natural_open } else { natural_close };
-            if glyph == natural {
+        Some(family) => {
+            if natural_side(Delim::Custom(glyph), family, opening) {
                 delimiter
             } else {
                 Delim::Custom(glyph)

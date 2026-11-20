@@ -7,7 +7,7 @@
 //! first uses the face, and the character points at the style with a negative typeface.
 
 use mt_core::{Font, MatrixKind, Node};
-use mt_mtef::{parse_bare, read, write_bare};
+use mt_mtef::{parse_bare, read, write, write_bare};
 
 mod common;
 
@@ -132,4 +132,36 @@ fn assert_recorded_face(stream: &[u8], encoding: &str, name: &str, font: Font) {
         "the character MathType wrote in {name} comes back as {font:?}: {:#?}",
         parsed.math.body
     );
+}
+
+/// `D_k=\|c_k-c_0\|`, whose norm MathType saved as its double-bar fence template.
+const DOUBLE_BAR: &[u8] = include_bytes!("data/double-bar.bin");
+
+#[test]
+fn reads_the_double_bar_fence_math_type_saves() {
+    let parsed = read(DOUBLE_BAR).expect("the recorded stream reads");
+
+    assert!(
+        common::has_double_bar_fence(&parsed.math.body),
+        "the norm comes back as a double-bar fence: {:#?}",
+        parsed.math.body
+    );
+    assert!(
+        !common::has_private_use(&parsed.math.body),
+        "the fence's private glyphs do not reach the tree: {:#?}",
+        parsed.math.body
+    );
+
+    // Writing the tree again keeps MathType's template and both glyph records.
+    let written = write(&parsed.math);
+    for record in [
+        &[0x03, 0x00, 0x05, 0x03, 0x00][..],
+        &[0x02, 0x00, 0x96, 0x09, 0xEC][..],
+        &[0x02, 0x00, 0x96, 0x0A, 0xEC][..],
+    ] {
+        assert!(
+            written.windows(record.len()).any(|window| window == record),
+            "the written fence keeps MathType's {record:02x?}: {written:02x?}"
+        );
+    }
 }
