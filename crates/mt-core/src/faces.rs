@@ -1,9 +1,28 @@
-//! The character-to-face conventions MathType's own output follows.
+//! The character-to-class conventions the formats follow.
 //!
-//! An MTEF stream records the typeface of every character but not its atom class, so the reader and
-//! the writer derive a character's class from the character itself. The preview draws a character
-//! with the face MathType drew it with, which needs the same answer. Both sides consult the tables
-//! here, so the preview and the embedded object cannot drift apart.
+//! MTEF records the typeface of every character but not its atom class, Office Math records
+//! neither, and MathML records the class only where it differs from its own defaults. Every
+//! reader therefore derives a character's class from the character itself, and the writer of a
+//! format that has defaults needs the same answer to know when it has to write the class out.
+//! The preview also needs it, because it draws a character with the face MathType drew it with.
+//!
+//! Two conventions cover that work, and each format names the one it follows:
+//!
+//! * [`Convention::MathType`] is the class MathType's own output implies, taken from the TeX
+//!   classes. The MTEF reader and writer and the preview use it.
+//! * [`Convention::Markup`] is the default class MathML's writer and reader share. Office Math
+//!   follows it too, since it records no class at all. MathML spaces `mo` by its operator
+//!   dictionary rather than by the TeX classes, so the two conventions disagree about `/`, which
+//!   is a binary operator in the markup convention and an ordinary character in MathType, about
+//!   `:`, which is punctuation in the markup convention and a relation in MathType, and about the
+//!   characters MathType classes as operators or relations while the markup convention leaves
+//!   them ordinary. Those are the circled n-ary operators 2A00 and 2A03 to 2A06, the union and
+//!   intersection signs 2229 and 222A, the arrows 2191, 2193, 2194, 21A6, 27F9 and 27FA, and the
+//!   relations 220B, 2223, 2224, 2225, 22A5, 224D, 226A and 226B.
+//!
+//! What a format adds on top of the class stays in that format's crate: the `fence`, `separators`
+//! and class markers `mt-mathml` writes on `mo`, the delimiters each markup format spells a
+//! `Delim` as, and the operator spacing both formats leave to the renderer.
 
 use crate::Class;
 
@@ -20,16 +39,34 @@ const OPENERS: &str = "([{\u{27E8}\u{230A}\u{2308}\u{27E6}\u{301A}";
 const CLOSERS: &str = ")]}\u{27E9}\u{230B}\u{2309}\u{27E7}\u{301B}";
 const PUNCTUATION: &str = ",;";
 
-/// Whether the character is a large operator.
+/// Characters the MathType convention classes as operators or relations and the markup convention
+/// leaves ordinary. The module documentation lists them by group.
+const MARKUP_ORDINARY: &str = "\u{2A00}\u{2A03}\u{2A04}\u{2A05}\u{2A06}\u{2229}\u{222A}\u{2191}\u{2193}\u{2194}\u{21A6}\u{27F9}\u{27FA}\u{220B}\u{2225}\u{2223}\u{2224}\u{22A5}\u{224D}\u{226A}\u{226B}";
+
+/// The character the markup convention spaces as a binary operator while the MathType convention
+/// leaves it ordinary.
+const MARKUP_BINARY: &str = "/";
+
+/// The character the markup convention spaces as punctuation while the MathType convention
+/// classes it as a relation.
+const MARKUP_PUNCTUATION: &str = ":";
+
+/// The character-classification convention a format follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Convention {
+    /// The class MathType's own output implies, which follows the TeX classes.
+    MathType,
+    /// The default class MathML's writer and reader share, which Office Math follows as well.
+    Markup,
+}
+
+/// Whether the character is a large operator in the MathType convention.
 fn is_large_op(ch: char) -> bool {
     LARGE_OPS.contains(ch)
 }
 
-/// The atom class a bare character carries.
-///
-/// Deliberately mirrors the conventions of the LaTeX codec: a character that is not in one of the
-/// tables is an ordinary atom, so a variable and a digit classify the same way.
-pub fn class_of_char(ch: char) -> Class {
+/// The atom class the bare character carries in the MathType convention.
+fn mathtype_class(ch: char) -> Class {
     if is_large_op(ch) {
         Class::Op
     } else if OPENERS.contains(ch) {
@@ -44,6 +81,40 @@ pub fn class_of_char(ch: char) -> Class {
         Class::Rel
     } else {
         Class::Ord
+    }
+}
+
+/// The atom class a bare character carries in the MathType convention.
+///
+/// A character that is not in one of the tables is an ordinary atom, so a variable and a digit
+/// classify the same way.
+pub fn class_of_char(ch: char) -> Class {
+    class_of_char_with(ch, Convention::MathType)
+}
+
+/// The atom class a bare character carries in `convention`.
+pub fn class_of_char_with(ch: char, convention: Convention) -> Class {
+    match convention {
+        Convention::MathType => mathtype_class(ch),
+        Convention::Markup => {
+            if MARKUP_ORDINARY.contains(ch) {
+                Class::Ord
+            } else if MARKUP_BINARY.contains(ch) {
+                Class::Bin
+            } else if MARKUP_PUNCTUATION.contains(ch) {
+                Class::Punct
+            } else {
+                mathtype_class(ch)
+            }
+        }
+    }
+}
+
+/// Whether the character takes limits when it carries scripts in `convention`.
+pub fn is_large_op_with(ch: char, convention: Convention) -> bool {
+    match convention {
+        Convention::MathType => is_large_op(ch),
+        Convention::Markup => is_large_op(ch) && !MARKUP_ORDINARY.contains(ch),
     }
 }
 
@@ -71,7 +142,7 @@ pub fn is_symbol_face(ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{class_of_char, is_symbol_face};
+    use super::{Convention, class_of_char, class_of_char_with, is_large_op_with, is_symbol_face};
     use crate::Class;
 
     #[test]
@@ -110,5 +181,71 @@ mod tests {
         assert_eq!(class_of_char(','), Class::Punct);
         assert_eq!(class_of_char('x'), Class::Ord);
         assert_eq!(class_of_char('0'), Class::Ord);
+    }
+
+    #[test]
+    fn the_markup_convention_takes_the_slash_as_binary_and_the_colon_as_punctuation() {
+        assert_eq!(class_of_char_with('/', Convention::MathType), Class::Ord);
+        assert_eq!(class_of_char_with('/', Convention::Markup), Class::Bin);
+        assert_eq!(class_of_char_with(':', Convention::MathType), Class::Rel);
+        assert_eq!(class_of_char_with(':', Convention::Markup), Class::Punct);
+    }
+
+    #[test]
+    fn the_markup_convention_leaves_the_arrows_and_the_extra_relations_ordinary() {
+        for ch in [
+            '\u{2191}', '\u{2193}', '\u{2194}', '\u{21A6}', '\u{27F9}', '\u{27FA}', '\u{220B}',
+            '\u{2225}', '\u{2223}', '\u{2224}', '\u{22A5}', '\u{224D}', '\u{226A}', '\u{226B}',
+        ] {
+            assert_eq!(class_of_char_with(ch, Convention::MathType), Class::Rel);
+            assert_eq!(
+                class_of_char_with(ch, Convention::Markup),
+                Class::Ord,
+                "{ch:?} is ordinary in the markup convention"
+            );
+        }
+    }
+
+    #[test]
+    fn the_markup_convention_leaves_the_union_intersection_and_the_circled_operators_ordinary() {
+        for ch in ['\u{2229}', '\u{222A}'] {
+            assert_eq!(class_of_char_with(ch, Convention::MathType), Class::Bin);
+            assert_eq!(class_of_char_with(ch, Convention::Markup), Class::Ord);
+        }
+        for ch in ['\u{2A00}', '\u{2A03}', '\u{2A04}', '\u{2A05}', '\u{2A06}'] {
+            assert!(is_large_op_with(ch, Convention::MathType), "{ch:?}");
+            assert!(!is_large_op_with(ch, Convention::Markup), "{ch:?}");
+            assert_eq!(class_of_char_with(ch, Convention::Markup), Class::Ord);
+        }
+    }
+
+    #[test]
+    fn both_conventions_agree_on_the_shared_operators_and_the_delimiters() {
+        for ch in [
+            '\u{2211}', '\u{220F}', '\u{2210}', '\u{222B}', '\u{2230}', '\u{22C0}', '\u{22C1}',
+            '\u{22C2}', '\u{22C3}', '\u{2A01}', '\u{2A02}',
+        ] {
+            assert!(is_large_op_with(ch, Convention::MathType), "{ch:?}");
+            assert!(is_large_op_with(ch, Convention::Markup), "{ch:?}");
+        }
+        for (ch, class) in [
+            ('(', Class::Open),
+            (')', Class::Close),
+            ('[', Class::Open),
+            (']', Class::Close),
+            ('{', Class::Open),
+            ('}', Class::Close),
+            ('\u{27E8}', Class::Open),
+            ('\u{27E9}', Class::Close),
+            ('+', Class::Bin),
+            ('=', Class::Rel),
+            (',', Class::Punct),
+            (';', Class::Punct),
+            ('x', Class::Ord),
+            ('0', Class::Ord),
+        ] {
+            assert_eq!(class_of_char_with(ch, Convention::MathType), class);
+            assert_eq!(class_of_char_with(ch, Convention::Markup), class);
+        }
     }
 }

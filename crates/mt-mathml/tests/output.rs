@@ -46,6 +46,18 @@ fn the_document_declares_the_mathml_namespace() {
 }
 
 #[test]
+fn a_class_mathml_would_not_infer_from_the_character_is_marked() {
+    let marked = write(&Math::new(Node::symbol('/', Class::Ord)));
+    assert!(marked.contains("mt-class-ord"), "{marked}");
+    let marked = write(&Math::new(Node::symbol(':', Class::Rel)));
+    assert!(marked.contains("mt-class-rel"), "{marked}");
+    let inferred = write(&Math::new(Node::symbol(':', Class::Punct)));
+    assert!(!inferred.contains("mt-class"), "{inferred}");
+    let inferred = write(&Math::new(Node::symbol('/', Class::Bin)));
+    assert!(!inferred.contains("mt-class"), "{inferred}");
+}
+
+#[test]
 fn the_display_attribute_follows_the_equation_style() {
     let block = write(&Math {
         body: Node::variable('x'),

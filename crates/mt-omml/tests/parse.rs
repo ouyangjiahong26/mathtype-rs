@@ -68,6 +68,58 @@ fn several_runs_become_a_row() {
 }
 
 #[test]
+fn the_operators_the_markup_convention_classifies_apart_from_mathtype() {
+    let markup = format!(
+        "{}{}{}{}",
+        run("", "/"),
+        run("", ":"),
+        run("", "\u{2229}"),
+        run("", "\u{222A}")
+    );
+    assert_eq!(
+        parse(&document(&markup)).unwrap(),
+        math(row([
+            symbol('/', Class::Bin),
+            symbol(':', Class::Punct),
+            symbol('\u{2229}', Class::Ord),
+            symbol('\u{222A}', Class::Ord),
+        ]))
+    );
+}
+
+#[test]
+fn the_relations_only_the_mathtype_convention_lists_are_ordinary_in_office_math() {
+    for ch in [
+        '\u{2191}', '\u{2193}', '\u{2194}', '\u{21A6}', '\u{27F9}', '\u{27FA}', '\u{220B}',
+        '\u{2225}', '\u{2223}', '\u{2224}', '\u{22A5}', '\u{224D}', '\u{226A}', '\u{226B}',
+    ] {
+        assert_eq!(
+            parse(&document(&run("", &ch.to_string()))).unwrap(),
+            math(symbol(ch, Class::Ord)),
+            "{ch:?} is an ordinary character in Office Math"
+        );
+    }
+}
+
+#[test]
+fn the_large_operators_office_math_does_not_list_stay_ordinary() {
+    for ch in ['\u{2A00}', '\u{2A03}', '\u{2A04}', '\u{2A05}', '\u{2A06}'] {
+        assert_eq!(
+            parse(&document(&run("", &ch.to_string()))).unwrap(),
+            math(symbol(ch, Class::Ord)),
+            "{ch:?} is an ordinary character in Office Math"
+        );
+    }
+    for ch in ['\u{2211}', '\u{22C1}', '\u{22C3}', '\u{2A01}', '\u{2A02}'] {
+        assert_eq!(
+            parse(&document(&run("", &ch.to_string()))).unwrap(),
+            math(symbol(ch, Class::Op)),
+            "{ch:?} is a large operator in Office Math"
+        );
+    }
+}
+
+#[test]
 fn a_normal_text_run_is_literal_text() {
     assert_eq!(
         parse(&document(&run("<m:nor m:val=\"1\"/>", "sin"))).unwrap(),
