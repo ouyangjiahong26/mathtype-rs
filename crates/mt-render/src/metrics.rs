@@ -7,8 +7,11 @@
 //! Latin Modern Math is the fallback for every glyph and the source of the math constants. A
 //! preview also uses the faces MathType writes with: Times New Roman for text, Arial for
 //! sans-serif, Courier New for monospace, Symbol for the symbol face, MT Extra for the extra
-//! face, and MathType's Euclid fonts for script, double-struck and fraktur. Those faces are read
-//! from the machine at runtime, since only the Latin Modern and Euclid fonts may be shipped.
+//! face, and MathType's Euclid fonts for script, double-struck and fraktur. The text, sans, mono,
+//! symbol and extra faces are read from the directory [`FONT_DIR_ENV`] names or from the machine.
+//! The Euclid letter faces are read from that directory alone, since they are not installed with
+//! anything. Latin Modern Math is the only face compiled in, because it is the only one of them
+//! the package may ship.
 //!
 //! The three face families resolve a character differently. Euclid letter faces carry no cmap
 //! entry for the Mathematical Alphanumeric Symbols block, so a letter is found by its PostScript
@@ -29,17 +32,6 @@ pub const MATH_FONT: &[u8] = include_bytes!("../assets/fonts/latinmodern-math.ot
 /// Environment variable naming a directory that supplies the preview faces: the MathType Euclid
 /// letters and the text faces named by the file tables below.
 pub const FONT_DIR_ENV: &str = "MATHTYPE_RS_FONT_DIR";
-
-/// Euclid Math One, the script face.
-const EUMAT1: &[u8] = include_bytes!("../assets/fonts/mathtype/eumat1.ttf");
-/// Euclid Math One Bold.
-const EUMAT1B: &[u8] = include_bytes!("../assets/fonts/mathtype/eumat1b.ttf");
-/// Euclid Math Two, the double-struck face.
-const EUMAT2: &[u8] = include_bytes!("../assets/fonts/mathtype/eumat2.ttf");
-/// Euclid Fraktur.
-const EUFRAK: &[u8] = include_bytes!("../assets/fonts/mathtype/eufrak.ttf");
-/// Euclid Fraktur Bold.
-const EUFRAKB: &[u8] = include_bytes!("../assets/fonts/mathtype/eufrakb.ttf");
 
 /// The file names under [`FONT_DIR_ENV`] for the four styles of each text family, upright,
 /// italic, bold and bold italic.
@@ -85,27 +77,6 @@ pub struct Faces {
 }
 
 impl Faces {
-    /// The bundled faces: Latin Modern Math plus the committed MathType letter faces.
-    ///
-    /// Returns `None` only when the bundled main face cannot be parsed, which would mean the
-    /// build is broken. A missing or unreadable optional face is not an error: glyphs in that
-    /// face then fall back to the main face.
-    pub fn bundled() -> Option<Self> {
-        Some(Self {
-            main: parse_face(MATH_FONT)?,
-            text: [None, None, None, None],
-            sans: [None, None, None, None],
-            mono: None,
-            symbol: None,
-            extra: None,
-            script: parse_face(EUMAT1),
-            bold_script: parse_face(EUMAT1B),
-            double_struck: parse_face(EUMAT2),
-            fraktur: parse_face(EUFRAK),
-            bold_fraktur: parse_face(EUFRAKB),
-        })
-    }
-
     /// A face set with `face` as the only face.
     fn from_main(face: Face<'static>) -> Self {
         Self {
@@ -123,35 +94,23 @@ impl Faces {
         }
     }
 
-    /// Latin Modern Math alone, i.e. the shape previews had before the MathType faces.
+    /// Latin Modern Math alone, i.e. the shape previews have without any face from a directory or
+    /// from the machine.
     pub fn latin_modern() -> Option<Self> {
-        Some(Self {
-            main: parse_face(MATH_FONT)?,
-            text: [None, None, None, None],
-            sans: [None, None, None, None],
-            mono: None,
-            symbol: None,
-            extra: None,
-            script: None,
-            bold_script: None,
-            double_struck: None,
-            fraktur: None,
-            bold_fraktur: None,
-        })
+        Some(Self::from_main(parse_face(MATH_FONT)?))
     }
 
-    /// Load the optional faces from `dir`, keeping the bundled Latin Modern Math as main face.
+    /// Load the optional faces from `dir`, keeping the compiled-in Latin Modern Math as main face.
     ///
     /// The directory may hold any subset of `eumat1.ttf`, `eumat1b.ttf`, `eumat2.ttf`,
     /// `eufrak.ttf`, `eufrakb.ttf` and the text faces named by [`TEXT_FILES`], [`SANS_FILES`],
     /// [`MONO_FILE`], [`SYMBOL_FILE`] and [`EXTRA_FILE`]. Names are matched case-insensitively.
-    /// A file that is absent or unreadable leaves its slot as the bundled set had it: the five
-    /// Euclid faces stay, and a text slot stays empty so the main face covers it. The bytes are
-    /// leaked because a [`Face`] borrows its data for as long
+    /// A file that is absent or unreadable leaves its slot empty, so the main face covers it. The
+    /// bytes are leaked because a [`Face`] borrows its data for as long
     /// as it lives. [`Faces::load`] caches the result, so the configured directory is read once
     /// per process. Calling `from_dir` directly loads and leaks a set per call.
     pub fn from_dir(dir: &Path) -> Option<Self> {
-        let mut faces = Self::bundled()?;
+        let mut faces = Self::latin_modern()?;
         faces.load_dir(dir);
         Some(faces)
     }
@@ -245,20 +204,18 @@ impl Faces {
 
     /// The faces the process should draw with, loaded once and shared afterwards.
     ///
-    /// The bundled Latin Modern Math and Euclid faces come first, a configured
-    /// [`FONT_DIR_ENV`] directory overwrites the slots it holds files for, and the machine's
-    /// installed text faces fill the rest. Latin Modern Math alone is the last resort so
-    /// rendering never fails for want of a font.
+    /// Latin Modern Math comes first, a configured [`FONT_DIR_ENV`] directory fills the slots it
+    /// holds files for, and the machine's installed fonts fill the text, sans, mono, symbol and
+    /// extra slots that are still empty. The letter faces have no installed counterpart, so a
+    /// missing one stays on the main face. Rendering never fails for want of a font.
     pub fn load() -> Arc<Self> {
         static SHARED: LazyLock<Arc<Faces>> = LazyLock::new(|| Arc::new(Faces::load_owned()));
         Arc::clone(&SHARED)
     }
 
-    /// Read the configured, installed or bundled faces without consulting the process cache.
+    /// Read the configured and installed faces without consulting the process cache.
     fn load_owned() -> Self {
-        let mut faces = Self::bundled()
-            .or_else(Self::latin_modern)
-            .expect("the bundled Latin Modern Math font parses");
+        let mut faces = Self::latin_modern().expect("the bundled Latin Modern Math font parses");
         if let Some(dir) = std::env::var_os(FONT_DIR_ENV) {
             faces.load_dir(Path::new(&dir));
         }
@@ -772,21 +729,15 @@ pub struct FaceMetrics {
 }
 
 impl FaceMetrics {
-    /// Parse `data` as the only face, with no MathType letter faces.
+    /// Parse `data` as the only face, with no other face.
     ///
-    /// This is the Latin Modern fallback path: every glyph is taken from `data`, as previews did
-    /// before the MathType faces were added.
+    /// This is the Latin Modern path: every glyph is taken from `data`.
     pub fn parse(data: &'static [u8], index: u32) -> Option<Self> {
         let face = Face::parse(data, index).ok()?;
         if face.units_per_em() == 0 {
             return None;
         }
         Some(Self::from_faces(Faces::from_main(face)))
-    }
-
-    /// Metrics from the bundled faces, with the MathType letter faces when they parse.
-    pub fn bundled() -> Option<Self> {
-        Some(Self::from_faces(Faces::bundled()?))
     }
 
     /// Metrics from [`Faces::load`], sharing the process-wide face set and never failing.
@@ -886,11 +837,33 @@ mod tests {
     use super::{FaceMetrics, Faces};
     use mt_core::Font;
     use mt_layout::{FontMetrics, math_variant};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+
+    /// The MathType letter faces checked into this repository, or `None` when it has none.
+    ///
+    /// The fonts are development storage, not part of the published package, so a checkout of the
+    /// package legitimately has no such directory. Tests that need them skip and say why.
+    fn committed_letter_faces() -> Option<PathBuf> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/mathtype");
+        dir.is_dir().then_some(dir)
+    }
+
+    /// The directory the committed letter faces are in, or a skipped test when there is none.
+    macro_rules! committed_letter_faces {
+        () => {
+            match committed_letter_faces() {
+                Some(dir) => dir,
+                None => {
+                    eprintln!("skipping: this checkout has no assets/fonts/mathtype directory");
+                    return;
+                }
+            }
+        };
+    }
 
     #[test]
-    fn the_bundled_face_measures_like_a_math_font() {
-        let metrics = FaceMetrics::bundled().expect("the bundled faces parse");
+    fn latin_modern_measures_like_a_math_font() {
+        let metrics = FaceMetrics::parse(super::MATH_FONT, 0).expect("Latin Modern parses");
         let advance = metrics.advance('x', Font::Italic);
         assert!((0.3..0.8).contains(&advance), "x advance was {advance}");
         assert!((0.1..0.5).contains(&metrics.axis_height()));
@@ -900,7 +873,8 @@ mod tests {
 
     #[test]
     fn letter_faces_resolve_their_glyphs_by_name() {
-        let faces = Faces::bundled().expect("the bundled faces parse");
+        let dir = committed_letter_faces!();
+        let faces = Faces::from_dir(&dir).expect("the committed fonts load");
         for (font, letter) in [
             (Font::Script, "A"),
             (Font::BoldScript, "A"),
@@ -910,7 +884,7 @@ mod tests {
             (Font::BoldFraktur, "g"),
         ] {
             let ch = math_variant(letter.chars().next().unwrap(), font);
-            let selected = faces.letter_face(font).expect("the face is bundled");
+            let selected = faces.letter_face(font).expect("the face is configured");
             let expected = selected
                 .glyph_index_by_name(letter)
                 .unwrap_or_else(|| panic!("{letter} is named in the face"));
@@ -922,11 +896,12 @@ mod tests {
 
     #[test]
     fn letter_faces_supply_the_advance_layout_measures() {
-        let metrics = FaceMetrics::bundled().expect("the bundled faces parse");
+        let dir = committed_letter_faces!();
+        let metrics = FaceMetrics::from_faces(Faces::from_dir(&dir).expect("the fonts load"));
         let face = metrics
             .faces()
             .letter_face(Font::Script)
-            .expect("the script face is bundled");
+            .expect("the script face is configured");
         let glyph = face.glyph_index_by_name("A").expect("A is named");
         let expected = f64::from(face.glyph_hor_advance(glyph).expect("A has an advance"))
             / f64::from(face.units_per_em());
@@ -936,7 +911,7 @@ mod tests {
 
     #[test]
     fn without_letter_faces_a_variant_letter_uses_the_main_face() {
-        let metrics = FaceMetrics::parse(super::MATH_FONT, 0).expect("the bundled font parses");
+        let metrics = FaceMetrics::parse(super::MATH_FONT, 0).expect("Latin Modern parses");
         let ch = math_variant('A', Font::Script);
         let expected = metrics
             .faces()
@@ -953,18 +928,55 @@ mod tests {
     }
 
     #[test]
-    fn a_font_directory_loads_the_letter_faces() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/mathtype");
-        let faces = Faces::from_dir(&dir).expect("the committed fonts load");
-        let script = faces
-            .letter_face(Font::Script)
-            .expect("the script face loads");
-        assert!(script.glyph_index_by_name("A").is_some());
-        // A missing directory leaves the bundled faces in place instead of failing.
-        let bundled = Faces::from_dir(Path::new("mathtype-fonts-that-do-not-exist"))
-            .expect("the bundled faces load");
-        assert!(bundled.letter_face(Font::Script).is_some());
-        assert!(bundled.text_face(Font::Italic).is_none());
+    fn a_missing_directory_leaves_every_optional_slot_empty() {
+        let faces = Faces::from_dir(Path::new("mathtype-fonts-that-do-not-exist"))
+            .expect("the main face still loads");
+        for font in [
+            Font::Script,
+            Font::BoldScript,
+            Font::DoubleStruck,
+            Font::Fraktur,
+            Font::BoldFraktur,
+        ] {
+            assert!(
+                faces.letter_face(font).is_none(),
+                "{font:?} came from nowhere"
+            );
+        }
+        assert!(faces.text_face(Font::Italic).is_none());
+        assert!(faces.main().units_per_em() > 0);
+    }
+
+    #[test]
+    fn a_directory_fills_only_the_slots_it_holds() {
+        let committed = committed_letter_faces!();
+        let script: &'static [u8] = Box::leak(
+            std::fs::read(committed.join("eumat1.ttf"))
+                .expect("the committed script face is readable")
+                .into_boxed_slice(),
+        );
+        let dir = fixture(&[("eumat1.ttf", script)]);
+        let faces = Faces::from_dir(&dir).expect("the faces load");
+        assert!(
+            faces.letter_face(Font::Script).is_some(),
+            "the one file the directory holds was not used"
+        );
+        assert!(
+            faces.letter_face(Font::Fraktur).is_none(),
+            "a missing file filled a slot"
+        );
+        let ch = math_variant('A', Font::Fraktur);
+        let expected = faces
+            .main()
+            .glyph_index(ch)
+            .expect("Latin Modern has the variant");
+        let (face, glyph) = faces.glyph(ch, Font::Fraktur).expect("the glyph resolves");
+        assert!(
+            std::ptr::eq(face, faces.main()),
+            "the letter took another face"
+        );
+        assert_eq!(glyph, expected);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1065,21 +1077,42 @@ mod tests {
     }
 
     #[test]
-    fn the_symbol_face_reads_the_windows_code_position() {
-        let dir = fixture(&[("symbol.ttf", super::EUMAT2)]);
+    fn a_symbol_face_resolves_the_symbol_code_position() {
+        let committed = committed_letter_faces!();
+        // The Windows symbol subtable this test needs is the one Euclid Math Two carries. Latin
+        // Modern has none, so the face comes from the repository.
+        let symbol_face: &'static [u8] = Box::leak(
+            std::fs::read(committed.join("eumat2.ttf"))
+                .expect("the committed symbol face is readable")
+                .into_boxed_slice(),
+        );
+        let dir = fixture(&[("symbol.ttf", symbol_face)]);
         let faces = Faces::from_dir(&dir).expect("the faces load");
         let symbol = faces
             .slot(super::Slot::Symbol)
             .expect("the symbol face loads");
+        // Read the expected glyph from the Windows symbol subtable itself, so the test fails when
+        // the fixture stops carrying one. This font's Macintosh subtable maps the same codes to
+        // the same glyphs, so the assertion locks the code position, not which of the two
+        // subtables answered the lookup.
+        let windows = symbol
+            .tables()
+            .cmap
+            .expect("the fixture has a cmap")
+            .subtables
+            .into_iter()
+            .find(|subtable| {
+                subtable.platform_id == ttf_parser::PlatformId::Windows && subtable.encoding_id == 0
+            })
+            .expect("the fixture carries the Windows symbol subtable");
+        let expected = windows
+            .glyph_index(0xF000 + 0x41)
+            .expect("the code position maps a glyph");
         let (face, glyph) = faces
             .glyph('\u{0391}', Font::Symbol)
             .expect("Alpha resolves");
         assert!(std::ptr::eq(face, symbol), "Alpha took another face");
-        assert_eq!(
-            glyph,
-            symbol.glyph_index_by_name("A").expect("A is named"),
-            "Alpha did not take the 0xF041 position"
-        );
+        assert_eq!(glyph, expected, "Alpha did not take the 0xF041 position");
         let _ = std::fs::remove_dir_all(dir);
     }
 

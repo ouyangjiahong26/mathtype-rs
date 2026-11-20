@@ -1,0 +1,12 @@
+MathType 预览字体
+
+文件：eumat1.ttf、eumat2.ttf、eufrak.ttf、eumat1b.ttf、eufrakb.ttf
+对应字体：Euclid Math One、Euclid Math Two、Euclid Fraktur 及其粗体变体
+来源：MathType 安装目录 Fonts/TrueType，版权归 Design Science, Inc. 及 MathType 当前权利人所有
+用途：mathtype-rs 生成 PNG、SVG、EMF 预览时按字形名取手写体、双线体与哥特体字形，使预览与 MathType 一致。字体由 MATHTYPE_RS_FONT_DIR 在运行时加载。
+
+使用范围：本仓库为内部私有仓库。字体只存放在本仓库供开发使用，不编入构建产物，也不进入 crates.io 发布包。不得单独发布、再分发这些字体文件，也不得用于商业用途。字体许可的最终条款以 MathType 安装包内的 EULA 为准。
+
+Euclid Math Two 的粗体变体没有对应的 Font 变体，未随仓库分发。
+
+非商用与私有使用不改变字体的著作权归属。

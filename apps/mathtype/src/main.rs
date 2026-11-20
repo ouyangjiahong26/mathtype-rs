@@ -347,10 +347,13 @@ fn usage() {
          --size <points>  full size used when laying the equation out (default: 18)\n\
          --scale <factor> device pixels per point for png (default: 3)\n\
          \n\
-         MATHTYPE_RS_FONT_DIR  directory holding the preview fonts: the Euclid letter faces,\n\
-                               times.ttf, timesi.ttf, timesbd.ttf, timesbi.ttf, arial.ttf,\n\
-                               ariali.ttf, arialbd.ttf, arialbi.ttf, cour.ttf, symbol.ttf,\n\
-                               mtextra.ttf\n\
+         MATHTYPE_RS_FONT_DIR  directory holding the preview fonts. A face it lacks falls back\n\
+                               to the machine for the text, sans, mono, symbol and extra faces,\n\
+                               and to Latin Modern Math for the Euclid letter faces. The\n\
+                               directory may hold the Euclid letter faces eumat1.ttf, eumat1b.ttf,\n\
+                               eumat2.ttf, eufrak.ttf, eufrakb.ttf, and times.ttf, timesi.ttf,\n\
+                               timesbd.ttf, timesbi.ttf, arial.ttf, ariali.ttf, arialbd.ttf,\n\
+                               arialbi.ttf, cour.ttf, symbol.ttf, mtextra.ttf\n\
          \n\
          Examples:\n\
          mathtype '\\frac{{a}}{{b}}' --to omml\n\

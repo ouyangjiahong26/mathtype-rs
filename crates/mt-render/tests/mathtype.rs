@@ -1,17 +1,45 @@
 //! Preview tests for the MathType letter faces: glyph choice, metrics and pixels.
+//!
+//! The fonts are development storage in this repository and are not part of the published
+//! package, so every test that needs them skips, and says why, when the checkout has no such
+//! directory.
 
 use mt_core::{Accent, AccentKind, Class, Font, Frac, Math, Node};
 use mt_layout::constants::ACCENT_GAP;
 use mt_layout::{Box as LBox, LayoutStyle, layout, math_variant};
 use mt_render::metrics::{FaceMetrics, Faces, MATH_FONT};
 use mt_render::{Image, RenderOptions, image_size, render, render_emf, render_png, render_svg};
+use std::path::{Path, PathBuf};
 
 fn style() -> LayoutStyle {
     LayoutStyle::display(18.0)
 }
 
-fn metrics() -> FaceMetrics {
-    FaceMetrics::bundled().expect("the bundled faces parse")
+/// The directory the MathType letter faces are committed to, or `None` when it is absent.
+fn committed_letter_faces() -> Option<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/mathtype");
+    dir.is_dir().then_some(dir)
+}
+
+/// Metrics drawn with the committed letter faces, or `None` when the checkout has no such fonts.
+fn metrics() -> Option<FaceMetrics> {
+    let dir = committed_letter_faces()?;
+    Some(FaceMetrics::from_faces(
+        Faces::from_dir(&dir).expect("the committed fonts load"),
+    ))
+}
+
+/// Metrics drawn with the committed letter faces, or a skipped test when they are absent.
+macro_rules! letter_face_metrics {
+    () => {
+        match metrics() {
+            Some(metrics) => metrics,
+            None => {
+                eprintln!("skipping: this checkout has no assets/fonts/mathtype directory");
+                return;
+            }
+        }
+    };
 }
 
 /// The equation for one letter in one face.
@@ -28,7 +56,7 @@ fn face_advance(metrics: &FaceMetrics, ch: char, font: Font) -> f64 {
     let face = metrics
         .faces()
         .letter_face(font)
-        .expect("the MathType face is bundled");
+        .expect("the face is configured");
     let glyph = face
         .glyph_index_by_name(&ch.to_string())
         .unwrap_or_else(|| panic!("{ch} is named in the face"));
@@ -51,7 +79,7 @@ fn differing_pixels(first: &Image, second: &Image) -> usize {
 
 #[test]
 fn the_four_math_variants_take_the_euclid_glyphs() {
-    let metrics = metrics();
+    let metrics = letter_face_metrics!();
     let faces = metrics.faces();
     for (font, letter, name) in [
         (Font::Script, 'A', "A"),
@@ -60,7 +88,7 @@ fn the_four_math_variants_take_the_euclid_glyphs() {
         (Font::Fraktur, 'g', "g"),
     ] {
         let ch = math_variant(letter, font);
-        let face = faces.letter_face(font).expect("the face is bundled");
+        let face = faces.letter_face(font).expect("the face is configured");
         let expected = face
             .glyph_index_by_name(name)
             .unwrap_or_else(|| panic!("{name} is named in the face"));
@@ -72,7 +100,7 @@ fn the_four_math_variants_take_the_euclid_glyphs() {
 
 #[test]
 fn every_letter_a_face_has_is_drawn_from_that_face() {
-    let metrics = metrics();
+    let metrics = letter_face_metrics!();
     let faces = metrics.faces();
     for font in [
         Font::Script,
@@ -81,7 +109,7 @@ fn every_letter_a_face_has_is_drawn_from_that_face() {
         Font::Fraktur,
         Font::BoldFraktur,
     ] {
-        let letter_face = faces.letter_face(font).expect("the face is bundled");
+        let letter_face = faces.letter_face(font).expect("the face is configured");
         for base in ('A'..='Z').chain('a'..='z') {
             let ch = math_variant(base, font);
             match letter_face.glyph_index_by_name(&base.to_string()) {
@@ -98,7 +126,7 @@ fn every_letter_a_face_has_is_drawn_from_that_face() {
                 None => {
                     // Euclid Math One and Math Two carry uppercase only, so a lowercase letter
                     // the face lacks falls back to the main face. Latin Modern may lack the
-                    // variant too, in which case nothing is drawn, as before this change.
+                    // variant too, in which case nothing is drawn.
                     match faces.main().glyph_index(ch) {
                         Some(expected) => {
                             let (face, glyph) = faces.glyph(ch, font).expect("the glyph resolves");
@@ -121,7 +149,7 @@ fn every_letter_a_face_has_is_drawn_from_that_face() {
 
 #[test]
 fn the_preview_width_follows_the_letter_face_advance() {
-    let metrics = metrics();
+    let metrics = letter_face_metrics!();
     for (font, ch) in [
         (Font::Script, 'A'),
         (Font::DoubleStruck, 'A'),
@@ -140,8 +168,8 @@ fn the_preview_width_follows_the_letter_face_advance() {
 
 #[test]
 fn the_math_type_faces_change_the_drawn_pixels() {
-    let mathtype = metrics();
-    let latin = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled font parses");
+    let mathtype = letter_face_metrics!();
+    let latin = FaceMetrics::parse(MATH_FONT, 0).expect("Latin Modern parses");
     let options = RenderOptions {
         scale: 4.0,
         ..RenderOptions::default()
@@ -178,8 +206,8 @@ fn the_math_type_faces_change_the_drawn_pixels() {
 
 #[test]
 fn both_backends_follow_the_selected_face() {
-    let mathtype = metrics();
-    let latin = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled font parses");
+    let mathtype = letter_face_metrics!();
+    let latin = FaceMetrics::parse(MATH_FONT, 0).expect("Latin Modern parses");
     let tree = boxes(&letter('A', Font::Script), &mathtype);
 
     let mathtype_emf = render_emf(&tree, &style(), mathtype.faces(), &RenderOptions::default());
@@ -196,7 +224,7 @@ fn both_backends_follow_the_selected_face() {
 
 #[test]
 fn latin_modern_alone_keeps_the_variant_glyph_as_fallback() {
-    let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled font parses");
+    let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("Latin Modern parses");
     let ch = math_variant('A', Font::Script);
     let main = metrics.faces().main();
     let expected = main.glyph_index(ch).expect("Latin Modern has the variant");
@@ -257,7 +285,7 @@ fn a_text_face_supplies_the_width_and_pixels() {
 
 #[test]
 fn the_svg_preview_carries_outlines_instead_of_text() {
-    let metrics = metrics();
+    let metrics = letter_face_metrics!();
     let tree = boxes(&letter('A', Font::Script), &metrics);
     let svg = render_svg(&tree, &style(), metrics.faces(), &RenderOptions::default());
 
@@ -271,7 +299,7 @@ fn the_svg_preview_carries_outlines_instead_of_text() {
 
 #[test]
 fn the_svg_preview_draws_rules_and_placeholders() {
-    let metrics = metrics();
+    let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("Latin Modern parses");
     let math = Math::new(Node::Frac(Box::new(Frac::new(
         Node::empty(),
         Node::variable('b'),
