@@ -452,19 +452,37 @@ impl<'a> Parser<'a> {
             .or_else(|| sixteen.and_then(|value| char::from_u32(u32::from(value))))
             .or_else(|| eight.map(char::from))
             .unwrap_or('\u{FFFD}');
+        // MathType saves a double-struck capital that Unicode spells in the BMP as that
+        // character, in the face it uses for characters its own fonts do not cover. The tree
+        // spells it as the letter in the double-struck face, which is what the writer reverses.
+        let (ch, font) = if let Some((letter, face)) = code.and_then(math_alphabet_letter) {
+            let face = match (face, self.font_of(typeface)) {
+                (Font::Script, Font::BoldScript) => Font::BoldScript,
+                (Font::Fraktur, Font::BoldFraktur) => Font::BoldFraktur,
+                (face, _) => face,
+            };
+            (letter, face)
+        } else if let Some((letter, face)) = bmp_letter(ch) {
+            (letter, face)
+        } else {
+            (
+                ch,
+                // The Symbol face is the format's way of drawing operators and relations;
+                // the tree spells the same character in the text face.
+                if is_symbol_face(ch) {
+                    Font::Upright
+                } else {
+                    self.font_of(typeface)
+                },
+            )
+        };
         let mut node = if typeface == TF_SPACE {
             Node::Space(Space::Thin)
         } else {
             Node::Char(mt_core::Char {
                 ch,
                 class: class_of(ch, typeface),
-                // The Symbol face is the format's way of drawing operators and relations;
-                // the tree spells the same character in the text face.
-                font: if is_symbol_face(ch) {
-                    Font::Upright
-                } else {
-                    self.font_of(typeface)
-                },
+                font,
             })
         };
         if options & OPT_CHAR_EMBELL != 0 {
