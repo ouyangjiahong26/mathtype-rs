@@ -231,6 +231,7 @@ fn a_formula_is_replaced_by_an_image() {
                 content_type: "image/png".to_owned(),
                 name: "replacement".to_owned(),
                 extent_emu: (9525, 9525),
+                baseline_emu: 0,
             }),
         )
         .expect("replaced");
@@ -255,6 +256,53 @@ fn a_formula_is_replaced_by_an_image() {
     )
     .into_owned();
     assert!(rels.contains("Target=\"media/image2.png\""));
+}
+
+/// An inline picture is lowered by its baseline offset, so the equation's own baseline lands on
+/// the paragraph's. A picture without an offset is placed by its box and carries no lowering.
+#[test]
+fn an_inline_picture_is_lowered_by_its_baseline_offset() {
+    let mut document = open(&realistic_docx());
+    let equation = document.equations().into_iter().next().expect("a formula");
+    document
+        .replace(
+            equation.block,
+            equation.item,
+            Replacement::Image(ImageData {
+                bytes: util::PNG.to_vec(),
+                extension: "png".to_owned(),
+                content_type: "image/png".to_owned(),
+                name: "lowered".to_owned(),
+                extent_emu: (9525, 9525),
+                baseline_emu: 45_720,
+            }),
+        )
+        .expect("replaced");
+    // 45720 EMU is 3.6 pt, written in the half-points `w:position` takes: -7 lowers the picture.
+    let xml = document.document_xml().to_owned();
+    assert!(
+        xml.contains("<w:rPr><w:position w:val=\"-7\"/></w:rPr><w:drawing>"),
+        "{xml}"
+    );
+
+    let mut document = open(&realistic_docx());
+    let equation = document.equations().into_iter().next().expect("a formula");
+    document
+        .replace(
+            equation.block,
+            equation.item,
+            Replacement::Image(ImageData {
+                bytes: util::PNG.to_vec(),
+                extension: "png".to_owned(),
+                content_type: "image/png".to_owned(),
+                name: "unplaced".to_owned(),
+                extent_emu: (9525, 9525),
+                baseline_emu: 0,
+            }),
+        )
+        .expect("replaced");
+    let xml = document.document_xml().to_owned();
+    assert!(!xml.contains("w:position"), "{xml}");
 }
 
 /// Replacing a formula with an object: a fresh compound file, a bin default, a relationship.
@@ -563,6 +611,7 @@ fn a_new_object_with_a_preview_carries_its_size_and_a_bound_shape() {
         content_type: "image/x-emf".to_owned(),
         name: "equation.emf".to_owned(),
         extent_emu: (1_143_000, 508_000),
+        baseline_emu: 0,
     };
     document
         .replace(
@@ -768,6 +817,7 @@ fn generated_shape_ids_avoid_existing_ones() {
         content_type: "image/png".to_owned(),
         name: "equation.png".to_owned(),
         extent_emu: (114_300, 50_800),
+        baseline_emu: 0,
     };
     document
         .replace(

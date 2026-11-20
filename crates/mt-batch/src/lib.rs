@@ -724,7 +724,8 @@ fn convert_item(
             }
         }
         TargetFormat::Png => {
-            let (bytes, width, height) = render_png(&math, options)?;
+            let preview = render_png(&math, options)?;
+            let (width, height) = (preview.width, preview.height);
             match options.mode {
                 Mode::Report => Ok(format!(
                     "{width}×{height} px（清单模式不写出文件；用 --mode export 导出图片）"
@@ -732,12 +733,30 @@ fn convert_item(
                 Mode::Export => {
                     let name = product_name(item, options.format.extension());
                     let path = options.export_dir.join(&name);
-                    std::fs::write(&path, &bytes)
+                    std::fs::write(&path, &preview.bytes)
                         .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
                     Ok(name)
                 }
                 Mode::Replace => {
-                    let data = image_data(bytes, width, height, item, options);
+                    // A picture meets the text baseline only when the paragraph carries text
+                    // around it. A formula alone in its paragraph is a display equation whether
+                    // an Office Math run or a MathType object carries it, so the paragraph
+                    // decides, not the carrier's display flag.
+                    let inline = match doc.blocks().get(equation.block) {
+                        Some(mt_docx::Block::Paragraph(paragraph)) => {
+                            !paragraph.text().trim().is_empty()
+                        }
+                        _ => false,
+                    };
+                    let placed = if inline {
+                        preview
+                    } else {
+                        Preview {
+                            baseline_emu: 0,
+                            ..preview
+                        }
+                    };
+                    let data = image_data(placed, item, options);
                     doc.replace(equation.block, equation.item, Replacement::Image(data))
                         .map_err(|error| format!("替换失败: {error}"))?;
                     Ok(format!("已替换为图片 {width}×{height} px").to_string())
@@ -761,9 +780,19 @@ fn convert_item(
                 // is rendered for it.
                 let (preview, note) = match &equation.kind {
                     EquationKind::Omath { .. } => {
-                        let (bytes, width, height) = render_png(&math, options)?;
+                        let preview = render_png(&math, options)?;
+                        let (width, height) = (preview.width, preview.height);
+                        // The picture is the cached view of an object, not a placed drawing, so
+                        // the baseline offset has no carrier there.
                         (
-                            Some(image_data(bytes, width, height, item, options)),
+                            Some(image_data(
+                                Preview {
+                                    baseline_emu: 0,
+                                    ..preview
+                                },
+                                item,
+                                options,
+                            )),
                             format!("，预览 {width}×{height} px"),
                         )
                     }
@@ -823,26 +852,42 @@ fn product_name(item: &PlanItem, extension: &str) -> String {
     format!("eq{:03}.{extension}", item.index)
 }
 
-/// The picture a replaced formula becomes: PNG bytes, its extent in EMUs, and its name. The name
-/// is used by picture replacement; an object replacement uses only the bytes and extent.
-fn image_data(
+/// A rendered preview: the PNG bytes, the pixel size its extent is computed from, and where the
+/// equation's baseline sits inside the picture.
+struct Preview {
     bytes: Vec<u8>,
     width: u32,
     height: u32,
-    item: &PlanItem,
-    options: &Options,
-) -> mt_docx::ImageData {
+    /// Distance from the picture's bottom edge up to the equation's baseline, in English Metric
+    /// Units. It is the layout depth plus the padding the renderer leaves below the ink.
+    baseline_emu: u32,
+}
+
+/// The picture a replaced formula becomes: PNG bytes, its extent in EMUs, its name, and the
+/// baseline offset the host is told to lower it by. The name is used by picture replacement; an
+/// object replacement uses only the bytes and extent.
+fn image_data(preview: Preview, item: &PlanItem, options: &Options) -> mt_docx::ImageData {
+    let Preview {
+        bytes,
+        width,
+        height,
+        baseline_emu,
+    } = preview;
     mt_docx::ImageData {
         bytes,
         extension: "png".to_owned(),
         content_type: "image/png".to_owned(),
         name: format!("equation-{}", item.index),
         extent_emu: pixels_to_emu(width, height, options.dpi),
+        baseline_emu,
     }
 }
 
-/// Renders one tree to PNG bytes and its pixel size.
-fn render_png(math: &Math, options: &Options) -> Result<(Vec<u8>, u32, u32), String> {
+/// English Metric Units per typographic point: 914400 per inch, 72 points per inch.
+const EMU_PER_POINT: f64 = 12700.0;
+
+/// Renders one tree to a PNG preview.
+fn render_png(math: &Math, options: &Options) -> Result<Preview, String> {
     let metrics = FaceMetrics::load();
     let style = LayoutStyle::display(options.size);
     let boxes = layout(math, &metrics, &style);
@@ -850,7 +895,8 @@ fn render_png(math: &Math, options: &Options) -> Result<(Vec<u8>, u32, u32), Str
         scale: options.dpi / 72.0,
         ..RenderOptions::default()
     };
-    let (width, height) = mt_render::image_size(&boxes, &style, metrics.faces(), &render);
+    let picture = mt_render::image_metrics(&boxes, &style, metrics.faces(), &render);
+    let (width, height) = (picture.width, picture.height);
     let pixels = u64::from(width) * u64::from(height);
     if pixels > MAX_RENDER_PIXELS {
         return Err(format!(
@@ -859,7 +905,16 @@ fn render_png(math: &Math, options: &Options) -> Result<(Vec<u8>, u32, u32), Str
     }
     let bytes = mt_render::render_png(&boxes, &style, metrics.faces(), &render)
         .map_err(|error| format!("cannot rasterise: {error}"))?;
-    Ok((bytes, width, height))
+    // The picture's bottom edge is where the host puts the text baseline, so the distance from
+    // that edge up to the equation's baseline is what the host must be told to lower it by. The
+    // bounds' lower edge already includes the padding, and points map to EMUs at any resolution.
+    let baseline_emu = (picture.baseline * EMU_PER_POINT).round() as u32;
+    Ok(Preview {
+        bytes,
+        width,
+        height,
+        baseline_emu,
+    })
 }
 
 /// Pixel size to English Metric Units at the run's resolution.

@@ -209,6 +209,35 @@ pub fn image_bounds(
     ink_bounds(&items, tree, options.padding_em * style.size)
 }
 
+/// The picture a render produces: its size and where the equation's baseline sits inside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageMetrics {
+    /// Width in device pixels.
+    pub width: u32,
+    /// Height in device pixels.
+    pub height: u32,
+    /// Distance from the picture's bottom edge up to the equation's baseline, in points. Those
+    /// below-baseline points are exactly how far a host that puts the bottom edge on the text
+    /// baseline has to lower the picture.
+    pub baseline: f64,
+}
+
+/// The size and baseline of the picture `options` produce, without rendering.
+pub fn image_metrics(
+    tree: &LBox,
+    style: &LayoutStyle,
+    faces: &Faces,
+    options: &RenderOptions,
+) -> ImageMetrics {
+    let (x0, y0, x1, y1) = image_bounds(tree, style, faces, options);
+    let scale = options.scale.max(0.0);
+    ImageMetrics {
+        width: ((x1 - x0) * scale).ceil().max(1.0) as u32,
+        height: ((y1 - y0) * scale).ceil().max(1.0) as u32,
+        baseline: y1,
+    }
+}
+
 /// Image dimensions in device pixels for `options`, without rendering.
 pub fn image_size(
     tree: &LBox,
@@ -216,12 +245,8 @@ pub fn image_size(
     faces: &Faces,
     options: &RenderOptions,
 ) -> (u32, u32) {
-    let (x0, y0, x1, y1) = image_bounds(tree, style, faces, options);
-    let scale = options.scale.max(0.0);
-    (
-        ((x1 - x0) * scale).ceil().max(1.0) as u32,
-        ((y1 - y0) * scale).ceil().max(1.0) as u32,
-    )
+    let metrics = image_metrics(tree, style, faces, options);
+    (metrics.width, metrics.height)
 }
 
 /// Rasterize `tree` into an RGBA image.

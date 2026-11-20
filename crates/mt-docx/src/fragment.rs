@@ -23,6 +23,8 @@ pub(crate) const WP: &str =
 pub(crate) const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 /// The DrawingML picture namespace.
 pub(crate) const PIC: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+/// English Metric Units per half-point, the unit `w:position` takes.
+const EMU_PER_HALF_POINT: u32 = 6350;
 
 /// A run of text, optionally styled, replacing or following an item.
 pub(crate) fn text_run(text: &str, style: &RunStyle) -> String {
@@ -89,15 +91,32 @@ pub(crate) fn o_math(math: &Math, display: bool) -> String {
     }
 }
 
-/// An inline picture. `extent` is the size in English Metric Units (914400 per inch); `doc_pr_id`
-/// must be unique among the drawings of the document.
-pub(crate) fn image_run(rel_id: &str, name: &str, extent: (u32, u32), doc_pr_id: u32) -> String {
+/// An inline picture. `extent` is the size in English Metric Units (914400 per inch);
+/// `baseline_emu` is the distance from the picture's bottom edge up to the equation's baseline,
+/// written as a lowering so the host puts that baseline on the text baseline; `doc_pr_id` must be
+/// unique among the drawings of the document.
+pub(crate) fn image_run(
+    rel_id: &str,
+    name: &str,
+    extent: (u32, u32),
+    baseline_emu: u32,
+    doc_pr_id: u32,
+) -> String {
     let (cx, cy) = extent;
     let mut out = String::from("<w:r xmlns:w=\"");
     out.push_str(W);
     out.push_str("\" xmlns:r=\"");
     out.push_str(R);
-    out.push_str("\"><w:drawing><wp:inline xmlns:wp=\"");
+    out.push_str("\">");
+    // `w:position` takes half-points (6350 EMU each) and raises text for positive values, so the
+    // baseline offset is written negative.
+    let half_points = (baseline_emu + EMU_PER_HALF_POINT / 2) / EMU_PER_HALF_POINT;
+    if half_points > 0 {
+        out.push_str("<w:rPr><w:position w:val=\"-");
+        out.push_str(&half_points.to_string());
+        out.push_str("\"/></w:rPr>");
+    }
+    out.push_str("<w:drawing><wp:inline xmlns:wp=\"");
     out.push_str(WP);
     out.push_str("\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">");
     out.push_str("<wp:extent cx=\"");
