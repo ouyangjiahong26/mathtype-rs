@@ -183,3 +183,36 @@ fn styled_overrides_win_over_the_slots() {
         )
     );
 }
+
+#[test]
+fn bold_italic_keeps_its_slant_and_bold_digits_take_the_vector_slot() {
+    let math = Math::new(Node::row([
+        Node::char_with('x', Class::Ord, mt_core::Font::BoldItalic),
+        Node::char_with('1', Class::Ord, mt_core::Font::Bold),
+        Node::char_with('2', Class::Ord, mt_core::Font::Upright),
+    ]));
+    let mut style = LayoutStyle::display(10.0);
+    style.fonts.vector = mt_core::Font::BoldFraktur;
+    style.fonts.number = mt_core::Font::Monospace;
+    let mut glyphs = Vec::new();
+    layout(&math, &ApproxMetrics, &style).visit(&mut |part| {
+        if let LBox::Glyph { ch, font, .. } = part {
+            glyphs.push((*ch, *font));
+        }
+    });
+    let bold = mt_core::Font::BoldFraktur;
+    assert_eq!(
+        glyphs,
+        vec![
+            (
+                math_variant('x', mt_core::Font::BoldItalic),
+                mt_core::Font::BoldItalic
+            ),
+            (math_variant('1', bold), bold),
+            (
+                math_variant('2', mt_core::Font::Monospace),
+                mt_core::Font::Monospace
+            ),
+        ]
+    );
+}
