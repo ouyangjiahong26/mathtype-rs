@@ -109,6 +109,55 @@ fn number_and_greek_slots_restyle_their_roles() {
 }
 
 #[test]
+fn italic_digits_follow_the_variable_slot() {
+    let math = Math::new(Node::row([
+        Node::char_with('x', Class::Ord, mt_core::Font::Italic),
+        Node::char_with('1', Class::Ord, mt_core::Font::Italic),
+    ]));
+    let mut glyphs = Vec::new();
+    layout(&math, &ApproxMetrics, &LayoutStyle::display(10.0)).visit(&mut |part| {
+        if let LBox::Glyph { ch, font, .. } = part {
+            glyphs.push((*ch, *font));
+        }
+    });
+    assert_eq!(
+        glyphs,
+        vec![
+            (
+                math_variant('x', mt_core::Font::Italic),
+                mt_core::Font::Italic
+            ),
+            (
+                math_variant('1', mt_core::Font::Italic),
+                mt_core::Font::Italic
+            ),
+        ]
+    );
+
+    let mut scripted = LayoutStyle::display(10.0);
+    scripted.fonts.variable = mt_core::Font::Script;
+    let mut glyphs = Vec::new();
+    layout(&math, &ApproxMetrics, &scripted).visit(&mut |part| {
+        if let LBox::Glyph { ch, font, .. } = part {
+            glyphs.push((*ch, *font));
+        }
+    });
+    assert_eq!(
+        glyphs,
+        vec![
+            (
+                math_variant('x', mt_core::Font::Script),
+                mt_core::Font::Script
+            ),
+            (
+                math_variant('1', mt_core::Font::Script),
+                mt_core::Font::Script
+            ),
+        ]
+    );
+}
+
+#[test]
 fn explicit_faces_survive_any_slot() {
     let math = Math::new(Node::row([
         Node::char_with('x', Class::Ord, mt_core::Font::Fraktur),
