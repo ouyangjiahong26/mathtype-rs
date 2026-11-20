@@ -2,6 +2,8 @@
 
 use mt_core::Font;
 
+use crate::PieceFace;
+
 /// A positioned piece of a laid-out equation.
 ///
 /// Coordinates are in points and absolute within the root box of the equation: `x` grows to the
@@ -44,13 +46,20 @@ pub enum Box {
         yscale: f64,
         variant: u16,
     },
-    /// One piece of the Fences face, positioned by the baseline point of its left edge.
+    /// One tall piece of a delimiter, positioned by the baseline point of its left edge.
     ///
-    /// MathType assembles a delimiter taller than its base glyph from pieces of that face: a top
-    /// hook, a repeating extension segment and a bottom hook. The pieces are ordinary codepoints
-    /// of the face and are drawn at the surrounding size, so their strokes keep the weight the
-    /// face gave them whatever the assembled height is.
-    FenceGlyph { ch: char, x: f64, y: f64, size: f64 },
+    /// MathType assembles a delimiter taller than its base glyph from pieces of the Symbol face:
+    /// a top hook, a repeating extension segment and a bottom hook. The Fences face supplies the
+    /// bar, floor and ceiling corners and the radical. `face` names the face the codepoint belongs
+    /// to, and the piece is drawn at the surrounding size, so its stroke keeps the weight the face
+    /// gave it whatever the assembled height is.
+    FenceGlyph {
+        face: PieceFace,
+        ch: char,
+        x: f64,
+        y: f64,
+        size: f64,
+    },
     /// A stroked polyline: the segments a delimiter is drawn with instead of glyphs.
     ///
     /// `points` are the vertices in layout point coordinates and `thickness` the width of the
