@@ -220,7 +220,7 @@ mathtype '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 字母面为 `eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`，正文为 `times.ttf`、`timesi.ttf`、`timesbd.ttf`、`timesbi.ttf`，无衬线为 `arial.ttf`、`ariali.ttf`、`arialbd.ttf`、`arialbi.ttf`，汉字为 `simsun.ttc` 或 `simsun.ttf`，另有 `cour.ttf`、`symbol.ttf`、`mtextra.ttf`、`fences.ttf`，Euclid 为 `euclid.ttf`、`euclidi.ttf`、`euclidb.ttf`、`euclidbi.ttf`，Euclid Symbol 为 `eucsym.ttf`、`eucsymi.ttf`、`eucsymb.ttf`、`eucsymbi.ttf`，Euclid Extra 为 `euextra.ttf`、`euextrab.ttf`。目录里没有汉字面时，按字体族查本机的宋体、Noto CJK、Source Han Serif、PingFang、Songti，字体集合按序号取简体中文面。
 目录里同时有 ViewPlus 的 `Tiger.ttf`、`Symbol Tiger.ttf`、`Mt Extra Tiger.ttf` 时，它们分别取代 Fences、Symbol、MT Extra 三个槽位的字面。这三款只在目录里选择，本机安装的同名字体不会被自动取用，`--font-report` 把它们标为替身。
 文件名大小写不敏感，缺少的文件只影响对应字面。编辑器画布不受这些设置影响，仍用 Latin Modern 绘制。
-运算符、关系符与大运算符按 MathType 的规则从 Symbol 面绘制，与嵌入对象用同一套判定，不受公式树里字体的影响。MathType 存进 MT Extra 的 BMP 字母面字符（`ℝ`、`ℤ`、`ℂ`、`ℚ`、`ℕ`）改从 MT Extra 取字形，该面没有的字形仍从 Euclid 字母面取，最后回退 Latin Modern Math。
+运算符、关系符与大运算符按 MathType 的规则从符号编码对应的面绘制，与嵌入对象用同一套判定，不受公式树里字体的影响。Symbol 编码有位置的字符从 Symbol 面取字形。Symbol 编码缺位而 MT Extra 编码有位置的符号（`ℓ`、`ℏ`、`∓`）从 MT Extra 面取字形。两套编码都没有位置的符号按 Symbol 面处理，取不到字形时回退正文字面与 Latin Modern Math。MathType 存进 MT Extra 的字母面字符（`ℝ`、`ℤ`、`ℂ`、`ℚ`、`ℕ`）也从该面取，该面没有的字形仍从 Euclid 字母面取，最后回退 Latin Modern Math。
 超过字形高度的圆括号、方括号与大括号用 Symbol 字面的扩展字形（从 `U+F0E6` 起）拼装，竖线、底括号、上括号与根号用 `fences.ttf` 的部件。取不到对应字面时退回纵向拉伸。角括号没有部件，不论有没有这些字面都按 MathType 的画法画成两笔直线。
 
 要与 MathType 出图字形一致，正文需要正版 Times New Roman 四种样式，无衬线需要正版 Arial 四种样式，另有正版 Courier New、Symbol、MT Extra、宋体、Fences、五个 Euclid 字母面，公式流里出现 Euclid、Euclid Symbol、Euclid Extra 的字体定义时还需要这三个家族。改名为 Times New Roman 的度量兼容替身能通过家族名检查，字形与 MathType 不同，例如 TeX Gyre Termes 斜体被当作 Times New Roman 斜体时，`φ`、`δ` 的轮廓会变。

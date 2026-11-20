@@ -466,14 +466,16 @@ impl<'a> Parser<'a> {
         } else if let Some((letter, face)) = extra_letter(ch) {
             (letter, face)
         } else {
+            let font = self.font_of(typeface);
             (
                 ch,
-                // The Symbol face is the format's way of drawing operators and relations;
-                // the tree spells the same character in the text face.
-                if is_symbol_face(ch) {
+                // The faces the format draws operators and relations with other than the extra
+                // face are ways of spelling them; the tree spells the same character in the text
+                // face. The extra face is a face of its own, so a mark such as `ℓ` keeps it.
+                if is_symbol_face(ch) && font != Font::Extra {
                     Font::Upright
                 } else {
-                    self.font_of(typeface)
+                    font
                 },
             )
         };

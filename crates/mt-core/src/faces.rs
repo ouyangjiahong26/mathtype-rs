@@ -118,8 +118,13 @@ pub fn is_large_op_with(ch: char, convention: Convention) -> bool {
     }
 }
 
-/// Whether MathType draws the character from the Symbol face: operators, relations and the
+/// Whether MathType draws the character from a symbol-encoded face: operators, relations and the
 /// ordinary symbols the text face has no glyph for.
+///
+/// The face is the Symbol face when the Adobe Symbol encoding places the character, and the
+/// extra face when the Symbol encoding does not but the MT Extra encoding does, which is where
+/// MathType saves `ℓ` and `ℏ`. A character neither encoding places stays in the Symbol face
+/// without a position. [`symbol_position`] gives the face and position.
 pub fn is_symbol_face(ch: char) -> bool {
     if ch.is_ascii() {
         return false;
@@ -140,16 +145,68 @@ pub fn is_symbol_face(ch: char) -> bool {
         )
 }
 
+/// The symbol-encoded face MathType writes `ch` in, and the position in that face.
+///
+/// The Symbol face comes first: MathType draws a symbol there when the Adobe Symbol encoding
+/// gives it a position. A character the Symbol encoding does not place goes to the extra face at
+/// the position the MT Extra encoding gives it, which is where MathType saves `ℓ` and `ℏ`.
+/// Returns `None` when neither encoding places the character, which leaves the caller its plain
+/// codepoint form.
+///
+/// The caller asks this for a character [`is_symbol_face`] accepts. An ASCII character has a
+/// position here because its own code is the position, but the text face draws it, so the face
+/// returned for ASCII describes the encoding rather than the face the character is written in.
+pub fn symbol_position(ch: char) -> Option<(Font, u8)> {
+    symbol_code(ch)
+        .map(|code| (Font::Symbol, code))
+        .or_else(|| extra_code(ch).map(|code| (Font::Extra, code)))
+}
+
+/// The code position `ch` takes in the Symbol face's legacy encoding.
+///
+/// Derived from the Adobe Symbol encoding: the code-to-name table of `StandardSymbolsPS.afm`,
+/// whose names the Adobe Glyph List maps to Unicode. MathType's Symbol face and its lower- and
+/// upper-case Greek styles draw from that font, so an equation stream names a glyph's position in
+/// the character record and a preview translates the character before it looks the glyph up. An
+/// ASCII character sits at its own code, which the encoding does not list. Characters outside the
+/// table have no position in the encoding.
+pub fn symbol_code(ch: char) -> Option<u8> {
+    if ch.is_ascii() {
+        return Some(ch as u8);
+    }
+    let index = SYMBOL_CODES
+        .binary_search_by_key(&ch, |(character, _)| *character)
+        .ok()?;
+    Some(SYMBOL_CODES[index].1)
+}
+
+/// The code position `ch` takes in MT Extra's legacy encoding.
+///
+/// MT Extra holds the marks MathType's other faces lack, at the positions of the MathType Extra
+/// encoding recorded in Mozilla's MathML font notes:
+/// <https://www-archive.mozilla.org/projects/mathml/fonts/encoding/mtextra.html>. The notes
+/// describe the reduced set Windows installs by default. The face MathType ships holds more,
+/// among them the letterlike symbols MathType saves there, so the positions the face's own glyph
+/// names give are in the table as well: `Rbb`, `Zbb`, `Cbb`, `Qbb` and `Nbb` sit at `A1` through
+/// `A5`. Characters outside the table have no position in the encoding.
+pub fn extra_code(ch: char) -> Option<u8> {
+    let index = EXTRA_CODES
+        .binary_search_by_key(&ch, |(character, _)| *character)
+        .ok()?;
+    Some(EXTRA_CODES[index].1)
+}
+
+/// The characters MT Extra places, with their positions, sorted by character.
+///
+/// A caller that loads the face checks it carries a glyph at each position the encoding names.
+pub fn extra_positions() -> &'static [(char, u8)] {
+    EXTRA_CODES
+}
+
 /// Unicode character and its code position in the Symbol font's legacy encoding.
 ///
-/// Derived from the Adobe Symbol encoding: the code-to-name table of
-/// `StandardSymbolsPS.afm`, whose names the Adobe Glyph List maps to Unicode.
-/// MathType's Symbol face and its lower- and upper-case Greek styles draw from that font, so an
-/// equation stream names a glyph's position in the character record and a preview translates the
-/// character before it looks the glyph up. Characters outside the table keep their plain
-/// codepoint, if the face has one.
-///
-/// Sorted by character, for a binary search.
+/// Sorted by character, for a binary search. The documentation of [`symbol_code`] gives the
+/// source.
 const SYMBOL_CODES: &[(char, u8)] = &[
     ('\u{00AC}', 0xD8),
     ('\u{00B0}', 0xB0),
@@ -283,16 +340,50 @@ const SYMBOL_CODES: &[(char, u8)] = &[
     ('\u{2666}', 0xA8),
 ];
 
-/// The code position a character takes in the Symbol font's legacy encoding.
-pub fn symbol_code(ch: char) -> Option<u8> {
-    if ch.is_ascii() {
-        return Some(ch as u8);
-    }
-    SYMBOL_CODES
-        .binary_search_by_key(&ch, |(character, _)| *character)
-        .ok()
-        .map(|index| SYMBOL_CODES[index].1)
-}
+/// Unicode character and its code position in MT Extra's legacy encoding.
+///
+/// Sorted by character, for a binary search. The documentation of [`extra_code`] gives the
+/// source.
+const EXTRA_CODES: &[(char, u8)] = &[
+    ('\u{019B}', 0x44),
+    ('\u{0300}', 0x23),
+    ('\u{0302}', 0x24),
+    ('\u{0303}', 0x25),
+    ('\u{0307}', 0x26),
+    ('\u{2026}', 0x4B),
+    ('\u{2035}', 0x60),
+    ('\u{20D0}', 0x77),
+    ('\u{20D1}', 0x76),
+    ('\u{20D6}', 0x73),
+    ('\u{20D7}', 0x72),
+    ('\u{20E1}', 0x74),
+    ('\u{2102}', 0xA3),
+    ('\u{210F}', 0x68),
+    ('\u{2113}', 0x6C),
+    ('\u{2115}', 0xA5),
+    ('\u{211A}', 0xA4),
+    ('\u{211D}', 0xA1),
+    ('\u{2124}', 0xA2),
+    ('\u{2195}', 0x62),
+    ('\u{21A6}', 0x61),
+    ('\u{21D5}', 0x63),
+    ('\u{2210}', 0x43),
+    ('\u{2213}', 0x6D),
+    ('\u{2218}', 0x6F),
+    ('\u{2229}', 0x49),
+    ('\u{222A}', 0x55),
+    ('\u{2235}', 0x51),
+    ('\u{227A}', 0x70),
+    ('\u{227B}', 0x66),
+    ('\u{22EE}', 0x4D),
+    ('\u{22EF}', 0x4C),
+    ('\u{22F0}', 0x4E),
+    ('\u{22F1}', 0x4F),
+    ('\u{25B9}', 0x3E),
+    ('\u{25C3}', 0x3C),
+    ('\u{FE36}', 0x7B),
+    ('\u{FE38}', 0x7D),
+];
 
 /// Whether MathType draws the character from the CJK face.
 ///
@@ -389,10 +480,10 @@ pub fn is_extra_face(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Convention, class_of_char, class_of_char_with, is_cjk, is_large_op_with, is_symbol_face,
-        symbol_code,
+        Convention, class_of_char, class_of_char_with, extra_code, is_cjk, is_large_op_with,
+        is_symbol_face, symbol_code, symbol_position,
     };
-    use crate::Class;
+    use crate::{Class, Font};
 
     #[test]
     fn cjk_letters_and_punctuation_take_the_cjk_face() {
@@ -593,5 +684,42 @@ mod tests {
         for ch in ['R', '\u{1D54D}', '\u{2113}', '\u{210F}'] {
             assert!(!is_extra_face(ch), "{ch:?} is not saved in the extra face");
         }
+    }
+
+    #[test]
+    fn the_symbol_encoding_names_the_legacy_positions() {
+        assert_eq!(symbol_code('\u{03B1}'), Some(0x61));
+        assert_eq!(symbol_code('\u{0394}'), Some(0x44));
+        assert_eq!(symbol_code('\u{03BC}'), Some(0x6D));
+        assert_eq!(symbol_code('\u{03A9}'), Some(0x57));
+        assert_eq!(symbol_code('\u{03C2}'), Some(0x56));
+        assert_eq!(symbol_code('\u{2211}'), Some(0xE5));
+        assert_eq!(symbol_code('\u{222B}'), Some(0xF2));
+        assert_eq!(symbol_code('\u{2264}'), Some(0xA3));
+        assert_eq!(symbol_code('A'), Some(0x41), "ASCII sits at its own code");
+        assert_eq!(symbol_code('\u{1D465}'), None);
+    }
+
+    #[test]
+    fn the_extra_encoding_names_the_math_type_positions() {
+        assert_eq!(extra_code('\u{019B}'), Some(0x44));
+        assert_eq!(extra_code('\u{2113}'), Some(0x6C));
+        assert_eq!(extra_code('\u{210F}'), Some(0x68));
+        assert_eq!(extra_code('\u{2213}'), Some(0x6D));
+        assert_eq!(extra_code('\u{20D7}'), Some(0x72));
+        assert_eq!(extra_code('\u{211D}'), Some(0xA1));
+        assert_eq!(extra_code('\u{2115}'), Some(0xA5));
+        assert_eq!(extra_code('\u{212C}'), None, "the face has no script B");
+        assert_eq!(extra_code('\u{1D465}'), None);
+    }
+
+    #[test]
+    fn a_symbol_takes_the_symbol_face_unless_only_the_extra_encoding_places_it() {
+        assert_eq!(symbol_position('\u{2211}'), Some((Font::Symbol, 0xE5)));
+        assert_eq!(symbol_position('\u{2229}'), Some((Font::Symbol, 0xC7)));
+        assert_eq!(symbol_position('\u{2113}'), Some((Font::Extra, 0x6C)));
+        assert_eq!(symbol_position('\u{210F}'), Some((Font::Extra, 0x68)));
+        assert_eq!(symbol_position('\u{2213}'), Some((Font::Extra, 0x6D)));
+        assert_eq!(symbol_position('\u{2225}'), None);
     }
 }

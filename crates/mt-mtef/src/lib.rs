@@ -74,8 +74,15 @@
 //! * The atom class of a character comes from the character itself — the function style forces
 //!   [`mt_core::Class::Op`], and every other face recomputes the class from the glyph — so a
 //!   class the tree carries but the glyph does not spell is lost.
-//! * Operators, relations and large operators outside ASCII are written in the Symbol face and
-//!   read back in the text face, which is the face the parsers give them.
+//! * Operators, relations and large operators outside ASCII are written in a symbol-encoded face
+//!   and read back in the text face, which is the face the parsers give them. The face is the
+//!   Symbol face when the Adobe Symbol encoding places the character and the extra face at that
+//!   encoding's position when it does not, as for `ℓ` and `ℏ`. A character read from the extra
+//!   face keeps it. The character record names the code position its face places the character
+//!   at, which is how MathType draws both faces.
+//! * A symbol both encodings place, such as `∩` or `∪`, is written in the Symbol face. A stream
+//!   that saved it in the extra face reads back there and is normalized to the Symbol face on the
+//!   next write.
 //! * Greek letters are written in the lower- and upper-case Greek styles, which MathType draws
 //!   from the Symbol font, so their character records carry the glyph's legacy position and the
 //!   stream declares the Symbol definition for both slots. They read back as the italic and
@@ -89,9 +96,10 @@
 //!   written as [`char::REPLACEMENT_CHARACTER`]. A preview can still draw it from a face that
 //!   carries it.
 //! * Script, fraktur and double-struck letters are written in the Euclid faces MathType ships,
-//!   with the font position carrying the letter. A double-struck capital Unicode spells in the
-//!   BMP is written as that character in the face for characters the standard faces do not
-//!   cover, and reads back as the letter in the double-struck face, which is the same construct.
+//!   with the font position carrying the letter. A letterlike symbol Unicode spells in the BMP
+//!   is written as that character in the extra face when that face places it, and reads back as
+//!   the letter in its face, which is the same construct. A letterlike symbol the extra face has
+//!   no position for takes the explicit letter face, like every other letter of the face.
 //! * Literal text ([`mt_core::Node::Text`]) is written as its characters and reads back as a row
 //!   of characters, and a construct the reader cannot represent ([`mt_core::Node::Error`]) is
 //!   written as its text for the same reason.

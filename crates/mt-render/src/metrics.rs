@@ -23,14 +23,15 @@
 //!
 //! Which face draws a character is MathType's call rather than the equation tree's: a character
 //! the MTEF writer puts in the Symbol face is drawn from the Symbol face here too, whatever font
-//! the tree carries, so a preview and the embedded object carry the same glyph shapes. The same
-//! holds for the letterlike symbols MathType saves in the extra face and for the characters it
-//! writes in typeface 22.
+//! the tree carries, so a preview and the embedded object carry the same glyph shapes. A symbol
+//! that takes a symbol-encoded face and that the Symbol encoding does not place is saved in the
+//! extra face, so it is drawn from the extra face here too. The same holds for the letterlike
+//! symbols MathType saves in the extra face and for the characters it writes in typeface 22.
 
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-use mt_core::faces::{extra_symbol, symbol_code};
+use mt_core::faces::{extra_code, extra_symbol, symbol_code, symbol_position};
 use mt_core::{Font, is_cjk, is_extra_face, is_symbol_face};
 use mt_layout::{FontMetrics, GlyphVariant, PieceFace, math_base, math_variant};
 use ttf_parser::{Face, GlyphId, PlatformId};
@@ -929,10 +930,20 @@ impl Faces {
                 }
             }
         }
-        // MathType writes operators, relations and the symbols the text face lacks in the Symbol
-        // face whatever font the tree gives them, so the preview draws them there too. That rule
-        // outranks the extra face: a mark such as `ℏ` or `ℓ` the tree carries as `Font::Extra` is
-        // still written in the Symbol face, and drawing it from MT Extra would disagree.
+        // A symbol the Symbol encoding does not place is written in the extra face when MT
+        // Extra holds it at a position, so the preview draws it there too, whatever font the
+        // tree gives it. Both sides ask symbol_position for the face, so a character outside
+        // the symbol faces stays in the face its font names.
+        if is_symbol_face(ch) && matches!(symbol_position(ch), Some((Font::Extra, _))) {
+            if let Some(face) = self.slot(Slot::Extra) {
+                if let Some(glyph) = extra_glyph(face, ch) {
+                    return Some((face, glyph));
+                }
+            }
+        }
+        // MathType writes operators, relations and the symbols the text face lacks in a
+        // symbol-encoded face, so the preview draws them there too. This covers the Symbol face
+        // for the characters its encoding places; the block above covers the ones it does not.
         if font == Font::Symbol || is_symbol_face(ch) {
             if let Some(selected) = self.symbol_face_glyph(ch) {
                 return Some(selected);
@@ -1076,6 +1087,9 @@ fn is_genuine(spec: &Spec, face: &Face<'_>, identity: &FaceIdentity) -> bool {
 }
 
 /// The glyph `ch` takes in the Symbol face, whose characters sit at legacy code positions.
+///
+/// The face names the characters at the positions of the Adobe Symbol encoding. An ASCII
+/// character sits at its own code, which [`symbol_code`] supplies.
 fn symbol_glyph(face: &Face<'_>, ch: char) -> Option<GlyphId> {
     symbol_code(ch)
         .or_else(|| private_use_code(ch))
@@ -1098,69 +1112,11 @@ fn private_use_code(ch: char) -> Option<u8> {
     (0xF0E6..=0xF0FE).contains(&code).then_some(code as u8)
 }
 
-/// Unicode character and its code position in MT Extra's legacy encoding.
-///
-/// MT Extra holds the marks MathType's other faces lack, at the positions of the MathType
-/// Extra encoding recorded in Mozilla's MathML font notes:
-/// <https://www-archive.mozilla.org/projects/mathml/fonts/encoding/mtextra.html>.
-/// The notes describe the reduced set Windows installs by default. The face MathType ships holds
-/// more, among them the letterlike symbols MathType saves there, so the positions the face's own
-/// glyph names give are in the table as well: `Rbb`, `Zbb`, `Cbb`, `Qbb` and `Nbb` sit at `A1`
-/// through `A5`. Characters outside the table keep their plain codepoint, if the face has one.
-const MT_EXTRA_CODES: &[(char, u8)] = &[
-    ('\u{019B}', 0x44),
-    ('\u{0300}', 0x23),
-    ('\u{0302}', 0x24),
-    ('\u{0303}', 0x25),
-    ('\u{0307}', 0x26),
-    ('\u{2026}', 0x4B),
-    ('\u{2035}', 0x60),
-    ('\u{20D0}', 0x77),
-    ('\u{20D1}', 0x76),
-    ('\u{20D6}', 0x73),
-    ('\u{20D7}', 0x72),
-    ('\u{20E1}', 0x74),
-    ('\u{2102}', 0xA3),
-    ('\u{210F}', 0x68),
-    ('\u{2113}', 0x6C),
-    ('\u{2115}', 0xA5),
-    ('\u{211A}', 0xA4),
-    ('\u{211D}', 0xA1),
-    ('\u{2124}', 0xA2),
-    ('\u{2195}', 0x62),
-    ('\u{21A6}', 0x61),
-    ('\u{21D5}', 0x63),
-    ('\u{2210}', 0x43),
-    ('\u{2213}', 0x6D),
-    ('\u{2218}', 0x6F),
-    ('\u{2229}', 0x49),
-    ('\u{222A}', 0x55),
-    ('\u{2235}', 0x51),
-    ('\u{227A}', 0x70),
-    ('\u{227B}', 0x66),
-    ('\u{22EE}', 0x4D),
-    ('\u{22EF}', 0x4C),
-    ('\u{22F0}', 0x4E),
-    ('\u{22F1}', 0x4F),
-    ('\u{25B9}', 0x3E),
-    ('\u{25C3}', 0x3C),
-    ('\u{FE36}', 0x7B),
-    ('\u{FE38}', 0x7D),
-];
-
 /// The glyph `ch` takes in MT Extra, which places its marks at legacy code positions.
 fn extra_glyph(face: &Face<'_>, ch: char) -> Option<GlyphId> {
     extra_code(ch)
         .and_then(|code| legacy_glyph(face, code))
         .or_else(|| face.glyph_index(ch))
-}
-
-/// The code position `ch` takes in MT Extra's legacy encoding.
-fn extra_code(ch: char) -> Option<u8> {
-    MT_EXTRA_CODES
-        .binary_search_by_key(&ch, |(character, _)| *character)
-        .ok()
-        .map(|index| MT_EXTRA_CODES[index].1)
 }
 
 /// The glyph `ch` takes in the Fences face, whose glyphs sit at code positions of their own.
@@ -1954,16 +1910,6 @@ mod tests {
     }
 
     #[test]
-    fn the_extra_table_names_the_math_type_positions() {
-        assert_eq!(super::extra_code('\u{019B}'), Some(0x44));
-        assert_eq!(super::extra_code('\u{2113}'), Some(0x6C));
-        assert_eq!(super::extra_code('\u{210F}'), Some(0x68));
-        assert_eq!(super::extra_code('\u{2213}'), Some(0x6D));
-        assert_eq!(super::extra_code('\u{20D7}'), Some(0x72));
-        assert_eq!(super::extra_code('\u{1D465}'), None);
-    }
-
-    #[test]
     fn the_extra_face_takes_its_marks_from_the_extra_slot() {
         let dir = fixture(&[("mtextra.ttf", super::MATH_FONT)]);
         let faces = Faces::from_dir(&dir).expect("the faces load");
@@ -2121,32 +2067,45 @@ mod tests {
     }
 
     #[test]
-    fn an_extra_face_character_math_type_writes_as_a_symbol_takes_the_symbol_face() {
+    fn a_symbol_the_symbol_encoding_does_not_place_takes_the_extra_face() {
         let dir = fixture(&[
             ("symbol.ttf", super::MATH_FONT),
             ("mtextra.ttf", super::MATH_FONT),
         ]);
         let faces = Faces::from_dir(&dir).expect("the faces load");
-        let symbol = faces
-            .slot(super::Slot::Symbol)
-            .expect("the symbol slot is filled");
-        for ch in ['\u{2113}', '\u{210F}'] {
-            let (face, _) = faces.glyph(ch, Font::Extra).expect("the glyph resolves");
-            assert!(
-                std::ptr::eq(face, symbol),
-                "{ch:?} is written in the Symbol face, so the preview must draw it there"
-            );
-        }
-        // A mark MathType keeps in MT Extra still comes from that face.
         let extra = faces
             .slot(super::Slot::Extra)
             .expect("the extra slot is filled");
+        let symbol = faces
+            .slot(super::Slot::Symbol)
+            .expect("the symbol slot is filled");
+        // The Symbol encoding has no position for these, so MathType saves them in MT Extra.
+        // The preview draws them from that face whatever the tree calls the font.
+        for ch in ['\u{2113}', '\u{210F}', '\u{2213}', '\u{2218}', '\u{21A6}'] {
+            for font in [Font::Extra, Font::Upright] {
+                let (face, _) = faces.glyph(ch, font).expect("the glyph resolves");
+                assert!(
+                    std::ptr::eq(face, extra),
+                    "{ch:?} in {font:?} is saved in the extra face"
+                );
+            }
+        }
+        // A mark outside the symbol faces keeps the face its own font names, even when MT Extra
+        // places it, because that is how the writer records it.
+        for ch in ['\u{22EE}', '\u{22EF}', '\u{2195}'] {
+            let (face, _) = faces.glyph(ch, Font::Upright).expect("the glyph resolves");
+            assert!(
+                !std::ptr::eq(face, extra),
+                "{ch:?} is not written in the extra face"
+            );
+        }
+        // A symbol the Symbol encoding places keeps the Symbol face.
         let (face, _) = faces
-            .glyph('\u{20D7}', Font::Extra)
+            .glyph('\u{2211}', Font::Upright)
             .expect("the glyph resolves");
         assert!(
-            std::ptr::eq(face, extra),
-            "the vector mark did not take the MT Extra face"
+            std::ptr::eq(face, symbol),
+            "a large operator keeps the Symbol face"
         );
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -2311,20 +2270,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    #[test]
-    fn the_extra_table_names_the_letterlike_positions() {
-        assert_eq!(super::extra_code('\u{211D}'), Some(0xA1));
-        assert_eq!(super::extra_code('\u{2124}'), Some(0xA2));
-        assert_eq!(super::extra_code('\u{2102}'), Some(0xA3));
-        assert_eq!(super::extra_code('\u{211A}'), Some(0xA4));
-        assert_eq!(super::extra_code('\u{2115}'), Some(0xA5));
-        assert_eq!(
-            super::extra_code('\u{212C}'),
-            None,
-            "the face has no script B"
-        );
-    }
-
     /// A face installed on this machine, read the way a preview reads one.
     #[cfg(any(unix, windows))]
     fn installed_face(label: &str) -> Option<super::Face<'static>> {
@@ -2396,8 +2341,8 @@ mod tests {
                 "{ch:?} took another glyph"
             );
         }
-        for (ch, _) in super::MT_EXTRA_CODES {
-            let code = super::extra_code(*ch).expect("the table names the character");
+        for &(ch, _) in mt_core::faces::extra_positions() {
+            let code = super::extra_code(ch).expect("the table names the character");
             assert!(
                 super::legacy_glyph(&face, code).is_some(),
                 "{ch:?} at {code:#04X} is missing from the installed face"

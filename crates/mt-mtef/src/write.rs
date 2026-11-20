@@ -878,10 +878,15 @@ impl Writer<'_> {
 
     /// The character and typeface a tree character is written as.
     ///
-    /// A double-struck capital that Unicode already spells in the BMP is saved as that character
-    /// in the face MathType uses for characters its standard faces do not cover, because that is
-    /// what MathType writes for `\mathbb{R}` and its six siblings. Every other double-struck
-    /// letter has no BMP character, so it is written in the explicit Euclid Math Two face.
+    /// A letterlike symbol that Unicode spells in the BMP is saved as that character in the extra
+    /// face when that face places it, which is what MathType writes for `ℝ` and the other
+    /// letterlike symbols there. The extra face draws by position, so a symbol it does not place
+    /// takes the explicit letter face instead, with the private-use code and font position that
+    /// face names.
+    ///
+    /// A character record carries the code position its face places the character at, which is
+    /// how MathType draws the Symbol and extra faces. The position is the same for every record
+    /// of a character, so [`code_position`] supplies it from the face the record names.
     fn encoded_character(
         &self,
         ch: char,
@@ -891,25 +896,28 @@ impl Writer<'_> {
         if let Some((typeface, position)) = greek_face(ch, font) {
             return (ch, typeface, Some((ch as u16, position)));
         }
-        if let Some((code, bmp)) = math_alphabet(font, ch) {
-            if let Some(mapped) = bmp {
-                return (mapped, TF_MTEXTRA, None);
-            }
+        if let Some(mapped) = extra_letterlike(font, ch) {
+            return (mapped, TF_MTEXTRA, code_position(mapped, TF_MTEXTRA));
+        }
+        if let Some((code, _)) = math_alphabet(font, ch) {
             let typeface = self.typeface(ch, font, class);
             if typeface < 0 {
                 return (ch, typeface, Some((code, ch as u8)));
             }
         }
-        (ch, self.typeface(ch, font, class), None)
+        let typeface = self.typeface(ch, font, class);
+        (ch, typeface, code_position(ch, typeface))
     }
 
     /// The typeface a character is written with. A CJK character takes the CJK face MathType
     /// declares, which the fixed definition block names and style slot 12 points at; a bold or
     /// italic CJK character takes a style definition of the same font, written as a negative
-    /// typeface. Operators, relations and large operators outside ASCII use the Symbol face,
-    /// which is the face MathType draws them from. A digit in the upright face uses the Number
-    /// style, as MathType writes it. Every other face maps to its standard typeface, or to an
-    /// explicit font definition for faces without one.
+    /// typeface. Operators, relations and large operators outside ASCII use a symbol-encoded
+    /// face, which is the face MathType draws them from: the Symbol face when the Adobe Symbol
+    /// encoding places the character, and the extra face at that encoding's position when it does
+    /// not, as for `ℓ` and `ℏ`. A digit in the upright face uses the Number style, as MathType
+    /// writes it. Every other face maps to its standard typeface, or to an explicit font
+    /// definition for faces without one.
     fn typeface(&self, ch: char, font: Font, class: Class) -> i32 {
         if is_cjk(ch) {
             let bits = style_bits(font);
@@ -927,10 +935,13 @@ impl Writer<'_> {
         if ch.is_ascii_digit() && font == Font::Upright {
             return TF_NUMBER;
         }
-        // Operators and relations, like the large operator glyphs, are drawn from the Symbol
-        // face; the text face has no glyph for most of them.
+        // Operators and relations, like the large operator glyphs, are drawn from a
+        // symbol-encoded face; the text face has no glyph for most of them.
         if is_symbol_face(ch) {
-            return TF_SYMBOL;
+            return match symbol_position(ch) {
+                Some((Font::Extra, _)) => TF_MTEXTRA,
+                _ => TF_SYMBOL,
+            };
         }
         standard_typeface(font, class).unwrap_or_else(|| {
             let (name, bits) = explicit_font(font);
@@ -962,6 +973,28 @@ fn greek_face(ch: char, font: Font) -> Option<(i32, u8)> {
         _ => return None,
     };
     symbol_code(ch).map(|position| (typeface, position))
+}
+
+/// The BMP letterlike character a styled letter is written as, when the extra face places it.
+///
+/// `math_alphabet` gives the letterlike character Unicode has for the letter. The extra face
+/// draws by position, so a character it does not place takes the explicit letter face instead,
+/// with the private-use code. The writer and the font collection ask this one rule.
+fn extra_letterlike(font: Font, ch: char) -> Option<char> {
+    math_alphabet(font, ch)
+        .and_then(|(_, bmp)| bmp)
+        .filter(|&mapped| extra_code(mapped).is_some())
+}
+
+/// The code position a character record names, when the face it carries places the character.
+fn code_position(ch: char, typeface: i32) -> Option<(u16, u8)> {
+    let code = match typeface {
+        TF_SYMBOL => symbol_code(ch),
+        TF_MTEXTRA => extra_code(ch),
+        _ => None,
+    };
+    let mtcode = u16::try_from(ch as u32).ok()?;
+    code.map(|position| (mtcode, position))
 }
 
 /// The font index of a name the fixed definition block already declares.
@@ -1124,8 +1157,9 @@ fn collect_fonts(node: &Node, fonts: &mut Vec<(String, u8)>) {
     node.walk(&mut |node| match node {
         // A symbol-face character is written in the Symbol face whatever font the tree gives
         // it, so it needs no definition of its own. Neither does an upright CJK character,
-        // which is written in the CJK face, or a double-struck capital Unicode spells in the
-        // BMP, which is written as that character.
+        // which is written in the CJK face, or a letterlike symbol the extra face places, which
+        // is written as that character. A letterlike symbol the extra face does not place takes
+        // the explicit letter face, so its definition is recorded.
         Node::Char(ch) if is_cjk(ch.ch) => {
             let bits = style_bits(ch.font);
             if bits != 0 {
@@ -1133,8 +1167,7 @@ fn collect_fonts(node: &Node, fonts: &mut Vec<(String, u8)>) {
             }
         }
         Node::Char(ch) if !is_symbol_face(ch.ch) => {
-            let bmp = math_alphabet(ch.font, ch.ch).and_then(|(_, bmp)| bmp);
-            if bmp.is_none() {
+            if extra_letterlike(ch.font, ch.ch).is_none() {
                 collect_explicit_face(fonts, ch.font);
             }
         }
@@ -1148,9 +1181,7 @@ fn collect_fonts(node: &Node, fonts: &mut Vec<(String, u8)>) {
                     if bits != 0 {
                         push_font(fonts, CJK_NAME, bits);
                     }
-                } else if !is_symbol_face(ch)
-                    && math_alphabet(text.font, ch).is_none_or(|(_, bmp)| bmp.is_none())
-                {
+                } else if !is_symbol_face(ch) && extra_letterlike(text.font, ch).is_none() {
                     collect_explicit_face(fonts, text.font);
                 }
             }
