@@ -8,7 +8,7 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
 };
 use mt_mtef::{parse, parse_bare, write, write_bare};
 
@@ -826,4 +826,177 @@ fn corpus_size_is_reported() {
         "{exact} of {} corpus entries round trip exactly; the rest are documented exceptions",
         cases.len(),
     );
+}
+
+#[test]
+fn a_subscript_template_carries_the_script_size() {
+    let math = Math::new(Node::row([scripts(
+        Node::variable('x'),
+        Some(ch('0', Class::Ord, Font::Upright)),
+        None,
+    )]));
+    let bytes = write_bare(&math);
+
+    // The records MathType 7 writes for `x_0`: the template selector, the type size of the
+    // subscript, the subscript line, the empty superscript line, and the record that returns
+    // the enclosing material to full size.
+    let subscript = [
+        0x03, 0x00, 0x1B, 0x00, 0x00, // template 27
+        0x0B, // subscript type size
+        0x01, 0x00, // subscript line
+        0x02, 0x00, 0x88, 0x30, 0x00, // `0`
+        0x00, // end of the line
+        0x01, 0x01, // superscript line, not drawn
+        0x00, // end of the template
+        0x0A, // full type size
+        0x00, 0x00, // end of the equation line and of the equation
+    ];
+    assert!(
+        bytes.ends_with(&subscript),
+        "the subscript records match MathType's: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(read_back, math, "the tree survives the added records");
+}
+
+#[test]
+fn a_subscript_inside_a_subscript_steps_down_again() {
+    let math = Math::new(Node::row([scripts(
+        Node::variable('x'),
+        Some(scripts(
+            Node::variable('y'),
+            Some(ch('0', Class::Ord, Font::Upright)),
+            None,
+        )),
+        None,
+    )]));
+    let bytes = write_bare(&math);
+
+    // The inner template is set one size below the outer subscript, and each template returns
+    // the list around it to the size that list had.
+    let subscript = [
+        0x03, 0x00, 0x1B, 0x00, 0x00, // outer template 27
+        0x0B, // outer subscript type size
+        0x01, 0x00, // outer subscript line
+        0x02, 0x00, 0x83, 0x79, 0x00, // `y`
+        0x03, 0x00, 0x1B, 0x00, 0x00, // inner template 27
+        0x0C, // subscript of a subscript type size
+        0x01, 0x00, // inner subscript line
+        0x02, 0x00, 0x88, 0x30, 0x00, // `0`
+        0x00, // end of the inner line
+        0x01, 0x01, // inner superscript line, not drawn
+        0x00, // end of the inner template
+        0x0B, // back to the outer subscript type size
+        0x00, // end of the outer line
+        0x01, 0x01, // outer superscript line, not drawn
+        0x00, // end of the outer template
+        0x0A, // back to full type size
+        0x00, 0x00, // end of the equation line and of the equation
+    ];
+    assert!(
+        bytes.ends_with(&subscript),
+        "a nested subscript steps down and back up: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(read_back, math, "the tree survives the added records");
+}
+
+#[test]
+fn scripts_on_both_sides_share_the_slot_size_and_return_to_full() {
+    let math = Math::new(Node::row([
+        scripts(
+            Node::variable('x'),
+            Some(ch('0', Class::Ord, Font::Upright)),
+            Some(ch('2', Class::Ord, Font::Upright)),
+        ),
+        ch('+', Class::Bin, Font::Upright),
+        ch('1', Class::Ord, Font::Upright),
+    ]));
+    let bytes = write_bare(&math);
+
+    // Both slots of template 29 sit one size down, and the material after the template is back
+    // at full size.
+    let template = [0x03, 0x00, 0x1D, 0x00, 0x00, 0x0B, 0x01, 0x00];
+    assert!(
+        bytes
+            .windows(template.len())
+            .any(|window| window == template),
+        "both script slots are set at the script size: {bytes:02x?}"
+    );
+    let end = [0x01, 0x00, 0x02, 0x00, 0x88, 0x32, 0x00, 0x00, 0x00, 0x0A];
+    assert!(
+        bytes.windows(end.len()).any(|window| window == end),
+        "the template ends with a record that returns to full size: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(read_back, math, "the tree survives the added records");
+}
+
+#[test]
+fn a_subscript_in_a_script_sized_equation_steps_down_from_the_equation_preset() {
+    let mut math = Math::new(Node::row([scripts(
+        Node::variable('x'),
+        Some(ch('0', Class::Ord, Font::Upright)),
+        None,
+    )]));
+    math.style = MathStyle::Script;
+    let bytes = write_bare(&math);
+
+    // A slot one level below the equation preset, and a record that returns to that preset
+    // rather than to full size.
+    let subscript = [
+        0x03, 0x00, 0x1B, 0x00, 0x00, // template 27
+        0x0C, // subscript type size
+        0x01, 0x00, // subscript line
+        0x02, 0x00, 0x88, 0x30, 0x00, // `0`
+        0x00, // end of the line
+        0x01, 0x01, // superscript line, not drawn
+        0x00, // end of the template
+        0x0B, // back to the equation preset
+        0x00, 0x00, // end of the equation line and of the equation
+    ];
+    assert!(
+        bytes.ends_with(&subscript),
+        "the slot steps down from the equation preset: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(
+        read_back, math,
+        "the style and the tree survive the round trip"
+    );
+}
+
+#[test]
+fn a_superscript_template_carries_the_script_size() {
+    let math = Math::new(Node::row([scripts(
+        Node::variable('x'),
+        None,
+        Some(ch('2', Class::Ord, Font::Upright)),
+    )]));
+    let bytes = write_bare(&math);
+
+    // Template 28 draws only its superscript slot, which MathType still writes after the
+    // subscript line it leaves out.
+    let superscript = [
+        0x03, 0x00, 0x1C, 0x00, 0x00, // template 28
+        0x0B, // superscript type size
+        0x01, 0x01, // subscript line, not drawn
+        0x01, 0x00, // superscript line
+        0x02, 0x00, 0x88, 0x32, 0x00, // `2`
+        0x00, // end of the line
+        0x00, // end of the template
+        0x0A, // full type size
+        0x00, 0x00, // end of the equation line and of the equation
+    ];
+    assert!(
+        bytes.ends_with(&superscript),
+        "the superscript records match MathType's: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(read_back, math, "the tree survives the added records");
 }

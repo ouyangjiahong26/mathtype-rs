@@ -93,6 +93,7 @@ pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) 
         out: Vec::new(),
         fonts,
         prefs: preferences,
+        style: math.style,
     };
     writer.header();
     writer.definitions();
@@ -127,6 +128,9 @@ struct Writer<'a> {
     fonts: Vec<(String, u8)>,
     /// The equation preferences the stream declares.
     prefs: &'a Preferences,
+    /// The size preset of the material being written. It starts at the equation's preset and
+    /// steps down inside each script slot.
+    style: MathStyle,
 }
 
 impl Writer<'_> {
@@ -306,13 +310,13 @@ impl Writer<'_> {
                 match (&scripts.sub, &scripts.sup) {
                     (None, None) => {}
                     (Some(sub), None) => {
-                        self.template(27, 0, &[Slot::Node(sub), Slot::Absent], &[])
+                        self.script_template(27, 0, &[Slot::Node(sub), Slot::Absent]);
                     }
                     (None, Some(sup)) => {
-                        self.template(28, 0, &[Slot::Absent, Slot::Node(sup)], &[])
+                        self.script_template(28, 0, &[Slot::Absent, Slot::Node(sup)]);
                     }
                     (Some(sub), Some(sup)) => {
-                        self.template(29, 0, &[Slot::Node(sub), Slot::Node(sup)], &[]);
+                        self.script_template(29, 0, &[Slot::Node(sub), Slot::Node(sup)]);
                     }
                 }
             }
@@ -422,6 +426,7 @@ impl Writer<'_> {
             out: Vec::new(),
             fonts: self.fonts.clone(),
             prefs: self.prefs,
+            style: self.style,
         }
     }
 
@@ -510,11 +515,29 @@ impl Writer<'_> {
         lines: &[Slot<'_>],
         glyphs: &[Option<char>],
     ) {
+        self.template_sized(selector, variation, lines, glyphs, None);
+    }
+
+    /// Write a template record whose slots are set at `size`.
+    ///
+    /// MathType writes the type size of a template's slots after the template header and before
+    /// the first line, where it applies to the material inside them.
+    fn template_sized(
+        &mut self,
+        selector: u8,
+        variation: u32,
+        lines: &[Slot<'_>],
+        glyphs: &[Option<char>],
+        size: Option<MathStyle>,
+    ) {
         self.out.push(TAG_TMPL);
         self.out.push(0);
         self.out.push(selector);
         self.push_variation(variation);
         self.out.push(0);
+        if let Some(size) = size {
+            self.size(size);
+        }
         for slot in lines {
             self.write_line(slot);
         }
@@ -522,6 +545,16 @@ impl Writer<'_> {
             self.character(*ch, class_of_char(*ch), Font::Upright, Some(TF_EXPAND));
         }
         self.out.push(TAG_END);
+    }
+
+    /// Write a script template. Its slots are set one preset below the surrounding material, and
+    /// a size record after the template returns the surrounding list to its own preset.
+    fn script_template(&mut self, selector: u8, variation: u32, lines: &[Slot<'_>]) {
+        let outer = self.style;
+        self.style = outer.smaller();
+        self.template_sized(selector, variation, lines, &[], Some(self.style));
+        self.style = outer;
+        self.size(outer);
     }
 
     /// Write a line record. [`Slot::Absent`] writes a line that is not drawn.
@@ -946,6 +979,7 @@ mod tests {
             out: Vec::new(),
             fonts: Vec::new(),
             prefs: &DEFAULT_PREFERENCES,
+            style: MathStyle::Full,
         }
     }
 
