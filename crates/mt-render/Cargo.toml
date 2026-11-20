@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# MathType 的 Euclid 字体随仓库分发且不得对外再分发，发布包会带上这些字体文件。
+publish = false
 
 [dependencies]
 mt-core = { workspace = true }

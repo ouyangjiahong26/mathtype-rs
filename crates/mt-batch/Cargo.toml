@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# 依赖的 mt-render 因 MathType 字体不得再分发而不发布，本 crate 的 0.2.0 也就没有发布路径。
+publish = false
 
 [dependencies]
 mt-core.workspace = true
