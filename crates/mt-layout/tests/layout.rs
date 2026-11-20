@@ -42,6 +42,38 @@ fn lay(node: Node) -> LBox {
     layout(&Math::new(node), &ApproxMetrics, &style())
 }
 
+fn lay_with(node: Node, metrics: &dyn FontMetrics) -> LBox {
+    layout(&Math::new(node), metrics, &style())
+}
+
+/// Metrics whose spacing accents sit entirely above the baseline, like the shipped math faces.
+///
+/// `height` and `depth` keep the clamped meaning every other caller relies on; `ink_bounds`
+/// reports where the ink actually is.
+struct RaisedAccents;
+
+impl FontMetrics for RaisedAccents {
+    fn advance(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.advance(ch, font)
+    }
+
+    fn height(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.height(ch, font)
+    }
+
+    fn depth(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.depth(ch, font)
+    }
+
+    fn ink_bounds(&self, ch: char, font: Font) -> (f64, f64) {
+        if ch == '\u{02D9}' {
+            (0.55, 0.65)
+        } else {
+            ApproxMetrics.ink_bounds(ch, font)
+        }
+    }
+}
+
 fn walk<'a>(node: &'a LBox, visit: &mut impl FnMut(&'a LBox)) {
     visit(node);
     if let LBox::HBox { items, .. } | LBox::VBox { items, .. } = node {
@@ -786,6 +818,54 @@ fn accents_sit_above_the_base_with_a_gap() {
     // The narrow accent sits inside the base's width.
     close(hat.x, (5.0 - 0.4 * 10.0) / 2.0);
     assert!(hat.x > base.x);
+}
+
+#[test]
+fn accent_ink_keeps_one_gap_above_the_base() {
+    let boxes = lay_with(
+        Node::Accent(Box::new(Accent {
+            kind: AccentKind::Dot,
+            base: Node::variable('x'),
+            under: false,
+        })),
+        &RaisedAccents,
+    );
+    let dot = glyph(&boxes, '\u{02D9}');
+    let base = glyph(&boxes, 'x');
+    // `y` grows downwards, so the base's ink top is `height` above its baseline and the dot's
+    // ink bottom is its `ink_bounds` lower edge above its own baseline.
+    let base_ink_top = base.y - float(0.45);
+    let dot_ink_bottom = dot.y - 0.55 * dot.size;
+    close(base_ink_top - dot_ink_bottom, c::ACCENT_GAP * 10.0);
+    // The box grows to the dot's ink top, not just past its baseline.
+    close(
+        boxes.height(),
+        float(0.45) + c::ACCENT_GAP * 10.0 + (0.65 - 0.55) * 10.0,
+    );
+    close(boxes.depth(), 0.0);
+}
+
+#[test]
+fn under_accent_ink_keeps_one_gap_below_the_base() {
+    let boxes = lay_with(
+        Node::Accent(Box::new(Accent {
+            kind: AccentKind::Dot,
+            base: Node::variable('y'),
+            under: true,
+        })),
+        &RaisedAccents,
+    );
+    let dot = glyph(&boxes, '\u{02D9}');
+    let base = glyph(&boxes, 'y');
+    // The approximation gives `y` a 0.2 em descender.
+    let base_ink_bottom = base.y + float(0.2);
+    let dot_ink_top = dot.y - 0.65 * dot.size;
+    close(dot_ink_top - base_ink_bottom, c::ACCENT_GAP * 10.0);
+    close(boxes.height(), float(0.45));
+    close(
+        boxes.depth(),
+        float(0.2) + c::ACCENT_GAP * 10.0 + (0.65 - 0.55) * 10.0,
+    );
 }
 
 #[test]
