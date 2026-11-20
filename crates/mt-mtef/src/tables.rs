@@ -58,6 +58,7 @@ pub(crate) const TF_FUNCTION: i32 = 2;
 pub(crate) const TF_VARIABLE: i32 = 3;
 pub(crate) const TF_NUMBER: i32 = 8;
 pub(crate) const TF_LCGREEK: i32 = 4;
+pub(crate) const TF_UCGREEK: i32 = 5;
 pub(crate) const TF_SYMBOL: i32 = 6;
 pub(crate) const TF_VECTOR: i32 = 7;
 pub(crate) const TF_MTEXTRA: i32 = 11;
@@ -254,6 +255,7 @@ fn euclid_font(lower: &str, bold: bool, italic: bool) -> Font {
 pub(crate) fn style_font(typeface: i32) -> Font {
     match typeface {
         TF_VARIABLE | TF_LCGREEK => Font::Italic,
+        TF_UCGREEK => Font::Upright,
         TF_SYMBOL => Font::Symbol,
         TF_VECTOR => Font::Bold,
         TF_MTEXTRA => Font::Extra,
@@ -288,7 +290,7 @@ pub(crate) fn standard_typeface(font: Font, class: Class) -> Option<i32> {
 // --------------------------------------------------------------------------- classes
 
 pub(crate) use mt_core::faces::{
-    class_of_char, extra_letter, extra_symbol, is_cjk, is_symbol_face,
+    class_of_char, extra_letter, extra_symbol, is_cjk, is_symbol_face, symbol_code,
 };
 
 /// The atom class of a character read from a stream.

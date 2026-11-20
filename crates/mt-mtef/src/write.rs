@@ -89,6 +89,7 @@ pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) 
     let mut fonts = Vec::new();
     let body = applied_fonts(&math.body);
     let preferences = preferences_with_cjk(preferences, &body);
+    let preferences = preferences_with_greek(&preferences, &body);
     collect_fonts(&body, &mut fonts);
     let mut writer = Writer {
         out: Vec::new(),
@@ -106,6 +107,69 @@ pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) 
 
 /// The font definition the fixed block declares for the CJK face, by one-based index.
 const CJK_FONT: usize = 5;
+
+/// The font definition the fixed block declares for the Symbol face, by one-based index.
+const SYMBOL_FONT: usize = 2;
+
+/// The preferences a stream declares: the caller's, with the Greek style slots pointing at the
+/// Symbol font definition when the equation draws Greek in one of those styles.
+///
+/// A character record in the lower- or upper-case Greek style names the glyph's position in the
+/// Symbol encoding, so the slot it names has to resolve to that face. A style preset fills the
+/// Greek slot with the face the preview draws Greek with, which is usually Times New Roman
+/// italic; the record would then put a Symbol position on a Latin glyph.
+fn preferences_with_greek<'a>(
+    preferences: &'a Preferences,
+    body: &Node,
+) -> std::borrow::Cow<'a, Preferences> {
+    let styles = [
+        (TF_LCGREEK as usize, STYLE_ITALIC),
+        (TF_UCGREEK as usize, 0),
+    ];
+    let style = |bits: u8| StyleDef {
+        font: Some(SYMBOL_FONT),
+        style: bits,
+    };
+    if !uses_greek_face(body)
+        || styles
+            .iter()
+            .all(|&(slot, bits)| preferences.styles.get(slot - 1) == Some(&style(bits)))
+    {
+        return std::borrow::Cow::Borrowed(preferences);
+    }
+    let mut owned = preferences.clone();
+    if owned.styles.len() < TF_UCGREEK as usize {
+        owned
+            .styles
+            .resize(TF_UCGREEK as usize, StyleDef::default());
+    }
+    for (slot, bits) in styles {
+        owned.styles[slot - 1] = style(bits);
+    }
+    std::borrow::Cow::Owned(owned)
+}
+
+/// Whether the tree draws a character in one of the Greek styles.
+fn uses_greek_face(node: &Node) -> bool {
+    let mut found = false;
+    node.walk(&mut |node| match node {
+        Node::Char(ch) => found |= greek_face(ch.ch, ch.font).is_some(),
+        Node::Text(text) => {
+            found |= text
+                .text
+                .chars()
+                .any(|ch| greek_face(ch, text.font).is_some());
+        }
+        // An error node is written as its text in the upright face.
+        Node::Error(text) => {
+            found |= text
+                .chars()
+                .any(|ch| greek_face(ch, Font::Upright).is_some());
+        }
+        _ => {}
+    });
+    found
+}
 
 /// The preferences a stream declares: the caller's, with style slot 12 pointing at the CJK font
 /// definition when the equation draws a CJK character.
@@ -824,6 +888,9 @@ impl Writer<'_> {
         class: Class,
         font: Font,
     ) -> (char, i32, Option<(u16, u8)>) {
+        if let Some((typeface, position)) = greek_face(ch, font) {
+            return (ch, typeface, Some((ch as u16, position)));
+        }
         if let Some((code, bmp)) = math_alphabet(font, ch) {
             if let Some(mapped) = bmp {
                 return (mapped, TF_MTEXTRA, None);
@@ -875,6 +942,26 @@ impl Writer<'_> {
             -(index as i32)
         })
     }
+}
+
+/// The Greek style and legacy position a Greek character is written with.
+///
+/// MathType keeps Greek letters in the lower- and upper-case Greek styles, whose faces hold the
+/// Symbol font's glyphs at its legacy positions. A character record for those faces names the
+/// position because they do not map every Greek code point: the variable face has no position for
+/// the straight phi U+03D5, which is where MathType drew a missing glyph. The upper-case style is
+/// upright, so a Greek capital takes it only in the upright face, and the lower-case style is
+/// italic.
+fn greek_face(ch: char, font: Font) -> Option<(i32, u8)> {
+    let code = ch as u32;
+    let uppercase = (0x0391..=0x03A9).contains(&code);
+    let lowercase = (0x03B1..=0x03C9).contains(&code) || matches!(code, 0x03D1 | 0x03D5 | 0x03D6);
+    let typeface = match (uppercase, lowercase, font) {
+        (true, _, Font::Upright) => TF_UCGREEK,
+        (false, true, Font::Italic) => TF_LCGREEK,
+        _ => return None,
+    };
+    symbol_code(ch).map(|position| (typeface, position))
 }
 
 /// The font index of a name the fixed definition block already declares.
@@ -1292,6 +1379,131 @@ mod tests {
             let read = crate::parse(&bytes).expect("the written stream is readable");
             assert_eq!(crate::write(&read), bytes, "{font:?} round trips");
         }
+    }
+
+    #[test]
+    fn greek_letters_use_the_greek_faces_and_positions() {
+        // The lower- and upper-case Greek styles draw from the Symbol font, so the record names
+        // the glyph's legacy position. MathType has no position for the straight phi in the
+        // variable face, which is why it drew a missing glyph before this.
+        for (ch, font, record) in [
+            (
+                '\u{03D5}',
+                Font::Italic,
+                [0x02, 0x04, 0x84, 0xD5, 0x03, 0x6A],
+            ),
+            (
+                '\u{03C6}',
+                Font::Italic,
+                [0x02, 0x04, 0x84, 0xC6, 0x03, 0x66],
+            ),
+            (
+                '\u{0393}',
+                Font::Upright,
+                [0x02, 0x04, 0x85, 0x93, 0x03, 0x47],
+            ),
+        ] {
+            let math = Math::new(Node::row([Node::Char(Char {
+                ch,
+                class: Class::Ord,
+                font,
+            })]));
+            let bytes = stream(&math);
+            assert!(
+                bytes.windows(record.len()).any(|window| window == record),
+                "{ch:?} in {font:?} is not written as the Greek face record: {bytes:02x?}"
+            );
+            let read = crate::parse(&bytes).expect("the written stream is readable");
+            assert_eq!(
+                crate::write(&read),
+                bytes,
+                "{ch:?} in {font:?} does not round trip"
+            );
+            let Node::Row(row) = &read.body else {
+                panic!("expected a row, got {:?}", read.body);
+            };
+            match row.first() {
+                Some(Node::Char(read)) => {
+                    assert_eq!(read.ch, ch, "{ch:?} reads back as another character");
+                    assert_eq!(read.font, font, "{ch:?} reads back in another face");
+                }
+                other => panic!("expected a character, got {other:?}"),
+            }
+        }
+
+        // The hook upsilon is a Greek symbol rather than a lower-case letter, so it keeps the
+        // face the tree names instead of the lower-case Greek style.
+        let hooked = Math::new(Node::row([Node::Char(Char {
+            ch: '\u{03D2}',
+            class: Class::Ord,
+            font: Font::Italic,
+        })]));
+        let bytes = stream(&hooked);
+        assert!(
+            bytes
+                .windows(5)
+                .any(|window| window == [0x02, 0x00, 0x83, 0xD2, 0x03]),
+            "the hook upsilon keeps the variable face: {bytes:02x?}"
+        );
+    }
+
+    #[test]
+    fn the_greek_styles_name_the_symbol_face_under_a_preset() {
+        // A style preset fills the Greek slot with the face the preview draws Greek with, which
+        // is Times New Roman italic. The recorded position belongs to the Symbol face, so the
+        // stream has to declare that face for both Greek slots.
+        let mut preferences = default_preferences();
+        preferences.styles[3] = StyleDef {
+            font: Some(1),
+            style: STYLE_ITALIC,
+        };
+        preferences.styles[4] = StyleDef {
+            font: Some(1),
+            style: 0,
+        };
+        let math = Math::new(Node::row([Node::Char(Char {
+            ch: '\u{03D5}',
+            class: Class::Ord,
+            font: Font::Italic,
+        })]));
+        let bytes = crate::write_with_preferences(&math, &preferences);
+        let read = crate::read(&bytes).expect("the written stream is readable");
+        assert_eq!(
+            read.header.preferences.styles[3],
+            StyleDef {
+                font: Some(2),
+                style: STYLE_ITALIC
+            },
+            "the lower-case Greek slot names the Symbol definition"
+        );
+        assert_eq!(
+            read.header.preferences.styles[4],
+            StyleDef {
+                font: Some(2),
+                style: 0
+            },
+            "the upper-case Greek slot names the Symbol definition"
+        );
+    }
+
+    #[test]
+    fn an_equation_without_greek_keeps_the_callers_style_table() {
+        // Only a stream that draws Greek may redirect the Greek slots. An equation without
+        // Greek leaves the caller's table alone, as the CJK slot does.
+        let mut preferences = default_preferences();
+        preferences.styles[3] = StyleDef {
+            font: Some(1),
+            style: STYLE_ITALIC,
+        };
+        preferences.styles[4] = StyleDef {
+            font: Some(1),
+            style: 0,
+        };
+        let math = Math::new(Node::row([Node::variable('x')]));
+        let bytes = crate::write_with_preferences(&math, &preferences);
+        let read = crate::read(&bytes).expect("the written stream is readable");
+        assert_eq!(read.header.preferences.styles[3], preferences.styles[3]);
+        assert_eq!(read.header.preferences.styles[4], preferences.styles[4]);
     }
 
     #[test]

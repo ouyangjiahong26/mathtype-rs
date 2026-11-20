@@ -1025,6 +1025,12 @@ impl<'a> Parser<'a> {
     /// The face a typeface names, resolved through the font definitions of the stream.
     fn font_of(&self, typeface: i32) -> Font {
         if typeface >= 0 {
+            // The lower- and upper-case Greek styles are roles of their own: the tree keeps
+            // Greek as italic and upright characters, so the face the stream gives those slots
+            // does not decide the character's font.
+            if typeface == TF_LCGREEK || typeface == TF_UCGREEK {
+                return style_font(typeface);
+            }
             let index = usize::try_from(typeface).unwrap_or(0);
             let style = index
                 .checked_sub(1)

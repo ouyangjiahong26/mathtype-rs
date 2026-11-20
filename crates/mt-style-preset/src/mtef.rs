@@ -24,6 +24,10 @@ use crate::{PresetSizes, StylePreset, number};
 /// The typesize table's full, script and script-script entries become the preset's; the style
 /// slots follow the preset's seven functional styles in typeface order; everything the preset
 /// does not model keeps [`mt_mtef::default_preferences`].
+///
+/// A stream holding Greek letters declares the Symbol definition in both Greek slots, because
+/// the character records carry Symbol positions. Reading such a stream back therefore imports
+/// `greek` as the Symbol face, not as the preset's own face.
 pub fn to_preferences(preset: &StylePreset) -> Preferences {
     let mut preferences = mt_mtef::default_preferences();
     let sizes = [
@@ -271,6 +275,33 @@ mod tests {
         let preset = from_preferences(&preferences);
         assert!((preset.sizes.full - 0.5 * 72.0 / 2.54).abs() < 1e-9);
         assert!((preset.sizes.script - preset.sizes.full * 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_greek_letter_names_the_symbol_face_under_every_preset() {
+        // The preset's Greek slot is the face the preview draws Greek with, while the character
+        // record names a position in the Symbol encoding. The stream must declare the Symbol
+        // definition for both Greek slots, whatever the preset says.
+        let math = mt_core::Math::new(mt_core::Node::row([mt_core::Node::Char(mt_core::Char {
+            ch: '\u{03D5}',
+            class: mt_core::Class::Ord,
+            font: Font::Italic,
+        })]));
+        for preset in builtins() {
+            let stream = mt_mtef::write_with_preferences(&math, &to_preferences(preset));
+            let read = mt_mtef::read(&stream).expect("the stream must read back");
+            for (index, style) in [(3, 2), (4, 0)] {
+                assert_eq!(
+                    read.header.preferences.styles[index],
+                    StyleDef {
+                        font: Some(2),
+                        style
+                    },
+                    "{}: the Greek slot must name the Symbol definition",
+                    preset.name
+                );
+            }
+        }
     }
 
     #[test]
