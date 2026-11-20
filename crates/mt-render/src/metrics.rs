@@ -27,7 +27,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 use mt_core::{Font, is_symbol_face};
-use mt_layout::{FontMetrics, math_base, math_variant};
+use mt_layout::{FontMetrics, GlyphVariant, math_base, math_variant};
 use ttf_parser::{Face, GlyphId, PlatformId};
 
 /// Bundled open-licensed math font, the same face the editor draws with.
@@ -644,6 +644,30 @@ impl Faces {
         self.main.glyph_index(ch).map(|glyph| (&self.main, glyph))
     }
 
+    /// The face and glyph `ch` is drawn with at vertical size variant `level`.
+    ///
+    /// `level` 0 is the base shape. Other levels index the vertical constructions of the face's
+    /// OpenType MATH table, which is where a math font keeps its prepared taller delimiters and
+    /// radicals. A face without that table, or an unknown level, draws the base shape.
+    pub fn glyph_variant(
+        &self,
+        ch: char,
+        font: Font,
+        level: u16,
+    ) -> Option<(&Face<'static>, GlyphId)> {
+        let (face, base) = self.glyph(ch, font)?;
+        if level == 0 {
+            return Some((face, base));
+        }
+        let Some(construction) = vertical_construction(face, base) else {
+            return Some((face, base));
+        };
+        match construction.variants.get(level - 1) {
+            Some(variant) => Some((face, variant.variant_glyph)),
+            None => Some((face, base)),
+        }
+    }
+
     /// The glyph `ch` takes in the Symbol face, when that face is filled and carries the character.
     fn symbol_face_glyph(&self, ch: char) -> Option<(&Face<'static>, GlyphId)> {
         let face = self.slot(Slot::Symbol)?;
@@ -1228,6 +1252,49 @@ impl FontMetrics for FaceMetrics {
     fn math_leading(&self) -> f64 {
         self.math_leading
     }
+
+    fn variant_count(&self, ch: char, font: Font) -> u16 {
+        let Some((face, glyph)) = self.faces.glyph(ch, font) else {
+            return 0;
+        };
+        vertical_construction(face, glyph).map_or(0, |construction| construction.variants.len())
+    }
+
+    fn variant(&self, ch: char, font: Font, level: u16) -> Option<GlyphVariant> {
+        if level == 0 {
+            return None;
+        }
+        let (face, glyph) = self.faces.glyph_variant(ch, font, level)?;
+        variant_metrics(face, glyph)
+    }
+}
+
+/// The vertical variant construction of `glyph` in the face's OpenType MATH table, when the face
+/// offers prepared taller shapes for it.
+fn vertical_construction(
+    face: &Face<'static>,
+    glyph: GlyphId,
+) -> Option<ttf_parser::math::GlyphConstruction<'static>> {
+    face.tables()
+        .math?
+        .variants?
+        .vertical_constructions
+        .get(glyph)
+}
+
+/// Advance and ink extents of one glyph, in em units, for a vertical size variant.
+fn variant_metrics(face: &Face<'static>, glyph: GlyphId) -> Option<GlyphVariant> {
+    let units = f64::from(face.units_per_em());
+    if units <= 0.0 {
+        return None;
+    }
+    let advance = f64::from(face.glyph_hor_advance(glyph)?) / units;
+    let bounds = face.glyph_bounding_box(glyph)?;
+    Some(GlyphVariant {
+        advance,
+        height: (f64::from(bounds.y_max) / units).max(0.0),
+        depth: (-f64::from(bounds.y_min) / units).max(0.0),
+    })
 }
 
 #[cfg(test)]

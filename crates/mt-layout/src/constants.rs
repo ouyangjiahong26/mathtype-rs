@@ -87,12 +87,6 @@ pub const BIG_OP_SCALE_INTEGRAL: f64 = 1.15;
 // Delimiters, radicals and accents that grow
 // ---------------------------------------------------------------------------------------------
 
-/// Delimiter and radical sizes tried in order; the first one tall enough is used.
-///
-/// When even the last entry is too short the glyph keeps that size and is stretched vertically
-/// instead, so that the stretch does not fatten the stroke of an already enlarged glyph.
-pub const TALL_GLYPH_SCALES: [f64; 6] = [1.0, 1.2, 1.45, 1.8, 2.2, 2.8];
-
 /// How far a delimiter is moved back towards the body it encloses.
 pub const FENCE_KERN: f64 = 0.05;
 

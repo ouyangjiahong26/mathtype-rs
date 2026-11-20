@@ -28,6 +28,11 @@ pub fn view_box(root: &Box, style: &LayoutStyle) -> (f64, f64, f64, f64) {
 /// This is the text-based preview: every glyph is a `<text>` element set in an installed math
 /// font, so the result stays selectable and searchable. Use `mt_render::render_svg` for an
 /// exported picture whose glyphs are outlines and do not depend on an installed font.
+///
+/// A `<text>` element names a character, not an OpenType MATH size variant. A delimiter or radical
+/// that the layout grew through a size variant is therefore drawn at the base shape's size here,
+/// smaller than the height its box reserved. A glyph that grew by vertical stretch keeps that
+/// stretch. Use `mt_render::render_svg` for an exported picture that draws the chosen variant.
 pub fn to_svg(root: &Box, style: &LayoutStyle) -> String {
     let (x, y, width, height) = view_box(root, style);
     let mut svg = String::new();
@@ -64,6 +69,9 @@ fn write_box(svg: &mut String, node: &Box) {
             y,
             size,
             yscale,
+            // A text element has no way to name a MATH size variant. `yscale` still applies the
+            // fallback stretch of a face that had no variant.
+            variant: _,
         } => {
             let (x, y, size) = (number(*x), number(*y), number(*size));
             svg.push_str(&format!("<text x=\"{x}\" y=\"{y}\" font-size=\"{size}\""));

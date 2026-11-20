@@ -31,8 +31,10 @@ pub enum Box {
     ///
     /// `size` is the font size in points. `yscale` is the vertical stretch factor applied about
     /// the anchor: 1.0 for ordinary glyphs, larger for delimiters and radicals that had to grow
-    /// beyond the largest glyph of the size table. Horizontal stretch is expressed through
-    /// `size` instead, so that a stretched glyph keeps its proportions.
+    /// beyond the tallest shape the face offers. `variant` selects the vertical size variant of
+    /// the glyph: 0 is the base shape, `n` is the nth variant of the face's OpenType MATH table.
+    /// The advance comes from the chosen shape, and the glyph is never scaled horizontally, so
+    /// its strokes keep the weight of the face.
     Glyph {
         ch: char,
         font: Font,
@@ -40,6 +42,7 @@ pub enum Box {
         y: f64,
         size: f64,
         yscale: f64,
+        variant: u16,
     },
     /// Filled rectangle, spanning `x .. x + width` horizontally and
     /// `y - height .. y + depth` vertically. `dashed` marks the placeholder of an empty slot.

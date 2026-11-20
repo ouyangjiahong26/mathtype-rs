@@ -38,7 +38,7 @@ mod variants;
 
 pub use boxed::Box;
 pub use layout::{RowAnchor, layout, layout_with_anchors};
-pub use metrics::{ApproxMetrics, FontMetrics};
+pub use metrics::{ApproxMetrics, FontMetrics, GlyphVariant};
 pub use spacing::Spacing;
 pub use style::{LayoutStyle, StyleFonts};
 pub use svg::{to_svg, view_box};
