@@ -118,7 +118,7 @@ fn digit_variant(ch: char, font: Font) -> char {
 /// Α..Ψ with Ω at `U+03A9`; the small letters `U+03B1..=U+03C9` are contiguous.
 fn greek_variant(ch: char, font: Font) -> char {
     let code = ch as u32;
-    let capital = (0x0391..=0x03A1).contains(&code) || code == 0x03A9;
+    let capital = (0x0391..=0x03A1).contains(&code) || (0x03A3..=0x03A9).contains(&code);
     let lower = (0x03B1..=0x03C9).contains(&code);
     if !capital && !lower {
         return ch;
@@ -168,13 +168,12 @@ pub fn math_base(ch: char) -> Option<char> {
             continue;
         };
         if offset < 25 {
-            // The capitals Α..Ψ then Σ..Ω; the alphabet skips the codepoint U+03A2 never used.
-            let greek = if offset <= 16 {
-                0x0391 + offset
-            } else {
-                0x0392 + offset
-            };
-            return char::from_u32(greek);
+            // The capitals Α..Ρ then Σ..Ω. Offset 17 is the capital theta symbol, which has no
+            // plain capital in that run, so it has no base to return.
+            if offset == 17 {
+                return None;
+            }
+            return char::from_u32(0x0391 + offset);
         }
         if (26..51).contains(&offset) {
             return char::from_u32(0x03B1 + offset - 26);
@@ -308,6 +307,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn bold_greek_capitals_round_trip_to_their_base_character() {
+        for font in [
+            Font::Bold,
+            Font::BoldItalic,
+            Font::SansSerifBold,
+            Font::SansSerifBoldItalic,
+        ] {
+            for ch in ('Α'..='Ρ').chain(['Σ', 'Τ', 'Υ', 'Φ', 'Χ', 'Ψ', 'Ω']) {
+                assert_eq!(
+                    math_base(math_variant(ch, font)),
+                    Some(ch),
+                    "{ch} in {font:?}"
+                );
+            }
+        }
+        assert_eq!(math_base('\u{1D6B9}'), None, "capital theta symbol");
     }
 
     #[test]

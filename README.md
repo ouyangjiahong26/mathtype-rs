@@ -181,7 +181,7 @@ cargo build --release
 ```
 
 - Rust 1.85 及以上，edition 2024。
-- 数学字体 Latin Modern Math 与 MathType 的 Euclid 字母面随 `mt-render` 一同分发，排版与渲染不需要本机装字体。MathType 字体的来源与使用范围见 `crates/mt-render/assets/fonts/mathtype/NOTICE`。其余字体运行时从本机读取。
+- 数学字体 Latin Modern Math、MathType 的 Euclid 字母面随 `mt-render` 一同分发，作为排版与渲染的保底。正文、无衬线、等宽、Symbol、MT Extra 字体运行时从本机读取，取不到时回退 Latin Modern Math。MathType 字体的来源与使用范围见 `crates/mt-render/assets/fonts/mathtype/NOTICE`。
 - 图形编辑器需要桌面环境与 OpenGL，Linux 上走 Wayland 或 X11。
 - `apps/word-addin` 与 `apps/ole-server` 只在 Windows 编译，Linux 工作区构建时它们是空 crate。
 - 跑完整测试需要 `soffice`（LibreOffice）：`mt-docx` 与 `mt-html` 的交叉验证、`mt-render` 的 EMF 测试都用它做参考实现。Debian 与 Ubuntu 上装 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`。
@@ -214,7 +214,11 @@ mathtype '\sqrt{x^2+1}' --to mathml
 mathtype '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 ```
 
-18 磅、每点 3 设备像素时写出 353 × 138 像素的 PNG。`--help` 打印完整用法。`svg` 与 `png`、`emf`、`eps` 一样以字形轮廓输出，不含 `<text>` 文本节点，依赖文本节点的下游脚本需要调整。预览默认使用仓库内置的 Latin Modern Math 与 MathType Euclid 字母面。设置 `MATHTYPE_RS_FONT_DIR` 指向含 `eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf` 的目录可覆盖内置字母面，目录不完整时回退内置字体。编辑器画布不受这些设置影响，仍用 Latin Modern 绘制。
+18 磅、每点 3 设备像素时，PNG 的像素尺寸随本机可用的预览字体变化。`--help` 打印完整用法。`svg` 与 `png`、`emf`、`eps` 一样以字形轮廓输出，不含 `<text>` 文本节点，依赖文本节点的下游脚本需要调整。
+预览的变量、正文用本机的 Times New Roman，无衬线、等宽、符号、补充记号分别用 Arial、Courier New、Symbol、MT Extra，手写体、双线体、哥特体用仓库内置的 MathType Euclid 字母面，全部取不到时回退仓库内置的 Latin Modern Math。
+设置 `MATHTYPE_RS_FONT_DIR` 指向存放字体的目录可覆盖对应字面。
+Euclid 面为 `eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`，正文为 `times.ttf`、`timesi.ttf`、`timesbd.ttf`、`timesbi.ttf`，无衬线为 `arial.ttf`、`ariali.ttf`、`arialbd.ttf`、`arialbi.ttf`，另有 `cour.ttf`、`symbol.ttf`、`mtextra.ttf`。
+文件名大小写不敏感，缺少的文件只影响对应字面。编辑器画布不受这些设置影响，仍用 Latin Modern 绘制。
 
 ### 文档级批处理
 

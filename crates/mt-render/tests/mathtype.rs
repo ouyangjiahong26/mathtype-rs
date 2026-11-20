@@ -2,7 +2,7 @@
 
 use mt_core::{Class, Font, Frac, Math, Node};
 use mt_layout::{Box as LBox, LayoutStyle, layout, math_variant};
-use mt_render::metrics::{FaceMetrics, MATH_FONT};
+use mt_render::metrics::{FaceMetrics, Faces, MATH_FONT};
 use mt_render::{Image, RenderOptions, image_size, render, render_emf, render_png, render_svg};
 
 fn style() -> LayoutStyle {
@@ -215,6 +215,43 @@ fn latin_modern_alone_keeps_the_variant_glyph_as_fallback() {
         image.rgba.iter().any(|byte| *byte != 0),
         "the fallback drew ink"
     );
+}
+
+#[test]
+fn a_text_face_supplies_the_width_and_pixels() {
+    let dir = std::env::temp_dir().join(format!("mt-render-text-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the fixture directory is created");
+    std::fs::write(dir.join("times.ttf"), MATH_FONT).expect("the upright face is written");
+    std::fs::write(dir.join("timesi.ttf"), MATH_FONT).expect("the italic face is written");
+    let faces = Faces::from_dir(&dir).expect("the faces load");
+    let metrics = FaceMetrics::from_faces(faces);
+    let italic = metrics
+        .faces()
+        .text_face(Font::Italic)
+        .expect("the italic face loads");
+    let glyph = italic.glyph_index('x').expect("the face carries x");
+    let expected = f64::from(italic.glyph_hor_advance(glyph).expect("x has an advance"))
+        / f64::from(italic.units_per_em())
+        * style().size;
+    let tree = boxes(&letter('x', Font::Italic), &metrics);
+    assert!(
+        (tree.width() - expected).abs() < 1e-9,
+        "x width was {}, expected {expected}",
+        tree.width()
+    );
+    let latin = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled font parses");
+    let options = RenderOptions {
+        scale: 4.0,
+        ..RenderOptions::default()
+    };
+    let after = render(&tree, &style(), metrics.faces(), &options);
+    let before = render(&tree, &style(), latin.faces(), &options);
+    assert!(
+        (after.width, after.height) != (before.width, before.height)
+            || differing_pixels(&after, &before) > 20,
+        "the text face did not change the picture"
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

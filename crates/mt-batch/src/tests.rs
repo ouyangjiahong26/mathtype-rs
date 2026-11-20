@@ -4,7 +4,7 @@
 //! Math plus two paragraphs of broken OLE objects (a real `w:object` run whose data part is
 //! garbage), and the relationship part the objects' `r:id`s hang from.
 
-use std::io::Write;
+use std::io::{Read, Write};
 
 use crate::{Entry, Failure, Mode, Options, PlanStats, Progress, Report, TargetFormat, plan, run};
 use mt_docx::Document;
@@ -368,42 +368,94 @@ fn replace_mode_to_png_embeds_pictures() {
     drop(dir);
 }
 
+/// The half-points the first picture is lowered by, if the document carries one.
+fn picture_lowering(xml: &str) -> Option<i32> {
+    let rest = xml.split_once("<w:position w:val=\"")?.1;
+    rest.split_once('"')?.0.parse().ok()
+}
+
+/// The extent the first inline picture carries, in English Metric Units.
+fn picture_extent(xml: &str) -> Option<(u32, u32)> {
+    let rest = xml.split_once("<wp:extent cx=\"")?.1;
+    let (width, rest) = rest.split_once("\" cy=\"")?;
+    let (height, _) = rest.split_once('"')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
+}
+
+/// The half-points the pipeline should lower `source` by, from the same layout and faces.
+fn expected_lowering(source: &str, options: &Options) -> i32 {
+    let math = mt_tex::parse(source).unwrap();
+    let metrics = mt_render::metrics::FaceMetrics::load();
+    let style = mt_layout::LayoutStyle::display(options.size);
+    let tree = mt_layout::layout(&math, &metrics, &style);
+    let render = mt_render::RenderOptions {
+        scale: options.dpi / 72.0,
+        ..Default::default()
+    };
+    let picture = mt_render::image_metrics(&tree, &style, metrics.faces(), &render);
+    let baseline_emu = (picture.baseline * crate::EMU_PER_POINT).round() as u32;
+    // `w:position` counts half-points of 6350 EMU and rounds to the nearest one.
+    ((baseline_emu + 6350 / 2) / 6350) as i32
+}
+
+/// The pixel size of the first PNG embedded in `docx`.
+fn first_picture_size(docx: &[u8]) -> (u32, u32) {
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(docx)).expect("the document is a zip");
+    let name = (0..archive.len())
+        .map(|index| {
+            archive
+                .by_index(index)
+                .unwrap()
+                .name()
+                .expect("the entry has a name")
+                .into_owned()
+        })
+        .find(|name| name.starts_with("word/media/") && name.ends_with(".png"))
+        .expect("a picture is embedded");
+    let mut picture = archive.by_name(&name).expect("the picture opens");
+    let mut header = [0_u8; 24];
+    picture
+        .read_exact(&mut header)
+        .expect("the picture header is complete");
+    assert_eq!(&header[..8], b"\x89PNG\r\n\x1a\n", "not a PNG");
+    (
+        u32::from_be_bytes(header[16..20].try_into().unwrap()),
+        u32::from_be_bytes(header[20..24].try_into().unwrap()),
+    )
+}
+
 /// An inline picture is lowered far enough that the equation's own baseline meets the text
 /// baseline: the offset is the layout depth plus the bottom padding, and differs per formula.
+/// The expected half-points come from the same layout and faces in this process, so the test
+/// keeps each formula's own value without pinning one host's fonts.
 #[test]
 fn inline_pictures_are_lowered_by_the_formula_baseline() {
-    // (source, `w:position` half-points, picture size in EMU at 300 dpi)
-    for (source, position, extent) in [
-        ("T", "-7", (201_168, 195_072)),
-        ("g", "-12", (164_592, 192_024)),
-        ("x_0", "-11", (240_792, 185_928)),
-    ] {
+    for source in ["T", "g", "x_0"] {
         let bytes = inline_formula_fixture(source);
         let dir = temp_dir("baseline");
-        let outcome = run(
-            &bytes,
-            &options(TargetFormat::Png, Mode::Replace, &dir),
-            &mut keep_going,
-        )
-        .unwrap();
-        let doc = Document::open(&outcome.docx.unwrap()).unwrap();
+        let options = options(TargetFormat::Png, Mode::Replace, &dir);
+        let outcome = run(&bytes, &options, &mut keep_going).unwrap();
+        let docx = outcome.docx.unwrap();
+        let doc = Document::open(&docx).unwrap();
         let xml = doc.document_xml().to_owned();
         assert!(
             doc.equations().is_empty(),
             "{source} is still a formula: {xml}"
         );
-        assert!(
-            xml.contains(&format!(
-                "<w:rPr><w:position w:val=\"{position}\"/></w:rPr>"
-            )),
-            "{source} is not lowered: {xml}"
+        let lowering =
+            picture_lowering(&xml).unwrap_or_else(|| panic!("{source} is not lowered: {xml}"));
+        assert_eq!(
+            lowering,
+            -expected_lowering(source, &options),
+            "{source} is lowered by the wrong amount"
         );
-        assert!(
-            xml.contains(&format!(
-                "<wp:extent cx=\"{}\" cy=\"{}\"/>",
-                extent.0, extent.1
-            )),
-            "{source} has an unexpected extent: {xml}"
+        let (width, height) = first_picture_size(&docx);
+        let expected = crate::pixels_to_emu(width, height, options.dpi);
+        assert_eq!(
+            picture_extent(&xml),
+            Some(expected),
+            "{source} extent does not match its {width}x{height} picture"
         );
         drop(dir);
     }
@@ -433,7 +485,7 @@ fn display_pictures_are_not_lowered() {
 /// its picture keeps the layout's box; the same object between text runs meets their baseline.
 #[test]
 fn an_objects_paragraph_decides_whether_its_picture_is_lowered() {
-    for (before, after, position) in [("", "", None), ("前文 ", " 后文", Some("-12"))] {
+    for (before, after, inline) in [("", "", false), ("前文 ", " 后文", true)] {
         let bytes = object_between(before, after);
         let dir = temp_dir("object-baseline");
         let outcome = run(
@@ -448,17 +500,18 @@ fn an_objects_paragraph_decides_whether_its_picture_is_lowered() {
             doc.equations().is_empty(),
             "the object is still there: {xml}"
         );
-        match position {
-            Some(position) => assert!(
-                xml.contains(&format!(
-                    "<w:rPr><w:position w:val=\"{position}\"/></w:rPr>"
-                )),
-                "the inline picture is not lowered: {xml}"
-            ),
-            None => assert!(
+        if inline {
+            let lowering = picture_lowering(&xml)
+                .unwrap_or_else(|| panic!("the inline picture is not lowered: {xml}"));
+            assert!(
+                lowering < 0,
+                "the inline picture is lowered by {lowering} half-points"
+            );
+        } else {
+            assert!(
                 !xml.contains("w:position"),
                 "the display picture is lowered: {xml}"
-            ),
+            );
         }
         drop(dir);
     }
