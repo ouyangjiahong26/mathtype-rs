@@ -53,7 +53,8 @@ impl StyleFonts {
     /// Bold italic is explicit formatting: an equation stream names it with an explicit font
     /// definition rather than one of the functional style slots, so its slant survives whatever
     /// the slots hold. Digits follow the weight and slant the tree records: upright digits take
-    /// the `number` slot, italic digits stay italic, and bold digits take the `vector` slot.
+    /// the `number` slot, italic digits take the `variable` slot like italic letters, and bold
+    /// digits take the `vector` slot.
     pub fn resolve(&self, ch: char, class: Class, font: Font) -> Font {
         if !matches!(
             font,
@@ -67,7 +68,7 @@ impl StyleFonts {
         if ch.is_ascii_digit() {
             return match font {
                 Font::Bold => self.vector,
-                Font::Italic => Font::Italic,
+                Font::Italic => self.variable,
                 _ => self.number,
             };
         }
@@ -234,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn digits_follow_the_weight_and_slant_of_the_tree() {
+    fn digits_follow_the_weight_of_the_tree() {
         let mut slots = StyleFonts {
             vector: Font::BoldFraktur,
             number: Font::Monospace,
@@ -244,13 +245,20 @@ mod tests {
             slots.resolve('1', Class::Ord, Font::Upright),
             Font::Monospace
         );
-        assert_eq!(slots.resolve('1', Class::Ord, Font::Italic), Font::Italic);
         assert_eq!(
             slots.resolve('1', Class::Ord, Font::Bold),
             Font::BoldFraktur
         );
         slots.vector = Font::Bold;
         assert_eq!(slots.resolve('1', Class::Ord, Font::Bold), Font::Bold);
+    }
+
+    #[test]
+    fn italic_digits_follow_the_variable_slot() {
+        let mut slots = StyleFonts::default();
+        assert_eq!(slots.resolve('1', Class::Ord, Font::Italic), Font::Italic);
+        slots.variable = Font::Script;
+        assert_eq!(slots.resolve('1', Class::Ord, Font::Italic), Font::Script);
     }
 
     #[test]
