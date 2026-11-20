@@ -1417,11 +1417,12 @@ fn column_side(matrix: &Matrix, col: usize) -> Side {
 /// Delimiters a table kind draws when it does not carry an explicit pair.
 fn default_delims(kind: MatrixKind) -> (Delim, Delim) {
     match kind {
-        MatrixKind::Matrix => (Delim::Paren, Delim::Paren),
         MatrixKind::Cases => (Delim::Brace, Delim::None),
-        MatrixKind::Aligned | MatrixKind::Array | MatrixKind::Pile | MatrixKind::LongDivision => {
-            (Delim::None, Delim::None)
-        }
+        MatrixKind::Matrix
+        | MatrixKind::Aligned
+        | MatrixKind::Array
+        | MatrixKind::Pile
+        | MatrixKind::LongDivision => (Delim::None, Delim::None),
     }
 }
 

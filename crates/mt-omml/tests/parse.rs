@@ -470,6 +470,48 @@ fn accents_read_from_their_character_and_position() {
 }
 
 #[test]
+fn combining_accent_characters_read_as_their_accent_kind() {
+    // Office writes accents as combining marks in some documents; the model names the same
+    // accents with spacing characters.
+    let cases = [
+        ('\u{0300}', AccentKind::Grave),
+        ('\u{0301}', AccentKind::Acute),
+        ('\u{0304}', AccentKind::Bar),
+        ('\u{0305}', AccentKind::Line),
+        ('\u{0306}', AccentKind::Breve),
+        ('\u{0307}', AccentKind::Dot),
+        ('\u{0308}', AccentKind::DoubleDot),
+        ('\u{030A}', AccentKind::Circle),
+        ('\u{030C}', AccentKind::Check),
+    ];
+    for (character, kind) in cases {
+        let markup = format!(
+            "<m:acc><m:accPr><m:chr m:val=\"{character}\"/></m:accPr><m:e><m:r><m:t>y</m:t></m:r></m:e></m:acc>"
+        );
+        assert_eq!(
+            parse(&document(&markup)).unwrap(),
+            math(Node::Accent(Box::new(Accent {
+                kind,
+                base: variable('y'),
+                under: false
+            }))),
+            "U+{:04X}",
+            character as u32
+        );
+    }
+    // `m:groupChr` shares the lookup, so a combining mark reads as an accent there too.
+    let markup = "<m:groupChr><m:groupChrPr><m:chr m:val=\"\u{0307}\"/><m:pos m:val=\"top\"/></m:groupChrPr><m:e><m:r><m:t>y</m:t></m:r></m:e></m:groupChr>";
+    assert_eq!(
+        parse(&document(markup)).unwrap(),
+        math(Node::Accent(Box::new(Accent {
+            kind: AccentKind::Dot,
+            base: variable('y'),
+            under: false
+        })))
+    );
+}
+
+#[test]
 fn an_accent_character_outside_the_model_stays_as_over_or_under_material() {
     let markup =
         "<m:acc><m:accPr><m:chr m:val=\"⌢\"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>";
@@ -479,6 +521,17 @@ fn an_accent_character_outside_the_model_stays_as_over_or_under_material() {
             base: variable('x'),
             under: None,
             over: Some(symbol('⌢', Class::Ord)),
+            align: Side::Center,
+        })))
+    );
+    // A combining mark with no accent kind keeps the fallback too.
+    let markup = "<m:acc><m:accPr><m:chr m:val=\"\u{20E1}\"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>";
+    assert_eq!(
+        parse(&document(markup)).unwrap(),
+        math(Node::Limits(Box::new(Limits {
+            base: variable('x'),
+            under: None,
+            over: Some(symbol('\u{20E1}', Class::Ord)),
             align: Side::Center,
         })))
     );

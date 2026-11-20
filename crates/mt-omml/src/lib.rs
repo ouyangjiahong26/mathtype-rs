@@ -36,6 +36,9 @@
 //! * `m:acc` has no position attribute in the schema, so an accent drawn below the base that is
 //!   not a rule or a brace-like character is written as `m:groupChr` with `m:pos` set to `bot`,
 //!   which reads back as the same accent with `under` set.
+//! * A combining mark that names an accent, such as U+0307 in `m:chr`, reads as the accent kind
+//!   and writes back as that kind's spacing character, so the mark itself is not preserved and a
+//!   bar reads back as `m:bar`.
 //! * `m:mcs`'s `m:count` is capped at the table's own column count, so a justification claiming
 //!   more columns than the table has is read as though it claimed exactly the table's columns.
 //! * [`mt_core::Styled`] carries a style and a face that `m:box` cannot hold; only
@@ -179,8 +182,22 @@ pub(crate) fn accent_char(kind: AccentKind) -> char {
     }
 }
 
-/// Inverse of [`accent_char`], also accepting the plain caret for a hat.
+/// Inverse of [`accent_char`], also accepting the plain caret for a hat and the combining marks
+/// documents use to spell the same accents.
 pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
+    // A combining mark carries no advance of its own; a document that accents a base this way
+    // still names an accent the model knows.
+    const COMBINING: [(char, AccentKind); 9] = [
+        ('\u{0300}', AccentKind::Grave),
+        ('\u{0301}', AccentKind::Acute),
+        ('\u{0304}', AccentKind::Bar),
+        ('\u{0305}', AccentKind::Line),
+        ('\u{0306}', AccentKind::Breve),
+        ('\u{0307}', AccentKind::Dot),
+        ('\u{0308}', AccentKind::DoubleDot),
+        ('\u{030A}', AccentKind::Circle),
+        ('\u{030C}', AccentKind::Check),
+    ];
     const KINDS: [AccentKind; 24] = [
         AccentKind::Hat,
         AccentKind::WideHat,
@@ -209,6 +226,9 @@ pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
     ];
     if ch == '\u{02C6}' {
         return Some(AccentKind::Hat);
+    }
+    if let Some((_, kind)) = COMBINING.iter().find(|(mark, _)| *mark == ch) {
+        return Some(*kind);
     }
     KINDS.into_iter().find(|kind| accent_char(*kind) == ch)
 }
