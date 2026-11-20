@@ -16,7 +16,7 @@ mathtype-rs 把这条链路整体重做一遍，用好几个可以独立测试�
 - LaTeX、Presentation MathML、Office 原生公式（OMML）、MTEF 四种格式与公式树的双向转换。
 - 排版与绘制分离：排版产出带位置的盒子树，绘制再把它变成屏幕像素、PNG、SVG、EPS 与宿主预览用的 EMF。
 - 面向 .docx 的读写、批量转换、公式编号与交叉引用、网页导出。
-- 桌面编辑器与 Word、WPS 两个加载项，四个前端共用同一份核心，因此同一棵树在四处排出来的结果一致。
+- 桌面编辑器与 Word、WPS 两个加载项共用同一份核心。导出与宿主预览共用同一套字形，编辑器画布仍用 Latin Modern 绘制，手写体、双线体与哥特体的屏幕字形与导出可能不同。
 
 ## 当前能力（0.1.2）
 
@@ -24,7 +24,7 @@ mathtype-rs 把这条链路整体重做一遍，用好几个可以独立测试�
 | --- | --- |
 | 公式模型与编辑内核（`mt-core`、`mt-edit`） | 可用。公式树、按视觉顺序暴露的槽位模型、路径导航、模板插入、二维光标、撤销历史。`mt-core` 不依赖任何第三方 crate，是全部其它 crate 的共同契约。 |
 | 格式互通（`mt-tex`、`mt-mathml`、`mt-omml`、`mt-mtef`） | 可用。四种格式都与公式树双向转换。转换器互不调用，需要串联时由上层负责，避免出现隐式转换链。 |
-| 排版与绘制（`mt-layout`、`mt-render`） | 可用。盒子树与终端输出格式解耦，同一棵树导出 SVG 与 PNG 的结果由同一套盒子决定。位图之外另提供 EMF 矢量预览。 |
+| 排版与绘制（`mt-layout`、`mt-render`） | 可用。盒子树与终端输出格式解耦，同一棵树导出 SVG 与 PNG 的结果由同一套盒子决定。PNG、SVG、EMF 共用一套字形，手写体、双线体与哥特体使用 MathType 的 Euclid 字母面。 |
 | 文档读写（`mt-docx`） | 可用。轻索引定位段落、公式、嵌入对象与图片，只改需要改的部件，其余部件原样写回。 |
 | 批量转换（`mt-batch`） | 可用。清单、导出、替换三种模式，目标可为 LaTeX、MathML、Office Math、PNG 或 MathType 嵌入对象，失败逐项记录并回调，不因单条公式失败中断整篇。 |
 | 公式编号与交叉引用（`mt-numbering`） | 可用。编号由 Word 域（MACROBUTTON 加 SEQ）生成，引用是指向编号书签的 REF 域，更新域即重排，支持按章与按节复位计数器。 |
@@ -181,7 +181,7 @@ cargo build --release
 ```
 
 - Rust 1.85 及以上，edition 2024。
-- 数学字体 `Latin Modern Math` 随 `mt-render` 一同分发，排版与渲染不需要本机装字体。其它字体一律运行时从本机读取。
+- 数学字体 Latin Modern Math 与 MathType 的 Euclid 字母面随 `mt-render` 一同分发，排版与渲染不需要本机装字体。MathType 字体的来源与使用范围见 `crates/mt-render/assets/fonts/mathtype/NOTICE`。其余字体运行时从本机读取。
 - 图形编辑器需要桌面环境与 OpenGL，Linux 上走 Wayland 或 X11。
 - `apps/word-addin` 与 `apps/ole-server` 只在 Windows 编译，Linux 工作区构建时它们是空 crate。
 - 跑完整测试需要 `soffice`（LibreOffice）：`mt-docx` 与 `mt-html` 的交叉验证、`mt-render` 的 EMF 测试都用它做参考实现。Debian 与 Ubuntu 上装 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`。
@@ -214,7 +214,7 @@ mathtype '\sqrt{x^2+1}' --to mathml
 mathtype '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 ```
 
-18 磅、每点 3 设备像素时写出 353 × 138 像素的 PNG。`--help` 打印完整用法。
+18 磅、每点 3 设备像素时写出 353 × 138 像素的 PNG。`--help` 打印完整用法。`svg` 与 `png`、`emf`、`eps` 一样以字形轮廓输出，不含 `<text>` 文本节点，依赖文本节点的下游脚本需要调整。预览默认使用仓库内置的 Latin Modern Math 与 MathType Euclid 字母面。设置 `MATHTYPE_RS_FONT_DIR` 指向含 `eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf` 的目录可覆盖内置字母面，目录不完整时回退内置字体。编辑器画布不受这些设置影响，仍用 Latin Modern 绘制。
 
 ### 文档级批处理
 
@@ -282,6 +282,7 @@ cargo test --workspace
 ## 致谢
 
 - [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math)：随 `mt-render` 分发的数学字体，采用 GUST Font License 与 LPPL 1.3c 双重许可，许可证原文见 `crates/mt-render/assets/fonts/LM-MATH-LICENSE.txt`。
+- MathType 的 Euclid Math One、Euclid Math Two、Euclid Fraktur、粗体变体：随 `mt-render` 分发的预览字母面，仅限本私有仓库内部使用，来源与范围见 `crates/mt-render/assets/fonts/mathtype/NOTICE`。
 - [quick-xml](https://github.com/tafia/quick-xml)：`mt-mathml` 与 `mt-omml` 用它解析不可信 XML，读取器直接在借用切片上工作。
 - [cfb](https://github.com/mdsteele/rust-cfb)：`mt-mtef` 用它读写 OLE 复合文件容器。
 - [ttf-parser](https://github.com/RazrFalcon/ttf-parser)：从字体文件读字形轮廓与度量，排版与光栅化只取解析层，不引入整形栈。
@@ -291,4 +292,4 @@ cargo test --workspace
 
 ## 许可
 
-MIT OR Apache-2.0，见 `LICENSE-MIT` 与 `LICENSE-APACHE`。随包分发的 Latin Modern Math 字体按 GUST Font License 与 LPPL 1.3c 授权，与上述代码许可无关。
+MIT OR Apache-2.0，见 `LICENSE-MIT` 与 `LICENSE-APACHE`。随包分发的 Latin Modern Math 字体按 GUST Font License 与 LPPL 1.3c 授权，与上述代码许可无关。MathType 字体按 MathType EULA 使用，仅随本私有仓库在内部使用，不得对外再分发。

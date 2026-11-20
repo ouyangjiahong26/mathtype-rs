@@ -2,14 +2,13 @@
 
 use mt_core::{Class, Font, Math, Node, Scripts};
 use mt_layout::{ApproxMetrics, Box as LBox, LayoutStyle, layout};
+use mt_render::metrics::Faces;
 use mt_render::{
     Image, RenderError, RenderOptions, image_bounds, image_size, render, render_eps, render_png,
 };
 
-const FONT: &[u8] = include_bytes!("../assets/fonts/latinmodern-math.otf");
-
-fn face() -> ttf_parser::Face<'static> {
-    ttf_parser::Face::parse(FONT, 0).expect("the bundled font parses")
+fn faces() -> Faces {
+    Faces::latin_modern().expect("the bundled font parses")
 }
 
 fn style() -> LayoutStyle {
@@ -83,20 +82,20 @@ fn first_inked_column(image: &Image) -> Option<u32> {
 
 #[test]
 fn png_has_magic_and_header_dimensions_matching_the_image() {
-    let face = face();
+    let faces = faces();
     let tree = sample();
     let options = RenderOptions {
         scale: 2.0,
         ..RenderOptions::default()
     };
-    let png = render_png(&tree, &style(), &face, &options).expect("PNG encodes");
+    let png = render_png(&tree, &style(), &faces, &options).expect("PNG encodes");
 
     let (width, height) = png_dimensions(&png);
-    let image = render(&tree, &style(), &face, &options);
+    let image = render(&tree, &style(), &faces, &options);
     assert_eq!((width, height), (image.width, image.height));
     assert_eq!(
         (width, height),
-        image_size(&tree, &style(), &face, &options)
+        image_size(&tree, &style(), &faces, &options)
     );
     assert!(
         width > 12 && height > 12,
@@ -106,13 +105,13 @@ fn png_has_magic_and_header_dimensions_matching_the_image() {
 
 #[test]
 fn a_glyph_puts_ink_inside_the_box_and_none_in_the_corner() {
-    let face = face();
+    let faces = faces();
     let tree = boxes(Node::variable('x'));
     let options = RenderOptions {
         scale: 3.0,
         ..RenderOptions::default()
     };
-    let image = render(&tree, &style(), &face, &options);
+    let image = render(&tree, &style(), &faces, &options);
 
     let inked = image.rgba.chunks_exact(4).filter(|p| p[3] > 0).count();
     assert!(
@@ -126,19 +125,19 @@ fn a_glyph_puts_ink_inside_the_box_and_none_in_the_corner() {
 
 #[test]
 fn scale_multiplies_the_output_dimensions() {
-    let face = face();
+    let faces = faces();
     let tree = boxes(Node::row([
         Node::variable('x'),
         Node::symbol('+', Class::Bin),
         digit('1'),
     ]));
-    let (x0, y0, x1, y1) = image_bounds(&tree, &style(), &face, &RenderOptions::default());
+    let (x0, y0, x1, y1) = image_bounds(&tree, &style(), &faces, &RenderOptions::default());
     let (width, height) = (x1 - x0, y1 - y0);
 
     let small = render(
         &tree,
         &style(),
-        &face,
+        &faces,
         &RenderOptions {
             scale: 1.0,
             ..RenderOptions::default()
@@ -147,7 +146,7 @@ fn scale_multiplies_the_output_dimensions() {
     let large = render(
         &tree,
         &style(),
-        &face,
+        &faces,
         &RenderOptions {
             scale: 2.0,
             ..RenderOptions::default()
@@ -163,7 +162,7 @@ fn scale_multiplies_the_output_dimensions() {
 
 #[test]
 fn a_rule_renders_as_a_filled_band() {
-    let face = face();
+    let faces = faces();
     let rule = LBox::Rule {
         x: 5.0,
         y: 0.0,
@@ -182,9 +181,9 @@ fn a_rule_renders_as_a_filled_band() {
         scale: 4.0,
         ..RenderOptions::default()
     };
-    let image = render(&tree, &style(), &face, &options);
+    let image = render(&tree, &style(), &faces, &options);
 
-    let (bx0, by0, _, _) = image_bounds(&tree, &style(), &face, &options);
+    let (bx0, by0, _, _) = image_bounds(&tree, &style(), &faces, &options);
     // Bottom edge of the band in pixels; the band spans rows [top, bottom).
     let band_top = ((0.0 - 1.0 - by0) * 4.0) as u32;
     let band_bottom = ((0.0 + 1.0 - by0) * 4.0) as u32;
@@ -205,7 +204,7 @@ fn a_rule_renders_as_a_filled_band() {
 
 #[test]
 fn a_dashed_rule_leaves_gaps() {
-    let face = face();
+    let faces = faces();
     let rule = LBox::Rule {
         x: 5.0,
         y: 0.0,
@@ -224,9 +223,9 @@ fn a_dashed_rule_leaves_gaps() {
         scale: 4.0,
         ..RenderOptions::default()
     };
-    let image = render(&tree, &style(), &face, &options);
+    let image = render(&tree, &style(), &faces, &options);
 
-    let (bx0, _, _, _) = image_bounds(&tree, &style(), &face, &options);
+    let (bx0, _, _, _) = image_bounds(&tree, &style(), &faces, &options);
     let col0 = ((5.0 - bx0) * 4.0) as u32;
     let col1 = ((15.0 - bx0) * 4.0) as u32;
 
@@ -256,9 +255,9 @@ fn a_dashed_rule_leaves_gaps() {
 
 #[test]
 fn eps_contains_the_required_structures() {
-    let face = face();
+    let faces = faces();
     let tree = scripted();
-    let eps = render_eps(&tree, &style(), &face, &RenderOptions::default());
+    let eps = render_eps(&tree, &style(), &faces, &RenderOptions::default());
 
     assert!(eps.starts_with("%!PS-Adobe-3.0 EPSF-3.0"), "EPS header");
     assert!(eps.contains("%%BoundingBox:"), "integer bounding box");
@@ -276,10 +275,10 @@ fn eps_contains_the_required_structures() {
 
 #[test]
 fn eps_bounding_box_matches_the_image_box() {
-    let face = face();
+    let faces = faces();
     let tree = sample();
-    let (x0, y0, x1, y1) = image_bounds(&tree, &style(), &face, &RenderOptions::default());
-    let eps = render_eps(&tree, &style(), &face, &RenderOptions::default());
+    let (x0, y0, x1, y1) = image_bounds(&tree, &style(), &faces, &RenderOptions::default());
+    let eps = render_eps(&tree, &style(), &faces, &RenderOptions::default());
 
     let line = eps
         .lines()
@@ -298,7 +297,7 @@ fn eps_bounding_box_matches_the_image_box() {
 
 #[test]
 fn eps_rule_rectangle_spans_the_rule_box() {
-    let face = face();
+    let faces = faces();
     let rule = LBox::Rule {
         x: 5.0,
         y: 0.0,
@@ -314,8 +313,8 @@ fn eps_rule_rectangle_spans_the_rule_box() {
         depth: 1.0,
     };
     let options = RenderOptions::default();
-    let (bx0, _, _, by1) = image_bounds(&tree, &style(), &face, &options);
-    let eps = render_eps(&tree, &style(), &face, &options);
+    let (bx0, _, _, by1) = image_bounds(&tree, &style(), &faces, &options);
+    let eps = render_eps(&tree, &style(), &faces, &options);
 
     // The rule is filled as `newpath <llx> <lly> <width> <height> rectfill`, after the y flip.
     let line = eps
@@ -358,7 +357,7 @@ fn eps_rule_rectangle_spans_the_rule_box() {
 
 #[test]
 fn an_empty_hbox_still_renders_a_valid_tiny_image() {
-    let face = face();
+    let faces = faces();
     let tree = LBox::HBox {
         items: vec![],
         width: 0.0,
@@ -366,7 +365,7 @@ fn an_empty_hbox_still_renders_a_valid_tiny_image() {
         depth: 0.0,
     };
     let options = RenderOptions::default();
-    let image = render(&tree, &style(), &face, &options);
+    let image = render(&tree, &style(), &faces, &options);
 
     // Six points of padding each way, rounded up at scale one.
     assert_eq!((image.width, image.height), (6, 6));
@@ -376,7 +375,7 @@ fn an_empty_hbox_still_renders_a_valid_tiny_image() {
         "transparent background"
     );
 
-    let png = render_png(&tree, &style(), &face, &options).expect("PNG encodes");
+    let png = render_png(&tree, &style(), &faces, &options).expect("PNG encodes");
     assert_eq!(png_dimensions(&png), (6, 6));
 
     // An opaque background fills every pixel.
@@ -384,7 +383,7 @@ fn an_empty_hbox_still_renders_a_valid_tiny_image() {
         background: Some([255, 0, 0, 255]),
         ..RenderOptions::default()
     };
-    let filled = render(&tree, &style(), &face, &opaque);
+    let filled = render(&tree, &style(), &faces, &opaque);
     assert!(
         filled
             .rgba
@@ -393,14 +392,14 @@ fn an_empty_hbox_still_renders_a_valid_tiny_image() {
     );
 
     // EPS is valid too.
-    let eps = render_eps(&tree, &style(), &face, &options);
+    let eps = render_eps(&tree, &style(), &faces, &options);
     assert!(eps.contains("%%BoundingBox: 0 0 6 6"));
     assert!(eps.contains("showpage"));
 }
 
 #[test]
 fn a_glyph_at_ten_points_starts_near_that_column() {
-    let face = face();
+    let faces = faces();
     let glyph = LBox::Glyph {
         ch: 'x',
         font: Font::Italic,
@@ -416,9 +415,9 @@ fn a_glyph_at_ten_points_starts_near_that_column() {
         depth: 3.0,
     };
     let options = RenderOptions::default(); // scale 1, padding 0.3 em = 3 pt
-    let image = render(&tree, &style(), &face, &options);
+    let image = render(&tree, &style(), &faces, &options);
 
-    let (bx0, ..) = image_bounds(&tree, &style(), &face, &options);
+    let (bx0, ..) = image_bounds(&tree, &style(), &faces, &options);
     let expected = (10.0 - bx0).round() as i64;
     let left = first_inked_column(&image).expect("the glyph is drawn") as i64;
     assert!(
@@ -435,7 +434,7 @@ fn a_glyph_at_ten_points_starts_near_that_column() {
 
 #[test]
 fn glyph_ink_beyond_the_advance_grows_the_image() {
-    let face = face();
+    let faces = faces();
     let glyph = LBox::Glyph {
         ch: 'x',
         font: Font::Italic,
@@ -454,13 +453,13 @@ fn glyph_ink_beyond_the_advance_grows_the_image() {
     let options = RenderOptions::default();
     let pad = options.padding_em * style().size;
 
-    let (_, _, x1, _) = image_bounds(&tree, &style(), &face, &options);
+    let (_, _, x1, _) = image_bounds(&tree, &style(), &faces, &options);
     assert!(
         x1 > 1.0 + pad,
         "the ink box grew past the advance, x1 = {x1}"
     );
 
-    let image = render(&tree, &style(), &face, &options);
+    let image = render(&tree, &style(), &faces, &options);
     let mut rightmost = 0;
     for x in 0..image.width {
         for y in 0..image.height {

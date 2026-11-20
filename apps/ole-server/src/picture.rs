@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::core::PCWSTR;
 
-use mt_render::metrics::{FaceMetrics, MATH_FONT};
+use mt_render::metrics::FaceMetrics;
 
 /// HIMETRIC units in one point.
 pub const HIMETRIC_PER_POINT: f64 = 2540.0 / 72.0;
@@ -45,7 +45,7 @@ pub struct Presentation {
 
 /// Lay the equation out at the device-independent size.
 pub fn lay_out(math: &Math, size_points: f64) -> Option<(LayoutBox, LayoutStyle, FaceMetrics)> {
-    let metrics = FaceMetrics::parse(MATH_FONT, 0)?;
+    let metrics = FaceMetrics::load();
     let style = LayoutStyle::display(size_points);
     let boxes = layout(math, &metrics, &style);
     Some((boxes, style, metrics))
@@ -94,7 +94,7 @@ pub fn presentation(
         foreground: [0, 0, 0, 255],
         background: Some([255, 255, 255, 255]),
     };
-    let image = render(&boxes, &style, metrics.face(), &options);
+    let image = render(&boxes, &style, metrics.faces(), &options);
     let width_pt = boxes.width();
     let height_pt = boxes.height() + boxes.depth();
     // Same layout, same size, vector shapes instead of pixels: the two presentations agree
@@ -102,7 +102,7 @@ pub fn presentation(
     let emf = render_emf(
         &boxes,
         &style,
-        metrics.face(),
+        metrics.faces(),
         &RenderOptions {
             scale: 1.0,
             padding_em: 0.0,

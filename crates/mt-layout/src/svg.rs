@@ -24,6 +24,10 @@ pub fn view_box(root: &Box, style: &LayoutStyle) -> (f64, f64, f64, f64) {
 }
 
 /// Render `root` as a self-contained SVG document.
+///
+/// This is the text-based preview: every glyph is a `<text>` element set in an installed math
+/// font, so the result stays selectable and searchable. Use `mt_render::render_svg` for an
+/// exported picture whose glyphs are outlines and do not depend on an installed font.
 pub fn to_svg(root: &Box, style: &LayoutStyle) -> String {
     let (x, y, width, height) = view_box(root, style);
     let mut svg = String::new();

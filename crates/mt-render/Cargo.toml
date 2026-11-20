@@ -1,6 +1,6 @@
 [package]
 name = "mt-render"
-description = "Raster and vector backends that turn a laid-out equation into PNG and EPS output."
+description = "Raster and vector backends that turn a laid-out equation into PNG, SVG, EPS and EMF output."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

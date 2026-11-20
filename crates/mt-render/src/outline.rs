@@ -6,7 +6,7 @@
 //! by [`mt_layout::Box`]: points, `y` growing downwards, baseline at the glyph's `y`, with the
 //! box's `yscale` applied about that baseline.
 
-use ttf_parser::{Face, OutlineBuilder};
+use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 /// One outline segment, with its control and end points in layout point coordinates.
 ///
@@ -178,19 +178,18 @@ impl OutlineBuilder for Builder {
     fn close(&mut self) {}
 }
 
-/// Extract the outline of `ch` positioned at the baseline point `(x, y)`.
+/// Extract the outline of `glyph` positioned at the baseline point `(x, y)`.
 ///
 /// `size` is the font size in points and `yscale` the vertical stretch about the baseline. Returns
-/// `None` when the face has no glyph for `ch` or the glyph carries no outline, e.g. a space.
+/// `None` when the face's glyph carries no outline, e.g. a space.
 pub(crate) fn glyph_path(
     face: &Face<'_>,
-    ch: char,
+    glyph: GlyphId,
     x: f64,
     y: f64,
     size: f64,
     yscale: f64,
 ) -> Option<Path> {
-    let glyph = face.glyph_index(ch)?;
     let units = face.units_per_em() as f64;
     if units <= 0.0 || size <= 0.0 {
         return None;

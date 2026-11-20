@@ -21,7 +21,7 @@ use eframe::egui::{
 };
 use mt_core::{Font, MathStyle, Side};
 use mt_edit::{Cursor, Editor, Palette, PaletteItem, category_palettes, palettes};
-use mt_layout::{Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors, to_svg};
+use mt_layout::{Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
 use mt_style_preset::StylePreset;
 
@@ -347,6 +347,8 @@ fn usage() {
          --size <points>  full size used when laying the equation out (default: 18)\n\
          --scale <factor> device pixels per point for png (default: 3)\n\
          \n\
+         MATHTYPE_RS_FONT_DIR  directory holding the MathType Euclid letter faces\n\
+         \n\
          Examples:\n\
          mathtype '\\frac{{a}}{{b}}' --to omml\n\
          mathtype --from omml --to latex --in equation.xml\n\
@@ -483,11 +485,19 @@ fn render_image_with_style(
     scale: f64,
     foreground: [u8; 4],
 ) -> Result<Vec<u8>, String> {
-    let metrics =
-        FaceMetrics::parse(MATH_FONT, 0).ok_or("bundled math font could not be parsed")?;
+    let metrics = FaceMetrics::load();
     let boxes = layout(math, &metrics, style);
     match to {
-        Format::Svg => Ok(to_svg(&boxes, style).into_bytes()),
+        Format::Svg => Ok(mt_render::render_svg(
+            &boxes,
+            style,
+            metrics.faces(),
+            &mt_render::RenderOptions {
+                foreground,
+                ..Default::default()
+            },
+        )
+        .into_bytes()),
         Format::Png => {
             let options = mt_render::RenderOptions {
                 scale,
@@ -496,9 +506,9 @@ fn render_image_with_style(
             };
             // The bounds decide the allocation inside `render_png`, so measure them first and
             // refuse the ones that would exhaust the address space.
-            let (width, height) = mt_render::image_size(&boxes, style, metrics.face(), &options);
+            let (width, height) = mt_render::image_size(&boxes, style, metrics.faces(), &options);
             check_render_pixels(width, height)?;
-            mt_render::render_png(&boxes, style, metrics.face(), &options)
+            mt_render::render_png(&boxes, style, metrics.faces(), &options)
                 .map_err(|error| format!("cannot rasterise: {error}"))
         }
         Format::Eps => {
@@ -506,7 +516,7 @@ fn render_image_with_style(
                 foreground,
                 ..Default::default()
             };
-            Ok(mt_render::render_eps(&boxes, style, metrics.face(), &options).into_bytes())
+            Ok(mt_render::render_eps(&boxes, style, metrics.faces(), &options).into_bytes())
         }
         _ => Err(format!("{} is not an image format", to.name())),
     }
@@ -543,14 +553,12 @@ pub(crate) fn write_math_with_style(
 /// Lay the equation out and serialise it as an Enhanced Metafile, for preview pictures that
 /// have to stay vector in their host.
 pub(crate) fn write_emf(math: &mt_core::Math, style: &LayoutStyle) -> Vec<u8> {
-    let Some(metrics) = FaceMetrics::parse(MATH_FONT, 0) else {
-        return Vec::new();
-    };
+    let metrics = FaceMetrics::load();
     let boxes = layout(math, &metrics, style);
     mt_render::render_emf(
         &boxes,
         style,
-        metrics.face(),
+        metrics.faces(),
         &mt_render::RenderOptions::default(),
     )
 }
@@ -824,6 +832,8 @@ fn apply_style_choice(editor: &mut Editor, style: MathStyle) -> bool {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
+        // The canvas paints with egui's Latin Modern stack, so it keeps Latin Modern metrics even
+        // though exports and host previews use the MathType letter faces.
         let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("bundled math font must parse");
         let presets = mt_style_preset::builtins().to_vec();
         let style = presets[0].layout_style();
@@ -2455,6 +2465,7 @@ fn draw_boxes(
         } => {
             let size = size * yscale;
             let position = origin + Vec2::new(*x as f32, (*y - metrics.ascender() * size) as f32);
+            // The canvas font stack is Latin Modern only; exports take the face from `font`.
             let _ = font;
             painter.text(position, Align2::LEFT_TOP, ch, font_id(size), color);
         }
