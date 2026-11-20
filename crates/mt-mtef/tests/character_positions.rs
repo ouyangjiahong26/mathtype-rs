@@ -1,0 +1,257 @@
+//! Byte-level form of the character records that carry a code position in their face.
+//!
+//! MathType draws the Symbol and MT Extra faces by code position, so a character record names
+//! the position with the 8-bit option byte. The recorded streams MathType 7 saved show the
+//! form: `ℝ` in the extra face is `02 04 8b 1d 21 a1` and a minus in the symbol face is
+//! `02 04 86 12 22 2d`.
+
+use mt_core::{Char, Class, Font, Math, Node};
+use mt_mtef::{parse_bare, read, write_bare};
+
+/// `\mathfrak{g}+\mathbb{R}`, saved by MathType 7.
+const FRAKTUR: &[u8] = include_bytes!("data/euclid-fraktur.bin");
+
+fn single(ch: char, class: Class, font: Font) -> Node {
+    Node::row([Node::Char(Char { ch, class, font })])
+}
+
+fn record(ch: char, class: Class, font: Font) -> Vec<u8> {
+    write_bare(&Math::new(Node::Char(Char { ch, class, font })))
+}
+
+fn holds(bytes: &[u8], record: &[u8]) -> bool {
+    bytes.windows(record.len()).any(|window| window == record)
+}
+
+fn holds_text(bytes: &[u8], text: &str) -> bool {
+    bytes
+        .windows(text.len())
+        .any(|window| window == text.as_bytes())
+}
+
+#[test]
+fn ell_is_written_in_the_extra_face_at_its_math_type_position() {
+    let bytes = record('\u{2113}', Class::Ord, Font::Upright);
+    assert!(
+        holds(&bytes, &[0x02, 0x04, 0x8b, 0x13, 0x21, 0x6c]),
+        "the script small l takes the extra face at position 0x6C: {bytes:02x?}"
+    );
+}
+
+#[test]
+fn a_character_only_the_extra_encoding_places_reads_back_in_the_extra_face() {
+    let bytes = record('\u{2113}', Class::Ord, Font::Upright);
+    let parsed = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(
+        parsed.body,
+        single('\u{2113}', Class::Ord, Font::Extra),
+        "the record names the extra face, so the face survives the read"
+    );
+
+    let math = Math::new(single('\u{2113}', Class::Ord, Font::Extra));
+    let written = write_bare(&math);
+    assert_eq!(
+        parse_bare(&written).expect("the written stream reads").body,
+        math.body,
+        "the extra face round trips"
+    );
+}
+
+#[test]
+fn a_minus_is_written_in_the_symbol_face_at_its_adobe_position() {
+    let bytes = record('\u{2212}', Class::Bin, Font::Upright);
+    assert!(
+        holds(&bytes, &[0x02, 0x04, 0x86, 0x12, 0x22, 0x2d]),
+        "the minus takes the symbol face at position 0x2D: {bytes:02x?}"
+    );
+    let parsed = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(
+        parsed.body,
+        single('\u{2212}', Class::Bin, Font::Upright),
+        "the symbol face keeps reading back as the upright face"
+    );
+}
+
+#[test]
+fn a_symbol_in_a_greek_style_reads_back_in_the_text_face() {
+    // MathType's Greek styles point at the Symbol font. A symbol recorded there is still a
+    // symbol the tree spells in the text face, so it must not come back as Font::Symbol.
+    let mut bytes = record('\u{2211}', Class::Op, Font::Upright);
+    let record = bytes
+        .windows(6)
+        .position(|window| window == [0x02, 0x04, 0x86, 0x11, 0x22, 0xe5])
+        .expect("the large operator is written in the Symbol face");
+    bytes[record + 2] = 0x84;
+    let parsed = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(
+        parsed.body,
+        single('\u{2211}', Class::Op, Font::Upright),
+        "the Greek style is a way of spelling the symbol, not a face of its own"
+    );
+}
+
+#[test]
+fn a_symbol_face_ascii_letter_writes_its_code_position() {
+    let bytes = record('x', Class::Ord, Font::Symbol);
+    assert!(
+        holds(&bytes, &[0x02, 0x04, 0x86, 0x78, 0x00, 0x78]),
+        "the letter sits at its own code position: {bytes:02x?}"
+    );
+    let parsed = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(
+        parsed.body,
+        single('x', Class::Ord, Font::Symbol),
+        "the symbol face round trips"
+    );
+}
+
+#[test]
+fn a_double_struck_capital_keeps_the_position_math_type_saved() {
+    let math = Math::new(single('R', Class::Ord, Font::DoubleStruck));
+    let written = write_bare(&math);
+    assert!(
+        holds(&written, &[0x02, 0x04, 0x8b, 0x1d, 0x21, 0xa1]),
+        "the double-struck capital is the character MathType saves at 0xA1: {written:02x?}"
+    );
+    assert_eq!(
+        parse_bare(&written).expect("the written stream reads").body,
+        math.body,
+        "the double-struck capital round trips"
+    );
+}
+
+#[test]
+fn a_letterlike_symbol_the_extra_face_lacks_takes_the_letter_face() {
+    // The extra face places Rbb, Zbb, Cbb, Qbb and Nbb only, so ℍ and ℬ have no position there.
+    // They are written in the explicit letter faces, with the private-use code carrying the letter.
+    let double_struck = record('H', Class::Ord, Font::DoubleStruck);
+    assert!(
+        holds(&double_struck, &[0x02, 0x04, 0x7f, 0x87, 0xf0, 0x48]),
+        "the double-struck H takes the explicit letter face: {double_struck:02x?}"
+    );
+    assert!(
+        holds_text(&double_struck, "Euclid Math Two"),
+        "the stream declares the face the record points at"
+    );
+    assert_eq!(
+        parse_bare(&double_struck)
+            .expect("the written stream reads")
+            .body,
+        single('H', Class::Ord, Font::DoubleStruck),
+        "the explicit letter face round trips"
+    );
+
+    let script = record('B', Class::Ord, Font::Script);
+    assert!(
+        holds(&script, &[0x02, 0x04, 0x7f, 0x01, 0xf1, 0x42]),
+        "the script B takes the explicit letter face: {script:02x?}"
+    );
+    assert_eq!(
+        parse_bare(&script).expect("the written stream reads").body,
+        single('B', Class::Ord, Font::Script),
+        "the script letter round trips"
+    );
+}
+
+#[test]
+fn each_letter_face_a_letterlike_symbol_falls_back_to_is_declared() {
+    // Two explicit letter faces in one formula: the negative typeface indexes the declarations
+    // in the order the characters appear, so a missing declaration would point at the wrong face.
+    let math = Math::new(Node::row([
+        Node::Char(Char {
+            ch: 'A',
+            class: Class::Ord,
+            font: Font::Script,
+        }),
+        Node::Char(Char {
+            ch: 'C',
+            class: Class::Ord,
+            font: Font::Fraktur,
+        }),
+    ]));
+    let bytes = write_bare(&math);
+    assert!(
+        holds(&bytes, &[0x02, 0x04, 0x7f, 0x00, 0xf1, 0x41]),
+        "the script A takes the first declared face: {bytes:02x?}"
+    );
+    assert!(
+        holds(&bytes, &[0x02, 0x04, 0x7e, 0x02, 0xf0, 0x43]),
+        "the fraktur C takes the second declared face: {bytes:02x?}"
+    );
+    assert!(holds_text(&bytes, "Euclid Math One"));
+    assert!(holds_text(&bytes, "Euclid Fraktur"));
+    assert_eq!(
+        parse_bare(&bytes).expect("the written stream reads").body,
+        math.body,
+        "both letter faces round trip"
+    );
+}
+
+#[test]
+fn a_symbol_both_encodings_place_is_written_in_the_symbol_face() {
+    // The intersection sign has a position in both encodings. A stream MathType saved in the
+    // extra face reads back there and is normalized to the Symbol face on the next write.
+    let mut extra = write_bare(&Math::new(single('\u{2229}', Class::Bin, Font::Upright)));
+    let record = extra
+        .windows(6)
+        .position(|window| window == [0x02, 0x04, 0x86, 0x29, 0x22, 0xc7])
+        .expect("the intersection sign starts in the Symbol face");
+    extra[record + 2] = 0x8b;
+    extra[record + 5] = 0x49;
+    let parsed = parse_bare(&extra).expect("the recorded stream reads");
+    assert_eq!(
+        parsed.body,
+        single('\u{2229}', Class::Bin, Font::Extra),
+        "the extra face the stream names survives the read"
+    );
+
+    let symbol = write_bare(&Math::new(parsed.body));
+    assert!(
+        holds(&symbol, &[0x02, 0x04, 0x86, 0x29, 0x22, 0xc7]),
+        "the rewrite takes the Symbol face at 0xC7: {symbol:02x?}"
+    );
+}
+
+#[test]
+fn a_recorded_double_struck_capital_is_written_back_unchanged() {
+    let parsed = read(FRAKTUR).expect("the recorded stream reads");
+    let written = write_bare(&parsed.math);
+    assert!(
+        holds(&written, &[0x02, 0x04, 0x8b, 0x1d, 0x21, 0xa1]),
+        "the re-saved stream keeps MathType's ℝ record: {written:02x?}"
+    );
+}
+
+#[test]
+fn a_character_neither_encoding_places_keeps_the_plain_symbol_record() {
+    let bytes = record('\u{2225}', Class::Rel, Font::Upright);
+    assert!(
+        holds(&bytes, &[0x02, 0x00, 0x86, 0x25, 0x22]),
+        "a parallel sign has no position in either encoding: {bytes:02x?}"
+    );
+}
+
+#[test]
+fn a_mark_only_the_extra_encoding_places_stays_in_the_text_face() {
+    // These marks sit at MT Extra positions but take no symbol face in the tree, so the writer
+    // leaves them in the text face without a position. The preview follows the same rule.
+    for ch in ['\u{22EE}', '\u{22EF}', '\u{2195}'] {
+        let bytes = record(ch, Class::Ord, Font::Upright);
+        let low = (ch as u32 & 0xFF) as u8;
+        let high = (ch as u32 >> 8) as u8;
+        assert!(
+            holds(&bytes, &[0x02, 0x00, 0x81, low, high]),
+            "{ch:?} stays in the text face: {bytes:02x?}"
+        );
+    }
+}
+
+#[test]
+fn the_script_letters_of_a_subscript_are_positioned() {
+    let math = mt_tex::parse("\\tau_\\ell").expect("the source parses");
+    let bytes = write_bare(&math);
+    assert!(
+        holds(&bytes, &[0x02, 0x04, 0x8b, 0x13, 0x21, 0x6c]),
+        "the subscript writes the script small l in the extra face: {bytes:02x?}"
+    );
+}

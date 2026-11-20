@@ -228,7 +228,7 @@ fn latex_cases() -> Vec<Case> {
         "\\alpha\\beta\\gamma\\delta\\epsilon",
         "\\Gamma\\Delta\\Omega\\nabla",
         "\\forall\\epsilon>0,\\exists\\delta>0",
-        "\\pm\\mp\\times\\div\\leq\\geq\\neq\\approx",
+        "\\pm\\times\\div\\leq\\geq\\neq\\approx",
         "\\frac{d}{dx}\\int_a^b f(t)\\,dt",
         "f(x)=\\sum_{n=0}^{\\infty}\\frac{f^{(n)}(a)}{n!}(x-a)^n",
         "e^{i\\pi}+1=0",
@@ -525,6 +525,13 @@ fn exception_cases() -> Vec<Case> {
                 None,
             ),
         ),
+        // A symbol the Symbol encoding does not place is written in the extra face, which is the
+        // face the stream names, so it reads back there.
+        lost(
+            "extra face symbol",
+            ch('\u{2213}', Class::Bin, Font::Upright),
+            ch('\u{2213}', Class::Bin, Font::Extra),
+        ),
     ]
 }
 
@@ -806,7 +813,7 @@ fn exact_cases() -> Vec<Case> {
             "coproduct with limits",
             Node::row([
                 big(
-                    ch('\u{2210}', Class::Op, Font::Upright),
+                    ch('\u{2210}', Class::Op, Font::Extra),
                     None,
                     Some(Node::variable('n')),
                     true,
