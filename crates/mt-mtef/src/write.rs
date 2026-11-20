@@ -7,8 +7,8 @@
 //! encoding.
 
 use mt_core::{
-    Char, Class, Delim, Font, FracKind, Math, MathStyle, Matrix, MatrixKind, Node, Row, Styled,
-    TextRun,
+    Char, Class, Delim, Font, FracKind, Math, MathStyle, Matrix, MatrixKind, Node, Row, Side,
+    Styled, TextRun,
 };
 
 use crate::tables::*;
@@ -371,7 +371,7 @@ impl Writer<'_> {
             Node::Limits(limits) => {
                 self.limits(&limits.base, limits.under.as_ref(), limits.over.as_ref())
             }
-            Node::Fence(fence) => self.fence(fence.open, fence.close, Slot::Node(&fence.body)),
+            Node::Fence(fence) => self.fenced(fence.open, fence.close, &fence.body),
             Node::Matrix(matrix) => self.matrix(matrix),
             Node::Accent(_) => {
                 // An accent on a single character is written the way MathType writes it, as an
@@ -421,6 +421,18 @@ impl Writer<'_> {
         );
     }
 
+    /// Write a fence whose body may be a table that the reader folds the delimiters into.
+    fn fenced(&mut self, open: Delim, close: Delim, body: &Node) {
+        if let Node::Matrix(matrix) = body {
+            if matrix.delims.is_none() {
+                let records = self.matrix_records(matrix, Some((open, close)));
+                self.fence(open, close, Slot::Ordered(&records));
+                return;
+            }
+        }
+        self.fence(open, close, Slot::Node(body));
+    }
+
     /// Write a fence around a slot. A fence that draws nothing is written as a box.
     fn fence(&mut self, open: Delim, close: Delim, body: Slot<'_>) {
         if open == Delim::None && close == Delim::None {
@@ -434,7 +446,7 @@ impl Writer<'_> {
     }
 
     fn matrix(&mut self, matrix: &Matrix) {
-        let records = self.matrix_records(matrix);
+        let records = self.matrix_records(matrix, None);
         match matrix.delims {
             // The table is written inside its delimiters; the reader folds the pair back into
             // the table.
@@ -444,7 +456,10 @@ impl Writer<'_> {
     }
 
     /// The records of a table, whatever its kind: a table, a stack or a long division.
-    fn matrix_records(&self, matrix: &Matrix) -> Vec<u8> {
+    ///
+    /// `outer` carries the delimiters of an enclosing fence whose body is this table. The
+    /// reader folds them into the table, so they decide whether the table reads back as cases.
+    fn matrix_records(&self, matrix: &Matrix, outer: Option<(Delim, Delim)>) -> Vec<u8> {
         if matrix.kind == MatrixKind::LongDivision {
             let dividend = matrix.rows.first().map_or(Slot::Absent, Slot::Row);
             let quotient = matrix.rows.get(1).map_or(Slot::Absent, Slot::Row);
@@ -453,12 +468,30 @@ impl Writer<'_> {
             writer.template(26, variation, &[dividend, quotient], &[]);
             return writer.out;
         }
-        if matrix.kind == MatrixKind::Pile {
+        // MathType writes gathered equations as a pile. Pandoc puts a gathered environment in
+        // OMML as a plain one-column m:m, so an undelimited one-column matrix is the input that
+        // has to become that pile. The table form only adds rows and columns to a stack that
+        // has no columns. This is this crate's canonical form, not a record MathType writes.
+        // MathType keeps an undelimited one-column matrix as a matrix, and re-saving such a
+        // stream here writes it as a pile. A delimited column vector keeps its table.
+        // A left-braced, left-aligned one-column table reads back as cases, whose writer emits
+        // a matrix, so it keeps its table record to stay byte round-trippable. The delimiters
+        // may sit on the table itself or on a fence around it.
+        let delims = matrix.delims.or(outer);
+        let cases_like = matrix.align == Side::Left && delims == Some((Delim::Brace, Delim::None));
+        let stacked = match matrix.kind {
+            MatrixKind::Pile => !cases_like,
+            MatrixKind::Aligned => matrix.col_count() == 1 && !matrix.rules && !cases_like,
+            MatrixKind::Matrix => matrix.col_count() == 1 && delims.is_none() && !matrix.rules,
+            _ => false,
+        };
+        if stacked {
             let mut writer = self.blank();
             writer.out.push(TAG_PILE);
             writer.out.push(0);
             writer.out.push(side_value(matrix.align));
-            writer.out.push(2);
+            // MathType centres a pile on the baseline of the middle line.
+            writer.out.push(1);
             for row in &matrix.rows {
                 writer.write_line(&Slot::Row(row));
             }
@@ -480,17 +513,17 @@ impl Writer<'_> {
 
     /// A table record, whose cell lines carry the writer's font definitions.
     ///
-    /// The two vertical fields are written as 3, the value MathType 7 writes in its own matrix
-    /// records. The reader drops them, so they only matter to MathType. The middle field is the
-    /// column alignment the tree carries.
+    /// MathType 7 centres a table and its columns on the baseline of the centre line, writing 1
+    /// in both vertical fields. The reader drops them, so they only matter to MathType. The
+    /// middle field is the column alignment the tree carries.
     fn matrix_record(&self, matrix: &Matrix) -> Vec<u8> {
         let columns = matrix.col_count();
         let mut out = vec![
             TAG_MATRIX,
             0,
-            3,
+            1,
             side_value(matrix.align),
-            3,
+            1,
             matrix.row_count().min(255) as u8,
             columns.min(255) as u8,
         ];

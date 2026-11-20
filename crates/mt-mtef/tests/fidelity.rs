@@ -335,6 +335,174 @@ fn exception_cases() -> Vec<Case> {
             fence(Delim::Arrow, Delim::Arrow, Node::variable('x')),
             fence(Delim::Angle, Delim::Angle, Node::variable('x')),
         ),
+        // A one-column aligned table is written as the pile MathType uses for gathered
+        // material, and reads back as that pile.
+        lost(
+            "gathered equations",
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                None,
+                MatrixKind::Aligned,
+                Side::Center,
+                false,
+            ),
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                None,
+                MatrixKind::Pile,
+                Side::Center,
+                false,
+            ),
+        ),
+        // A one-column aligned table that draws cell rules keeps a table record, which reads
+        // back as an array.
+        lost(
+            "aligned table with rules",
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                None,
+                MatrixKind::Aligned,
+                Side::Center,
+                true,
+            ),
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                None,
+                MatrixKind::Array,
+                Side::Center,
+                true,
+            ),
+        ),
+        // A delimited one-column aligned table is written as a fence around the pile and reads
+        // back as that pile carrying the delimiters.
+        lost(
+            "delimited gathered equations",
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                Some((Delim::Bracket, Delim::Bracket)),
+                MatrixKind::Aligned,
+                Side::Center,
+                false,
+            ),
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                Some((Delim::Bracket, Delim::Bracket)),
+                MatrixKind::Pile,
+                Side::Center,
+                false,
+            ),
+        ),
+        // A one-column aligned table with only a left brace and left alignment reads back as
+        // cases, so its table record stays.
+        lost(
+            "cases-like gathered equations",
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                Some((Delim::Brace, Delim::None)),
+                MatrixKind::Aligned,
+                Side::Left,
+                false,
+            ),
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                Some((Delim::Brace, Delim::None)),
+                MatrixKind::Cases,
+                Side::Left,
+                false,
+            ),
+        ),
+        // A pile carrying only a left brace and left alignment reads back as cases, so its
+        // table record stays.
+        lost(
+            "cases-like pile",
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                Some((Delim::Brace, Delim::None)),
+                MatrixKind::Pile,
+                Side::Left,
+                false,
+            ),
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                Some((Delim::Brace, Delim::None)),
+                MatrixKind::Cases,
+                Side::Left,
+                false,
+            ),
+        ),
+        // The same cases-like table can sit inside a fence node rather than carry its own
+        // delimiters.
+        lost(
+            "cases-like fenced aligned table",
+            fence(
+                Delim::Brace,
+                Delim::None,
+                table(
+                    vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                    None,
+                    MatrixKind::Aligned,
+                    Side::Left,
+                    false,
+                ),
+            ),
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                Some((Delim::Brace, Delim::None)),
+                MatrixKind::Cases,
+                Side::Left,
+                false,
+            ),
+        ),
+        lost(
+            "cases-like fenced matrix",
+            fence(
+                Delim::Brace,
+                Delim::None,
+                table(
+                    vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                    None,
+                    MatrixKind::Matrix,
+                    Side::Left,
+                    false,
+                ),
+            ),
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                Some((Delim::Brace, Delim::None)),
+                MatrixKind::Cases,
+                Side::Left,
+                false,
+            ),
+        ),
+        // A fence around a one-column matrix carries the delimiters of that table, so the
+        // table stays a matrix and reads back with the delimiters folded onto it.
+        lost(
+            "fenced column vector",
+            fence(
+                Delim::Paren,
+                Delim::Paren,
+                table(
+                    vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                    None,
+                    MatrixKind::Matrix,
+                    Side::Center,
+                    false,
+                ),
+            ),
+            table(
+                vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+                Some((Delim::Paren, Delim::Paren)),
+                MatrixKind::Matrix,
+                Side::Center,
+                false,
+            ),
+        ),
+        // An aligned table with no cells is not a stack, so it keeps a table record.
+        lost(
+            "empty aligned table",
+            table(Vec::new(), None, MatrixKind::Aligned, Side::Center, false),
+            table(Vec::new(), None, MatrixKind::Matrix, Side::Center, false),
+        ),
         // A large operator spelled with more than one glyph is written as limits material.
         lost(
             "named limit",
@@ -569,6 +737,10 @@ fn exact_cases() -> Vec<Case> {
                 Side::Left,
                 true,
             ),
+        ),
+        case(
+            "empty pile",
+            table(Vec::new(), None, MatrixKind::Pile, Side::Center, false),
         ),
         case(
             "right aligned stack",
@@ -999,4 +1171,259 @@ fn a_superscript_template_carries_the_script_size() {
 
     let read_back = parse_bare(&bytes).expect("the written stream reads");
     assert_eq!(read_back, math, "the tree survives the added records");
+}
+
+/// Whether the stream holds the given record bytes.
+fn holds(bytes: &[u8], record: &[u8]) -> bool {
+    bytes.windows(record.len()).any(|window| window == record)
+}
+
+#[test]
+fn gathered_material_is_written_as_a_pile() {
+    let math = Math::new(table(
+        vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+        None,
+        MatrixKind::Aligned,
+        Side::Center,
+        false,
+    ));
+    let bytes = write_bare(&math);
+
+    // PILE, no options, centred horizontally, centred on the baseline of the middle line.
+    assert!(
+        holds(&bytes, &[0x04, 0x00, 0x02, 0x01]),
+        "a gathered stack is a pile: {bytes:02x?}"
+    );
+    assert!(
+        !holds(&bytes, &[0x05, 0x00, 0x03, 0x02, 0x03, 0x02, 0x01])
+            && !holds(&bytes, &[0x05, 0x00, 0x01, 0x02, 0x01, 0x02, 0x01]),
+        "a gathered stack is not a matrix: {bytes:02x?}"
+    );
+
+    let expected = Math::new(Node::row([table(
+        vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+        None,
+        MatrixKind::Pile,
+        Side::Center,
+        false,
+    )]));
+    assert_eq!(
+        parse_bare(&bytes).expect("the written stream reads"),
+        expected,
+        "the gathered stack reads back as a pile"
+    );
+}
+
+#[test]
+fn a_delimited_one_column_aligned_table_is_a_pile_inside_its_fence() {
+    // An `m:d` around an `m:eqArr` reads as an aligned table carrying the delimiters. The
+    // stack is still a pile, and reading it back folds the delimiters onto that pile.
+    let rows = vec![vec![Node::variable('a')], vec![Node::variable('b')]];
+    let math = Math::new(table(
+        rows.clone(),
+        Some((Delim::Bracket, Delim::Bracket)),
+        MatrixKind::Aligned,
+        Side::Center,
+        false,
+    ));
+    let bytes = write_bare(&math);
+
+    assert!(
+        holds(&bytes, &[0x04, 0x00, 0x02, 0x01]),
+        "a delimited gathered stack is a pile: {bytes:02x?}"
+    );
+    let expected = Math::new(Node::row([table(
+        rows,
+        Some((Delim::Bracket, Delim::Bracket)),
+        MatrixKind::Pile,
+        Side::Center,
+        false,
+    )]));
+    assert_eq!(
+        parse_bare(&bytes).expect("the written stream reads"),
+        expected,
+        "the delimiters fold onto the pile"
+    );
+}
+
+#[test]
+fn an_undelimited_one_column_matrix_is_written_as_a_pile() {
+    // The gathered stack pandoc produces is a plain m:m with one column and no delimiters.
+    let math = Math::new(table(
+        vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+        None,
+        MatrixKind::Matrix,
+        Side::Center,
+        false,
+    ));
+    let bytes = write_bare(&math);
+
+    assert!(
+        holds(&bytes, &[0x04, 0x00, 0x02, 0x01]),
+        "a one-column table is the pile it looks like: {bytes:02x?}"
+    );
+    assert!(
+        !holds(&bytes, &[0x05, 0x00, 0x01, 0x02, 0x01, 0x02, 0x01]),
+        "a one-column table is not written as a matrix: {bytes:02x?}"
+    );
+
+    let expected = Math::new(Node::row([table(
+        vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+        None,
+        MatrixKind::Pile,
+        Side::Center,
+        false,
+    )]));
+    assert_eq!(
+        parse_bare(&bytes).expect("the written stream reads"),
+        expected,
+        "the one-column table reads back as a pile"
+    );
+}
+
+#[test]
+fn a_delimited_one_column_matrix_keeps_its_table() {
+    // MathType writes a bracketed column vector as a matrix inside its fence.
+    let math = Math::new(table(
+        vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+        Some((Delim::Bracket, Delim::Bracket)),
+        MatrixKind::Matrix,
+        Side::Center,
+        false,
+    ));
+    let bytes = write_bare(&math);
+
+    assert!(
+        holds(&bytes, &[0x05, 0x00, 0x01, 0x02, 0x01, 0x02, 0x01]),
+        "a bracketed column vector keeps its matrix record: {bytes:02x?}"
+    );
+
+    let expected = Math::new(Node::row([table(
+        vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+        Some((Delim::Bracket, Delim::Bracket)),
+        MatrixKind::Matrix,
+        Side::Center,
+        false,
+    )]));
+    assert_eq!(
+        parse_bare(&bytes).expect("the written stream reads"),
+        expected,
+        "the delimiters fold back onto the table"
+    );
+}
+
+#[test]
+fn a_matrix_carries_math_types_vertical_alignment() {
+    for (side, horizontal) in [
+        (Side::Center, 0x02),
+        (Side::Left, 0x01),
+        (Side::Right, 0x03),
+    ] {
+        let math = Math::new(table(
+            vec![vec![
+                Node::variable('a'),
+                Node::variable('b'),
+                Node::variable('c'),
+                Node::variable('d'),
+                Node::variable('e'),
+                Node::variable('f'),
+            ]],
+            None,
+            MatrixKind::Matrix,
+            side,
+            false,
+        ));
+        let bytes = write_bare(&math);
+        let record = [0x05, 0x00, 0x01, horizontal, 0x01, 0x01, 0x06];
+        assert!(
+            holds(&bytes, &record),
+            "the one-row matrix centres vertically and keeps its column alignment: {bytes:02x?}"
+        );
+    }
+
+    let math = Math::new(table(
+        vec![
+            vec![Node::variable('a'), Node::variable('b')],
+            vec![Node::variable('c'), Node::variable('d')],
+        ],
+        None,
+        MatrixKind::Matrix,
+        Side::Center,
+        false,
+    ));
+    let bytes = write_bare(&math);
+    let record = [0x05, 0x00, 0x01, 0x02, 0x01, 0x02, 0x02];
+    assert!(
+        holds(&bytes, &record),
+        "the two-by-two matrix centres its rows and columns: {bytes:02x?}"
+    );
+}
+
+#[test]
+fn a_pile_carries_math_types_vertical_alignment() {
+    for (side, horizontal) in [
+        (Side::Center, 0x02),
+        (Side::Left, 0x01),
+        (Side::Right, 0x03),
+    ] {
+        let math = Math::new(table(
+            vec![vec![Node::variable('a')], vec![Node::variable('b')]],
+            None,
+            MatrixKind::Pile,
+            side,
+            false,
+        ));
+        let bytes = write_bare(&math);
+        let record = [0x04, 0x00, horizontal, 0x01];
+        assert!(
+            holds(&bytes, &record),
+            "the pile centres vertically and keeps its horizontal alignment: {bytes:02x?}"
+        );
+    }
+}
+
+#[test]
+fn the_reported_state_vector_is_a_pile_with_centred_rows() {
+    // Pandoc puts the gathered environment in OMML as a plain one-column m:m, so the outer
+    // node is a Matrix. The inner row vectors are one-row matrices.
+    let row = || {
+        Node::Matrix(Box::new(Matrix {
+            rows: vec![vec![
+                Node::variable('a'),
+                Node::variable('b'),
+                Node::variable('c'),
+                Node::variable('d'),
+                Node::variable('e'),
+                Node::variable('f'),
+            ]],
+            delims: None,
+            kind: MatrixKind::Matrix,
+            align: Side::Center,
+            columns: Vec::new(),
+            rules: false,
+        }))
+    };
+    let math = Math::new(Node::Matrix(Box::new(Matrix {
+        rows: vec![vec![row()], vec![row()]],
+        delims: None,
+        kind: MatrixKind::Matrix,
+        align: Side::Center,
+        columns: Vec::new(),
+        rules: false,
+    })));
+    let bytes = write_bare(&math);
+
+    assert!(
+        holds(&bytes, &[0x04, 0x00, 0x02, 0x01]),
+        "the gathered equation is a pile: {bytes:02x?}"
+    );
+    let row = [0x05, 0x00, 0x01, 0x02, 0x01, 0x01, 0x06];
+    let rows = bytes
+        .windows(row.len())
+        .filter(|window| *window == row)
+        .count();
+    assert_eq!(
+        rows, 2,
+        "both one-row matrices centre vertically and keep six columns: {bytes:02x?}"
+    );
 }

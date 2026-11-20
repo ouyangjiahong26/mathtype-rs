@@ -719,6 +719,26 @@ fn push_font_wrapper(font: Font, out: &mut String, flavor: Flavor, spaced: bool)
 }
 
 fn render_matrix(matrix: &Matrix, out: &mut String, ctx: Ctx) {
+    // A table that spells its own delimiters as a matrix environment, or as cases, draws them
+    // itself. Every other kind keeps the delimiters around the environment.
+    let wrapped = matrix
+        .delims
+        .filter(|_| !matches!(matrix.kind, MatrixKind::Matrix | MatrixKind::Cases));
+    // A horizontal arrow or an unspellable custom character cannot follow `\left` or `\right`.
+    // The standard flavour writes those delimiters as ordinary symbols.
+    let symbol_fence = wrapped.is_some_and(|(open, close)| {
+        ctx.flavor == Flavor::Standard && (needs_symbol_fence(open) || needs_symbol_fence(close))
+    });
+    if let Some((open, _)) = wrapped {
+        if symbol_fence {
+            if open != Delim::None {
+                push_delim(out, &delim_open_tex(open, ctx.flavor));
+            }
+        } else {
+            out.push_str("\\left");
+            push_delim(out, &delim_open_tex(open, ctx.flavor));
+        }
+    }
     let (name, spec) = if matrix.kind == MatrixKind::Array {
         ("array", Some(column_spec(matrix)))
     } else {
@@ -750,6 +770,16 @@ fn render_matrix(matrix: &Matrix, out: &mut String, ctx: Ctx) {
     out.push_str("\\end{");
     out.push_str(name);
     out.push('}');
+    if let Some((_, close)) = wrapped {
+        if symbol_fence {
+            if close != Delim::None {
+                push_delim(out, &delim_close_tex(close, ctx.flavor));
+            }
+        } else {
+            out.push_str("\\right");
+            push_delim(out, &delim_close_tex(close, ctx.flavor));
+        }
+    }
 }
 
 fn environment_name(matrix: &Matrix, flavor: Flavor) -> &'static str {

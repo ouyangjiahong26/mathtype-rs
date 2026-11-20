@@ -527,6 +527,56 @@ fn pmatrix_becomes_a_fenced_matrix() {
 }
 
 #[test]
+fn a_delimited_pile_keeps_its_delimiters() {
+    let math = Math::new(Node::Matrix(Box::new(Matrix {
+        rows: vec![vec![v('a')], vec![v('b')]],
+        delims: Some((Delim::Bracket, Delim::Bracket)),
+        kind: MatrixKind::Pile,
+        align: Side::Center,
+        columns: Vec::new(),
+        rules: false,
+    })));
+    assert_eq!(
+        to_latex(&math),
+        "\\left[\\begin{gathered}a \\\\ b\\end{gathered}\\right]"
+    );
+}
+
+#[test]
+fn a_delimited_pile_falls_back_to_symbols_in_standard_latex() {
+    let math = Math::new(Node::Matrix(Box::new(Matrix {
+        rows: vec![vec![v('a')], vec![v('b')]],
+        delims: Some((Delim::Arrow, Delim::Arrow)),
+        kind: MatrixKind::Pile,
+        align: Side::Center,
+        columns: Vec::new(),
+        rules: false,
+    })));
+    let latex = to_latex_standard(&math);
+    assert!(!latex.contains("\\left"), "{latex}");
+    assert!(!latex.contains("\\right\\rightarrow"), "{latex}");
+    assert!(latex.contains("\\rightarrow"), "{latex}");
+    assert!(latex.contains("\\begin{gathered}"), "{latex}");
+}
+
+#[test]
+fn a_mixed_symbol_fence_keeps_both_sides_as_symbols() {
+    let math = Math::new(Node::Matrix(Box::new(Matrix {
+        rows: vec![vec![v('a')], vec![v('b')]],
+        delims: Some((Delim::Paren, Delim::Arrow)),
+        kind: MatrixKind::Pile,
+        align: Side::Center,
+        columns: Vec::new(),
+        rules: false,
+    })));
+    let latex = to_latex_standard(&math);
+    assert!(latex.starts_with('('), "{latex}");
+    assert!(!latex.contains("\\left"), "{latex}");
+    assert!(!latex.contains("\\right\\rightarrow"), "{latex}");
+    assert!(latex.contains("\\rightarrow"), "{latex}");
+}
+
+#[test]
 fn cases_use_a_left_brace() {
     check(
         "\\begin{cases} a & b \\end{cases}",
