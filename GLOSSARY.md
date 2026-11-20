@@ -29,8 +29,9 @@ MathType 的功能面与文档互通能力。
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS）|
 | 样式预设 (style preset) | 字号、间距、字体槽与对齐默认值的一整套样式；文本格式，可导入导出 | `mt-style-preset` |
 | 字体槽 (style slot) | 功能样式（文本/函数/变量/希腊/符号/向量/数字）各自使用的字体 | `mt_layout::StyleFonts` |
-| 数学字母变体 (math variant) | 字母在某种字面下的 Unicode 数学字母数字区码位。花体、双线体、哥特体由 MathType 的 Euclid 字母面按字形名取字形，其余字面由主字体取字形 | `mt_layout::math_variant`、`mt_render::metrics::Faces` |
+| 数学字母变体 (math variant) | 字母在某种字面下的 Unicode 数学字母数字区码位。花体、双线体、哥特体由 MathType 的 Euclid 字母面按字形名取字形，其余字面先还原成基础字母，再从正文字体取字形 | `mt_layout::math_variant`、`mt_render::metrics::Faces` |
 | 字母面 (letter face) | 数学字母变体对应的 MathType 字体文件，手写体、双线体、哥特体各一套，粗体各一套 | `mt_render::metrics::Faces` |
+| 预览字体 (preview face) | 预览按字体槽选择的 Times New Roman、Arial、Courier New、Symbol、MT Extra、Euclid 字体，取不到时回退 Latin Modern Math | `mt_render::metrics::Faces` |
 | 公式库 (formula library) | 用户数据目录下可检索、可插入的命名公式集 | `apps/mathtype/src/library.rs` |
 | 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，由 Word SEQ 域生成。域码以 `label_field_codes` 为单一来源，宿主的真实域与文档级 XML 两种形态都由它渲染，更新域即重排 | `mt-numbering` |
 | 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零 | `mt-numbering` |

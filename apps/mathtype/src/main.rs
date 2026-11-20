@@ -347,7 +347,10 @@ fn usage() {
          --size <points>  full size used when laying the equation out (default: 18)\n\
          --scale <factor> device pixels per point for png (default: 3)\n\
          \n\
-         MATHTYPE_RS_FONT_DIR  directory holding the MathType Euclid letter faces\n\
+         MATHTYPE_RS_FONT_DIR  directory holding the preview fonts: the Euclid letter faces,\n\
+                               times.ttf, timesi.ttf, timesbd.ttf, timesbi.ttf, arial.ttf,\n\
+                               ariali.ttf, arialbd.ttf, arialbi.ttf, cour.ttf, symbol.ttf,\n\
+                               mtextra.ttf\n\
          \n\
          Examples:\n\
          mathtype '\\frac{{a}}{{b}}' --to omml\n\

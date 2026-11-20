@@ -5,14 +5,29 @@ mod util;
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
 
 use mt_docx::{Position, Replacement};
 use mt_tex::parse as parse_tex;
 use util::{open, realistic_docx};
 
+/// Serializes the tests that start headless LibreOffice.
+///
+/// Two conversions launched at once in the same container can make the second `soffice`
+/// invocation exit non-zero even though each test has its own user profile.
+static SOFFICE: Mutex<()> = Mutex::new(());
+
+/// Holds the LibreOffice lock for the duration of a conversion.
+fn soffice_lock() -> MutexGuard<'static, ()> {
+    SOFFICE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Runs `soffice --headless --convert-to`, isolated in its own profile, and returns whether the
 /// conversion produced an output file.
 fn soffice_opens(directory: &std::path::Path, path: &std::path::Path) -> bool {
+    let _soffice = soffice_lock();
     let output_dir = directory.join("converted");
     std::fs::create_dir_all(&output_dir).expect("output directory");
     let status = Command::new("soffice")
@@ -108,19 +123,22 @@ fn a_libreoffice_document_round_trips() {
          </office:text></office:body></office:document>",
     )
     .expect("fodt written");
-    let converted = Command::new("soffice")
-        .arg("--headless")
-        .arg(format!(
-            "-env:UserInstallation={}",
-            util::file_url(&directory.join("profile"))
-        ))
-        .arg("--convert-to")
-        .arg("docx:MS Word 2007 XML")
-        .arg("--outdir")
-        .arg(&directory)
-        .arg(&fodt)
-        .output()
-        .expect("soffice runs");
+    let converted = {
+        let _soffice = soffice_lock();
+        Command::new("soffice")
+            .arg("--headless")
+            .arg(format!(
+                "-env:UserInstallation={}",
+                util::file_url(&directory.join("profile"))
+            ))
+            .arg("--convert-to")
+            .arg("docx:MS Word 2007 XML")
+            .arg("--outdir")
+            .arg(&directory)
+            .arg(&fodt)
+            .output()
+            .expect("soffice runs")
+    };
     assert!(converted.status.success(), "soffice converted the fixture");
     let produced = directory.join("source.docx");
     assert!(produced.exists(), "soffice produced a document");
