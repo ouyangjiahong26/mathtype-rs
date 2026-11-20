@@ -14,7 +14,8 @@
 //! * OMML has no row element: a sequence of items is written inline. A [`mt_core::Node::Row`]
 //!   holding exactly one item therefore reads back as that item.
 //! * Runs do not carry an atom class. A [`mt_core::Char`] class is derived from the character
-//!   itself, so a class that disagrees with the character reads back as the character's own.
+//!   itself by the markup convention `mt_core::faces` holds, so a class that disagrees with the
+//!   character reads back as the character's own.
 //! * [`mt_core::Font::Symbol`] and [`mt_core::Font::Extra`] have no `m:scr` value; they read back
 //!   as [`mt_core::Font::Upright`].
 //! * `m:nor` (normal text) is what distinguishes literal text from a variable, so a text run
@@ -65,7 +66,7 @@ mod write;
 pub use parse::parse;
 pub use write::{write, write_paragraph};
 
-use mt_core::{AccentKind, Class, Delim, Font, Side, Space};
+use mt_core::{AccentKind, Class, Convention, Delim, Font, Side, Space, class_of_char_with};
 
 /// The Office Math namespace URI, declared by the writers.
 pub const NAMESPACE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
@@ -122,34 +123,10 @@ impl std::fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-/// Characters that take limits above and below by default, i.e. the large operators.
-pub(crate) fn is_large_op(ch: char) -> bool {
-    "\u{2211}\u{220F}\u{222B}\u{222C}\u{222D}\u{222E}\u{222F}\u{2230}\u{22C3}\u{22C2}\u{2210}\u{2A01}\u{2A02}\u{22C1}\u{22C0}"
-        .contains(ch)
-}
-
-/// Atom class Office Math does not record and therefore infers from the character.
+/// Atom class Office Math does not record and therefore infers from the character, by the markup
+/// convention MathML uses as well.
 pub(crate) fn class_of(ch: char) -> Class {
-    const BIN: &str = "+-*/\u{2212}\u{00B1}\u{2213}\u{00D7}\u{00F7}\u{22C5}\u{2217}\u{00B7}\u{2218}\u{2216}\u{2227}\u{2228}\u{2295}\u{2296}\u{2297}\u{2299}";
-    const REL: &str = "=<>\u{2264}\u{2265}\u{2260}\u{2248}\u{2261}\u{2208}\u{2209}\u{2192}\u{2190}\u{21D2}\u{21D4}\u{223C}\u{221D}\u{2282}\u{2283}\u{2286}\u{2287}\u{2245}\u{225C}\u{2323}\u{2254}\u{2255}";
-    const OPEN: &str = "([{\u{27E8}\u{230A}\u{2308}\u{27E6}\u{301A}";
-    const CLOSE: &str = ")]}\u{27E9}\u{230B}\u{2309}\u{27E7}\u{301B}";
-    const PUNCT: &str = ",;:";
-    if is_large_op(ch) {
-        Class::Op
-    } else if OPEN.contains(ch) {
-        Class::Open
-    } else if CLOSE.contains(ch) {
-        Class::Close
-    } else if PUNCT.contains(ch) {
-        Class::Punct
-    } else if BIN.contains(ch) {
-        Class::Bin
-    } else if REL.contains(ch) {
-        Class::Rel
-    } else {
-        Class::Ord
-    }
+    class_of_char_with(ch, Convention::Markup)
 }
 
 /// The character that stands for an accent kind, the inverse of [`accent_kind`].

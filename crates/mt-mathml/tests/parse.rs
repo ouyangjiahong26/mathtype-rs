@@ -96,11 +96,92 @@ fn operators_take_their_class_from_the_character() {
 }
 
 #[test]
+fn the_operators_the_markup_convention_classifies_apart_from_mathtype() {
+    assert_eq!(
+        parse("<math><mrow><mo>/</mo><mo>:</mo><mo>\u{2229}</mo><mo>\u{222A}</mo></mrow></math>")
+            .unwrap(),
+        math(row([
+            symbol('/', Class::Bin),
+            symbol(':', Class::Punct),
+            symbol('\u{2229}', Class::Ord),
+            symbol('\u{222A}', Class::Ord),
+        ]))
+    );
+}
+
+#[test]
+fn the_relations_only_the_mathtype_convention_lists_are_ordinary_in_mathml() {
+    for ch in [
+        '\u{2191}', '\u{2193}', '\u{2194}', '\u{21A6}', '\u{27F9}', '\u{27FA}', '\u{220B}',
+        '\u{2225}', '\u{2223}', '\u{2224}', '\u{22A5}', '\u{224D}', '\u{226A}', '\u{226B}',
+    ] {
+        let document = format!("<math><mo>{ch}</mo></math>");
+        assert_eq!(
+            parse(&document).unwrap(),
+            math(symbol(ch, Class::Ord)),
+            "{ch:?} is an ordinary character in MathML"
+        );
+    }
+}
+
+#[test]
+fn the_large_operators_mathml_does_not_list_stay_ordinary() {
+    for ch in ['\u{2A00}', '\u{2A03}', '\u{2A04}', '\u{2A05}', '\u{2A06}'] {
+        let document = format!("<math><mo>{ch}</mo></math>");
+        assert_eq!(
+            parse(&document).unwrap(),
+            math(symbol(ch, Class::Ord)),
+            "{ch:?} is an ordinary character in MathML"
+        );
+    }
+    for ch in ['\u{2211}', '\u{22C1}', '\u{22C3}', '\u{2A01}', '\u{2A02}'] {
+        let document = format!("<math><mo>{ch}</mo></math>");
+        assert_eq!(
+            parse(&document).unwrap(),
+            math(symbol(ch, Class::Op)),
+            "{ch:?} is a large operator in MathML"
+        );
+    }
+}
+
+#[test]
+fn a_large_operator_that_mathml_does_not_list_takes_no_limits() {
+    let document = "<math><munder><mo>\u{2A03}</mo><mi>i</mi></munder></math>";
+    assert_eq!(
+        parse(document).unwrap(),
+        math(Node::Limits(Box::new(Limits {
+            base: symbol('\u{2A03}', Class::Ord),
+            under: Some(variable('i')),
+            over: None,
+            align: Side::Center,
+        })))
+    );
+}
+
+#[test]
 fn a_fenced_operator_is_an_opening_delimiter() {
     assert_eq!(
         parse("<math><mo fence=\"true\">|</mo></math>").unwrap(),
         math(symbol('|', Class::Open))
     );
+}
+
+#[test]
+fn a_fenced_operator_takes_the_class_its_side_names() {
+    for (ch, class) in [
+        ('|', Class::Open),
+        (')', Class::Close),
+        ('\u{27E6}', Class::Open),
+        ('\u{301A}', Class::Open),
+        ('\u{301B}', Class::Close),
+    ] {
+        let document = format!("<math><mo fence=\"true\">{ch}</mo></math>");
+        assert_eq!(
+            parse(&document).unwrap(),
+            math(symbol(ch, class)),
+            "{ch:?} is fenced as {class:?}"
+        );
+    }
 }
 
 #[test]
