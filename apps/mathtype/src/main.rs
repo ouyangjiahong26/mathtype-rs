@@ -2494,6 +2494,12 @@ fn draw_boxes(
                 );
             }
         }
+        // The canvas loads the main face only, so layout never assembles a delimiter from Fences
+        // pieces here. The arm stays because the box enum is shared with the export backends.
+        LayoutBox::FenceGlyph { .. } => {}
+        LayoutBox::Stroke { points, thickness } => {
+            draw_strokes(painter, points, *thickness, color, origin);
+        }
         LayoutBox::Rule {
             x,
             y,
@@ -2548,26 +2554,85 @@ fn draw_grown_glyph(
         color.to_array(),
         (scale * 100.0).round() as i64,
     ));
+    let leaf = LayoutBox::HBox {
+        items: vec![LayoutBox::Glyph {
+            ch,
+            font,
+            x: 0.0,
+            y: 0.0,
+            size,
+            yscale,
+            variant,
+        }],
+        width: 0.0,
+        height: 0.0,
+        depth: 0.0,
+    };
+    draw_rendered_box(
+        painter,
+        leaf,
+        size,
+        format!("grown-glyph-{ch:?}-{variant}"),
+        key,
+        (x, y),
+        metrics,
+        color,
+        origin,
+    );
+}
+
+/// Draw the stroked polyline a tall angle bracket is drawn with, one quad per segment.
+fn draw_strokes(
+    painter: &egui::Painter,
+    points: &[[f64; 2]],
+    thickness: f64,
+    color: Color32,
+    origin: Pos2,
+) {
+    let half = (thickness / 2.0) as f32;
+    for pair in points.windows(2) {
+        let start = origin + Vec2::new(pair[0][0] as f32, pair[0][1] as f32);
+        let end = origin + Vec2::new(pair[1][0] as f32, pair[1][1] as f32);
+        let along = end - start;
+        let length = along.length();
+        if length <= 0.0 {
+            continue;
+        }
+        let unit = along / length * half;
+        let normal = Vec2::new(-along.y, along.x) / length * half;
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                start - unit + normal,
+                end + unit + normal,
+                end + unit - normal,
+                start - unit - normal,
+            ],
+            color,
+            egui::Stroke::NONE,
+        ));
+    }
+}
+
+/// Draw one leaf box by rasterizing it with the vector renderer and caching the texture.
+#[allow(clippy::too_many_arguments)]
+fn draw_rendered_box(
+    painter: &egui::Painter,
+    leaf: LayoutBox,
+    size: f64,
+    name: String,
+    key: egui::Id,
+    at: (f64, f64),
+    metrics: &FaceMetrics,
+    color: Color32,
+    origin: Pos2,
+) {
+    let scale = f64::from(painter.ctx().pixels_per_point());
     let cached = painter
         .ctx()
         .data_mut(|data| data.get_temp::<(egui::TextureHandle, (f64, f64, f64, f64))>(key));
     let (texture, bounds) = match cached {
         Some(entry) => entry,
         None => {
-            let leaf = LayoutBox::HBox {
-                items: vec![LayoutBox::Glyph {
-                    ch,
-                    font,
-                    x: 0.0,
-                    y: 0.0,
-                    size,
-                    yscale,
-                    variant,
-                }],
-                width: 0.0,
-                height: 0.0,
-                depth: 0.0,
-            };
             let style = LayoutStyle::display(size);
             let options = RenderOptions {
                 scale,
@@ -2581,11 +2646,10 @@ fn draw_grown_glyph(
                 [image.width as usize, image.height as usize],
                 &image.rgba,
             );
-            let texture = painter.ctx().load_texture(
-                format!("grown-glyph-{ch:?}-{variant}"),
-                color_image,
-                egui::TextureOptions::LINEAR,
-            );
+            let texture =
+                painter
+                    .ctx()
+                    .load_texture(name, color_image, egui::TextureOptions::LINEAR);
             painter
                 .ctx()
                 .data_mut(|data| data.insert_temp(key, (texture.clone(), bounds)));
@@ -2594,7 +2658,7 @@ fn draw_grown_glyph(
     };
     let (x0, y0, x1, y1) = bounds;
     let rect = Rect::from_min_size(
-        origin + Vec2::new((x + x0) as f32, (y + y0) as f32),
+        origin + Vec2::new((at.0 + x0) as f32, (at.1 + y0) as f32),
         Vec2::new((x1 - x0) as f32, (y1 - y0) as f32),
     );
     painter.image(

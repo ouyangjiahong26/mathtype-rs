@@ -38,6 +38,7 @@ MathType 的功能面与文档互通能力。
 | 显式字体定义 (explicit font definition) | 公式流里独立声明名称与样式的字体定义，承载没有标准 typeface 的字面：Euclid 字母面、Euclid、Euclid Symbol、Euclid Extra、Arial、Courier New | `mt_mtef::tables` |
 | 替身字面 (substitute face) | 槽位读到的字面身份与 MathType 正版字面不一致者：family、粗斜体、PostScript 名、units per em 任一项不符即算。`--font-report` 逐个标出 | `mt_render::metrics::FaceReport` |
 | 预览字体 (preview face) | 预览按字体槽选择的 Times New Roman、Arial、Courier New、Symbol、MT Extra、宋体（CJK 面）、Fences、Euclid 字母面、Euclid、Euclid Symbol、Euclid Extra 字体，取不到时回退 Latin Modern Math | `mt_render::metrics::Faces` |
+| 定界符拼装 (delimiter assembly) | 高定界符与根号用 Fences 字面的顶件、延长段、底件按设计网格竖向接成一体，笔画宽度取部件本身。取不到 Fences 字面时退回纵向拉伸。角括号没有部件，不论有没有该字面都按 MathType 的画法画成两笔直线 | `mt_layout::Box::FenceGlyph`、`mt_layout::FontMetrics::fence_piece` |
 | 公式库 (formula library) | 用户数据目录下可检索、可插入的命名公式集 | `apps/mathtype/src/library.rs` |
 | 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，由 Word SEQ 域生成。域码以 `label_field_codes` 为单一来源，宿主的真实域与文档级 XML 两种形态都由它渲染，更新域即重排 | `mt-numbering` |
 | 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零 | `mt-numbering` |

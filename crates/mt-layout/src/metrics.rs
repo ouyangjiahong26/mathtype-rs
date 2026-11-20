@@ -60,6 +60,15 @@ pub trait FontMetrics {
     fn variant(&self, _ch: char, _font: Font, _level: u16) -> Option<GlyphVariant> {
         None
     }
+
+    /// Metrics of the Fences-face piece drawn at codepoint `ch`, in em units at full size.
+    ///
+    /// MathType assembles a delimiter taller than its base glyph from pieces of the Fences face:
+    /// a top hook, a repeating extension segment and a bottom hook. A source that has no Fences
+    /// face returns `None`, which makes layout fall back to stretching the base glyph.
+    fn fence_piece(&self, _ch: char) -> Option<GlyphVariant> {
+        None
+    }
 }
 
 /// A deterministic approximation of a math font, for tests and for previews that carry no real

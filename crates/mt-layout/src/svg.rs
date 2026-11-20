@@ -1,8 +1,11 @@
 //! SVG preview of a laid-out box.
 //!
-//! The output is a self-contained document: one `<text>` per glyph and one `<rect>` per rule, with
-//! no external references, so it can be shown in a browser, embedded in a report or diffed in a
-//! test.
+//! The output is a self-contained document: one `<text>` per glyph, one `<rect>` per rule and one
+//! `<line>` per stroked segment, with no external references, so it can be shown in a browser,
+//! embedded in a report or diffed in a test. Two elements do name a face a reader may not have:
+//! a piece of an assembled delimiter is set in the Fences face, which is usually absent from the
+//! machine, and a stroked angle bracket is drawn as lines instead of a glyph. [`to_svg`] documents
+//! those limits. Use `mt_render::render_svg` for a picture whose glyphs are outlines.
 
 use crate::constants::{PLACEHOLDER_DASH, PLACEHOLDER_STROKE, SVG_PADDING};
 use crate::{Box, LayoutStyle};
@@ -32,7 +35,10 @@ pub fn view_box(root: &Box, style: &LayoutStyle) -> (f64, f64, f64, f64) {
 /// A `<text>` element names a character, not an OpenType MATH size variant. A delimiter or radical
 /// that the layout grew through a size variant is therefore drawn at the base shape's size here,
 /// smaller than the height its box reserved. A glyph that grew by vertical stretch keeps that
-/// stretch. Use `mt_render::render_svg` for an exported picture that draws the chosen variant.
+/// stretch. The pieces of an assembled delimiter are named in the Fences face, which is a
+/// MathType font and is not installed everywhere: a viewer without it shows the piece's own letter
+/// instead of the delimiter. Use `mt_render::render_svg` for an exported picture that draws the
+/// chosen variant and the pieces as outlines.
 pub fn to_svg(root: &Box, style: &LayoutStyle) -> String {
     let (x, y, width, height) = view_box(root, style);
     let mut svg = String::new();
@@ -73,24 +79,35 @@ fn write_box(svg: &mut String, node: &Box) {
             // fallback stretch of a face that had no variant.
             variant: _,
         } => {
-            let (x, y, size) = (number(*x), number(*y), number(*size));
-            svg.push_str(&format!("<text x=\"{x}\" y=\"{y}\" font-size=\"{size}\""));
-            svg.push_str(&format!(" font-family=\"{FONT_FAMILY}\""));
-            if font.is_italic() {
-                svg.push_str(" font-style=\"italic\"");
-            }
-            if font.is_bold() {
-                svg.push_str(" font-weight=\"bold\"");
-            }
-            if *yscale != 1.0 {
-                let stretched = number(*yscale);
+            let stretch = (*yscale != 1.0).then_some(*yscale);
+            write_text(
+                svg,
+                *ch,
+                (*x, *y, *size),
+                FONT_FAMILY,
+                (font.is_bold(), font.is_italic()),
+                stretch,
+            );
+        }
+        // The Fences face is not installed everywhere, so the preview names it rather than the
+        // math font stack; a reader without it sees the piece's own letter instead.
+        Box::FenceGlyph { ch, x, y, size } => {
+            write_text(svg, *ch, (*x, *y, *size), "Fences", (false, false), None);
+        }
+        // Square caps extend each segment by half the stroke width, matching the outline backends,
+        // which lengthen every segment the same way so two arms overlap at a shared vertex.
+        Box::Stroke { points, thickness } => {
+            let width = number(*thickness);
+            for pair in points.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
                 svg.push_str(&format!(
-                    " transform=\"translate({x} {y}) scale(1 {stretched}) translate(-{x} -{y})\""
+                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"black\" stroke-width=\"{width}\" stroke-linecap=\"square\"/>\n",
+                    number(a[0]),
+                    number(a[1]),
+                    number(b[0]),
+                    number(b[1])
                 ));
             }
-            svg.push('>');
-            push_escaped(svg, *ch);
-            svg.push_str("</text>\n");
         }
         Box::Rule {
             x,
@@ -125,6 +142,37 @@ fn number(value: f64) -> String {
         (value * 1000.0).round() / 1000.0
     };
     format!("{rounded}")
+}
+
+/// Write one glyph as a `<text>` element, optionally stretched about its baseline.
+#[allow(clippy::too_many_arguments)]
+fn write_text(
+    svg: &mut String,
+    ch: char,
+    (x, y, size): (f64, f64, f64),
+    family: &str,
+    (bold, italic): (bool, bool),
+    stretch: Option<f64>,
+) {
+    let (x, y, size) = (number(x), number(y), number(size));
+    svg.push_str(&format!(
+        "<text x=\"{x}\" y=\"{y}\" font-size=\"{size}\" font-family=\"{family}\""
+    ));
+    if italic {
+        svg.push_str(" font-style=\"italic\"");
+    }
+    if bold {
+        svg.push_str(" font-weight=\"bold\"");
+    }
+    if let Some(stretched) = stretch {
+        let stretched = number(stretched);
+        svg.push_str(&format!(
+            " transform=\"translate({x} {y}) scale(1 {stretched}) translate(-{x} -{y})\""
+        ));
+    }
+    svg.push('>');
+    push_escaped(svg, ch);
+    svg.push_str("</text>\n");
 }
 
 /// Append `ch` with the XML special characters escaped.

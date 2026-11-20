@@ -558,9 +558,15 @@ fn translate(node: &mut Box, dx: f64, dy: f64) {
                 translate(item, dx, dy);
             }
         }
-        Box::Glyph { x, y, .. } | Box::Rule { x, y, .. } => {
+        Box::Glyph { x, y, .. } | Box::Rule { x, y, .. } | Box::FenceGlyph { x, y, .. } => {
             *x += dx;
             *y += dy;
+        }
+        Box::Stroke { points, .. } => {
+            for point in points {
+                point[0] += dx;
+                point[1] += dy;
+            }
         }
         Box::Kern { .. } => {}
     }
@@ -676,6 +682,163 @@ fn fitted_leaf(ch: char, font: Font, fitted: &Fitted, x: f64, y: f64) -> Box {
         variant: fitted.variant,
     };
     leaf(glyph, fitted.advance, fitted.h, fitted.d).node
+}
+
+/// A delimiter drawn as one shape: its advance, the leaves to draw and its extents.
+///
+/// The leaves are positioned already, so a caller that lands the delimiter somewhere in the row
+/// only has to translate them. `advance`, `height` and `depth` are in points.
+struct Delimiter {
+    advance: f64,
+    items: Vec<Box>,
+    height: f64,
+    depth: f64,
+    /// Whether the shape is a stack of Fences pieces rather than one glyph.
+    ///
+    /// A radical's overbar starts at the right edge of its sign; an assembled sign already reaches
+    /// that far with its top piece, while a single glyph needs the overbar over its whole width.
+    assembled: bool,
+}
+
+/// The delimiter `ch`, drawn tall enough to cover `need` points.
+///
+/// A delimiter that outgrows its base glyph is assembled from Fences pieces. An angle bracket has
+/// no pieces in that face, so it is drawn with two strokes meeting at mid-height, which is how
+/// MathType draws it too; a fence with an unbalanced side arrives as `Delim::Custom(ch)`, so the
+/// codepoint decides as well as the variant. Every other delimiter without pieces falls back to a
+/// stretched base glyph, which is the path a preview without the Fences face takes. `centre` is how
+/// far below the delimiter's baseline the centre of the material it encloses sits, and `(x, y)` is
+/// the baseline point of its left edge.
+fn delimiter(
+    ctx: &Ctx,
+    delim: Delim,
+    ch: char,
+    font: Font,
+    need: f64,
+    centre: f64,
+    (x, y): (f64, f64),
+) -> Delimiter {
+    let size = ctx.size();
+    if need > base_extent(ctx, ch, font) {
+        if let Some(assembly) = crate::fences::assemble(ctx.metrics, ch, need / size) {
+            let height = assembly.height * size;
+            return assembled(ctx, &assembly, x, centre - height / 2.0, y);
+        }
+        if matches!(delim, Delim::Angle | Delim::Custom('\u{27E8}' | '\u{27E9}')) {
+            if let Some(stroked) = angle_stroke(ctx, ch, font, need, centre, x, y) {
+                return stroked;
+            }
+        }
+    }
+    let fitted = fit_glyph(ctx, ch, font, need);
+    let offset = align_centre(&fitted, centre);
+    let (height, depth) = fitted_extents(&fitted, offset);
+    Delimiter {
+        advance: fitted.advance,
+        items: vec![fitted_leaf(ch, font, &fitted, x, y + offset)],
+        height,
+        depth,
+        assembled: false,
+    }
+}
+
+/// Draw an assembly with its ink top `ink_top` points below the baseline it hangs from.
+///
+/// The pieces keep the size of the material around them and are stacked at the offsets their own
+/// measurements gave, so the picture is the face's design rather than a scaled glyph.
+fn assembled(
+    ctx: &Ctx,
+    assembly: &crate::fences::Assembly,
+    x: f64,
+    ink_top: f64,
+    y: f64,
+) -> Delimiter {
+    let size = ctx.size();
+    let height = assembly.height * size;
+    let items = assembly
+        .pieces
+        .iter()
+        .map(|piece| Box::FenceGlyph {
+            ch: piece.ch,
+            x,
+            y: y + ink_top + piece.offset * size,
+            size,
+        })
+        .collect();
+    Delimiter {
+        advance: assembly.advance * size,
+        items,
+        height: -ink_top,
+        depth: ink_top + height,
+        assembled: true,
+    }
+}
+
+/// The height in points of `ch` at its base shape, without variants or stretching.
+fn base_extent(ctx: &Ctx, ch: char, font: Font) -> f64 {
+    (ctx.metrics.height(ch, font) + ctx.metrics.depth(ch, font)) * ctx.size()
+}
+
+/// A tall angle bracket, drawn as two strokes meeting at the middle of its height.
+///
+/// MathType registers the angle brackets as stroked delimiters rather than segmented ones, and
+/// makes them `1 / ANGLE_WIDTH_DIVISOR` as wide as the height they span. The two arms run from the
+/// outer edge to the vertex, which sits on the side opposite the opening.
+fn angle_stroke(
+    ctx: &Ctx,
+    ch: char,
+    font: Font,
+    need: f64,
+    centre: f64,
+    x: f64,
+    y: f64,
+) -> Option<Delimiter> {
+    let open = ch == '\u{27E8}';
+    if !open && ch != '\u{27E9}' {
+        return None;
+    }
+    let size = ctx.size();
+    let thickness = ctx.em(ANGLE_STROKE_THICKNESS);
+    let width = thickness + (ctx.metrics.advance(ch, font) * size + need) / ANGLE_WIDTH_DIVISOR;
+    let top = centre - need / 2.0;
+    let (vertex, outer) = if open { (x, x + width) } else { (x + width, x) };
+    Some(Delimiter {
+        advance: width,
+        items: vec![Box::Stroke {
+            points: vec![
+                [outer, y + top],
+                [vertex, y + centre],
+                [outer, y + top + need],
+            ],
+            thickness,
+        }],
+        height: -top,
+        depth: top + need,
+        assembled: false,
+    })
+}
+
+/// The radical sign, assembled from Fences pieces when it has to reach further than its base glyph.
+///
+/// The assembly hangs from the line `top` points above the radical's baseline and is as wide as its
+/// pieces make it, so the radicand follows its advance the way it follows a fitted glyph's.
+fn radical_sign(ctx: &Ctx, font: Font, need: f64, top: f64, x: f64, y: f64) -> Delimiter {
+    let size = ctx.size();
+    if need > base_extent(ctx, '\u{221A}', font) {
+        if let Some(assembly) = crate::fences::assemble(ctx.metrics, '\u{221A}', need / size) {
+            return assembled(ctx, &assembly, x, -top, y);
+        }
+    }
+    let fitted = fit_glyph(ctx, '\u{221A}', font, need);
+    let offset = align_top(&fitted, top);
+    let (height, depth) = fitted_extents(&fitted, offset);
+    Delimiter {
+        advance: fitted.advance,
+        items: vec![fitted_leaf('\u{221A}', font, &fitted, x, y + offset)],
+        height,
+        depth,
+        assembled: false,
+    }
 }
 
 // -------------------------------------------------------------------------------------------
@@ -845,8 +1008,6 @@ fn layout_sqrt(sqrt: &Sqrt, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let thickness = ctx.em(spacing.radical_rule_thickness);
     let kern = ctx.em(spacing.radical_kern);
     let top = radicand.h + gap + thickness;
-    let sign = fit_glyph(ctx, '\u{221A}', font, top + radicand.d);
-    let sign_y = align_top(&sign, top);
 
     let index_ctx = ctx.slot(0).at_level(ctx.level + 1);
     let index = sqrt
@@ -860,6 +1021,7 @@ fn layout_sqrt(sqrt: &Sqrt, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         .map(|laid| top + ctx.em(spacing.radical_index_gap) + laid.d + laid.h);
 
     let sign_x = ox + index_width;
+    let sign = radical_sign(ctx, font, top + radicand.d, top, sign_x, oy);
     let radicand_x = sign_x + sign.advance + kern;
     let mut items = Vec::new();
     if let Some(index) = index {
@@ -868,9 +1030,18 @@ fn layout_sqrt(sqrt: &Sqrt, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         place(&mut node, &index_ctx, ox, baseline);
         items.push(node);
     }
-    items.push(fitted_leaf('\u{221A}', font, &sign, sign_x, oy + sign_y));
+    items.extend(sign.items);
+    // An assembled sign already reaches past the point where its top piece meets the overbar, so
+    // the bar starts at its advance; a single glyph needs the bar over its whole width. This
+    // relies on the Fences radical's top piece ending its diagonal at its advance, which is how
+    // the face draws it.
+    let bar_x = if sign.assembled {
+        sign_x + sign.advance
+    } else {
+        sign_x
+    };
     let overbar = Box::Rule {
-        x: sign_x,
+        x: bar_x,
         y: oy - (top - thickness / 2.0),
         width: radicand.w + kern,
         height: thickness / 2.0,
@@ -883,9 +1054,8 @@ fn layout_sqrt(sqrt: &Sqrt, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     items.push(radicand_node);
 
     let width = radicand_x + radicand.w - ox;
-    let (sign_h, sign_d) = fitted_extents(&sign, sign_y);
-    let height = index_span.map_or(sign_h, |span| sign_h.max(span));
-    let depth = radicand.d.max(sign_d);
+    let height = index_span.map_or(sign.height, |span| sign.height.max(span));
+    let depth = radicand.d.max(sign.depth);
     Laid::new(
         Box::HBox {
             items,
@@ -1180,20 +1350,16 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let open = fence
         .open
         .open()
-        .map(|ch| (ch, fit_glyph(ctx, ch, font, need)));
+        .map(|ch| delimiter(ctx, fence.open, ch, font, need, centre, (0.0, oy)));
     let close = fence
         .close
         .close()
-        .map(|ch| (ch, fit_glyph(ctx, ch, font, need)));
+        .map(|ch| delimiter(ctx, fence.close, ch, font, need, centre, (0.0, oy)));
     // A delimiter contributes its advance less the kern that pulls the body towards it; a missing
     // one contributes nothing at all.
-    let open_part = open
-        .as_ref()
-        .map_or(0.0, |(_, fitted)| fitted.advance - kern);
-    let close_part = close
-        .as_ref()
-        .map_or(0.0, |(_, fitted)| fitted.advance - kern);
-    let close_advance = close.as_ref().map_or(0.0, |(_, fitted)| fitted.advance);
+    let open_part = open.as_ref().map_or(0.0, |drawn| drawn.advance - kern);
+    let close_part = close.as_ref().map_or(0.0, |drawn| drawn.advance - kern);
+    let close_advance = close.as_ref().map_or(0.0, |drawn| drawn.advance);
 
     let body_x = ox + open_part;
     let close_x = body_x + body.w + close_part - close_advance;
@@ -1202,22 +1368,24 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let mut items = Vec::new();
     let mut height = body.h;
     let mut depth = body.d;
-    if let Some((ch, fitted)) = &open {
-        let y = align_centre(fitted, centre);
-        items.push(fitted_leaf(*ch, font, fitted, ox, oy + y));
-        let (h, d) = fitted_extents(fitted, y);
-        height = height.max(h);
-        depth = depth.max(d);
+    if let Some(open) = open {
+        for mut item in open.items {
+            translate(&mut item, ox, 0.0);
+            items.push(item);
+        }
+        height = height.max(open.height);
+        depth = depth.max(open.depth);
     }
     let mut body_node = body.node;
     place(&mut body_node, &ctx.slot(0), body_x, oy);
     items.push(body_node);
-    if let Some((ch, fitted)) = &close {
-        let y = align_centre(fitted, centre);
-        items.push(fitted_leaf(*ch, font, fitted, close_x, oy + y));
-        let (h, d) = fitted_extents(fitted, y);
-        height = height.max(h);
-        depth = depth.max(d);
+    if let Some(close) = close {
+        for mut item in close.items {
+            translate(&mut item, close_x, 0.0);
+            items.push(item);
+        }
+        height = height.max(close.height);
+        depth = depth.max(close.depth);
     }
     Laid::new(
         Box::HBox {
@@ -1303,21 +1471,25 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let (open_delim, close_delim) = matrix.delims.unwrap_or_else(|| default_delims(matrix.kind));
     let need = table_h + table_d;
     let centre = (table_d - table_h) / 2.0;
+    // A table's delimiters take the same path as a fence's: assembled from Fences pieces, drawn
+    // with strokes for an angle bracket, stretched only when neither is possible.
     let open = open_delim
         .open()
-        .map(|ch| (ch, fit_glyph(ctx, ch, font, need)));
-    let close = close_delim
-        .close()
-        .map(|ch| (ch, fit_glyph(ctx, ch, font, need)));
-    let open_part = open
-        .as_ref()
-        .map_or(0.0, |(_, fitted)| fitted.advance - kern);
-    let close_part = close
-        .as_ref()
-        .map_or(0.0, |(_, fitted)| fitted.advance - kern);
-    let close_advance = close.as_ref().map_or(0.0, |(_, fitted)| fitted.advance);
+        .map(|ch| delimiter(ctx, open_delim, ch, font, need, centre, (ox, oy)));
+    let open_part = open.as_ref().map_or(0.0, |drawn| drawn.advance - kern);
     let body_x = ox + open_part;
-    let close_x = body_x + table_width + close_part - close_advance;
+    let close = close_delim.close().map(|ch| {
+        delimiter(
+            ctx,
+            close_delim,
+            ch,
+            font,
+            need,
+            centre,
+            (body_x + table_width - kern, oy),
+        )
+    });
+    let close_part = close.as_ref().map_or(0.0, |drawn| drawn.advance - kern);
     let width = open_part + table_width + close_part;
 
     let mut flat = 0_usize;
@@ -1355,12 +1527,10 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let mut items: Vec<Box> = Vec::new();
     let mut height = table_h;
     let mut depth = table_d;
-    if let Some((ch, fitted)) = &open {
-        let y = align_centre(fitted, centre);
-        items.push(fitted_leaf(*ch, font, fitted, ox, oy + y));
-        let (h, d) = fitted_extents(fitted, y);
-        height = height.max(h);
-        depth = depth.max(d);
+    if let Some(open) = &open {
+        items.extend(open.items.iter().cloned());
+        height = height.max(open.height);
+        depth = depth.max(open.depth);
     }
     items.push(Box::VBox {
         items: row_boxes,
@@ -1395,12 +1565,10 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
             items.push(leaf(rule, thickness, table_h, table_d).node);
         }
     }
-    if let Some((ch, fitted)) = &close {
-        let y = align_centre(fitted, centre);
-        items.push(fitted_leaf(*ch, font, fitted, close_x, oy + y));
-        let (h, d) = fitted_extents(fitted, y);
-        height = height.max(h);
-        depth = depth.max(d);
+    if let Some(close) = &close {
+        items.extend(close.items.iter().cloned());
+        height = height.max(close.height);
+        depth = depth.max(close.depth);
     }
     Laid::new(
         Box::HBox {

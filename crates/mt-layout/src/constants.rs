@@ -90,6 +90,15 @@ pub const BIG_OP_SCALE_INTEGRAL: f64 = 1.15;
 /// How far a delimiter is moved back towards the body it encloses.
 pub const FENCE_KERN: f64 = 0.05;
 
+/// Thickness of each stroke a tall angle bracket is drawn with.
+pub const ANGLE_STROKE_THICKNESS: f64 = 0.04;
+
+/// How much wider a tall angle bracket grows per unit of height and base width.
+///
+/// MathType draws a tall angle bracket as two strokes meeting at mid-height instead of assembling
+/// it from face pieces, and makes it `1 / ANGLE_WIDTH_DIVISOR` as wide as the height it spans.
+pub const ANGLE_WIDTH_DIVISOR: f64 = 10.0;
+
 /// Accent sizes tried in order; the first one wide enough to cover the base is used.
 pub const ACCENT_SCALES: [f64; 6] = [1.0, 1.2, 1.45, 1.75, 2.1, 2.6];
 
