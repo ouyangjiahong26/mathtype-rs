@@ -3,15 +3,27 @@
 # 共享 runner 只有 Linux amd64 镜像，apps/word-addin 与 apps/ole-server 在这里编译不了，
 # Linux 工作区把两者当作空 crate。这两个 crate 的编译与 lint 需要在本地用 Windows 工具链跑
 # `cargo clippy --workspace --all-targets -- -D warnings`。
+#
+# 检查跑在合并结果上。MR 管线检出的是源分支，两个同时改一处代码的 MR 各自的检查都可能绿，
+# 合并后才坏，例如 #66 与 #68 都改 tests/mathtype.rs，类型合不上而文本能合上。
 
 stages:
   - check
   - test
 
+# 非默认分支只在有 MR 时跑管线，避免同一提交既跑分支管线又跑 MR 管线。
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "web"
+
 variables:
   CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
   CARGO_TERM_COLOR: always
-  GIT_DEPTH: "20"
+  # 完整历史。浅克隆会让源分支的历史截断在第 N 个提交，合入目标分支时合并基点落在边界外，
+  # git 报的是没有共同祖先而不是冲突。仓库打包后不到 2 MiB，全量克隆比按需补历史简单。
+  GIT_DEPTH: "0"
 
 default:
   # 预装 clippy、rustfmt 与 LibreOffice 的镜像，构建方式见 ci/README.md。三条作业共用，
@@ -21,6 +33,9 @@ default:
   tags:
     - mathtype-ci
   interruptible: true
+  before_script:
+    # MR 管线先合入目标分支的最新提交，后面三条作业检查的才是合并结果。
+    - if [ -n "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ]; then git fetch --no-tags origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" && git -c user.name=ci -c user.email=ci@example.invalid merge --no-edit "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" || { echo "合入 $CI_MERGE_REQUEST_TARGET_BRANCH_NAME 失败，先在本地解决冲突"; git status --short; exit 1; }; fi
   cache:
     # 下载的 crate 与依赖锁内容无关，用固定键，锁文件变化时不再重新下载。
     - key: cargo-registry
