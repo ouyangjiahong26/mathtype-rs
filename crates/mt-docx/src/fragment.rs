@@ -108,14 +108,7 @@ pub(crate) fn image_run(
     out.push_str("\" xmlns:r=\"");
     out.push_str(R);
     out.push_str("\">");
-    // `w:position` takes half-points (6350 EMU each) and raises text for positive values, so the
-    // baseline offset is written negative.
-    let half_points = (baseline_emu + EMU_PER_HALF_POINT / 2) / EMU_PER_HALF_POINT;
-    if half_points > 0 {
-        out.push_str("<w:rPr><w:position w:val=\"-");
-        out.push_str(&half_points.to_string());
-        out.push_str("\"/></w:rPr>");
-    }
+    position(&mut out, lowering_half_points(baseline_emu));
     out.push_str("<w:drawing><wp:inline xmlns:wp=\"");
     out.push_str(WP);
     out.push_str("\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">");
@@ -177,10 +170,28 @@ pub(crate) fn object_preview(rel_id: &str, extent_emu: (u32, u32), shape_id: &st
     out
 }
 
+/// The half-points that lower a run by `baseline_emu`: `w:position` counts half-points of 6350
+/// EMU and rounds to the nearest one, and a negative value lowers the run.
+pub(crate) fn lowering_half_points(baseline_emu: u32) -> i32 {
+    -(((baseline_emu + EMU_PER_HALF_POINT / 2) / EMU_PER_HALF_POINT) as i32)
+}
+
+/// The run properties that place a run vertically: `w:position` takes half-points (6350 EMU each)
+/// and raises text for positive values. Nothing is written for zero.
+fn position(out: &mut String, half_points: i32) {
+    if half_points != 0 {
+        out.push_str("<w:rPr><w:position w:val=\"");
+        out.push_str(&half_points.to_string());
+        out.push_str("\"/></w:rPr>");
+    }
+}
+
 /// An embedded object run: the `w:object` markup with its OLE reference, its natural size, and
 /// the original preview markup put back when there is some. `shape_id` names the preview shape,
 /// written to bind `o:OLEObject` to it only when such a shape exists; `object_id` names the
-/// object itself.
+/// object itself. `position_half_points` places the run vertically: a preview picture carries no
+/// baseline of its own, so a new one is lowered by it, and an object that keeps its preview keeps
+/// the placement its run already had.
 pub(crate) fn object_run(
     data_rel_id: &str,
     prog_id: &str,
@@ -188,10 +199,13 @@ pub(crate) fn object_run(
     shape_id: Option<&str>,
     object_id: &str,
     extent_twips: Option<(u32, u32)>,
+    position_half_points: i32,
 ) -> String {
     let mut out = String::from("<w:r xmlns:w=\"");
     out.push_str(W);
-    out.push_str("\"><w:object");
+    out.push_str("\">");
+    position(&mut out, position_half_points);
+    out.push_str("<w:object");
     if let Some((width, height)) = extent_twips {
         out.push_str(" w:dxaOrig=\"");
         out.push_str(&width.to_string());
@@ -261,6 +275,7 @@ mod tests {
             Some("_mt_shape_7"),
             "_mt_object_7",
             Some((1800, 800)),
+            0,
         );
         assert!(xml.contains("ProgID=\"Equation.3\""));
         assert!(xml.contains("r:id=\"rId5\""));
@@ -268,5 +283,33 @@ mod tests {
         assert!(xml.contains("ObjectID=\"_mt_object_7\""));
         assert!(xml.contains("w:dxaOrig=\"1800\""));
         assert!(xml.contains("w:dyaOrig=\"800\""));
+        // A run with no placement carries no properties at all.
+        assert!(xml.contains("<w:r xmlns:w=\""), "{xml}");
+        assert!(!xml.contains("<w:rPr>"), "{xml}");
+    }
+
+    #[test]
+    fn object_runs_keep_the_placement_they_are_given() {
+        // -7 is 3.6 pt in the half-points `w:position` takes, and the object follows the lowering.
+        let lowered = object_run("rId5", "Equation.3", None, None, "_mt_object_7", None, -7);
+        assert!(
+            lowered.contains("<w:rPr><w:position w:val=\"-7\"/></w:rPr><w:object"),
+            "{lowered}"
+        );
+        // A placement read back from an earlier run is written verbatim, sign and all, so
+        // rewriting an object does not reset how it sits.
+        let raised = object_run("rId5", "Equation.3", None, None, "_mt_object_7", None, 2);
+        assert!(raised.contains("w:val=\"2\""), "{raised}");
+        let unplaced = object_run("rId5", "Equation.3", None, None, "_mt_object_7", None, 0);
+        assert!(!unplaced.contains("<w:rPr>"), "{unplaced}");
+    }
+
+    #[test]
+    fn a_picture_baseline_becomes_a_lowering_in_half_points() {
+        // 45720 EMU is 3.6 pt: -7 half-points.
+        assert_eq!(lowering_half_points(45_720), -7);
+        // Half a half-point rounds up to one; below it the picture stays on the baseline.
+        assert_eq!(lowering_half_points(3_175), -1);
+        assert_eq!(lowering_half_points(3_174), 0);
     }
 }

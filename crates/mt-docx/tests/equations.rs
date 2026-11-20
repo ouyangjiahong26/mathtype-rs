@@ -684,6 +684,40 @@ fn a_new_object_with_a_preview_carries_its_size_and_a_bound_shape() {
     ));
 }
 
+/// An object's preview lowers its run by the preview's baseline, the same way an inline picture
+/// does: a preview picture carries no baseline of its own, so the host would otherwise place the
+/// object by its box and raise the formula above the text.
+#[test]
+fn a_new_objects_run_is_lowered_by_its_preview_baseline() {
+    let mut document = open(&realistic_docx());
+    let equation = document.equations().into_iter().next().expect("a formula");
+    let preview = ImageData {
+        bytes: util::PNG.to_vec(),
+        extension: "png".to_owned(),
+        content_type: "image/png".to_owned(),
+        name: "lowered.png".to_owned(),
+        extent_emu: (9525, 9525),
+        // 45720 EMU is 3.6 pt, written in the half-points `w:position` takes: -7 lowers the run.
+        baseline_emu: 45_720,
+    };
+    document
+        .replace(
+            equation.block,
+            equation.item,
+            Replacement::Ole {
+                math: parse_tex("x+1").unwrap(),
+                prog_id: None,
+                preview: Some(preview),
+            },
+        )
+        .expect("the formula becomes an object");
+    let xml = document.document_xml().to_owned();
+    assert!(
+        xml.contains("<w:rPr><w:position w:val=\"-7\"/></w:rPr><w:object"),
+        "{xml}"
+    );
+}
+
 /// A new object without a preview: no shape, no size, still a readable object.
 #[test]
 fn a_new_object_without_a_preview_writes_no_preview_markup() {
@@ -761,6 +795,61 @@ fn rewriting_an_object_keeps_its_preview_binding_and_size() {
     assert!(
         xml.contains("<v:imagedata r:id=\"rId4\""),
         "the preview stays"
+    );
+    // The preview is the object's own, so its alignment is too: lowering it again would double
+    // the shift a metafile preview already carries.
+    assert!(!xml.contains("w:position"), "{xml}");
+}
+
+/// Rewriting an object keeps the placement its run already carries: the run is what the edit
+/// cuts, so an earlier replacement's `w:position` would otherwise be lost and the equation would
+/// go back above the text baseline on the second pass.
+#[test]
+fn rewriting_an_object_keeps_the_placement_of_its_run() {
+    let mut document = open(&realistic_docx());
+    let object = document
+        .equations()
+        .into_iter()
+        .find(|equation| matches!(equation.kind, EquationKind::Ole { .. }))
+        .expect("an object formula");
+    let range = {
+        let mt_docx::Block::Paragraph(paragraph) = &document.blocks()[object.block] else {
+            panic!("not a paragraph");
+        };
+        paragraph.items[object.item].edit_range()
+    };
+    // Give the run the placement an earlier pass would have written.
+    let run = document.document_xml()[range.clone()].to_owned();
+    let open_tag_end = run.find('>').expect("the run opens") + 1;
+    let placed = format!(
+        "{}<w:rPr><w:position w:val=\"-9\"/></w:rPr>{}",
+        &run[..open_tag_end],
+        &run[open_tag_end..]
+    );
+    document
+        .splice_range(range, &placed)
+        .expect("the document accepts the edit");
+
+    let object = document
+        .equations()
+        .into_iter()
+        .find(|equation| matches!(equation.kind, EquationKind::Ole { .. }))
+        .expect("the object is still there");
+    document
+        .replace(
+            object.block,
+            object.item,
+            Replacement::Ole {
+                math: parse_tex("x+1").unwrap(),
+                prog_id: None,
+                preview: None,
+            },
+        )
+        .expect("the object is rewritten");
+    let xml = document.document_xml().to_owned();
+    assert!(
+        xml.contains("<w:rPr><w:position w:val=\"-9\"/></w:rPr><w:object"),
+        "{xml}"
     );
 }
 

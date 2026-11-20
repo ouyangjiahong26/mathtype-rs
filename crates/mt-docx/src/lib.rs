@@ -92,8 +92,8 @@ pub struct ImageData {
     /// The distance from the picture's bottom edge up to the equation's baseline, in English
     /// Metric Units. A host puts the bottom edge of an inline picture on the text baseline, so
     /// the offset lowers the picture until the equation's own baseline meets it. Zero places the
-    /// picture by its box alone. An object preview is a cached view, not a placed drawing, and
-    /// ignores this.
+    /// picture by its box alone. An object preview written from this picture is lowered the same
+    /// way; an object that keeps the preview it already has keeps the placement its run had.
     pub baseline_emu: u32,
 }
 
@@ -119,11 +119,12 @@ pub enum Replacement {
     /// `Equation Native` stream.
     ///
     /// When the item being replaced is already an object, the stream is rewritten inside the
-    /// existing compound file — its other streams, its preview picture, its shape binding and its
-    /// size are kept. Otherwise a minimal compound file is added as a new part. A preview given
-    /// here becomes a media part and the VML shape around it; its size becomes the object's
-    /// natural size, so hosts show the picture by it without stretching. Without one, hosts show
-    /// a placeholder box until the object is edited once.
+    /// existing compound file — its other streams, its preview picture, its shape binding, its
+    /// size and its vertical placement are kept. Otherwise a minimal compound file is added as a
+    /// new part. A preview given here becomes a media part and the VML shape around it; its size
+    /// becomes the object's natural size, so hosts show the picture by it without stretching, and
+    /// its baseline lowers the run as it lowers a picture. Without one, hosts show a placeholder
+    /// box until the object is edited once.
     Ole {
         /// The equation.
         math: Math,
@@ -360,6 +361,7 @@ impl Document {
                     object.shape_id.as_deref(),
                     &object.object_id,
                     object.extent_twips,
+                    object.position_half_points,
                 )
             }
             Replacement::Raw(xml) => xml,
@@ -380,6 +382,7 @@ impl Document {
     ) -> Result<(Range<usize>, ObjectTarget), DocxError> {
         let paragraph = self.paragraph_at(block, item)?;
         let target = &paragraph.items[item];
+        let range = target.edit_range();
         let object = match target {
             Item::Object {
                 data_rel_id,
@@ -394,10 +397,11 @@ impl Document {
                 preview_range: preview_range.clone(),
                 shape_id: shape_id.clone(),
                 extent_twips: *extent_twips,
+                position_half_points: run_position(&self.xml[range.clone()]).unwrap_or(0),
             },
             _ => ObjectTarget::default(),
         };
-        Ok((target.edit_range(), object))
+        Ok((range, object))
     }
 
     /// Inserts an Office Math formula.
@@ -602,6 +606,7 @@ impl Document {
                             shape_id: target.shape_id.clone(),
                             object_id,
                             extent_twips: target.extent_twips,
+                            position_half_points: target.position_half_points,
                         });
                     }
                 }
@@ -620,6 +625,7 @@ impl Document {
                 object.preview = Some(self.xml[range].to_owned());
                 object.shape_id = target.shape_id.clone();
                 object.extent_twips = target.extent_twips;
+                object.position_half_points = target.position_half_points;
             }
         }
         Ok(object)
@@ -646,7 +652,7 @@ impl Document {
         let data_rel_id = self.rels.add(kinds::OLE_OBJECT, &rel_target, false);
         self.dirty_rels = true;
         let (shape_id, object_id) = self.generated_object_ids();
-        let (preview, extent_twips, shape_id) = match preview {
+        let (preview, extent_twips, shape_id, position_half_points) = match preview {
             Some(picture) => {
                 let image_rel = self.add_media_part(picture)?;
                 // The shape id is the binding `o:OLEObject/@ShapeID` points at, so both carriers
@@ -656,9 +662,10 @@ impl Document {
                     Some(markup),
                     Some(emu_to_twips(picture.extent_emu)),
                     Some(shape_id),
+                    fragment::lowering_half_points(picture.baseline_emu),
                 )
             }
-            None => (None, None, None),
+            None => (None, None, None, 0),
         };
         Ok(ObjectMarkup {
             data_rel_id,
@@ -667,12 +674,15 @@ impl Document {
             shape_id,
             object_id,
             extent_twips,
+            position_half_points,
         })
     }
 
     /// The run markup embedding a fresh equation object, ready to splice into any paragraph:
     /// the object's compound file (holding `math`) and optional preview picture become parts of
-    /// the container, referenced by the returned `w:r`.
+    /// the container, referenced by the returned `w:r`. A preview's baseline lowers that run the
+    /// same way it lowers a picture, so a caller placing the object inline gets the formula's own
+    /// baseline on the text baseline; a zero baseline leaves the run where it is.
     pub fn new_equation_object_runs(
         &mut self,
         math: &Math,
@@ -687,6 +697,7 @@ impl Document {
             object.shape_id.as_deref(),
             &object.object_id,
             object.extent_twips,
+            object.position_half_points,
         ))
     }
 
@@ -735,10 +746,14 @@ struct ObjectTarget {
     preview_range: Option<Range<usize>>,
     shape_id: Option<String>,
     extent_twips: Option<(u32, u32)>,
+    /// The placement the object's run carries, in half-points; dropped when a picture replaces
+    /// the preview, since the picture's own baseline says where the equation belongs.
+    position_half_points: i32,
 }
 
 /// What goes into a new or rewritten object run: its data part, its ProgID, the preview markup
-/// to put back, and the shape facts the preview and `o:OLEObject` must agree on.
+/// to put back, the shape facts the preview and `o:OLEObject` must agree on, and how far the run
+/// is placed vertically.
 struct ObjectMarkup {
     data_rel_id: String,
     prog_id: String,
@@ -746,12 +761,23 @@ struct ObjectMarkup {
     shape_id: Option<String>,
     object_id: String,
     extent_twips: Option<(u32, u32)>,
+    /// Half-points, negative to lower. Derived from the picture when one is given. An object that
+    /// keeps the preview it already has keeps the placement its run had, so that rewriting it
+    /// once more does not undo where a host was told to put it.
+    position_half_points: i32,
 }
 
 /// Twips (20 to the point) from English Metric Units (914400 to the inch).
 fn emu_to_twips((width, height): (u32, u32)) -> (u32, u32) {
     let twips = |emu: u32| ((f64::from(emu) / 635.0).round()) as u32;
     (twips(width), twips(height))
+}
+
+/// The `w:position` value a run already carries, in half-points; negative means lowered.
+fn run_position(run: &str) -> Option<i32> {
+    let after = run.split_once("w:position")?.1;
+    let value = after.split_once("w:val=\"")?.1;
+    value.split_once('"')?.0.trim().parse().ok()
 }
 
 /// Rewrites a `v:shape`'s `style` width/height (points) to the given natural size.
