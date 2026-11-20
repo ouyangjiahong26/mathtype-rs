@@ -19,7 +19,7 @@ use std::cell::RefCell;
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Sqrt, Styled, TextRun,
+    MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Sqrt, Styled, TextRun, is_cjk,
 };
 
 use crate::constants::*;
@@ -286,10 +286,12 @@ fn layout_row(row: &[Node], ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     }
     let mut atom_index = Vec::new();
     let mut atom_class = Vec::new();
+    let mut atom_edge = Vec::new();
     for (index, node) in row.iter().enumerate() {
         if let Some(class) = node_class(node) {
             atom_index.push(index);
             atom_class.push(class);
+            atom_edge.push(edge_chars(node));
         }
     }
     demote_binary_operators(&mut atom_class);
@@ -303,11 +305,17 @@ fn layout_row(row: &[Node], ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     for (index, child) in row.iter().enumerate() {
         if atom_index.get(next_atom) == Some(&index) {
             if next_atom > 0 {
-                let kern = class_space(
+                let mut kern = class_space(
                     atom_class[next_atom - 1],
                     atom_class[next_atom],
                     &ctx.style.spacing,
-                ) * size;
+                );
+                if let (Some(previous), Some(current)) =
+                    (atom_edge[next_atom - 1], atom_edge[next_atom])
+                {
+                    kern += cjk_latin_space(previous.1, current.0, &ctx.style.spacing);
+                }
+                let kern = kern * size;
                 if kern != 0.0 {
                     items.push(Box::Kern { width: kern });
                     pen += kern;
@@ -430,6 +438,89 @@ const CLASS_SPACING: [[u8; 8]; 8] = [
     /* Inner  */ [1,     1,     2,     3,     1,     0,     1,     1],
 ];
 
+/// The space a CJK character and a Latin letter, digit or ordinary math variable get between them.
+///
+/// Word's automatic Asian/Latin spacing puts 1/4 em between East Asian text and Latin text, and
+/// MathType follows it. The gap goes in only when one side is CJK and the other is an ordinary
+/// atom, meaning a Latin letter, a digit or an ordinary math variable. Every other atom is left
+/// alone: an operator or relation already carries its own class spacing, and a CJK character next
+/// to a delimiter or punctuation takes no extra gap because that end point is not an ordinary
+/// atom. Chinese next to Chinese keeps the face's own side bearings. A whitespace character takes
+/// no gap, and an explicit `Node::Space` between two atoms does not suppress it, just as it does
+/// not suppress the class spacing.
+fn cjk_latin_space(left: (char, Class), right: (char, Class), spacing: &Spacing) -> f64 {
+    let (left_cjk, right_cjk) = (is_cjk(left.0), is_cjk(right.0));
+    if left_cjk == right_cjk || left.0.is_whitespace() || right.0.is_whitespace() {
+        return 0.0;
+    }
+    let other = if left_cjk { right.1 } else { left.1 };
+    if other == Class::Ord {
+        spacing.cjk_latin_kern
+    } else {
+        0.0
+    }
+}
+
+/// The first and last glyph a node draws, with the atom class each one carries.
+///
+/// Only a node's outer glyphs take part in the CJK/Latin gap: a text run's first and last
+/// character, a character's own glyph, a script's base on the left and its subscript or
+/// superscript on the right, a fence's delimiters. Templates whose outermost ink is not a single
+/// character, such as fractions, radicals and tables, report `None` and take no part in the rule.
+fn edge_chars(node: &Node) -> Option<((char, Class), (char, Class))> {
+    match node {
+        Node::Char(character) => {
+            let glyph = (character.ch, character.class);
+            Some((glyph, glyph))
+        }
+        Node::Text(run) => {
+            let mut chars = run.text.chars();
+            let first = chars.next()?;
+            let last = chars.next_back().unwrap_or(first);
+            // A text run is set on ordinary atoms, whatever the faces the characters land in.
+            Some(((first, Class::Ord), (last, Class::Ord)))
+        }
+        Node::Scripts(scripts) => {
+            let base = edge_chars(&scripts.base)?;
+            let right = scripts
+                .sup
+                .as_ref()
+                .and_then(edge_chars)
+                .map(|edge| edge.1)
+                .or_else(|| scripts.sub.as_ref().and_then(edge_chars).map(|edge| edge.1))
+                .unwrap_or(base.1);
+            Some((base.0, right))
+        }
+        Node::Styled(styled) => {
+            let (left, right) = edge_chars(&styled.body)?;
+            let class = styled.class;
+            Some((
+                (left.0, class.unwrap_or(left.1)),
+                (right.0, class.unwrap_or(right.1)),
+            ))
+        }
+        Node::Big(big) => {
+            edge_chars(&big.base).map(|(left, right)| ((left.0, Class::Op), (right.0, Class::Op)))
+        }
+        Node::Fence(fence) => {
+            let left = fence.open.open()?;
+            let right = fence.close.close()?;
+            Some(((left, Class::Open), (right, Class::Close)))
+        }
+        Node::Row(row) => {
+            let first = row
+                .iter()
+                .find_map(|child| edge_chars(child).map(|edge| edge.0))?;
+            let last = row
+                .iter()
+                .rev()
+                .find_map(|child| edge_chars(child).map(|edge| edge.1))?;
+            Some((first, last))
+        }
+        _ => None,
+    }
+}
+
 // -------------------------------------------------------------------------------------------
 // Leaves
 // -------------------------------------------------------------------------------------------
@@ -484,12 +575,25 @@ fn text_leaf(chars: impl Iterator<Item = char>, font: Font, ctx: &Ctx, ox: f64, 
     let mut pen = ox;
     let mut height = 0.0_f64;
     let mut depth = 0.0_f64;
+    let mut previous: Option<char> = None;
     for ch in chars {
+        if let Some(previous_ch) = previous {
+            let kern = ctx.em(cjk_latin_space(
+                (previous_ch, Class::Ord),
+                (ch, Class::Ord),
+                &ctx.style.spacing,
+            ));
+            if kern != 0.0 {
+                items.push(Box::Kern { width: kern });
+                pen += kern;
+            }
+        }
         let laid = glyph_leaf(ch, font, ctx, pen, oy);
         pen += laid.w;
         height = height.max(laid.h);
         depth = depth.max(laid.d);
         items.push(laid.node);
+        previous = Some(ch);
     }
     let width = pen - ox;
     Laid::new(
