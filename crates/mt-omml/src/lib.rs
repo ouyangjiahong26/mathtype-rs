@@ -16,8 +16,10 @@
 //! * Runs do not carry an atom class. A [`mt_core::Char`] class is derived from the character
 //!   itself by the markup convention `mt_core::faces` holds, so a class that disagrees with the
 //!   character reads back as the character's own.
-//! * [`mt_core::Font::Symbol`] and [`mt_core::Font::Extra`] have no `m:scr` value; they read back
-//!   as [`mt_core::Font::Upright`].
+//! * [`mt_core::Font::Symbol`], [`mt_core::Font::Extra`], Fences, Euclid Symbol and Euclid Extra
+//!   have no `m:scr` value; they read back as [`mt_core::Font::Upright`]. The four Euclid styles
+//!   keep their weight and slant in `m:sty` but not the face, so they read back as the standard
+//!   face of that weight and slant.
 //! * `m:nor` (normal text) is what distinguishes literal text from a variable, so a text run
 //!   reads back as [`mt_core::Node::Text`] and never as a character.
 //! * `m:func` has no node of its own: it reads as a row of the function name and its argument, so
@@ -288,8 +290,22 @@ pub(crate) fn font_properties(font: Font) -> (&'static str, &'static str) {
         Font::Fraktur => ("fraktur", "p"),
         Font::BoldFraktur => ("fraktur", "b"),
         Font::DoubleStruck => ("double-struck", "p"),
-        // These two faces have no `m:scr` value; they are written as plain roman.
-        Font::Symbol | Font::Extra => ("roman", "p"),
+        // Euclid keeps its weight and slant in `m:sty`. The faces MathType names as Fences,
+        // Euclid Symbol and Euclid Extra have no `m:scr` value; they are written as plain roman,
+        // like the Symbol and Extra faces.
+        Font::Euclid => ("roman", "p"),
+        Font::EuclidItalic => ("roman", "i"),
+        Font::EuclidBold => ("roman", "b"),
+        Font::EuclidBoldItalic => ("roman", "bi"),
+        Font::Symbol
+        | Font::Extra
+        | Font::Fences
+        | Font::EuclidSymbol
+        | Font::EuclidSymbolItalic
+        | Font::EuclidSymbolBold
+        | Font::EuclidSymbolBoldItalic
+        | Font::EuclidExtra
+        | Font::EuclidExtraBold => ("roman", "p"),
     }
 }
 

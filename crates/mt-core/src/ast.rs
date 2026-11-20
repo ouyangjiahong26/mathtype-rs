@@ -453,6 +453,21 @@ pub enum Font {
     Symbol,
     /// Glyphs from the extra symbol face.
     Extra,
+    /// Fences, the face MathType draws the characters decorating a template with.
+    Fences,
+    /// Euclid, the text face MathType names in an explicit font definition.
+    Euclid,
+    EuclidItalic,
+    EuclidBold,
+    EuclidBoldItalic,
+    /// Euclid Symbol, a symbol-encoded face MathType names in an explicit font definition.
+    EuclidSymbol,
+    EuclidSymbolItalic,
+    EuclidSymbolBold,
+    EuclidSymbolBoldItalic,
+    /// Euclid Extra, the extra face MathType names in an explicit font definition.
+    EuclidExtra,
+    EuclidExtraBold,
 }
 
 impl Font {
@@ -460,7 +475,14 @@ impl Font {
     pub fn is_italic(self) -> bool {
         matches!(
             self,
-            Font::Italic | Font::BoldItalic | Font::SansSerifItalic | Font::SansSerifBoldItalic
+            Font::Italic
+                | Font::BoldItalic
+                | Font::SansSerifItalic
+                | Font::SansSerifBoldItalic
+                | Font::EuclidItalic
+                | Font::EuclidBoldItalic
+                | Font::EuclidSymbolItalic
+                | Font::EuclidSymbolBoldItalic
         )
     }
 
@@ -474,6 +496,11 @@ impl Font {
                 | Font::SansSerifBoldItalic
                 | Font::BoldScript
                 | Font::BoldFraktur
+                | Font::EuclidBold
+                | Font::EuclidBoldItalic
+                | Font::EuclidSymbolBold
+                | Font::EuclidSymbolBoldItalic
+                | Font::EuclidExtraBold
         )
     }
 }
@@ -1086,5 +1113,18 @@ mod tests {
         assert_eq!(MathStyle::Full.smaller(), MathStyle::Script);
         assert_eq!(MathStyle::Script.smaller(), MathStyle::ScriptScript);
         assert_eq!(MathStyle::ScriptScript.smaller(), MathStyle::ScriptScript);
+    }
+
+    #[test]
+    fn the_euclid_faces_answer_for_their_own_weight_and_slant() {
+        assert!(!Font::Euclid.is_bold() && !Font::Euclid.is_italic());
+        assert!(Font::EuclidItalic.is_italic() && !Font::EuclidItalic.is_bold());
+        assert!(Font::EuclidBold.is_bold() && !Font::EuclidBold.is_italic());
+        assert!(Font::EuclidBoldItalic.is_bold() && Font::EuclidBoldItalic.is_italic());
+        assert!(Font::EuclidSymbolItalic.is_italic() && !Font::EuclidSymbolItalic.is_bold());
+        assert!(Font::EuclidSymbolBoldItalic.is_bold() && Font::EuclidSymbolBoldItalic.is_italic());
+        assert!(Font::EuclidExtraBold.is_bold() && !Font::EuclidExtraBold.is_italic());
+        assert!(!Font::EuclidExtra.is_bold() && !Font::EuclidExtra.is_italic());
+        assert!(!Font::Fences.is_bold() && !Font::Fences.is_italic());
     }
 }

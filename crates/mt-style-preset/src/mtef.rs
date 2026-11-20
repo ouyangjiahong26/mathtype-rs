@@ -106,6 +106,20 @@ fn style_def(font: Font) -> (usize, u8) {
         Font::SansSerifItalic => (1, bits(false, true)),
         Font::SansSerifBold | Font::BoldScript | Font::BoldFraktur => (1, bits(true, false)),
         Font::SansSerifBoldItalic => (1, bits(true, true)),
+        // Fences and the Euclid faces are named by an equation stream, never by a preset slot.
+        // A preset written from a tree that carries one spells the standard face of its weight
+        // and slant.
+        Font::Fences
+        | Font::Euclid
+        | Font::EuclidItalic
+        | Font::EuclidBold
+        | Font::EuclidBoldItalic
+        | Font::EuclidSymbol
+        | Font::EuclidSymbolItalic
+        | Font::EuclidSymbolBold
+        | Font::EuclidSymbolBoldItalic
+        | Font::EuclidExtra
+        | Font::EuclidExtraBold => (1, bits(font.is_bold(), font.is_italic())),
     }
 }
 

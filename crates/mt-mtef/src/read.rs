@@ -462,7 +462,7 @@ impl<'a> Parser<'a> {
                 (face, _) => face,
             };
             (letter, face)
-        } else if let Some((letter, face)) = bmp_letter(ch) {
+        } else if let Some((letter, face)) = extra_letter(ch) {
             (letter, face)
         } else {
             (

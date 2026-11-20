@@ -6,7 +6,7 @@ use mt_core::{
     Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
 };
 
-use crate::{parse, to_latex, to_latex_fragment};
+use crate::{parse, to_latex, to_latex_fragment, to_latex_standard};
 
 fn v(ch: char) -> Node {
     Node::variable(ch)
@@ -741,7 +741,7 @@ fn backslash_inside_a_matrix_cell_survives() {
 }
 
 #[test]
-fn every_font_face_round_trips() {
+fn every_face_with_a_control_word_round_trips() {
     let faces = [
         Font::DoubleStruck,
         Font::Script,
@@ -768,6 +768,53 @@ fn every_font_face_round_trips() {
             class: None,
         }));
         assert_round_trips(node);
+    }
+}
+
+#[test]
+fn the_faces_an_equation_stream_names_read_back_as_their_style() {
+    // The four Euclid styles keep their weight and slant in both flavors, and the three faces
+    // without either read a letter back as the default italic and a symbol as the upright face.
+    // The face itself has no control word, which is the lossy mapping the module documents.
+    for to_text in [to_latex, to_latex_standard] {
+        for (font, letter, symbol) in [
+            (Font::Euclid, Font::Upright, Font::Upright),
+            (Font::EuclidItalic, Font::Italic, Font::Italic),
+            (Font::EuclidBold, Font::Bold, Font::Bold),
+            (Font::EuclidBoldItalic, Font::BoldItalic, Font::BoldItalic),
+            (Font::Fences, Font::Italic, Font::Upright),
+            (Font::EuclidSymbol, Font::Italic, Font::Upright),
+            (Font::EuclidSymbolItalic, Font::Italic, Font::Upright),
+            (Font::EuclidSymbolBold, Font::Italic, Font::Upright),
+            (Font::EuclidSymbolBoldItalic, Font::Italic, Font::Upright),
+            (Font::EuclidExtra, Font::Italic, Font::Upright),
+            (Font::EuclidExtraBold, Font::Italic, Font::Upright),
+        ] {
+            for (ch, expected) in [('a', letter), ('+', symbol)] {
+                let latex = to_text(&Math::new(Node::char_with(ch, Class::Ord, font)));
+                let back =
+                    parse(&latex).unwrap_or_else(|error| panic!("`{latex}` failed: {error}"));
+                let mut body = back.body;
+                body.normalize();
+                let font_back = written_font(&body);
+                assert_eq!(
+                    font_back,
+                    Some(expected),
+                    "{ch} in {font:?} read back as {font_back:?} from `{latex}`"
+                );
+            }
+        }
+    }
+}
+
+/// The face a read-back tree wraps its characters in: the outermost styled wrapper that names
+/// one, since a macro the writer emitted wraps the character rather than replacing it.
+fn written_font(node: &Node) -> Option<Font> {
+    match node {
+        Node::Styled(styled) => styled.font.or_else(|| written_font(&styled.body)),
+        Node::Row(items) => items.iter().find_map(written_font),
+        Node::Char(character) => Some(character.font),
+        _ => None,
     }
 }
 

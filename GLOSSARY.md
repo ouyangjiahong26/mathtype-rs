@@ -33,7 +33,11 @@ MathType 的功能面与文档互通能力。
 | 字母面 (letter face) | 数学字母变体对应的 MathType 字体文件，手写体、双线体、哥特体各一套，粗体各一套。运行时从 `MATHTYPE_RS_FONT_DIR` 读取，不进入发布包 | `mt_render::metrics::Faces` |
 | 符号面 (symbol face) | MathType 用来画运算符、关系符、大运算符与部分普通符号的 Symbol 字体面。写 MTEF 与预览共用同一份字符判定，预览不按公式树里的字体选面 | `mt_core::faces` |
 | 汉字面 (CJK face) | 汉字、假名、全角形式使用的面。写 MTEF 时用 typeface 12，样式槽 12 指向字体定义 5 的宋体。预览对 CJK 字符优先用宋体，取不到时用本机的中文面 | `mt_core::faces`、`mt_render::metrics::Faces` |
-| 预览字体 (preview face) | 预览按字体槽选择的 Times New Roman、Arial、Courier New、Symbol、MT Extra、宋体（CJK 面）、Euclid 字体，取不到时回退 Latin Modern Math | `mt_render::metrics::Faces` |
+| 补充记号面 (extra face) | MathType 用来画其他字面都没有的记号的 MT Extra 字体面。BMP 里的字母面字符（`ℝ`、`ℤ`、`ℂ`、`ℚ`、`ℕ` 等）由 MathType 以 typeface 11 存进这个面，写侧与预览共用同一份判定 | `mt_core::faces` |
+| 栅栏面 (fences face) | MathType 画模板装饰字符的 Fences 字体面。MTEF 里以 typeface 22 出现，预览为它单独留一个槽位。字体里的字形是高定界符的部件，按部件拼装见 #75 | `mt_render::metrics::Faces` |
+| 显式字体定义 (explicit font definition) | 公式流里独立声明名称与样式的字体定义，承载没有标准 typeface 的字面：Euclid 字母面、Euclid、Euclid Symbol、Euclid Extra、Arial、Courier New | `mt_mtef::tables` |
+| 替身字面 (substitute face) | 槽位读到的字面身份与 MathType 正版字面不一致者：family、粗斜体、PostScript 名、units per em 任一项不符即算。`--font-report` 逐个标出 | `mt_render::metrics::FaceReport` |
+| 预览字体 (preview face) | 预览按字体槽选择的 Times New Roman、Arial、Courier New、Symbol、MT Extra、宋体（CJK 面）、Fences、Euclid 字母面、Euclid、Euclid Symbol、Euclid Extra 字体，取不到时回退 Latin Modern Math | `mt_render::metrics::Faces` |
 | 公式库 (formula library) | 用户数据目录下可检索、可插入的命名公式集 | `apps/mathtype/src/library.rs` |
 | 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，由 Word SEQ 域生成。域码以 `label_field_codes` 为单一来源，宿主的真实域与文档级 XML 两种形态都由它渲染，更新域即重排 | `mt-numbering` |
 | 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零 | `mt-numbering` |

@@ -55,6 +55,40 @@ fn extra_faces_name_encodings_after_the_fixed_block() {
 }
 
 #[test]
+fn the_symbol_coded_faces_name_the_legacy_encodings() {
+    // Euclid Symbol draws at the code positions of the Symbol encoding and Euclid Extra at those
+    // of MT Extra, so their definitions name the encodings the fixed block gives those two faces.
+    // A Unicode encoding would send MathType to a cmap the faces do not carry.
+    for (font, name, encoding) in [
+        (Font::EuclidSymbol, "Euclid Symbol", 3),
+        (Font::EuclidSymbolBoldItalic, "Euclid Symbol", 3),
+        (Font::EuclidExtra, "Euclid Extra", 4),
+        (Font::EuclidExtraBold, "Euclid Extra", 4),
+    ] {
+        let math = Math::new(Node::char_with('\u{03B1}', Class::Ord, font));
+        let parsed = read(&write(&math)).expect("the stream reads");
+        let definition = parsed
+            .header
+            .fonts
+            .iter()
+            .find(|definition| definition.name == name)
+            .unwrap_or_else(|| panic!("{font:?} defines no {name} face"));
+        assert_eq!(
+            definition.encoding, encoding,
+            "{font:?} took another encoding"
+        );
+        assert_eq!(
+            parsed.header.encodings,
+            vec![
+                "WinAllBasicCodePages".to_owned(),
+                "WinAllCodePages".to_owned(),
+            ],
+            "{font:?} declared an encoding definition of its own"
+        );
+    }
+}
+
+#[test]
 fn bmp_double_struck_letters_are_written_as_characters() {
     // MathType saves \mathbb{R} as the character U+211D, not in Euclid Math Two.
     let math = Math::new(Node::char_with('R', Class::Ord, Font::DoubleStruck));
@@ -115,6 +149,104 @@ fn double_struck_letters(node: &Node) -> Vec<char> {
     match node {
         Node::Row(items) => items.iter().flat_map(double_struck_letters).collect(),
         Node::Char(character) if character.font == Font::DoubleStruck => vec![character.ch],
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn the_euclid_faces_math_type_defines_for_itself_round_trip() {
+    // Euclid, Euclid Symbol and Euclid Extra appear only as explicit font definitions in a stream
+    // MathType recorded, each in its four or two styles. Reading one back must give the same face.
+    for font in [
+        Font::Euclid,
+        Font::EuclidItalic,
+        Font::EuclidBold,
+        Font::EuclidBoldItalic,
+        Font::EuclidSymbol,
+        Font::EuclidSymbolItalic,
+        Font::EuclidSymbolBold,
+        Font::EuclidSymbolBoldItalic,
+        Font::EuclidExtra,
+        Font::EuclidExtraBold,
+    ] {
+        let math = Math::new(Node::char_with('R', Class::Ord, font));
+        let stream = write(&math);
+        let parsed = read(&stream).expect("the stream reads");
+        assert_eq!(
+            faces(&parsed.math.body),
+            vec![font],
+            "{font:?} came back as another face"
+        );
+        assert_eq!(
+            write(&parsed.math),
+            stream,
+            "{font:?} does not write the stream it was read from"
+        );
+    }
+}
+
+#[test]
+fn the_fences_face_is_written_in_typeface_22() {
+    // MathType writes the characters decorating a template with typeface 22, which names Fences.
+    let math = Math::new(Node::char_with('[', Class::Open, Font::Fences));
+    let stream = write(&math);
+    let parsed = read(&stream).expect("the stream reads");
+    assert_eq!(faces(&parsed.math.body), vec![Font::Fences]);
+    assert_eq!(
+        write(&parsed.math),
+        stream,
+        "the typeface does not survive a round trip"
+    );
+}
+
+#[test]
+fn the_letter_faces_keep_their_face_through_their_own_definitions() {
+    // A character the face's private-use alphabet does not cover takes its face from the font
+    // definition name alone, and a bold letter face takes its weight from the definition's bits.
+    for (font, ch) in [
+        (Font::BoldScript, 'A'),
+        (Font::Script, '+'),
+        (Font::DoubleStruck, '+'),
+        (Font::BoldFraktur, 'A'),
+        (Font::Fraktur, '+'),
+    ] {
+        let math = Math::new(Node::char_with(ch, Class::Ord, font));
+        let stream = write(&math);
+        let parsed = read(&stream).expect("the stream reads");
+        assert_eq!(
+            faces(&parsed.math.body),
+            vec![font],
+            "{font:?} came back as another face"
+        );
+    }
+}
+
+#[test]
+fn a_symbol_the_symbol_face_draws_keeps_that_face_whatever_the_tree_names() {
+    // MathType writes a character the Symbol face draws in that face, whatever font the tree
+    // gives it, and the reader spells it in the upright face again. A face an equation stream
+    // defines for itself therefore survives only for the characters that rule leaves alone.
+    for font in [
+        Font::EuclidSymbol,
+        Font::EuclidSymbolBold,
+        Font::EuclidExtra,
+        Font::EuclidExtraBold,
+    ] {
+        let math = Math::new(Node::char_with('\u{00B1}', Class::Bin, font));
+        let parsed = read(&write(&math)).expect("the stream reads");
+        assert_eq!(
+            faces(&parsed.math.body),
+            vec![Font::Upright],
+            "{font:?} kept a face the Symbol rule overrides"
+        );
+    }
+}
+
+/// The face of every character in a tree.
+fn faces(node: &Node) -> Vec<Font> {
+    match node {
+        Node::Row(items) => items.iter().flat_map(faces).collect(),
+        Node::Char(character) => vec![character.font],
         _ => Vec::new(),
     }
 }

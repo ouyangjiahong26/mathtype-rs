@@ -180,6 +180,24 @@ pub fn font_name(font: Font) -> &'static str {
         Font::DoubleStruck => "double-struck",
         Font::Symbol => "symbol",
         Font::Extra => "extra",
+        // A preset names the seven functional styles, which never carry the faces an equation
+        // stream defines for itself, so these fall back to the face of their weight and slant.
+        Font::Fences
+        | Font::Euclid
+        | Font::EuclidItalic
+        | Font::EuclidBold
+        | Font::EuclidBoldItalic
+        | Font::EuclidSymbol
+        | Font::EuclidSymbolItalic
+        | Font::EuclidSymbolBold
+        | Font::EuclidSymbolBoldItalic
+        | Font::EuclidExtra
+        | Font::EuclidExtraBold => match (font.is_bold(), font.is_italic()) {
+            (false, false) => "upright",
+            (false, true) => "italic",
+            (true, false) => "bold",
+            (true, true) => "bold-italic",
+        },
     }
 }
 

@@ -67,6 +67,7 @@ LPPL 1.3c 许可（`crates/mt-render/assets/fonts/LM-MATH-LICENSE.txt` 随字体
 Euclid Math Two、Euclid Fraktur、粗体变体，用于预览的手写体、双线体、哥特体字形。这五个字体只在仓库里
 供开发使用，不进入发布包，由 `MATHTYPE_RS_FONT_DIR` 在运行时加载，见 ADR-0004，来源、版权、使用范围见
 同目录 `NOTICE`，不得对外再分发。其余字体运行时从本机读取，不入库：预览的正文字体 Times New Roman、
-无衬线 Arial、等宽 Courier New、符号 Symbol、补充记号 MT Extra、汉字宋体（CJK 面）按槽位分别查找，顺序是
+无衬线 Arial、等宽 Courier New、符号 Symbol、补充记号 MT Extra、栅栏 Fences、Euclid、Euclid Symbol、
+Euclid Extra、汉字宋体（CJK 面）按槽位分别查找，顺序是
 `MATHTYPE_RS_FONT_DIR` 目录、系统字体（Windows 字体目录、macOS 字体目录、Unix 上的 fontconfig）、Latin Modern Math
-回退。CJK 面的候选家族、文件名、集合面序号由 `mt-render` 的一张表维护。正文字面、无衬线只在家族名、字重、倾斜都匹配时采用，等宽、Symbol、MT Extra 只核对家族名，不用度量兼容字体替代。
+回退。CJK 面的候选家族、文件名、集合面序号由 `mt-render` 的一张表维护。正文字面、无衬线、Euclid、Euclid Symbol、Euclid Extra 与 CJK 面只在家族名、字重、倾斜都匹配时采用，等宽、Symbol、MT Extra、Fences 只核对家族名，不用度量兼容字体替代。

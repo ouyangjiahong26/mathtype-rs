@@ -1,8 +1,8 @@
 //! Serialisation of the equation tree back to LaTeX.
 //!
 //! [`Flavor::Dialect`] output is chosen so that re-parsing it yields a tree equal to the input
-//! after [`mt_core::Node::normalize`]. In particular every macro the parser understands has a
-//! canonical spelling here.
+//! after [`mt_core::Node::normalize`], except where the lossy exceptions below say otherwise. In
+//! particular every macro the parser understands has a canonical spelling here.
 //!
 //! # Flavors
 //!
@@ -18,10 +18,13 @@
 //! # Canonical forms
 //!
 //! A few [`mt_core::Font`] faces have no standard LaTeX spelling. Rather than fold them onto an
-//! unrelated macro (which would silently change the face on re-read) every face gets a distinct
-//! canonical control word, [`Font::SansSerifBold`] as `\mathsfbf` and [`Font::Extra`] as
-//! `\mathextra` for example; the parser accepts exactly the names this module writes. See
-//! [`push_font_wrapper`].
+//! unrelated macro (which would silently change the face on re-read) every face the parser can
+//! name gets a distinct canonical control word, [`Font::SansSerifBold`] as `\mathsfbf` and
+//! [`Font::Extra`] as `\mathextra` for example; the parser accepts exactly the names this module
+//! writes. See [`push_font_wrapper`]. The faces an equation stream defines for itself, Fences,
+//! Euclid, Euclid Symbol and Euclid Extra, have no control word of their own: the four Euclid
+//! styles are written with the standard macro of their weight and slant, and a run in any of the
+//! other three is written bare. The lossy exceptions below say what a reader gets back.
 //!
 //! [`mt_core::Delim::Arrow`] is written as the `→` character, matching mt-mathml and mt-omml, and
 //! is read back as `Delim::Arrow` rather than as a custom character.
@@ -45,6 +48,11 @@
 //!   macro) is written without the class, which is lost on re-read. The six classes with
 //!   macros (`\mathord`, `\mathbin`, `\mathrel`, `\mathopen`, `\mathclose`, `\mathpunct`) are
 //!   written and round-trip.
+//! - The faces an equation stream names for itself, Fences, Euclid, Euclid Symbol and Euclid
+//!   Extra, have no control word of their own in either flavor. The four Euclid styles are
+//!   written with the standard macro of their weight and slant, so they read back as the standard
+//!   face of that weight and slant. Fences, Euclid Symbol and Euclid Extra have neither, so their
+//!   letters read back as the default italic face and their symbols as the upright one.
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, MathStyle,
@@ -630,8 +638,9 @@ fn style_macro(style: MathStyle) -> &'static str {
 /// Open the macros that spell a font, returning how many braces must be closed.
 ///
 /// The dialect flavor writes the canonical control words of [`parse::font_macro`], which round
-/// trip every face. The standard flavor uses only macros amsmath, amssymb or the LaTeX kernel
-/// define, nesting a bold macro around the closest standard face when the face itself has none.
+/// trip every face that has one. The standard flavor uses only macros amsmath, amssymb or the
+/// LaTeX kernel define, nesting a bold macro around the closest standard face when the face
+/// itself has none.
 fn push_font_wrapper(font: Font, out: &mut String, flavor: Flavor, spaced: bool) -> usize {
     let names: &[&str] = match flavor {
         Flavor::Dialect => match font {
@@ -651,6 +660,19 @@ fn push_font_wrapper(font: Font, out: &mut String, flavor: Flavor, spaced: bool)
             Font::Monospace => &["mathtt"],
             Font::Symbol => &["mathsymbol"],
             Font::Extra => &["mathextra"],
+            // The four Euclid styles keep their weight and slant, the way the MathML and OMML
+            // writers keep them. The face itself has no control word.
+            Font::Euclid => &["mathrm"],
+            Font::EuclidItalic => &["mathit"],
+            Font::EuclidBold => &["mathbf"],
+            Font::EuclidBoldItalic => &["boldsymbol"],
+            Font::Fences
+            | Font::EuclidSymbol
+            | Font::EuclidSymbolItalic
+            | Font::EuclidSymbolBold
+            | Font::EuclidSymbolBoldItalic
+            | Font::EuclidExtra
+            | Font::EuclidExtraBold => &[],
         },
         Flavor::Standard => match font {
             Font::DoubleStruck => &["mathbb"],
@@ -667,8 +689,21 @@ fn push_font_wrapper(font: Font, out: &mut String, flavor: Flavor, spaced: bool)
             Font::SansSerifItalic => &["mathsf"],
             Font::SansSerifBoldItalic => &["boldsymbol", "mathsf"],
             Font::Monospace => &["mathtt"],
-            // Neither face has a standard counterpart, so the body keeps its own face.
-            Font::Symbol | Font::Extra => &[],
+            // The four Euclid styles keep their weight and slant through the standard macros.
+            // Symbol and Extra have no standard counterpart, so their runs keep their own face.
+            Font::Euclid => &["mathrm"],
+            Font::EuclidItalic => &["mathit"],
+            Font::EuclidBold => &["mathbf"],
+            Font::EuclidBoldItalic => &["boldsymbol"],
+            Font::Symbol
+            | Font::Extra
+            | Font::Fences
+            | Font::EuclidSymbol
+            | Font::EuclidSymbolItalic
+            | Font::EuclidSymbolBold
+            | Font::EuclidSymbolBoldItalic
+            | Font::EuclidExtra
+            | Font::EuclidExtraBold => &[],
         },
     };
     for name in names {
