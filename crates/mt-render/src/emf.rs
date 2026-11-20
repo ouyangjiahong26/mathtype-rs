@@ -376,14 +376,14 @@ impl Rec {
 #[cfg(test)]
 mod tests {
     use super::render as emf_bytes;
+    use crate::metrics::Faces;
     use crate::{RenderOptions, image_size, render_png};
     use mt_core::{Frac, FracKind, Math, Node};
     use mt_layout::{ApproxMetrics, LayoutStyle, layout};
-    use ttf_parser::Face;
 
     /// A laid-out fraction `a/b`, which draws glyph outlines plus a rule.
-    fn tree() -> (mt_layout::Box, LayoutStyle, Face<'static>) {
-        let face = Face::parse(include_bytes!("../assets/fonts/latinmodern-math.otf"), 0).unwrap();
+    fn tree() -> (mt_layout::Box, LayoutStyle, Faces) {
+        let faces = Faces::latin_modern().expect("the bundled font parses");
         let math = Math::new(Node::Frac(Box::new(Frac {
             num: Node::variable('a'),
             den: Node::variable('b'),
@@ -391,13 +391,13 @@ mod tests {
         })));
         let style = LayoutStyle::display(18.0);
         let tree = layout(&math, &ApproxMetrics, &style);
-        (tree, style, face)
+        (tree, style, faces)
     }
 
     /// Collect + bound the same way `render_emf` does, straight from the crate root.
     fn picture() -> (Vec<u8>, (f64, f64, f64, f64)) {
-        let (tree, style, face) = tree();
-        let items = crate::collect(&tree, &face);
+        let (tree, style, faces) = tree();
+        let items = crate::collect(&tree, &faces);
         let bounds = crate::ink_bounds(&items, &tree, 0.3 * style.size);
         (emf_bytes(&items, bounds, [0, 0, 0, 255]), bounds)
     }
@@ -443,8 +443,8 @@ mod tests {
     #[test]
     fn the_bounds_match_the_png_size_and_the_frame_is_himetric() {
         let (bytes, bounds) = picture();
-        let (width, height) =
-            image_size(&tree().0, &tree().1, &tree().2, &RenderOptions::default());
+        let (tree, style, faces) = tree();
+        let (width, height) = image_size(&tree, &style, &faces, &RenderOptions::default());
         let field = |off: usize| i32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
         assert_eq!(
             (field(8), field(12), field(16), field(20)),
@@ -466,7 +466,7 @@ mod tests {
         assert!(bounds.2 > bounds.0 && bounds.3 > bounds.1);
 
         // The PNG of the same tree keeps the EMF picture's aspect ratio.
-        let png = render_png(&tree().0, &tree().1, &tree().2, &RenderOptions::default()).unwrap();
+        let png = render_png(&tree, &style, &faces, &RenderOptions::default()).unwrap();
         let (png_w, png_h) = png_dimensions(&png);
         let emf_ratio = f64::from(width) / f64::from(height);
         assert!(

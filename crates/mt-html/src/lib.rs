@@ -20,7 +20,7 @@ use mt_core::Math;
 use mt_docx::{Block, Document, Item, Paragraph, RunStyle, Table, VertAlign};
 use mt_layout::{Box as LayoutBox, LayoutStyle, layout};
 use mt_mathml::write as write_mathml;
-use mt_render::metrics::{FaceMetrics, MATH_FONT};
+use mt_render::metrics::FaceMetrics;
 use mt_render::{RenderOptions, render_png};
 
 /// How formulas leave the document.
@@ -434,14 +434,14 @@ impl<'a> Exporter<'a> {
     fn equation_picture(&mut self, math: &Math) -> String {
         self.equation_count += 1;
         let path = format!("media/equation{}.png", self.equation_count);
-        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled math font parses");
+        let metrics = FaceMetrics::load();
         let style = LayoutStyle::display(18.0);
         let tree: LayoutBox = layout(math, &metrics, &style);
         let options = RenderOptions {
             scale: 3.0,
             ..Default::default()
         };
-        let Ok(bytes) = render_png(&tree, &style, metrics.face(), &options) else {
+        let Ok(bytes) = render_png(&tree, &style, metrics.faces(), &options) else {
             return String::new();
         };
         if self.options.embed {

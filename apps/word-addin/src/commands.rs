@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use mt_layout::{ApproxMetrics, LayoutStyle, layout};
-use mt_render::metrics::MATH_FONT;
+use mt_layout::{LayoutStyle, layout};
+use mt_render::metrics::FaceMetrics;
 use mt_render::{RenderOptions, render_png};
 use windows::Win32::Foundation::{DISP_E_MEMBERNOTFOUND, DISP_E_UNKNOWNNAME, E_FAIL};
 use windows::Win32::System::Com::CLSIDFromProgID;
@@ -165,11 +165,10 @@ pub fn export_png(application: &Object) -> Outcome {
             .ok(),
     );
 
-    let face = ttf_parser::Face::parse(MATH_FONT, 0)
-        .map_err(|error| format!("the bundled font could not be read: {error}"))?;
+    let metrics = FaceMetrics::load();
     let style = LayoutStyle::display(size);
-    let tree = layout(&math, &ApproxMetrics, &style);
-    let image = render_png(&tree, &style, &face, &RenderOptions::default())
+    let tree = layout(&math, &metrics, &style);
+    let image = render_png(&tree, &style, metrics.faces(), &RenderOptions::default())
         .map_err(|error| format!("the image could not be encoded: {error}"))?;
     let target = image_path(&directory, &name);
     std::fs::write(&target, &image)

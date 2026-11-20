@@ -8,6 +8,10 @@
 //!
 //! Letters without a variant in their face — italic digits, script Greek, upright everything —
 //! keep their plain codepoint, which is also the shape the face gives them.
+//!
+//! MathType's Euclid letter faces have no cmap entry for these variant codepoints. Rendering maps
+//! the variant back to the plain letter with [`math_base`] and looks the glyph up by name, so the
+//! codepoint is only the box's label for those faces.
 
 use mt_core::Font;
 
@@ -160,7 +164,9 @@ pub fn math_base(ch: char) -> Option<char> {
         }
     }
     for base in GREEK_GROUP_BASES {
-        let offset = code.checked_sub(base)?;
+        let Some(offset) = code.checked_sub(base) else {
+            continue;
+        };
         if offset < 25 {
             // The capitals Α..Ψ then Σ..Ω; the alphabet skips the codepoint U+03A2 never used.
             let greek = if offset <= 16 {
@@ -176,16 +182,29 @@ pub fn math_base(ch: char) -> Option<char> {
     }
     match ch {
         '\u{210E}' => Some('h'),
-        '\u{212C}' | '\u{2130}' | '\u{2131}' | '\u{210B}' | '\u{2110}' | '\u{2112}'
-        | '\u{2133}' | '\u{211B}' => char::from_u32(0x42 + "BEFHILMR".find(ch).unwrap() as u32),
-        '\u{212F}' | '\u{210A}' | '\u{2134}' => {
-            char::from_u32(0x61 + "ego".find(ch).unwrap() as u32)
-        }
-        '\u{212D}' | '\u{210C}' | '\u{2111}' | '\u{211C}' | '\u{2128}' => {
-            char::from_u32(0x41 + "CHIRZ".find(ch).unwrap() as u32)
-        }
-        '\u{2102}' | '\u{210D}' | '\u{2115}' | '\u{2119}' | '\u{211A}' | '\u{211D}'
-        | '\u{2124}' => char::from_u32(0x41 + "CHNPQRZ".find(ch).unwrap() as u32),
+        '\u{212C}' => Some('B'),
+        '\u{2130}' => Some('E'),
+        '\u{2131}' => Some('F'),
+        '\u{210B}' => Some('H'),
+        '\u{2110}' => Some('I'),
+        '\u{2112}' => Some('L'),
+        '\u{2133}' => Some('M'),
+        '\u{211B}' => Some('R'),
+        '\u{212F}' => Some('e'),
+        '\u{210A}' => Some('g'),
+        '\u{2134}' => Some('o'),
+        '\u{212D}' => Some('C'),
+        '\u{210C}' => Some('H'),
+        '\u{2111}' => Some('I'),
+        '\u{211C}' => Some('R'),
+        '\u{2128}' => Some('Z'),
+        '\u{2102}' => Some('C'),
+        '\u{210D}' => Some('H'),
+        '\u{2115}' => Some('N'),
+        '\u{2119}' => Some('P'),
+        '\u{211A}' => Some('Q'),
+        '\u{211D}' => Some('R'),
+        '\u{2124}' => Some('Z'),
         _ => None,
     }
 }
@@ -210,7 +229,7 @@ const GREEK_GROUP_BASES: [u32; 5] = [0x1D6A8, 0x1D6E2, 0x1D71C, 0x1D756, 0x1D790
 
 #[cfg(test)]
 mod tests {
-    use super::math_variant;
+    use super::{math_base, math_variant};
     use mt_core::Font;
 
     #[test]
@@ -256,6 +275,39 @@ mod tests {
         assert_eq!(math_variant('α', Font::Italic), 'α');
         assert_eq!(math_variant('α', Font::Script), 'α');
         assert_eq!(math_variant('α', Font::SansSerif), 'α');
+    }
+
+    #[test]
+    fn variants_round_trip_to_their_base_character() {
+        for font in [
+            Font::Script,
+            Font::BoldScript,
+            Font::Fraktur,
+            Font::BoldFraktur,
+            Font::DoubleStruck,
+        ] {
+            for ch in ('A'..='Z').chain('a'..='z') {
+                assert_eq!(
+                    math_base(math_variant(ch, font)),
+                    Some(ch),
+                    "{ch} in {font:?}"
+                );
+            }
+        }
+        for font in [
+            Font::Bold,
+            Font::DoubleStruck,
+            Font::SansSerif,
+            Font::Monospace,
+        ] {
+            for ch in '0'..='9' {
+                assert_eq!(
+                    math_base(math_variant(ch, font)),
+                    Some(ch),
+                    "{ch} in {font:?}"
+                );
+            }
+        }
     }
 
     #[test]

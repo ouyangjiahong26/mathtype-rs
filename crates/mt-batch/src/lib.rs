@@ -34,7 +34,7 @@ use mt_core::Math;
 use mt_docx::{Document, Equation, EquationKind, Replacement, RunStyle};
 use mt_layout::{LayoutStyle, layout};
 use mt_render::RenderOptions;
-use mt_render::metrics::{FaceMetrics, MATH_FONT};
+use mt_render::metrics::FaceMetrics;
 
 /// The form every formula is converted into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -843,22 +843,21 @@ fn image_data(
 
 /// Renders one tree to PNG bytes and its pixel size.
 fn render_png(math: &Math, options: &Options) -> Result<(Vec<u8>, u32, u32), String> {
-    let metrics =
-        FaceMetrics::parse(MATH_FONT, 0).ok_or("bundled math font could not be parsed")?;
+    let metrics = FaceMetrics::load();
     let style = LayoutStyle::display(options.size);
     let boxes = layout(math, &metrics, &style);
     let render = RenderOptions {
         scale: options.dpi / 72.0,
         ..RenderOptions::default()
     };
-    let (width, height) = mt_render::image_size(&boxes, &style, metrics.face(), &render);
+    let (width, height) = mt_render::image_size(&boxes, &style, metrics.faces(), &render);
     let pixels = u64::from(width) * u64::from(height);
     if pixels > MAX_RENDER_PIXELS {
         return Err(format!(
             "图片会渲染为 {width}×{height} 像素（{pixels} 总量），超过 {MAX_RENDER_PIXELS} 像素上限；降低 --dpi 或缩短公式"
         ));
     }
-    let bytes = mt_render::render_png(&boxes, &style, metrics.face(), &render)
+    let bytes = mt_render::render_png(&boxes, &style, metrics.faces(), &render)
         .map_err(|error| format!("cannot rasterise: {error}"))?;
     Ok((bytes, width, height))
 }

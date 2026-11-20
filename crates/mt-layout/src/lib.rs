@@ -1,6 +1,9 @@
 //! Layout engine for the equation editor: turns the tree in [`mt_core`] into positioned boxes and
 //! into an SVG preview.
 //!
+//! The SVG [`to_svg`] emits is text-based and needs an installed math font. `mt-render` exports
+//! outline SVG for pictures that must carry their glyph shapes.
+//!
 //! ```
 //! use mt_core::{Math, Node};
 //! use mt_layout::{layout, to_svg, ApproxMetrics, LayoutStyle};

@@ -1,19 +1,20 @@
-//! Image backends for a laid-out equation: a rasterized RGBA buffer, PNG and EPS.
+//! Image backends for a laid-out equation: a rasterized RGBA buffer, PNG, SVG, EPS and EMF.
 //!
 //! The crate draws the box tree [`mt_layout::layout`] produces. Nothing here re-measures glyphs:
 //! every glyph carries the baseline point it must be drawn at, and the outlines come straight from
-//! the [`ttf_parser::Face`] the caller supplies, so no installed font is needed.
+//! the faces the caller supplies, so no installed font is needed.
 //!
 //! ```
 //! use mt_core::{Math, Node};
-//! use mt_layout::{layout, ApproxMetrics, LayoutStyle};
+//! use mt_layout::{layout, LayoutStyle};
+//! use mt_render::metrics::FaceMetrics;
 //! use mt_render::{render, RenderOptions};
 //!
-//! let face = ttf_parser::Face::parse(include_bytes!("../assets/fonts/latinmodern-math.otf"), 0).unwrap();
+//! let metrics = FaceMetrics::load();
 //! let math = Math::new(Node::row([Node::variable('x')]));
 //! let style = LayoutStyle::display(10.0);
-//! let tree = layout(&math, &ApproxMetrics, &style);
-//! let image = render(&tree, &style, &face, &RenderOptions::default());
+//! let tree = layout(&math, &metrics, &style);
+//! let image = render(&tree, &style, metrics.faces(), &RenderOptions::default());
 //! assert!(image.width > 0 && image.rgba.len() == image.width as usize * image.height as usize * 4);
 //! ```
 
@@ -24,11 +25,12 @@ mod eps;
 pub mod metrics;
 mod outline;
 mod raster;
+mod svg;
 
 use mt_layout::constants::{PLACEHOLDER_DASH, PLACEHOLDER_STROKE};
 use mt_layout::{Box as LBox, LayoutStyle};
-use ttf_parser::Face;
 
+use metrics::Faces;
 use outline::{Path, glyph_path};
 use raster::Mask;
 
@@ -142,18 +144,21 @@ impl Item {
 }
 
 /// Collect every glyph outline and rule in draw order.
-fn collect(tree: &LBox, face: &Face<'_>) -> Vec<Item> {
+fn collect(tree: &LBox, faces: &Faces) -> Vec<Item> {
     let mut items = Vec::new();
     tree.visit(&mut |node| match node {
         LBox::Glyph {
             ch,
+            font,
             x,
             y,
             size,
             yscale,
-            ..
         } => {
-            if let Some(path) = glyph_path(face, *ch, *x, *y, *size, *yscale) {
+            let Some((face, glyph)) = faces.glyph(*ch, *font) else {
+                return;
+            };
+            if let Some(path) = glyph_path(face, glyph, *x, *y, *size, *yscale) {
                 items.push(Item::Glyph { path });
             }
         }
@@ -197,10 +202,10 @@ fn ink_bounds(items: &[Item], tree: &LBox, pad: f64) -> (f64, f64, f64, f64) {
 pub fn image_bounds(
     tree: &LBox,
     style: &LayoutStyle,
-    face: &Face<'_>,
+    faces: &Faces,
     options: &RenderOptions,
 ) -> (f64, f64, f64, f64) {
-    let items = collect(tree, face);
+    let items = collect(tree, faces);
     ink_bounds(&items, tree, options.padding_em * style.size)
 }
 
@@ -208,10 +213,10 @@ pub fn image_bounds(
 pub fn image_size(
     tree: &LBox,
     style: &LayoutStyle,
-    face: &Face<'_>,
+    faces: &Faces,
     options: &RenderOptions,
 ) -> (u32, u32) {
-    let (x0, y0, x1, y1) = image_bounds(tree, style, face, options);
+    let (x0, y0, x1, y1) = image_bounds(tree, style, faces, options);
     let scale = options.scale.max(0.0);
     (
         ((x1 - x0) * scale).ceil().max(1.0) as u32,
@@ -220,8 +225,8 @@ pub fn image_size(
 }
 
 /// Rasterize `tree` into an RGBA image.
-pub fn render(tree: &LBox, style: &LayoutStyle, face: &Face<'_>, options: &RenderOptions) -> Image {
-    let items = collect(tree, face);
+pub fn render(tree: &LBox, style: &LayoutStyle, faces: &Faces, options: &RenderOptions) -> Image {
+    let items = collect(tree, faces);
     let bounds = ink_bounds(&items, tree, options.padding_em * style.size);
     let (bx0, by0, _, _) = bounds;
     let scale = options.scale.max(0.0);
@@ -261,10 +266,10 @@ pub fn render(tree: &LBox, style: &LayoutStyle, face: &Face<'_>, options: &Rende
 pub fn render_png(
     tree: &LBox,
     style: &LayoutStyle,
-    face: &Face<'_>,
+    faces: &Faces,
     options: &RenderOptions,
 ) -> Result<Vec<u8>, RenderError> {
-    let image = render(tree, style, face, options);
+    let image = render(tree, style, faces, options);
     let mut buffer = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut buffer, image.width, image.height);
@@ -287,12 +292,28 @@ pub fn render_png(
 pub fn render_eps(
     tree: &LBox,
     style: &LayoutStyle,
-    face: &Face<'_>,
+    faces: &Faces,
     options: &RenderOptions,
 ) -> String {
-    let items = collect(tree, face);
+    let items = collect(tree, faces);
     let bounds = ink_bounds(&items, tree, options.padding_em * style.size);
     eps::render(&items, bounds, options.foreground)
+}
+
+/// Serialise `tree` as a self-contained SVG document.
+///
+/// Glyphs are written as filled outline paths, not as text, so the picture carries the MathType
+/// letter shapes without the fonts being installed on the viewing machine. `scale` is ignored:
+/// the document uses points and scales in the viewer. `padding_em` and the colours are honoured.
+pub fn render_svg(
+    tree: &LBox,
+    style: &LayoutStyle,
+    faces: &Faces,
+    options: &RenderOptions,
+) -> String {
+    let items = collect(tree, faces);
+    let bounds = ink_bounds(&items, tree, options.padding_em * style.size);
+    svg::render(&items, bounds, options.foreground, options.background)
 }
 
 /// Serialise `tree` as an Enhanced Metafile.
@@ -304,10 +325,10 @@ pub fn render_eps(
 pub fn render_emf(
     tree: &LBox,
     style: &LayoutStyle,
-    face: &Face<'_>,
+    faces: &Faces,
     options: &RenderOptions,
 ) -> Vec<u8> {
-    let items = collect(tree, face);
+    let items = collect(tree, faces);
     let bounds = ink_bounds(&items, tree, options.padding_em * style.size);
     emf::render(&items, bounds, options.foreground)
 }
