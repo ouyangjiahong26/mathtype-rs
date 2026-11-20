@@ -1,8 +1,9 @@
 //! Preview tests: the SVG `to_svg` emits.
 
-use mt_core::{Class, Delim, Fence, Frac, Math, Matrix, Node, Scripts, Sqrt};
+use mt_core::{Class, Delim, Fence, Font, Frac, Math, Matrix, Node, Scripts, Sqrt};
 use mt_layout::{
-    ApproxMetrics, Box as LBox, LayoutStyle, constants as c, layout, to_svg, view_box,
+    ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, constants as c, layout,
+    to_svg, view_box,
 };
 
 fn style() -> LayoutStyle {
@@ -167,8 +168,60 @@ fn stretched_glyphs_carry_a_vertical_scale() {
         body: Node::Matrix(Box::new(matrix)),
     })));
     assert!(
-        svg.contains("scale(1 1.76"),
+        svg.contains("scale(1 4.95"),
         "the stretched delimiter is scaled: {svg}"
     );
-    assert!(svg.contains("font-size=\"28\""));
+    assert!(svg.contains("font-size=\"10\""));
+}
+
+/// A face that offers one taller parenthesis, so `fit_glyph` keeps `yscale` at 1 and records a
+/// size variant instead.
+struct VariantParens;
+
+impl FontMetrics for VariantParens {
+    fn advance(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.advance(ch, font)
+    }
+
+    fn height(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.height(ch, font)
+    }
+
+    fn depth(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.depth(ch, font)
+    }
+
+    fn variant_count(&self, ch: char, _font: Font) -> u16 {
+        u16::from(ch == '(')
+    }
+
+    fn variant(&self, ch: char, _font: Font, level: u16) -> Option<GlyphVariant> {
+        (ch == '(' && level == 1).then_some(GlyphVariant {
+            advance: 0.6,
+            height: 1.2,
+            depth: 0.4,
+        })
+    }
+}
+
+#[test]
+fn a_variant_grown_glyph_keeps_its_base_size_in_the_text_svg() {
+    let mut matrix = Matrix::empty(2, 1);
+    for row in &mut matrix.rows {
+        row[0] = Node::variable('g');
+    }
+    let math = Math::new(Node::Fence(Box::new(Fence {
+        open: Delim::Paren,
+        close: Delim::None,
+        body: Node::Matrix(Box::new(matrix)),
+    })));
+    let boxes = layout(&math, &VariantParens, &style());
+    let svg = to_svg(&boxes, &style());
+    // A text element cannot name the variant glyph, so the preview keeps the base character at
+    // the base size. This is the documented limit; the outline SVG draws the variant.
+    assert!(svg.contains("font-size=\"10\""));
+    assert!(
+        !svg.contains("scale("),
+        "the text preview does not stretch a variant-grown glyph: {svg}"
+    );
 }

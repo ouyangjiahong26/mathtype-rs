@@ -5,7 +5,8 @@ use mt_core::{
     MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled,
 };
 use mt_layout::{
-    ApproxMetrics, Box as LBox, FontMetrics, LayoutStyle, constants as c, layout, math_base,
+    ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, constants as c, layout,
+    math_base,
 };
 
 /// A laid-out glyph, flattened out of the box tree for assertions.
@@ -17,6 +18,7 @@ struct Glyph {
     y: f64,
     size: f64,
     yscale: f64,
+    variant: u16,
 }
 
 /// A laid-out rule, flattened out of the box tree for assertions.
@@ -93,6 +95,7 @@ fn glyphs(node: &LBox) -> Vec<Glyph> {
             y,
             size,
             yscale,
+            variant,
         } = part
         {
             out.push(Glyph {
@@ -102,6 +105,7 @@ fn glyphs(node: &LBox) -> Vec<Glyph> {
                 y: *y,
                 size: *size,
                 yscale: *yscale,
+                variant: *variant,
             });
         }
     });
@@ -585,35 +589,99 @@ fn delimiters_absent_from_the_model_take_no_space() {
 }
 
 #[test]
-fn delimiters_grow_with_the_body_and_stretch_vertically_at_the_limit() {
-    let tall = Node::row([
-        Node::variable('x'),
-        Node::variable('n'),
-        Node::variable('a'),
-    ]);
-    let fenced = lay(Node::Fence(Box::new(Fence {
-        open: Delim::Paren,
-        close: Delim::Paren,
-        body: tall,
-    })));
-    // The body is 15 points wide and only 4.5 tall, so the base-size delimiter already covers it.
-    close(glyph(&fenced, '(').size, 10.0);
-    close(glyph(&fenced, '(').yscale, 1.0);
-
-    let mut matrix = Matrix::empty(4, 1);
-    for row in &mut matrix.rows {
-        row[0] = Node::symbol('\u{222B}', Class::Op);
+fn delimiters_grow_by_stretching_without_enlarging_the_font() {
+    let mut stretches = Vec::new();
+    for rows in 1..=4 {
+        let mut matrix = Matrix::empty(rows, 1);
+        for row in &mut matrix.rows {
+            row[0] = Node::variable('a');
+        }
+        let fenced = lay(Node::Fence(Box::new(Fence {
+            open: Delim::Bracket,
+            close: Delim::Bracket,
+            body: Node::Matrix(Box::new(matrix)),
+        })));
+        let delimiter = glyph(&fenced, '[');
+        // The font size never grows, so the stroke keeps its weight however tall the body is.
+        close(delimiter.size, 10.0);
+        assert_eq!(delimiter.variant, 0);
+        stretches.push(delimiter.yscale);
     }
-    let huge = lay(Node::Fence(Box::new(Fence {
-        open: Delim::Paren,
-        close: Delim::Paren,
-        body: Node::Matrix(Box::new(matrix)),
-    })));
-    let delimiter = glyph(&huge, '(');
-    close(delimiter.size, c::TALL_GLYPH_SCALES[5] * 10.0);
+    close(stretches[0], 1.0);
     assert!(
-        delimiter.yscale > 1.0,
-        "the largest glyph is stretched vertically"
+        stretches[3] > stretches[0],
+        "the tallest body stretches the delimiter: {stretches:?}"
+    );
+}
+
+/// A face with two vertical size variants for parentheses, both taller and wider than the base.
+struct GrowingDelimiters;
+
+impl FontMetrics for GrowingDelimiters {
+    fn advance(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.advance(ch, font)
+    }
+
+    fn height(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.height(ch, font)
+    }
+
+    fn depth(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.depth(ch, font)
+    }
+
+    fn variant_count(&self, ch: char, _font: Font) -> u16 {
+        if ch == '(' { 2 } else { 0 }
+    }
+
+    fn variant(&self, ch: char, _font: Font, level: u16) -> Option<GlyphVariant> {
+        if ch != '(' {
+            return None;
+        }
+        Some(match level {
+            1 => GlyphVariant {
+                advance: 0.5,
+                height: 1.2,
+                depth: 0.4,
+            },
+            2 => GlyphVariant {
+                advance: 0.6,
+                height: 2.0,
+                depth: 0.5,
+            },
+            _ => return None,
+        })
+    }
+}
+
+#[test]
+fn a_growing_delimiter_uses_the_first_variant_that_covers_the_body() {
+    let fenced = |rows: usize, cell: char| {
+        let mut matrix = Matrix::empty(rows, 1);
+        for row in &mut matrix.rows {
+            row[0] = Node::variable(cell);
+        }
+        lay_with(
+            Node::Fence(Box::new(Fence {
+                open: Delim::Paren,
+                close: Delim::Paren,
+                body: Node::Matrix(Box::new(matrix)),
+            })),
+            &GrowingDelimiters,
+        )
+    };
+
+    let two_rows = glyph(&fenced(2, 'g'), '(');
+    close(two_rows.size, 10.0);
+    assert_eq!(two_rows.variant, 1);
+    close(two_rows.yscale, 1.0);
+
+    let six_rows = glyph(&fenced(6, 'a'), '(');
+    close(six_rows.size, 10.0);
+    assert_eq!(six_rows.variant, 2);
+    assert!(
+        six_rows.yscale > 1.0,
+        "the tallest variant is stretched when it is still too short"
     );
 }
 
@@ -682,7 +750,11 @@ fn matrices_are_centred_on_the_axis_and_draw_no_delimiters_of_their_own() {
     cases.rows[0][0] = Node::variable('x');
     let cases = lay(Node::Matrix(Box::new(cases)));
     // `MatrixKind::Cases` draws an opening brace, stretched to the two placeholder rows.
-    close(glyph(&cases, '{').size, 2.2 * 10.0);
+    close(glyph(&cases, '{').size, 10.0);
+    assert!(
+        glyph(&cases, '{').yscale > 1.0,
+        "the brace stretches to the rows"
+    );
     assert_eq!(glyphs(&cases).len(), 2, "the brace and the one filled cell");
     assert!(glyphs(&cases).iter().all(|glyph| glyph.ch != '}'));
     assert_eq!(rules(&cases).iter().filter(|rule| rule.dashed).count(), 3);
@@ -764,16 +836,18 @@ fn radicals_stretch_to_their_radicand() {
 }
 
 #[test]
-fn radicals_grow_a_size_for_a_tall_radicand() {
+fn radicals_grow_by_stretching_without_enlarging_the_font() {
     let tall = Node::Sqrt(Box::new(Sqrt::square(frac_of(
         Node::variable('a'),
         Node::variable('b'),
     ))));
     let boxes = lay(tall);
     let sign = glyph(&boxes, '\u{221A}');
-    // The fraction keeps the surrounding size and is taller, so a bigger sign entry covers it.
-    close(sign.size, c::TALL_GLYPH_SCALES[2] * 10.0);
-    close(sign.yscale, 1.0);
+    // The sign keeps the surrounding size and reaches the radicand by stretching, so its strokes
+    // keep their weight.
+    close(sign.size, 10.0);
+    assert_eq!(sign.variant, 0);
+    assert!(sign.yscale > 1.0, "a tall radicand stretches the sign");
 }
 
 #[test]

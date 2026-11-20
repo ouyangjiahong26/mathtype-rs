@@ -154,8 +154,9 @@ fn collect(tree: &LBox, faces: &Faces) -> Vec<Item> {
             y,
             size,
             yscale,
+            variant,
         } => {
-            let Some((face, glyph)) = faces.glyph(*ch, *font) else {
+            let Some((face, glyph)) = faces.glyph_variant(*ch, *font, *variant) else {
                 return;
             };
             if let Some(path) = glyph_path(face, glyph, *x, *y, *size, *yscale) {

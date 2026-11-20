@@ -1,8 +1,8 @@
 //! Output tests: real properties of the PNG and EPS a laid-out equation produces.
 
-use mt_core::{Class, Font, Math, Node, Scripts};
+use mt_core::{Class, Delim, Font, Math, Matrix, Node, Scripts};
 use mt_layout::{ApproxMetrics, Box as LBox, LayoutStyle, layout};
-use mt_render::metrics::Faces;
+use mt_render::metrics::{FaceMetrics, Faces, MATH_FONT};
 use mt_render::{
     Image, RenderError, RenderOptions, image_bounds, image_size, render, render_eps, render_png,
 };
@@ -407,6 +407,7 @@ fn a_glyph_at_ten_points_starts_near_that_column() {
         y: 0.0,
         size: 10.0,
         yscale: 1.0,
+        variant: 0,
     };
     let tree = LBox::HBox {
         items: vec![glyph],
@@ -442,6 +443,7 @@ fn glyph_ink_beyond_the_advance_grows_the_image() {
         y: 0.0,
         size: 10.0,
         yscale: 1.0,
+        variant: 0,
     };
     // A deliberately too-narrow enclosing box: the glyph is wider than its advance.
     let tree = LBox::HBox {
@@ -473,6 +475,112 @@ fn glyph_ink_beyond_the_advance_grows_the_image() {
         "the overflowing glyph was still drawn, rightmost = {rightmost}"
     );
     assert!(rightmost < image.width, "the ink stayed inside the image");
+}
+
+/// Width of the first ink run in row `y`, i.e. the stroke at the left edge of the formula.
+fn first_run_width(image: &Image, y: u32) -> u32 {
+    let mut width = 0;
+    let mut started = false;
+    for x in 0..image.width {
+        if alpha(image, x, y) > 128 {
+            started = true;
+            width += 1;
+        } else if started {
+            break;
+        }
+    }
+    width
+}
+
+/// The vertical middle of the inked area, where the bracket's stem is a plain vertical stroke.
+fn middle_inked_row(image: &Image) -> Option<u32> {
+    let mut top = None;
+    let mut bottom = None;
+    for y in 0..image.height {
+        if (0..image.width).any(|x| alpha(image, x, y) > 128) {
+            top.get_or_insert(y);
+            bottom = Some(y);
+        }
+    }
+    Some((top? + bottom?) / 2)
+}
+
+#[test]
+fn a_growing_bracket_does_not_fatten_its_stem() {
+    let faces = faces();
+    let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled math font parses");
+    let style = LayoutStyle::display(12.0);
+    let options = RenderOptions {
+        scale: 8.33,
+        ..RenderOptions::default()
+    };
+    let mut widths = Vec::new();
+    for rows in 1..=4 {
+        let mut matrix = Matrix::empty(rows, 1);
+        for row in &mut matrix.rows {
+            row[0] = Node::variable('a');
+        }
+        matrix.delims = Some((Delim::Bracket, Delim::Bracket));
+        let tree = layout(&Math::new(Node::Matrix(Box::new(matrix))), &metrics, &style);
+        let image = render(&tree, &style, &faces, &options);
+        let row = middle_inked_row(&image).expect("the bracket has ink");
+        widths.push(first_run_width(&image, row));
+    }
+    let smallest = widths.iter().copied().min().unwrap_or(0);
+    let largest = widths.iter().copied().max().unwrap_or(0);
+    assert!(
+        largest - smallest <= 2,
+        "bracket stems keep their weight across 1 to 4 rows, got {widths:?} px"
+    );
+}
+
+/// The size, vertical stretch and variant of the single glyph `ch` in a laid-out formula.
+fn glyph_shape(tree: &LBox, ch: char) -> Option<(f64, f64, u16)> {
+    let mut found = None;
+    tree.visit(&mut |node| {
+        if let LBox::Glyph {
+            ch: seen,
+            size,
+            yscale,
+            variant,
+            ..
+        } = node
+            && *seen == ch
+        {
+            found = Some((*size, *yscale, *variant));
+        }
+    });
+    found
+}
+
+#[test]
+fn a_growing_radical_takes_a_size_variant_instead_of_stretching_its_strokes() {
+    let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled math font parses");
+    let style = LayoutStyle::display(12.0);
+    let mut shapes = Vec::new();
+    for rows in 1..=3 {
+        let mut matrix = Matrix::empty(rows, 1);
+        for row in &mut matrix.rows {
+            row[0] = Node::variable('a');
+        }
+        let tree = layout(
+            &Math::new(Node::Sqrt(Box::new(mt_core::Sqrt::square(Node::Matrix(
+                Box::new(matrix),
+            ))))),
+            &metrics,
+            &style,
+        );
+        shapes.push(glyph_shape(&tree, '\u{221A}').expect("the radical sign"));
+    }
+    for (size, yscale, _) in &shapes {
+        assert_eq!(*size, 12.0, "the sign keeps the surrounding size");
+        assert_eq!(*yscale, 1.0, "a prepared height covers the radicand");
+    }
+    assert_eq!(shapes[0].2, 0, "a single row uses the base sign");
+    assert!(
+        shapes[1..].iter().all(|(_, _, variant)| *variant > 0),
+        "taller radicands pick prepared signs: {shapes:?}"
+    );
 }
 
 #[test]

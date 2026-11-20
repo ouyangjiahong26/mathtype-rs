@@ -451,6 +451,7 @@ fn glyph_leaf(ch: char, font: Font, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         y: oy,
         size,
         yscale: 1.0,
+        variant: 0,
     };
     leaf(glyph, advance, height, depth)
 }
@@ -577,48 +578,59 @@ fn place(node: &mut Box, ctx: &Ctx, x: f64, y: f64) {
 
 /// A glyph stretched to a required vertical extent.
 struct Fitted {
-    /// Advance width at the chosen size.
+    /// Advance width at the chosen shape.
     advance: f64,
     /// Glyph extent above its own baseline, after stretching.
     h: f64,
     /// Glyph extent below its own baseline, after stretching.
     d: f64,
-    /// Font size in points, i.e. the table factor times the current size.
+    /// Font size in points, which stays at the surrounding size so strokes keep their weight.
     size: f64,
-    /// Vertical stretch applied on top of that size.
+    /// Vertical stretch applied on top of the chosen shape.
     yscale: f64,
+    /// Chosen vertical size variant, 0 for the base shape.
+    variant: u16,
 }
 
 /// Fit `ch` to a vertical extent of `need` points.
 ///
-/// The first entry of [`TALL_GLYPH_SCALES`] that is tall enough is used; when none is, the largest
-/// entry is stretched vertically, so that an already enlarged glyph does not get any fatter.
+/// The glyph keeps the surrounding font size: growing it by scaling the font would fatten every
+/// stroke. A vertical size variant of the face is used when one is tall enough, and the tallest
+/// variant of a face that offers no taller one is stretched vertically. A face without size
+/// variants grows the base shape the same way.
 fn fit_glyph(ctx: &Ctx, ch: char, font: Font, need: f64) -> Fitted {
     let size = ctx.size();
-    let advance = ctx.metrics.advance(ch, font) * size;
-    let h0 = ctx.metrics.height(ch, font) * size;
-    let d0 = ctx.metrics.depth(ch, font) * size;
-    let extent = h0 + d0;
-    let mut scale = *TALL_GLYPH_SCALES.last().unwrap_or(&1.0);
-    for &factor in TALL_GLYPH_SCALES.iter() {
-        if extent * factor >= need {
-            scale = factor;
-            break;
+    let mut variant = 0_u16;
+    let mut advance = ctx.metrics.advance(ch, font) * size;
+    let mut h = ctx.metrics.height(ch, font) * size;
+    let mut d = ctx.metrics.depth(ch, font) * size;
+    if h + d < need {
+        for level in 1..=ctx.metrics.variant_count(ch, font) {
+            let Some(entry) = ctx.metrics.variant(ch, font, level) else {
+                continue;
+            };
+            variant = level;
+            advance = entry.advance * size;
+            h = entry.height * size;
+            d = entry.depth * size;
+            if h + d >= need {
+                break;
+            }
         }
     }
-    let yscale = if extent <= 0.0 || extent * scale >= need {
+    let extent = h + d;
+    let yscale = if extent <= 0.0 || extent >= need {
         1.0
     } else {
-        need / (extent * scale)
+        need / extent
     };
-    let h = h0 * scale * yscale;
-    let d = d0 * scale * yscale;
     Fitted {
-        advance: advance * scale,
-        h,
-        d,
-        size: size * scale,
+        advance,
+        h: h * yscale,
+        d: d * yscale,
+        size,
         yscale,
+        variant,
     }
 }
 
@@ -661,6 +673,7 @@ fn fitted_leaf(ch: char, font: Font, fitted: &Fitted, x: f64, y: f64) -> Box {
         y,
         size: fitted.size,
         yscale: fitted.yscale,
+        variant: fitted.variant,
     };
     leaf(glyph, fitted.advance, fitted.h, fitted.d).node
 }
@@ -1505,6 +1518,7 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
             y: oy + y,
             size: size * scale,
             yscale: 1.0,
+            variant: 0,
         };
         accent_node = leaf(glyph, w, upper.max(0.0), (-lower).max(0.0)).node;
         accent_w = w;

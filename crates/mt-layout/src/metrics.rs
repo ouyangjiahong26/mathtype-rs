@@ -3,6 +3,21 @@
 
 use mt_core::Font;
 
+/// One vertical size variant of a glyph that can grow, in em units at full size.
+///
+/// A math font stores a few prepared taller shapes for delimiters and radicals in its OpenType
+/// MATH table, so a growing glyph can step through shapes whose strokes stay close to the base
+/// weight instead of being scaled uniformly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphVariant {
+    /// Advance width of the variant in em units.
+    pub advance: f64,
+    /// Extent above the baseline in em units.
+    pub height: f64,
+    /// Extent below the baseline in em units.
+    pub depth: f64,
+}
+
 /// Measurements layout needs from a font, all in em units at full size.
 pub trait FontMetrics {
     /// Advance width of a glyph in em units at full size.
@@ -32,6 +47,18 @@ pub trait FontMetrics {
     /// Distance from the baseline to the axis of a fraction rule, in em units.
     fn axis_height(&self) -> f64 {
         0.25
+    }
+
+    /// Number of vertical size variants the face offers for `ch`, beyond its base shape.
+    ///
+    /// A face without an OpenType MATH table has none, and growing glyphs are stretched instead.
+    fn variant_count(&self, _ch: char, _font: Font) -> u16 {
+        0
+    }
+
+    /// Metrics of vertical size variant `level`, counted from 1 in increasing height.
+    fn variant(&self, _ch: char, _font: Font, _level: u16) -> Option<GlyphVariant> {
+        None
     }
 }
 

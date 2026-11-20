@@ -23,6 +23,7 @@ use mt_core::{Font, MathStyle, Side};
 use mt_edit::{Cursor, Editor, Palette, PaletteItem, category_palettes, palettes};
 use mt_layout::{Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
+use mt_render::{RenderOptions, image_bounds, render as render_image};
 use mt_style_preset::StylePreset;
 
 const MATH_FAMILY: &str = "math";
@@ -2473,12 +2474,19 @@ fn draw_boxes(
             y,
             size,
             yscale,
+            variant,
         } => {
-            let size = size * yscale;
-            let position = origin + Vec2::new(*x as f32, (*y - metrics.ascender() * size) as f32);
-            // The canvas font stack is Latin Modern only; exports take the face from `font`.
-            let _ = font;
-            painter.text(position, Align2::LEFT_TOP, ch, font_id(size), color);
+            if *yscale == 1.0 && *variant == 0 {
+                let position =
+                    origin + Vec2::new(*x as f32, (*y - metrics.ascender() * *size) as f32);
+                // The canvas font stack is Latin Modern only; exports take the face from `font`.
+                let _ = font;
+                painter.text(position, Align2::LEFT_TOP, ch, font_id(*size), color);
+            } else {
+                draw_grown_glyph(
+                    painter, *ch, *font, *x, *y, *size, *yscale, *variant, metrics, color, origin,
+                );
+            }
         }
         LayoutBox::Rule {
             x,
@@ -2501,6 +2509,94 @@ fn draw_boxes(
         }
         LayoutBox::Kern { .. } => {}
     }
+}
+
+/// Paint one glyph that grew past its base shape.
+///
+/// The canvas font stack cannot ask for an OpenType MATH size variant, and drawing the base
+/// shape at a larger size would fatten its strokes. Render the one glyph through `mt-render`,
+/// which draws either the chosen variant or the vertical stretch, and keep the texture in the
+/// egui context so a frame only uploads it once.
+#[allow(clippy::too_many_arguments)]
+fn draw_grown_glyph(
+    painter: &egui::Painter,
+    ch: char,
+    font: Font,
+    x: f64,
+    y: f64,
+    size: f64,
+    yscale: f64,
+    variant: u16,
+    metrics: &FaceMetrics,
+    color: Color32,
+    origin: Pos2,
+) {
+    let scale = f64::from(painter.ctx().pixels_per_point());
+    let key = egui::Id::new((
+        "grown-glyph",
+        ch,
+        font as u8,
+        variant,
+        (size * 100.0).round() as i64,
+        (yscale * 1000.0).round() as i64,
+        color.to_array(),
+        (scale * 100.0).round() as i64,
+    ));
+    let cached = painter
+        .ctx()
+        .data_mut(|data| data.get_temp::<(egui::TextureHandle, (f64, f64, f64, f64))>(key));
+    let (texture, bounds) = match cached {
+        Some(entry) => entry,
+        None => {
+            let leaf = LayoutBox::HBox {
+                items: vec![LayoutBox::Glyph {
+                    ch,
+                    font,
+                    x: 0.0,
+                    y: 0.0,
+                    size,
+                    yscale,
+                    variant,
+                }],
+                width: 0.0,
+                height: 0.0,
+                depth: 0.0,
+            };
+            let style = LayoutStyle::display(size);
+            let options = RenderOptions {
+                scale,
+                padding_em: 0.0,
+                foreground: color.to_srgba_unmultiplied(),
+                background: None,
+            };
+            let bounds = image_bounds(&leaf, &style, metrics.faces(), &options);
+            let image = render_image(&leaf, &style, metrics.faces(), &options);
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                [image.width as usize, image.height as usize],
+                &image.rgba,
+            );
+            let texture = painter.ctx().load_texture(
+                format!("grown-glyph-{ch:?}-{variant}"),
+                color_image,
+                egui::TextureOptions::LINEAR,
+            );
+            painter
+                .ctx()
+                .data_mut(|data| data.insert_temp(key, (texture.clone(), bounds)));
+            (texture, bounds)
+        }
+    };
+    let (x0, y0, x1, y1) = bounds;
+    let rect = Rect::from_min_size(
+        origin + Vec2::new((x + x0) as f32, (y + y0) as f32),
+        Vec2::new((x1 - x0) as f32, (y1 - y0) as f32),
+    );
+    painter.image(
+        texture.id(),
+        rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
 }
 
 fn dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
