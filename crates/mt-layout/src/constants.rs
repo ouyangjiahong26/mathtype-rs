@@ -69,8 +69,17 @@ pub const SUBSCRIPT_OFFSET: f64 = 0.15;
 /// Space between a base and the scripts beside it.
 pub const SCRIPT_KERN: f64 = 0.05;
 
-/// Minimum clearance kept between a superscript and a subscript.
+/// Minimum clearance around a raised superscript: above a subscript, and above the top of a base
+/// tall enough to anchor it there.
 pub const SCRIPT_MIN_GAP: f64 = 0.07;
+
+/// Base height above which a superscript is anchored to the base's top instead of its centre.
+///
+/// The tallest ordinary glyphs, the parentheses, brackets, braces, slash and summation sign, reach
+/// 0.75 em above the baseline. A base past this height has grown into a template, such as a
+/// stretched delimiter, a fraction or a matrix, and the centre-based raise would leave the
+/// superscript near the middle of it.
+pub const TALL_BASE_HEIGHT: f64 = 0.8;
 
 /// Clearance between a base and limits stacked above or below it.
 pub const LIMIT_GAP: f64 = 0.15;

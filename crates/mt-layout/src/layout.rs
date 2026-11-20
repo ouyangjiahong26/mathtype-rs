@@ -1188,7 +1188,8 @@ fn layout_scripts(scripts: &Scripts, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         .sup
         .as_ref()
         .map(|node| layout_node(node, &ctx.slot(2).at_level(level).cramped(), 0.0, 0.0));
-    attach_scripts(base, sub, sup, ctx, ox, oy)
+    let anchor_sup = base.h > ctx.em(TALL_BASE_HEIGHT);
+    attach_scripts(base, sub, sup, anchor_sup, ctx, ox, oy)
 }
 
 fn layout_limits(limits: &Limits, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
@@ -1251,7 +1252,9 @@ fn layout_big(big: &BigOp, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
             oy,
         )
     } else {
-        attach_scripts(base, sub, sup, ctx, ox, oy)
+        // The operator is a single glyph drawn larger, not a template, so its scripts stay beside
+        // it where they were.
+        attach_scripts(base, sub, sup, false, ctx, ox, oy)
     }
 }
 
@@ -1289,13 +1292,15 @@ fn operator_scale(node: &Node, limits: bool) -> f64 {
 /// Attach a subscript and a superscript beside their base.
 ///
 /// The superscript is raised by `(height - depth) / 2` plus [`SCRIPT_OFFSET`]; the subscript is
-/// lowered below the base depth by [`SUBSCRIPT_OFFSET`]. When both exist the superscript is raised
+/// lowered below the base depth by [`SUBSCRIPT_OFFSET`]. With `anchor_sup`, a superscript is raised
+/// further to clear the base's top by [`SCRIPT_MIN_GAP`]. When both exist the superscript is raised
 /// further if it would otherwise collide with the subscript. Scripts are laid out one level deeper
 /// and start [`SCRIPT_KERN`] after the base.
 fn attach_scripts(
     base: Laid,
     sub: Option<Laid>,
     sup: Option<Laid>,
+    anchor_sup: bool,
     ctx: &Ctx,
     ox: f64,
     oy: f64,
@@ -1308,6 +1313,11 @@ fn attach_scripts(
         ctx.em(spacing.script_offset)
     };
     let mut raise = (base.h - base.d) / 2.0 + offset;
+    if anchor_sup {
+        if let Some(sup) = &sup {
+            raise = raise.max(base.h + sup.d + ctx.em(spacing.script_min_gap));
+        }
+    }
     let drop = base.d + ctx.em(spacing.subscript_offset);
     if let (Some(sub), Some(sup)) = (&sub, &sup) {
         let needed = sup.d + sub.h + ctx.em(spacing.script_min_gap) - drop;
