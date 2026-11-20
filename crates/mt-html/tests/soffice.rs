@@ -17,8 +17,8 @@ fn soffice_rewrite(directory: &std::path::Path, bytes: &[u8]) -> Vec<u8> {
     let converted = Command::new("soffice")
         .arg("--headless")
         .arg(format!(
-            "-env:UserInstallation=file://{}",
-            directory.join("profile").display()
+            "-env:UserInstallation={}",
+            util::file_url(&directory.join("profile"))
         ))
         .arg("--convert-to")
         .arg("docx")

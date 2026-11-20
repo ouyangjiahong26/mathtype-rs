@@ -12,6 +12,22 @@ use mt_tex::parse as parse_tex;
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
+/// The `file:` URL LibreOffice expects for `-env:UserInstallation`.
+///
+/// A Windows path has to become `file:///C:/...`, with forward slashes and three slashes after
+/// the scheme. A UNC path becomes `file://server/share/...`, with the server as the authority. A
+/// Unix path already starts with `/`, so `file://` plus the path is enough.
+pub fn file_url(path: &std::path::Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    if let Some(rest) = path.strip_prefix("//") {
+        format!("file://{rest}")
+    } else if path.starts_with('/') {
+        format!("file://{path}")
+    } else {
+        format!("file:///{path}")
+    }
+}
+
 /// A 1×1 transparent PNG.
 pub const PNG: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -236,4 +252,20 @@ pub fn parts_of(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
 /// Opens a fixture, for the tests that want a document straight away.
 pub fn open(bytes: &[u8]) -> mt_docx::Document {
     Document::open(bytes).expect("the fixture opens")
+}
+
+#[test]
+fn file_urls_carry_the_windows_unc_and_unix_forms() {
+    assert_eq!(
+        file_url(std::path::Path::new(r"C:\Users\x\profile")),
+        "file:///C:/Users/x/profile"
+    );
+    assert_eq!(
+        file_url(std::path::Path::new(r"\\server\share\profile")),
+        "file://server/share/profile"
+    );
+    assert_eq!(
+        file_url(std::path::Path::new("/tmp/profile")),
+        "file:///tmp/profile"
+    );
 }

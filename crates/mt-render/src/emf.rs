@@ -500,6 +500,22 @@ mod tests {
         assert!(!kinds.contains(&84) && !kinds.contains(&83));
     }
 
+    /// The `file:` URL LibreOffice expects for `-env:UserInstallation`.
+    ///
+    /// A Windows path has to become `file:///C:/...`, with forward slashes and three slashes
+    /// after the scheme. A UNC path becomes `file://server/share/...`, with the server as the
+    /// authority. A Unix path already starts with `/`, so `file://` plus the path is enough.
+    fn file_url(path: &std::path::Path) -> String {
+        let path = path.to_string_lossy().replace('\\', "/");
+        if let Some(rest) = path.strip_prefix("//") {
+            format!("file://{rest}")
+        } else if path.starts_with('/') {
+            format!("file://{path}")
+        } else {
+            format!("file:///{path}")
+        }
+    }
+
     #[test]
     fn libreoffice_can_render_the_picture() {
         let (bytes, _) = picture();
@@ -510,7 +526,7 @@ mod tests {
         let profile = dir.join("lo-profile");
         let status = std::process::Command::new("soffice")
             .args([
-                "-env:UserInstallation=file://".to_string() + profile.to_str().unwrap(),
+                format!("-env:UserInstallation={}", file_url(&profile)),
                 "--headless".to_string(),
                 "--convert-to".to_string(),
                 "png".to_string(),
