@@ -838,17 +838,6 @@ impl FaceMetrics {
             main.glyph_index('?').map(|glyph| (main, glyph))
         })
     }
-
-    fn extent(&self, ch: char, font: Font, above: bool) -> f64 {
-        let Some((face, glyph)) = self.glyph(ch, font) else {
-            return if above { 0.6 } else { 0.0 };
-        };
-        let Some(bounds) = face.glyph_bounding_box(glyph) else {
-            return 0.0;
-        };
-        let value = if above { bounds.y_max } else { -bounds.y_min };
-        (f64::from(value) / f64::from(face.units_per_em())).max(0.0)
-    }
 }
 
 impl FontMetrics for FaceMetrics {
@@ -861,12 +850,26 @@ impl FontMetrics for FaceMetrics {
             .unwrap_or(0.5)
     }
 
+    fn ink_bounds(&self, ch: char, font: Font) -> (f64, f64) {
+        let Some((face, glyph)) = self.glyph(ch, font) else {
+            return (0.0, 0.6);
+        };
+        let Some(bounds) = face.glyph_bounding_box(glyph) else {
+            return (0.0, 0.0);
+        };
+        let units = f64::from(face.units_per_em());
+        (
+            f64::from(bounds.y_min) / units,
+            f64::from(bounds.y_max) / units,
+        )
+    }
+
     fn height(&self, ch: char, font: Font) -> f64 {
-        self.extent(ch, font, true)
+        self.ink_bounds(ch, font).1.max(0.0)
     }
 
     fn depth(&self, ch: char, font: Font) -> f64 {
-        self.extent(ch, font, false)
+        (-self.ink_bounds(ch, font).0).max(0.0)
     }
 
     fn axis_height(&self) -> f64 {

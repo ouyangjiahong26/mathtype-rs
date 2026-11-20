@@ -1,6 +1,7 @@
 //! Preview tests for the MathType letter faces: glyph choice, metrics and pixels.
 
-use mt_core::{Class, Font, Frac, Math, Node};
+use mt_core::{Accent, AccentKind, Class, Font, Frac, Math, Node};
+use mt_layout::constants::ACCENT_GAP;
 use mt_layout::{Box as LBox, LayoutStyle, layout, math_variant};
 use mt_render::metrics::{FaceMetrics, Faces, MATH_FONT};
 use mt_render::{Image, RenderOptions, image_size, render, render_emf, render_png, render_svg};
@@ -292,4 +293,90 @@ fn the_svg_preview_draws_rules_and_placeholders() {
         "the fraction rule and the placeholder"
     );
     assert!(!svg.contains("<text"));
+}
+
+/// The baseline and font size of the single glyph `ch` in a laid-out formula.
+fn glyph_geometry(tree: &LBox, ch: char) -> (f64, f64) {
+    let mut found = None;
+    tree.visit(&mut |node| {
+        if let LBox::Glyph {
+            ch: seen, y, size, ..
+        } = node
+            && *seen == ch
+        {
+            found = Some((*y, *size));
+        }
+    });
+    found.unwrap_or_else(|| panic!("no glyph {ch:?} in the box tree"))
+}
+
+/// The ink extent of `ch` below and above its baseline, in em units.
+fn ink_extent(metrics: &FaceMetrics, ch: char, font: Font) -> (f64, f64) {
+    let (face, glyph) = metrics
+        .faces()
+        .glyph(ch, font)
+        .unwrap_or_else(|| panic!("{ch:?} has a glyph"));
+    let bounds = face
+        .glyph_bounding_box(glyph)
+        .unwrap_or_else(|| panic!("{ch:?} has a bounding box"));
+    let units = f64::from(face.units_per_em());
+    (
+        f64::from(bounds.y_min) / units,
+        f64::from(bounds.y_max) / units,
+    )
+}
+
+/// The ink gap in em units between a glyph accent and the base below it.
+///
+/// Both are measured from their real outlines, the way the rasterizer draws them.
+fn accent_ink_gap(kind: AccentKind, accent: char, base: Node) -> (f64, f64) {
+    let metrics = metrics();
+    let math = Math::new(Node::Accent(Box::new(Accent {
+        kind,
+        base,
+        under: false,
+    })));
+    let tree = boxes(&math, &metrics);
+    let (accent_y, accent_size) = glyph_geometry(&tree, accent);
+    let base_ch = match kind {
+        AccentKind::WideHat | AccentKind::WideTilde => 'x',
+        _ => 'y',
+    };
+    let (base_y, base_size) = glyph_geometry(&tree, math_variant(base_ch, Font::Italic));
+    let (accent_lower, _) = ink_extent(&metrics, accent, Font::Upright);
+    let (_, base_upper) = ink_extent(&metrics, math_variant(base_ch, Font::Italic), Font::Italic);
+    let accent_ink_bottom = accent_y - accent_lower * accent_size;
+    let base_ink_top = base_y - base_upper * base_size;
+    ((base_ink_top - accent_ink_bottom) / base_size, accent_size)
+}
+
+#[test]
+fn glyph_accents_sit_one_gap_above_the_base() {
+    for (kind, accent) in [
+        (AccentKind::Dot, '\u{02D9}'),
+        (AccentKind::Hat, '\u{02C6}'),
+        (AccentKind::Tilde, '~'),
+    ] {
+        let (gap, _) = accent_ink_gap(kind, accent, Node::variable('y'));
+        assert!(
+            (gap - ACCENT_GAP).abs() < 0.01,
+            "{kind:?} left a {gap} em gap, expected {ACCENT_GAP}"
+        );
+    }
+}
+
+#[test]
+fn stretched_accents_sit_one_gap_above_the_base() {
+    for (kind, accent) in [
+        (AccentKind::WideHat, '\u{02C6}'),
+        (AccentKind::WideTilde, '~'),
+    ] {
+        let base = Node::row("xyz".chars().map(Node::variable));
+        let (gap, size) = accent_ink_gap(kind, accent, base);
+        assert!(size > 12.0, "{kind:?} was not stretched (size {size})");
+        assert!(
+            (gap - ACCENT_GAP).abs() < 0.01,
+            "{kind:?} left a {gap} em gap, expected {ACCENT_GAP}"
+        );
+    }
 }

@@ -14,6 +14,16 @@ pub trait FontMetrics {
     /// Glyph extent below the baseline, in em units at full size.
     fn depth(&self, ch: char, font: Font) -> f64;
 
+    /// Glyph ink extent below and above the baseline, in em units at full size.
+    ///
+    /// Both bounds are signed, so a glyph whose ink sits entirely above the baseline, such as a
+    /// spacing accent, reports a positive lower bound. `height` and `depth` clamp at the baseline
+    /// instead, since a glyph box and the glyphs fitted to it only care how far their ink reaches
+    /// to each side.
+    fn ink_bounds(&self, ch: char, font: Font) -> (f64, f64) {
+        (-self.depth(ch, font), self.height(ch, font))
+    }
+
     /// Extra leading this font wants between stacked material, in em units.
     fn math_leading(&self) -> f64 {
         0.05

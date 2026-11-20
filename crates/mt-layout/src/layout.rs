@@ -1432,8 +1432,10 @@ fn default_delims(kind: MatrixKind) -> (Delim, Delim) {
 
 /// An accent over or under its base.
 ///
-/// Glyph accents are enlarged until they cover the base and centred on it; `Bar`, `Line` and
-/// `Strike` are drawn as rules, and `Vector` uses an arrow glyph.
+/// Glyph accents are enlarged until they cover the base and centred on it. Their ink, not their
+/// baseline, sits one accent gap from the base's ink: a spacing accent's ink is entirely above
+/// its own baseline, so measuring from the baseline would leave a second gap the size of that
+/// offset. `Bar`, `Line` and `Strike` are drawn as rules, and `Vector` uses an arrow glyph.
 fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let base = layout_node(&accent.base, &ctx.slot(0), 0.0, 0.0);
     let size = ctx.size();
@@ -1443,7 +1445,9 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let font = ctx.font_override.unwrap_or(Font::Upright);
 
     let mut accent_node: Box;
-    let (accent_w, accent_h, accent_d);
+    // Accent width, and its ink bounds relative to the accent's own baseline. Both bounds are
+    // signed: a glyph whose ink sits entirely above the baseline has a positive lower bound.
+    let (accent_w, accent_lower, accent_upper);
     if matches!(
         accent.kind,
         AccentKind::Bar | AccentKind::Line | AccentKind::Strike
@@ -1464,8 +1468,8 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         };
         accent_node = leaf(rule, base.w, thickness / 2.0, thickness / 2.0).node;
         accent_w = base.w;
-        accent_h = thickness / 2.0;
-        accent_d = thickness / 2.0;
+        accent_lower = -thickness / 2.0;
+        accent_upper = thickness / 2.0;
     } else {
         let ch = accent_glyph(accent.kind).unwrap_or('~');
         let natural = ctx.metrics.advance(ch, font) * size;
@@ -1486,12 +1490,13 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
             1.0
         };
         let w = natural * scale;
-        let h = ctx.metrics.height(ch, font) * size * scale;
-        let d = ctx.metrics.depth(ch, font) * size * scale;
+        let (lower, upper) = ctx.metrics.ink_bounds(ch, font);
+        let (lower, upper) = (lower * size * scale, upper * size * scale);
+        // Put the glyph's ink edge, not its baseline, one gap away from the base's ink.
         let y = if over {
-            -(base.h + gap + d)
+            -(base.h + gap) + lower
         } else {
-            base.d + gap + h
+            base.d + gap + upper
         };
         let glyph = Box::Glyph {
             ch,
@@ -1501,21 +1506,22 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
             size: size * scale,
             yscale: 1.0,
         };
-        accent_node = leaf(glyph, w, h, d).node;
+        accent_node = leaf(glyph, w, upper.max(0.0), (-lower).max(0.0)).node;
         accent_w = w;
-        accent_h = h;
-        accent_d = d;
+        accent_lower = lower;
+        accent_upper = upper;
     }
     translate(&mut accent_node, ox + (base.w - accent_w) / 2.0, 0.0);
 
     let strike = accent.kind == AccentKind::Strike;
+    let ink = accent_upper - accent_lower;
     let height = if over && !strike {
-        base.h + gap + accent_d + accent_h
+        base.h + gap + ink
     } else {
         base.h
     };
     let depth = if !over && !strike {
-        base.d + gap + accent_h + accent_d
+        base.d + gap + ink
     } else {
         base.d
     };
