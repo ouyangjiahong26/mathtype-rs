@@ -101,6 +101,36 @@ fn every_face_round_trips() {
 }
 
 #[test]
+fn the_faces_an_equation_stream_names_read_back_as_their_variant() {
+    // These faces have no `mathvariant` of their own and no marker, so the document records no
+    // variant at all and a letter reads back in the default face, losing its weight and slant.
+    // That is the documented lossy mapping, not a round trip.
+    for (font, expected) in [
+        (Font::Euclid, Font::Upright),
+        (Font::EuclidItalic, Font::Italic),
+        (Font::EuclidBold, Font::Bold),
+        (Font::EuclidBoldItalic, Font::BoldItalic),
+        // Written bare, so the document records no variant at all and a letter reads back as the
+        // default italic of MathML.
+        (Font::Fences, Font::Italic),
+        (Font::EuclidSymbol, Font::Italic),
+        (Font::EuclidSymbolItalic, Font::Italic),
+        (Font::EuclidSymbolBold, Font::Italic),
+        (Font::EuclidSymbolBoldItalic, Font::Italic),
+        (Font::EuclidExtra, Font::Italic),
+        (Font::EuclidExtraBold, Font::Italic),
+    ] {
+        let mut actual = parse(&write(&Math::new(face('R', Class::Ord, font))))
+            .expect("the written document reads back");
+        actual.body.normalize();
+        let Node::Char(character) = &actual.body else {
+            panic!("{font:?} came back as {:#?}", actual.body);
+        };
+        assert_eq!(character.font, expected, "{font:?} came back wrong");
+    }
+}
+
+#[test]
 fn literal_text_round_trips_including_markup_characters() {
     for text in [
         "sin",

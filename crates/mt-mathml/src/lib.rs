@@ -34,6 +34,10 @@
 //!   the only child of `math`, which is how `write` records a size preset above full size.
 //! * Scripts, limits and accents whose base is a large operator character read as
 //!   [`mt_core::Node::Big`], since that is the tree's spelling for an operator with limits.
+//! * Fences, Euclid Symbol and Euclid Extra have no `mathvariant` value and no marker of their
+//!   own, so a run in one of them is written without a variant and reads back in the default
+//!   face, losing its weight and slant. The four Euclid styles are written as their
+//!   `mathvariant` value and read back as the standard faces.
 //!
 //! # Slot order
 //!
@@ -201,7 +205,23 @@ pub(crate) fn variant_of(font: Font) -> Option<&'static str> {
         Font::Fraktur => "fraktur",
         Font::BoldFraktur => "bold-fraktur",
         Font::DoubleStruck => "double-struck",
-        Font::Symbol | Font::Extra => return None,
+        // Euclid is a text face, so the variant carries its weight and slant but not the face
+        // itself. The faces MathType names as Fences, Euclid Symbol and Euclid Extra have no
+        // `mathvariant` value and are written without one, and none of the seven are recorded in
+        // the marker [`font_marker`] writes for the Symbol and Extra faces.
+        Font::Euclid => "normal",
+        Font::EuclidItalic => "italic",
+        Font::EuclidBold => "bold",
+        Font::EuclidBoldItalic => "bold-italic",
+        Font::Symbol
+        | Font::Extra
+        | Font::Fences
+        | Font::EuclidSymbol
+        | Font::EuclidSymbolItalic
+        | Font::EuclidSymbolBold
+        | Font::EuclidSymbolBoldItalic
+        | Font::EuclidExtra
+        | Font::EuclidExtraBold => return None,
     })
 }
 

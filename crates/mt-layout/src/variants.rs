@@ -35,7 +35,20 @@ fn latin_variant(ch: char, font: Font) -> char {
     let upper = ch.is_ascii_uppercase();
     let index = (ch as u32) - if upper { 0x41 } else { 0x61 };
     let base = match (font, upper) {
-        (Font::Upright, _) | (Font::Symbol, _) | (Font::Extra, _) => return ch,
+        (Font::Upright, _)
+        | (Font::Symbol, _)
+        | (Font::Extra, _)
+        | (Font::Fences, _)
+        | (Font::Euclid, _)
+        | (Font::EuclidItalic, _)
+        | (Font::EuclidBold, _)
+        | (Font::EuclidBoldItalic, _)
+        | (Font::EuclidSymbol, _)
+        | (Font::EuclidSymbolItalic, _)
+        | (Font::EuclidSymbolBold, _)
+        | (Font::EuclidSymbolBoldItalic, _)
+        | (Font::EuclidExtra, _)
+        | (Font::EuclidExtraBold, _) => return ch,
         (Font::Italic, true) => 0x1D434,
         (Font::Italic, false) => 0x1D44E,
         (Font::Bold, true) => 0x1D400,
@@ -67,34 +80,15 @@ fn latin_variant(ch: char, font: Font) -> char {
 }
 
 /// The letters whose variants sit at reserved compatibility codepoints instead of the block.
+///
+/// The script, fraktur and double-struck letters are the letterlike symbols MathType saves in the
+/// extra face, so the codepoint comes from the table [`mt_core::faces`] holds for the reader, the
+/// writer and the preview. The italic `h` is a reserved codepoint no face of MathType's saves.
 fn reserved_latin(ch: char, font: Font) -> Option<char> {
-    Some(match (font, ch) {
-        (Font::Italic, 'h') => '\u{210E}',
-        (Font::Script, 'B') => '\u{212C}',
-        (Font::Script, 'E') => '\u{2130}',
-        (Font::Script, 'F') => '\u{2131}',
-        (Font::Script, 'H') => '\u{210B}',
-        (Font::Script, 'I') => '\u{2110}',
-        (Font::Script, 'L') => '\u{2112}',
-        (Font::Script, 'M') => '\u{2133}',
-        (Font::Script, 'R') => '\u{211B}',
-        (Font::Script, 'e') => '\u{212F}',
-        (Font::Script, 'g') => '\u{210A}',
-        (Font::Script, 'o') => '\u{2134}',
-        (Font::Fraktur, 'C') => '\u{212D}',
-        (Font::Fraktur, 'H') => '\u{210C}',
-        (Font::Fraktur, 'I') => '\u{2111}',
-        (Font::Fraktur, 'R') => '\u{211C}',
-        (Font::Fraktur, 'Z') => '\u{2128}',
-        (Font::DoubleStruck, 'C') => '\u{2102}',
-        (Font::DoubleStruck, 'H') => '\u{210D}',
-        (Font::DoubleStruck, 'N') => '\u{2115}',
-        (Font::DoubleStruck, 'P') => '\u{2119}',
-        (Font::DoubleStruck, 'Q') => '\u{211A}',
-        (Font::DoubleStruck, 'R') => '\u{211D}',
-        (Font::DoubleStruck, 'Z') => '\u{2124}',
-        _ => return None,
-    })
+    if (font, ch) == (Font::Italic, 'h') {
+        return Some('\u{210E}');
+    }
+    mt_core::faces::extra_symbol(ch, font)
 }
 
 /// Variant of an ASCII digit, for the faces that have digit variants.
@@ -329,6 +323,37 @@ mod tests {
     }
 
     #[test]
+    fn the_letterlike_variants_are_the_ones_math_type_saves() {
+        // The face the variant is drawn in decides whether a letter has a BMP character, and the
+        // table for it lives in mt_core::faces so the reader, the writer and the preview agree.
+        for font in [Font::Script, Font::Fraktur, Font::DoubleStruck] {
+            for ch in ('A'..='Z').chain('a'..='z') {
+                let variant = math_variant(ch, font);
+                match mt_core::faces::extra_symbol(ch, font) {
+                    Some(symbol) => {
+                        assert_eq!(variant, symbol, "{ch} in {font:?} took another codepoint")
+                    }
+                    None => assert!(
+                        u32::from(variant) >= 0x1D400,
+                        "{ch} in {font:?} took {variant:?}, which is outside the block"
+                    ),
+                }
+            }
+        }
+        // A bold face draws its own block. The writer saves such a letter in the extra face as the
+        // plain letter's letterlike symbol, so the two codepoints differ by design.
+        for font in [Font::BoldScript, Font::BoldFraktur] {
+            for ch in ('A'..='Z').chain('a'..='z') {
+                let variant = math_variant(ch, font);
+                assert!(
+                    u32::from(variant) >= 0x1D400,
+                    "{ch} in {font:?} took {variant:?}, which is outside the block"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn everything_else_keeps_its_codepoint() {
         for ch in ['+', '=', '(', '∑', '√', '×', ' ', '中'] {
             assert_eq!(math_variant(ch, Font::Italic), ch);
@@ -337,5 +362,27 @@ mod tests {
         assert_eq!(math_variant('a', Font::Upright), 'a');
         assert_eq!(math_variant('a', Font::Symbol), 'a');
         assert_eq!(math_variant('5', Font::Upright), '5');
+    }
+
+    #[test]
+    fn the_faces_an_equation_stream_names_keep_their_own_codepoints() {
+        // These faces draw plain letters, so a letter is not a variant codepoint in them.
+        for font in [
+            Font::Fences,
+            Font::Euclid,
+            Font::EuclidItalic,
+            Font::EuclidBold,
+            Font::EuclidBoldItalic,
+            Font::EuclidSymbol,
+            Font::EuclidSymbolItalic,
+            Font::EuclidSymbolBold,
+            Font::EuclidSymbolBoldItalic,
+            Font::EuclidExtra,
+            Font::EuclidExtraBold,
+        ] {
+            for ch in ['a', 'A', '5', '\u{03B1}', '[', '\u{2212}'] {
+                assert_eq!(math_variant(ch, font), ch, "{ch} in {font:?}");
+            }
+        }
     }
 }

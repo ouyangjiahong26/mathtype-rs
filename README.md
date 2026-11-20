@@ -181,7 +181,7 @@ cargo build --release
 ```
 
 - Rust 1.85 及以上，edition 2024。
-- 数学字体 Latin Modern Math 随 `mt-render` 一同分发，作为排版与渲染的保底。MathType 的 Euclid 字母面不随包分发，留在仓库的 `assets/fonts/mathtype/` 供开发使用，运行时由 `MATHTYPE_RS_FONT_DIR` 指向该目录，来源与使用范围见同目录 `NOTICE`。正文、无衬线、等宽、Symbol、MT Extra、汉字字体运行时从本机读取，汉字优先用宋体，取不到时回退到仍可用的面，最后是 Latin Modern Math。手写体、双线体、哥特体没有对应字体时同样回退 Latin Modern 自带的数学字母变体字形。
+- 数学字体 Latin Modern Math 随 `mt-render` 一同分发，作为排版与渲染的保底。MathType 的 Euclid 字母面不随包分发，留在仓库的 `assets/fonts/mathtype/` 供开发使用，运行时由 `MATHTYPE_RS_FONT_DIR` 指向该目录，来源与使用范围见同目录 `NOTICE`。正文、无衬线、等宽、Symbol、MT Extra、Fences、Euclid、Euclid Symbol、Euclid Extra、汉字字体运行时从本机读取，汉字优先用宋体，取不到时回退到仍可用的面，最后是 Latin Modern Math。手写体、双线体、哥特体没有对应字体时回退 Latin Modern 自带的数学字母变体字形，Fences、Euclid、Euclid Symbol、Euclid Extra 没有对应字体时按字符原有的字面绘制。
 - 图形编辑器需要桌面环境与 OpenGL，Linux 上走 Wayland 或 X11。
 - `apps/word-addin` 与 `apps/ole-server` 只在 Windows 编译，Linux 工作区构建时它们是空 crate。
 - 跑完整测试需要 `soffice`（LibreOffice）：`mt-docx` 与 `mt-html` 的交叉验证、`mt-render` 的 EMF 测试都用它做参考实现。Debian 与 Ubuntu 上装 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`。
@@ -215,13 +215,14 @@ mathtype '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 ```
 
 18 磅、每点 3 设备像素时，PNG 的像素尺寸随本机可用的预览字体变化。`--help` 打印完整用法。`svg` 与 `png`、`emf`、`eps` 一样以字形轮廓输出，不含 `<text>` 文本节点，依赖文本节点的下游脚本需要调整。
-预览的变量、正文用本机的 Times New Roman，无衬线、等宽、符号、补充记号分别用 Arial、Courier New、Symbol、MT Extra，汉字用宋体（或本机的 Noto CJK 等中文面），手写体、双线体、哥特体用 `MATHTYPE_RS_FONT_DIR` 目录里的 MathType Euclid 字母面，仓库里的这些字体在 `assets/fonts/mathtype/`，取不到时回退 Latin Modern Math 及其自带的数学字母变体字形。
+预览的变量、正文用本机的 Times New Roman，无衬线、等宽、符号、补充记号分别用 Arial、Courier New、Symbol、MT Extra，汉字用宋体（或本机的 Noto CJK 等中文面），Fences 留作 MTEF 里以 typeface 22 记录的字符所用，手写体、双线体、哥特体用 MathType 的 Euclid 字母面，公式流里以显式字体定义命名的 Euclid、Euclid Symbol、Euclid Extra 各用同名字面。`assets/fonts/mathtype/` 里是仓库自带的五个 Euclid 字母面，其余字面从 `MATHTYPE_RS_FONT_DIR` 目录或本机字体目录读取，取不到时回退 Latin Modern Math 及其自带的数学字母变体字形。
 设置 `MATHTYPE_RS_FONT_DIR` 指向存放字体的目录可覆盖对应字面。
-Euclid 面为 `eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`，正文为 `times.ttf`、`timesi.ttf`、`timesbd.ttf`、`timesbi.ttf`，无衬线为 `arial.ttf`、`ariali.ttf`、`arialbd.ttf`、`arialbi.ttf`，汉字为 `simsun.ttc` 或 `simsun.ttf`，另有 `cour.ttf`、`symbol.ttf`、`mtextra.ttf`。目录里没有汉字面时，按字体族查本机的宋体、Noto CJK、Source Han Serif、PingFang、Songti，字体集合按序号取简体中文面。
+字母面为 `eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`，正文为 `times.ttf`、`timesi.ttf`、`timesbd.ttf`、`timesbi.ttf`，无衬线为 `arial.ttf`、`ariali.ttf`、`arialbd.ttf`、`arialbi.ttf`，汉字为 `simsun.ttc` 或 `simsun.ttf`，另有 `cour.ttf`、`symbol.ttf`、`mtextra.ttf`、`fences.ttf`，Euclid 为 `euclid.ttf`、`euclidi.ttf`、`euclidb.ttf`、`euclidbi.ttf`，Euclid Symbol 为 `eucsym.ttf`、`eucsymi.ttf`、`eucsymb.ttf`、`eucsymbi.ttf`，Euclid Extra 为 `euextra.ttf`、`euextrab.ttf`。目录里没有汉字面时，按字体族查本机的宋体、Noto CJK、Source Han Serif、PingFang、Songti，字体集合按序号取简体中文面。
+目录里同时有 ViewPlus 的 `Tiger.ttf`、`Symbol Tiger.ttf`、`Mt Extra Tiger.ttf` 时，它们分别取代 Fences、Symbol、MT Extra 三个槽位的字面。这三款只在目录里选择，本机安装的同名字体不会被自动取用，`--font-report` 把它们标为替身。
 文件名大小写不敏感，缺少的文件只影响对应字面。编辑器画布不受这些设置影响，仍用 Latin Modern 绘制。
-运算符、关系符与大运算符按 MathType 的规则从 Symbol 面绘制，与嵌入对象用同一套判定，不受公式树里字体的影响。
+运算符、关系符与大运算符按 MathType 的规则从 Symbol 面绘制，与嵌入对象用同一套判定，不受公式树里字体的影响。MathType 存进 MT Extra 的 BMP 字母面字符（`ℝ`、`ℤ`、`ℂ`、`ℚ`、`ℕ`）改从 MT Extra 取字形，该面没有的字形仍从 Euclid 字母面取，最后回退 Latin Modern Math。
 
-要与 MathType 出图字形一致，正文需要正版 Times New Roman 四种样式，无衬线需要正版 Arial 四种样式，另有正版 Courier New、Symbol、MT Extra、宋体、五个 Euclid 字母面。改名为 Times New Roman 的度量兼容替身能通过家族名检查，字形与 MathType 不同，例如 TeX Gyre Termes 斜体被当作 Times New Roman 斜体时，`φ`、`δ` 的轮廓会变。
+要与 MathType 出图字形一致，正文需要正版 Times New Roman 四种样式，无衬线需要正版 Arial 四种样式，另有正版 Courier New、Symbol、MT Extra、宋体、Fences、五个 Euclid 字母面，公式流里出现 Euclid、Euclid Symbol、Euclid Extra 的字体定义时还需要这三个家族。改名为 Times New Roman 的度量兼容替身能通过家族名检查，字形与 MathType 不同，例如 TeX Gyre Termes 斜体被当作 Times New Roman 斜体时，`φ`、`δ` 的轮廓会变。
 `mathtype --font-report` 逐槽位列出实际使用的文件、来源、family、subfamily、版本、PostScript 名与 units per em，并标出缺失的槽位与替身字体：
 
 ```bash

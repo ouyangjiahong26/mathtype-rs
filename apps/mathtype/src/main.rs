@@ -350,14 +350,18 @@ fn usage() {
          --font-report    list the file, family, version and PostScript name of every preview face\n\
          \n\
          MATHTYPE_RS_FONT_DIR  directory holding the preview fonts. A face it lacks falls back\n\
-                               to the machine for the text, sans, mono, symbol, extra and CJK\n\
-                               faces, and to Latin Modern Math for the Euclid letter faces. The\n\
-                               directory may hold the Euclid letter faces eumat1.ttf, eumat1b.ttf,\n\
-                               eumat2.ttf, eufrak.ttf, eufrakb.ttf, and times.ttf, timesi.ttf,\n\
-                               timesbd.ttf, timesbi.ttf, arial.ttf, ariali.ttf, arialbd.ttf,\n\
-                               arialbi.ttf, cour.ttf, symbol.ttf, mtextra.ttf, simsun.ttc,\n\
-                               simsun.ttf (CJK; otherwise the system's SimSun, Noto CJK,\n\
-                               Source Han Serif, PingFang or Songti is used)\n\
+                               to the machine for the text, sans, mono, symbol, extra, fence, CJK\n\
+                               and Euclid faces, and to Latin Modern Math for the letter faces.\n\
+                               The directory may hold the Euclid letter faces eumat1.ttf,\n\
+                               eumat1b.ttf, eumat2.ttf, eufrak.ttf, eufrakb.ttf, the Euclid\n\
+                               definitions euclid.ttf, euclidi.ttf, euclidb.ttf, euclidbi.ttf,\n\
+                               eucsym.ttf, eucsymi.ttf, eucsymb.ttf, eucsymbi.ttf, euextra.ttf,\n\
+                               euextrab.ttf, and times.ttf, timesi.ttf, timesbd.ttf, timesbi.ttf,\n\
+                               arial.ttf, ariali.ttf, arialbd.ttf, arialbi.ttf, cour.ttf,\n\
+                               symbol.ttf, mtextra.ttf, fences.ttf, simsun.ttc, simsun.ttf (CJK;\n\
+                               otherwise the system's SimSun, Noto CJK, Source Han Serif,\n\
+                               PingFang or Songti is used). Tiger.ttf, Symbol Tiger.ttf and\n\
+                               Mt Extra Tiger.ttf replace the fences, symbol and extra faces.\n\
          \n\
          Examples:\n\
          mathtype '\\frac{{a}}{{b}}' --to omml\n\

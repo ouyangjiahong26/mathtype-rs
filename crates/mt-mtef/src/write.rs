@@ -201,16 +201,21 @@ impl Writer<'_> {
         ]);
         // The faces the tree needs beyond the standard styles follow the fixed block. A face
         // MathType ships an encoding for gets that encoding definition first, because a font
-        // definition names the encoding it is written in; the font definition follows. Their
-        // style definitions come next, then the preferences. MathType numbers encoding
-        // definitions in stream order from `ENC_FIRST_DEFINED`, so a face's index is its
-        // position after the ones the fixed block writes. Recorded MathType 7 streams also
-        // show the lazy form, where these records appear further on, at the character that
-        // first uses the face; both forms are legal.
+        // definition names the encoding it is written in; the font definition follows. A face
+        // whose glyphs sit at the positions of a legacy encoding the fixed block already names
+        // takes that index instead. Their style definitions come next, then the preferences.
+        // MathType numbers encoding definitions in stream order from `ENC_FIRST_DEFINED`, so a
+        // face's index is its position after the ones the fixed block writes. Recorded MathType
+        // 7 streams also show the lazy form, where these records appear further on, at the
+        // character that first uses the face; both forms are legal.
         let extras = std::mem::take(&mut self.fonts);
         let mut encodings: Vec<&'static str> = Vec::new();
         for (name, _) in &extras {
-            if let Some(encoding) = explicit_encoding(name) {
+            if let Some(index) = explicit_builtin_encoding(name) {
+                self.out.push(TAG_FONT_DEF);
+                self.unsigned(index);
+                self.string(name);
+            } else if let Some(encoding) = explicit_encoding(name) {
                 if !encodings.contains(&encoding) {
                     self.out.push(TAG_ENCODING_DEF);
                     self.string(encoding);

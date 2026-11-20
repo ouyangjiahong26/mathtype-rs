@@ -19,10 +19,11 @@
 2. mt-render 不再用 `include_bytes!` 编入这五个字体，只保留编入的 Latin Modern Math，它既是主字体，
    也是所有槽位的保底字形。
 3. 预览字体按字体槽加载（分面规则见 ADR-0001）：先取 Latin Modern Math，再用 `MATHTYPE_RS_FONT_DIR`
-   目录里的文件填它持有的槽位，最后用本机系统字体补剩下的正文、无衬线、等宽、符号、补充记号、CJK 槽位。
-   读取结果每个进程缓存一次。
+   目录里的文件填它持有的槽位，最后用本机系统字体补剩下的正文、无衬线、等宽、符号、补充记号、
+   栅栏、Euclid、Euclid Symbol、Euclid Extra、CJK 槽位。读取结果每个进程缓存一次。
 4. 目录里缺少的字体只影响对应字面，不报错，不 panic。手写体、双线体、哥特体没有字体时按数学字母变体码位
-   取 Latin Modern 自带的字形，Latin Modern 没有对应码位时不画墨。文件名大小写不敏感。
+   取 Latin Modern 自带的字形，Latin Modern 没有对应码位时不画墨。Fences、Euclid、Euclid Symbol、
+   Euclid Extra 没有字体时按字符原有的字面绘制。文件名大小写不敏感。
 5. mt-render、mt-batch、mt-html 的清单去掉 `publish = false`，恢复发布路径，按依赖顺序补发 0.2.x。
 6. 依赖 Euclid 字体的渲染测试从仓库目录读取字体，目录缺失时跳过并打印跳过原因。CI 检出整个仓库，因此
    这些断言照常覆盖。从 crates.io 安装的包内没有该目录，测试自动跳过。

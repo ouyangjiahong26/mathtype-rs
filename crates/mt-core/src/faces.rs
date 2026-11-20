@@ -24,7 +24,7 @@
 //! and class markers `mt-mathml` writes on `mo`, the delimiters each markup format spells a
 //! `Delim` as, and the operator spacing both formats leave to the renderer.
 
-use crate::Class;
+use crate::{Class, Font};
 
 /// Characters that take limits when they carry scripts.
 const LARGE_OPS: &str = "\u{2211}\u{220F}\u{2210}\u{22C0}\u{22C1}\u{22C2}\u{22C3}\u{2A00}\u{2A01}\u{2A02}\u{2A03}\u{2A04}\u{2A05}\u{2A06}\u{222B}\u{222C}\u{222D}\u{222E}\u{222F}\u{2230}";
@@ -175,6 +175,63 @@ pub fn is_cjk(ch: char) -> bool {
     )
 }
 
+/// Letterlike symbols in the BMP, with the letter and face each one stands for.
+///
+/// MathType spells a styled letter whose Unicode block has a BMP character as that character, in
+/// the face its standard faces do not cover, i.e. the extra face. A tree keeps the plain letter in
+/// the styled face instead, so this table is the way between the two: the reader recovers the
+/// letter and face from the saved character, the writer recovers the saved character from them,
+/// and the preview asks which characters MathType saved in the extra face at all.
+///
+/// Sorted by character, for a binary search.
+const EXTRA_LETTERS: [(char, char, Font); 23] = [
+    ('\u{2102}', 'C', Font::DoubleStruck),
+    ('\u{210A}', 'g', Font::Script),
+    ('\u{210B}', 'H', Font::Script),
+    ('\u{210C}', 'H', Font::Fraktur),
+    ('\u{210D}', 'H', Font::DoubleStruck),
+    ('\u{2110}', 'I', Font::Script),
+    ('\u{2111}', 'I', Font::Fraktur),
+    ('\u{2112}', 'L', Font::Script),
+    ('\u{2115}', 'N', Font::DoubleStruck),
+    ('\u{2119}', 'P', Font::DoubleStruck),
+    ('\u{211A}', 'Q', Font::DoubleStruck),
+    ('\u{211B}', 'R', Font::Script),
+    ('\u{211C}', 'R', Font::Fraktur),
+    ('\u{211D}', 'R', Font::DoubleStruck),
+    ('\u{2124}', 'Z', Font::DoubleStruck),
+    ('\u{2128}', 'Z', Font::Fraktur),
+    ('\u{212C}', 'B', Font::Script),
+    ('\u{212D}', 'C', Font::Fraktur),
+    ('\u{212F}', 'e', Font::Script),
+    ('\u{2130}', 'E', Font::Script),
+    ('\u{2131}', 'F', Font::Script),
+    ('\u{2133}', 'M', Font::Script),
+    ('\u{2134}', 'o', Font::Script),
+];
+
+/// The letter and face a letterlike symbol in the BMP stands for.
+pub fn extra_letter(ch: char) -> Option<(char, Font)> {
+    let index = EXTRA_LETTERS
+        .binary_search_by_key(&ch, |(symbol, _, _)| *symbol)
+        .ok()?;
+    let (_, letter, font) = EXTRA_LETTERS[index];
+    Some((letter, font))
+}
+
+/// The letterlike symbol in the BMP MathType saves a styled letter as, when Unicode has one.
+pub fn extra_symbol(letter: char, font: Font) -> Option<char> {
+    EXTRA_LETTERS
+        .iter()
+        .find(|(_, saved, face)| *saved == letter && *face == font)
+        .map(|(symbol, _, _)| *symbol)
+}
+
+/// Whether MathType saves the character in the extra face.
+pub fn is_extra_face(ch: char) -> bool {
+    extra_letter(ch).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -322,6 +379,44 @@ mod tests {
         ] {
             assert_eq!(class_of_char_with(ch, Convention::MathType), class);
             assert_eq!(class_of_char_with(ch, Convention::Markup), class);
+        }
+    }
+
+    #[test]
+    fn the_letterlike_table_is_sorted_for_the_binary_search() {
+        assert!(
+            super::EXTRA_LETTERS
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0),
+            "the table is searched by character, so it must stay sorted"
+        );
+    }
+
+    #[test]
+    fn letterlike_symbols_name_the_letter_and_face_math_type_saved_them_for() {
+        use super::extra_letter;
+        assert_eq!(
+            extra_letter('\u{211D}'),
+            Some(('R', crate::Font::DoubleStruck))
+        );
+        assert_eq!(extra_letter('\u{212C}'), Some(('B', crate::Font::Script)));
+        assert_eq!(extra_letter('\u{212D}'), Some(('C', crate::Font::Fraktur)));
+        assert_eq!(extra_letter('R'), None);
+        assert_eq!(
+            extra_letter('\u{1D54D}'),
+            None,
+            "the block has no BMP character"
+        );
+    }
+
+    #[test]
+    fn the_extra_face_covers_the_letterlike_symbols_in_the_bmp() {
+        use super::is_extra_face;
+        for ch in ['\u{211D}', '\u{212C}', '\u{212D}', '\u{2102}', '\u{2134}'] {
+            assert!(is_extra_face(ch), "{ch:?} is saved in the extra face");
+        }
+        for ch in ['R', '\u{1D54D}', '\u{2113}', '\u{210F}'] {
+            assert!(!is_extra_face(ch), "{ch:?} is not saved in the extra face");
         }
     }
 }

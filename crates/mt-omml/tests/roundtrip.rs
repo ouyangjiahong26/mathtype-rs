@@ -57,6 +57,34 @@ fn round_trip_with(document: &str, equation: &Math) {
 }
 
 #[test]
+fn the_faces_an_equation_stream_names_read_back_as_their_style() {
+    // Office Math has no `m:scr` value for these faces, so the document records no script and a
+    // letter reads back upright, losing its weight and slant. That is the documented lossy
+    // mapping, not a round trip.
+    for (font, expected) in [
+        (Font::Euclid, Font::Upright),
+        (Font::EuclidItalic, Font::Italic),
+        (Font::EuclidBold, Font::Bold),
+        (Font::EuclidBoldItalic, Font::BoldItalic),
+        (Font::Fences, Font::Upright),
+        (Font::EuclidSymbol, Font::Upright),
+        (Font::EuclidSymbolItalic, Font::Upright),
+        (Font::EuclidSymbolBold, Font::Upright),
+        (Font::EuclidSymbolBoldItalic, Font::Upright),
+        (Font::EuclidExtra, Font::Upright),
+        (Font::EuclidExtraBold, Font::Upright),
+    ] {
+        let mut actual = parse(&write(&Math::new(face('R', Class::Ord, font))))
+            .expect("the written document reads back");
+        actual.body.normalize();
+        let Node::Char(character) = &actual.body else {
+            panic!("{font:?} came back as {:#?}", actual.body);
+        };
+        assert_eq!(character.font, expected, "{font:?} came back wrong");
+    }
+}
+
+#[test]
 fn characters_round_trip_through_their_runs() {
     for body in [
         variable('x'),
