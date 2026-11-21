@@ -111,7 +111,9 @@
 //!   reads back as [`mt_core::Space::Thin`], since MathType's spelling for one is not confirmed.
 //! * An alignment point ([`mt_core::Node::Align`]) is written as the marker character MTCode
 //!   0xEF00 in typeface 23, which `Translators/Texvc (chars).tdl` spells ` & `, and reads back
-//!   as the alignment point.
+//!   as the alignment point. A pile pads every line with alignment points at its end until all
+//!   lines carry as many as the widest one, because MathType sizes a column only over the lines
+//!   that carry that column's point. Such a stream reads back with the added points.
 //! * A delimiter that spells one of the drawn fences ([`mt_core::Delim::Custom`] holding one of
 //!   the glyphs a fence template draws) is written with that template and reads back as that
 //!   fence's delimiter, and [`mt_core::Delim::Norm`]/[`mt_core::Delim::DoubleBar`] and

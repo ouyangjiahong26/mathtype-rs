@@ -210,6 +210,26 @@ fn uses_cjk(node: &Node) -> bool {
     found
 }
 
+/// Number of alignment points the items of a pile line carry.
+fn line_alignments(row: &[Node]) -> usize {
+    row.iter().map(count_alignments).sum()
+}
+
+/// Number of alignment points a node contributes to the line it is written in.
+///
+/// A row and a style override are written into the surrounding line rather than opening a line
+/// of their own, so their alignment points count. A template opens its own lines, and an
+/// alignment point inside one does not align the lines of the pile that holds the template.
+fn count_alignments(node: &Node) -> usize {
+    match node {
+        Node::Align => 1,
+        Node::Row(items) => items.iter().map(count_alignments).sum(),
+        Node::Styled(styled) => count_alignments(&styled.body),
+        Node::Scripts(scripts) => count_alignments(&scripts.base),
+        _ => 0,
+    }
+}
+
 /// A complete stream: the preamble followed by the equation data, declaring the given equation
 /// preferences.
 pub(crate) fn stream_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
@@ -546,8 +566,19 @@ impl Writer<'_> {
             writer.out.push(side_value(matrix.align));
             // MathType centres a pile on the baseline of the middle line.
             writer.out.push(1);
+            // MathType sizes each alignment column over the lines that carry its alignment
+            // point. A line without the point does not take part, so a short line leaves the
+            // columns after its last point unsized. Pad every line to the widest line's count;
+            // the added points sit at the end of the line and the columns they open are empty.
+            let points = matrix
+                .rows
+                .iter()
+                .map(|row| line_alignments(row))
+                .max()
+                .unwrap_or(0);
             for row in &matrix.rows {
-                writer.write_line(&Slot::Row(row));
+                let padding = points - line_alignments(row);
+                writer.write_line_with(&Slot::Row(row), padding);
             }
             writer.out.push(TAG_END);
             return writer.out;
@@ -784,6 +815,14 @@ impl Writer<'_> {
 
     /// Write a line record. [`Slot::Absent`] writes a line that is not drawn.
     fn write_line(&mut self, contents: &Slot<'_>) {
+        self.write_line_with(contents, 0);
+    }
+
+    /// Write a line record followed by `padding` alignment points.
+    ///
+    /// The points are written at the end of the line, so they open empty columns after the
+    /// line's own material. A line that is not drawn carries none of them.
+    fn write_line_with(&mut self, contents: &Slot<'_>, padding: usize) {
         self.out.push(TAG_LINE);
         match contents {
             Slot::Absent => {
@@ -802,6 +841,9 @@ impl Writer<'_> {
                 self.out.push(0);
                 self.out.extend_from_slice(records);
             }
+        }
+        for _ in 0..padding {
+            self.node(&Node::Align);
         }
         self.out.push(TAG_END);
     }
