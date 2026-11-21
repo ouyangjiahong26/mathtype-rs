@@ -178,6 +178,15 @@ fn fence_pieces(node: &LBox) -> Vec<Piece> {
     out
 }
 
+/// The opening delimiter's pieces, the stack in the left half of a fence.
+fn opening_pieces(node: &LBox) -> Vec<Piece> {
+    let half = node.width() / 2.0;
+    fence_pieces(node)
+        .into_iter()
+        .filter(|piece| piece.x < half)
+        .collect()
+}
+
 /// A stroked polyline flattened out of the box tree for assertions.
 fn strokes(node: &LBox) -> Vec<(Vec<[f64; 2]>, f64)> {
     let mut out = Vec::new();
@@ -1128,12 +1137,14 @@ impl FontMetrics for GrowingDelimiters {
                 height: 1.2,
                 depth: 0.4,
                 inset: 0.0,
+                ink_left: 0.0,
             },
             2 => GlyphVariant {
                 advance: 0.6,
                 height: 2.0,
                 depth: 0.5,
                 inset: 0.0,
+                ink_left: 0.0,
             },
             _ => return None,
         })
@@ -1183,7 +1194,8 @@ fn a_growing_delimiter_uses_the_first_variant_that_covers_the_body() {
 /// `F0EE` plus `U+F0FC`/`F0EF`/`F0FD`/`F0FE` the braces. The Fences face supplies the bar, the
 /// floor and ceiling corners and the radical pieces, `X`/`Y`/`Z`. The insets are the standard
 /// Symbol face's, which places the right-hand pieces and the left brace's hook and segment on
-/// their stem instead of where their outlines start.
+/// their stem instead of where their outlines start. The ink left edges are the side bearings
+/// the same face declares, which a left delimiter keeps on the base glyph's bearing.
 struct Pieces;
 
 impl FontMetrics for Pieces {
@@ -1199,24 +1211,42 @@ impl FontMetrics for Pieces {
         ApproxMetrics.depth(ch, font)
     }
 
+    fn ink_left(&self, ch: char, _font: Font) -> Option<f64> {
+        Some(match ch {
+            '(' => 0.041,
+            '[' => 0.082,
+            '{' => 0.103,
+            '|' => 0.079,
+            _ => return None,
+        })
+    }
+
     fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
-        let (advance, height, depth, inset) = match (face, ch) {
-            (PieceFace::Symbol, '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}') => (0.384, 0.926, 0.081, 0.0),
-            (PieceFace::Symbol, '\u{F0F6}' | '\u{F0F7}' | '\u{F0F8}') => {
-                (0.384, 0.926, 0.081, -0.107)
+        let (advance, height, depth, inset, ink_left) = match (face, ch) {
+            (PieceFace::Symbol, '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}') => {
+                (0.384, 0.926, 0.081, 0.0, 0.041)
             }
-            (PieceFace::Symbol, '\u{F0E9}' | '\u{F0EA}' | '\u{F0EB}') => (0.384, 0.926, 0.081, 0.0),
-            (PieceFace::Symbol, '\u{F0F9}' | '\u{F0FB}') => (0.384, 0.926, 0.081, 0.0),
-            (PieceFace::Symbol, '\u{F0FA}') => (0.384, 0.926, 0.081, 0.313),
-            (PieceFace::Symbol, '\u{F0EC}') => (0.494, 0.926, 0.082, 0.205),
-            (PieceFace::Symbol, '\u{F0EF}') => (0.494, 0.926, 0.082, 0.205),
-            (PieceFace::Symbol, '\u{F0ED}' | '\u{F0EE}') => (0.494, 0.926, 0.082, 0.0),
-            (PieceFace::Symbol, '\u{F0FC}' | '\u{F0FD}' | '\u{F0FE}') => (0.494, 0.926, 0.082, 0.0),
-            (PieceFace::Fences, 'L' | 'M' | 'N' | 'O' | 'P' | 'Q') => (0.192, 0.463, 0.040, 0.0),
-            (PieceFace::Fences, '|') => (0.247, 0.468, 0.040, 0.0),
-            (PieceFace::Fences, 'X') => (0.343, 0.461, 0.042, 0.0),
-            (PieceFace::Fences, 'Y') => (0.137, 0.488, 0.044, 0.0),
-            (PieceFace::Fences, 'Z') => (0.343, 0.461, 0.041, 0.0),
+            (PieceFace::Symbol, '\u{F0F6}' | '\u{F0F7}' | '\u{F0F8}') => {
+                (0.384, 0.926, 0.081, -0.107, -0.053)
+            }
+            (PieceFace::Symbol, '\u{F0E9}' | '\u{F0EA}' | '\u{F0EB}') => {
+                (0.384, 0.926, 0.081, 0.0, 0.0)
+            }
+            (PieceFace::Symbol, '\u{F0F9}' | '\u{F0FB}') => (0.384, 0.926, 0.081, 0.0, 0.017),
+            (PieceFace::Symbol, '\u{F0FA}') => (0.384, 0.926, 0.081, 0.313, 0.313),
+            (PieceFace::Symbol, '\u{F0EC}') => (0.494, 0.926, 0.082, 0.205, 0.205),
+            (PieceFace::Symbol, '\u{F0EF}') => (0.494, 0.926, 0.082, 0.205, 0.205),
+            (PieceFace::Symbol, '\u{F0ED}' | '\u{F0EE}') => (0.494, 0.926, 0.082, 0.0, 0.014),
+            (PieceFace::Symbol, '\u{F0FC}' | '\u{F0FD}' | '\u{F0FE}') => {
+                (0.494, 0.926, 0.082, 0.0, 0.014)
+            }
+            (PieceFace::Fences, 'L' | 'M' | 'N' | 'O' | 'P' | 'Q') => {
+                (0.192, 0.463, 0.040, 0.0, 0.0)
+            }
+            (PieceFace::Fences, '|') => (0.247, 0.468, 0.040, 0.0, 0.0),
+            (PieceFace::Fences, 'X') => (0.343, 0.461, 0.042, 0.0, 0.0),
+            (PieceFace::Fences, 'Y') => (0.137, 0.488, 0.044, 0.0, 0.0),
+            (PieceFace::Fences, 'Z') => (0.343, 0.461, 0.041, 0.0, 0.0),
             _ => return None,
         };
         Some(GlyphVariant {
@@ -1224,6 +1254,7 @@ impl FontMetrics for Pieces {
             height,
             depth,
             inset,
+            ink_left,
         })
     }
 }
@@ -1253,6 +1284,7 @@ impl FontMetrics for SegmentOnlySymbol {
             height: 0.926,
             depth: 0.082,
             inset: 0.205,
+            ink_left: 0.205,
         })
     }
 }
@@ -1340,6 +1372,79 @@ fn a_missing_fence_face_stretches_the_base_glyph() {
 }
 
 #[test]
+fn a_negative_space_eats_the_gap_but_not_the_fences_left_bearing() {
+    // The issue's source: after the exponent there is no inter-atom space to eat, so the negative
+    // thin space must not carry the opening bracket into the parenthesis.
+    let math = mt_tex::parse(r"e^{-z_0(t)}\!\left[\frac{a}{b}\right]").expect("the source parses");
+    let laid = layout(&math, &Pieces, &style());
+    let paren = glyph(&laid, ')');
+    let previous_end = paren.x + Pieces.advance(')', Font::Upright) * paren.size;
+    let left = fence_pieces(&laid)
+        .iter()
+        .map(|piece| piece.x)
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        left > previous_end,
+        "the opening bracket starts at {left}, the previous atom ends at {previous_end}"
+    );
+}
+
+#[test]
+fn a_negative_space_before_an_open_character_keeps_its_cell() {
+    let laid = lay(Node::row([
+        Node::variable('x'),
+        Node::Space(Space::NegativeThin),
+        Node::symbol('(', Class::Open),
+        Node::variable('y'),
+    ]));
+    let variable = glyph(&laid, 'x');
+    close(glyph(&laid, '(').x, variable.x + 5.0);
+}
+
+#[test]
+fn a_negative_space_before_a_wrapped_fence_keeps_its_left_bearing() {
+    // `\mathbf{\left[\frac{a}{b}\right]}` arrives as a styled body, and a grouped construct as a
+    // row. The clamp has to reach the opening delimiter through either wrapper.
+    let styled = Node::Styled(Box::new(Styled {
+        body: fenced_body(Delim::Bracket, 6),
+        style: None,
+        font: Some(Font::Bold),
+        class: None,
+    }));
+    let row = Node::Row(vec![fenced_body(Delim::Bracket, 6), Node::variable('y')]);
+    for wrapped in [styled, row] {
+        let laid = lay_with(
+            Node::row([
+                Node::variable('x'),
+                Node::Space(Space::NegativeThin),
+                wrapped,
+            ]),
+            &Pieces,
+        );
+        let variable = glyph(&laid, 'x');
+        let left = fence_pieces(&laid)
+            .iter()
+            .map(|piece| piece.x)
+            .fold(f64::INFINITY, f64::min);
+        close(left, variable.x + 5.0 + 0.082 * 10.0);
+    }
+}
+
+#[test]
+fn a_negative_space_before_a_default_fenced_matrix_keeps_its_cell() {
+    let mut cases = Matrix::empty(1, 1);
+    cases.kind = MatrixKind::Cases;
+    cases.rows[0][0] = Node::variable('a');
+    let laid = lay(Node::row([
+        Node::variable('x'),
+        Node::Space(Space::NegativeThin),
+        Node::Matrix(Box::new(cases)),
+    ]));
+    let variable = glyph(&laid, 'x');
+    close(glyph(&laid, '{').x, variable.x + 5.0);
+}
+
+#[test]
 fn a_face_missing_a_named_piece_stretches_the_base_glyph() {
     // A brace names a top hook, a cusp and a foot besides its extension segment. A face that
     // carries the segment alone cannot draw the delimiter, and a partial assembly would show up
@@ -1358,10 +1463,7 @@ fn a_face_missing_a_named_piece_stretches_the_base_glyph() {
 #[test]
 fn the_extension_segments_repeat_without_changing_the_other_pieces() {
     let opening = |rows: usize| -> Vec<Piece> {
-        fence_pieces(&lay_with(fenced_body(Delim::Bracket, rows), &Pieces))
-            .into_iter()
-            .filter(|piece| piece.x == 0.0)
-            .collect()
+        opening_pieces(&lay_with(fenced_body(Delim::Bracket, rows), &Pieces))
     };
     let two = opening(3);
     let five = opening(6);
@@ -1408,7 +1510,8 @@ fn a_piece_is_placed_at_the_side_bearing_its_face_declares() {
 
     // The left brace's hook and segment declare the same side bearing, so they start at the same
     // x. A hook placed at the pen and a segment placed at the bearing would draw the two halves
-    // of the brace apart.
+    // of the brace apart. The bearing is measured from the cusp, the piece that reaches furthest
+    // left in the assembly.
     let brace = lay_with(fenced_body(Delim::Brace, 10), &Pieces);
     let pieces = fence_pieces(&brace);
     let hook = pieces
@@ -1420,8 +1523,12 @@ fn a_piece_is_placed_at_the_side_bearing_its_face_declares() {
         .filter(|piece| piece.ch == '\u{F0EF}')
         .find(|piece| piece.x < brace.width() / 2.0)
         .expect("the left brace repeats its segment");
+    let cusp = pieces
+        .iter()
+        .find(|piece| piece.ch == '\u{F0ED}')
+        .expect("a brace carries a cusp");
     close(hook.x, segment.x);
-    close(hook.x, 0.205 * 10.0);
+    close(hook.x - cusp.x, 0.205 * 10.0);
 }
 
 #[test]
@@ -1534,10 +1641,7 @@ fn a_floor_and_a_ceiling_take_one_corner_and_the_stem() {
 
 #[test]
 fn a_vertical_bar_is_a_run_of_extension_segments() {
-    let pieces: Vec<Piece> = fence_pieces(&lay_with(fenced_body(Delim::Abs, 3), &Pieces))
-        .into_iter()
-        .filter(|piece| piece.x == 0.0)
-        .collect();
+    let pieces: Vec<Piece> = opening_pieces(&lay_with(fenced_body(Delim::Abs, 3), &Pieces));
     assert!(
         pieces.len() >= 2,
         "a tall bar is drawn from segments: {pieces:?}"
@@ -1655,10 +1759,7 @@ fn a_matrix_delimiter_is_assembled_from_symbol_pieces() {
     matrix.delims = Some((Delim::Bracket, Delim::Bracket));
     let laid = lay_with(Node::Matrix(Box::new(matrix)), &Pieces);
 
-    let opening: Vec<Piece> = fence_pieces(&laid)
-        .into_iter()
-        .filter(|piece| piece.x == 0.0)
-        .collect();
+    let opening: Vec<Piece> = opening_pieces(&laid);
     assert_eq!(opening.first().map(|piece| piece.ch), Some('\u{F0E9}'));
     assert_eq!(opening.last().map(|piece| piece.ch), Some('\u{F0EB}'));
     assert!(

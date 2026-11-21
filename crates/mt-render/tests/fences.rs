@@ -5,8 +5,8 @@
 //! backends produce: which pieces a delimiter is made of, that the stroke keeps its width however
 //! tall the assembly is, and that a missing Symbol face falls back to the stretched glyph.
 
-use mt_core::{Delim, Fence, Math, Matrix, Node};
-use mt_layout::{Box as LBox, LayoutStyle, PieceFace, layout};
+use mt_core::{Delim, Fence, Font, Math, Matrix, Node};
+use mt_layout::{Box as LBox, FontMetrics, LayoutStyle, PieceFace, layout};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
 use mt_render::{RenderOptions, render, render_emf, render_svg};
 
@@ -270,14 +270,24 @@ fn a_tall_parenthesis_mirrors_across_the_fence() {
             rightmost = rightmost.max(start + width - 1);
         }
     }
-    // The opening parenthesis starts its ink the same distance inside the fence's left edge as the
-    // closing one ends inside its right edge. The standard Symbol face places the right-hand
-    // pieces a side bearing left of their outline, which is exactly the mirrored position.
+    // The opening parenthesis starts its ink on the base glyph's bearing; the closing one ends on
+    // the bearing the face declares. The standard Symbol face mirrors the two, so the left-hand
+    // pieces' bearing is also the closing one's.
+    let left_bearing = metrics.ink_left('(', Font::Upright).unwrap_or(0.0) * 12.0 * scale;
+    let right_bearing = metrics
+        .fence_piece(PieceFace::Symbol, '\u{F0E6}')
+        .map_or(0.0, |piece| piece.ink_left)
+        * 12.0
+        * scale;
     let left_gap = f64::from(leftmost) - (0.0 - x0) * scale;
     let right_gap = (tree.width() - x0) * scale - f64::from(rightmost);
     assert!(
-        (left_gap - right_gap).abs() <= 3.0,
-        "the halves are not mirrored: {left_gap} px from the left edge, {right_gap} px from the right"
+        (left_gap - left_bearing).abs() <= 3.0,
+        "the opening parenthesis starts {left_gap} px inside the fence, expected {left_bearing}"
+    );
+    assert!(
+        (right_gap - right_bearing).abs() <= 3.0,
+        "the closing parenthesis ends {right_gap} px inside the fence, expected {right_bearing}"
     );
 }
 
@@ -402,4 +412,59 @@ fn without_the_face_a_tall_bracket_stretches_its_base_glyph() {
         .filter(|pixel| pixel[3] > 0)
         .count();
     assert!(inked > 100, "the fallback still draws the equation");
+}
+
+/// Gap in pixels between the picture's left edge and its leftmost ink.
+fn left_ink_gap(image: &mt_render::Image) -> u32 {
+    (0..image.height)
+        .filter_map(|row| ink_runs(image, row).first().map(|&(start, _)| start))
+        .min()
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_tall_left_delimiter_starts_its_ink_on_the_base_glyphs_bearing() {
+    let Some(metrics) = fence_metrics() else {
+        return;
+    };
+    let options = RenderOptions {
+        scale: 8.0,
+        ..RenderOptions::default()
+    };
+    for delim in [Delim::Paren, Delim::Bracket, Delim::Brace] {
+        let gap = |rows: usize| {
+            let tree = layout(&fenced(delim, rows), &metrics, &style(12.0));
+            left_ink_gap(&render(&tree, &style(12.0), metrics.faces(), &options))
+        };
+        let (short, tall) = (gap(1), gap(4));
+        assert!(
+            i64::from(short).abs_diff(i64::from(tall)) <= 2,
+            "{delim:?}: the tall delimiter starts its ink {tall} px from the edge, the base glyph {short}"
+        );
+    }
+}
+
+#[test]
+fn a_left_delimiter_bearing_does_not_widen_the_fence() {
+    let Some(metrics) = fence_metrics() else {
+        return;
+    };
+    let body_width = layout(&Math::new(body(4)), &metrics, &style(12.0)).width();
+    for (delim, extend) in [
+        (Delim::Paren, '\u{F0E7}'),
+        (Delim::Bracket, '\u{F0EA}'),
+        (Delim::Brace, '\u{F0EF}'),
+    ] {
+        let advance = metrics
+            .fence_piece(PieceFace::Symbol, extend)
+            .expect("the Symbol face carries the extension segment")
+            .advance;
+        let cell = (advance - mt_layout::constants::FENCE_KERN) * 12.0;
+        let width = layout(&fenced(delim, 4), &metrics, &style(12.0)).width();
+        assert!(
+            (width - (2.0 * cell + body_width)).abs() < 1e-6,
+            "{delim:?}: the fence is {width} pt wide, its two cells and body {:.6}",
+            2.0 * cell + body_width
+        );
+    }
 }

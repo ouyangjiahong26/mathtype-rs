@@ -23,6 +23,8 @@ pub(crate) struct Piece {
     pub(crate) offset: f64,
     /// Horizontal offset, in em, that moves this piece's outline onto its declared ink left edge.
     pub(crate) inset: f64,
+    /// Ink's left edge, in em, relative to the pen once `inset` is applied.
+    pub(crate) ink_left: f64,
 }
 
 /// A delimiter measured as a stack of pieces, in em at full size.
@@ -32,6 +34,8 @@ pub(crate) struct Assembly {
     pub(crate) advance: f64,
     /// Ink height of the whole assembly in em.
     pub(crate) height: f64,
+    /// Ink's left edge of the whole assembly in em, the leftmost piece's.
+    pub(crate) ink_left: f64,
 }
 
 /// The pieces one delimiter is assembled from.
@@ -186,10 +190,15 @@ pub(crate) fn assemble(
         // A brace's cusp only sits on the box's centre when the segments are split evenly.
         let balanced = middle.is_none() || segments % 2 == 0;
         if height >= need && balanced {
+            let ink_left = pieces
+                .iter()
+                .map(|piece| piece.ink_left)
+                .fold(f64::INFINITY, f64::min);
             return Some(Assembly {
                 pieces,
                 advance,
                 height,
+                ink_left,
             });
         }
     }
@@ -217,6 +226,7 @@ fn stack(order: &[(char, GlyphVariant)], step: f64) -> Option<(Vec<Piece>, f64)>
         ch: first_char,
         offset: baseline,
         inset: first.inset,
+        ink_left: first.ink_left,
     });
     for window in order.windows(2) {
         let (_, previous) = window[0];
@@ -227,6 +237,7 @@ fn stack(order: &[(char, GlyphVariant)], step: f64) -> Option<(Vec<Piece>, f64)>
             ch,
             offset: baseline,
             inset: next.inset,
+            ink_left: next.ink_left,
         });
     }
     let height = baseline + order.last()?.1.depth;

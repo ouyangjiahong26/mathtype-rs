@@ -24,6 +24,14 @@ pub struct GlyphVariant {
     /// `pen + inset`, so its ink lands at the declared side bearing. Zero for a glyph whose
     /// outline already starts there, and for the vertical variants, which are drawn at the pen.
     pub inset: f64,
+    /// Ink's left edge, in em units at full size, relative to the pen the glyph is drawn at
+    /// once [`inset`](Self::inset) is applied.
+    ///
+    /// A tall piece lands its outline at `pen + inset`, so this is the side bearing its face
+    /// declares. An assembled delimiter takes the smallest of its pieces' values as its own ink
+    /// left edge, which is what a left delimiter keeps on the bearing of the base glyph it
+    /// replaces. A vertical size variant has no inset and reports its outline's own left edge.
+    pub ink_left: f64,
 }
 
 /// The face a tall piece is drawn from.
@@ -67,6 +75,16 @@ pub trait FontMetrics {
     /// to each side.
     fn ink_bounds(&self, ch: char, font: Font) -> (f64, f64) {
         (-self.depth(ch, font), self.height(ch, font))
+    }
+
+    /// Ink's left edge, in em units at full size, relative to the glyph's pen position.
+    ///
+    /// A delimiter that fits in its base glyph is drawn at the pen and keeps the left bearing
+    /// the face gives that glyph. A delimiter assembled from tall pieces lays its ink out from
+    /// the pen instead, so a left delimiter reads this bearing to start its ink where the base
+    /// glyph would. `None` leaves an assembled delimiter's ink where its pieces put it.
+    fn ink_left(&self, _ch: char, _font: Font) -> Option<f64> {
+        None
     }
 
     /// Extra leading this font wants between stacked material, in em units.

@@ -321,7 +321,9 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
     let mut height = 0.0_f64;
     let mut depth = 0.0_f64;
     let mut next_atom = 0_usize;
+    let mut last_atom_end = ox;
     for (index, child) in row.iter().enumerate() {
+        let mut atom = false;
         if atom_index.get(next_atom) == Some(&index) {
             if next_atom > 0 {
                 let mut kern = class_space(
@@ -341,6 +343,12 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
                 }
             }
             next_atom += 1;
+            atom = true;
+            // A negative space eats the spacing ahead of a fence, not the left bearing the
+            // opening delimiter keeps on the base glyph it replaces.
+            if starts_with_opening_delimiter(child) {
+                pen = pen.max(last_atom_end);
+            }
         }
         offsets.push(pen - ox);
         let laid = layout_node(child, &ctx.slot(first + index), pen, oy);
@@ -348,6 +356,9 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
         height = height.max(laid.h);
         depth = depth.max(laid.d);
         items.push(laid.node);
+        if atom {
+            last_atom_end = pen;
+        }
     }
     let width = pen - ox;
     offsets.push(width);
@@ -363,6 +374,31 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
         height,
         depth,
     )
+}
+
+/// Whether a node's ink starts at an opening delimiter, on the bearing the base glyph declares.
+///
+/// A negative space ahead of such a node eats the spacing but not that bearing, so the row keeps
+/// the node's cell at the previous atom's edge. Wrappers draw their body at their own origin, so
+/// the node starts where its first item that draws ink does.
+fn starts_with_opening_delimiter(node: &Node) -> bool {
+    match node {
+        Node::Char(character) => character.class == Class::Open,
+        Node::Fence(fence) => fence.open.open().is_some(),
+        Node::Matrix(matrix) => matrix
+            .delims
+            .unwrap_or_else(|| default_delims(matrix.kind))
+            .0
+            .open()
+            .is_some(),
+        Node::Styled(styled) => starts_with_opening_delimiter(&styled.body),
+        Node::Scripts(scripts) => starts_with_opening_delimiter(&scripts.base),
+        Node::Row(row) => row
+            .iter()
+            .find(|item| !matches!(item, Node::Space(_) | Node::Align))
+            .is_some_and(starts_with_opening_delimiter),
+        _ => false,
+    }
 }
 
 /// Atom class of a node, driving the spacing between neighbours.
@@ -825,7 +861,22 @@ struct Delimiter {
     assembled: bool,
 }
 
-/// The delimiter `ch`, drawn tall enough to cover `need` points.
+/// Where a delimiter's cell sits, what it has to cover, and which side of the fence it draws.
+#[derive(Clone, Copy)]
+struct DelimiterFit {
+    /// How many points of material the delimiter must span.
+    need: f64,
+    /// How far below the delimiter's baseline the centre of that material sits.
+    centre: f64,
+    /// Baseline point of the cell's left edge.
+    x: f64,
+    /// Baseline the cell's left edge sits on.
+    y: f64,
+    /// Whether the delimiter is the opening side of the fence.
+    opening: bool,
+}
+
+/// The delimiter `ch`, drawn tall enough to cover `fit.need` points.
 ///
 /// A delimiter that outgrows its base glyph is assembled from the tall pieces of the face that
 /// carries them: the Symbol face's extended glyphs for parentheses, brackets and braces, the
@@ -834,36 +885,45 @@ struct Delimiter {
 /// which is how MathType draws it too; a fence with an unbalanced side arrives as
 /// `Delim::Custom(ch)`, so the codepoint decides as well as the variant. Every other delimiter
 /// without pieces falls back to a stretched base glyph, which is the path a preview without the
-/// face takes. `centre` is how far below the delimiter's baseline the centre of the material it
-/// encloses sits, and `(x, y)` is the baseline point of its left edge.
-fn delimiter(
-    ctx: &Ctx,
-    delim: Delim,
-    ch: char,
-    font: Font,
-    need: f64,
-    centre: f64,
-    (x, y): (f64, f64),
-) -> Delimiter {
+/// face takes.
+///
+/// An opening delimiter assembled from pieces starts its ink on the left bearing the base glyph
+/// declares, and keeps it when a negative space pulls the cell left; a closing delimiter keeps
+/// the placement its pieces declare. The cell keeps the assembly's advance either way.
+fn delimiter(ctx: &Ctx, delim: Delim, ch: char, font: Font, fit: DelimiterFit) -> Delimiter {
     let size = ctx.size();
-    if need > base_extent(ctx, ch, font) {
+    if fit.need > base_extent(ctx, ch, font) {
         let face = crate::fences::face_of(ch);
-        if let Some(assembly) = crate::fences::assemble(ctx.metrics, face, ch, need / size) {
+        if let Some(assembly) = crate::fences::assemble(ctx.metrics, face, ch, fit.need / size) {
             let height = assembly.height * size;
-            return assembled(ctx, face, &assembly, x, centre - height / 2.0, y);
+            let shift = if fit.opening {
+                ctx.metrics
+                    .ink_left(ch, font)
+                    .map_or(0.0, |bearing| (bearing - assembly.ink_left).max(0.0) * size)
+            } else {
+                0.0
+            };
+            return assembled(
+                ctx,
+                face,
+                &assembly,
+                fit.x + shift,
+                fit.centre - height / 2.0,
+                fit.y,
+            );
         }
         if matches!(delim, Delim::Angle | Delim::Custom('\u{27E8}' | '\u{27E9}')) {
-            if let Some(stroked) = angle_stroke(ctx, ch, font, need, centre, x, y) {
+            if let Some(stroked) = angle_stroke(ctx, ch, font, fit.need, fit.centre, fit.x, fit.y) {
                 return stroked;
             }
         }
     }
-    let fitted = fit_glyph(ctx, ch, font, need);
-    let offset = align_centre(&fitted, centre);
+    let fitted = fit_glyph(ctx, ch, font, fit.need);
+    let offset = align_centre(&fitted, fit.centre);
     let (height, depth) = fitted_extents(&fitted, offset);
     Delimiter {
         advance: fitted.advance,
-        items: vec![fitted_leaf(ch, font, &fitted, x, y + offset)],
+        items: vec![fitted_leaf(ch, font, &fitted, fit.x, fit.y + offset)],
         height,
         depth,
         assembled: false,
@@ -1501,14 +1561,36 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let kern = ctx.em(spacing.fence_kern);
     let need = body.h + body.d;
     let centre = (body.d - body.h) / 2.0;
-    let open = fence
-        .open
-        .open()
-        .map(|ch| delimiter(ctx, fence.open, ch, font, need, centre, (0.0, oy)));
-    let close = fence
-        .close
-        .close()
-        .map(|ch| delimiter(ctx, fence.close, ch, font, need, centre, (0.0, oy)));
+    let open = fence.open.open().map(|ch| {
+        delimiter(
+            ctx,
+            fence.open,
+            ch,
+            font,
+            DelimiterFit {
+                need,
+                centre,
+                x: 0.0,
+                y: oy,
+                opening: true,
+            },
+        )
+    });
+    let close = fence.close.close().map(|ch| {
+        delimiter(
+            ctx,
+            fence.close,
+            ch,
+            font,
+            DelimiterFit {
+                need,
+                centre,
+                x: 0.0,
+                y: oy,
+                opening: false,
+            },
+        )
+    });
     // A delimiter contributes its advance less the kern that pulls the body towards it; a missing
     // one contributes nothing at all.
     let open_part = open.as_ref().map_or(0.0, |drawn| drawn.advance - kern);
@@ -1680,9 +1762,21 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let centre = (table_d - table_h) / 2.0;
     // A table's delimiters take the same path as a fence's: assembled from the tall pieces of
     // their face, drawn with strokes for an angle bracket, stretched only when neither is possible.
-    let open = open_delim
-        .open()
-        .map(|ch| delimiter(ctx, open_delim, ch, font, need, centre, (ox, oy)));
+    let open = open_delim.open().map(|ch| {
+        delimiter(
+            ctx,
+            open_delim,
+            ch,
+            font,
+            DelimiterFit {
+                need,
+                centre,
+                x: ox,
+                y: oy,
+                opening: true,
+            },
+        )
+    });
     let open_part = open.as_ref().map_or(0.0, |drawn| drawn.advance - kern);
     let body_x = ox + open_part;
     let close = close_delim.close().map(|ch| {
@@ -1691,9 +1785,13 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
             close_delim,
             ch,
             font,
-            need,
-            centre,
-            (body_x + table_width - kern, oy),
+            DelimiterFit {
+                need,
+                centre,
+                x: body_x + table_width - kern,
+                y: oy,
+                opening: false,
+            },
         )
     });
     let close_part = close.as_ref().map_or(0.0, |drawn| drawn.advance - kern);
