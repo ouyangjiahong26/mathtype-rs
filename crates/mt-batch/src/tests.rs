@@ -7,6 +7,7 @@
 use std::io::{Read, Write};
 
 use crate::{Entry, Failure, Mode, Options, PlanStats, Progress, Report, TargetFormat, plan, run};
+use mt_core::{AccentKind, Node};
 use mt_docx::Document;
 
 /// The LaTeX sources of the fixture's Office Math formulas; 22 of them.
@@ -763,6 +764,41 @@ fn replace_mode_turns_every_formula_into_an_embedded_object() {
         objects += 1;
     }
     assert_eq!(objects, 22);
+    drop(dir);
+}
+
+#[test]
+fn an_overline_character_becomes_a_single_rule_object() {
+    // Pandoc writes `\bar` as an `m:acc` over U+203E; the object it becomes must draw one line,
+    // which is MTEF's plain bar template, not the doubled one.
+    let mut xml = documents_open();
+    xml.push_str("<w:p><m:oMath>");
+    xml.push_str(
+        "<m:acc><m:accPr><m:chr m:val=\"\u{203E}\"/></m:accPr>\
+         <m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>",
+    );
+    xml.push_str("</m:oMath></w:p></w:body></w:document>");
+    let bytes = pack(&xml, empty_rels(), &[]);
+    let dir = temp_dir("replace-ole-overline");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert_eq!(outcome.report.succeeded, 1);
+    let rewritten = outcome.docx.expect("replace mode returns the container");
+    let doc = Document::open(&rewritten).unwrap();
+    let equation = doc.equations().into_iter().next().expect("one formula");
+    let math = equation.math.as_ref().expect("the object holds a tree");
+    let Node::Row(body) = &math.body else {
+        panic!("expected a row, got {:?}", math.body);
+    };
+    let [Node::Accent(accent)] = body.as_slice() else {
+        panic!("expected one accent, got {body:?}");
+    };
+    assert_eq!(accent.kind, AccentKind::Bar);
+    assert!(!accent.under);
     drop(dir);
 }
 

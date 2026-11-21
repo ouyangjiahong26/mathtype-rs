@@ -312,7 +312,7 @@ pub(crate) fn accent_char(kind: AccentKind) -> char {
         AccentKind::WideTilde => '\u{0303}',
         AccentKind::Bar => '\u{00AF}',
         AccentKind::Vector => '\u{20D7}',
-        AccentKind::Line => '\u{203E}',
+        AccentKind::Line => '\u{033F}',
         AccentKind::Strike => '\u{0336}',
         AccentKind::Dot => '\u{02D9}',
         AccentKind::DoubleDot => '\u{00A8}',
@@ -363,6 +363,11 @@ pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
     ];
     if ch == '\u{02C6}' {
         return Some(AccentKind::Hat);
+    }
+    // U+0304 COMBINING MACRON, U+0305 COMBINING OVERLINE and U+203E OVERLINE all draw one line
+    // over the base. Only U+033F COMBINING DOUBLE OVERLINE draws two, and it names `Line`.
+    if matches!(ch, '\u{0304}' | '\u{0305}' | '\u{203E}') {
+        return Some(AccentKind::Bar);
     }
     KINDS.into_iter().find(|kind| accent_char(*kind) == ch)
 }

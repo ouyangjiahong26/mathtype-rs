@@ -311,6 +311,19 @@ fn every_accent_shape_round_trips_on_both_sides() {
 }
 
 #[test]
+fn a_double_line_accent_writes_the_double_overline_character() {
+    let line = Node::Accent(Box::new(Accent {
+        kind: AccentKind::Line,
+        base: variable('x'),
+        under: false,
+    }));
+    let markup = write(&Math::new(line.clone()));
+    assert!(markup.contains('\u{033F}'), "{markup}");
+    assert!(!markup.contains('\u{203E}'), "{markup}");
+    assert_eq!(parse(&markup).unwrap().body, line);
+}
+
+#[test]
 fn matrices_round_trip_with_delimiters_alignment_and_rules() {
     let mut matrix = Matrix::empty(2, 2);
     if let Some(cell) = matrix.cell_at_mut(0) {

@@ -529,7 +529,7 @@ fn combining_accent_characters_read_as_their_accent_kind() {
         ('\u{0300}', AccentKind::Grave),
         ('\u{0301}', AccentKind::Acute),
         ('\u{0304}', AccentKind::Bar),
-        ('\u{0305}', AccentKind::Line),
+        ('\u{0305}', AccentKind::Bar),
         ('\u{0306}', AccentKind::Breve),
         ('\u{0307}', AccentKind::Dot),
         ('\u{0308}', AccentKind::DoubleDot),
@@ -558,6 +558,36 @@ fn combining_accent_characters_read_as_their_accent_kind() {
         math(Node::Accent(Box::new(Accent {
             kind: AccentKind::Dot,
             base: variable('y'),
+            under: false
+        })))
+    );
+}
+
+#[test]
+fn single_overline_characters_read_as_a_single_bar() {
+    // U+203E OVERLINE and the combining macron and overline draw one line over the base, as the
+    // spacing macron does. Only U+033F COMBINING DOUBLE OVERLINE draws two.
+    for character in ['\u{00AF}', '\u{0304}', '\u{0305}', '\u{203E}'] {
+        let markup = format!(
+            "<m:acc><m:accPr><m:chr m:val=\"{character}\"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>"
+        );
+        assert_eq!(
+            parse(&document(&markup)).unwrap(),
+            math(Node::Accent(Box::new(Accent {
+                kind: AccentKind::Bar,
+                base: variable('x'),
+                under: false
+            }))),
+            "U+{:04X}",
+            character as u32
+        );
+    }
+    let markup = "<m:acc><m:accPr><m:chr m:val=\"\u{033F}\"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>";
+    assert_eq!(
+        parse(&document(markup)).unwrap(),
+        math(Node::Accent(Box::new(Accent {
+            kind: AccentKind::Line,
+            base: variable('x'),
             under: false
         })))
     );

@@ -48,6 +48,9 @@
 //!   macro) is written without the class, which is lost on re-read. The six classes with
 //!   macros (`\mathord`, `\mathbin`, `\mathrel`, `\mathopen`, `\mathclose`, `\mathpunct`) are
 //!   written and round-trip.
+//! - A doubled line accent ([`mt_core::AccentKind::Line`]) has no LaTeX macro of its own. It is
+//!   written as `\overline` or `\underline`, which read back as the single bar
+//!   [`mt_core::AccentKind::Bar`] on the same side.
 //! - The faces an equation stream names for itself, Fences, Euclid, Euclid Symbol and Euclid
 //!   Extra, have no control word of their own in either flavor. The four Euclid styles are
 //!   written with the standard macro of their weight and slant, so they read back as the standard
@@ -502,7 +505,13 @@ fn accent_macro(kind: AccentKind, under: bool, flavor: Flavor) -> &'static str {
         AccentKind::WideHat => "widehat",
         AccentKind::Tilde => "tilde",
         AccentKind::WideTilde => "widetilde",
-        AccentKind::Bar => "bar",
+        AccentKind::Bar => {
+            if under {
+                "underline"
+            } else {
+                "bar"
+            }
+        }
         AccentKind::Vector => "vec",
         AccentKind::Dot => "dot",
         AccentKind::DoubleDot => "ddot",

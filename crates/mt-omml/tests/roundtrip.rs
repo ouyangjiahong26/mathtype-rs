@@ -327,6 +327,28 @@ fn every_accent_shape_round_trips_on_both_sides() {
 }
 
 #[test]
+fn a_single_bar_writes_as_a_bar_and_a_double_line_as_the_double_overline_character() {
+    let bar = Node::Accent(Box::new(Accent {
+        kind: AccentKind::Bar,
+        base: variable('x'),
+        under: false,
+    }));
+    let document = write(&Math::new(bar.clone()));
+    assert!(document.contains("<m:bar>"), "{document}");
+    assert_eq!(parse(&document).unwrap().body, bar);
+
+    let line = Node::Accent(Box::new(Accent {
+        kind: AccentKind::Line,
+        base: variable('x'),
+        under: false,
+    }));
+    let document = write(&Math::new(line.clone()));
+    assert!(document.contains('\u{033F}'), "{document}");
+    assert!(!document.contains('\u{203E}'), "{document}");
+    assert_eq!(parse(&document).unwrap().body, line);
+}
+
+#[test]
 fn an_under_accent_is_written_as_a_grouped_character_not_a_position_on_acc() {
     let accented = Node::Accent(Box::new(Accent {
         kind: AccentKind::Hat,

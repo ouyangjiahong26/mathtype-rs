@@ -121,6 +121,10 @@ pub const ACCENT_GAP: f64 = 0.1;
 /// Thickness of an accent drawn as a rule (`Bar`, `Line`, `Strike`).
 pub const ACCENT_RULE_THICKNESS: f64 = 0.06;
 
+/// Clearance between the two rules of a doubled line accent (`Line`). The rules are one rule
+/// thickness apart, so the same gap reads the same at every size preset.
+pub const ACCENT_DOUBLE_RULE_GAP: f64 = 0.06;
+
 // ---------------------------------------------------------------------------------------------
 // Matrices
 // ---------------------------------------------------------------------------------------------

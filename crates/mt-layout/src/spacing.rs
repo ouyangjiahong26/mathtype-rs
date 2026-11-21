@@ -77,6 +77,11 @@ spacing_fields! {
     ("fence-kern", fence_kern, FENCE_KERN),
     ("accent-gap", accent_gap, ACCENT_GAP),
     ("accent-rule-thickness", accent_rule_thickness, ACCENT_RULE_THICKNESS),
+    (
+        "accent-double-rule-gap",
+        accent_double_rule_gap,
+        ACCENT_DOUBLE_RULE_GAP
+    ),
     ("matrix-col-gap", matrix_col_separation, MATRIX_COL_SEPARATION),
     ("matrix-rule-thickness", matrix_rule_thickness, MATRIX_RULE_THICKNESS),
 }
@@ -100,7 +105,7 @@ mod tests {
     #[test]
     fn keys_round_every_field() {
         let mut spacing = Spacing::default();
-        assert_eq!(Spacing::KEYS.len(), 23);
+        assert_eq!(Spacing::KEYS.len(), 24);
         for (index, key) in Spacing::KEYS.iter().enumerate() {
             let value = 0.1 + index as f64;
             assert!(spacing.set(key, value), "{key} must name a field");

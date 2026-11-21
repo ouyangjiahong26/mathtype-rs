@@ -346,6 +346,34 @@ fn an_accent_attribute_turns_over_material_into_an_accent() {
 }
 
 #[test]
+fn single_overline_characters_read_as_a_single_bar() {
+    // U+203E OVERLINE and the combining macron and overline draw one line over the base. Only
+    // U+033F COMBINING DOUBLE OVERLINE draws two.
+    for character in ['\u{00AF}', '\u{0304}', '\u{0305}', '\u{203E}'] {
+        let markup =
+            format!("<math><mover accent=\"true\"><mi>x</mi><mo>{character}</mo></mover></math>");
+        assert_eq!(
+            parse(&markup).unwrap(),
+            math(Node::Accent(Box::new(Accent {
+                kind: AccentKind::Bar,
+                base: variable('x'),
+                under: false
+            }))),
+            "U+{:04X}",
+            character as u32
+        );
+    }
+    assert_eq!(
+        parse("<math><mover accent=\"true\"><mi>x</mi><mo>\u{033F}</mo></mover></math>").unwrap(),
+        math(Node::Accent(Box::new(Accent {
+            kind: AccentKind::Line,
+            base: variable('x'),
+            under: false
+        })))
+    );
+}
+
+#[test]
 fn a_fence_takes_its_delimiters_from_the_attributes() {
     assert_eq!(
         parse("<math><mfenced open=\"{\" close=\"}\"><mi>x</mi></mfenced></math>").unwrap(),

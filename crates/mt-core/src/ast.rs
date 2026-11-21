@@ -805,6 +805,7 @@ pub enum AccentKind {
     WideHat,
     Tilde,
     WideTilde,
+    /// A single horizontal rule over the base, or under it when the accent says so.
     Bar,
     Vector,
     Dot,
@@ -823,6 +824,8 @@ pub enum AccentKind {
     UnderParen,
     ArrowRight,
     ArrowLeft,
+    /// A doubled horizontal rule, as MathType's doubled bar template draws it. Only a doubled
+    /// overline character in markup, or that template in MTEF, produces it.
     Line,
     Strike,
 }

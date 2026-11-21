@@ -1895,7 +1895,7 @@ fn rule_accents_are_drawn_as_rules() {
     close(over.depth(), 0.0);
 
     let under = lay(Node::Accent(Box::new(Accent {
-        kind: AccentKind::Line,
+        kind: AccentKind::Bar,
         base: Node::variable('x'),
         under: true,
     })));
@@ -1909,6 +1909,47 @@ fn rule_accents_are_drawn_as_rules() {
         under.depth(),
         c::ACCENT_GAP * 10.0 + c::ACCENT_RULE_THICKNESS * 10.0,
     );
+}
+
+#[test]
+fn a_double_line_accent_draws_two_rules() {
+    let thickness = c::ACCENT_RULE_THICKNESS * 10.0;
+    let pitch = thickness + c::ACCENT_DOUBLE_RULE_GAP * 10.0;
+    let ink = pitch + thickness;
+
+    let over = lay(Node::Accent(Box::new(Accent {
+        kind: AccentKind::Line,
+        base: Node::variable('x'),
+        under: false,
+    })));
+    let mut drawn = rules(&over);
+    assert_eq!(drawn.len(), 2, "a doubled line draws two rules");
+    drawn.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let near = -(float(0.45) + c::ACCENT_GAP * 10.0 + thickness / 2.0);
+    for (rule, centre) in drawn.iter().zip([near - pitch, near]) {
+        close(rule.width, 5.0);
+        close(rule.height + rule.depth, thickness);
+        close(rule.y, centre);
+    }
+    close(over.height(), float(0.45) + c::ACCENT_GAP * 10.0 + ink);
+    close(over.depth(), 0.0);
+
+    let under = lay(Node::Accent(Box::new(Accent {
+        kind: AccentKind::Line,
+        base: Node::variable('x'),
+        under: true,
+    })));
+    let mut drawn = rules(&under);
+    assert_eq!(drawn.len(), 2, "a doubled underline draws two rules");
+    drawn.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let near = c::ACCENT_GAP * 10.0 + thickness / 2.0;
+    for (rule, centre) in drawn.iter().zip([near, near + pitch]) {
+        close(rule.width, 5.0);
+        close(rule.height + rule.depth, thickness);
+        close(rule.y, centre);
+    }
+    close(under.height(), float(0.45));
+    close(under.depth(), c::ACCENT_GAP * 10.0 + ink);
 }
 
 #[test]

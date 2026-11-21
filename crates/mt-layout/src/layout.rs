@@ -1760,7 +1760,8 @@ fn default_delims(kind: MatrixKind) -> (Delim, Delim) {
 /// Glyph accents are enlarged until they cover the base and centred on it. Their ink, not their
 /// baseline, sits one accent gap from the base's ink: a spacing accent's ink is entirely above
 /// its own baseline, so measuring from the baseline would leave a second gap the size of that
-/// offset. `Bar`, `Line` and `Strike` are drawn as rules, and `Vector` uses an arrow glyph.
+/// offset. `Bar`, `Line` and `Strike` are drawn as rules, `Line` as a pair of them, and
+/// `Vector` uses an arrow glyph.
 fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let base = layout_node(&accent.base, &ctx.slot(0), 0.0, 0.0);
     let size = ctx.size();
@@ -1778,23 +1779,44 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         AccentKind::Bar | AccentKind::Line | AccentKind::Strike
     ) {
         let thickness = ctx.em(spacing.accent_rule_thickness);
-        let y = match accent.kind {
+        // A doubled line is the plain rule plus a second one a gap away from it.
+        let doubled = accent.kind == AccentKind::Line;
+        let pitch = if doubled {
+            thickness + ctx.em(spacing.accent_double_rule_gap)
+        } else {
+            0.0
+        };
+        let near = match accent.kind {
             AccentKind::Strike => (base.d - base.h) / 2.0,
             _ if over => -(base.h + gap + thickness / 2.0),
             _ => base.d + gap + thickness / 2.0,
         };
-        let rule = Box::Rule {
-            x: 0.0,
-            y: oy + y,
-            width: base.w,
-            height: thickness / 2.0,
-            depth: thickness / 2.0,
-            dashed: false,
+        let far = if doubled {
+            Some(if over { near - pitch } else { near + pitch })
+        } else {
+            None
         };
-        accent_node = leaf(rule, base.w, thickness / 2.0, thickness / 2.0).node;
+        let ink = thickness + pitch;
+        let mut rules = Vec::with_capacity(2);
+        for centre in std::iter::once(near).chain(far) {
+            rules.push(Box::Rule {
+                x: 0.0,
+                y: oy + centre,
+                width: base.w,
+                height: thickness / 2.0,
+                depth: thickness / 2.0,
+                dashed: false,
+            });
+        }
+        accent_node = Box::HBox {
+            items: rules,
+            width: base.w,
+            height: ink / 2.0,
+            depth: ink / 2.0,
+        };
         accent_w = base.w;
-        accent_lower = -thickness / 2.0;
-        accent_upper = thickness / 2.0;
+        accent_lower = -ink / 2.0;
+        accent_upper = ink / 2.0;
     } else {
         let ch = accent_glyph(accent.kind).unwrap_or('~');
         let natural = ctx.metrics.advance(ch, font) * size;
