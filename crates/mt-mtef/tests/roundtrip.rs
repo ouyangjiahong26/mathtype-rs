@@ -9,6 +9,10 @@ use mt_mtef::{
     write_with_preferences,
 };
 
+mod common;
+
+use common::extra_face_symbols;
+
 /// Equations covering every construct the format spells: fractions, radicals, scripts, fences,
 /// tables, accents, large operators with limits, and the spacing the format can carry.
 const CORPUS: &[&str] = &[
@@ -131,7 +135,12 @@ fn check(node: Node, label: &str) {
 fn latex_corpus_round_trips() {
     for source in CORPUS {
         let math = mt_tex::parse(source).unwrap_or_else(|error| panic!("`{source}`: {error}"));
-        check(math.body, source);
+        // A large operator the Symbol encoding does not place is written in the extra face,
+        // which is the face the stream names, so the tree reads back there. The writer picks
+        // that face whatever font the tree gives the character.
+        let mut body = math.body;
+        extra_face_symbols(&mut body);
+        check(body, source);
     }
     assert!(
         CORPUS.len() >= 25,

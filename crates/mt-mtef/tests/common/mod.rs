@@ -1,4 +1,7 @@
-//! Helpers shared by the tests that read recorded equations.
+//! Helpers shared by the tests that read recorded equations. Shared by several test binaries,
+//! so not every helper is used in each.
+
+#![allow(dead_code)]
 
 use mt_core::{Delim, Font, Node};
 
@@ -69,4 +72,22 @@ pub fn has_private_use(node: &Node) -> bool {
         found |= matches!(node, Node::Char(ch) if ('\u{E000}'..='\u{F8FF}').contains(&ch.ch));
     });
     found
+}
+
+/// The read-back a stream has when it names the extra face: a symbol the Symbol encoding does
+/// not place is written there, so it reads back in that face. Returns whether anything changed.
+pub fn extra_face_symbols(node: &mut Node) -> bool {
+    let mut changed = false;
+    if let Node::Char(character) = node {
+        if matches!(character.ch, '\u{22C2}' | '\u{22C3}') && character.font == Font::Upright {
+            character.font = Font::Extra;
+            changed = true;
+        }
+    }
+    for index in 0..node.slot_count() {
+        if let Some(slot) = node.slot_mut(index) {
+            changed |= extra_face_symbols(slot);
+        }
+    }
+    changed
 }

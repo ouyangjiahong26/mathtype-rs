@@ -142,6 +142,7 @@ pub fn is_symbol_face(ch: char) -> bool {
                 | '\u{2135}'
                 | '\u{2118}'
                 | '\u{2220}'
+                | '\u{22EF}'
         )
 }
 
@@ -377,8 +378,11 @@ const EXTRA_CODES: &[(char, u8)] = &[
     ('\u{2229}', 0x49),
     ('\u{222A}', 0x55),
     ('\u{2235}', 0x51),
+    ('\u{225C}', 0x40),
     ('\u{227A}', 0x70),
     ('\u{227B}', 0x66),
+    ('\u{22C2}', 0x49),
+    ('\u{22C3}', 0x55),
     ('\u{22EE}', 0x4D),
     ('\u{22EF}', 0x4C),
     ('\u{22F0}', 0x4E),
@@ -717,6 +721,10 @@ mod tests {
         assert_eq!(extra_code('\u{20D7}'), Some(0x72));
         assert_eq!(extra_code('\u{211D}'), Some(0xA1));
         assert_eq!(extra_code('\u{2115}'), Some(0xA5));
+        assert_eq!(extra_code('\u{22C3}'), Some(0x55));
+        assert_eq!(extra_code('\u{22C2}'), Some(0x49));
+        assert_eq!(extra_code('\u{225C}'), Some(0x40));
+        assert_eq!(extra_code('\u{22EF}'), Some(0x4C));
         assert_eq!(extra_code('\u{212C}'), None, "the face has no script B");
         assert_eq!(extra_code('\u{1D465}'), None);
     }
@@ -728,6 +736,15 @@ mod tests {
         assert_eq!(symbol_position('\u{2113}'), Some((Font::Extra, 0x6C)));
         assert_eq!(symbol_position('\u{210F}'), Some((Font::Extra, 0x68)));
         assert_eq!(symbol_position('\u{2213}'), Some((Font::Extra, 0x6D)));
+        assert_eq!(symbol_position('\u{22C3}'), Some((Font::Extra, 0x55)));
+        assert_eq!(symbol_position('\u{22C2}'), Some((Font::Extra, 0x49)));
+        assert_eq!(symbol_position('\u{225C}'), Some((Font::Extra, 0x40)));
+        assert_eq!(symbol_position('\u{22EF}'), Some((Font::Extra, 0x4C)));
+        assert_eq!(
+            symbol_position('\u{222A}'),
+            Some((Font::Symbol, 0xC8)),
+            "a character the Symbol encoding places stays in that face"
+        );
         assert_eq!(symbol_position('\u{2225}'), None);
     }
 }
