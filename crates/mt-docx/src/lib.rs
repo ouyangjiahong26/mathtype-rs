@@ -177,6 +177,9 @@ pub struct Document {
     dirty_content_types: bool,
     /// Ids for generated `wp:docPr` and `o:OLEObject` markup, seeded past what documents write.
     next_generated_id: u32,
+    /// Whether the main part already defines the shape type object previews point at. Word
+    /// writes it once, in the first object that needs it.
+    shape_type_written: bool,
 }
 
 impl Document {
@@ -190,6 +193,7 @@ impl Document {
         let rels = Relationships::parse(&package.required(DOCUMENT_RELS_PART).unwrap_or_default())?;
         let content_types =
             ContentTypes::parse(&package.required(CONTENT_TYPES_PART).unwrap_or_default())?;
+        let shape_type_written = xml_has_shape_type(&xml);
         Ok(Self {
             package,
             xml,
@@ -201,6 +205,7 @@ impl Document {
             dirty_rels: false,
             dirty_content_types: false,
             next_generated_id: 1000,
+            shape_type_written,
         })
     }
 
@@ -354,10 +359,12 @@ impl Document {
             } => {
                 let object =
                     self.ole_replacement(&target, &math, prog_id.as_deref(), preview.as_ref())?;
+                let shape_type = self.take_shape_type(object.preview.is_some());
+                let preview = preview_markup(object.preview.as_deref(), shape_type);
                 fragment::object_run(
                     &object.data_rel_id,
                     &object.prog_id,
-                    object.preview.as_deref(),
+                    preview.as_deref(),
                     object.shape_id.as_deref(),
                     &object.object_id,
                     object.extent_twips,
@@ -631,6 +638,18 @@ impl Document {
         Ok(object)
     }
 
+    /// Whether a new object preview needs the `v:shapetype` definition put in front of its
+    /// shape: only the first preview in a document carries it, so every shape can point at
+    /// `#_x0000_t75`.
+    fn take_shape_type(&mut self, preview: bool) -> bool {
+        if preview && !self.shape_type_written {
+            self.shape_type_written = true;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Creates a fresh equation object — a compound-file part holding `math`, an optional
     /// preview picture part — and returns the relationship id, the ProgID, and the preview
     /// markup and shape facts to embed.
@@ -690,10 +709,12 @@ impl Document {
         preview: Option<&ImageData>,
     ) -> Result<String, DocxError> {
         let object = self.create_equation_object(math, prog_id, preview)?;
+        let shape_type = self.take_shape_type(object.preview.is_some());
+        let preview = preview_markup(object.preview.as_deref(), shape_type);
         Ok(fragment::object_run(
             &object.data_rel_id,
             &object.prog_id,
-            object.preview.as_deref(),
+            preview.as_deref(),
             object.shape_id.as_deref(),
             &object.object_id,
             object.extent_twips,
@@ -778,6 +799,23 @@ fn run_position(run: &str) -> Option<i32> {
     let after = run.split_once("w:position")?.1;
     let value = after.split_once("w:val=\"")?.1;
     value.split_once('"')?.0.trim().parse().ok()
+}
+
+/// The preview markup of a new object, with the document's shape type definition in front of
+/// it when this is the first preview that needs one.
+fn preview_markup(preview: Option<&str>, shape_type: bool) -> Option<String> {
+    preview.map(|markup| {
+        if shape_type {
+            format!("{}{markup}", fragment::shape_type())
+        } else {
+            markup.to_owned()
+        }
+    })
+}
+
+/// Whether the main part already defines the shape type object previews point at.
+fn xml_has_shape_type(xml: &str) -> bool {
+    xml.contains("id=\"_x0000_t75\"")
 }
 
 /// Rewrites a `v:shape`'s `style` width/height (points) to the given natural size.

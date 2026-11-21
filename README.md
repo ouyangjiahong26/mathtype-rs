@@ -240,6 +240,16 @@ mathtype batch-convert doc.docx --to ole --mode replace
 
 `--mode` 取 `report`（默认，只出清单与统计，不改文档）、`export`（逐项产出文件，不改文档）、`replace`（文档内替换，默认写 `<名>-converted.docx`）。`--to` 取 `latex`、`mathml`、`omath`、`png`、`ole`。`ole` 把公式写成 MathType 嵌入对象，只适用于 `report` 与 `replace`。新建对象使用 `Equation.DSMT4`，按当前样式与 DPI 渲染 PNG 预览，并写入形状尺寸。行内对象所在的 run 按公式基线偏移下移，与行内图片一致。原位置已是嵌入对象时保留原预览、尺寸与垂直位置。`--dry-run` 只打印预览统计，`--json` 额外写出机器可读的 `report.json`。
 
+### LaTeX 到 docx
+
+```bash
+mathtype docx main.tex -o out.docx --bibliography refs.bib --csl templates/gb-t-7714-2015-numeric.csl
+```
+
+`\input` 按主文件所在目录递归展开，封面环境、目录、分页与参考文献命令在交给 pandoc 前去掉，`\diffmark` 改写成 `\hl`。pandoc 默认用 `--from=latex --to=docx --citeproc`，二进制用 `--pandoc` 指定，找不到或执行失败时命令以非零退出并给出原因。转换后文档里的每条 Office 公式换成 `Equation.DSMT4` 嵌入对象，预览按 600 dpi 渲染、公式 12 磅，对象是带 MathType 类标识、`CompObj` 与 `ObjInfo` 的复合文件，Word 里双击由 MathType 编辑，不再按 Equation Editor 3.0 提示转换。文档没有公式时照常写出 pandoc 的产物并说明跳过公式阶段。
+
+样张版式尚未包含：章节表格、字体与边框、页码、题注 `SEQ` 域、行间公式编号与参考文献位置另做。
+
 ### 公式编号与交叉引用
 
 ```bash

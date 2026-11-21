@@ -1,0 +1,406 @@
+//! `mathtype docx`: a LaTeX source to a Word document whose equations are MathType objects.
+//!
+//! ```text
+//! mathtype docx main.tex -o out.docx [--bibliography refs.bib] [--csl style.csl] [--pandoc PATH]
+//! ```
+//!
+//! Three stages: expand `\input` and drop what a Word draft does not keep, let pandoc convert,
+//! then replace every Office formula with a `Equation.DSMT4` compound object carrying a preview.
+//! The thesis layout (chapter tables, fonts, fields) is not applied here.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use mt_batch::{Mode, Options, TargetFormat};
+
+/// Preview resolution of the embedded objects.
+const PREVIEW_DPI: f64 = 600.0;
+/// The equation size the preview is laid out at, in points.
+const EQUATION_SIZE: f64 = 12.0;
+
+/// How deep `\input` nesting may go before it is reported as a cycle.
+const MAX_INPUT_DEPTH: usize = 64;
+
+const USAGE: &str = "mathtype docx <主 tex> -o <输出 docx> [--bibliography refs.bib] [--csl style.csl] [--pandoc PATH]\n\
+     \n\
+     --bibliography 交给 pandoc 的参考文献库（--citeproc）\n\
+     --csl          交给 pandoc 的引用样式\n\
+     --pandoc       pandoc 可执行文件（默认取 PATH 里的 pandoc）";
+
+/// Runs the subcommand; `Ok` carries the process exit code.
+pub fn run(args: &[String]) -> Result<i32, String> {
+    let mut input: Option<PathBuf> = None;
+    let mut output: Option<PathBuf> = None;
+    let mut bibliography: Option<PathBuf> = None;
+    let mut csl: Option<PathBuf> = None;
+    let mut pandoc = "pandoc".to_owned();
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        index += 1;
+        let mut value = |name: &str| -> Result<String, String> {
+            let value = args
+                .get(index)
+                .cloned()
+                .ok_or_else(|| format!("{name} 缺少值\n{USAGE}"))?;
+            index += 1;
+            Ok(value)
+        };
+        match argument {
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return Ok(0);
+            }
+            "-o" | "--output" => output = Some(PathBuf::from(value("--output")?)),
+            "--bibliography" => bibliography = Some(PathBuf::from(value("--bibliography")?)),
+            "--csl" => csl = Some(PathBuf::from(value("--csl")?)),
+            "--pandoc" => pandoc = value("--pandoc")?,
+            other if other.starts_with('-') => {
+                return Err(format!("未知选项 {other}\n{USAGE}"));
+            }
+            name => {
+                if input.is_some() {
+                    return Err(format!("只能给一个主 tex 文件，多出了 {name}\n{USAGE}"));
+                }
+                input = Some(PathBuf::from(name));
+            }
+        }
+    }
+    let input = input.ok_or_else(|| format!("缺少主 tex 文件\n{USAGE}"))?;
+    let output = output.ok_or_else(|| format!("缺少输出文件（-o）\n{USAGE}"))?;
+
+    let source = std::fs::read_to_string(&input)
+        .map_err(|error| format!("读不到 {}：{error}", input.display()))?;
+    let root = input.parent().filter(|path| !path.as_os_str().is_empty());
+    let flattened = flatten(&source, root.unwrap_or(Path::new(".")))?;
+    let document = pandoc_docx(
+        &pandoc,
+        &flattened,
+        root.unwrap_or(Path::new(".")),
+        bibliography.as_deref(),
+        csl.as_deref(),
+    )?;
+
+    let options = Options {
+        format: TargetFormat::Ole,
+        mode: Mode::Replace,
+        dpi: PREVIEW_DPI,
+        size: EQUATION_SIZE,
+        export_dir: PathBuf::new(),
+        scope: None,
+    };
+    let outcome = mt_batch::run(&document, &options, &mut |_| true)?;
+    let report = outcome.report;
+    if report.aborted || !report.failures.is_empty() || report.succeeded != report.total {
+        let failures = report
+            .failures
+            .iter()
+            .map(|failure| format!("#{} {}：{}", failure.index, failure.location, failure.error))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(format!(
+            "公式转换未全部成功：共 {} 条，成功 {} 条\n{failures}",
+            report.total, report.succeeded
+        ));
+    }
+    let bytes = outcome.docx.unwrap_or(document);
+    std::fs::write(&output, bytes)
+        .map_err(|error| format!("写不出 {}：{error}", output.display()))?;
+    if report.total == 0 {
+        println!("文档里没有公式，跳过公式阶段，写出 {}", output.display());
+    } else {
+        println!(
+            "{} 条公式已转换为 MathType 嵌入对象，写出 {}",
+            report.succeeded,
+            output.display()
+        );
+    }
+    Ok(0)
+}
+
+/// The document body pandoc reads: `\input` expanded, the parts a Word draft does not keep
+/// removed, and the PDF-only markup rewritten to what pandoc knows.
+fn flatten(source: &str, root: &Path) -> Result<String, String> {
+    let mut text = expand_inputs(source, root, 0)?;
+    if let Some(start) = text.find("\\begin{document}") {
+        text = text[start + "\\begin{document}".len()..].to_owned();
+    }
+    if let Some(end) = text.rfind("\\end{document}") {
+        text.truncate(end);
+    }
+    remove_environment(&mut text, "titlepage");
+    for command in ["tableofcontents", "newpage", "printbibliography"] {
+        remove_command(&mut text, command);
+    }
+    Ok(text.replace("\\diffmark", "\\hl"))
+}
+
+/// Expands every `\input{...}` with the file it names, relative to the main file's directory.
+fn expand_inputs(text: &str, root: &Path, depth: usize) -> Result<String, String> {
+    if depth > MAX_INPUT_DEPTH {
+        return Err(format!(
+            "\\input 展开超过 {MAX_INPUT_DEPTH} 层，检查是否循环引用"
+        ));
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut consumed = 0;
+    while let Some(at) = rest.find("\\input{") {
+        let absolute = consumed + at;
+        if in_comment(text, absolute) {
+            // A commented-out include is not read by LaTeX either; keep the line as it is.
+            out.push_str(&rest[..at + "\\input{".len()]);
+            consumed = absolute + "\\input{".len();
+            rest = &text[consumed..];
+            continue;
+        }
+        out.push_str(&rest[..at]);
+        let after = &rest[at + "\\input{".len()..];
+        let Some(end) = after.find('}') else {
+            // A malformed `\input` stays as it is; pandoc reports it.
+            out.push_str(&rest[at..]);
+            return Ok(out);
+        };
+        let name = after[..end].trim();
+        let relative = if Path::new(name).extension().is_some() {
+            PathBuf::from(name)
+        } else {
+            PathBuf::from(format!("{name}.tex"))
+        };
+        let path = root.join(&relative);
+        let contents = std::fs::read_to_string(&path)
+            .map_err(|error| format!("读不到 \\input{{{name}}} 的 {}：{error}", path.display()))?;
+        out.push_str(&expand_inputs(&contents, root, depth + 1)?);
+        consumed = absolute + "\\input{".len() + end + 1;
+        rest = &text[consumed..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Whether `%` on the line before `at` opens a comment: a percent escaped by an odd number of
+/// backslashes is literal.
+fn in_comment(text: &str, at: usize) -> bool {
+    let line_start = text[..at].rfind('\n').map_or(0, |index| index + 1);
+    let line = &text.as_bytes()[line_start..at];
+    let mut index = 0;
+    while index < line.len() {
+        if line[index] == b'%' {
+            let mut backslashes = 0;
+            let mut back = index;
+            while back > 0 && line[back - 1] == b'\\' {
+                backslashes += 1;
+                back -= 1;
+            }
+            if backslashes % 2 == 0 {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Removes every `\begin{name}` to the matching `\end{name}`, both included.
+fn remove_environment(text: &mut String, name: &str) {
+    let open = format!("\\begin{{{name}}}");
+    let close = format!("\\end{{{name}}}");
+    while let Some(start) = text.find(&open) {
+        let Some(relative) = text[start..].find(&close) else {
+            return;
+        };
+        let end = start + relative + close.len();
+        text.replace_range(start..end, "");
+    }
+}
+
+/// Removes every `\command`, with the bracketed argument right after it when there is one.
+fn remove_command(text: &mut String, command: &str) {
+    let needle = format!("\\{command}");
+    let mut from = 0;
+    while let Some(relative) = text[from..].find(&needle) {
+        let start = from + relative;
+        let mut end = start + needle.len();
+        if let Some(rest) = text[end..].strip_prefix('[')
+            && let Some(close) = rest.find(']')
+        {
+            end += 1 + close + 1;
+        }
+        text.replace_range(start..end, "");
+        from = start;
+    }
+}
+
+/// Converts the flattened source with pandoc and returns the docx bytes.
+fn pandoc_docx(
+    pandoc: &str,
+    source: &str,
+    root: &Path,
+    bibliography: Option<&Path>,
+    csl: Option<&Path>,
+) -> Result<Vec<u8>, String> {
+    let mut command = Command::new(pandoc);
+    command
+        .arg("--from=latex")
+        .arg("--to=docx")
+        .arg("--citeproc")
+        .arg("--output=-")
+        .current_dir(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(path) = bibliography {
+        command.arg(format!("--bibliography={}", absolute(path).display()));
+    }
+    if let Some(path) = csl {
+        command.arg(format!("--csl={}", absolute(path).display()));
+    }
+    let mut child = command.spawn().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            format!("找不到 pandoc（{pandoc}）。安装 pandoc 后用 --pandoc 指定路径。")
+        } else {
+            format!("无法运行 pandoc（{pandoc}）：{error}")
+        }
+    })?;
+    let written = {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        stdin.write_all(source.as_bytes())
+    };
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("等待 pandoc 失败：{error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let prefix = match &written {
+            Ok(()) => "pandoc 执行失败".to_owned(),
+            Err(error) => format!("把 LaTeX 交给 pandoc 失败：{error}"),
+        };
+        return Err(format!("{prefix}：\n{}", stderr.trim()));
+    }
+    written.map_err(|error| format!("把 LaTeX 交给 pandoc 失败：{error}"))?;
+    if output.stdout.is_empty() {
+        return Err("pandoc 没有输出 docx".to_owned());
+    }
+    Ok(output.stdout)
+}
+
+/// Resolves a path the user gave against the process's working directory, so pandoc runs in the
+/// main file's directory without losing it.
+fn absolute(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    std::env::current_dir()
+        .map(|directory| directory.join(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("mathtype-docx-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a temporary directory");
+        directory
+    }
+
+    #[test]
+    fn input_files_expand_relative_to_the_main_file() {
+        let directory = temp_dir("inputs");
+        std::fs::create_dir_all(directory.join("sections")).expect("a sections directory");
+        std::fs::write(
+            directory.join("sections/one.tex"),
+            "A\\input{sections/two}B",
+        )
+        .expect("a section");
+        std::fs::write(directory.join("sections/two.tex"), "TWO").expect("a nested section");
+        let source = "\\begin{document}start \\input{sections/one} end\\end{document}";
+        let flattened = flatten(source, &directory).expect("a flattened body");
+        assert!(
+            flattened.contains("start ATWOB end"),
+            "nested inputs expand in place: {flattened}"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn the_parts_a_word_draft_does_not_keep_are_removed() {
+        let source = "preamble\n\\begin{document}\n\
+                      \\begin{titlepage}cover\\end{titlepage}\n\
+                      \\tableofcontents\n\\newpage\n\
+                      body text\n\
+                      \\printbibliography[heading=none]\n\
+                      \\end{document}\nepilogue";
+        let flattened = flatten(source, Path::new(".")).expect("a flattened body");
+        for removed in [
+            "preamble",
+            "cover",
+            "tableofcontents",
+            "newpage",
+            "printbibliography",
+        ] {
+            assert!(
+                !flattened.contains(removed),
+                "{removed} is not in a draft: {flattened}"
+            );
+        }
+        assert!(flattened.contains("body text"), "{flattened}");
+        assert!(!flattened.contains("epilogue"), "{flattened}");
+    }
+
+    #[test]
+    fn diffmark_becomes_a_highlight() {
+        let flattened = flatten(
+            "\\begin{document}\\diffmark{new} x\\end{document}",
+            Path::new("."),
+        )
+        .expect("a flattened body");
+        assert!(flattened.contains("\\hl{new}"), "{flattened}");
+        assert!(!flattened.contains("diffmark"), "{flattened}");
+    }
+
+    #[test]
+    fn a_commented_input_is_not_read() {
+        let directory = temp_dir("commented");
+        std::fs::write(directory.join("real.tex"), "REAL").expect("an included file");
+        let source = "% \\input{sections/absent}\n\\input{real}";
+        let flattened = flatten(source, &directory).expect("a flattened body");
+        assert!(flattened.contains("REAL"), "{flattened}");
+        assert!(
+            flattened.contains("\\input{sections/absent}"),
+            "the commented include stays as it was: {flattened}"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn an_escaped_percent_does_not_comment_out_an_input() {
+        let directory = temp_dir("escaped-percent");
+        std::fs::write(directory.join("real.tex"), "REAL").expect("an included file");
+        let flattened = flatten("50\\% \\input{real}", &directory).expect("a flattened body");
+        assert!(flattened.contains("REAL"), "{flattened}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_missing_input_names_the_file() {
+        let directory = temp_dir("missing");
+        let error = flatten("\\input{sections/absent}", &directory)
+            .expect_err("a missing input is an error");
+        assert!(error.contains("sections/absent.tex"), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_cycle_is_reported_instead_of_looping() {
+        let directory = temp_dir("cycle");
+        std::fs::write(directory.join("loop.tex"), "\\input{loop}").expect("a self reference");
+        let error = flatten("\\input{loop}", &directory).expect_err("a cycle is an error");
+        assert!(error.contains("循环引用"), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+}

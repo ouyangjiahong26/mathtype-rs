@@ -1146,6 +1146,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 name = "mathtype"
 version = "0.2.0"
 dependencies = [
+ "cfb",
  "ctrlc",
  "eframe",
  "egui",
@@ -1317,6 +1318,7 @@ dependencies = [
  "cfb",
  "mt-core",
  "mt-tex",
+ "uuid",
 ]
 
 [[package]]
