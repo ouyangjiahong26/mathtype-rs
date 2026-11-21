@@ -33,11 +33,22 @@ struct Laid {
     w: f64,
     h: f64,
     d: f64,
+    /// How far past `w` a superscript must start so that it clears the glyph's ink, in points.
+    ///
+    /// Only a box laid out from a single glyph carries one; every composition reports zero,
+    /// which leaves a superscript at the advance width as before.
+    italic_correction: f64,
 }
 
 impl Laid {
     fn new(node: Box, w: f64, h: f64, d: f64) -> Self {
-        Self { node, w, h, d }
+        Self {
+            node,
+            w,
+            h,
+            d,
+            italic_correction: 0.0,
+        }
     }
 }
 
@@ -544,7 +555,9 @@ fn glyph_leaf(ch: char, font: Font, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         yscale: 1.0,
         variant: 0,
     };
-    leaf(glyph, advance, height, depth)
+    let mut laid = leaf(glyph, advance, height, depth);
+    laid.italic_correction = ctx.metrics.italic_correction(ch, font) * size;
+    laid
 }
 
 fn layout_char(character: Char, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
@@ -1304,7 +1317,8 @@ fn operator_scale(node: &Node, limits: bool) -> f64 {
 /// lowered below the base depth by [`SUBSCRIPT_OFFSET`]. With `anchor_sup`, a superscript is raised
 /// further to clear the base's top by [`SCRIPT_MIN_GAP`]. When both exist the superscript is raised
 /// further if it would otherwise collide with the subscript. Scripts are laid out one level deeper
-/// and start [`SCRIPT_KERN`] after the base.
+/// and start [`SCRIPT_KERN`] after the base; a superscript starts one more italic correction
+/// further, so it clears ink that overhangs the base's advance.
 fn attach_scripts(
     base: Laid,
     sub: Option<Laid>,
@@ -1336,11 +1350,18 @@ fn attach_scripts(
     }
 
     let script_x = ox + base.w + kern;
+    // A superscript keeps clear of ink that overhangs the base's advance. A correction never
+    // pulls it back over the base, so a face that states none, or a negative one, moves nothing.
+    let sup_shift = if sup.is_some() {
+        base.italic_correction.max(0.0)
+    } else {
+        0.0
+    };
     let widest = sub
         .as_ref()
         .map_or(0.0, |laid| laid.w)
         .max(sup.as_ref().map_or(0.0, |laid| laid.w));
-    let width = base.w + kern + widest;
+    let width = base.w + kern + sup_shift + widest;
     let mut height = base.h;
     let mut depth = base.d;
     let mut items = Vec::new();
@@ -1356,7 +1377,7 @@ fn attach_scripts(
     }
     if let Some(sup) = sup {
         let mut node = sup.node;
-        place(&mut node, &ctx.slot(2), script_x, oy - raise);
+        place(&mut node, &ctx.slot(2), script_x + sup_shift, oy - raise);
         height = height.max(raise + sup.h);
         depth = depth.max(sup.d - raise);
         items.push(node);

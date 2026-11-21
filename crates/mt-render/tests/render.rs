@@ -1,7 +1,7 @@
 //! Output tests: real properties of the PNG and EPS a laid-out equation produces.
 
 use mt_core::{Class, Delim, Font, Math, Matrix, Node, Scripts};
-use mt_layout::{ApproxMetrics, Box as LBox, LayoutStyle, layout};
+use mt_layout::{ApproxMetrics, Box as LBox, FontMetrics, LayoutStyle, constants as c, layout};
 use mt_render::metrics::{FaceMetrics, Faces, MATH_FONT};
 use mt_render::{
     Image, RenderError, RenderOptions, image_bounds, image_size, render, render_eps, render_png,
@@ -551,6 +551,46 @@ fn glyph_shape(tree: &LBox, ch: char) -> Option<(f64, f64, u16)> {
         }
     });
     found
+}
+
+#[test]
+fn a_superscript_clears_the_drawn_glyphs_italic_correction() {
+    // Real layout over the bundled math face: the superscript starts one MATH italic correction
+    // past the advance of the glyph the base box actually carries, so the metric the metrics
+    // layer reports and the glyph the layout draws agree.
+    let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled math font parses");
+    let style = LayoutStyle::display(10.0);
+    let tree = layout(
+        &Math::new(superscript(Node::variable('F'), digit('2'))),
+        &metrics,
+        &style,
+    );
+    let mut base = None;
+    let mut sup = None;
+    tree.visit(&mut |node| {
+        if let LBox::Glyph {
+            ch, font, x, size, ..
+        } = node
+        {
+            if *ch == '\u{1D439}' {
+                base = Some((*ch, *font, *x, *size));
+            } else if *ch == '2' {
+                sup = Some(*x);
+            }
+        }
+    });
+    let (ch, font, base_x, size) = base.expect("the italic F");
+    let correction = metrics.italic_correction(ch, font) * size;
+    assert!(
+        (correction - 1.34).abs() < 1e-9,
+        "F correction was {correction}"
+    );
+    let expected = base_x + metrics.advance(ch, font) * size + correction + c::SCRIPT_KERN * size;
+    let sup_x = sup.expect("the superscript");
+    assert!(
+        (sup_x - expected).abs() < 1e-9,
+        "the superscript starts at {sup_x}, expected {expected}"
+    );
 }
 
 #[test]

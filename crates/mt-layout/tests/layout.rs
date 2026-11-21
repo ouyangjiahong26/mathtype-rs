@@ -539,6 +539,111 @@ fn a_superscript_on_an_ordinary_base_stays_centred() {
     close(glyph(&boxes, '2').y, -3.75);
 }
 
+/// Metrics in which the italic capital's ink overhangs its advance, like a Times italic `F`.
+struct OverhangingCapital;
+
+impl FontMetrics for OverhangingCapital {
+    fn advance(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.advance(ch, font)
+    }
+
+    fn height(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.height(ch, font)
+    }
+
+    fn depth(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.depth(ch, font)
+    }
+
+    fn italic_correction(&self, ch: char, _font: Font) -> f64 {
+        match math_base(ch) {
+            Some('F') => 0.06,
+            // A face can state a correction that would pull the superscript back; layout clamps
+            // it so the script never moves left over the base.
+            Some('G') => -0.04,
+            _ => 0.0,
+        }
+    }
+}
+
+#[test]
+fn a_superscript_clears_the_base_italic_correction() {
+    // The superscript starts one italic correction past the base's advance; the subscript keeps
+    // its place under the advance, where its own descender hangs.
+    let boxes = lay_with(
+        Node::Scripts(Box::new(Scripts::attach(
+            Node::variable('F'),
+            Some(Node::variable('j')),
+            Some(Node::variable('2')),
+        ))),
+        &OverhangingCapital,
+    );
+    let advance = 0.7 * 10.0;
+    let kern = c::SCRIPT_KERN * 10.0;
+    close(glyph(&boxes, '2').x, advance + 0.06 * 10.0 + kern);
+    close(glyph(&boxes, 'j').x, advance + kern);
+}
+
+#[test]
+fn a_subscript_alone_keeps_the_base_advance() {
+    // Without a superscript there is nothing the correction has to clear, so the width and the
+    // subscript stay at the advance width.
+    let plain = lay_with(Node::variable('F'), &OverhangingCapital);
+    let boxes = lay_with(
+        Node::Scripts(Box::new(Scripts::attach(
+            Node::variable('F'),
+            Some(Node::variable('j')),
+            None,
+        ))),
+        &OverhangingCapital,
+    );
+    let kern = c::SCRIPT_KERN * 10.0;
+    close(glyph(&boxes, 'j').x, 0.7 * 10.0 + kern);
+    close(
+        boxes.width(),
+        plain.width() + kern + ApproxMetrics.advance('j', Font::Italic) * 7.0,
+    );
+}
+
+#[test]
+fn a_negative_correction_does_not_pull_the_superscript_back() {
+    // The correction only ever opens a gap: a face that states a negative one moves nothing.
+    let boxes = lay_with(
+        Node::Scripts(Box::new(Scripts::attach(
+            Node::variable('G'),
+            None,
+            Some(Node::variable('2')),
+        ))),
+        &OverhangingCapital,
+    );
+    close(glyph(&boxes, '2').x, 0.7 * 10.0 + c::SCRIPT_KERN * 10.0);
+    close(
+        boxes.width(),
+        0.7 * 10.0 + c::SCRIPT_KERN * 10.0 + ApproxMetrics.advance('2', Font::Upright) * 7.0,
+    );
+}
+
+#[test]
+fn an_italic_correction_widens_the_scripted_box() {
+    // Material after the scripted element must not be pulled over the shifted superscript.
+    let plain = lay_with(Node::variable('F'), &OverhangingCapital);
+    let boxes = lay_with(
+        Node::Scripts(Box::new(Scripts::attach(
+            Node::variable('F'),
+            None,
+            Some(Node::variable('2')),
+        ))),
+        &OverhangingCapital,
+    );
+    close(
+        boxes.width(),
+        plain.width()
+            + 0.06 * 10.0
+            + c::SCRIPT_KERN * 10.0
+            + ApproxMetrics.advance('2', Font::Upright) * 7.0,
+    );
+}
+
 #[test]
 fn a_paren_fence_past_the_threshold_anchors_its_superscript() {
     // The rule keys off the base box's height, not off the kind of node it is. A delimiter is
