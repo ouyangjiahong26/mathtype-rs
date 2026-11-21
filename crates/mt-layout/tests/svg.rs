@@ -354,3 +354,29 @@ fn a_stroked_delimiter_previews_square_capped_lines() {
     assert_eq!(svg.matches("stroke-linecap=\"square\"").count(), 2);
     assert!(!svg.contains('\u{27E8}'));
 }
+
+#[test]
+fn a_fences_glyph_names_the_fences_family_in_svg() {
+    // A Fences codepoint is that face's own letter, so the text element must name the face
+    // instead of the math-font stack.
+    let glyph = LBox::HBox {
+        items: vec![LBox::Glyph {
+            ch: '4',
+            font: Font::Fences,
+            x: 0.0,
+            y: 0.0,
+            size: 10.0,
+            yscale: 1.0,
+            xscale: 1.0,
+            variant: 0,
+        }],
+        width: 6.0,
+        height: 2.0,
+        depth: 1.0,
+    };
+    let svg = to_svg(&glyph, &style());
+    assert!(
+        svg.contains("font-family=\"Fences\">4</text>"),
+        "the Fences glyph names its face: {svg}"
+    );
+}

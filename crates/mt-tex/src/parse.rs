@@ -360,6 +360,18 @@ impl Parser {
         if sub.is_none() && sup.is_none() {
             return Ok(base);
         }
+        // TeX gives `\underbrace` and `\overbrace` the limit positions, so their scripts are
+        // the label outside the brace rather than corner scripts.
+        if let Node::Accent(accent) = &base {
+            if matches!(accent.kind, AccentKind::OverBrace | AccentKind::UnderBrace) {
+                return Ok(Node::Limits(Box::new(Limits {
+                    base,
+                    under: sub,
+                    over: sup,
+                    align: Side::Center,
+                })));
+            }
+        }
         Ok(Node::Scripts(Box::new(Scripts { base, sub, sup })))
     }
 

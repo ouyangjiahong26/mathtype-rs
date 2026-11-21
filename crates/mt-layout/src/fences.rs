@@ -108,6 +108,24 @@ impl Parts {
     }
 }
 
+/// The Fences face's horizontal brace glyphs, narrowest first: under, then over.
+///
+/// Each member is a complete brace whose straight runs lengthen with its width, so a base is
+/// covered by picking the narrowest one that reaches it rather than by stretching the smallest.
+const HORIZONTAL_BRACES: [[char; 7]; 2] = [
+    ['0', '1', '2', '3', '4', ':', ';'],
+    ['5', '6', '7', '8', '9', '<', '='],
+];
+
+/// The Fences face's horizontal brace glyphs, narrowest first for the side asked for.
+pub(crate) fn horizontal_braces(under: bool) -> [char; 7] {
+    if under {
+        HORIZONTAL_BRACES[0]
+    } else {
+        HORIZONTAL_BRACES[1]
+    }
+}
+
 /// The face the pieces of the delimiter `ch` live in.
 ///
 /// MathType draws parentheses, brackets and braces from the Symbol face's extended glyphs, and

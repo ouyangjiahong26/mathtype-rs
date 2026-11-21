@@ -1,6 +1,6 @@
 //! Output tests: real properties of the PNG and EPS a laid-out equation produces.
 
-use mt_core::{Class, Delim, Font, Math, Matrix, Node, Scripts};
+use mt_core::{Accent, AccentKind, Class, Delim, Font, Math, Matrix, Node, Scripts};
 use mt_layout::{ApproxMetrics, Box as LBox, FontMetrics, LayoutStyle, constants as c, layout};
 use mt_render::metrics::{FaceMetrics, Faces, MATH_FONT};
 use mt_render::{
@@ -407,6 +407,7 @@ fn a_glyph_at_ten_points_starts_near_that_column() {
         y: 0.0,
         size: 10.0,
         yscale: 1.0,
+        xscale: 1.0,
         variant: 0,
     };
     let tree = LBox::HBox {
@@ -443,6 +444,7 @@ fn glyph_ink_beyond_the_advance_grows_the_image() {
         y: 0.0,
         size: 10.0,
         yscale: 1.0,
+        xscale: 1.0,
         variant: 0,
     };
     // A deliberately too-narrow enclosing box: the glyph is wider than its advance.
@@ -627,4 +629,47 @@ fn a_growing_radical_takes_a_size_variant_instead_of_stretching_its_strokes() {
 fn render_error_displays() {
     let error = RenderError::Png("boom".to_owned());
     assert!(error.to_string().contains("boom"));
+}
+
+#[test]
+fn a_horizontal_brace_takes_a_prepared_shape_near_the_base_width() {
+    // Latin Modern Math carries prepared wider shapes for the brace, so the accent reaches a wide
+    // base by stepping to one of them instead of stretching the smallest shape by a large factor.
+    let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled font parses");
+    let mut matrix = Matrix::empty(1, 2);
+    matrix.rows[0][0] = Node::variable('V');
+    matrix.rows[0][1] = Node::variable('0');
+    let tree = layout(
+        &Math::new(Node::Accent(Box::new(Accent {
+            kind: AccentKind::UnderBrace,
+            base: Node::Matrix(Box::new(matrix)),
+            under: true,
+        }))),
+        &metrics,
+        &style(),
+    );
+    let mut brace = None;
+    tree.visit(&mut |node| {
+        if let LBox::Glyph {
+            ch,
+            variant,
+            xscale,
+            ..
+        } = node
+        {
+            if *ch == '\u{23DF}' {
+                brace = Some((*variant, *xscale));
+            }
+        }
+    });
+    let (variant, xscale) = brace.expect("the brace is drawn");
+    assert!(
+        variant > 0,
+        "a prepared wider shape is used, not the base one"
+    );
+    assert_eq!(
+        xscale, 1.0,
+        "a prepared shape covers the base without stretching"
+    );
+    assert!(tree.width() > 10.0, "the base is wider than one em");
 }

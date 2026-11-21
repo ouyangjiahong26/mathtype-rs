@@ -213,6 +213,9 @@ fn latex_cases() -> Vec<Case> {
         "\\overline{xy}\\underline{xy}",
         "\\overbrace{xy}^{n}",
         "\\underbrace{xy}_{n}",
+        "\\underbrace{\\begin{bmatrix}V & 0 \\\\ 0 & I\\end{bmatrix}}_{T}",
+        "\\underbrace{x}_{}",
+        "\\underbrace{x}_{y^2}",
         "\\overset{!}{=}",
         "\\begin{matrix}a&b\\\\c&d\\end{matrix}",
         "\\begin{pmatrix}1&0\\\\0&1\\end{pmatrix}",
@@ -1912,5 +1915,141 @@ fn stacked_limits_carry_the_script_size() {
     assert!(
         holds(&integral, &template),
         "an integral's stacked limits carry the script size: {integral:02x?}"
+    );
+}
+
+#[test]
+fn a_labelled_horizontal_brace_is_written_as_math_types_brace_template() {
+    let math = Math::new(limits(
+        accent(AccentKind::UnderBrace, Node::variable('x'), true),
+        Some(Node::variable('T')),
+        None,
+    ));
+    let bytes = write_bare(&math);
+
+    // Template 24, variation 0: the brace under its main slot, with the label in the small slot.
+    let records = [
+        0x03, 0x00, 0x18, 0x00, 0x00, // template 24, variation 0
+        0x01, 0x00, // main slot line
+        0x02, 0x00, 0x83, 0x78, 0x00, // `x`
+        0x00, // end of the main slot
+        0x0B, // the small slot is written at subscript size
+        0x01, 0x00, // small slot line
+        0x02, 0x00, 0x83, 0x54, 0x00, // `T`
+        0x00, // end of the small slot
+        0x02, 0x00, 0x96, 0xDF, 0x23, 0x00, // the brace character, in the expansion face
+        0x0A, // back to full size after the template
+        0x00, // end of the template
+    ];
+    assert!(
+        bytes.windows(records.len()).any(|window| window == records),
+        "the labelled brace is the brace template with its small slot: {bytes:02x?}"
+    );
+
+    let read = parse_bare(&bytes).expect("the stream reads");
+    assert_eq!(
+        read.body,
+        Node::row([limits(
+            accent(AccentKind::UnderBrace, Node::variable('x'), true),
+            Some(Node::variable('T')),
+            None,
+        )])
+    );
+}
+
+#[test]
+fn a_script_on_a_brace_accent_is_written_as_the_small_slot() {
+    let math = Math::new(scripts(
+        accent(AccentKind::UnderBrace, Node::variable('x'), true),
+        Some(Node::variable('T')),
+        None,
+    ));
+    let bytes = write_bare(&math);
+    assert!(
+        bytes
+            .windows(4)
+            .any(|window| window == [0x03, 0x00, 0x18, 0x00]),
+        "a subscript on an underbrace is written as the brace's small slot: {bytes:02x?}"
+    );
+
+    let read = parse_bare(&bytes).expect("the stream reads");
+    assert_eq!(
+        read.body,
+        Node::row([limits(
+            accent(AccentKind::UnderBrace, Node::variable('x'), true),
+            Some(Node::variable('T')),
+            None,
+        )])
+    );
+}
+
+#[test]
+fn an_overbrace_label_uses_the_upper_variation() {
+    let math = Math::new(limits(
+        accent(AccentKind::OverBrace, Node::variable('x'), false),
+        None,
+        Some(Node::variable('T')),
+    ));
+    let bytes = write_bare(&math);
+    assert!(
+        bytes
+            .windows(4)
+            .any(|window| window == [0x03, 0x00, 0x18, 0x01]),
+        "an overbrace label is written with variation 1: {bytes:02x?}"
+    );
+}
+
+#[test]
+fn a_labelled_horizontal_bracket_uses_its_own_template() {
+    let math = Math::new(limits(
+        accent(AccentKind::UnderBracket, Node::variable('x'), true),
+        Some(Node::variable('T')),
+        None,
+    ));
+    let bytes = write_bare(&math);
+    assert!(
+        bytes
+            .windows(4)
+            .any(|window| window == [0x03, 0x00, 0x19, 0x00]),
+        "a horizontal bracket is template 25: {bytes:02x?}"
+    );
+    let read = parse_bare(&bytes).expect("the stream reads");
+    assert_eq!(
+        read.body,
+        Node::row([limits(
+            accent(AccentKind::UnderBracket, Node::variable('x'), true),
+            Some(Node::variable('T')),
+            None,
+        )])
+    );
+}
+
+#[test]
+fn an_empty_brace_label_keeps_the_limits_template() {
+    // A drawn but empty label has no small-slot form, so it stays a limit around the brace.
+    let math = mt_tex::parse("\\underbrace{x}_{}").unwrap();
+    let bytes = write_bare(&math);
+    assert!(
+        bytes.windows(3).any(|window| window == [0x03, 0x00, 0x17]),
+        "the empty label is written through the limits template: {bytes:02x?}"
+    );
+    let read = parse_bare(&bytes).expect("the stream reads");
+    assert_eq!(
+        write_bare(&read),
+        bytes,
+        "the read-back writes the same bytes"
+    );
+}
+
+#[test]
+fn a_script_inside_a_brace_label_steps_down_from_the_label_size() {
+    let math = mt_tex::parse("\\underbrace{x}_{y^2}").unwrap();
+    let bytes = write_bare(&math);
+    // Superscript template 28, then the sub-subscript size record, inside the small slot.
+    assert!(
+        bytes
+            .windows(6)
+            .any(|window| window == [0x03, 0x00, 0x1C, 0x00, 0x00, 0x0C]),
+        "a script inside the label is set one size below the label: {bytes:02x?}"
     );
 }

@@ -815,3 +815,68 @@ fn a_character_run_takes_its_class_from_the_character() {
         math(face('∑', Class::Op, Font::Bold))
     );
 }
+
+#[test]
+fn a_limit_that_is_only_a_brace_character_reads_as_a_brace_accent() {
+    // pandoc writes `\underbrace{x}` as a limit whose lower material is the brace character
+    // itself, not as a group character.
+    let markup = "<m:limLow><m:e><m:r><m:t>x</m:t></m:r></m:e><m:lim><m:r><m:t>⏟</m:t></m:r></m:lim></m:limLow>";
+    assert_eq!(
+        parse(&document(markup)).unwrap(),
+        math(Node::Accent(Box::new(Accent {
+            kind: AccentKind::UnderBrace,
+            base: variable('x'),
+            under: true,
+        })))
+    );
+
+    let markup = "<m:limUpp><m:e><m:r><m:t>x</m:t></m:r></m:e><m:lim><m:r><m:t>⏞</m:t></m:r></m:lim></m:limUpp>";
+    assert_eq!(
+        parse(&document(markup)).unwrap(),
+        math(Node::Accent(Box::new(Accent {
+            kind: AccentKind::OverBrace,
+            base: variable('x'),
+            under: false,
+        })))
+    );
+}
+
+#[test]
+fn a_labelled_brace_limit_keeps_the_label_outside_the_accent() {
+    // pandoc's form of `\underbrace{x}_{T}`: an outer limit whose lower material is the label,
+    // around an inner limit whose lower material is the brace character.
+    let markup = "<m:limLow><m:e><m:limLow><m:e><m:r><m:t>x</m:t></m:r></m:e><m:lim><m:r><m:t>⏟</m:t></m:r></m:lim></m:limLow></m:e><m:lim><m:r><m:t>T</m:t></m:r></m:lim></m:limLow>";
+    assert_eq!(
+        parse(&document(markup)).unwrap(),
+        math(Node::Limits(Box::new(Limits {
+            base: Node::Accent(Box::new(Accent {
+                kind: AccentKind::UnderBrace,
+                base: variable('x'),
+                under: true,
+            })),
+            under: Some(variable('T')),
+            over: None,
+            align: Side::Center,
+        })))
+    );
+}
+
+#[test]
+fn a_brace_under_both_of_its_limits_reads_as_the_accent() {
+    // The lower material is the brace character while the upper label rides in a sibling
+    // `m:limUpp`, the shape this crate writes for a braced limit with material on both sides.
+    let markup = "<m:limLow><m:e><m:limUpp><m:e><m:r><m:t>x</m:t></m:r></m:e><m:lim><m:r><m:t>T</m:t></m:r></m:lim></m:limUpp></m:e><m:lim><m:r><m:t>⏟</m:t></m:r></m:lim></m:limLow>";
+    assert_eq!(
+        parse(&document(markup)).unwrap(),
+        math(Node::Limits(Box::new(Limits {
+            base: Node::Accent(Box::new(Accent {
+                kind: AccentKind::UnderBrace,
+                base: variable('x'),
+                under: true,
+            })),
+            under: None,
+            over: Some(variable('T')),
+            align: Side::Center,
+        })))
+    );
+}

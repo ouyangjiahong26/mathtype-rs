@@ -611,6 +611,7 @@ fn glyph_leaf(ch: char, font: Font, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         y: oy,
         size,
         yscale: 1.0,
+        xscale: 1.0,
         variant: 0,
     };
     let mut laid = leaf(glyph, advance, height, depth);
@@ -854,6 +855,7 @@ fn fitted_leaf(ch: char, font: Font, fitted: &Fitted, x: f64, y: f64) -> Box {
         y,
         size: fitted.size,
         yscale: fitted.yscale,
+        xscale: 1.0,
         variant: fitted.variant,
     };
     leaf(glyph, fitted.advance, fitted.h, fitted.d).node
@@ -2311,6 +2313,40 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         accent_w = width;
         accent_lower = lower;
         accent_upper = upper;
+    } else if matches!(
+        accent.kind,
+        AccentKind::OverBrace
+            | AccentKind::UnderBrace
+            | AccentKind::OverBracket
+            | AccentKind::UnderBracket
+    ) {
+        // A horizontal brace spans its base. Its ink, not its baseline, sits one accent gap from
+        // the base's ink.
+        let fit = fit_horizontal_brace(ctx, accent.kind, base.w);
+        let y = if over {
+            -(base.h + gap) + fit.lower
+        } else {
+            base.d + gap + fit.upper
+        };
+        accent_node = leaf(
+            Box::Glyph {
+                ch: fit.ch,
+                font: fit.font,
+                x: 0.0,
+                y: oy + y,
+                size,
+                yscale: 1.0,
+                xscale: fit.xscale,
+                variant: fit.variant,
+            },
+            fit.advance,
+            fit.upper.max(0.0),
+            (-fit.lower).max(0.0),
+        )
+        .node;
+        accent_w = fit.advance;
+        accent_lower = fit.lower;
+        accent_upper = fit.upper;
     } else {
         let ch = accent_glyph(accent.kind).unwrap_or('~');
         let natural = ctx.metrics.advance(ch, font) * size;
@@ -2345,6 +2381,7 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
             y: oy + y,
             size: size * scale,
             yscale: 1.0,
+            xscale: 1.0,
             variant: 0,
         };
         accent_node = leaf(glyph, w, upper.max(0.0), (-lower).max(0.0)).node;
@@ -2394,6 +2431,102 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     );
     laid.script_top = script_top;
     laid
+}
+
+/// A horizontal brace accent widened to cover its base.
+struct BraceFit {
+    ch: char,
+    font: Font,
+    /// Advance width in points, after any horizontal stretch.
+    advance: f64,
+    /// Signed ink bounds relative to the glyph's baseline, in points, like `ink_bounds`.
+    lower: f64,
+    upper: f64,
+    /// Horizontal stretch applied to the chosen glyph.
+    xscale: f64,
+    /// Horizontal size variant the face supplied, 0 for the base shape.
+    variant: u16,
+}
+
+/// Widen a brace-like accent to cover `target` points.
+///
+/// MathType's Fences face carries the horizontal braces as a family of complete glyphs, and a
+/// math font carries horizontal size variants of the brace character. The narrowest shape that
+/// covers the target is drawn as it is, so its stroke keeps the weight the face gave it; a base
+/// wider than every shape stretches the widest one.
+fn fit_horizontal_brace(ctx: &Ctx, kind: AccentKind, target: f64) -> BraceFit {
+    let size = ctx.size();
+    let under = matches!(kind, AccentKind::UnderBrace | AccentKind::UnderBracket);
+    if matches!(kind, AccentKind::OverBrace | AccentKind::UnderBrace) {
+        let mut family = Vec::new();
+        for candidate in crate::fences::horizontal_braces(under) {
+            if let Some(piece) = ctx.metrics.fence_piece(PieceFace::Fences, candidate) {
+                family.push(BraceFit {
+                    ch: candidate,
+                    font: Font::Fences,
+                    advance: piece.advance * size,
+                    lower: -piece.depth * size,
+                    upper: piece.height * size,
+                    xscale: 1.0,
+                    variant: 0,
+                });
+            }
+        }
+        if !family.is_empty() {
+            return fit_closest(family, target);
+        }
+    }
+    let font = ctx.font_override.unwrap_or(Font::Upright);
+    let ch = accent_glyph(kind).unwrap_or('~');
+    let (lower, upper) = ctx.metrics.ink_bounds(ch, font);
+    let mut shapes = vec![BraceFit {
+        ch,
+        font,
+        advance: ctx.metrics.advance(ch, font) * size,
+        lower: lower * size,
+        upper: upper * size,
+        xscale: 1.0,
+        variant: 0,
+    }];
+    for level in 1..=ctx.metrics.horizontal_variant_count(ch, font) {
+        let Some(entry) = ctx.metrics.horizontal_variant(ch, font, level) else {
+            continue;
+        };
+        let (lower, upper) = match ctx.metrics.horizontal_variant_ink_bounds(ch, font, level) {
+            Some((lo, up)) => (lo * size, up * size),
+            // A face that reports only clamped extents still sizes the brace; the gap then grows
+            // by however far its ink sits from the baseline.
+            None => (-entry.depth * size, entry.height * size),
+        };
+        shapes.push(BraceFit {
+            ch,
+            font,
+            advance: entry.advance * size,
+            lower,
+            upper,
+            xscale: 1.0,
+            variant: level,
+        });
+    }
+    fit_closest(shapes, target)
+}
+
+/// The narrowest shape among `shapes` that covers `target`, stretched when none does.
+///
+/// Prepared shapes are drawn as they are so their strokes keep the weight the face gave them.
+/// Only a base wider than every shape is covered by stretching the widest one.
+fn fit_closest(mut shapes: Vec<BraceFit>, target: f64) -> BraceFit {
+    shapes.sort_by(|a, b| a.advance.total_cmp(&b.advance));
+    let pick = shapes
+        .iter()
+        .position(|shape| shape.advance >= target)
+        .unwrap_or(shapes.len() - 1);
+    let mut chosen = shapes.swap_remove(pick);
+    if chosen.advance > 0.0 && chosen.advance < target {
+        chosen.xscale = target / chosen.advance;
+        chosen.advance = target;
+    }
+    chosen
 }
 
 /// The glyph an accent is drawn with.

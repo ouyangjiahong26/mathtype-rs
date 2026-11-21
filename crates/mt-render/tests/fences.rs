@@ -5,7 +5,7 @@
 //! backends produce: which pieces a delimiter is made of, that the stroke keeps its width however
 //! tall the assembly is, and that a missing Symbol face falls back to the stretched glyph.
 
-use mt_core::{Class, Delim, Fence, Font, Frac, Math, Matrix, Node, Scripts};
+use mt_core::{Accent, AccentKind, Class, Delim, Fence, Font, Frac, Math, Matrix, Node, Scripts};
 use mt_layout::{Box as LBox, FontMetrics, LayoutStyle, PieceFace, layout};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
 use mt_render::{RenderOptions, render, render_emf, render_svg};
@@ -563,4 +563,46 @@ fn a_left_delimiter_bearing_does_not_widen_the_fence() {
             2.0 * cell + body_width
         );
     }
+}
+
+#[test]
+fn a_horizontal_brace_prefers_the_fences_family() {
+    let metrics = FaceMetrics::load();
+    if metrics
+        .faces()
+        .piece_glyph(PieceFace::Fences, '0')
+        .is_none()
+    {
+        eprintln!("skipping: no Fences face in this environment");
+        return;
+    }
+    let tree = layout(
+        &Math::new(Node::Accent(Box::new(Accent {
+            kind: AccentKind::UnderBrace,
+            base: Node::row(['a', 'a', 'a', 'a', 'a'].map(Node::variable)),
+            under: true,
+        }))),
+        &metrics,
+        &style(12.0),
+    );
+    let mut brace = None;
+    tree.visit(&mut |node| {
+        if let LBox::Glyph {
+            ch, font, xscale, ..
+        } = node
+        {
+            if *font == Font::Fences {
+                brace = Some((*ch, *xscale));
+            }
+        }
+    });
+    let (ch, xscale) = brace.expect("the brace is drawn from the Fences face");
+    assert!(
+        matches!(ch, '0'..='4' | ':' | ';'),
+        "an underbrace uses the bottom family: {ch:?}"
+    );
+    assert!(
+        xscale > 1.0,
+        "the body is wider than the widest family member"
+    );
 }

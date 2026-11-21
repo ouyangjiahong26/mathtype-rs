@@ -2492,9 +2492,10 @@ fn draw_boxes(
             y,
             size,
             yscale,
+            xscale,
             variant,
         } => {
-            if *yscale == 1.0 && *variant == 0 {
+            if *yscale == 1.0 && *xscale == 1.0 && *variant == 0 {
                 let position =
                     origin + Vec2::new(*x as f32, (*y - metrics.ascender() * *size) as f32);
                 // The canvas font stack is Latin Modern only; exports take the face from `font`.
@@ -2502,7 +2503,8 @@ fn draw_boxes(
                 painter.text(position, Align2::LEFT_TOP, ch, font_id(*size), color);
             } else {
                 draw_grown_glyph(
-                    painter, *ch, *font, *x, *y, *size, *yscale, *variant, metrics, color, origin,
+                    painter, *ch, *font, *x, *y, *size, *yscale, *xscale, *variant, metrics, color,
+                    origin,
                 );
             }
         }
@@ -2550,6 +2552,7 @@ fn draw_grown_glyph(
     y: f64,
     size: f64,
     yscale: f64,
+    xscale: f64,
     variant: u16,
     metrics: &FaceMetrics,
     color: Color32,
@@ -2563,6 +2566,7 @@ fn draw_grown_glyph(
         variant,
         (size * 100.0).round() as i64,
         (yscale * 1000.0).round() as i64,
+        (xscale * 1000.0).round() as i64,
         color.to_array(),
         (scale * 100.0).round() as i64,
     ));
@@ -2574,6 +2578,7 @@ fn draw_grown_glyph(
             y: 0.0,
             size,
             yscale,
+            xscale,
             variant,
         }],
         width: 0.0,

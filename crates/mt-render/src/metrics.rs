@@ -978,11 +978,12 @@ impl Faces {
         Some((face, glyph))
     }
 
-    /// The face and glyph `ch` is drawn with at vertical size variant `level`.
+    /// The face and glyph `ch` is drawn with at size variant `level`.
     ///
-    /// `level` 0 is the base shape. Other levels index the vertical constructions of the face's
-    /// OpenType MATH table, which is where a math font keeps its prepared taller delimiters and
-    /// radicals. A face without that table, or an unknown level, draws the base shape.
+    /// `level` 0 is the base shape. Other levels index the prepared shapes of the face's OpenType
+    /// MATH table along the axis the glyph grows: the vertical constructions of a delimiter or
+    /// radical that grows taller, or the horizontal constructions of a horizontal brace that
+    /// grows wider. A face without those tables, or an unknown level, draws the base shape.
     pub fn glyph_variant(
         &self,
         ch: char,
@@ -993,7 +994,9 @@ impl Faces {
         if level == 0 {
             return Some((face, base));
         }
-        let Some(construction) = vertical_construction(face, base) else {
+        let construction =
+            vertical_construction(face, base).or_else(|| horizontal_construction(face, base));
+        let Some(construction) = construction else {
             return Some((face, base));
         };
         match construction.variants.get(level - 1) {
@@ -1549,6 +1552,39 @@ impl FontMetrics for FaceMetrics {
         variant_metrics(face, glyph)
     }
 
+    fn horizontal_variant_count(&self, ch: char, font: Font) -> u16 {
+        let Some((face, glyph)) = self.faces.glyph(ch, font) else {
+            return 0;
+        };
+        horizontal_construction(face, glyph).map_or(0, |construction| construction.variants.len())
+    }
+
+    fn horizontal_variant(&self, ch: char, font: Font, level: u16) -> Option<GlyphVariant> {
+        let index = level.checked_sub(1)?;
+        let (face, glyph) = self.faces.glyph(ch, font)?;
+        let construction = horizontal_construction(face, glyph)?;
+        let variant = construction.variants.get(index)?;
+        variant_metrics(face, variant.variant_glyph)
+    }
+
+    fn horizontal_variant_ink_bounds(
+        &self,
+        ch: char,
+        font: Font,
+        level: u16,
+    ) -> Option<(f64, f64)> {
+        let index = level.checked_sub(1)?;
+        let (face, glyph) = self.faces.glyph(ch, font)?;
+        let construction = horizontal_construction(face, glyph)?;
+        let variant = construction.variants.get(index)?;
+        let bounds = face.glyph_bounding_box(variant.variant_glyph)?;
+        let units = f64::from(face.units_per_em());
+        Some((
+            f64::from(bounds.y_min) / units,
+            f64::from(bounds.y_max) / units,
+        ))
+    }
+
     fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
         let (face, glyph) = self.faces.piece_glyph(face, ch)?;
         let mut piece = variant_metrics(face, glyph)?;
@@ -1581,6 +1617,19 @@ fn vertical_construction(
         .math?
         .variants?
         .vertical_constructions
+        .get(glyph)
+}
+
+/// The horizontal variant construction of `glyph` in the face's OpenType MATH table, when the
+/// face offers prepared wider shapes for it.
+fn horizontal_construction(
+    face: &Face<'static>,
+    glyph: GlyphId,
+) -> Option<ttf_parser::math::GlyphConstruction<'static>> {
+    face.tables()
+        .math?
+        .variants?
+        .horizontal_constructions
         .get(glyph)
 }
 

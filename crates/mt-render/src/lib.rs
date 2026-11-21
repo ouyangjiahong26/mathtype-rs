@@ -154,12 +154,13 @@ fn collect(tree: &LBox, faces: &Faces) -> Vec<Item> {
             y,
             size,
             yscale,
+            xscale,
             variant,
         } => {
             let Some((face, glyph)) = faces.glyph_variant(*ch, *font, *variant) else {
                 return;
             };
-            if let Some(path) = glyph_path(face, glyph, *x, *y, *size, *yscale) {
+            if let Some(path) = glyph_path(face, glyph, *x, *y, *size, *yscale, *xscale) {
                 items.push(Item::Glyph { path });
             }
         }
@@ -173,7 +174,7 @@ fn collect(tree: &LBox, faces: &Faces) -> Vec<Item> {
             let Some((face, glyph)) = faces.piece_glyph(*face, *ch) else {
                 return;
             };
-            if let Some(path) = glyph_path(face, glyph, *x, *y, *size, 1.0) {
+            if let Some(path) = glyph_path(face, glyph, *x, *y, *size, 1.0, 1.0) {
                 items.push(Item::Glyph { path });
             }
         }

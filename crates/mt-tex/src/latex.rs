@@ -450,6 +450,34 @@ fn render_fence(fence: &Fence, out: &mut String, ctx: Ctx) {
 }
 
 fn render_limits(limits: &Limits, out: &mut String, ctx: Ctx) {
+    if let Node::Accent(accent) = &limits.base {
+        let (name, under_side) = match accent.kind {
+            AccentKind::UnderBrace => ("underbrace", true),
+            AccentKind::OverBrace => ("overbrace", false),
+            _ => ("", false),
+        };
+        if !name.is_empty() {
+            out.push('\\');
+            out.push_str(name);
+            render_braced(&accent.base, out, ctx);
+            let labels = if under_side {
+                [
+                    limits.under.as_ref().map(|node| ('_', node)),
+                    limits.over.as_ref().map(|node| ('^', node)),
+                ]
+            } else {
+                [
+                    limits.over.as_ref().map(|node| ('^', node)),
+                    limits.under.as_ref().map(|node| ('_', node)),
+                ]
+            };
+            for (mark, label) in labels.into_iter().flatten() {
+                out.push(mark);
+                render_braced(label, out, ctx);
+            }
+            return;
+        }
+    }
     if limits.under.is_none() {
         if let Some(Node::Char(ch)) = limits.over.as_ref() {
             if ch.ch == '↔' {

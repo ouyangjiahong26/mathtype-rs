@@ -121,6 +121,8 @@ struct Builder {
     unit: f64,
     /// Vertical stretch applied about the baseline.
     yscale: f64,
+    /// Horizontal stretch applied about the pen.
+    xscale: f64,
     /// Pen origin of the glyph.
     origin: [f64; 2],
 }
@@ -129,7 +131,7 @@ impl Builder {
     /// Map a font-unit point to layout point coordinates.
     fn map(&self, x: f32, y: f32) -> [f64; 2] {
         [
-            self.origin[0] + x as f64 * self.unit,
+            self.origin[0] + x as f64 * self.unit * self.xscale,
             self.origin[1] - y as f64 * self.unit * self.yscale,
         ]
     }
@@ -180,8 +182,9 @@ impl OutlineBuilder for Builder {
 
 /// Extract the outline of `glyph` positioned at the baseline point `(x, y)`.
 ///
-/// `size` is the font size in points and `yscale` the vertical stretch about the baseline. Returns
-/// `None` when the face's glyph carries no outline, e.g. a space.
+/// `size` is the font size in points, `yscale` the vertical stretch about the baseline and
+/// `xscale` the horizontal stretch about the pen. Returns `None` when the face's glyph carries no
+/// outline, e.g. a space.
 pub(crate) fn glyph_path(
     face: &Face<'_>,
     glyph: GlyphId,
@@ -189,6 +192,7 @@ pub(crate) fn glyph_path(
     y: f64,
     size: f64,
     yscale: f64,
+    xscale: f64,
 ) -> Option<Path> {
     let units = face.units_per_em() as f64;
     if units <= 0.0 || size <= 0.0 {
@@ -198,6 +202,7 @@ pub(crate) fn glyph_path(
         path: Path::default(),
         unit: size / units,
         yscale,
+        xscale,
         origin: [x, y],
     };
     face.outline_glyph(glyph, &mut builder)?;

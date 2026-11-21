@@ -37,6 +37,9 @@
 //! * A brace-like accent is drawn on the side its kind names, so `OverBrace`/`OverBracket`/
 //!   `OverParen` read back above the base and their `Under…` variants below it; a kind that
 //!   disagrees with its side reads back as the variant matching the side.
+//! * A limit whose material is only a brace-like character reads as the accent that character
+//!   draws, so `m:limLow` holding `⏟` is a bottom brace over its base. Writing it back uses
+//!   `m:groupChr` around the base instead of the character in the limit slot.
 //! * `m:acc` has no position attribute in the schema, so an accent drawn below the base that is
 //!   not a rule or a brace-like character is written as `m:groupChr` with `m:pos` set to `bot`,
 //!   which reads back as the same accent with `under` set.

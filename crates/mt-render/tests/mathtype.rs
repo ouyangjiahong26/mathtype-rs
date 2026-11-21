@@ -189,6 +189,7 @@ fn the_math_type_faces_change_the_drawn_pixels() {
                 y: 0.0,
                 size: 18.0,
                 yscale: 1.0,
+                xscale: 1.0,
                 variant: 0,
             }],
             width: 30.0,

@@ -437,11 +437,15 @@ impl Writer<'_> {
                 );
             }
             Node::Scripts(scripts) => {
-                self.node(&scripts.base);
-                self.scripts(scripts);
+                if !self.labelled_brace(&scripts.base, scripts.sub.as_ref(), scripts.sup.as_ref()) {
+                    self.node(&scripts.base);
+                    self.scripts(scripts);
+                }
             }
             Node::Limits(limits) => {
-                self.limits(&limits.base, limits.under.as_ref(), limits.over.as_ref())
+                if !self.labelled_brace(&limits.base, limits.under.as_ref(), limits.over.as_ref()) {
+                    self.limits(&limits.base, limits.under.as_ref(), limits.over.as_ref());
+                }
             }
             Node::Fence(fence) => self.fenced(fence.open, fence.close, &fence.body),
             Node::Matrix(matrix) => self.matrix(matrix),
@@ -455,7 +459,14 @@ impl Writer<'_> {
                 if let Node::Accent(accent) = node {
                     let (selector, variation, glyph) =
                         template_of_accent(accent.kind, accent.under);
-                    self.template(selector, variation, &[Slot::Node(&accent.base)], &[glyph]);
+                    // A horizontal brace or bracket owns a small slot beside its main slot, so
+                    // the template keeps that line even when no label fills it.
+                    let lines: &[Slot<'_>] = if brace_template(accent.kind).is_some() {
+                        &[Slot::Node(&accent.base), Slot::Absent]
+                    } else {
+                        &[Slot::Node(&accent.base)]
+                    };
+                    self.template(selector, variation, lines, &[glyph]);
                 }
             }
             // A large operator template takes a single operator glyph, so an operator spelled
@@ -495,6 +506,48 @@ impl Writer<'_> {
         self.out.push(TAG_END);
         self.style = outer;
         self.size(outer);
+    }
+
+    /// Write an accent carrying a label on its own side as the horizontal brace template.
+    ///
+    /// MathType draws a horizontal brace or bracket through one template with a small slot, so a
+    /// label on the accent's side belongs in that slot. Returns false for every other shape.
+    fn labelled_brace(&mut self, base: &Node, under: Option<&Node>, over: Option<&Node>) -> bool {
+        let Node::Accent(accent) = base else {
+            return false;
+        };
+        let Some((selector, variation)) = brace_template(accent.kind) else {
+            return false;
+        };
+        let over_side = matches!(
+            accent.kind,
+            mt_core::AccentKind::OverBrace | mt_core::AccentKind::OverBracket
+        );
+        let (label, other) = if over_side {
+            (over, under)
+        } else {
+            (under, over)
+        };
+        let Some(label) = label else {
+            return false;
+        };
+        if other.is_some() || label.is_empty_slot() {
+            return false;
+        }
+        let (_, _, glyph) = template_of_accent(accent.kind, accent.under);
+        let outer = self.style;
+        self.template_header(selector, variation);
+        self.write_line(&Slot::Node(&accent.base));
+        self.style = outer.smaller();
+        self.size(self.style);
+        self.write_line(&Slot::Node(label));
+        if let Some(ch) = glyph {
+            self.character(ch, class_of_char(ch), Font::Upright, Some(TF_EXPAND));
+        }
+        self.out.push(TAG_END);
+        self.style = outer;
+        self.size(outer);
+        true
     }
 
     /// Write a fence whose body may be a table that the reader folds the delimiters into.
