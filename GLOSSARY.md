@@ -31,7 +31,7 @@ MathType 的功能面与文档互通能力。
 | 字体槽 (style slot) | 功能样式（文本/函数/变量/小写希腊/符号/向量/数字）各自使用的字体。大写希腊字母没有自己的槽位，按 TeX 与 MathType 的惯例用正体，只有树里显式要求粗体或斜体时才跟着走 | `mt_layout::StyleFonts` |
 | 数学字母变体 (math variant) | 字母在某种字面下的 Unicode 数学字母数字区码位。花体、双线体、哥特体由 MathType 的 Euclid 字母面按字形名取字形，没有字母面时由主字体按同一码位取字形，其余字面先还原成基础字母，再从正文字体取字形 | `mt_layout::math_variant`、`mt_render::metrics::Faces` |
 | 字母面 (letter face) | 数学字母变体对应的 MathType 字体文件，手写体、双线体、哥特体各一套，粗体各一套。运行时从 `MATHTYPE_RS_FONT_DIR` 读取，不进入发布包 | `mt_render::metrics::Faces` |
-| 符号面 (symbol face) | MathType 用来画运算符、关系符、大运算符与部分普通符号的 Symbol 字体面。字符按 Adobe Symbol 编码的位置取字形，写 MTEF 时把这个位置写进字符记录。写 MTEF 与预览共用同一份判定，预览不按公式树里的字体选面 | `mt_core::faces` |
+| 符号面 (symbol face) | MathType 用来画运算符、关系符、大运算符与部分普通符号的 Symbol 字体面。字符按 Adobe Symbol 编码的位置取字形，写 MTEF 时把这个位置写进字符记录。两个 phi 的位置按字体画出的字形取，与 Adobe Glyph List 给这两个位置的名字相反，`ϕ` 在 0x66，`φ` 在 0x6A。写 MTEF 与预览共用同一份判定，预览不按公式树里的字体选面 | `mt_core::faces` |
 | 希腊面 (Greek face) | MathType 画希腊字母的小写与大写希腊样式，字形与位置码都取 Symbol 字体。写 MTEF 时斜体面里的小写希腊字母用 typeface 4，正体面里的大写希腊字母用 typeface 5，字符记录带该字形在 Symbol 编码里的位置。位置表与预览共用 | `mt_core::faces` |
 | 汉字面 (CJK face) | 汉字、假名、全角形式使用的面。写 MTEF 时用 typeface 12，样式槽 12 指向字体定义 5 的宋体。预览对 CJK 字符优先用宋体，取不到时用本机的中文面 | `mt_core::faces`、`mt_render::metrics::Faces` |
 | 补充记号面 (extra face) | MathType 用来画其他字面都没有的记号的 MT Extra 字体面。符号面的字符在 Symbol 编码缺位而 MT Extra 编码有位时（`ℓ`、`ℏ`、`∓` 等）以 typeface 11 存进这个面，位置取 MT Extra 编码，两套编码都没有位置的符号仍留在 Symbol 面且不带位置码。字母面字符在 MT Extra 编码有位时（`ℝ`、`ℤ`、`ℂ`、`ℚ`、`ℕ` 等）同样以 typeface 11 存进这个面，没有位置时退回显式 Euclid 字母面。写侧与预览共用同一份判定 | `mt_core::faces` |

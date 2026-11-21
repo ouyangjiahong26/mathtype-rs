@@ -512,6 +512,22 @@ fn greek_and_symbols_carry_their_classes() {
 }
 
 #[test]
+fn the_two_phi_macros_take_the_characters_latex_names() {
+    // \phi is the straight phi and \varphi the loopy one, the shapes the Symbol face draws at
+    // 0x66 and 0x6A.
+    check(
+        "\\phi",
+        ro(vec![Node::char_with('\u{03D5}', Class::Ord, Font::Italic)]),
+    );
+    check(
+        "\\varphi",
+        ro(vec![Node::char_with('\u{03C6}', Class::Ord, Font::Italic)]),
+    );
+    assert_eq!(to_latex(&parse("\\phi").unwrap()), "\\phi ");
+    assert_eq!(to_latex(&parse("\\varphi").unwrap()), "\\varphi ");
+}
+
+#[test]
 fn pmatrix_becomes_a_fenced_matrix() {
     check(
         "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}",
