@@ -5,7 +5,7 @@
 //! backends produce: which pieces a delimiter is made of, that the stroke keeps its width however
 //! tall the assembly is, and that a missing Symbol face falls back to the stretched glyph.
 
-use mt_core::{Delim, Fence, Font, Math, Matrix, Node};
+use mt_core::{Class, Delim, Fence, Font, Frac, Math, Matrix, Node, Scripts};
 use mt_layout::{Box as LBox, FontMetrics, LayoutStyle, PieceFace, layout};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
 use mt_render::{RenderOptions, render, render_emf, render_svg};
@@ -79,6 +79,79 @@ fn ink_runs(image: &mt_render::Image, row: u32) -> Vec<(u32, u32)> {
 fn stem_width(image: &mt_render::Image) -> u32 {
     let runs = ink_runs(image, image.height / 2);
     runs.first().map_or(0, |&(_, width)| width)
+}
+
+/// `B\left(g+\frac{T_c(t)}{m(t)}\right)`: the formula from the issue, written out by hand so the
+/// test needs no LaTeX parser. Returns the fence's body alongside the whole formula.
+fn reported_math() -> (Math, Node) {
+    let t = || Node::row([Node::variable('t')]);
+    let parens = |inner: Node| {
+        Node::row([
+            Node::symbol('(', Class::Open),
+            inner,
+            Node::symbol(')', Class::Close),
+        ])
+    };
+    let numerator = Node::row([
+        Node::Scripts(Box::new(Scripts::attach(
+            Node::variable('T'),
+            Some(Node::row([Node::variable('c')])),
+            None,
+        ))),
+        parens(t()),
+    ]);
+    let denominator = Node::row([Node::variable('m'), parens(t())]);
+    let body = Node::row([
+        Node::variable('g'),
+        Node::symbol('+', Class::Bin),
+        Node::Frac(Box::new(Frac::new(numerator, denominator))),
+    ]);
+    let math = Math::new(Node::row([
+        Node::variable('B'),
+        Node::Fence(Box::new(Fence {
+            open: Delim::Paren,
+            close: Delim::Paren,
+            body: body.clone(),
+        })),
+    ]));
+    (math, body)
+}
+
+#[test]
+fn a_fraction_fence_is_fitted_to_the_fraction_it_covers() {
+    let Some(metrics) = fence_metrics() else {
+        return;
+    };
+    let (math, body) = reported_math();
+    let body_tree = layout(&Math::new(body), &metrics, &style(12.0));
+    let tree = layout(&math, &metrics, &style(12.0));
+    // The three-piece size stands half again as tall as the fraction; the stack is fitted to the
+    // fraction's own extent instead.
+    assert!(
+        (tree.height() - body_tree.height()).abs() < 1e-9,
+        "the parenthesis top is {} above the baseline, the fraction's {}",
+        tree.height(),
+        body_tree.height()
+    );
+    assert!(
+        (tree.depth() - body_tree.depth()).abs() < 1e-9,
+        "the parenthesis bottom is {} below the baseline, the fraction's {}",
+        tree.depth(),
+        body_tree.depth()
+    );
+    let mut pieces = Vec::new();
+    tree.visit(&mut |node| {
+        if let LBox::FenceGlyph { ch, .. } = node {
+            pieces.push(*ch);
+        }
+    });
+    assert!(
+        pieces.iter().all(|ch| matches!(
+            *ch,
+            '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}' | '\u{F0F6}' | '\u{F0F7}' | '\u{F0F8}'
+        )),
+        "the parenthesis is assembled from its own pieces: {pieces:?}"
+    );
 }
 
 #[test]

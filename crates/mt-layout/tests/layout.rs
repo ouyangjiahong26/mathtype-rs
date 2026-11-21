@@ -1350,21 +1350,21 @@ fn a_tall_delimiter_is_assembled_from_symbol_pieces() {
     for piece in &pieces {
         close(piece.size, 10.0);
     }
-    // The pieces tile on the extension segment's own ink height, so their baselines step by it,
-    // less the hair each piece is drawn into the one below to keep the joint solid.
+    // The joints stay closed: a piece sits at most one extension segment below the previous one,
+    // and the whole stack is fitted to the material it covers.
     let step = (0.926 + 0.081) * 10.0 - 0.01;
     for pair in pieces.windows(2) {
         let offset = pair[1].y - pair[0].y;
         assert!(
-            (offset - step).abs() < 1e-6,
-            "expected about {step}, got {offset}"
+            offset > 0.0 && offset <= step + 1e-6,
+            "expected at most {step}, got {offset}"
         );
     }
-    // The stack is centred on the material it encloses.
     let body = lay_with(table_body(6), &Pieces);
     let centre = (body.depth() - body.height()) / 2.0;
     let top = pieces[0].y - 0.926 * 10.0;
     let bottom = pieces.last().unwrap().y + 0.081 * 10.0;
+    close(bottom - top, body.height() + body.depth());
     close((top + bottom) / 2.0, centre);
     close(laid.height(), -top);
     close(laid.depth(), bottom);
@@ -1711,11 +1711,16 @@ fn a_vertical_bar_is_a_run_of_extension_segments() {
     );
     let step = (0.468 + 0.040) * 10.0 - 0.01;
     for pair in pieces.windows(2) {
+        let offset = pair[1].y - pair[0].y;
         assert!(
-            (pair[1].y - pair[0].y - step).abs() < 1e-6,
-            "the segments tile on their own height"
+            offset > 0.0 && offset <= step + 1e-6,
+            "the segments stay joined, stepping {offset} at most {step}"
         );
     }
+    let body = lay_with(table_body(3), &Pieces);
+    let top = pieces[0].y - 0.468 * 10.0;
+    let bottom = pieces.last().unwrap().y + 0.040 * 10.0;
+    close(bottom - top, body.height() + body.depth());
 }
 
 #[test]
@@ -2703,4 +2708,139 @@ fn error_nodes_are_previewed_as_text() {
     assert_eq!(glyphs(&boxes).len(), 1);
     close(boxes.width(), 5.0);
     close(lay(Node::Align).width(), 0.0);
+}
+
+/// The ink top and bottom of an assembled delimiter's left stack, in points.
+fn stack_ink(pieces: &[Piece], metrics: &dyn FontMetrics, face: PieceFace) -> (f64, f64) {
+    let first = pieces.first().expect("the stack has pieces");
+    let last = pieces.last().expect("the stack has pieces");
+    let top = metrics
+        .fence_piece(face, first.ch)
+        .expect("the piece has metrics");
+    let bottom = metrics
+        .fence_piece(face, last.ch)
+        .expect("the piece has metrics");
+    (
+        first.y - top.height * first.size,
+        last.y + bottom.depth * last.size,
+    )
+}
+
+#[test]
+fn an_assembled_delimiter_is_fitted_to_the_height_it_covers() {
+    // Five rows reach a little past what two pieces span and well short of three, so both the
+    // fewest-pieces choice and the joint fit decide the height.
+    let body = table_body(5);
+    let laid_body = lay_with(body.clone(), &Pieces);
+    let need = laid_body.height() + laid_body.depth();
+    let laid = lay_with(
+        Node::Fence(Box::new(Fence {
+            open: Delim::Paren,
+            close: Delim::Paren,
+            body,
+        })),
+        &Pieces,
+    );
+    let pieces = opening_pieces(&laid);
+    assert_eq!(
+        pieces.len(),
+        3,
+        "a hook, one segment and a foot span the rows: {pieces:?}"
+    );
+    let (top, bottom) = stack_ink(&pieces, &Pieces, PieceFace::Symbol);
+    close(bottom - top, need);
+    close(laid.height(), -top);
+    close(laid.depth(), bottom);
+    close(-top, laid_body.height());
+    close(bottom, laid_body.depth());
+}
+
+#[test]
+fn every_assembled_delimiter_is_fitted_to_the_height_it_covers() {
+    let body = table_body(3);
+    let laid_body = lay_with(body.clone(), &Pieces);
+    let need = laid_body.height() + laid_body.depth();
+    for (delim, face) in [
+        (Delim::Paren, PieceFace::Symbol),
+        (Delim::Bracket, PieceFace::Symbol),
+        (Delim::Brace, PieceFace::Symbol),
+        (Delim::Abs, PieceFace::Fences),
+    ] {
+        let laid = lay_with(
+            Node::Fence(Box::new(Fence {
+                open: delim,
+                close: delim,
+                body: body.clone(),
+            })),
+            &Pieces,
+        );
+        let pieces = opening_pieces(&laid);
+        assert!(pieces.len() >= 2, "{delim:?} has pieces: {pieces:?}");
+        let (top, bottom) = stack_ink(&pieces, &Pieces, face);
+        close(bottom - top, need);
+        close(-top, laid_body.height());
+        close(bottom, laid_body.depth());
+    }
+}
+
+#[test]
+fn a_fitted_assembly_keeps_its_pieces_joined() {
+    // Seven rows need a brace with two extension segments, so the joints keep a real spacing and
+    // the cusp's centring is not the symmetry of a three-piece stack.
+    let body = table_body(7);
+    let laid = lay_with(
+        Node::Fence(Box::new(Fence {
+            open: Delim::Brace,
+            close: Delim::Brace,
+            body,
+        })),
+        &Pieces,
+    );
+    let pieces = opening_pieces(&laid);
+    assert!(
+        pieces
+            .iter()
+            .any(|piece| matches!(piece.ch, '\u{F0ED}' | '\u{F0FD}')),
+        "a brace carries its cusp: {pieces:?}"
+    );
+    let stems = pieces.iter().filter(|piece| piece.ch == '\u{F0EF}').count();
+    assert!(
+        stems >= 2,
+        "the stack keeps a real joint spacing: {pieces:?}"
+    );
+    for pair in pieces.windows(2) {
+        let advance = pair[1].y - pair[0].y;
+        let joined = metrics_step(&pair[0], &pair[1]);
+        assert!(advance > 0.0, "pieces stay ordered: {pieces:?}");
+        assert!(
+            advance < joined,
+            "the joint is closed by the fit, {advance} against the {joined} its pieces meet at"
+        );
+    }
+    // The cusp sits in the middle of the stack, with as many pieces above as below and the two
+    // joints around it equally tall.
+    let cusp = pieces
+        .iter()
+        .position(|piece| matches!(piece.ch, '\u{F0ED}' | '\u{F0FD}'))
+        .expect("the brace carries a cusp");
+    assert_eq!(
+        cusp,
+        pieces.len() - 1 - cusp,
+        "the cusp is centred: {pieces:?}"
+    );
+    close(
+        pieces[cusp].y - pieces[cusp - 1].y,
+        pieces[cusp + 1].y - pieces[cusp].y,
+    );
+}
+
+/// The largest baseline advance two joined pieces take: their own extents, or one grid step.
+fn metrics_step(previous: &Piece, next: &Piece) -> f64 {
+    let previous = Pieces
+        .fence_piece(PieceFace::Symbol, previous.ch)
+        .expect("the piece has metrics");
+    let next_extent = Pieces
+        .fence_piece(PieceFace::Symbol, next.ch)
+        .expect("the piece has metrics");
+    (previous.depth + next_extent.height) * next.size
 }
