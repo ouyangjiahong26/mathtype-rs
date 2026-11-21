@@ -330,8 +330,8 @@ pub(crate) fn standard_typeface(font: Font, class: Class) -> Option<i32> {
 // --------------------------------------------------------------------------- classes
 
 pub(crate) use mt_core::faces::{
-    class_of_char, extra_code, extra_letter, extra_symbol, is_cjk, is_symbol_face, symbol_code,
-    symbol_position,
+    class_of_char, euclid_math_two_position, extra_code, extra_letter, extra_symbol, is_cjk,
+    is_symbol_face, symbol_code, symbol_position,
 };
 
 /// The atom class of a character read from a stream.

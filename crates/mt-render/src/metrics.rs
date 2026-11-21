@@ -31,7 +31,9 @@
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-use mt_core::faces::{extra_code, extra_symbol, symbol_code, symbol_position};
+use mt_core::faces::{
+    euclid_math_two_position, extra_code, extra_symbol, symbol_code, symbol_position,
+};
 use mt_core::{Font, is_cjk, is_extra_face, is_symbol_face};
 use mt_layout::{FontMetrics, GlyphVariant, PieceFace, math_base, math_variant};
 use ttf_parser::{Face, GlyphId, PlatformId};
@@ -125,6 +127,8 @@ enum Lookup {
     Symbol,
     /// By its code position in the MT Extra encoding.
     Extra,
+    /// By its code position in the Euclid Math Two encoding.
+    EuclidMathTwo,
     /// By the code position of a fence piece.
     Fence,
 }
@@ -930,6 +934,15 @@ impl Faces {
                 }
             }
         }
+        // Euclid Math Two carries the relations the symbol encodings do not place, at positions
+        // of its own encoding. MathType writes them in that face, so the preview draws them
+        // there too, whatever font the tree gives them. The position decides whether the face
+        // is asked at all, so an ordinary character keeps its own face.
+        if euclid_math_two_position(ch).is_some() {
+            if let Some(selected) = self.in_slot(Slot::DoubleStruck, Lookup::EuclidMathTwo, ch) {
+                return Some(selected);
+            }
+        }
         // A symbol the Symbol encoding does not place is written in the extra face when MT
         // Extra holds it at a position, so the preview draws it there too, whatever font the
         // tree gives it. Both sides ask symbol_position for the face, so a character outside
@@ -973,6 +986,7 @@ impl Faces {
             Lookup::Character => face.glyph_index(ch),
             Lookup::Symbol => symbol_glyph(face, ch),
             Lookup::Extra => extra_glyph(face, ch),
+            Lookup::EuclidMathTwo => euclid_math_two_glyph(face, ch),
             Lookup::Fence => fence_glyph(face, ch),
         }?;
         Some((face, glyph))
@@ -1120,6 +1134,14 @@ fn extra_glyph(face: &Face<'_>, ch: char) -> Option<GlyphId> {
     extra_code(ch)
         .and_then(|code| legacy_glyph(face, code))
         .or_else(|| face.glyph_index(ch))
+}
+
+/// The glyph `ch` takes in Euclid Math Two, which places its relations at legacy positions.
+///
+/// The position is the same one the writer names, so a character the face does not place keeps
+/// the routing it had before this lookup.
+fn euclid_math_two_glyph(face: &Face<'_>, ch: char) -> Option<GlyphId> {
+    euclid_math_two_position(ch).and_then(|code| legacy_glyph(face, code))
 }
 
 /// The glyph `ch` takes in the Fences face, whose glyphs sit at code positions of their own.
@@ -2385,6 +2407,40 @@ mod tests {
     }
 
     #[test]
+    fn succeeds_or_equal_takes_the_euclid_math_two_position() {
+        let committed = committed_letter_faces!();
+        let face =
+            std::fs::read(committed.join("eumat2.ttf")).expect("the committed face is readable");
+        let dir = fixture(&[("eumat2.ttf", &face)]);
+        let faces = Faces::from_dir(&dir).expect("the faces load");
+        let letter = faces
+            .slot(super::Slot::DoubleStruck)
+            .expect("the letter face is loaded");
+        let (selected, glyph) = faces
+            .glyph('\u{227D}', Font::Upright)
+            .expect("the relation resolves");
+        assert!(
+            std::ptr::eq(selected, letter),
+            "the relation took another face"
+        );
+        assert_eq!(
+            Some("succeedsequal"),
+            letter.glyph_name(glyph),
+            "the relation took another glyph"
+        );
+        for ch in ['A', ':', '='] {
+            let (face, _) = faces
+                .glyph(ch, Font::Upright)
+                .unwrap_or_else(|| panic!("{ch:?} resolves"));
+            assert!(
+                !std::ptr::eq(face, letter),
+                "{ch:?} took the Euclid Math Two face"
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_letterlike_symbol_the_extra_face_lacks_keeps_its_letter_face() {
         let committed = committed_letter_faces!();
         let read = |name: &str| -> &'static [u8] {
@@ -2617,7 +2673,7 @@ mod tests {
     }
 
     /// A directory holding the named faces, for a test that needs its own font set.
-    fn fixture(files: &[(&str, &'static [u8])]) -> std::path::PathBuf {
+    fn fixture(files: &[(&str, &[u8])]) -> std::path::PathBuf {
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(

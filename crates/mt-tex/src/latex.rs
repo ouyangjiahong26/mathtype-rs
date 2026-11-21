@@ -51,6 +51,9 @@
 //! - A doubled line accent ([`mt_core::AccentKind::Line`]) has no LaTeX macro of its own. It is
 //!   written as `\overline` or `\underline`, which read back as the single bar
 //!   [`mt_core::AccentKind::Bar`] on the same side.
+//! - `≔` has no macro defined by amsmath or amssymb. The standard flavor writes `\mathrel{:=}`,
+//!   which reads back as the colon and equals sign the relation spells; the dialect flavor keeps
+//!   the `\coloneqq` spelling.
 //! - The faces an equation stream names for itself, Fences, Euclid, Euclid Symbol and Euclid
 //!   Extra, have no control word of their own in either flavor. The four Euclid styles are
 //!   written with the standard macro of their weight and slant, so they read back as the standard
@@ -214,6 +217,12 @@ fn push_delim(out: &mut String, text: &str) {
 }
 
 fn render_char(ch: char, out: &mut String, ctx: Ctx) {
+    // mathtools defines `\coloneqq`; amsmath and amssymb do not, so the standard flavor writes
+    // the colon and equals sign the character spells.
+    if ctx.flavor == Flavor::Standard && ch == '\u{2254}' {
+        out.push_str("\\mathrel{:=}");
+        return;
+    }
     // `\degree` is not defined by amsmath or amssymb, so the standard flavor writes its shape.
     if ctx.flavor == Flavor::Standard && ch == '°' {
         out.push_str("^{\\circ}");

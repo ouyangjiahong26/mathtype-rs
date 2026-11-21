@@ -916,6 +916,14 @@ impl Writer<'_> {
     }
 
     fn character(&mut self, ch: char, class: Class, font: Font, typeface: Option<i32>) {
+        // MathType has no glyph for `≔` in any of its faces. The character spells a colon and
+        // an equals sign, which is how mathtools builds `\coloneqq`, and MathType draws both
+        // glyphs. Text runs reach this path too, so the two records cover them as well.
+        if ch == '\u{2254}' && typeface.is_none() {
+            self.character(':', class, font, None);
+            self.character('=', class, font, None);
+            return;
+        }
         self.out.push(TAG_CHAR);
         let (ch, typeface, private) = match typeface {
             Some(typeface) => (ch, typeface, None),
@@ -936,8 +944,15 @@ impl Writer<'_> {
         }
     }
 
-    /// Write a character followed by its embellishment list, which decorates it.
+    /// Write a character followed by its embellishment list, which decorates it. An embellished
+    /// `≔` is written as the colon carrying the embellishments followed by the plain equals, since
+    /// there is no single glyph for the accent to decorate.
     fn embellished_character(&mut self, ch: char, class: Class, font: Font, embellishments: &[u8]) {
+        if ch == '\u{2254}' {
+            self.embellished_character(':', class, font, embellishments);
+            self.character('=', class, font, None);
+            return;
+        }
         self.out.push(TAG_CHAR);
         let (ch, typeface, private) = self.encoded_character(ch, class, font);
         let mut options = OPT_CHAR_EMBELL;
@@ -1020,6 +1035,10 @@ impl Writer<'_> {
         if let Some((typeface, position)) = greek_face(ch, font) {
             return (ch, typeface, Some((ch as u16, position)));
         }
+        if let Some(position) = euclid_math_two_position(ch) {
+            let typeface = self.explicit_typeface(Font::DoubleStruck);
+            return (ch, typeface, Some((ch as u16, position)));
+        }
         if let Some(mapped) = extra_letterlike(font, ch) {
             return (mapped, TF_MTEXTRA, code_position(mapped, TF_MTEXTRA));
         }
@@ -1067,15 +1086,19 @@ impl Writer<'_> {
                 _ => TF_SYMBOL,
             };
         }
-        standard_typeface(font, class).unwrap_or_else(|| {
-            let (name, bits) = explicit_font(font);
-            let index = self
-                .fonts
-                .iter()
-                .position(|(seen, seen_bits)| *seen == name && *seen_bits == bits)
-                .map_or(1, |position| position + 1);
-            -(index as i32)
-        })
+        standard_typeface(font, class).unwrap_or_else(|| self.explicit_typeface(font))
+    }
+
+    /// The negative typeface of the explicit font definition a face outside the standard
+    /// styles needs. The definition list was collected before the equation was written.
+    fn explicit_typeface(&self, font: Font) -> i32 {
+        let (name, bits) = explicit_font(font);
+        let index = self
+            .fonts
+            .iter()
+            .position(|(seen, seen_bits)| *seen == name && *seen_bits == bits)
+            .map_or(1, |position| position + 1);
+        -(index as i32)
     }
 }
 
@@ -1288,6 +1311,14 @@ fn collect_fonts(node: &Node, fonts: &mut Vec<(String, u8)>) {
                 push_font(fonts, CJK_NAME, bits);
             }
         }
+        Node::Char(ch) if ch.ch == '\u{2254}' => {
+            // The character is written as a colon and an equals sign in the same face, so a
+            // face without a standard typeface needs its definition collected here.
+            collect_explicit_face(fonts, ch.font);
+        }
+        Node::Char(ch) if euclid_math_two_position(ch.ch).is_some() => {
+            collect_explicit_face(fonts, Font::DoubleStruck);
+        }
         Node::Char(ch) if !is_symbol_face(ch.ch) => {
             if extra_letterlike(ch.font, ch.ch).is_none() {
                 collect_explicit_face(fonts, ch.font);
@@ -1303,6 +1334,10 @@ fn collect_fonts(node: &Node, fonts: &mut Vec<(String, u8)>) {
                     if bits != 0 {
                         push_font(fonts, CJK_NAME, bits);
                     }
+                } else if ch == '\u{2254}' {
+                    collect_explicit_face(fonts, text.font);
+                } else if euclid_math_two_position(ch).is_some() {
+                    collect_explicit_face(fonts, Font::DoubleStruck);
                 } else if !is_symbol_face(ch) && extra_letterlike(text.font, ch).is_none() {
                     collect_explicit_face(fonts, text.font);
                 }
