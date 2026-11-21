@@ -120,13 +120,14 @@ pub(crate) fn face_of(ch: char) -> PieceFace {
     }
 }
 
-/// Assemble the delimiter `ch` so that it covers `need` em, or `None` when the face cannot.
+/// Assemble the delimiter `ch` so that its ink covers `need` em, or `None` when the face cannot.
 ///
-/// The pieces sit on the extension segment's own grid: each piece's baseline is one segment height
-/// below the previous one's, which is how far the face's hooks reach past the segment they cap. A
-/// piece whose ink would not reach the previous piece on that grid is moved up until the two edges
-/// meet, so the stack never shows a gap. The top piece starts at the assembly's ink top and the
-/// stack grows downwards.
+/// The stack takes the fewest pieces that can reach `need`, then closes its joints until the ink
+/// spans exactly that height: each piece sits at most one extension segment below the previous
+/// one, which is how far the face's hooks reach past the segment they cap, and no more than that,
+/// so the pieces overlap instead of leaving a gap. The top piece starts at the assembly's ink top
+/// and the stack grows downwards. A target shorter than the fewest pieces reach is met at their
+/// smallest height.
 ///
 /// A part the table names but the face lacks is a failure, not an absent part: an assembly without
 /// its hook looks like a broken glyph, and a face that ships partial coverage would otherwise be
@@ -186,18 +187,21 @@ pub(crate) fn assemble(
         if let Some(piece) = bottom {
             order.push((parts.bottom?, piece));
         }
-        let (pieces, height) = stack(&order, step)?;
         // A brace's cusp only sits on the box's centre when the segments are split evenly.
-        let balanced = middle.is_none() || segments % 2 == 0;
-        if height >= need && balanced {
-            let ink_left = pieces
+        if middle.is_some() && segments % 2 != 0 {
+            continue;
+        }
+        let fitted = stack(&order, step, need)?;
+        if fitted.natural >= need {
+            let ink_left = fitted
+                .pieces
                 .iter()
                 .map(|piece| piece.ink_left)
                 .fold(f64::INFINITY, f64::min);
             return Some(Assembly {
-                pieces,
+                pieces: fitted.pieces,
                 advance,
-                height,
+                height: fitted.height,
                 ink_left,
             });
         }
@@ -214,12 +218,41 @@ const MAX_SEGMENTS: usize = 64;
 /// backend from leaving a light line between two fills that meet exactly.
 const JOINT_OVERLAP: f64 = 0.001;
 
-/// Place `order` top to bottom and return the pieces with their baselines, plus the ink height.
+/// A stack of pieces placed for a target height.
+struct Stack {
+    pieces: Vec<Piece>,
+    /// Ink height the stack takes once its joints are fitted to the target.
+    height: f64,
+    /// Ink height the stack takes with every joint at its natural step, the tallest it reaches.
+    natural: f64,
+}
+
+/// Place `order` top to bottom so that its ink spans `target` em, and report both heights.
 ///
-/// A piece is put one extension grid step below the previous one, unless its ink would not reach
-/// that far, in which case it is pulled up until the two ink edges meet.
-fn stack(order: &[(char, GlyphVariant)], step: f64) -> Option<(Vec<Piece>, f64)> {
+/// A joint takes at most the step at which the two pieces' ink meets: one extension segment's own
+/// extent, or less when a shallow hook meets the piece above it. The joints are then closed by the
+/// same fraction until the stack spans `target`, so the pieces overlap rather than separate and
+/// the whole stack is exactly as tall as the material it covers.
+fn stack(order: &[(char, GlyphVariant)], step: f64, target: f64) -> Option<Stack> {
     let (first_char, first) = *order.first()?;
+    let (_, last) = *order.last()?;
+    let advances: Vec<f64> = order
+        .windows(2)
+        .map(|window| {
+            let (_, previous) = window[0];
+            let (_, next) = window[1];
+            (step.min(previous.depth + next.height) - JOINT_OVERLAP).max(0.0)
+        })
+        .collect();
+    let natural = first.height + advances.iter().sum::<f64>() + last.depth;
+    // The joints have to span whatever the two end pieces' own ink leaves uncovered.
+    let span = (target - first.height - last.depth).max(0.0);
+    let total: f64 = advances.iter().sum();
+    let factor = if total > 0.0 {
+        (span / total).min(1.0)
+    } else {
+        1.0
+    };
     let mut baseline = first.height;
     let mut pieces = Vec::with_capacity(order.len());
     pieces.push(Piece {
@@ -228,11 +261,9 @@ fn stack(order: &[(char, GlyphVariant)], step: f64) -> Option<(Vec<Piece>, f64)>
         inset: first.inset,
         ink_left: first.ink_left,
     });
-    for window in order.windows(2) {
-        let (_, previous) = window[0];
+    for (advance, window) in advances.iter().zip(order.windows(2)) {
         let (ch, next) = window[1];
-        let advance = step.min(previous.depth + next.height) - JOINT_OVERLAP;
-        baseline += advance.max(0.0);
+        baseline += advance * factor;
         pieces.push(Piece {
             ch,
             offset: baseline,
@@ -240,6 +271,9 @@ fn stack(order: &[(char, GlyphVariant)], step: f64) -> Option<(Vec<Piece>, f64)>
             ink_left: next.ink_left,
         });
     }
-    let height = baseline + order.last()?.1.depth;
-    Some((pieces, height))
+    Some(Stack {
+        pieces,
+        height: baseline + last.depth,
+        natural,
+    })
 }
