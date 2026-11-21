@@ -1770,21 +1770,66 @@ fn a_mixed_fence_writes_the_private_glyph_on_the_double_bar_side() {
 }
 
 #[test]
+fn a_limits_template_sets_its_limits_at_the_script_size() {
+    let math = Math::new(Node::row([limits(
+        Node::row([
+            ch('m', Class::Ord, Font::Upright),
+            ch('i', Class::Ord, Font::Upright),
+            ch('n', Class::Ord, Font::Upright),
+        ]),
+        Some(Node::variable('n')),
+        None,
+    )]));
+    let bytes = write_bare(&math);
+
+    // MathType keeps the base of a limits template at the enclosing size, sets the limits at the
+    // subscript size, and returns the list to its own size after the template. The size record
+    // follows the base line.
+    let template = [
+        0x03, 0x00, 0x17, 0x10, 0x00, // template 23, lower limit, limits
+        0x01, 0x00, // base line
+        0x02, 0x00, 0x81, 0x6D, 0x00, // `m`
+        0x02, 0x00, 0x81, 0x69, 0x00, // `i`
+        0x02, 0x00, 0x81, 0x6E, 0x00, // `n`
+        0x00, // end of the base line
+        0x0B, // limits type size
+        0x01, 0x00, 0x02, 0x00, 0x83, 0x6E, 0x00, 0x00, // lower limit `n`
+        0x01, 0x01, // upper line, not drawn
+        0x00, // end of the template
+        0x0A, // back to full type size
+    ];
+    assert!(
+        holds(&bytes, &template),
+        "the limits template sets its limit at the script size: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(read_back, math, "the tree survives the added records");
+    assert_eq!(
+        write_bare(&read_back),
+        bytes,
+        "writing the read-back reproduces the bytes"
+    );
+}
+
+#[test]
 fn a_large_operator_sets_its_limits_at_the_script_size() {
     let math = mt_tex::parse("\\int_0^t").expect("the source parses");
     let bytes = write_bare(&math);
 
-    // MathType sets the limits of a large operator at the subscript size and keeps its own glyph
-    // at the equation size. The limits' type size follows the template header, and the record
-    // that returns the list to its own size comes before the operator glyph.
+    // MathType writes the operator template as the main slot, the limits' type size, the lower
+    // and upper limit slots, the symbol size of the operator glyph, the glyph itself, and the
+    // record that returns the list to its own size after the template.
     let template = [
         0x03, 0x00, 0x0F, 0x31, 0x00, // template 15, both limits, integral
-        0x0B, // limits type size
         0x01, 0x01, // main line, not drawn
-        0x01, 0x00, 0x02, 0x00, 0x88, 0x30, 0x00, 0x00, // subscript `0`
-        0x01, 0x00, 0x02, 0x00, 0x83, 0x74, 0x00, 0x00, // superscript `t`
+        0x0B, // limits type size
+        0x01, 0x00, 0x02, 0x00, 0x88, 0x30, 0x00, 0x00, // lower limit `0`
+        0x01, 0x00, 0x02, 0x00, 0x83, 0x74, 0x00, 0x00, // upper limit `t`
+        0x0D, // the operator glyph's symbol size
+        0x02, 0x04, 0x86, 0x2B, 0x22, 0xF2, // the integral glyph
+        0x00, // end of the template
         0x0A, // back to full type size
-        0x02, // the operator glyph record begins
     ];
     assert!(
         holds(&bytes, &template),
@@ -1807,12 +1852,14 @@ fn a_large_operator_in_a_script_slot_steps_down_from_the_enclosing_size() {
 
     let template = [
         0x03, 0x00, 0x0F, 0x31, 0x00, // template 15, both limits, integral
-        0x0C, // limits one size below the script slot they sit in
         0x01, 0x01, // main line, not drawn
-        0x01, 0x00, 0x02, 0x00, 0x88, 0x30, 0x00, 0x00, // subscript `0`
-        0x01, 0x00, 0x02, 0x00, 0x83, 0x74, 0x00, 0x00, // superscript `t`
+        0x0C, // limits one size below the script slot they sit in
+        0x01, 0x00, 0x02, 0x00, 0x88, 0x30, 0x00, 0x00, // lower limit `0`
+        0x01, 0x00, 0x02, 0x00, 0x83, 0x74, 0x00, 0x00, // upper limit `t`
+        0x0D, // the operator glyph's symbol size
+        0x02, 0x04, 0x86, 0x2B, 0x22, 0xF2, // the integral glyph
+        0x00, // end of the template
         0x0B, // back to the script size of the enclosing slot
-        0x02, // the operator glyph record begins
     ];
     assert!(
         holds(&bytes, &template),
@@ -1836,12 +1883,14 @@ fn stacked_limits_carry_the_script_size() {
     let sum = write_bare(&stacked('\u{2211}'));
     let template = [
         0x03, 0x00, 0x10, 0x70, 0x00, // template 16, both limits stacked, summation
-        0x0B, // limits type size
         0x01, 0x01, // main line, not drawn
-        0x01, 0x00, 0x02, 0x00, 0x83, 0x6B, 0x00, 0x00, // limit `k`
-        0x01, 0x00, 0x02, 0x00, 0x83, 0x6E, 0x00, 0x00, // limit `n`
+        0x0B, // limits type size
+        0x01, 0x00, 0x02, 0x00, 0x83, 0x6B, 0x00, 0x00, // lower limit `k`
+        0x01, 0x00, 0x02, 0x00, 0x83, 0x6E, 0x00, 0x00, // upper limit `n`
+        0x0D, // the operator glyph's symbol size
+        0x02, 0x04, 0x86, 0x11, 0x22, 0xE5, // the summation glyph
+        0x00, // end of the template
         0x0A, // back to full type size
-        0x02, // the operator glyph record begins
     ];
     assert!(
         holds(&sum, &template),
@@ -1849,8 +1898,19 @@ fn stacked_limits_carry_the_script_size() {
     );
 
     let integral = write_bare(&stacked('\u{222B}'));
+    let template = [
+        0x03, 0x00, 0x0F, 0x71, 0x00, // template 15, both limits stacked, integral
+        0x01, 0x01, // main line, not drawn
+        0x0B, // limits type size
+        0x01, 0x00, 0x02, 0x00, 0x83, 0x6B, 0x00, 0x00, // lower limit `k`
+        0x01, 0x00, 0x02, 0x00, 0x83, 0x6E, 0x00, 0x00, // upper limit `n`
+        0x0D, // the operator glyph's symbol size
+        0x02, 0x04, 0x86, 0x2B, 0x22, 0xF2, // the integral glyph
+        0x00, // end of the template
+        0x0A, // back to full type size
+    ];
     assert!(
-        holds(&integral, &[0x03, 0x00, 0x0F, 0x71, 0x00, 0x0B]),
+        holds(&integral, &template),
         "an integral's stacked limits carry the script size: {integral:02x?}"
     );
 }

@@ -478,15 +478,23 @@ impl Writer<'_> {
 
     /// Write a limits template. The variation names the slots that are present, which is what
     /// MathType reads; a missing slot still keeps its line so the order stays fixed.
+    ///
+    /// MathType keeps the base of a limits template at the enclosing size, sets the limits one
+    /// preset below it, and returns the list to its own size after the template. The limit size
+    /// record follows the base line.
     fn limits(&mut self, base: &Node, under: Option<&Node>, over: Option<&Node>) {
         let variation =
             if under.is_some() { 0x0010 } else { 0 } | if over.is_some() { 0x0020 } else { 0 };
-        self.template(
-            23,
-            variation,
-            &[Slot::Node(base), optional_slot(under), optional_slot(over)],
-            &[],
-        );
+        let outer = self.style;
+        self.template_header(23, variation);
+        self.write_line(&Slot::Node(base));
+        self.style = outer.smaller();
+        self.size(self.style);
+        self.write_line(&optional_slot(under));
+        self.write_line(&optional_slot(over));
+        self.out.push(TAG_END);
+        self.style = outer;
+        self.size(outer);
     }
 
     /// Write a fence whose body may be a table that the reader folds the delimiters into.
@@ -655,28 +663,23 @@ impl Writer<'_> {
         let under = optional_slot(big.sub.as_ref());
         let over = optional_slot(big.sup.as_ref());
         // The operand of an operator with limits is a sibling in the equation tree, so the main
-        // slot is left out.
-        let main = Slot::Absent;
-        // MathType sets the limits at the subscript size and keeps the operator glyph at the
-        // size of the material around the template. The size record follows the template header,
-        // and the record that restores the enclosing size comes before the glyph.
+        // slot is written empty. MathType writes that slot at the enclosing size, sets the limits
+        // one preset below it, and draws the operator glyph at the symbol size. The record that
+        // returns the list to its own size follows the template.
         let outer = self.style;
-        self.out.push(TAG_TMPL);
-        self.out.push(0);
-        self.out.push(selector);
-        self.push_variation(variation);
-        self.out.push(0);
+        self.template_header(selector, variation);
+        self.write_line(&Slot::Absent);
         self.style = outer.smaller();
         self.size(self.style);
-        self.write_line(&main);
         self.write_line(&under);
         self.write_line(&over);
-        self.style = outer;
-        self.size(outer);
+        self.symbol_size();
         if let Node::Char(ch) = &big.base {
             self.character(operator, ch.class, ch.font, None);
         }
         self.out.push(TAG_END);
+        self.style = outer;
+        self.size(outer);
     }
 
     // -------------------------------------------------------------- records
@@ -692,6 +695,21 @@ impl Writer<'_> {
         self.template_sized(selector, variation, lines, glyphs, None);
     }
 
+    /// Write a template record header: its tag, selector, variation and template options.
+    fn template_header(&mut self, selector: u8, variation: u32) {
+        self.out.push(TAG_TMPL);
+        self.out.push(0);
+        self.out.push(selector);
+        self.push_variation(variation);
+        self.out.push(0);
+    }
+
+    /// Write the symbol size record (`szSYM`, lsize 3), which MathType sets a large operator's
+    /// glyph at.
+    fn symbol_size(&mut self) {
+        self.out.push(TAG_TYPESIZE_FIRST + 3);
+    }
+
     /// Write a template record whose slots are set at `size`.
     ///
     /// MathType writes the type size of a template's slots after the template header and before
@@ -704,11 +722,7 @@ impl Writer<'_> {
         glyphs: &[Option<char>],
         size: Option<MathStyle>,
     ) {
-        self.out.push(TAG_TMPL);
-        self.out.push(0);
-        self.out.push(selector);
-        self.push_variation(variation);
-        self.out.push(0);
+        self.template_header(selector, variation);
         if let Some(size) = size {
             self.size(size);
         }
