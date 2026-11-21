@@ -12,6 +12,10 @@ use mt_core::{
 };
 use mt_mtef::{parse, parse_bare, write, write_bare};
 
+mod common;
+
+use common::extra_face_symbols;
+
 /// One corpus entry: an equation and what reading its stream back is expected to give.
 struct Case {
     label: &'static str,
@@ -238,10 +242,12 @@ fn latex_cases() -> Vec<Case> {
     .iter()
     .map(|source| {
         let math = mt_tex::parse(source).unwrap_or_else(|error| panic!("`{source}`: {error}"));
+        let mut read_back = math.body.clone();
+        let exception = extra_face_symbols(&mut read_back).then_some(read_back);
         Case {
             label: source,
             math,
-            exception: None,
+            exception,
         }
     })
     .collect()
@@ -821,7 +827,7 @@ fn exact_cases() -> Vec<Case> {
                 Node::variable('x'),
             ]),
         ),
-        case(
+        lost(
             "union with limits",
             Node::row([
                 big(
@@ -832,12 +838,30 @@ fn exact_cases() -> Vec<Case> {
                 ),
                 Node::variable('A'),
             ]),
+            Node::row([
+                big(
+                    ch('\u{22C3}', Class::Op, Font::Extra),
+                    Some(Node::variable('i')),
+                    None,
+                    true,
+                ),
+                Node::variable('A'),
+            ]),
         ),
-        case(
+        lost(
             "intersection with limits",
             Node::row([
                 big(
                     ch('\u{22C2}', Class::Op, Font::Upright),
+                    Some(Node::variable('i')),
+                    None,
+                    true,
+                ),
+                Node::variable('B'),
+            ]),
+            Node::row([
+                big(
+                    ch('\u{22C2}', Class::Op, Font::Extra),
                     Some(Node::variable('i')),
                     None,
                     true,

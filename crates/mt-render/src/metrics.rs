@@ -2159,7 +2159,10 @@ mod tests {
             .expect("the symbol slot is filled");
         // The Symbol encoding has no position for these, so MathType saves them in MT Extra.
         // The preview draws them from that face whatever the tree calls the font.
-        for ch in ['\u{2113}', '\u{210F}', '\u{2213}', '\u{2218}', '\u{21A6}'] {
+        for ch in [
+            '\u{2113}', '\u{210F}', '\u{2213}', '\u{2218}', '\u{21A6}', '\u{22C3}', '\u{22C2}',
+            '\u{225C}', '\u{22EF}',
+        ] {
             for font in [Font::Extra, Font::Upright] {
                 let (face, _) = faces.glyph(ch, font).expect("the glyph resolves");
                 assert!(
@@ -2170,7 +2173,7 @@ mod tests {
         }
         // A mark outside the symbol faces keeps the face its own font names, even when MT Extra
         // places it, because that is how the writer records it.
-        for ch in ['\u{22EE}', '\u{22EF}', '\u{2195}'] {
+        for ch in ['\u{22EE}', '\u{2195}'] {
             let (face, _) = faces.glyph(ch, Font::Upright).expect("the glyph resolves");
             assert!(
                 !std::ptr::eq(face, extra),

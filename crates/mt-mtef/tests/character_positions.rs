@@ -232,16 +232,46 @@ fn a_character_neither_encoding_places_keeps_the_plain_symbol_record() {
 }
 
 #[test]
-fn a_mark_only_the_extra_encoding_places_stays_in_the_text_face() {
+fn a_mark_outside_the_symbol_faces_stays_in_the_text_face() {
     // These marks sit at MT Extra positions but take no symbol face in the tree, so the writer
     // leaves them in the text face without a position. The preview follows the same rule.
-    for ch in ['\u{22EE}', '\u{22EF}', '\u{2195}'] {
+    for ch in ['\u{22EE}', '\u{2195}'] {
         let bytes = record(ch, Class::Ord, Font::Upright);
         let low = (ch as u32 & 0xFF) as u8;
         let high = (ch as u32 >> 8) as u8;
         assert!(
             holds(&bytes, &[0x02, 0x00, 0x81, low, high]),
             "{ch:?} stays in the text face: {bytes:02x?}"
+        );
+    }
+}
+
+#[test]
+fn the_union_intersection_delta_equal_and_midline_ellipsis_take_their_extra_positions() {
+    for (ch, class, position) in [
+        ('\u{22C3}', Class::Op, 0x55_u8),
+        ('\u{22C2}', Class::Op, 0x49),
+        ('\u{225C}', Class::Rel, 0x40),
+        ('\u{22EF}', Class::Ord, 0x4C),
+    ] {
+        let bytes = record(ch, class, Font::Upright);
+        let code = u32::from(ch);
+        let low = (code & 0xFF) as u8;
+        let high = (code >> 8) as u8;
+        assert!(
+            holds(&bytes, &[0x02, 0x04, 0x8b, low, high, position]),
+            "{ch:?} takes the extra face at {position:#04x}: {bytes:02x?}"
+        );
+        let parsed = parse_bare(&bytes).expect("the written stream reads");
+        assert_eq!(
+            parsed.body,
+            single(ch, class, Font::Extra),
+            "{ch:?} keeps the extra face it was written in"
+        );
+        assert_eq!(
+            write_bare(&Math::new(parsed.body)),
+            bytes,
+            "{ch:?} is written back unchanged"
         );
     }
 }
