@@ -852,7 +852,9 @@ fn delimiter(
 /// Draw an assembly with its ink top `ink_top` points below the baseline it hangs from.
 ///
 /// The pieces keep the size of the material around them and are stacked at the offsets their own
-/// measurements gave, so the picture is the face's design rather than a scaled glyph.
+/// measurements gave, so the picture is the face's design rather than a scaled glyph. Each piece
+/// is moved by the horizontal offset its face declares, which is how the standard Symbol face's
+/// right-hand pieces land on the hook's stem instead of at the left of their cell.
 fn assembled(
     ctx: &Ctx,
     face: PieceFace,
@@ -869,7 +871,7 @@ fn assembled(
         .map(|piece| Box::FenceGlyph {
             face,
             ch: piece.ch,
-            x,
+            x: x + piece.inset * size,
             y: y + ink_top + piece.offset * size,
             size,
         })

@@ -200,6 +200,7 @@ impl FontMetrics for VariantParens {
             advance: 0.6,
             height: 1.2,
             depth: 0.4,
+            inset: 0.0,
         })
     }
 }
@@ -258,6 +259,7 @@ impl FontMetrics for Pieces {
             advance,
             height,
             depth,
+            inset: 0.0,
         })
     }
 }

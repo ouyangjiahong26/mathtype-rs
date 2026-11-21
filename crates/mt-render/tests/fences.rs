@@ -211,6 +211,76 @@ fn a_tall_bracket_is_assembled_from_symbol_pieces() {
     );
 }
 
+/// The rightmost (or leftmost) inked run must meet the one in the row above it.
+///
+/// A delimiter's pieces are stacked on one another, so the stroke crosses a joint without moving
+/// sideways. A piece placed at the left of its cell instead of at its declared side bearing shows
+/// up as a run that jumps to another column between two rows.
+fn stroke_does_not_step(image: &mt_render::Image, right: bool) {
+    let mut previous: Option<(u32, u32)> = None;
+    for row in 0..image.height {
+        let runs = ink_runs(image, row);
+        let current = if right { runs.last() } else { runs.first() }
+            .map(|&(start, width)| (start, start + width - 1));
+        if let (Some((p0, p1)), Some((c0, c1))) = (previous, current) {
+            assert!(
+                c0 <= p1 + 1 && p0 <= c1 + 1,
+                "the stroke steps sideways at row {row}: {p0}..{p1} then {c0}..{c1}"
+            );
+        }
+        previous = current;
+    }
+}
+
+#[test]
+fn a_tall_fence_does_not_step_sideways_between_its_pieces() {
+    let Some(metrics) = fence_metrics() else {
+        return;
+    };
+    let options = RenderOptions {
+        scale: 8.0,
+        ..RenderOptions::default()
+    };
+    for delim in [Delim::Bracket, Delim::Paren, Delim::Brace] {
+        let tree = layout(&fenced(delim, 4), &metrics, &style(12.0));
+        let image = render(&tree, &style(12.0), metrics.faces(), &options);
+        stroke_does_not_step(&image, false);
+        stroke_does_not_step(&image, true);
+    }
+}
+
+#[test]
+fn a_tall_parenthesis_mirrors_across_the_fence() {
+    let Some(metrics) = fence_metrics() else {
+        return;
+    };
+    let options = RenderOptions {
+        scale: 8.0,
+        ..RenderOptions::default()
+    };
+    let tree = layout(&fenced(Delim::Paren, 4), &metrics, &style(12.0));
+    let image = render(&tree, &style(12.0), metrics.faces(), &options);
+    let (x0, _, _, _) = mt_render::image_bounds(&tree, &style(12.0), metrics.faces(), &options);
+    let scale = options.scale;
+    let mut leftmost = image.width;
+    let mut rightmost = 0;
+    for row in 0..image.height {
+        for (start, width) in ink_runs(&image, row) {
+            leftmost = leftmost.min(start);
+            rightmost = rightmost.max(start + width - 1);
+        }
+    }
+    // The opening parenthesis starts its ink the same distance inside the fence's left edge as the
+    // closing one ends inside its right edge. The standard Symbol face places the right-hand
+    // pieces a side bearing left of their outline, which is exactly the mirrored position.
+    let left_gap = f64::from(leftmost) - (0.0 - x0) * scale;
+    let right_gap = (tree.width() - x0) * scale - f64::from(rightmost);
+    assert!(
+        (left_gap - right_gap).abs() <= 3.0,
+        "the halves are not mirrored: {left_gap} px from the left edge, {right_gap} px from the right"
+    );
+}
+
 #[test]
 fn an_assembled_delimiter_reaches_every_backend() {
     let Some(metrics) = fence_metrics() else {

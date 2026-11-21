@@ -1022,11 +1022,13 @@ impl FontMetrics for GrowingDelimiters {
                 advance: 0.5,
                 height: 1.2,
                 depth: 0.4,
+                inset: 0.0,
             },
             2 => GlyphVariant {
                 advance: 0.6,
                 height: 2.0,
                 depth: 0.5,
+                inset: 0.0,
             },
             _ => return None,
         })
@@ -1074,7 +1076,9 @@ fn a_growing_delimiter_uses_the_first_variant_that_covers_the_body() {
 /// parenthesis hook, extension segment and foot, `U+F0F6`/`F0F7`/`F0F8` the right parenthesis,
 /// `U+F0E9`/`F0EA`/`F0EB` and `U+F0F9`/`F0FA`/`F0FB` the brackets, and `U+F0EC`/`F0EF`/`F0ED`/
 /// `F0EE` plus `U+F0FC`/`F0EF`/`F0FD`/`F0FE` the braces. The Fences face supplies the bar, the
-/// floor and ceiling corners and the radical pieces, `X`/`Y`/`Z`.
+/// floor and ceiling corners and the radical pieces, `X`/`Y`/`Z`. The insets are the standard
+/// Symbol face's, which places the right-hand pieces and the left brace's hook and segment on
+/// their stem instead of where their outlines start.
 struct Pieces;
 
 impl FontMetrics for Pieces {
@@ -1091,26 +1095,30 @@ impl FontMetrics for Pieces {
     }
 
     fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
-        let (advance, height, depth) = match (face, ch) {
-            (PieceFace::Symbol, '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}') => (0.384, 0.926, 0.081),
-            (PieceFace::Symbol, '\u{F0F6}' | '\u{F0F7}' | '\u{F0F8}') => (0.384, 0.926, 0.081),
-            (PieceFace::Symbol, '\u{F0E9}' | '\u{F0EA}' | '\u{F0EB}') => (0.384, 0.926, 0.081),
-            (PieceFace::Symbol, '\u{F0F9}' | '\u{F0FA}' | '\u{F0FB}') => (0.384, 0.926, 0.081),
-            (PieceFace::Symbol, '\u{F0EC}' | '\u{F0EF}' | '\u{F0ED}' | '\u{F0EE}') => {
-                (0.494, 0.926, 0.082)
+        let (advance, height, depth, inset) = match (face, ch) {
+            (PieceFace::Symbol, '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}') => (0.384, 0.926, 0.081, 0.0),
+            (PieceFace::Symbol, '\u{F0F6}' | '\u{F0F7}' | '\u{F0F8}') => {
+                (0.384, 0.926, 0.081, -0.107)
             }
-            (PieceFace::Symbol, '\u{F0FC}' | '\u{F0FD}' | '\u{F0FE}') => (0.494, 0.926, 0.082),
-            (PieceFace::Fences, 'L' | 'M' | 'N' | 'O' | 'P' | 'Q') => (0.192, 0.463, 0.040),
-            (PieceFace::Fences, '|') => (0.247, 0.468, 0.040),
-            (PieceFace::Fences, 'X') => (0.343, 0.461, 0.042),
-            (PieceFace::Fences, 'Y') => (0.137, 0.488, 0.044),
-            (PieceFace::Fences, 'Z') => (0.343, 0.461, 0.041),
+            (PieceFace::Symbol, '\u{F0E9}' | '\u{F0EA}' | '\u{F0EB}') => (0.384, 0.926, 0.081, 0.0),
+            (PieceFace::Symbol, '\u{F0F9}' | '\u{F0FB}') => (0.384, 0.926, 0.081, 0.0),
+            (PieceFace::Symbol, '\u{F0FA}') => (0.384, 0.926, 0.081, 0.313),
+            (PieceFace::Symbol, '\u{F0EC}') => (0.494, 0.926, 0.082, 0.205),
+            (PieceFace::Symbol, '\u{F0EF}') => (0.494, 0.926, 0.082, 0.205),
+            (PieceFace::Symbol, '\u{F0ED}' | '\u{F0EE}') => (0.494, 0.926, 0.082, 0.0),
+            (PieceFace::Symbol, '\u{F0FC}' | '\u{F0FD}' | '\u{F0FE}') => (0.494, 0.926, 0.082, 0.0),
+            (PieceFace::Fences, 'L' | 'M' | 'N' | 'O' | 'P' | 'Q') => (0.192, 0.463, 0.040, 0.0),
+            (PieceFace::Fences, '|') => (0.247, 0.468, 0.040, 0.0),
+            (PieceFace::Fences, 'X') => (0.343, 0.461, 0.042, 0.0),
+            (PieceFace::Fences, 'Y') => (0.137, 0.488, 0.044, 0.0),
+            (PieceFace::Fences, 'Z') => (0.343, 0.461, 0.041, 0.0),
             _ => return None,
         };
         Some(GlyphVariant {
             advance,
             height,
             depth,
+            inset,
         })
     }
 }
@@ -1139,6 +1147,7 @@ impl FontMetrics for SegmentOnlySymbol {
             advance: 0.494,
             height: 0.926,
             depth: 0.082,
+            inset: 0.205,
         })
     }
 }
@@ -1268,11 +1277,56 @@ fn the_extension_segments_repeat_without_changing_the_other_pieces() {
 }
 
 #[test]
+fn a_piece_is_placed_at_the_side_bearing_its_face_declares() {
+    // The standard Symbol face stores the right bracket's segment at the left of its cell and
+    // gives it the side bearing of the hooks' stem, 0.313 em. Placing it at the hook's own x
+    // would put the repeating segment beside the stem instead of under it.
+    let laid = lay_with(fenced_body(Delim::Bracket, 6), &Pieces);
+    let pieces = fence_pieces(&laid);
+    let hook = pieces
+        .iter()
+        .find(|piece| piece.ch == '\u{F0F9}')
+        .expect("the right bracket starts with a hook")
+        .x;
+    let segments: Vec<f64> = pieces
+        .iter()
+        .filter(|piece| piece.ch == '\u{F0FA}')
+        .map(|piece| piece.x)
+        .collect();
+    assert!(
+        !segments.is_empty(),
+        "a tall right bracket repeats its segment"
+    );
+    for x in segments {
+        close(x - hook, 0.313 * 10.0);
+    }
+
+    // The left brace's hook and segment declare the same side bearing, so they start at the same
+    // x. A hook placed at the pen and a segment placed at the bearing would draw the two halves
+    // of the brace apart.
+    let brace = lay_with(fenced_body(Delim::Brace, 10), &Pieces);
+    let pieces = fence_pieces(&brace);
+    let hook = pieces
+        .iter()
+        .find(|piece| piece.ch == '\u{F0EC}')
+        .expect("the left brace starts with a hook");
+    let segment = pieces
+        .iter()
+        .filter(|piece| piece.ch == '\u{F0EF}')
+        .find(|piece| piece.x < brace.width() / 2.0)
+        .expect("the left brace repeats its segment");
+    close(hook.x, segment.x);
+    close(hook.x, 0.205 * 10.0);
+}
+
+#[test]
 fn a_brace_assembly_puts_its_cusp_on_the_centre() {
     let laid = lay_with(fenced_body(Delim::Brace, 4), &Pieces);
+    // The opening brace's pieces are the ones in the left half; its hook and segment sit inside
+    // the advance box at the side bearing, not at the pen.
     let pieces: Vec<Piece> = fence_pieces(&laid)
         .into_iter()
-        .filter(|piece| piece.x == 0.0)
+        .filter(|piece| piece.x < laid.width() / 2.0)
         .collect();
     assert_eq!(pieces[0].ch, '\u{F0EC}');
     assert_eq!(pieces.last().unwrap().ch, '\u{F0EE}');
