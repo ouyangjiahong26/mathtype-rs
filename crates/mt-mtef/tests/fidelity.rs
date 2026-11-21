@@ -1752,3 +1752,89 @@ fn a_mixed_fence_writes_the_private_glyph_on_the_double_bar_side() {
         "the double-bar side takes MathType's private glyph: {bytes:02x?}"
     );
 }
+
+#[test]
+fn a_large_operator_sets_its_limits_at_the_script_size() {
+    let math = mt_tex::parse("\\int_0^t").expect("the source parses");
+    let bytes = write_bare(&math);
+
+    // MathType sets the limits of a large operator at the subscript size and keeps its own glyph
+    // at the equation size. The limits' type size follows the template header, and the record
+    // that returns the list to its own size comes before the operator glyph.
+    let template = [
+        0x03, 0x00, 0x0F, 0x31, 0x00, // template 15, both limits, integral
+        0x0B, // limits type size
+        0x01, 0x01, // main line, not drawn
+        0x01, 0x00, 0x02, 0x00, 0x88, 0x30, 0x00, 0x00, // subscript `0`
+        0x01, 0x00, 0x02, 0x00, 0x83, 0x74, 0x00, 0x00, // superscript `t`
+        0x0A, // back to full type size
+        0x02, // the operator glyph record begins
+    ];
+    assert!(
+        holds(&bytes, &template),
+        "the integral's limits carry the script size: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(read_back, math, "the tree survives the added records");
+    assert_eq!(
+        write_bare(&read_back),
+        bytes,
+        "writing the read-back reproduces the bytes"
+    );
+}
+
+#[test]
+fn a_large_operator_in_a_script_slot_steps_down_from_the_enclosing_size() {
+    let math = mt_tex::parse("x^{\\int_0^t}").expect("the source parses");
+    let bytes = write_bare(&math);
+
+    let template = [
+        0x03, 0x00, 0x0F, 0x31, 0x00, // template 15, both limits, integral
+        0x0C, // limits one size below the script slot they sit in
+        0x01, 0x01, // main line, not drawn
+        0x01, 0x00, 0x02, 0x00, 0x88, 0x30, 0x00, 0x00, // subscript `0`
+        0x01, 0x00, 0x02, 0x00, 0x83, 0x74, 0x00, 0x00, // superscript `t`
+        0x0B, // back to the script size of the enclosing slot
+        0x02, // the operator glyph record begins
+    ];
+    assert!(
+        holds(&bytes, &template),
+        "a nested integral steps down and back up: {bytes:02x?}"
+    );
+
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(read_back, math, "the tree survives the added records");
+}
+
+#[test]
+fn stacked_limits_carry_the_script_size() {
+    let stacked = |ch: char| {
+        Math::new(big(
+            Node::symbol(ch, Class::Op),
+            Some(Node::variable('k')),
+            Some(Node::variable('n')),
+            true,
+        ))
+    };
+    let sum = write_bare(&stacked('\u{2211}'));
+    let template = [
+        0x03, 0x00, 0x10, 0x70, 0x00, // template 16, both limits stacked, summation
+        0x0B, // limits type size
+        0x01, 0x01, // main line, not drawn
+        0x01, 0x00, 0x02, 0x00, 0x83, 0x6B, 0x00, 0x00, // limit `k`
+        0x01, 0x00, 0x02, 0x00, 0x83, 0x6E, 0x00, 0x00, // limit `n`
+        0x0A, // back to full type size
+        0x02, // the operator glyph record begins
+    ];
+    assert!(
+        holds(&sum, &template),
+        "a summation's stacked limits carry the script size: {sum:02x?}"
+    );
+
+    let integral = write_bare(&stacked('\u{222B}'));
+    assert!(
+        holds(&integral, &[0x03, 0x00, 0x0F, 0x71, 0x00, 0x0B]),
+        "an integral's stacked limits carry the script size: {integral:02x?}"
+    );
+}
