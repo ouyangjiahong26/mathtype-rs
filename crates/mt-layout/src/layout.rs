@@ -38,6 +38,12 @@ struct Laid {
     /// Only a box laid out from a single glyph carries one; every composition reports zero,
     /// which leaves a superscript at the advance width as before.
     italic_correction: f64,
+    /// Top of the material a superscript beside this box has to clear, in points.
+    ///
+    /// Normally the box's own height. An accent raises the box but is not material the superscript
+    /// must clear, so an accented box reports its base's value and leaves the superscript where the
+    /// baseline puts it.
+    script_top: f64,
 }
 
 impl Laid {
@@ -48,6 +54,7 @@ impl Laid {
             h,
             d,
             italic_correction: 0.0,
+            script_top: h,
         }
     }
 }
@@ -320,6 +327,7 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
     let mut pen = ox;
     let mut height = 0.0_f64;
     let mut depth = 0.0_f64;
+    let mut script_top = 0.0_f64;
     let mut next_atom = 0_usize;
     let mut last_atom_end = ox;
     for (index, child) in row.iter().enumerate() {
@@ -355,6 +363,9 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
         pen += laid.w;
         height = height.max(laid.h);
         depth = depth.max(laid.d);
+        // A superscript on the row clears the material its items put above the baseline; an accent
+        // inside one item still does not lift it.
+        script_top = script_top.max(laid.script_top);
         items.push(laid.node);
         if atom {
             last_atom_end = pen;
@@ -363,7 +374,7 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
     let width = pen - ox;
     offsets.push(width);
     ctx.finish_row(anchor, offsets);
-    Laid::new(
+    let mut laid = Laid::new(
         Box::HBox {
             items,
             width,
@@ -373,7 +384,9 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
         width,
         height,
         depth,
-    )
+    );
+    laid.script_top = script_top;
+    laid
 }
 
 /// Whether a node's ink starts at an opening delimiter, on the bearing the base glyph declares.
@@ -1278,7 +1291,7 @@ fn layout_scripts(scripts: &Scripts, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         .sup
         .as_ref()
         .map(|node| layout_node(node, &ctx.slot(2).at_level(level).cramped(), 0.0, 0.0));
-    let anchor_sup = base.h > ctx.em(TALL_BASE_HEIGHT);
+    let anchor_sup = base.script_top > ctx.em(TALL_BASE_HEIGHT);
     attach_scripts(base, sub, sup, anchor_sup, ctx, ox, oy)
 }
 
@@ -1383,12 +1396,13 @@ fn operator_scale(node: &Node, limits: bool) -> f64 {
 
 /// Attach a subscript and a superscript beside their base.
 ///
-/// The superscript is raised by `(height - depth) / 2` plus [`SCRIPT_OFFSET`]; the subscript is
-/// lowered below the base depth by [`SUBSCRIPT_OFFSET`]. With `anchor_sup`, a superscript is raised
-/// further to clear the base's top by [`SCRIPT_MIN_GAP`]. When both exist the superscript is raised
-/// further if it would otherwise collide with the subscript. Scripts are laid out one level deeper
-/// and start [`SCRIPT_KERN`] after the base; a superscript starts one more italic correction
-/// further, so it clears ink that overhangs the base's advance.
+/// The superscript is raised by a fixed distance from the baseline, half [`SCRIPT_REFERENCE_HEIGHT`]
+/// plus [`SCRIPT_OFFSET`], whatever the base's own extents. With `anchor_sup`, a superscript on a
+/// base that has grown into a template is raised further to clear the base's top by
+/// [`SCRIPT_MIN_GAP`]. The subscript is lowered below the base depth by [`SUBSCRIPT_OFFSET`]. When
+/// both exist the superscript is raised further if it would otherwise collide with the subscript.
+/// Scripts are laid out one level deeper and start [`SCRIPT_KERN`] after the base; a superscript
+/// starts one more italic correction further, so it clears ink that overhangs the base's advance.
 fn attach_scripts(
     base: Laid,
     sub: Option<Laid>,
@@ -1405,10 +1419,10 @@ fn attach_scripts(
     } else {
         ctx.em(spacing.script_offset)
     };
-    let mut raise = (base.h - base.d) / 2.0 + offset;
+    let mut raise = ctx.em(SCRIPT_REFERENCE_HEIGHT) / 2.0 + offset;
     if anchor_sup {
         if let Some(sup) = &sup {
-            raise = raise.max(base.h + sup.d + ctx.em(spacing.script_min_gap));
+            raise = raise.max(base.script_top + sup.d + ctx.em(spacing.script_min_gap));
         }
     }
     let drop = base.d + ctx.em(spacing.subscript_offset);
@@ -2352,6 +2366,9 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         base.d
     };
     let width = base.w.max(accent_w);
+    // The accent adds ink above (or below) the base, but a superscript has to clear only the
+    // material the accent decorates.
+    let script_top = base.script_top;
 
     let mut items = Vec::new();
     let mut base_node = base.node;
@@ -2363,7 +2380,7 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         items.push(base_node);
         items.push(accent_node);
     }
-    Laid::new(
+    let mut laid = Laid::new(
         Box::VBox {
             items,
             width,
@@ -2373,7 +2390,9 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         width,
         height,
         depth,
-    )
+    );
+    laid.script_top = script_top;
+    laid
 }
 
 /// The glyph an accent is drawn with.

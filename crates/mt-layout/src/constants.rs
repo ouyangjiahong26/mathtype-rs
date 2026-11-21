@@ -60,8 +60,15 @@ pub const RADICAL_INDEX_GAP: f64 = 0.1;
 // Scripts and limits
 // ---------------------------------------------------------------------------------------------
 
-/// Extra offset added to `(height - depth) / 2` when raising a superscript.
+/// Extra offset added to half [`SCRIPT_REFERENCE_HEIGHT`] when raising a superscript.
 pub const SCRIPT_OFFSET: f64 = 0.15;
+
+/// Height of the principal lowercase letter, half of which sets the standard superscript raise.
+///
+/// A superscript is raised by a fixed distance from the baseline, as in TeX's `sup_shift`, so a
+/// tall base or the ink of an accent does not lift it. Only a base that has grown into a template,
+/// see [`TALL_BASE_HEIGHT`], is cleared separately.
+pub const SCRIPT_REFERENCE_HEIGHT: f64 = 0.45;
 
 /// Extra offset added to the base depth when lowering a subscript.
 pub const SUBSCRIPT_OFFSET: f64 = 0.15;
@@ -73,12 +80,13 @@ pub const SCRIPT_KERN: f64 = 0.05;
 /// tall enough to anchor it there.
 pub const SCRIPT_MIN_GAP: f64 = 0.07;
 
-/// Base height above which a superscript is anchored to the base's top instead of its centre.
+/// Base height above which a superscript is anchored to the base's top instead of the standard
+/// raise.
 ///
 /// The tallest ordinary glyphs, the parentheses, brackets, braces, slash and summation sign, reach
 /// 0.75 em above the baseline. A base past this height has grown into a template, such as a
-/// stretched delimiter, a fraction or a matrix, and the centre-based raise would leave the
-/// superscript near the middle of it.
+/// stretched delimiter, a fraction or a matrix, and the standard raise would leave the superscript
+/// inside its ink.
 pub const TALL_BASE_HEIGHT: f64 = 0.8;
 
 /// Clearance between a base and limits stacked above or below it.

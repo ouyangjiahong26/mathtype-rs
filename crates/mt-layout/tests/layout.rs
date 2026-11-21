@@ -421,16 +421,16 @@ fn script_glyphs_use_the_script_scale() {
 }
 
 #[test]
-fn scripts_are_shifted_by_the_base_extents_plus_an_offset() {
+fn a_superscript_uses_the_standard_raise() {
     let raised = lay(Node::Scripts(Box::new(Scripts::attach(
         Node::variable('x'),
         None,
         Some(Node::variable('2')),
     ))));
-    // (height - depth) / 2 + SCRIPT_OFFSET
+    // Half the reference height plus SCRIPT_OFFSET, whatever the base's own extents.
     close(
         glyph(&raised, '2').y,
-        -((float(0.45) - 0.0) / 2.0 + c::SCRIPT_OFFSET * 10.0),
+        -(c::SCRIPT_REFERENCE_HEIGHT * 10.0 / 2.0 + c::SCRIPT_OFFSET * 10.0),
     );
     close(glyph(&raised, '2').y, -3.75);
 
@@ -528,14 +528,13 @@ fn a_tall_base_keeps_its_subscript_where_it_was() {
 }
 
 #[test]
-fn a_superscript_on_an_ordinary_base_stays_centred() {
-    // A parenthesis has an ordinary glyph height, so the base's centre still sets the raise.
+fn a_superscript_on_an_ordinary_base_keeps_the_standard_raise() {
+    // A parenthesis has an ordinary glyph height, so the base does not change the raise.
     let base = Node::Fence(Box::new(Fence {
         open: Delim::Paren,
         close: Delim::Paren,
         body: Node::variable('x'),
     }));
-    let plain = lay(base.clone());
     let boxes = lay(Node::Scripts(Box::new(Scripts::attach(
         base,
         None,
@@ -543,9 +542,71 @@ fn a_superscript_on_an_ordinary_base_stays_centred() {
     ))));
     close(
         glyph(&boxes, '2').y,
-        -((plain.height() - plain.depth()) / 2.0 + c::SCRIPT_OFFSET * 10.0),
+        -(c::SCRIPT_REFERENCE_HEIGHT * 10.0 / 2.0 + c::SCRIPT_OFFSET * 10.0),
     );
     close(glyph(&boxes, '2').y, -3.75);
+}
+
+#[test]
+fn an_accent_does_not_lift_the_superscript() {
+    // A tilde over Z pushes the base box past TALL_BASE_HEIGHT. The accent is not material the
+    // superscript has to clear, so it must not move the superscript.
+    let plain = lay(Node::Scripts(Box::new(Scripts::attach(
+        Node::variable('Z'),
+        None,
+        Some(Node::variable('o')),
+    ))));
+    let accented = lay(Node::Scripts(Box::new(Scripts::attach(
+        Node::Accent(Box::new(Accent {
+            kind: AccentKind::Tilde,
+            base: Node::variable('Z'),
+            under: false,
+        })),
+        None,
+        Some(Node::variable('o')),
+    ))));
+    close(glyph(&accented, 'o').y, glyph(&plain, 'o').y);
+
+    // The raise is fixed, so a shorter base with an accent of its own reaches the same height.
+    let hatted = lay(Node::Scripts(Box::new(Scripts::attach(
+        Node::Accent(Box::new(Accent {
+            kind: AccentKind::Hat,
+            base: Node::variable('x'),
+            under: false,
+        })),
+        None,
+        Some(Node::variable('2')),
+    ))));
+    close(glyph(&hatted, '2').y, glyph(&plain, 'o').y);
+}
+
+#[test]
+fn an_accent_inside_a_multi_item_row_does_not_lift_the_superscript() {
+    // `{xy\tilde Z}^2` and `{\tilde W x}^2`: a row clears its items, and an accent anywhere in it
+    // does not lift the superscript.
+    let plain = lay(Node::Scripts(Box::new(Scripts::attach(
+        Node::variable('Z'),
+        None,
+        Some(Node::variable('2')),
+    ))));
+    let tilde = |ch| {
+        Node::Accent(Box::new(Accent {
+            kind: AccentKind::Tilde,
+            base: Node::variable(ch),
+            under: false,
+        }))
+    };
+    for row in [
+        Node::row([Node::variable('x'), Node::variable('y'), tilde('Z')]),
+        Node::row([tilde('W'), Node::variable('x')]),
+    ] {
+        let grouped = lay(Node::Scripts(Box::new(Scripts::attach(
+            row,
+            None,
+            Some(Node::variable('2')),
+        ))));
+        close(glyph(&grouped, '2').y, glyph(&plain, '2').y);
+    }
 }
 
 /// Metrics in which the italic capital's ink overhangs its advance, like a Times italic `F`.
@@ -657,7 +718,7 @@ fn an_italic_correction_widens_the_scripted_box() {
 fn a_paren_fence_past_the_threshold_anchors_its_superscript() {
     // The rule keys off the base box's height, not off the kind of node it is. A delimiter is
     // centred on its body, so parens around a capital reach 0.85 em and cross the threshold, while
-    // parens around a lowercase letter stay at 0.725 em and keep the centred raise.
+    // parens around a lowercase letter stay at 0.725 em and keep the standard raise.
     let base = Node::Fence(Box::new(Fence {
         open: Delim::Paren,
         close: Delim::Paren,
