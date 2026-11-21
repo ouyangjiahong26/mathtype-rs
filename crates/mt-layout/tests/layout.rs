@@ -1990,12 +1990,38 @@ fn a_line_with_several_alignment_points_alternates_its_columns() {
     close(glyph(&boxes, 'b').x, 27.8 + 5.0);
 }
 
+/// Heights and depths of the stack's own lines, top to bottom.
+///
+/// The line stack draws one horizontal box per line inside a vertical box; no other vertical box
+/// of the equation holds exactly this many lines.
+fn stack_lines(root: &LBox, rows: usize) -> Vec<(f64, f64)> {
+    fn find(node: &LBox, rows: usize, out: &mut Vec<(f64, f64)>) -> bool {
+        if let LBox::VBox { items, .. } = node {
+            if items.len() == rows {
+                *out = items
+                    .iter()
+                    .map(|item| (item.height(), item.depth()))
+                    .collect();
+                return true;
+            }
+        }
+        match node {
+            LBox::HBox { items, .. } | LBox::VBox { items, .. } => {
+                items.iter().any(|item| find(item, rows, out))
+            }
+            _ => false,
+        }
+    }
+    let mut out = Vec::new();
+    assert!(
+        find(root, rows, &mut out),
+        "no {rows}-line stack in the box tree"
+    );
+    out
+}
+
 #[test]
-fn a_line_stack_keeps_its_baselines_one_fixed_step_apart() {
-    let tall = Node::Frac(Box::new(Frac::new(
-        Node::variable('p'),
-        Node::variable('q'),
-    )));
+fn a_line_stack_keeps_its_baselines_a_full_line_apart() {
     let step = 15.0;
     for body in [
         line_stack(
@@ -2006,6 +2032,32 @@ fn a_line_stack_keeps_its_baselines_one_fixed_step_apart() {
                 aligned_line(Node::variable('c'), Node::variable('b')),
             ],
         ),
+        line_stack(
+            MatrixKind::Pile,
+            vec![
+                vec![Node::variable('a')],
+                vec![Node::variable('m')],
+                vec![Node::variable('c')],
+            ],
+        ),
+    ] {
+        let boxes = lay(body);
+        let first = glyph(&boxes, 'a').y;
+        let second = glyph(&boxes, 'm').y;
+        let third = glyph(&boxes, 'c').y;
+        close(second - first, step);
+        close(third - second, step);
+    }
+}
+
+#[test]
+fn a_tall_line_in_a_line_stack_clears_its_neighbours() {
+    let tall = Node::Frac(Box::new(Frac::new(
+        Node::variable('p'),
+        Node::variable('q'),
+    )));
+    let gap = c::LINE_STACK_GAP * 10.0;
+    for body in [
         line_stack(
             MatrixKind::Aligned,
             vec![
@@ -2024,12 +2076,84 @@ fn a_line_stack_keeps_its_baselines_one_fixed_step_apart() {
         ),
     ] {
         let boxes = lay(body);
+        let lines = stack_lines(&boxes, 3);
         let first = glyph(&boxes, 'a').y;
         let second = glyph(&boxes, 'm').y;
         let third = glyph(&boxes, 'c').y;
-        close(second - first, step);
-        close(third - second, step);
+        // The fraction pushes the baselines apart so that its ink keeps half an em from the
+        // lines above and below, and the plain line still sits a full line below it.
+        assert!(
+            second - first >= lines[0].1 + lines[1].0 + gap - 1e-9,
+            "the tall line touches the line above: {} < {}",
+            second - first,
+            lines[0].1 + lines[1].0 + gap
+        );
+        assert!(
+            second - first > 15.0,
+            "the tall line did not push the line above"
+        );
+        assert!(
+            third - second >= lines[1].1 + lines[2].0 + gap - 1e-9,
+            "the tall line touches the line below: {} < {}",
+            third - second,
+            lines[1].1 + lines[2].0 + gap
+        );
     }
+}
+
+/// The line a stack row anchor names, if its path is one or two indices whose leading ones are
+/// zeros and whose last is below `rows`.
+fn stack_line_index(path: &mt_core::Path, rows: usize) -> Option<usize> {
+    let indices = path.as_slice();
+    match indices {
+        [line] if *line < rows => Some(*line),
+        [0, line] if *line < rows => Some(*line),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_tall_line_in_a_six_line_block_does_not_touch_its_neighbours() {
+    // The block from issue 104. `\|` stands in for the bare `\lVert` of the report, which the
+    // LaTeX parser does not accept outside `\left`.
+    let block = r"\begin{aligned}
+&x_{j+1} = A_d x_j + B_d u_j, \qquad z_{j+1} = z_j - \alpha_d \sigma_j \\
+&\| \dot{r}_j \| \le V_{\max}, \qquad \| E(r_j - r_N) \| \le c^T (r_j - r_N) \\
+&\| u_j \| \le \sigma_j, \qquad \hat{n}^T u_j \ge \cos\theta\, \sigma_j \\
+&\rho_1 e^{-z_{0,j}}\!\left[1 - \bigl(z_j - z_{0,j}\bigr) + \frac{\bigl(z_j - z_{0,j}\bigr)^2}{2}\right] \le \sigma_j \le \rho_2 e^{-z_{0,j}}\!\left[1 - \bigl(z_j - z_{0,j}\bigr)\right] \\
+&z(0) = \ln m_0, \qquad z_N \ge \ln m_f \\
+&x(0) \in \chi_0, \qquad x_N \in \chi_f
+\end{aligned}";
+    let math = mt_tex::parse(block).expect("the reported block parses");
+    let (boxes, anchors) = mt_layout::layout_with_anchors(&math, &ApproxMetrics, &style());
+    let rows = 6;
+    let lines = stack_lines(&boxes, rows);
+    // A cell of the stack sits at a path of one or two indices, all zero but the last.
+    let mut baselines = vec![f64::NAN; rows];
+    for anchor in &anchors {
+        if let Some(r) = stack_line_index(&anchor.path, rows) {
+            baselines[r] = anchor.origin.1;
+        }
+    }
+    assert!(
+        baselines.iter().all(|y| y.is_finite()),
+        "the stack reports no baseline for some line"
+    );
+    for r in 1..rows {
+        let above = baselines[r] - lines[r].0;
+        let below = baselines[r - 1] + lines[r - 1].1;
+        assert!(
+            above >= below - 1e-9,
+            "line {r} overlaps line {}: ink top {above} is above ink bottom {below}",
+            r - 1
+        );
+    }
+    // The tall bracketed line keeps half an em of clear space above it.
+    let clearance = baselines[3] - lines[3].0 - (baselines[2] + lines[2].1);
+    assert!(
+        clearance >= c::LINE_STACK_GAP * 10.0 - 1e-9,
+        "the tall line is only {clearance} from the line above"
+    );
 }
 
 // -------------------------------------------------------------------------------------------

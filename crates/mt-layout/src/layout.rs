@@ -1646,8 +1646,9 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 /// and the whole table is centred on the math axis before its delimiters are fitted around it.
 ///
 /// A line stack ([`MatrixKind::Aligned`], [`MatrixKind::Pile`]) follows MathType instead: its
-/// baselines keep a fixed [`LINE_STACK_SPACING`] apart whatever the lines hold, and a line splits
-/// into alignment columns at each [`Node::Align`] it carries.
+/// baselines keep at least [`LINE_STACK_SPACING`] apart, a tall line pushes its neighbours until
+/// the ink of the two lines keeps [`LINE_STACK_GAP`] between them, and a line splits into
+/// alignment columns at each [`Node::Align`] it carries.
 fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let size = ctx.size();
     let rows = matrix.row_count();
@@ -1728,11 +1729,14 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let mut row_y = vec![0.0_f64; rows];
     let (stack_h, stack_d) = if line_stack {
         let step = ctx.em(LINE_STACK_SPACING);
-        for (r, y) in row_y.iter_mut().enumerate() {
-            *y = r as f64 * step;
+        let gap = ctx.em(LINE_STACK_GAP);
+        for r in 1..rows {
+            // A line taller than a full typesize pushes the next baseline down, so the ink of the
+            // two lines keeps `gap` between them; otherwise the fixed 150% step stands.
+            let advance = (row_d[r - 1] + row_h[r] + gap).max(step);
+            row_y[r] = row_y[r - 1] + advance;
         }
-        // A fixed baseline does not bound the line's ink, so the extents come from every line
-        // rather than from the first and the last alone.
+        // The extents come from every line, not from the first and the last alone.
         let top = (0..rows)
             .map(|r| row_y[r] - row_h[r])
             .fold(0.0_f64, f64::min);
