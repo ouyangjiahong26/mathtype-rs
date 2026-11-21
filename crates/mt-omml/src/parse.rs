@@ -581,7 +581,7 @@ fn equation_array(e: &Elem) -> Result<Node, ParseError> {
     allowed(e, &["eqArrPr", "e"])?;
     let mut rows = Vec::new();
     for argument in e.named("e") {
-        rows.push(vec![sequence(argument)?]);
+        rows.push(vec![aligned_line(sequence(argument)?)]);
     }
     if rows.is_empty() {
         return Err(missing(e, "e"));
@@ -594,4 +594,25 @@ fn equation_array(e: &Elem) -> Result<Node, ParseError> {
         columns: Vec::new(),
         rules: false,
     })))
+}
+
+/// A line of an equation array, where a text `&` marks the alignment point.
+///
+/// Office Math itself spells the point as an empty run carrying `m:aln`, which [`run`] already
+/// reads. pandoc and other writers spell it as the character, so the line's own items are read
+/// as alignment points too. Material nested inside a template keeps its `&`: TeX cannot align
+/// across a group boundary.
+fn aligned_line(node: Node) -> Node {
+    match node {
+        Node::Row(row) => Node::Row(row.into_iter().map(alignment_point).collect()),
+        other => alignment_point(other),
+    }
+}
+
+/// The text `&` as an alignment point, every other node unchanged.
+fn alignment_point(node: Node) -> Node {
+    match node {
+        Node::Char(character) if character.ch == '&' => Node::Align,
+        other => other,
+    }
 }

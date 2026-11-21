@@ -471,3 +471,67 @@ fn written_preferences_round_trip() {
         "bare stream preferences round trip"
     );
 }
+
+#[test]
+fn an_alignment_point_is_written_as_the_marker_character() {
+    let math = Math::new(Node::row([
+        Node::variable('x'),
+        Node::Align,
+        mt_core::Node::symbol('=', Class::Rel),
+        Node::variable('y'),
+    ]));
+    let bytes = write_bare(&math);
+    // `Translators/Texvc (chars).tdl`: `char/0xEF00/mathmode = " & "`. MathType's marker
+    // typeface is 23, written biased by 128.
+    let record = [0x02, 0x00, 0x97, 0x00, 0xEF];
+    assert!(
+        bytes.windows(record.len()).any(|window| window == record),
+        "the alignment point is written as {record:02x?}: {bytes:02x?}"
+    );
+    assert!(
+        !bytes.windows(2).any(|window| window == [0x26, 0x00]),
+        "no `&` character record is left: {bytes:02x?}"
+    );
+
+    let read = parse_bare(&bytes).expect("the stream reads");
+    assert_eq!(read.body, math.body, "the alignment point reads back");
+    assert_eq!(write_bare(&read), bytes, "the stream writes back unchanged");
+}
+
+#[test]
+fn a_pile_line_reads_back_as_one_cell_holding_its_items() {
+    // A pile line keeps its items in one row, so material inside the line stays a line: the
+    // preview can space it as a row and split it at its alignment points.
+    let line = |left: char, right: char| {
+        Node::row([
+            Node::variable(left),
+            Node::Align,
+            mt_core::Node::symbol('=', Class::Rel),
+            Node::variable(right),
+        ])
+    };
+    let mut matrix = Matrix::empty(2, 1);
+    matrix.kind = MatrixKind::Aligned;
+    matrix.rows[0][0] = line('x', 'a');
+    matrix.rows[1][0] = line('y', 'b');
+    let math = Math::new(Node::Matrix(Box::new(matrix)));
+
+    let bytes = write_bare(&math);
+    let read = parse_bare(&bytes).expect("the stream reads");
+    let Node::Row(body) = &read.body else {
+        panic!("the equation reads as a row");
+    };
+    let [Node::Matrix(pile)] = body.as_slice() else {
+        panic!("the pile reads as a matrix: {body:?}");
+    };
+    assert_eq!(pile.kind, MatrixKind::Pile);
+    assert_eq!(pile.rows.len(), 2);
+    for (row, (left, right)) in pile.rows.iter().zip([('x', 'a'), ('y', 'b')]) {
+        assert_eq!(
+            row.as_slice(),
+            [line(left, right)],
+            "one cell holds the whole line"
+        );
+    }
+    assert_eq!(write_bare(&read), bytes, "the pile writes back unchanged");
+}

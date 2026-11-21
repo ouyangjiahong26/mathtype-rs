@@ -284,6 +284,14 @@ fn layout_node(node: &Node, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 
 /// Lay out a horizontal sequence, inserting the spacing the atom classes call for.
 fn layout_row(row: &[Node], ctx: &Ctx, ox: f64, oy: f64) -> Laid {
+    layout_row_from(row, 0, ctx, ox, oy)
+}
+
+/// Lay out a slice of a row whose first item sits at `first` in the row it was cut from.
+///
+/// The index keeps slot paths pointing at the original item, which is what lets a line split at
+/// its alignment points keep the caret geometry of its whole row.
+fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let anchor = ctx.begin_row(ox, oy);
     let mut offsets: Vec<f64> = Vec::with_capacity(row.len() + 1);
     if row.is_empty() {
@@ -335,7 +343,7 @@ fn layout_row(row: &[Node], ctx: &Ctx, ox: f64, oy: f64) -> Laid {
             next_atom += 1;
         }
         offsets.push(pen - ox);
-        let laid = layout_node(child, &ctx.slot(index), pen, oy);
+        let laid = layout_node(child, &ctx.slot(first + index), pen, oy);
         pen += laid.w;
         height = height.max(laid.h);
         depth = depth.max(laid.d);
@@ -1554,37 +1562,72 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 ///
 /// Columns are separated by at least [`MATRIX_COL_SEPARATION`] em, rows by the font's math leading,
 /// and the whole table is centred on the math axis before its delimiters are fitted around it.
+///
+/// A line stack ([`MatrixKind::Aligned`], [`MatrixKind::Pile`]) follows MathType instead: its
+/// baselines keep a fixed [`LINE_STACK_SPACING`] apart whatever the lines hold, and a line splits
+/// into alignment columns at each [`Node::Align`] it carries.
 fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let size = ctx.size();
     let rows = matrix.row_count();
-    let cols = matrix.col_count();
-    if rows == 0 || cols == 0 {
+    if rows == 0 {
         return zero_box();
     }
-
-    let mut cells: Vec<Vec<Laid>> = Vec::with_capacity(rows);
-    let mut col_w = vec![0.0_f64; cols];
+    let line_stack = matches!(matrix.kind, MatrixKind::Aligned | MatrixKind::Pile);
     let mut row_h = vec![0.0_f64; rows];
     let mut row_d = vec![0.0_f64; rows];
-    let mut flat = 0_usize;
-    for (r, cells_row) in matrix.rows.iter().enumerate() {
-        let mut laid_row = Vec::with_capacity(cols);
-        for (c, width) in col_w.iter_mut().enumerate() {
-            match cells_row.get(c) {
-                Some(cell) => {
-                    // Cells are addressed row-major across the whole table, the way
-                    // `Node::slot` numbers them.
-                    let laid = layout_node(cell, &ctx.slot(flat + c), 0.0, 0.0);
-                    *width = width.max(laid.w);
-                    row_h[r] = row_h[r].max(laid.h);
-                    row_d[r] = row_d[r].max(laid.d);
-                    laid_row.push(laid);
-                }
-                None => laid_row.push(zero_box()),
+    let mut cells: Vec<Vec<Laid>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
+    let (cols, col_w) = if line_stack {
+        let mut first_cell = 0;
+        for (r, row) in matrix.rows.iter().enumerate() {
+            let line = measure_line(row, first_cell, ctx);
+            first_cell += row.len();
+            row_h[r] = line.h;
+            row_d[r] = line.d;
+            lines.push(line);
+        }
+        let cols = lines
+            .iter()
+            .map(|line| line.segments.len())
+            .max()
+            .unwrap_or(0);
+        let mut col_w = vec![0.0_f64; cols];
+        for line in &lines {
+            for (c, segment) in line.segments.iter().enumerate() {
+                col_w[c] = col_w[c].max(segment.laid.w);
             }
         }
-        flat += cells_row.len();
-        cells.push(laid_row);
+        (cols, col_w)
+    } else {
+        let cols = matrix.col_count();
+        let mut col_w = vec![0.0_f64; cols];
+        if cols > 0 {
+            cells = Vec::with_capacity(rows);
+            let mut flat = 0_usize;
+            for (r, cells_row) in matrix.rows.iter().enumerate() {
+                let mut laid_row = Vec::with_capacity(cols);
+                for (c, width) in col_w.iter_mut().enumerate() {
+                    match cells_row.get(c) {
+                        Some(cell) => {
+                            // Cells are addressed row-major across the whole table, the way
+                            // `Node::slot` numbers them.
+                            let laid = layout_node(cell, &ctx.slot(flat + c), 0.0, 0.0);
+                            *width = width.max(laid.w);
+                            row_h[r] = row_h[r].max(laid.h);
+                            row_d[r] = row_d[r].max(laid.d);
+                            laid_row.push(laid);
+                        }
+                        None => laid_row.push(zero_box()),
+                    }
+                }
+                flat += cells_row.len();
+                cells.push(laid_row);
+            }
+        }
+        (cols, col_w)
+    };
+    if cols == 0 {
+        return zero_box();
     }
 
     let spacing = &ctx.style.spacing;
@@ -1597,16 +1640,34 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     }
     let table_width = x - separation;
 
-    let leading = ctx.metrics.math_leading() * size;
+    let aligned_lines = lines
+        .iter()
+        .any(|line| line.segments.iter().any(|segment| segment.split));
     let mut row_y = vec![0.0_f64; rows];
-    let mut y = 0.0;
-    for r in 0..rows {
-        row_y[r] = y;
-        y += row_h[r] + leading + row_d[r];
-    }
-    let stack_h = row_h[0];
-    // Depth below the baseline of the last row, not below the leading that follows it.
-    let stack_d = row_y[rows - 1] + row_d[rows - 1];
+    let (stack_h, stack_d) = if line_stack {
+        let step = ctx.em(LINE_STACK_SPACING);
+        for (r, y) in row_y.iter_mut().enumerate() {
+            *y = r as f64 * step;
+        }
+        // A fixed baseline does not bound the line's ink, so the extents come from every line
+        // rather than from the first and the last alone.
+        let top = (0..rows)
+            .map(|r| row_y[r] - row_h[r])
+            .fold(0.0_f64, f64::min);
+        let bottom = (0..rows)
+            .map(|r| row_y[r] + row_d[r])
+            .fold(0.0_f64, f64::max);
+        (-top, bottom)
+    } else {
+        let leading = ctx.metrics.math_leading() * size;
+        let mut y = 0.0;
+        for r in 0..rows {
+            row_y[r] = y;
+            y += row_h[r] + leading + row_d[r];
+        }
+        // Depth below the baseline of the last row, not below the leading that follows it.
+        (row_h[0], row_y[rows - 1] + row_d[rows - 1])
+    };
     let axis = ctx.metrics.axis_height() * size;
     let shift = -axis - (stack_d - stack_h) / 2.0;
     let table_h = stack_h - shift;
@@ -1638,36 +1699,54 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let close_part = close.as_ref().map_or(0.0, |drawn| drawn.advance - kern);
     let width = open_part + table_width + close_part;
 
-    let mut flat = 0_usize;
-    for r in 0..rows {
-        let filled = matrix.rows[r].len();
-        for c in 0..cols {
-            let offset = match column_side(matrix, c) {
-                Side::Center => (col_w[c] - cells[r][c].w) / 2.0,
-                Side::Left => 0.0,
-                Side::Right => col_w[c] - cells[r][c].w,
-            };
-            let x = body_x + col_x[c] + offset;
-            let y = oy + shift + row_y[r];
-            if c < filled {
-                place(&mut cells[r][c].node, &ctx.slot(flat + c), x, y);
-            } else {
-                translate(&mut cells[r][c].node, x, y);
-            }
-        }
-        flat += filled;
-    }
-
+    let top = oy + shift;
     let mut row_boxes = Vec::with_capacity(rows);
-    for r in 0..rows {
-        let row = std::mem::take(&mut cells[r]);
-        let items = row.into_iter().map(|cell| cell.node).collect();
-        row_boxes.push(Box::HBox {
-            items,
-            width: table_width,
-            height: row_h[r],
-            depth: row_d[r],
-        });
+    if line_stack {
+        let columns = Columns {
+            x: &col_x,
+            width: &col_w,
+            body_x,
+        };
+        for (r, line) in lines.iter_mut().enumerate() {
+            let items = place_line(line, matrix, ctx, &columns, top + row_y[r], aligned_lines);
+            row_boxes.push(Box::HBox {
+                items,
+                width: table_width,
+                height: row_h[r],
+                depth: row_d[r],
+            });
+        }
+    } else {
+        let mut flat = 0_usize;
+        for r in 0..rows {
+            let filled = matrix.rows[r].len();
+            for c in 0..cols {
+                let offset = match column_side(matrix, c) {
+                    Side::Center => (col_w[c] - cells[r][c].w) / 2.0,
+                    Side::Left => 0.0,
+                    Side::Right => col_w[c] - cells[r][c].w,
+                };
+                let x = body_x + col_x[c] + offset;
+                let y = top + row_y[r];
+                if c < filled {
+                    place(&mut cells[r][c].node, &ctx.slot(flat + c), x, y);
+                } else {
+                    translate(&mut cells[r][c].node, x, y);
+                }
+            }
+            flat += filled;
+        }
+
+        for r in 0..rows {
+            let row = std::mem::take(&mut cells[r]);
+            let items = row.into_iter().map(|cell| cell.node).collect();
+            row_boxes.push(Box::HBox {
+                items,
+                width: table_width,
+                height: row_h[r],
+                depth: row_d[r],
+            });
+        }
     }
 
     let mut items: Vec<Box> = Vec::new();
@@ -1727,6 +1806,266 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         height,
         depth,
     )
+}
+
+/// Where the columns of a table sit, in points from the table's left edge.
+struct Columns<'a> {
+    /// Left edge of each column.
+    x: &'a [f64],
+    /// Width of each column.
+    width: &'a [f64],
+    /// Left edge of the table's body, inside its delimiters.
+    body_x: f64,
+}
+
+/// One line of a line stack, measured at the origin with its alignment columns split apart.
+struct Line {
+    /// One entry per visual column, in order.
+    segments: Vec<LineSegment>,
+    /// Extent above and below the line's baseline.
+    h: f64,
+    d: f64,
+    /// The item count of each cell that holds a row, for the caret row of the split line.
+    row_lens: Vec<usize>,
+}
+
+/// One visual column of a line: a slice of a row cut at an alignment point, or any other cell.
+struct LineSegment {
+    /// The cell the material belongs to.
+    cell: usize,
+    /// Index of the segment's first item within its cell's row.
+    start: usize,
+    /// Number of items the segment covers.
+    len: usize,
+    /// Whether the segment is one part of a row cut at alignment points.
+    split: bool,
+    laid: Laid,
+    anchors: Vec<RowAnchor>,
+}
+
+impl Line {
+    /// Append one segment, laying it when it holds material.
+    ///
+    /// An empty piece between two alignment points takes no room and draws no placeholder: it
+    /// is an empty column, not an empty argument slot.
+    fn push_segment(&mut self, cell: usize, start: usize, items: &[Node], ctx: &Ctx, split: bool) {
+        let segment = if items.is_empty() {
+            LineSegment {
+                cell,
+                start,
+                len: 0,
+                split,
+                laid: zero_box(),
+                anchors: Vec::new(),
+            }
+        } else {
+            let (laid, anchors) = recorded(ctx, |ctx| layout_row_from(items, start, ctx, 0.0, 0.0));
+            self.h = self.h.max(laid.h);
+            self.d = self.d.max(laid.d);
+            LineSegment {
+                cell,
+                start,
+                len: items.len(),
+                split,
+                laid,
+                anchors,
+            }
+        };
+        self.segments.push(segment);
+    }
+}
+
+/// Measure one line at the origin, cutting each row cell at its alignment points.
+fn measure_line(row: &[Node], first_cell: usize, ctx: &Ctx) -> Line {
+    let mut line = Line {
+        segments: Vec::new(),
+        h: 0.0,
+        d: 0.0,
+        row_lens: Vec::new(),
+    };
+    for (cell, node) in row.iter().enumerate() {
+        let at = ctx.slot(first_cell + cell);
+        match node {
+            Node::Row(items) if items.iter().any(|item| matches!(item, Node::Align)) => {
+                line.row_lens.push(items.len());
+                let mut start = 0;
+                for (index, item) in items.iter().enumerate() {
+                    if matches!(item, Node::Align) {
+                        line.push_segment(cell, start, &items[start..index], &at, true);
+                        start = index + 1;
+                    }
+                }
+                line.push_segment(cell, start, &items[start..], &at, true);
+            }
+            other => {
+                line.row_lens.push(0);
+                let (laid, anchors) = recorded(&at, |at| layout_node(other, at, 0.0, 0.0));
+                line.h = line.h.max(laid.h);
+                line.d = line.d.max(laid.d);
+                line.segments.push(LineSegment {
+                    cell,
+                    start: 0,
+                    len: 0,
+                    split: false,
+                    laid,
+                    anchors,
+                });
+            }
+        }
+    }
+    line
+}
+
+/// Lay a subtree with a recorder of its own, so its anchors can be moved with the piece.
+fn recorded(ctx: &Ctx, lay: impl FnOnce(&Ctx) -> Laid) -> (Laid, Vec<RowAnchor>) {
+    let Some(tracking) = ctx.tracking.as_ref() else {
+        return (lay(ctx), Vec::new());
+    };
+    let recorder = Recorder::default();
+    let tracked = Ctx {
+        metrics: ctx.metrics,
+        style: ctx.style,
+        level: ctx.level,
+        cramped: ctx.cramped,
+        font_override: ctx.font_override,
+        scale: ctx.scale,
+        tracking: Some(Tracking {
+            recorder: &recorder,
+            path: tracking.path.clone(),
+        }),
+    };
+    let laid = lay(&tracked);
+    (laid, recorder.rows.into_inner())
+}
+
+/// Place one measured line into its columns and return its boxes.
+///
+/// The visual columns alternate right and left around their alignment points, the way TeX's
+/// aligned material does, and a line that carries no alignment point keeps the alignment of the
+/// table kind.
+fn place_line(
+    line: &mut Line,
+    matrix: &Matrix,
+    ctx: &Ctx,
+    columns: &Columns,
+    y: f64,
+    aligned: bool,
+) -> Vec<Box> {
+    let mut xs = Vec::with_capacity(line.segments.len());
+    for (c, segment) in line.segments.iter().enumerate() {
+        let side = if aligned {
+            line_side(matrix, c)
+        } else {
+            column_side(matrix, c)
+        };
+        let offset = match side {
+            Side::Center => (columns.width[c] - segment.laid.w) / 2.0,
+            Side::Left => 0.0,
+            Side::Right => columns.width[c] - segment.laid.w,
+        };
+        xs.push(columns.body_x + columns.x[c] + offset);
+    }
+    let row_x = xs.first().copied().unwrap_or(columns.body_x);
+    for (index, segment) in line.segments.iter_mut().enumerate() {
+        for anchor in &mut segment.anchors {
+            anchor.origin.0 += xs[index];
+            anchor.origin.1 += y;
+        }
+    }
+    if let Some(tracking) = ctx.tracking.as_ref() {
+        let mut rows = tracking.recorder.rows.borrow_mut();
+        let mut index = 0;
+        while index < line.segments.len() {
+            let cell = line.segments[index].cell;
+            let mut end = index + 1;
+            while end < line.segments.len() && line.segments[end].cell == cell {
+                end += 1;
+            }
+            let parts = &line.segments[index..end];
+            if parts.iter().any(|part| part.split) {
+                let path = parts
+                    .iter()
+                    .find_map(|part| part.anchors.first().map(|anchor| anchor.path.clone()));
+                if let Some(path) = path {
+                    let row_len = line.row_lens.get(cell).copied().unwrap_or(0);
+                    let pieces: Vec<(usize, usize, f64, &RowAnchor)> = parts
+                        .iter()
+                        .zip(&xs[index..end])
+                        .filter_map(|(part, x)| {
+                            part.anchors
+                                .first()
+                                .map(|anchor| (part.start, part.len, *x, anchor))
+                        })
+                        .collect();
+                    rows.push(merged_line_anchor(&pieces, row_len, path, (row_x, y)));
+                }
+                for part in parts {
+                    rows.extend(part.anchors.iter().skip(1).cloned());
+                }
+            } else {
+                for part in parts {
+                    rows.extend(part.anchors.iter().cloned());
+                }
+            }
+            index = end;
+        }
+    }
+    let mut items = Vec::with_capacity(line.segments.len());
+    for (index, segment) in line.segments.iter_mut().enumerate() {
+        let laid = std::mem::replace(&mut segment.laid, zero_box());
+        let mut node = laid.node;
+        translate(&mut node, xs[index], y);
+        items.push(node);
+    }
+    items
+}
+
+/// The single caret row of a line that was cut into alignment columns.
+///
+/// The insertion offsets follow the line's items in order, so the column gaps show up as jumps
+/// in the offsets rather than as extra rows.
+fn merged_line_anchor(
+    parts: &[(usize, usize, f64, &RowAnchor)],
+    row_len: usize,
+    path: Path,
+    origin: (f64, f64),
+) -> RowAnchor {
+    let mut offsets = vec![f64::NAN; row_len + 1];
+    for (start, len, x, anchor) in parts {
+        for i in 0..*len {
+            if let Some(offset) = offsets.get_mut(start + i) {
+                *offset = x + anchor.offsets[i] - origin.0;
+            }
+        }
+        if let Some(offset) = offsets.get_mut(*start + *len) {
+            *offset = x + anchor.offsets[*len] - origin.0;
+        }
+    }
+    let mut last = 0.0;
+    for offset in &mut offsets {
+        if offset.is_nan() {
+            *offset = last;
+        } else {
+            last = *offset;
+        }
+    }
+    RowAnchor {
+        path,
+        origin,
+        offsets,
+    }
+}
+
+/// Alignment of visual column `col` in a line stack: alignment points alternate right and left.
+fn line_side(matrix: &Matrix, col: usize) -> Side {
+    if let Some(side) = matrix.columns.get(col) {
+        return *side;
+    }
+    if col % 2 == 0 {
+        Side::Right
+    } else {
+        Side::Left
+    }
 }
 
 /// Alignment of column `col`: an explicit per-column rule wins, else the kind decides.

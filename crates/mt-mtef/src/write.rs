@@ -385,8 +385,11 @@ impl Writer<'_> {
                 Font::Upright,
                 Some(TF_SPACE),
             ),
-            // An alignment point has no spelling in this format.
-            Node::Align => {}
+            // MathType's alignment point is the marker character: `Translators/Texvc (chars).tdl`
+            // spells MTCode 0xEF00 as ` & `, and the mark carries no ink of its own.
+            Node::Align => {
+                self.character(ALIGNMENT_MARK, Class::Ord, Font::Upright, Some(TF_MARKER))
+            }
             Node::Frac(frac) => {
                 let variation = match frac.kind {
                     FracKind::Bar => 0,

@@ -19,6 +19,7 @@ MathType 的功能面与文档互通能力。
 | 模板 (template) | 自带槽位的构造：分式、根式、上下标、定界符、矩阵、重音、大运算符 | `Node::Frac` 等 |
 | 路径 (path) | 从根到某节点所经过的槽位下标序列 | `mt_core::Path` |
 | 原子类 (atom class) | 决定相邻项间距的类别：Ord/Op/Bin/Rel/Open/Close/Punct/Inner | `mt_core::Class` |
+| 对齐点 (alignment point) | 多行公式行内决定分列位置的标记。MTEF 写成 marker 面的 0xEF00 字符记录，OMML 写成 `<m:aln/>` 空 run，pandoc 把 `<m:eqArr>` 行内的文本 & 也作同一个意思。预览按它把 aligned 与 pile 的行切成左右交替对齐的列，行与行之间按固定的基线间隔排 | `mt_core::Node::Align` |
 | 字体 (font) | 变量体、正体、粗体、花体、双线体等具体字面 | `mt_core::Font` |
 | 字号预设 (size preset) | 全尺寸/正文/一级脚本/二级脚本四档 | `mt_core::MathStyle` |
 | 光标 (cursor) | 所在行 + 行内插入位置 | `mt_edit::Cursor` |

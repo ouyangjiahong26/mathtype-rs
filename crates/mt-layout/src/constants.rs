@@ -155,6 +155,13 @@ pub const MATRIX_COL_SEPARATION: f64 = 0.5;
 /// Thickness of the rules drawn when a matrix requests them.
 pub const MATRIX_RULE_THICKNESS: f64 = 0.04;
 
+/// Baseline-to-baseline distance between the lines of a pile or aligned table, in em.
+///
+/// MathType measures line spacing from the baseline of one line to the baseline of the next and
+/// writes a factory setting of 150% of the full typesize, which this keeps as a distance in em.
+/// The distance is fixed: a tall line does not push its neighbours apart.
+pub const LINE_STACK_SPACING: f64 = 1.5;
+
 // ---------------------------------------------------------------------------------------------
 // Placeholders and previews
 // ---------------------------------------------------------------------------------------------

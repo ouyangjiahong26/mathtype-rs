@@ -68,8 +68,14 @@ pub(crate) const TF_CJK: i32 = 12;
 pub(crate) const CJK_NAME: &str = "宋体";
 /// Typeface used for the glyphs that decorate templates (fence characters, accents).
 pub(crate) const TF_EXPAND: i32 = 22;
+/// Typeface of the marks that carry no ink, such as the alignment point.
+pub(crate) const TF_MARKER: i32 = 23;
 /// Typeface of characters used as explicit horizontal space.
 pub(crate) const TF_SPACE: i32 = 24;
+
+/// The character MathType stores an alignment point as. `Translators/Texvc (chars).tdl` spells
+/// MTCode 0xEF00 as ` & ` in an aligned pile.
+pub(crate) const ALIGNMENT_MARK: char = '\u{EF00}';
 
 /// The private character MathType names each positive width with, as `Translators/Texvc
 /// (chars).tdl` defines the virtual spaces: U+EF01 zero width, U+EF02 1/6 em, U+EF03 1/4 em,

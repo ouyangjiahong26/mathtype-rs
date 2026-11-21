@@ -1,6 +1,8 @@
 //! Caret geometry tests: the row anchors `layout_with_anchors` reports.
 
-use mt_core::{Class, Frac, FracKind, Math, Matrix, Node, Path, Scripts, Space, Sqrt};
+use mt_core::{
+    Class, Delim, Frac, FracKind, Math, Matrix, MatrixKind, Node, Path, Scripts, Space, Sqrt,
+};
 use mt_layout::{
     ApproxMetrics, Box as LBox, LayoutStyle, RowAnchor, constants as c, layout, layout_with_anchors,
 };
@@ -232,4 +234,40 @@ fn a_slash_fraction_keeps_row_anchors_unshifted() {
     let denominator = anchor(&anchors, &Path::root().child(1));
     close(denominator.origin.0, b_x);
     close(denominator.origin.1, b_y);
+}
+
+#[test]
+fn a_line_split_at_its_alignment_point_keeps_one_caret_row() {
+    let mut matrix = Matrix::empty(2, 1);
+    matrix.kind = MatrixKind::Aligned;
+    matrix.delims = Some((Delim::None, Delim::None));
+    for (r, (left, right)) in [('x', '1'), ('y', '2')].into_iter().enumerate() {
+        matrix.rows[r][0] = Node::row([
+            Node::variable(left),
+            Node::Align,
+            Node::symbol('=', Class::Rel),
+            Node::variable(right),
+        ]);
+    }
+    let math = Math::new(Node::Matrix(Box::new(matrix)));
+    let (_, anchors) = layout_with_anchors(&math, &ApproxMetrics, &style());
+
+    let path = Path::root().child(0);
+    let lines: Vec<&RowAnchor> = anchors
+        .iter()
+        .filter(|anchor| anchor.path == path)
+        .collect();
+    assert_eq!(lines.len(), 1, "the split line reports one caret row");
+    let line = lines[0];
+    assert_eq!(
+        line.offsets.len(),
+        5,
+        "one insertion point per item plus the right edge"
+    );
+    assert!(line.offsets.windows(2).all(|pair| pair[1] >= pair[0]));
+    // The alignment mark ends the left column, and the item after it starts in the next
+    // column, one 0.5 em gap later.
+    close(line.offsets[0], 0.0);
+    close(line.offsets[1], 5.0);
+    close(line.offsets[2], 10.0);
 }

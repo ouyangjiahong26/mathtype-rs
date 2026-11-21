@@ -109,7 +109,9 @@
 //!   defines the virtual spaces. [`mt_core::Space::Sixteenth`] has no code of its own and reads
 //!   back as [`mt_core::Space::Thick`], and a negative width keeps the plain space character and
 //!   reads back as [`mt_core::Space::Thin`], since MathType's spelling for one is not confirmed.
-//! * An alignment point ([`mt_core::Node::Align`]) has no record and is dropped.
+//! * An alignment point ([`mt_core::Node::Align`]) is written as the marker character MTCode
+//!   0xEF00 in typeface 23, which `Translators/Texvc (chars).tdl` spells ` & `, and reads back
+//!   as the alignment point.
 //! * A delimiter that spells one of the drawn fences ([`mt_core::Delim::Custom`] holding one of
 //!   the glyphs a fence template draws) is written with that template and reads back as that
 //!   fence's delimiter, and [`mt_core::Delim::Norm`]/[`mt_core::Delim::DoubleBar`] and
@@ -123,7 +125,8 @@
 //! * A [`mt_core::Fence`] whose body is directly a [`mt_core::Matrix`] reads back as a matrix
 //!   carrying those delimiters, which is the same construct spelled the other way round.
 //! * A [`mt_core::Matrix`] reads back with an empty column list: the format aligns a whole table
-//!   in one step. A table that draws cell rules reads back as
+//!   in one step. Each line of a pile reads back in one cell, so the line keeps its items and
+//!   their spacing together. A table that draws cell rules reads back as
 //!   [`mt_core::MatrixKind::Array`]. A table that carries only a left brace and is left aligned
 //!   reads back as [`mt_core::MatrixKind::Cases`]. A one-column
 //!   [`mt_core::MatrixKind::Aligned`] that draws no cell rules, with or without delimiters, and
