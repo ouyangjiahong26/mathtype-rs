@@ -481,6 +481,10 @@ impl<'a> Parser<'a> {
         };
         let mut node = if typeface == TF_SPACE {
             Node::Space(space_of_char(ch))
+        } else if ch == ALIGNMENT_MARK {
+            // MathType's alignment point carries no ink, so it reads back as the tree's mark
+            // rather than as a character.
+            Node::Align
         } else {
             Node::Char(mt_core::Char {
                 ch,
@@ -936,8 +940,13 @@ impl<'a> Parser<'a> {
                     return Ok(rows);
                 }
                 match self.item(true)? {
-                    Item::Line { row, .. } => rows.push(row),
-                    Item::Nodes(nodes) if !nodes.is_empty() => rows.push(nodes),
+                    // A pile line is a row of the tree, so its items read back in one cell.
+                    // Reading them as one cell each would turn a line into a table row and lose
+                    // the spacing and alignment points inside it.
+                    Item::Line { row, null } => {
+                        rows.push(if null { Vec::new() } else { vec![slot(row)] })
+                    }
+                    Item::Nodes(nodes) if !nodes.is_empty() => rows.push(vec![slot(nodes)]),
                     Item::Nodes(_) => self.report.skipped += 1,
                     Item::Script { sub, sup, .. } => {
                         rows.push(vec![attach(Node::empty(), sub, sup)]);

@@ -466,6 +466,39 @@ fn an_equation_array_is_an_aligned_table() {
 }
 
 #[test]
+fn an_equation_array_reads_a_text_ampersand_as_an_alignment_point() {
+    // pandoc writes `x &= 1` as an `m:eqArr` row whose alignment point is the text `&`.
+    let markup = "<m:eqArr>\
+        <m:e><m:r><m:t>x</m:t></m:r><m:r><m:t>&amp;</m:t></m:r><m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>=</m:t></m:r><m:r><m:t>1</m:t></m:r></m:e>\
+        <m:e><m:r><m:t>y</m:t></m:r><m:r><m:t>&amp;</m:t></m:r><m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>=</m:t></m:r><m:r><m:t>2</m:t></m:r></m:e>\
+        </m:eqArr>";
+    let line = |left: char, right: char| {
+        row([
+            variable(left),
+            Node::Align,
+            symbol('=', Class::Rel),
+            face(right, Class::Ord, Font::Upright),
+        ])
+    };
+    let mut matrix = Matrix::empty(2, 1);
+    matrix.rows[0][0] = line('x', '1');
+    matrix.rows[1][0] = line('y', '2');
+    matrix.kind = MatrixKind::Aligned;
+    assert_eq!(
+        parse(&document(markup)).unwrap(),
+        math(Node::Matrix(Box::new(matrix)))
+    );
+}
+
+#[test]
+fn an_ampersand_outside_an_equation_array_stays_a_character() {
+    assert_eq!(
+        parse(&document(&run("", "&amp;"))).unwrap(),
+        math(face('&', Class::Ord, Font::Upright))
+    );
+}
+
+#[test]
 fn accents_read_from_their_character_and_position() {
     let cases = [
         (

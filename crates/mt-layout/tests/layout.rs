@@ -1740,6 +1740,139 @@ fn matrix_rules_are_drawn_when_asked_for() {
 }
 
 // -------------------------------------------------------------------------------------------
+// Line stacks
+// -------------------------------------------------------------------------------------------
+
+/// A line stack: every row is one cell holding a row, with `Node::Align` marking its alignment
+/// points.
+fn line_stack(kind: MatrixKind, rows: Vec<Vec<Node>>) -> Node {
+    let mut matrix = Matrix::empty(rows.len(), 1);
+    for (r, row) in rows.into_iter().enumerate() {
+        matrix.rows[r][0] = Node::Row(row);
+    }
+    matrix.kind = kind;
+    matrix.delims = Some((Delim::None, Delim::None));
+    Node::Matrix(Box::new(matrix))
+}
+
+/// `left & = right`, the shape `x &= 1` takes.
+fn aligned_line(left: Node, right: Node) -> Vec<Node> {
+    vec![left, Node::Align, Node::symbol('=', Class::Rel), right]
+}
+
+#[test]
+fn an_aligned_line_splits_into_columns_at_its_alignment_points() {
+    let body = line_stack(
+        MatrixKind::Aligned,
+        vec![
+            aligned_line(Node::text("xx"), Node::variable('b')),
+            aligned_line(Node::variable('a'), Node::variable('n')),
+        ],
+    );
+    let boxes = lay(body);
+    assert!(
+        glyphs(&boxes)
+            .iter()
+            .all(|glyph| glyph.ch != '&' && glyph.ch != '\u{EF00}'),
+        "the alignment point draws no glyph"
+    );
+
+    // The widest left cell is "xx", 10 points wide. The columns sit 0.5 em apart, so the
+    // alignment point and the right column start at 15 points.
+    let equals: Vec<Glyph> = glyphs(&boxes)
+        .into_iter()
+        .filter(|glyph| glyph.ch == '=')
+        .collect();
+    assert_eq!(equals.len(), 2, "one relation per line");
+    close(equals[0].x, 15.0);
+    close(equals[1].x, 15.0);
+    // The left column is right-aligned: the narrow `a` moves right until its edge meets the
+    // alignment point.
+    close(glyph(&boxes, 'a').x, 5.0);
+    // The right column is left-aligned, so both lines start their right material together.
+    close(glyph(&boxes, 'b').x, glyph(&boxes, 'n').x);
+    // The baselines keep MathType's line spacing: 150% of the full size.
+    close(glyph(&boxes, 'a').y - glyph(&boxes, 'b').y, 15.0);
+}
+
+#[test]
+fn a_line_with_several_alignment_points_alternates_its_columns() {
+    let body = line_stack(
+        MatrixKind::Aligned,
+        vec![
+            vec![
+                Node::text("xx"),
+                Node::Align,
+                Node::symbol('=', Class::Rel),
+                Node::Align,
+                Node::variable('b'),
+            ],
+            vec![
+                Node::variable('a'),
+                Node::Align,
+                Node::symbol('=', Class::Rel),
+                Node::Align,
+                Node::text("nn"),
+            ],
+        ],
+    );
+    let boxes = lay(body);
+    // Column 0 is right-aligned over "xx", column 1 is the relation, column 2 is right-aligned
+    // over "nn". Each column keeps the widest cell of both lines.
+    close(glyph(&boxes, 'a').x, 5.0);
+    let equals: Vec<Glyph> = glyphs(&boxes)
+        .into_iter()
+        .filter(|glyph| glyph.ch == '=')
+        .collect();
+    assert_eq!(equals.len(), 2, "one relation per line");
+    close(equals[0].x, 15.0);
+    close(equals[1].x, 15.0);
+    close(glyph(&boxes, 'b').x, 27.8 + 5.0);
+}
+
+#[test]
+fn a_line_stack_keeps_its_baselines_one_fixed_step_apart() {
+    let tall = Node::Frac(Box::new(Frac::new(
+        Node::variable('p'),
+        Node::variable('q'),
+    )));
+    let step = 15.0;
+    for body in [
+        line_stack(
+            MatrixKind::Aligned,
+            vec![
+                aligned_line(Node::variable('a'), Node::variable('b')),
+                aligned_line(Node::variable('m'), Node::variable('b')),
+                aligned_line(Node::variable('c'), Node::variable('b')),
+            ],
+        ),
+        line_stack(
+            MatrixKind::Aligned,
+            vec![
+                aligned_line(Node::variable('a'), Node::variable('b')),
+                aligned_line(tall.clone(), Node::variable('m')),
+                aligned_line(Node::variable('c'), Node::variable('b')),
+            ],
+        ),
+        line_stack(
+            MatrixKind::Pile,
+            vec![
+                vec![Node::variable('a')],
+                vec![tall.clone(), Node::variable('m')],
+                vec![Node::variable('c')],
+            ],
+        ),
+    ] {
+        let boxes = lay(body);
+        let first = glyph(&boxes, 'a').y;
+        let second = glyph(&boxes, 'm').y;
+        let third = glyph(&boxes, 'c').y;
+        close(second - first, step);
+        close(third - second, step);
+    }
+}
+
+// -------------------------------------------------------------------------------------------
 // Radicals
 // -------------------------------------------------------------------------------------------
 
