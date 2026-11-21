@@ -26,6 +26,7 @@ mathtype-rs 把这条链路整体重做一遍，用好几个可以独立测试�
 | 格式互通（`mt-tex`、`mt-mathml`、`mt-omml`、`mt-mtef`） | 可用。四种格式都与公式树双向转换。转换器互不调用，需要串联时由上层负责，避免出现隐式转换链。 |
 | 排版与绘制（`mt-layout`、`mt-render`） | 可用。盒子树与终端输出格式解耦，同一棵树导出 SVG 与 PNG 的结果由同一套盒子决定。PNG、SVG、EMF 共用一套字形，设置 `MATHTYPE_RS_FONT_DIR` 后手写体、双线体与哥特体使用 MathType 的 Euclid 字母面，没有这些字体时用 Latin Modern 自带的数学字母变体字形。 |
 | 文档读写（`mt-docx`） | 可用。轻索引定位段落、公式、嵌入对象与图片，只改需要改的部件，其余部件原样写回。 |
+| 样张版式（`mt-docx-layout`） | 可用。按 INI 预设把 pandoc 产物排成学校样张：章节表格、五级标题、正文版式、页面与页码、行间公式编号、题注 `SEQ` 域、参考文献位置。内置 `school-thesis`。 |
 | 批量转换（`mt-batch`） | 可用。清单、导出、替换三种模式，目标可为 LaTeX、MathML、Office Math、PNG 或 MathType 嵌入对象，失败逐项记录并回调，不因单条公式失败中断整篇。 |
 | 公式编号与交叉引用（`mt-numbering`） | 可用。编号由 Word 域（MACROBUTTON 加 SEQ）生成，引用是指向编号书签的 REF 域，更新域即重排，支持按章与按节复位计数器。 |
 | 网页导出（`mt-html`） | 可用。文档结构映射为 HTML，公式为行内 MathML 或 PNG，可选 MathJax 与 KaTeX 脚本，图片写进 `media/` 目录或内嵌为 data URI。 |
@@ -61,11 +62,13 @@ flowchart TB
     end
     subgraph doc["文档处理"]
         docx["mt-docx"]
+        docx_layout["mt-docx-layout"]
         html["mt-html"]
         preset["mt-style-preset"]
         batch["mt-batch"]
         numbering["mt-numbering"]
     end
+    docx_layout --> docx
     subgraph apps["应用"]
         editor["mathtype<br/>编辑器、命令行、转换桥"]
         ole["ole-server"]
@@ -159,6 +162,7 @@ flowchart TB
 | `mt-omml` | Office 原生公式与公式树的双向转换 |
 | `mt-mtef` | 嵌入对象数据流与偏好预设的读写 |
 | `mt-docx` | .docx 容器读写与轻索引：定位段落、公式、嵌入对象、图片，替换与插入，未触碰部件原样写回 |
+| `mt-docx-layout` | 样张版式的 INI 预设与文档级重排：章节表格、标题与正文版式、页面与页码、公式编号、题注、参考文献 |
 | `mt-html` | .docx 导出为网页：结构映射为 HTML，公式为行内 MathML 或 PNG，图片入 `media/` 目录或 data URI 内嵌 |
 | `mt-style-preset` | 样式预设的文本格式、内置预设，与 `LayoutStyle`、MTEF 偏好的互转 |
 | `mt-batch` | 文档级批量转换：枚举全篇公式、预览统计、逐项转换（清单、导出、替换三种模式）、失败逐项记录、中止回调 |
@@ -243,12 +247,37 @@ mathtype batch-convert doc.docx --to ole --mode replace
 ### LaTeX 到 docx
 
 ```bash
-mathtype docx main.tex -o out.docx --bibliography refs.bib --csl templates/gb-t-7714-2015-numeric.csl
+mathtype docx main.tex -o out.docx --preset school-thesis \
+  --bibliography refs.bib --csl templates/gb-t-7714-2015-numeric.csl
 ```
 
-`\input` 按主文件所在目录递归展开，封面环境、目录、分页与参考文献命令在交给 pandoc 前去掉，`\diffmark` 改写成 `\hl`。pandoc 默认用 `--from=latex --to=docx --citeproc`，二进制用 `--pandoc` 指定，找不到或执行失败时命令以非零退出并给出原因。转换后文档里的每条 Office 公式换成 `Equation.DSMT4` 嵌入对象，预览按 600 dpi 渲染、公式 12 磅，对象是带 MathType 类标识、`CompObj` 与 `ObjInfo` 的复合文件，Word 里双击由 MathType 编辑，不再按 Equation Editor 3.0 提示转换。文档没有公式时照常写出 pandoc 的产物并说明跳过公式阶段。
+`\input` 按主文件所在目录递归展开，封面环境、目录、分页与参考文献命令在交给 pandoc 前去掉，`\diffmark` 改写成 `\hl`。pandoc 默认用 `--from=latex --to=docx --citeproc`，二进制用 `--pandoc` 指定，找不到或执行失败时命令以非零退出并给出原因。
 
-样张版式尚未包含：章节表格、字体与边框、页码、题注 `SEQ` 域、行间公式编号与参考文献位置另做。
+带 `--preset` 时先按预设重排 pandoc 产物，再把 Office 公式换成 `Equation.DSMT4` 嵌入对象。版式阶段完成章节表格、标题与正文字体字号、页面与页码、行间公式编号、题注 `SEQ` 域、参考文献位置。公式阶段完成对象的 OLE 簿记流与预览图，预览按 600 dpi 渲染、公式 12 磅。文档没有公式时照常写出并说明跳过公式阶段。
+
+`--preset` 取内置名 `school-thesis` 或一个 INI 文件。文件只写要覆盖的字段，其余沿用内置值。长度带单位 `cm`、`pt` 或 `twips`，缩进按字符计，行距按倍数计。未知段或未知键报错并指出行号。
+
+| 节 | 键 | 含义 |
+| --- | --- | --- |
+| `[meta]` | `name` | 预设名 |
+| `[page]` | `width`、`height`、`top`、`bottom`、`left`、`right` | 页面尺寸与页边距 |
+| `[page]` | `footer` | `page` 放居中 `PAGE` 域，`none` 不放 |
+| `[text]` | `west`、`east` | 正文西文与中文字体 |
+| `[text]` | `size`、`line-spacing`、`first-line` | 正文字号、行距、首行缩进字符数 |
+| `[heading-1]` 至 `[heading-5]` | `west`、`east`、`size`、`bold`、`italic` | 各级标题字体与字形 |
+| `[heading-1]` 至 `[heading-5]` | `align`、`line-spacing`、`first-line` | 对齐、行距、首行缩进字符数 |
+| `[heading-1]` 至 `[heading-5]` | `space-before-lines`、`space-after-lines` | 段前段后行数 |
+| `[heading-1]` 至 `[heading-5]` | `numbering` | `chinese`、`chinese-paren`、`arabic-dot`、`arabic-paren`、`arabic-paren-close`、`none` |
+| `[chapter]` | `start` | 第一章序号，样张从 3 起 |
+| `[chapter]` | `border`、`separator`、`content-border` | 外框、标题分隔线、内容表格框线宽度 |
+| `[chapter]` | `content-size` | 内容表格字号 |
+| `[chapter]` | `min-body-row`、`title-row`、`page-break-allowance` | 内容行最小高度、标题行占用、分页余量 |
+| `[caption]` | `figure`、`table` | 图题与表题的标签 |
+| `[bibliography]` | `chapter`、`heading`、`hanging` | 参考文献所属章、标题文字、悬挂缩进字符数 |
+| `[macros]` | 任意宏名 | 值为替换文本，提交 pandoc 前把 `\宏名` 换掉 |
+| `[strip]` | `environments`、`commands` | 提交 pandoc 前删掉的环境与命令，逗号分隔 |
+| `[pandoc]` | `binary`、`args` | pandoc 可执行文件与额外参数，额外参数接在默认 `--from=latex --to=docx --citeproc` 之后，参数可用双引号包含空格 |
+| `[compat]` | `mode` | 兼容模式，样张为 15，对应 Word 2013 |
 
 ### 公式编号与交叉引用
 

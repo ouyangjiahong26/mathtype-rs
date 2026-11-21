@@ -16,6 +16,18 @@ fn pandoc_available() -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
+/// The visible text of every paragraph, body and table cells alike.
+fn document_text(document: &Document) -> String {
+    document
+        .blocks()
+        .iter()
+        .filter_map(|block| match block {
+            mt_docx::Block::Paragraph(paragraph) => Some(paragraph.text()),
+            mt_docx::Block::Table(_) => None,
+        })
+        .collect()
+}
+
 /// A temporary thesis source: a main file, one included section, and a bibliography.
 struct Fixture {
     directory: PathBuf,
@@ -341,5 +353,128 @@ fn a_missing_pandoc_fails_and_names_it() {
     assert!(
         !fixture.output().exists(),
         "no document is written on failure"
+    );
+}
+
+#[test]
+fn a_preset_applies_the_thesis_layout() {
+    if !pandoc_available() {
+        eprintln!("未安装 pandoc，跳过端到端测试");
+        return;
+    }
+    let fixture = Fixture::new("preset");
+    std::fs::write(
+        fixture.main(),
+        "\\documentclass{article}\n\
+         \\begin{document}\n\
+         \\section{第一章}\n\
+         \\diffmark{新}正文段落。\n\
+         \\subsection{方法}\n\
+         \\begin{equation}\n\
+         a+b=c\n\
+         \\end{equation}\n\
+         \\begin{figure}\\caption{图示}\\end{figure}\n\
+         \\section{国内外研究概况和水平}\n\
+         末段。\n\
+         \\end{document}\n",
+    )
+    .expect("a preset source");
+
+    let result = Command::new(env!("CARGO_BIN_EXE_mathtype"))
+        .arg("docx")
+        .arg(fixture.main())
+        .arg("-o")
+        .arg(fixture.output())
+        .arg("--preset")
+        .arg("school-thesis")
+        .output()
+        .expect("the command runs");
+    assert!(
+        result.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let bytes = std::fs::read(fixture.output()).expect("the written document");
+    let document = Document::open(&bytes).expect("a readable document");
+    let xml = document.document_xml().to_owned();
+    assert!(!xml.contains("m:oMath"), "the formula stage still runs");
+    let text = document_text(&document);
+    assert!(
+        text.contains("三、第一章") && text.contains("四、国内外研究概况和水平"),
+        "chapters are numbered and kept: {text}"
+    );
+    assert_eq!(
+        xml.matches("w:tblW w:w=\"8312\" w:type=\"dxa\"").count(),
+        2,
+        "one chapter table per chapter"
+    );
+    assert!(xml.contains("w:w=\"11906\"") && xml.contains("w:h=\"16838\""));
+    assert!(xml.contains("w:top=\"1440\"") && xml.contains("w:left=\"1797\""));
+    assert!(xml.contains("w:eastAsia=\"黑体\""));
+    assert!(xml.contains("w:eastAsia=\"楷体\""));
+    assert!(xml.contains("SEQ 图"));
+    assert!(
+        xml.contains("w:highlight w:val=\"yellow\""),
+        "the preset macro rule turns diffmark into a highlight"
+    );
+    assert!(xml.contains("w:firstLineChars=\"200\""));
+    assert!(xml.contains("w:line=\"360\""));
+
+    let footer = document
+        .part_names()
+        .find(|name| name.starts_with("word/footer"))
+        .expect("a footer part");
+    let footer = document
+        .part(footer)
+        .expect("the footer")
+        .expect("readable");
+    let footer = String::from_utf8(footer).expect("utf-8");
+    assert!(footer.contains("PAGE"), "{footer}");
+}
+
+#[test]
+fn a_preset_file_can_override_the_chapter_start() {
+    if !pandoc_available() {
+        eprintln!("未安装 pandoc，跳过端到端测试");
+        return;
+    }
+    let fixture = Fixture::new("preset-file");
+    std::fs::write(
+        fixture.main(),
+        "\\documentclass{article}\n\
+         \\begin{document}\n\
+         \\section{第一章}\n正文。\n\
+         \\end{document}\n",
+    )
+    .expect("a preset source");
+    let preset = fixture.directory.join("preset.ini");
+    std::fs::write(
+        &preset,
+        "[chapter]\nstart = 5\n\n[pandoc]\nargs = --wrap=none\n",
+    )
+    .expect("a preset file");
+
+    let result = Command::new(env!("CARGO_BIN_EXE_mathtype"))
+        .arg("docx")
+        .arg(fixture.main())
+        .arg("-o")
+        .arg(fixture.output())
+        .arg("--preset")
+        .arg(&preset)
+        .output()
+        .expect("the command runs");
+    assert!(
+        result.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let bytes = std::fs::read(fixture.output()).expect("the written document");
+    let document = Document::open(&bytes).expect("a readable document");
+    assert!(
+        document_text(&document).contains("五、第一章"),
+        "the file overrides the start"
     );
 }

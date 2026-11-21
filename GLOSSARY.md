@@ -28,7 +28,8 @@ MathType 的功能面与文档互通能力。
 | 转换器 (translator) | 公式树与某外部格式之间的双向映射 | `mt-tex` / `mt-mathml` / `mt-omml` / `mt-mtef` |
 | 嵌入对象 (embedded object) | Word/WPS 文档中以对象形式存的公式，带可重新编辑的数据流 | `mt-mtef` |
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS）|
-| 样式预设 (style preset) | 字号、间距、字体槽与对齐默认值的一整套样式；文本格式，可导入导出 | `mt-style-preset` |
+| 样式预设 (style preset) | 字号、间距、字体槽与对齐默认值的一整套样式，文本格式，可导入导出 | `mt-style-preset` |
+| 样张版式 (document layout preset) | 文档级预设：页面与页边距、正文与五级标题、章节表格、页码、题注、公式编号、参考文献位置，文本格式，内置 `school-thesis` | `mt-docx-layout` |
 | 字体槽 (style slot) | 功能样式（文本/函数/变量/小写希腊/符号/向量/数字）各自使用的字体。大写希腊字母没有自己的槽位，按 TeX 与 MathType 的惯例用正体，只有树里显式要求粗体或斜体时才跟着走 | `mt_layout::StyleFonts` |
 | 数学字母变体 (math variant) | 字母在某种字面下的 Unicode 数学字母数字区码位。花体、双线体、哥特体由 MathType 的 Euclid 字母面按字形名取字形，没有字母面时由主字体按同一码位取字形，其余字面先还原成基础字母，再从正文字体取字形 | `mt_layout::math_variant`、`mt_render::metrics::Faces` |
 | 字母面 (letter face) | 数学字母变体对应的 MathType 字体文件，手写体、双线体、哥特体各一套，粗体各一套。运行时从 `MATHTYPE_RS_FONT_DIR` 读取，不进入发布包 | `mt_render::metrics::Faces` |
@@ -59,6 +60,7 @@ MathType 的功能面与文档互通能力。
 | `mt-omml` | Office 原生公式 ⇄ 公式树 |
 | `mt-mtef` | 嵌入对象数据流与偏好预设的读写 |
 | `mt-docx` | .docx 容器读写与轻索引：定位段落/公式/嵌入对象/图片，替换与插入，未触碰部件原样写回 |
+| `mt-docx-layout` | 样张版式的文本格式与文档级重排：章节表格、标题与正文、页面与页码、公式编号、题注、参考文献 |
 | `mt-html` | .docx → 网页导出：结构映射为 HTML，公式为行内 MathML（或 PNG），图片入 media/ 目录或 data URI 内嵌 |
 | `mt-style-preset` | 样式预设的文本格式、内置预设，与 `LayoutStyle`、MTEF 偏好的互转 |
 | `mt-batch` | 文档级批量转换：枚举全篇公式、预览统计、逐项转换（清单/导出/替换三种模式）、失败逐项记录、中止回调 |

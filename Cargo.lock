@@ -1153,6 +1153,7 @@ dependencies = [
  "mt-batch",
  "mt-core",
  "mt-docx",
+ "mt-docx-layout",
  "mt-edit",
  "mt-html",
  "mt-layout",
@@ -1269,6 +1270,15 @@ dependencies = [
  "mt-mtef",
  "mt-omml",
  "mt-tex",
+ "quick-xml 0.42.0",
+ "zip",
+]
+
+[[package]]
+name = "mt-docx-layout"
+version = "0.2.0"
+dependencies = [
+ "mt-docx",
  "quick-xml 0.42.0",
  "zip",
 ]
