@@ -378,9 +378,13 @@ impl Writer<'_> {
             Node::Row(row) => self.row(row),
             Node::Char(ch) => self.character(ch.ch, ch.class, ch.font, None),
             Node::Text(text) => self.text(&text.text, text.font),
-            // Explicit spacing has no record of its own; it is written as a space in the
-            // spacing style.
-            Node::Space(_) => self.character(' ', Class::Ord, Font::Upright, Some(TF_SPACE)),
+            // Explicit spacing is a character in the spacing style, which names the width.
+            Node::Space(space) => self.character(
+                space_char(*space),
+                Class::Ord,
+                Font::Upright,
+                Some(TF_SPACE),
+            ),
             // An alignment point has no spelling in this format.
             Node::Align => {}
             Node::Frac(frac) => {
