@@ -109,6 +109,25 @@ fn number_and_greek_slots_restyle_their_roles() {
 }
 
 #[test]
+fn a_plain_uppercase_greek_letter_matches_its_upright_override() {
+    let plain = Math::new(Node::char_with('Δ', Class::Ord, mt_core::Font::Upright));
+    let upright = Math::new(Node::Styled(Box::new(mt_core::Styled {
+        body: Node::char_with('Δ', Class::Ord, mt_core::Font::Upright),
+        style: None,
+        font: Some(mt_core::Font::Upright),
+        class: None,
+    })));
+    let mut style = LayoutStyle::display(10.0);
+    style.fonts.greek = mt_core::Font::Script;
+    let plain_glyph = first_glyph(&layout(&plain, &ApproxMetrics, &style));
+    assert_eq!(plain_glyph, ('Δ', mt_core::Font::Upright));
+    assert_eq!(
+        first_glyph(&layout(&upright, &ApproxMetrics, &style)),
+        plain_glyph
+    );
+}
+
+#[test]
 fn italic_digits_follow_the_variable_slot() {
     let math = Math::new(Node::row([
         Node::char_with('x', Class::Ord, mt_core::Font::Italic),
