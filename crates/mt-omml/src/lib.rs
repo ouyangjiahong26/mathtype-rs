@@ -40,8 +40,9 @@
 //!   not a rule or a brace-like character is written as `m:groupChr` with `m:pos` set to `bot`,
 //!   which reads back as the same accent with `under` set.
 //! * A combining mark that names an accent, such as U+0307 in `m:chr`, reads as the accent kind
-//!   and writes back as that kind's spacing character, so the mark itself is not preserved and a
-//!   bar reads back as `m:bar`.
+//!   and writes back as that kind's character, so the mark itself is not preserved and a bar
+//!   reads back as `m:bar`. U+033F is the double overline's own character and is written back
+//!   unchanged.
 //! * `m:mcs`'s `m:count` is capped at the table's own column count, so a justification claiming
 //!   more columns than the table has is read as though it claimed exactly the table's columns.
 //! * [`mt_core::Styled`] carries a style and a face that `m:box` cannot hold; only
@@ -140,7 +141,7 @@ pub(crate) fn accent_char(kind: AccentKind) -> char {
         AccentKind::WideTilde => '\u{0303}',
         AccentKind::Bar => '\u{00AF}',
         AccentKind::Vector => '\u{20D7}',
-        AccentKind::Line => '\u{203E}',
+        AccentKind::Line => '\u{033F}',
         AccentKind::Strike => '\u{0336}',
         AccentKind::Dot => '\u{02D9}',
         AccentKind::DoubleDot => '\u{00A8}',
@@ -166,11 +167,9 @@ pub(crate) fn accent_char(kind: AccentKind) -> char {
 pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
     // A combining mark carries no advance of its own; a document that accents a base this way
     // still names an accent the model knows.
-    const COMBINING: [(char, AccentKind); 9] = [
+    const COMBINING: [(char, AccentKind); 7] = [
         ('\u{0300}', AccentKind::Grave),
         ('\u{0301}', AccentKind::Acute),
-        ('\u{0304}', AccentKind::Bar),
-        ('\u{0305}', AccentKind::Line),
         ('\u{0306}', AccentKind::Breve),
         ('\u{0307}', AccentKind::Dot),
         ('\u{0308}', AccentKind::DoubleDot),
@@ -205,6 +204,11 @@ pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
     ];
     if ch == '\u{02C6}' {
         return Some(AccentKind::Hat);
+    }
+    // U+0304 COMBINING MACRON, U+0305 COMBINING OVERLINE and U+203E OVERLINE all draw one line
+    // over the base. Only U+033F COMBINING DOUBLE OVERLINE draws two, and it names `Line`.
+    if matches!(ch, '\u{0304}' | '\u{0305}' | '\u{203E}') {
+        return Some(AccentKind::Bar);
     }
     if let Some((_, kind)) = COMBINING.iter().find(|(mark, _)| *mark == ch) {
         return Some(*kind);

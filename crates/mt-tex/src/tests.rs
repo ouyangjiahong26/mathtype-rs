@@ -325,7 +325,7 @@ fn accents_over_and_under() {
     check(
         "\\underline{x}",
         ro(vec![Node::Accent(Box::new(Accent {
-            kind: AccentKind::Line,
+            kind: AccentKind::Bar,
             base: v('x'),
             under: true,
         }))]),
@@ -333,7 +333,7 @@ fn accents_over_and_under() {
     check(
         "\\overline{x}",
         ro(vec![Node::Accent(Box::new(Accent {
-            kind: AccentKind::Line,
+            kind: AccentKind::Bar,
             base: v('x'),
             under: false,
         }))]),
@@ -345,6 +345,52 @@ fn accents_over_and_under() {
             base: ro(vec![v('A'), v('B')]),
             under: false,
         }))]),
+    );
+}
+
+#[test]
+fn a_bar_accent_writes_on_the_side_it_is_drawn() {
+    let over = Math::new(Node::Accent(Box::new(Accent {
+        kind: AccentKind::Bar,
+        base: v('x'),
+        under: false,
+    })));
+    assert_eq!(crate::to_latex(&over), "\\bar {x}");
+    let under = Math::new(Node::Accent(Box::new(Accent {
+        kind: AccentKind::Bar,
+        base: v('x'),
+        under: true,
+    })));
+    assert_eq!(crate::to_latex(&under), "\\underline {x}");
+    // The long spelling reads as the same single bar and writes as the short one.
+    assert_eq!(
+        crate::to_latex(&parse("\\overline{x}").unwrap()),
+        "\\bar {x}"
+    );
+}
+
+#[test]
+fn a_doubled_line_writes_as_the_single_line_macro_it_has() {
+    let over = Math::new(Node::Accent(Box::new(Accent {
+        kind: AccentKind::Line,
+        base: v('x'),
+        under: false,
+    })));
+    assert_eq!(crate::to_latex(&over), "\\overline {x}");
+    let under = Math::new(Node::Accent(Box::new(Accent {
+        kind: AccentKind::Line,
+        base: v('x'),
+        under: true,
+    })));
+    assert_eq!(crate::to_latex(&under), "\\underline {x}");
+    // LaTeX has no macro for the doubled line, so both read back as the single bar.
+    assert_eq!(
+        parse("\\overline{x}").unwrap().body,
+        ro(vec![Node::Accent(Box::new(Accent {
+            kind: AccentKind::Bar,
+            base: v('x'),
+            under: false,
+        }))])
     );
 }
 
