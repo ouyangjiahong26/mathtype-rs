@@ -51,6 +51,14 @@ pub trait FontMetrics {
     /// Glyph extent below the baseline, in em units at full size.
     fn depth(&self, ch: char, font: Font) -> f64;
 
+    /// Distance a superscript keeps from the glyph's advance width, in em units at full size.
+    ///
+    /// The correction pushes a superscript past ink that overhangs the advance, such as the right
+    /// arm of an italic capital. A face that carries no correction reports zero.
+    fn italic_correction(&self, _ch: char, _font: Font) -> f64 {
+        0.0
+    }
+
     /// Glyph ink extent below and above the baseline, in em units at full size.
     ///
     /// Both bounds are signed, so a glyph whose ink sits entirely above the baseline, such as a

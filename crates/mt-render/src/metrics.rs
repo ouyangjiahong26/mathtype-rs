@@ -1486,6 +1486,36 @@ impl FontMetrics for FaceMetrics {
         (-self.ink_bounds(ch, font).0).max(0.0)
     }
 
+    fn italic_correction(&self, ch: char, font: Font) -> f64 {
+        let Some((face, glyph)) = self.glyph(ch, font) else {
+            return 0.0;
+        };
+        let units = f64::from(face.units_per_em());
+        if units <= 0.0 {
+            return 0.0;
+        }
+        // A math face states the correction in its MATH table, and a glyph the table does not
+        // cover has none. A face without that table, such as Times New Roman, overhangs its
+        // advance by however far the ink reaches past it.
+        if let Some(corrections) = face
+            .tables()
+            .math
+            .and_then(|math| math.glyph_info)
+            .and_then(|info| info.italic_corrections)
+        {
+            return corrections
+                .get(glyph)
+                .map_or(0.0, |value| f64::from(value.value) / units);
+        }
+        let (Some(advance), Some(bounds)) = (
+            face.glyph_hor_advance(glyph),
+            face.glyph_bounding_box(glyph),
+        ) else {
+            return 0.0;
+        };
+        (f64::from(bounds.x_max) - f64::from(advance)).max(0.0) / units
+    }
+
     fn axis_height(&self) -> f64 {
         self.axis_height
     }
@@ -1596,6 +1626,38 @@ mod tests {
         assert!((0.1..0.5).contains(&metrics.axis_height()));
         // The ascender sits above the baseline, as the text layer expects.
         assert!(metrics.ascender() > 0.0);
+    }
+
+    #[test]
+    fn a_glyph_reports_the_italic_correction_of_its_face() {
+        let metrics = FaceMetrics::parse(super::MATH_FONT, 0).expect("Latin Modern parses");
+        // The MATH table corrects the italic capital by 134 design units of 1000.
+        let f = math_variant('F', Font::Italic);
+        let correction = metrics.italic_correction(f, Font::Italic);
+        assert!(
+            (correction - 0.134).abs() < 1e-9,
+            "F correction was {correction}"
+        );
+        // A glyph the face gives no correction keeps its superscript where it was.
+        let x = math_variant('x', Font::Italic);
+        assert_eq!(metrics.italic_correction(x, Font::Italic), 0.0);
+    }
+
+    #[test]
+    fn a_face_without_a_math_table_corrects_by_the_ink_overhang() {
+        let dir = committed_letter_faces!();
+        let metrics =
+            FaceMetrics::from_faces(Faces::from_dir(&dir).expect("the committed fonts load"));
+        // Euclid Math One carries no MATH table. Its F reaches 114 design units of 1000 past
+        // its advance, while H stays inside its own advance.
+        let f = math_variant('F', Font::Script);
+        let correction = metrics.italic_correction(f, Font::Script);
+        assert!(
+            (correction - 0.114).abs() < 1e-9,
+            "F correction was {correction}"
+        );
+        let h = math_variant('H', Font::Script);
+        assert_eq!(metrics.italic_correction(h, Font::Script), 0.0);
     }
 
     #[test]
