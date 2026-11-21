@@ -92,8 +92,8 @@ pub const BIG_OP_SCALE_LIMITS: f64 = 1.4;
 /// Size factor of a large operator whose limits sit beside it.
 pub const BIG_OP_SCALE_INLINE: f64 = 1.15;
 
-/// Size factor of an integral with stacked limits, which grows far less than a summation so that
-/// it keeps its slim shape.
+/// Size factor of an integral, which grows far less than a summation so that it keeps its slim
+/// shape. The factor applies whether the limits stack or sit beside the operator.
 pub const BIG_OP_SCALE_INTEGRAL: f64 = 1.15;
 
 // ---------------------------------------------------------------------------------------------

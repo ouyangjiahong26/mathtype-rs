@@ -2159,15 +2159,36 @@ fn integrals_grow_less_than_summations() {
         sup: Some(Node::variable('b')),
         limits: true,
     })));
-    close(glyph(&integral(false), '\u{222B}').size, 10.0);
+    // The display ratio applies whether the limits stack or sit beside the operator, and it is
+    // slimmer than the one a summation is drawn at.
+    for limits in [false, true] {
+        close(
+            glyph(&integral(limits), '\u{222B}').size,
+            c::BIG_OP_SCALE_INTEGRAL * 10.0,
+        );
+        close(glyph(&integral(limits), 'a').size, 0.7 * 10.0);
+    }
     close(
+        glyph(&integral(false), '\u{222B}').size,
         glyph(&integral(true), '\u{222B}').size,
-        c::BIG_OP_SCALE_INTEGRAL * 10.0,
     );
-    // Slimmer than a summation with the same limits, and still larger with limits than without.
-    assert!(glyph(&integral(true), '\u{222B}').size < glyph(&summation, '\u{2211}').size);
-    assert!(glyph(&integral(true), '\u{222B}').size > glyph(&integral(false), '\u{222B}').size);
-    close(glyph(&integral(true), 'a').size, 0.7 * 10.0);
+    assert!(glyph(&integral(false), '\u{222B}').size < glyph(&summation, '\u{2211}').size);
+}
+
+#[test]
+fn an_integral_with_its_limits_beside_it_keeps_the_display_size() {
+    let boxes = layout(
+        &mt_tex::parse("\\int_0^{t_f}").expect("the source parses"),
+        &ApproxMetrics,
+        &style(),
+    );
+    let integral = glyph(&boxes, '\u{222B}');
+    close(integral.size, c::BIG_OP_SCALE_INTEGRAL * 10.0);
+    // The limits stay at the script size; the subscript of the superscript steps down again.
+    for ch in ['0', 't'] {
+        close(glyph(&boxes, ch).size, 0.7 * 10.0);
+    }
+    close(glyph(&boxes, 'f').size, 0.5 * 10.0);
 }
 
 #[test]

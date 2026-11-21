@@ -619,14 +619,22 @@ impl Writer<'_> {
         // The operand of an operator with limits is a sibling in the equation tree, so the main
         // slot is left out.
         let main = Slot::Absent;
+        // MathType sets the limits at the subscript size and keeps the operator glyph at the
+        // size of the material around the template. The size record follows the template header,
+        // and the record that restores the enclosing size comes before the glyph.
+        let outer = self.style;
         self.out.push(TAG_TMPL);
         self.out.push(0);
         self.out.push(selector);
         self.push_variation(variation);
         self.out.push(0);
+        self.style = outer.smaller();
+        self.size(self.style);
         self.write_line(&main);
         self.write_line(&under);
         self.write_line(&over);
+        self.style = outer;
+        self.size(outer);
         if let Node::Char(ch) = &big.base {
             self.character(operator, ch.class, ch.font, None);
         }

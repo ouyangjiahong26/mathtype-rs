@@ -1300,10 +1300,12 @@ fn is_integral(node: &Node) -> bool {
 ///
 /// A display-style operator is set larger than the text around it — noticeably so when its limits
 /// are stacked above and below — while an integral grows far less, so that it keeps its slim
-/// shape. The factor applies to the operator itself only; its scripts stay at script size.
+/// shape. An integral keeps that display shape whether its limits stack or sit beside it, unlike
+/// a summation, whose beside-limits form is the smaller one. The factor applies to the operator
+/// itself only; its scripts stay at script size.
 fn operator_scale(node: &Node, limits: bool) -> f64 {
     if is_integral(node) {
-        if limits { BIG_OP_SCALE_INTEGRAL } else { 1.0 }
+        BIG_OP_SCALE_INTEGRAL
     } else if limits {
         BIG_OP_SCALE_LIMITS
     } else {
