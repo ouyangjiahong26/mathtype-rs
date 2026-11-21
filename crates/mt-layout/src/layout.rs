@@ -465,10 +465,11 @@ fn demote_binary_operators(classes: &mut [Class]) {
 
 /// Spacing between two neighbouring atoms, in em units.
 ///
-/// This is the TeXbook's table (chapter 18, rule 20) with the impossible entries — those a `Bin`
-/// would need to reach without being demoted — filled in with the ordinary-atom value, since
-/// [`demote_binary_operators`] has already rewritten them away. The table stores which kern of
-/// the spacing table each pair takes, so a style preset retunes all of them at once.
+/// Punctuation takes no kern on its left except after a punctuation mark or an inner atom. The
+/// impossible entries — those a `Bin` would need to reach without being demoted — are filled in
+/// with the ordinary-atom value, since [`demote_binary_operators`] has already rewritten them
+/// away. The table stores which kern of the spacing table each pair takes, so a style preset
+/// retunes all of them at once.
 fn class_space(left: Class, right: Class, spacing: &Spacing) -> f64 {
     match CLASS_SPACING[class_index(left)][class_index(right)] {
         1 => spacing.thin_kern,
@@ -496,14 +497,14 @@ fn class_index(class: Class) -> usize {
 #[rustfmt::skip]
 const CLASS_SPACING: [[u8; 8]; 8] = [
     //          Ord    Op     Bin    Rel    Open   Close  Punct  Inner
-    /* Ord   */ [0,     1,     2,     3,     0,     0,     1,     0],
-    /* Op    */ [1,     1,     2,     3,     1,     0,     1,     1],
-    /* Bin    */ [2,     2,     2,     3,     2,     0,     1,     2],
-    /* Rel    */ [3,     3,     2,     3,     3,     0,     3,     3],
-    /* Open   */ [0,     0,     2,     0,     0,     0,     0,     0],
-    /* Close  */ [0,     1,     2,     3,     0,     0,     1,     1],
-    /* Punct  */ [1,     1,     2,     3,     1,     0,     1,     1],
-    /* Inner  */ [1,     1,     2,     3,     1,     0,     1,     1],
+    /* Ord   */ [0,     1,     2,     3,     0,     0,     0,     0],
+    /* Op    */ [1,     1,     2,     3,     1,     0,     0,     1],
+    /* Bin   */ [2,     2,     2,     3,     2,     0,     0,     2],
+    /* Rel   */ [3,     3,     2,     3,     3,     0,     0,     3],
+    /* Open  */ [0,     0,     2,     0,     0,     0,     0,     0],
+    /* Close */ [0,     1,     2,     3,     0,     0,     0,     1],
+    /* Punct */ [1,     1,     2,     3,     1,     0,     1,     1],
+    /* Inner */ [1,     1,     2,     3,     1,     0,     1,     1],
 ];
 
 /// The space a CJK character and a Latin letter, digit or ordinary math variable get between them.

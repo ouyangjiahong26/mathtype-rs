@@ -792,21 +792,73 @@ fn binary_operator_kerns() {
     ]));
     close_all(&kerns(&operator), &[c::THIN_KERN * 10.0]);
 
-    // Punctuation and inner atoms separate with a thin space as well.
+    // A punctuation mark takes a thin space after it and none before.
     let punctuation = lay(Node::row([
         Node::variable('x'),
         Node::symbol(',', Class::Punct),
         Node::variable('n'),
     ]));
-    close_all(
-        &kerns(&punctuation),
-        &[c::THIN_KERN * 10.0, c::THIN_KERN * 10.0],
-    );
+    close_all(&kerns(&punctuation), &[c::THIN_KERN * 10.0]);
     let inner = lay(Node::row([
         frac_of(Node::variable('a'), Node::variable('b')),
         Node::variable('n'),
     ]));
     close_all(&kerns(&inner), &[c::THIN_KERN * 10.0]);
+}
+
+#[test]
+fn punctuation_hugs_the_atom_on_its_left() {
+    // A punctuation mark starts at the previous atom's edge and takes a thin space after itself.
+    let built = lay(Node::row([
+        Node::variable('a'),
+        Node::symbol(';', Class::Punct),
+        Node::variable('b'),
+        Node::symbol(',', Class::Punct),
+        Node::variable('c'),
+    ]));
+    close_all(&kerns(&built), &[c::THIN_KERN * 10.0, c::THIN_KERN * 10.0]);
+    let a = glyph(&built, 'a');
+    let b = glyph(&built, 'b');
+    let semicolon = glyph(&built, ';');
+    let comma = glyph(&built, ',');
+    close(semicolon.x - a.x, 5.0);
+    close(comma.x - b.x, 5.0);
+
+    // The reported formula, parsed and set as the preview does.
+    let parsed = layout(
+        &mt_tex::parse("a;b, c").expect("the reported formula parses"),
+        &ApproxMetrics,
+        &style(),
+    );
+    close_all(&kerns(&parsed), &[c::THIN_KERN * 10.0, c::THIN_KERN * 10.0]);
+}
+
+#[test]
+fn punctuation_after_inner_and_close_atoms() {
+    // A punctuation mark takes a thin space after an inner atom and none after a close atom.
+    // Fractions, tables and fenced groups are inner atoms.
+    let inner = layout(
+        &mt_tex::parse(r"\frac{a}{b},").expect("the formula parses"),
+        &ApproxMetrics,
+        &style(),
+    );
+    close_all(&kerns(&inner), &[c::THIN_KERN * 10.0]);
+    let fenced = layout(
+        &mt_tex::parse(r"\left(a\right),").expect("the formula parses"),
+        &ApproxMetrics,
+        &style(),
+    );
+    close_all(&kerns(&fenced), &[c::THIN_KERN * 10.0]);
+
+    let close_atom = layout(
+        &mt_tex::parse("(a),").expect("the formula parses"),
+        &ApproxMetrics,
+        &style(),
+    );
+    assert!(
+        kerns(&close_atom).is_empty(),
+        "a close atom hugs following punctuation"
+    );
 }
 
 #[test]
