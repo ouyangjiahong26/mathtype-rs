@@ -148,6 +148,30 @@ pub(crate) fn image_run(
     out
 }
 
+/// The shape type every object preview points at by `type="#_x0000_t75"`. Word writes one per
+/// document, beside a preview that needs it; the shapes bind to it by id, so where among them it
+/// sits does not matter. It declares the namespaces its own name and attributes use, because a
+/// main part without a VML declaration at the root leaves them unbound to a sibling shape.
+pub(crate) fn shape_type() -> String {
+    format!(
+        concat!(
+            "<v:shapetype xmlns:v=\"{vml}\" xmlns:o=\"{office}\" id=\"_x0000_t75\" coordsize=\"21600,21600\" o:spt=\"75\" o:preferrelative=\"t\" ",
+            "path=\"m@4@5l@4@11@9@11@9@5xe\" filled=\"f\" stroked=\"f\">",
+            "<v:stroke joinstyle=\"miter\"/><v:formulas>",
+            "<v:f eqn=\"if lineDrawn pixelLineWidth 0\"/><v:f eqn=\"sum @0 1 0\"/>",
+            "<v:f eqn=\"sum 0 0 @1\"/><v:f eqn=\"prod @2 1 2\"/>",
+            "<v:f eqn=\"prod @3 21600 pixelWidth\"/><v:f eqn=\"prod @3 21600 pixelHeight\"/>",
+            "<v:f eqn=\"sum @0 0 1\"/><v:f eqn=\"prod @6 1 2\"/>",
+            "<v:f eqn=\"prod @7 21600 pixelWidth\"/><v:f eqn=\"sum @8 21600 0\"/>",
+            "<v:f eqn=\"prod @7 21600 pixelHeight\"/><v:f eqn=\"sum @10 21600 0\"/>",
+            "</v:formulas><v:path o:extrusionok=\"f\" gradientshapeok=\"t\" o:connecttype=\"rect\"/>",
+            "<o:lock v:ext=\"edit\" aspectratio=\"t\"/></v:shapetype>",
+        ),
+        vml = V,
+        office = O,
+    )
+}
+
 /// The cached view of an embedded object: a VML shape around the preview picture, the shape
 /// Word writes for `w:object` previews.
 pub(crate) fn object_preview(rel_id: &str, extent_emu: (u32, u32), shape_id: &str) -> String {
@@ -162,7 +186,7 @@ pub(crate) fn object_preview(rel_id: &str, extent_emu: (u32, u32), shape_id: &st
     out.push_str(R);
     out.push_str("\" id=\"");
     escape_into(&mut out, shape_id);
-    out.push_str("\" type=\"#_x0000_t75\" style=\"width:");
+    out.push_str("\" o:ole=\"\" type=\"#_x0000_t75\" style=\"width:");
     out.push_str(&format!("{width_pt:.1}pt;height:{height_pt:.1}pt"));
     out.push_str("\"><v:imagedata r:id=\"");
     escape_into(&mut out, rel_id);

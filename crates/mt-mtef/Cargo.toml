@@ -10,7 +10,9 @@ repository.workspace = true
 [dependencies]
 mt-core.workspace = true
 cfb = "0.15"
+uuid = "1"
 
 [dev-dependencies]
 mt-tex.workspace = true
 cfb = "0.15"
+uuid = "1"

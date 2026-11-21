@@ -1161,6 +1161,32 @@ fn attribute_in(markup: &str, attribute: &str) -> String {
     rest[..end].to_owned()
 }
 
+/// A main part whose root declares no VML still gets bound prefixes: the shape type carries the
+/// declarations its own name and attributes use, instead of relying on a sibling shape.
+#[test]
+fn a_new_preview_shape_type_declares_the_namespaces_it_uses() {
+    let bytes = fixture(2);
+    let dir = temp_dir("ole-preview-namespaces");
+    let options = options(TargetFormat::Ole, Mode::Replace, &dir);
+    let outcome = run(&bytes, &options, &mut keep_going).unwrap();
+    let rewritten = outcome.docx.expect("replace mode returns the container");
+    let doc = Document::open(&rewritten).unwrap();
+    let after = doc
+        .document_xml()
+        .split_once("<v:shapetype")
+        .expect("a shape type")
+        .1;
+    let tag = &after[..after.find('>').expect("a closed tag")];
+    assert!(
+        tag.contains("xmlns:v="),
+        "the VML namespace is declared: {tag}"
+    );
+    assert!(
+        tag.contains("xmlns:o="),
+        "the Office namespace is declared: {tag}"
+    );
+}
+
 /// New objects carry a rendered PNG whose size the shape and the object agree on.
 #[test]
 fn ole_replace_writes_a_preview_with_a_matching_size() {

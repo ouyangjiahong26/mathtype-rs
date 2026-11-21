@@ -31,3 +31,4 @@ ctrlc = "3"
 
 [dev-dependencies]
 zip = { version = "9.0", default-features = false, features = ["deflate"] }
+cfb = "0.15"

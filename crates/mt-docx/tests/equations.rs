@@ -1006,3 +1006,55 @@ fn an_unrewritable_object_keeps_its_preview() {
         "the original picture is untouched"
     );
 }
+
+/// Every preview shape says it stands in for the OLE object beside it, and the shape type those
+/// shapes point at is defined once per document however many objects arrive.
+#[test]
+fn new_object_previews_share_one_shape_type_definition() {
+    let body = format!(
+        "<w:p>{}</w:p><w:p>{}</w:p>",
+        util::omml("a+b", false),
+        util::omml("c+d", false)
+    );
+    let mut document = open(&minimal_docx(&body));
+    let preview = || ImageData {
+        bytes: util::PNG.to_vec(),
+        extension: "png".to_owned(),
+        content_type: "image/png".to_owned(),
+        name: "equation.png".to_owned(),
+        extent_emu: (635_000, 317_500),
+        baseline_emu: 0,
+    };
+    let formulas = document.equations();
+    assert_eq!(formulas.len(), 2, "the fixture holds two formulas");
+    for equation in formulas.iter().rev() {
+        document
+            .replace(
+                equation.block,
+                equation.item,
+                Replacement::Ole {
+                    math: parse_tex("x+1").unwrap(),
+                    prog_id: None,
+                    preview: Some(preview()),
+                },
+            )
+            .expect("the formula becomes an object");
+    }
+
+    let xml = document.document_xml().to_owned();
+    assert_eq!(
+        xml.matches("<v:shapetype").count(),
+        1,
+        "one definition serves every object: {xml}"
+    );
+    assert_eq!(
+        xml.matches("<v:shape ").count(),
+        2,
+        "each object keeps its own preview shape"
+    );
+    assert_eq!(
+        xml.matches("o:ole=\"\"").count(),
+        2,
+        "each preview shape is an OLE shape: {xml}"
+    );
+}
