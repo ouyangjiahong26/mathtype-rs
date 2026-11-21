@@ -152,11 +152,12 @@
 //!   a wrapped item from a bare one.
 //! * The size preset of the equation is written as a size record; the text preset has no record
 //!   of its own and reads back as the full preset.
-//! * The tree carries no type size per slot, so the size records inside script slots are not
-//!   read back into it. The writer derives them from the nesting instead: a script slot is set
-//!   one preset below its surroundings, and a record after the template returns the surrounding
-//!   list to its own size. Writing therefore reproduces the records MathType 7 writes, and the
-//!   round trip stays byte-exact.
+//! * The tree carries no type size per slot, so the size records inside templates are not read
+//!   back into it. The writer derives them from the nesting instead: a script slot is set one
+//!   preset below its surroundings, a limits template sets its limits one preset below the base,
+//!   and a large operator draws its glyph at the symbol size. A record after the template returns
+//!   the surrounding list to its own size. Writing therefore reproduces the records MathType 7
+//!   writes, and the round trip stays byte-exact.
 //!
 //! A doubled bar template reads as [`mt_core::AccentKind::Line`] and writes back as one, and a
 //! hat, arc or point accent carries the glyph it draws, so the accent kinds this crate cannot
