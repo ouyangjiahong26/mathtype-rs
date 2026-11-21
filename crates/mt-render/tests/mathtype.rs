@@ -367,7 +367,7 @@ fn accent_ink_gap(metrics: &FaceMetrics, kind: AccentKind, accent: char, base: N
     let tree = boxes(&math, metrics);
     let (accent_y, accent_size) = glyph_geometry(&tree, accent);
     let base_ch = match kind {
-        AccentKind::WideHat | AccentKind::WideTilde => 'x',
+        AccentKind::WideTilde => 'x',
         _ => 'y',
     };
     let (base_y, base_size) = glyph_geometry(&tree, math_variant(base_ch, Font::Italic));
@@ -381,11 +381,7 @@ fn accent_ink_gap(metrics: &FaceMetrics, kind: AccentKind, accent: char, base: N
 #[test]
 fn glyph_accents_sit_one_gap_above_the_base() {
     let metrics = letter_face_metrics!();
-    for (kind, accent) in [
-        (AccentKind::Dot, '\u{02D9}'),
-        (AccentKind::Hat, '\u{02C6}'),
-        (AccentKind::Tilde, '~'),
-    ] {
+    for (kind, accent) in [(AccentKind::Dot, '\u{02D9}'), (AccentKind::Tilde, '~')] {
         let (gap, _) = accent_ink_gap(&metrics, kind, accent, Node::variable('y'));
         assert!(
             (gap - ACCENT_GAP).abs() < 0.01,
@@ -397,13 +393,65 @@ fn glyph_accents_sit_one_gap_above_the_base() {
 #[test]
 fn stretched_accents_sit_one_gap_above_the_base() {
     let metrics = letter_face_metrics!();
-    for (kind, accent) in [
-        (AccentKind::WideHat, '\u{02C6}'),
-        (AccentKind::WideTilde, '~'),
-    ] {
-        let base = Node::row("xyz".chars().map(Node::variable));
-        let (gap, size) = accent_ink_gap(&metrics, kind, accent, base);
-        assert!(size > 12.0, "{kind:?} was not stretched (size {size})");
+    let base = Node::row("xyz".chars().map(Node::variable));
+    let (gap, size) = accent_ink_gap(&metrics, AccentKind::WideTilde, '~', base);
+    assert!(
+        size > 12.0,
+        "the wide tilde was not stretched (size {size})"
+    );
+    assert!(
+        (gap - ACCENT_GAP).abs() < 0.01,
+        "the wide tilde left a {gap} em gap, expected {ACCENT_GAP}"
+    );
+}
+
+/// The stroke boxes of a laid-out formula: their points and thickness.
+fn strokes(tree: &LBox) -> Vec<(Vec<[f64; 2]>, f64)> {
+    let mut out = Vec::new();
+    tree.visit(&mut |node| {
+        if let LBox::Stroke { points, thickness } = node {
+            out.push((points.clone(), *thickness));
+        }
+    });
+    out
+}
+
+#[test]
+fn the_hat_is_a_stroked_caret_one_gap_above_the_base() {
+    let metrics = letter_face_metrics!();
+    for kind in [AccentKind::Hat, AccentKind::WideHat] {
+        let math = Math::new(Node::Accent(Box::new(Accent {
+            kind,
+            base: Node::variable('y'),
+            under: false,
+        })));
+        let tree = boxes(&math, &metrics);
+        let mut wedges = 0;
+        tree.visit(&mut |node| {
+            if let LBox::Glyph { ch, .. } = node
+                && *ch == '\u{02C6}'
+            {
+                wedges += 1;
+            }
+        });
+        assert_eq!(wedges, 0, "{kind:?} still draws a face's circumflex");
+        let strokes = strokes(&tree);
+        assert_eq!(strokes.len(), 1, "{kind:?} is one stroked caret");
+        let (points, thickness) = &strokes[0];
+        assert_eq!(points.len(), 3, "two arms meeting at the apex");
+        // The ink box the layout reserves: the stroke's points grown by half its thickness on
+        // every side. A filled cap also lengthens its segment along the arm, reaching half a
+        // stroke width times `|u_x| + |u_y| - 1` past the box edge, about 0.008 em here and
+        // inside the tolerance below.
+        let stroke_bottom = points
+            .iter()
+            .map(|point| point[1])
+            .fold(f64::NEG_INFINITY, f64::max)
+            + thickness / 2.0;
+        let (base_y, base_size) = glyph_geometry(&tree, math_variant('y', Font::Italic));
+        let (_, base_upper) = ink_extent(&metrics, math_variant('y', Font::Italic), Font::Italic);
+        let base_ink_top = base_y - base_upper * base_size;
+        let gap = (base_ink_top - stroke_bottom) / base_size;
         assert!(
             (gap - ACCENT_GAP).abs() < 0.01,
             "{kind:?} left a {gap} em gap, expected {ACCENT_GAP}"

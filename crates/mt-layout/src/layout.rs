@@ -1760,8 +1760,8 @@ fn default_delims(kind: MatrixKind) -> (Delim, Delim) {
 /// Glyph accents are enlarged until they cover the base and centred on it. Their ink, not their
 /// baseline, sits one accent gap from the base's ink: a spacing accent's ink is entirely above
 /// its own baseline, so measuring from the baseline would leave a second gap the size of that
-/// offset. `Bar`, `Line` and `Strike` are drawn as rules, `Line` as a pair of them, and
-/// `Vector` uses an arrow glyph.
+/// offset. `Bar`, `Line` and `Strike` are drawn as rules, `Line` as a pair of them, `Hat` and
+/// `WideHat` as a caret of two strokes, and `Vector` uses an arrow glyph.
 fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let base = layout_node(&accent.base, &ctx.slot(0), 0.0, 0.0);
     let size = ctx.size();
@@ -1817,6 +1817,42 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         accent_w = base.w;
         accent_lower = -ink / 2.0;
         accent_upper = ink / 2.0;
+    } else if matches!(accent.kind, AccentKind::Hat | AccentKind::WideHat) {
+        // MathType draws a hat itself instead of taking a face's circumflex: two arms meeting at
+        // an apex, weighted like a fraction rule. The text faces' U+02C6 is a filled wedge, which
+        // reads far heavier than the hat MathType puts on the same formula.
+        let thickness = ctx.em(ACCENT_HAT_THICKNESS);
+        let half = thickness / 2.0;
+        let natural = ctx.em(ACCENT_HAT_WIDTH);
+        let width = if accent.kind == AccentKind::WideHat {
+            base.w.max(natural)
+        } else {
+            natural
+        };
+        let ink = ctx.em(ACCENT_HAT_HEIGHT);
+        // Ink edges one gap from the base's ink. The points sit half a stroke inside them, which
+        // sizes the box to the constants; a filled cap overruns the edge by
+        // `half * (|u_x| + |u_y| - 1)`, about 0.008 em.
+        let (arm_y, apex_y) = if over {
+            let bottom = -(base.h + gap);
+            (bottom - half, bottom - ink + half)
+        } else {
+            let top = base.d + gap;
+            (top + half, top + ink - half)
+        };
+        let points = vec![
+            [half, oy + arm_y],
+            [width / 2.0, oy + apex_y],
+            [width - half, oy + arm_y],
+        ];
+        let stroke = Box::Stroke { points, thickness };
+        // The stroke's own baseline is the ink edge nearer the base, so the leaf carries the
+        // caret's ink the way a glyph leaf carries its glyph's ink.
+        let (lower, upper) = if over { (0.0, ink) } else { (-ink, 0.0) };
+        accent_node = leaf(stroke, width, upper.max(0.0), (-lower).max(0.0)).node;
+        accent_w = width;
+        accent_lower = lower;
+        accent_upper = upper;
     } else {
         let ch = accent_glyph(accent.kind).unwrap_or('~');
         let natural = ctx.metrics.advance(ch, font) * size;
@@ -1825,8 +1861,7 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         // and drift far above the glyph it belongs to.
         let stretches = matches!(
             accent.kind,
-            AccentKind::WideHat
-                | AccentKind::WideTilde
+            AccentKind::WideTilde
                 | AccentKind::Vector
                 | AccentKind::ArrowRight
                 | AccentKind::ArrowLeft
@@ -1901,10 +1936,10 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 /// The glyph an accent is drawn with.
 ///
 /// The wide accents use the spacing shapes rather than the combining ones the model stores, since
-/// layout stretches them itself.
+/// layout stretches them itself. It draws `Hat` and `WideHat` as strokes and never asks for their
+/// character.
 fn accent_glyph(kind: AccentKind) -> Option<char> {
     match kind {
-        AccentKind::WideHat => Some('\u{02C6}'),
         AccentKind::WideTilde => Some('~'),
         AccentKind::Vector => Some('\u{2192}'),
         other => other.glyph(),

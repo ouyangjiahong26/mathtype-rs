@@ -1807,23 +1807,117 @@ fn radical_indices_are_set_small_and_raised() {
 #[test]
 fn accents_sit_above_the_base_with_a_gap() {
     let boxes = lay(Node::Accent(Box::new(Accent {
-        kind: AccentKind::Hat,
+        kind: AccentKind::Tilde,
         base: Node::variable('x'),
         under: false,
     })));
-    let hat = glyph(&boxes, '\u{02C6}');
+    let tilde = glyph(&boxes, '~');
     let base = glyph(&boxes, 'x');
     // A single (non-wide) accent keeps its natural size and is centred on the base.
-    close(hat.size, 10.0);
-    close(hat.y, -(base.y + float(0.45) + c::ACCENT_GAP * 10.0));
+    close(tilde.size, 10.0);
+    close(tilde.y, -(base.y + float(0.45) + c::ACCENT_GAP * 10.0));
     close(
         boxes.height(),
         float(0.45) + c::ACCENT_GAP * 10.0 + 0.25 * 10.0,
     );
     close(boxes.depth(), 0.0);
     // The narrow accent sits inside the base's width.
-    close(hat.x, (5.0 - 0.4 * 10.0) / 2.0);
-    assert!(hat.x > base.x);
+    close(tilde.x, (5.0 - 0.4 * 10.0) / 2.0);
+    assert!(tilde.x > base.x);
+}
+
+/// The ink box the layout reserves for a hat stroke, `(left, right, bottom, top)` in points.
+///
+/// The stroke's points grown by half its thickness on every side. The filled outline lengthens
+/// each segment along its own direction as well, so a drawn cap reaches a little further; the box
+/// is what the layout sizes the accent by, and it is exact to the constants.
+fn hat_ink(points: &[[f64; 2]], thickness: f64) -> (f64, f64, f64, f64) {
+    let half = thickness / 2.0;
+    let xs: Vec<f64> = points.iter().map(|point| point[0]).collect();
+    let ys: Vec<f64> = points.iter().map(|point| point[1]).collect();
+    let left = xs.iter().cloned().fold(f64::INFINITY, f64::min) - half;
+    let right = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max) + half;
+    let bottom = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max) + half;
+    let top = ys.iter().cloned().fold(f64::INFINITY, f64::min) - half;
+    (left, right, bottom, top)
+}
+
+#[test]
+fn the_hat_is_two_thin_strokes_shaped_like_math_types() {
+    let boxes = lay(Node::Accent(Box::new(Accent {
+        kind: AccentKind::Hat,
+        base: Node::variable('x'),
+        under: false,
+    })));
+    assert!(
+        glyphs(&boxes).iter().all(|glyph| glyph.ch != '\u{02C6}'),
+        "the hat is drawn, not taken from a face"
+    );
+    let strokes = strokes(&boxes);
+    assert_eq!(strokes.len(), 1, "one caret");
+    let (points, thickness) = &strokes[0];
+    assert_eq!(points.len(), 3, "two arms meeting at the apex");
+    close(*thickness, c::ACCENT_HAT_THICKNESS * 10.0);
+    // Above the base the arms' ends sit below the apex.
+    assert!(points[1][1] < points[0][1], "the apex points up");
+    close(points[0][1], points[2][1]);
+    let (left, right, bottom, top) = hat_ink(points, *thickness);
+    // MathType's hat is as wide and as tall as the constants say, and sits one gap above the
+    // base's ink.
+    close(right - left, c::ACCENT_HAT_WIDTH * 10.0);
+    close(bottom - top, c::ACCENT_HAT_HEIGHT * 10.0);
+    close(bottom, -(float(0.45) + c::ACCENT_GAP * 10.0));
+    // Centred on the base, inside its width.
+    close((left + right) / 2.0, 2.5);
+    assert!(left > 0.0 && right < 5.0);
+    close(
+        boxes.height(),
+        float(0.45) + c::ACCENT_GAP * 10.0 + c::ACCENT_HAT_HEIGHT * 10.0,
+    );
+    close(boxes.depth(), 0.0);
+    close(boxes.width(), 5.0);
+}
+
+#[test]
+fn the_wide_hat_stretches_to_cover_its_base_without_growing_tall() {
+    let boxes = lay(Node::Accent(Box::new(Accent {
+        kind: AccentKind::WideHat,
+        base: Node::row("xyz".chars().map(Node::variable)),
+        under: false,
+    })));
+    let (points, thickness) = &strokes(&boxes)[0];
+    close(*thickness, c::ACCENT_HAT_THICKNESS * 10.0);
+    let (left, right, bottom, top) = hat_ink(points, *thickness);
+    assert!(
+        right - left >= 15.0,
+        "the wide hat covers the three letters, got {}",
+        right - left
+    );
+    close(bottom - top, c::ACCENT_HAT_HEIGHT * 10.0);
+    close(bottom, -(float(0.45) + c::ACCENT_GAP * 10.0));
+    close(boxes.width(), right - left);
+}
+
+#[test]
+fn an_under_hat_points_the_other_way() {
+    let boxes = lay(Node::Accent(Box::new(Accent {
+        kind: AccentKind::Hat,
+        base: Node::variable('y'),
+        under: true,
+    })));
+    let (points, thickness) = &strokes(&boxes)[0];
+    // Under the base the apex points down, and the box grows below the baseline only.
+    assert!(points[1][1] > points[0][1], "the apex points down");
+    close(points[0][1], points[2][1]);
+    let (left, right, bottom, top) = hat_ink(points, *thickness);
+    close(top, float(0.2) + c::ACCENT_GAP * 10.0);
+    close(bottom - top, c::ACCENT_HAT_HEIGHT * 10.0);
+    close((left + right) / 2.0, 2.5);
+    close(boxes.height(), float(0.45));
+    close(
+        boxes.depth(),
+        float(0.2) + c::ACCENT_GAP * 10.0 + c::ACCENT_HAT_HEIGHT * 10.0,
+    );
 }
 
 #[test]
