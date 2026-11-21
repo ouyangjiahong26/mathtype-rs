@@ -3,7 +3,7 @@
 use crate::dom::{self, Elem};
 use crate::{
     ParseError, accent_is_under, accent_kind, class_of, delim_pair, fold_columns,
-    font_of_properties, group_character_kind, side_of_name, space_of_text,
+    font_of_properties, group_character_kind, is_group_character, side_of_name, space_of_text,
 };
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Fence, Font, Frac, FracKind, Limits, Math, MathStyle,
@@ -459,8 +459,21 @@ fn limit_low(e: &Elem) -> Result<Node, ParseError> {
     if let [inner] = children.as_slice() {
         if inner.name == "limUpp" {
             if let Node::Limits(limits) = limit_upper(inner)? {
+                // The lower material can still be the brace character, with the upper label in
+                // the sibling limit element.
+                let (base, under) = match under.as_ref().and_then(brace_mark) {
+                    Some(kind) => (
+                        Node::Accent(Box::new(Accent {
+                            kind: orient(kind, true),
+                            base: limits.base,
+                            under: true,
+                        })),
+                        None,
+                    ),
+                    None => (limits.base, under),
+                };
                 return Ok(Node::Limits(Box::new(Limits {
-                    base: limits.base,
+                    base,
                     under,
                     over: limits.over,
                     align: Side::Center,
@@ -468,8 +481,16 @@ fn limit_low(e: &Elem) -> Result<Node, ParseError> {
             }
         }
     }
+    let base = sequence(body)?;
+    if let Some(kind) = under.as_ref().and_then(brace_mark) {
+        return Ok(Node::Accent(Box::new(Accent {
+            kind: orient(kind, true),
+            base,
+            under: true,
+        })));
+    }
     Ok(Node::Limits(Box::new(Limits {
-        base: sequence(body)?,
+        base,
         under,
         over: None,
         align: Side::Center,
@@ -479,12 +500,39 @@ fn limit_low(e: &Elem) -> Result<Node, ParseError> {
 /// `m:limUpp`: material above the base.
 fn limit_upper(e: &Elem) -> Result<Node, ParseError> {
     allowed(e, &["limUppPr", "e", "lim"])?;
+    let base = required_argument(e, "e")?;
+    let over = optional_argument(e, "lim")?;
+    if let Some(kind) = over.as_ref().and_then(brace_mark) {
+        return Ok(Node::Accent(Box::new(Accent {
+            kind: orient(kind, false),
+            base,
+            under: false,
+        })));
+    }
     Ok(Node::Limits(Box::new(Limits {
-        base: required_argument(e, "e")?,
+        base,
         under: None,
-        over: optional_argument(e, "lim")?,
+        over,
         align: Side::Center,
     })))
+}
+
+/// The brace-like accent a limit draws when the limit is the mark itself.
+///
+/// pandoc writes `\underbrace{x}` as a limit whose lower material is the brace character, so the
+/// mark rides in the limit slot instead of a group character. Recognizing it as an accent keeps
+/// the brace spanning its base, and lets the outer limit carrying the label read as limits around
+/// that accent.
+fn brace_mark(node: &Node) -> Option<AccentKind> {
+    let ch = match node {
+        Node::Char(ch) => ch.ch,
+        Node::Row(row) => match row.as_slice() {
+            [Node::Char(ch)] => ch.ch,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    accent_kind(ch).filter(|kind| is_group_character(*kind))
 }
 
 /// `m:func`: a function name applied to an argument, which the model spells as a row.

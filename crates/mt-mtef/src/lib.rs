@@ -52,7 +52,7 @@
 //! | 14 | arrow | [`mt_core::Accent`] |
 //! | 15–22 | large operators | [`mt_core::Big`] |
 //! | 23 | limits | [`mt_core::Limits`] |
-//! | 24, 25 | horizontal brace and bracket | [`mt_core::Accent`] with a label, or [`mt_core::Limits`] |
+//! | 24, 25 | horizontal brace and bracket | [`mt_core::Accent`], wrapped in [`mt_core::Limits`] when the small slot carries a label |
 //! | 26 | long division | [`mt_core::Matrix`] with [`mt_core::MatrixKind::LongDivision`] |
 //! | 27–29 | scripts | [`mt_core::Scripts`], attached to the neighbouring object |
 //! | 30 | bra-ket notation | [`mt_core::Fence`] around the slots |
@@ -67,6 +67,9 @@
 //! which the fidelity corpus in `tests/fidelity.rs` checks — and these are the documented
 //! exceptions:
 //!
+//! * A label on a brace's own side belongs in the horizontal brace template's small slot, so a
+//!   [`mt_core::Node::Scripts`] holding a brace accent and a script on that side writes as the
+//!   template and reads back as [`mt_core::Limits`] around the accent.
 //! * A style or font override ([`mt_core::Node::Styled`]) has no record of its own. A font
 //!   override is written by putting the covered characters in the overridden face, so it reads
 //!   back as those characters without the wrapper; a style or class override is dropped, and a

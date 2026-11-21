@@ -674,16 +674,15 @@ pub(crate) fn accent_of_glyph(glyph: char) -> Option<(AccentKind, bool)> {
 /// written as an underbar carrying its own glyph.
 pub(crate) fn template_of_accent(kind: AccentKind, under: bool) -> (u8, u32, Option<char>) {
     let glyph = kind.glyph();
+    if let Some((selector, variation)) = brace_template(kind) {
+        return (selector, variation, glyph);
+    }
     match kind {
         AccentKind::Bar | AccentKind::Line => (
             if under { 12 } else { 13 },
             u32::from(kind == AccentKind::Line),
             None,
         ),
-        AccentKind::OverBrace => (24, 0x0001, glyph),
-        AccentKind::UnderBrace => (24, 0x0000, glyph),
-        AccentKind::OverBracket => (25, 0x0001, glyph),
-        AccentKind::UnderBracket => (25, 0x0000, glyph),
         AccentKind::OverParen | AccentKind::UnderParen => (34, 0, glyph),
         AccentKind::Vector => (31, 0x0002 | if under { 0x0004 } else { 0 }, glyph),
         AccentKind::Strike => (36, 0x0001, None),
@@ -700,6 +699,21 @@ pub(crate) fn template_of_accent(kind: AccentKind, under: bool) -> (u8, u32, Opt
         // template, which draws over its contents, or the underbar when they go under them.
         _ => (if under { 12 } else { 33 }, 0, glyph),
     }
+}
+
+/// The template selector and variation a labelled brace accent uses.
+///
+/// A horizontal brace and a horizontal bracket own a small slot beside their main slot, so an
+/// accent drawn by one of them carries its label in that slot instead of in a limits template
+/// around the accent. `None` names the accents that have no such template.
+pub(crate) fn brace_template(kind: AccentKind) -> Option<(u8, u32)> {
+    Some(match kind {
+        AccentKind::OverBrace => (24, 0x0001),
+        AccentKind::UnderBrace => (24, 0x0000),
+        AccentKind::OverBracket => (25, 0x0001),
+        AccentKind::UnderBracket => (25, 0x0000),
+        _ => return None,
+    })
 }
 
 /// Whether a template decides the side of the material it decorates itself.

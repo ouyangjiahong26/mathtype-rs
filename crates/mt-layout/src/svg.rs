@@ -12,6 +12,7 @@
 
 use crate::constants::{PLACEHOLDER_DASH, PLACEHOLDER_STROKE, SVG_PADDING};
 use crate::{Box, LayoutStyle, PieceFace};
+use mt_core::Font;
 
 /// Font stack every glyph is set in.
 const FONT_FAMILY: &str = "Latin Modern Math, STIX Two Math, Cambria Math, serif";
@@ -79,16 +80,23 @@ fn write_box(svg: &mut String, node: &Box) {
             y,
             size,
             yscale,
-            // A text element has no way to name a MATH size variant. `yscale` still applies the
-            // fallback stretch of a face that had no variant.
+            xscale,
+            // A text element has no way to name a MATH size variant. The stretch factors still
+            // apply the fallback of a face that had no variant.
             variant: _,
         } => {
-            let stretch = (*yscale != 1.0).then_some(*yscale);
+            let stretch = (*yscale != 1.0 || *xscale != 1.0).then_some((*xscale, *yscale));
+            // A Fences codepoint is a letter of that face, not of the math-font stack.
+            let family = if *font == Font::Fences {
+                "Fences"
+            } else {
+                FONT_FAMILY
+            };
             write_text(
                 svg,
                 *ch,
                 (*x, *y, *size),
-                FONT_FAMILY,
+                family,
                 (font.is_bold(), font.is_italic()),
                 stretch,
             );
@@ -166,7 +174,7 @@ fn write_text(
     (x, y, size): (f64, f64, f64),
     family: &str,
     (bold, italic): (bool, bool),
-    stretch: Option<f64>,
+    stretch: Option<(f64, f64)>,
 ) {
     let (x, y, size) = (number(x), number(y), number(size));
     svg.push_str(&format!(
@@ -178,10 +186,10 @@ fn write_text(
     if bold {
         svg.push_str(" font-weight=\"bold\"");
     }
-    if let Some(stretched) = stretch {
-        let stretched = number(stretched);
+    if let Some((xs, ys)) = stretch {
+        let (xs, ys) = (number(xs), number(ys));
         svg.push_str(&format!(
-            " transform=\"translate({x} {y}) scale(1 {stretched}) translate(-{x} -{y})\""
+            " transform=\"translate({x} {y}) scale({xs} {ys}) translate(-{x} -{y})\""
         ));
     }
     svg.push('>');

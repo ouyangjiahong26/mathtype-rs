@@ -18,6 +18,7 @@ struct Glyph {
     y: f64,
     size: f64,
     yscale: f64,
+    xscale: f64,
     variant: u16,
 }
 
@@ -95,6 +96,7 @@ fn glyphs(node: &LBox) -> Vec<Glyph> {
             y,
             size,
             yscale,
+            xscale,
             variant,
         } = part
         {
@@ -105,6 +107,7 @@ fn glyphs(node: &LBox) -> Vec<Glyph> {
                 y: *y,
                 size: *size,
                 yscale: *yscale,
+                xscale: *xscale,
                 variant: *variant,
             });
         }
@@ -2956,4 +2959,147 @@ fn metrics_step(previous: &Piece, next: &Piece) -> f64 {
         .fence_piece(PieceFace::Symbol, next.ch)
         .expect("the piece has metrics");
     (previous.depth + next_extent.height) * next.size
+}
+
+/// Metrics whose math face offers the horizontal brace variants Latin Modern Math carries.
+struct BraceFace;
+
+impl FontMetrics for BraceFace {
+    fn advance(&self, ch: char, font: Font) -> f64 {
+        if ch == '\u{23DF}' {
+            0.5
+        } else {
+            ApproxMetrics.advance(ch, font)
+        }
+    }
+
+    fn height(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.height(ch, font)
+    }
+
+    fn depth(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.depth(ch, font)
+    }
+
+    fn ink_bounds(&self, ch: char, font: Font) -> (f64, f64) {
+        if ch == '\u{23DF}' {
+            (-0.353, -0.109)
+        } else {
+            ApproxMetrics.ink_bounds(ch, font)
+        }
+    }
+
+    fn horizontal_variant_count(&self, ch: char, _font: Font) -> u16 {
+        if ch == '\u{23DF}' { 2 } else { 0 }
+    }
+
+    fn horizontal_variant(&self, ch: char, _font: Font, level: u16) -> Option<GlyphVariant> {
+        if ch != '\u{23DF}' {
+            return None;
+        }
+        let advance = match level {
+            1 => 1.0,
+            2 => 2.0,
+            _ => return None,
+        };
+        Some(GlyphVariant {
+            advance,
+            height: 0.0,
+            depth: 0.353,
+            inset: 0.0,
+            ink_left: 0.0,
+        })
+    }
+}
+
+#[test]
+fn an_underbrace_spans_its_base() {
+    // Two variables are 1 em wide, which the first wider brace shape covers without stretching.
+    let boxes = lay_with(
+        Node::Accent(Box::new(Accent {
+            kind: AccentKind::UnderBrace,
+            base: Node::row([Node::variable('a'), Node::variable('b')]),
+            under: true,
+        })),
+        &BraceFace,
+    );
+    let brace = glyph(&boxes, '\u{23DF}');
+    let base = glyph(&boxes, 'a');
+    assert_eq!(brace.variant, 1, "the first shape wide enough is used");
+    close(brace.xscale, 1.0);
+    // The brace spans the base and sits one accent gap below it.
+    close(boxes.width(), 10.0);
+    close(boxes.depth(), 3.53 + c::ACCENT_GAP * 10.0);
+    assert!(brace.y > base.y, "the brace is drawn under the base");
+    close(brace.x, 0.0);
+}
+
+#[test]
+fn an_underbrace_wider_than_every_variant_is_stretched() {
+    // Five variables are 2.5 em wide, past the widest shape's 2 em.
+    let boxes = lay_with(
+        Node::Accent(Box::new(Accent {
+            kind: AccentKind::UnderBrace,
+            base: Node::row([
+                Node::variable('a'),
+                Node::variable('b'),
+                Node::variable('c'),
+                Node::variable('d'),
+                Node::variable('e'),
+            ]),
+            under: true,
+        })),
+        &BraceFace,
+    );
+    let brace = glyph(&boxes, '\u{23DF}');
+    assert_eq!(brace.variant, 2, "the widest shape is the starting point");
+    close(brace.xscale, 1.25);
+    close(boxes.width(), 25.0);
+}
+
+#[test]
+fn a_label_under_a_brace_is_centred_in_script_size() {
+    let boxes = lay_with(
+        Node::Limits(Box::new(Limits {
+            base: Node::Accent(Box::new(Accent {
+                kind: AccentKind::UnderBrace,
+                base: Node::row([Node::variable('a'), Node::variable('b')]),
+                under: true,
+            })),
+            under: Some(Node::variable('T')),
+            over: None,
+            align: Side::Center,
+        })),
+        &BraceFace,
+    );
+    let label = glyph(&boxes, 'T');
+    assert!(label.size < 10.0, "a limit is set at script size");
+    close(label.x + 0.7 * label.size / 2.0, 5.0);
+}
+
+#[test]
+fn a_paren_accent_keeps_its_natural_width() {
+    // Only the brace and bracket accents span their base; a paren accent keeps the fixed-width
+    // centred shape it had before.
+    let boxes = lay_with(
+        Node::Accent(Box::new(Accent {
+            kind: AccentKind::OverParen,
+            base: Node::row([
+                Node::variable('a'),
+                Node::variable('b'),
+                Node::variable('c'),
+                Node::variable('d'),
+                Node::variable('e'),
+            ]),
+            under: false,
+        })),
+        &BraceFace,
+    );
+    let paren = glyph(&boxes, '\u{23DC}');
+    close(paren.size, 10.0);
+    close(paren.xscale, 1.0);
+    assert!(
+        boxes.width() > 10.0,
+        "the base is still wider than the mark"
+    );
 }

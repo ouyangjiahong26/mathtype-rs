@@ -1954,3 +1954,48 @@ fn standard_writes_fences_without_stretchy_delimiters_when_it_must() {
     })));
     assert_eq!(to_latex_standard(&escaped), "\\&x\\&");
 }
+
+#[test]
+fn brace_labels_are_limit_positions() {
+    // TeX gives \underbrace and \overbrace the limit positions, so the label sits outside the
+    // brace rather than at its lower right.
+    assert_eq!(
+        parse("\\underbrace{a+b}_{n}").unwrap(),
+        Math::new(ro(vec![Node::Limits(Box::new(Limits {
+            base: Node::Accent(Box::new(Accent {
+                kind: AccentKind::UnderBrace,
+                base: ro(vec![v('a'), sym('+', Class::Bin), v('b')]),
+                under: true,
+            })),
+            under: Some(v('n')),
+            over: None,
+            align: Side::Center,
+        }))])),
+    );
+    assert_eq!(
+        parse("\\overbrace{a+b}^{n}").unwrap(),
+        Math::new(ro(vec![Node::Limits(Box::new(Limits {
+            base: Node::Accent(Box::new(Accent {
+                kind: AccentKind::OverBrace,
+                base: ro(vec![v('a'), sym('+', Class::Bin), v('b')]),
+                under: false,
+            })),
+            under: None,
+            over: Some(v('n')),
+            align: Side::Center,
+        }))])),
+    );
+}
+
+#[test]
+fn brace_labels_write_back_as_the_brace_script() {
+    for (source, written) in [
+        ("\\underbrace{a+b}_{n}", "\\underbrace{a+b}_n"),
+        ("\\overbrace{a+b}^{n}", "\\overbrace{a+b}^n"),
+        ("\\underbrace{a+b}_{n}^{m}", "\\underbrace{a+b}_n^m"),
+    ] {
+        let math = parse(source).unwrap();
+        assert_eq!(to_latex(&math), written, "{source}");
+        assert_eq!(parse(&to_latex(&math)).unwrap(), math, "{source}");
+    }
+}

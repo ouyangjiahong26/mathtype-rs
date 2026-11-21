@@ -109,6 +109,32 @@ pub trait FontMetrics {
         None
     }
 
+    /// Number of horizontal size variants the face offers for `ch`, beyond its base shape.
+    ///
+    /// A horizontal brace is a few prepared wider shapes in a math font's OpenType MATH table, so
+    /// widening one steps through those shapes instead of stretching the base one.
+    fn horizontal_variant_count(&self, _ch: char, _font: Font) -> u16 {
+        0
+    }
+
+    /// Metrics of horizontal size variant `level`, counted from 1 in increasing width.
+    fn horizontal_variant(&self, _ch: char, _font: Font, _level: u16) -> Option<GlyphVariant> {
+        None
+    }
+
+    /// Ink bounds of horizontal size variant `level`, signed like [`ink_bounds`](Self::ink_bounds).
+    ///
+    /// A variant's advance and clamped extents size it; the signed bounds place its ink exactly,
+    /// which a horizontal brace needs because its ink sits entirely above or below its baseline.
+    fn horizontal_variant_ink_bounds(
+        &self,
+        _ch: char,
+        _font: Font,
+        _level: u16,
+    ) -> Option<(f64, f64)> {
+        None
+    }
+
     /// Metrics of the tall piece drawn at codepoint `ch` in `face`, in em units at full size.
     ///
     /// MathType assembles a delimiter taller than its base glyph from the Symbol face's prepared
