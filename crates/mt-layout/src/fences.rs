@@ -21,6 +21,8 @@ pub(crate) struct Piece {
     pub(crate) ch: char,
     /// Baseline offset below the assembly's ink top, in em.
     pub(crate) offset: f64,
+    /// Horizontal offset, in em, that moves this piece's outline onto its declared ink left edge.
+    pub(crate) inset: f64,
 }
 
 /// A delimiter measured as a stack of pieces, in em at full size.
@@ -214,6 +216,7 @@ fn stack(order: &[(char, GlyphVariant)], step: f64) -> Option<(Vec<Piece>, f64)>
     pieces.push(Piece {
         ch: first_char,
         offset: baseline,
+        inset: first.inset,
     });
     for window in order.windows(2) {
         let (_, previous) = window[0];
@@ -223,6 +226,7 @@ fn stack(order: &[(char, GlyphVariant)], step: f64) -> Option<(Vec<Piece>, f64)>
         pieces.push(Piece {
             ch,
             offset: baseline,
+            inset: next.inset,
         });
     }
     let height = baseline + order.last()?.1.depth;

@@ -16,6 +16,14 @@ pub struct GlyphVariant {
     pub height: f64,
     /// Extent below the baseline in em units.
     pub depth: f64,
+    /// Horizontal offset, in em, that moves a tall piece's outline onto the position the face's
+    /// horizontal metrics declare for its ink.
+    ///
+    /// The standard Symbol face draws the right-hand tall pieces at the left of their cell and
+    /// gives them the side bearing that puts them on the hook's stem. Layout places a piece at
+    /// `pen + inset`, so its ink lands at the declared side bearing. Zero for a glyph whose
+    /// outline already starts there, and for the vertical variants, which are drawn at the pen.
+    pub inset: f64,
 }
 
 /// The face a tall piece is drawn from.

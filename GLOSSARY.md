@@ -40,7 +40,7 @@ MathType 的功能面与文档互通能力。
 | 替身字面 (substitute face) | 槽位读到的字面身份与 MathType 正版字面不一致者：family、粗斜体、PostScript 名、units per em 任一项不符即算。`--font-report` 逐个标出 | `mt_render::metrics::FaceReport` |
 | 预览字体 (preview face) | 预览按字体槽选择的 Times New Roman、Arial、Courier New、Symbol、MT Extra、宋体（CJK 面）、Fences、Euclid 字母面、Euclid、Euclid Symbol、Euclid Extra 字体，取不到时回退 Latin Modern Math | `mt_render::metrics::Faces` |
 | 双竖线定界符 (double-bar fence) | 双竖线围成的定界符。MTEF 用定界符模板 selector 5 写它，两条装饰字形是栅栏面（fences face，typeface 22）的私人 MTCode 0xEC09（左）与 0xEC0A（右），因为流里命名的字面没有能画这两个字形的字符。公式树用 `Delim::DoubleBar`，`Delim::Norm` 与两种平行号写法（U+2016、U+2225）都归到它。同一行里配对出现的两个平行号写出时折成这个模板，读回成这个定界符 | `mt_mtef::tables`、`mt_core::Delim` |
-| 定界符拼装 (delimiter assembly) | 高定界符与根号按部件竖向接成一体。圆括号、方括号与大括号用 Symbol 字面的扩展字形，各有顶件、延长段与底件，大括号另有中缝。竖线、底括号、上括号与根号用 Fences 字面的部件。笔画宽度取部件本身，取不到对应字面时退回纵向拉伸。角括号没有部件，不论有没有该字面都按 MathType 的画法画成两笔直线 | `mt_layout::Box::FenceGlyph`、`mt_layout::FontMetrics::fence_piece` |
+| 定界符拼装 (delimiter assembly) | 高定界符与根号按部件竖向接成一体。圆括号、方括号与大括号用 Symbol 字面的扩展字形，各有顶件、延长段与底件，大括号另有中缝。部件按字面声明的左边距横向落位，这样右侧部件才落在钩的竖笔上，与左侧镜像。竖线、底括号、上括号与根号用 Fences 字面的部件。笔画宽度取部件本身，取不到对应字面时退回纵向拉伸。角括号没有部件，不论有没有该字面都按 MathType 的画法画成两笔直线 | `mt_layout::Box::FenceGlyph`、`mt_layout::FontMetrics::fence_piece` |
 | 公式库 (formula library) | 用户数据目录下可检索、可插入的命名公式集 | `apps/mathtype/src/library.rs` |
 | 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，由 Word SEQ 域生成。域码以 `label_field_codes` 为单一来源，宿主的真实域与文档级 XML 两种形态都由它渲染，更新域即重排 | `mt-numbering` |
 | 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零 | `mt-numbering` |

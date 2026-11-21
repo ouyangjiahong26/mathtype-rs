@@ -1511,7 +1511,20 @@ impl FontMetrics for FaceMetrics {
 
     fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
         let (face, glyph) = self.faces.piece_glyph(face, ch)?;
-        variant_metrics(face, glyph)
+        let mut piece = variant_metrics(face, glyph)?;
+        // The standard Symbol face stores the right-hand pieces with their outline at the left of
+        // their cell, and relies on the side bearing to put the ink on the hook's stem. Moving the
+        // outline by the difference between the two places every piece where the face means it.
+        piece.inset = match (
+            face.glyph_hor_side_bearing(glyph),
+            face.glyph_bounding_box(glyph),
+        ) {
+            (Some(bearing), Some(bounds)) => {
+                (f64::from(bearing) - f64::from(bounds.x_min)) / f64::from(face.units_per_em())
+            }
+            _ => 0.0,
+        };
+        Some(piece)
     }
 }
 
@@ -1528,7 +1541,9 @@ fn vertical_construction(
         .get(glyph)
 }
 
-/// Advance and ink extents of one glyph, in em units, for a vertical size variant.
+/// Advance and ink extents of one glyph, in em units, for a size variant or a tall piece.
+///
+/// The inset stays zero here; [`FaceMetrics::fence_piece`] fills it in for a piece.
 fn variant_metrics(face: &Face<'static>, glyph: GlyphId) -> Option<GlyphVariant> {
     let units = f64::from(face.units_per_em());
     if units <= 0.0 {
@@ -1540,6 +1555,7 @@ fn variant_metrics(face: &Face<'static>, glyph: GlyphId) -> Option<GlyphVariant>
         advance,
         height: (f64::from(bounds.y_max) / units).max(0.0),
         depth: (-f64::from(bounds.y_min) / units).max(0.0),
+        inset: 0.0,
     })
 }
 
