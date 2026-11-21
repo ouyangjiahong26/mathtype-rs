@@ -1259,6 +1259,27 @@ impl FontMetrics for Pieces {
     }
 }
 
+/// The same tall pieces, from a face that does not report its horizontal bearing.
+struct BearinglessPieces;
+
+impl FontMetrics for BearinglessPieces {
+    fn advance(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.advance(ch, font)
+    }
+
+    fn height(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.height(ch, font)
+    }
+
+    fn depth(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.depth(ch, font)
+    }
+
+    fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
+        Pieces.fence_piece(face, ch)
+    }
+}
+
 /// A Symbol face that carries the extension segment and none of the hooks.
 struct SegmentOnlySymbol;
 
@@ -1442,6 +1463,44 @@ fn a_negative_space_before_a_default_fenced_matrix_keeps_its_cell() {
     ]));
     let variable = glyph(&laid, 'x');
     close(glyph(&laid, '{').x, variable.x + 5.0);
+}
+
+#[test]
+fn a_face_without_a_horizontal_bearing_keeps_the_assembled_placement() {
+    // `ink_left` defaults to `None`: the tower keeps the placement its pieces declare, and the
+    // fence keeps the width its cells had.
+    let laid = lay_with(fenced_body(Delim::Bracket, 6), &BearinglessPieces);
+    let opening = opening_pieces(&laid);
+    close(opening[0].x, 0.0);
+    close(
+        laid.width(),
+        2.0 * (float(0.384) - c::FENCE_KERN * 10.0) + 5.0,
+    );
+}
+
+#[test]
+fn a_negative_space_before_a_scripted_fence_keeps_its_left_bearing() {
+    // `\left[...\right]^2` starts with its base; the clamp has to reach the fence through the
+    // script wrapper.
+    let scripted = Node::Scripts(Box::new(Scripts {
+        base: fenced_body(Delim::Bracket, 6),
+        sub: None,
+        sup: Some(Node::symbol('2', Class::Ord)),
+    }));
+    let laid = lay_with(
+        Node::row([
+            Node::variable('x'),
+            Node::Space(Space::NegativeThin),
+            scripted,
+        ]),
+        &Pieces,
+    );
+    let variable = glyph(&laid, 'x');
+    let left = fence_pieces(&laid)
+        .iter()
+        .map(|piece| piece.x)
+        .fold(f64::INFINITY, f64::min);
+    close(left, variable.x + 5.0 + 0.082 * 10.0);
 }
 
 #[test]

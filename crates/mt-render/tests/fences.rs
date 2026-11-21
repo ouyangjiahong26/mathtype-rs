@@ -270,15 +270,17 @@ fn a_tall_parenthesis_mirrors_across_the_fence() {
             rightmost = rightmost.max(start + width - 1);
         }
     }
-    // The opening parenthesis starts its ink on the base glyph's bearing; the closing one ends on
-    // the bearing the face declares. The standard Symbol face mirrors the two, so the left-hand
-    // pieces' bearing is also the closing one's.
-    let left_bearing = metrics.ink_left('(', Font::Upright).unwrap_or(0.0) * 12.0 * scale;
-    let right_bearing = metrics
+    // The opening parenthesis starts its ink on the larger of the base glyph's bearing and the
+    // assembly's own; the closing one ends on the bearing the face declares. The standard Symbol
+    // face mirrors the two, so the left-hand pieces' bearing is also the closing one's.
+    let base = metrics
+        .ink_left('(', Font::Upright)
+        .expect("the text face carries a parenthesis");
+    let pieces = metrics
         .fence_piece(PieceFace::Symbol, '\u{F0E6}')
-        .map_or(0.0, |piece| piece.ink_left)
-        * 12.0
-        * scale;
+        .map_or(0.0, |piece| piece.ink_left);
+    let left_bearing = base.max(pieces) * 12.0 * scale;
+    let right_bearing = pieces * 12.0 * scale;
     let left_gap = f64::from(leftmost) - (0.0 - x0) * scale;
     let right_gap = (tree.width() - x0) * scale - f64::from(rightmost);
     assert!(
@@ -422,6 +424,21 @@ fn left_ink_gap(image: &mt_render::Image) -> u32 {
         .unwrap_or(0)
 }
 
+/// The leftmost ink edge of the tall pieces a delimiter is assembled from, in em.
+fn piece_ink_left(metrics: &FaceMetrics, delim: Delim) -> f64 {
+    let pieces: &[char] = match delim {
+        Delim::Paren => &['\u{F0E6}', '\u{F0E7}', '\u{F0E8}'],
+        Delim::Bracket => &['\u{F0E9}', '\u{F0EA}', '\u{F0EB}'],
+        Delim::Brace => &['\u{F0EC}', '\u{F0ED}', '\u{F0EE}', '\u{F0EF}'],
+        _ => &[],
+    };
+    pieces
+        .iter()
+        .filter_map(|ch| metrics.fence_piece(PieceFace::Symbol, *ch))
+        .map(|piece| piece.ink_left)
+        .fold(f64::INFINITY, f64::min)
+}
+
 #[test]
 fn a_tall_left_delimiter_starts_its_ink_on_the_base_glyphs_bearing() {
     let Some(metrics) = fence_metrics() else {
@@ -432,15 +449,21 @@ fn a_tall_left_delimiter_starts_its_ink_on_the_base_glyphs_bearing() {
         ..RenderOptions::default()
     };
     for delim in [Delim::Paren, Delim::Bracket, Delim::Brace] {
-        let gap = |rows: usize| {
+        let base = metrics.ink_left(delim.open().expect("a drawn delimiter"), Font::Upright);
+        let base = base.unwrap_or(0.0);
+        let assembled = base.max(piece_ink_left(&metrics, delim));
+        for (rows, bearing) in [(1, base), (4, assembled)] {
             let tree = layout(&fenced(delim, rows), &metrics, &style(12.0));
-            left_ink_gap(&render(&tree, &style(12.0), metrics.faces(), &options))
-        };
-        let (short, tall) = (gap(1), gap(4));
-        assert!(
-            i64::from(short).abs_diff(i64::from(tall)) <= 2,
-            "{delim:?}: the tall delimiter starts its ink {tall} px from the edge, the base glyph {short}"
-        );
+            let image = render(&tree, &style(12.0), metrics.faces(), &options);
+            let (x0, _, _, _) =
+                mt_render::image_bounds(&tree, &style(12.0), metrics.faces(), &options);
+            let gap = f64::from(left_ink_gap(&image)) - (0.0 - x0) * options.scale;
+            let expected = bearing * 12.0 * options.scale;
+            assert!(
+                (gap - expected).abs() <= 3.0,
+                "{delim:?} at {rows} rows starts its ink {gap} px inside the fence, expected {expected}"
+            );
+        }
     }
 }
 
