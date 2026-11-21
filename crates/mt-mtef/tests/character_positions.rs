@@ -5,7 +5,7 @@
 //! form: `ℝ` in the extra face is `02 04 8b 1d 21 a1` and a minus in the symbol face is
 //! `02 04 86 12 22 2d`.
 
-use mt_core::{Char, Class, Font, Math, Node};
+use mt_core::{Char, Class, Font, Math, Node, TextRun};
 use mt_mtef::{parse_bare, read, write_bare};
 
 /// `\mathfrak{g}+\mathbb{R}`, saved by MathType 7.
@@ -245,6 +245,152 @@ fn a_character_neither_encoding_places_keeps_the_plain_symbol_record() {
     assert!(
         holds(&bytes, &[0x02, 0x00, 0x86, 0x25, 0x22]),
         "a parallel sign has no position in either encoding: {bytes:02x?}"
+    );
+}
+
+#[test]
+fn succeeds_or_equal_takes_the_euclid_math_two_position() {
+    // MathType's Symbol and MT Extra encodings do not place U+227D. Its Euclid Math Two face
+    // carries the relation at the position of its own encoding, and MathType writes the face as
+    // an explicit font definition, which the negative typeface points at.
+    let bytes = record('\u{227D}', Class::Rel, Font::Upright);
+    assert!(
+        holds(&bytes, &[0x02, 0x04, 0x7f, 0x7d, 0x22, 0xb1]),
+        "the relation takes Euclid Math Two at position 0xB1: {bytes:02x?}"
+    );
+    assert!(holds_text(&bytes, "EuclidMath2"));
+    assert!(holds_text(&bytes, "Euclid Math Two"));
+    assert_eq!(
+        parse_bare(&bytes).expect("the written stream reads").body,
+        single('\u{227D}', Class::Rel, Font::Upright),
+        "the relation reads back as a text-face relation"
+    );
+}
+
+#[test]
+fn colon_equals_is_written_as_the_colon_and_equal_glyphs() {
+    // MathType has no glyph for U+2254 in any of its faces. The character spells a colon and an
+    // equals sign, which is how mathtools builds `\coloneqq`, so the stream carries both glyphs.
+    let bytes = record('\u{2254}', Class::Rel, Font::Upright);
+    assert!(
+        holds(
+            &bytes,
+            &[0x02, 0x00, 0x81, 0x3a, 0x00, 0x02, 0x00, 0x81, 0x3d, 0x00]
+        ),
+        "the colon and the equals are written next to each other: {bytes:02x?}"
+    );
+    assert_eq!(
+        parse_bare(&bytes).expect("the written stream reads").body,
+        Node::row([
+            Node::Char(Char {
+                ch: ':',
+                class: Class::Rel,
+                font: Font::Upright,
+            }),
+            Node::Char(Char {
+                ch: '=',
+                class: Class::Rel,
+                font: Font::Upright,
+            }),
+        ]),
+        "the two glyphs read back as the two characters"
+    );
+}
+
+#[test]
+fn colon_equals_in_a_text_run_takes_the_two_glyphs_too() {
+    let math = Math::new(Node::Text(Box::new(TextRun {
+        text: "\u{2254}".to_owned(),
+        font: Font::Upright,
+    })));
+    let bytes = write_bare(&math);
+    assert!(
+        holds(
+            &bytes,
+            &[0x02, 0x00, 0x81, 0x3a, 0x00, 0x02, 0x00, 0x81, 0x3d, 0x00]
+        ),
+        "the text run carries the colon and the equals too: {bytes:02x?}"
+    );
+}
+
+#[test]
+fn colon_equals_in_a_face_without_a_standard_typeface_declares_it() {
+    // The colon and the equals are written in the character's face. A face with no standard
+    // typeface needs its definition collected before the split records point at it.
+    let bytes = record('\u{2254}', Class::Rel, Font::SansSerif);
+    assert!(
+        holds_text(&bytes, "Arial"),
+        "the stream declares the face the two glyphs use: {bytes:02x?}"
+    );
+    assert_eq!(
+        parse_bare(&bytes).expect("the written stream reads").body,
+        Node::row([
+            Node::Char(Char {
+                ch: ':',
+                class: Class::Rel,
+                font: Font::SansSerif,
+            }),
+            Node::Char(Char {
+                ch: '=',
+                class: Class::Rel,
+                font: Font::SansSerif,
+            }),
+        ]),
+        "the two glyphs read back in the declared face"
+    );
+}
+
+#[test]
+fn colon_equals_in_a_sans_serif_text_run_declares_the_face() {
+    let math = Math::new(Node::Text(Box::new(TextRun {
+        text: "\u{2254}".to_owned(),
+        font: Font::SansSerif,
+    })));
+    let bytes = write_bare(&math);
+    assert!(
+        holds_text(&bytes, "Arial"),
+        "the text run declares the face its two glyphs use: {bytes:02x?}"
+    );
+}
+
+#[test]
+fn succeeds_or_equal_in_a_text_run_takes_the_euclid_face() {
+    let math = Math::new(Node::Text(Box::new(TextRun {
+        text: "\u{227D}".to_owned(),
+        font: Font::Upright,
+    })));
+    let bytes = write_bare(&math);
+    assert!(
+        holds(&bytes, &[0x02, 0x04, 0x7f, 0x7d, 0x22, 0xb1]),
+        "the text run takes Euclid Math Two at 0xB1: {bytes:02x?}"
+    );
+    assert!(holds_text(&bytes, "EuclidMath2"));
+}
+
+#[test]
+fn an_embellished_colon_equals_writes_the_colon_with_its_embellishment() {
+    use mt_core::{Accent, AccentKind};
+    let math = Math::new(Node::Accent(Box::new(Accent {
+        kind: AccentKind::Hat,
+        base: Node::Char(Char {
+            ch: '\u{2254}',
+            class: Class::Rel,
+            font: Font::Upright,
+        }),
+        under: false,
+    })));
+    let bytes = write_bare(&math);
+    assert!(
+        holds(&bytes, &[0x02, 0x01, 0x81, 0x3a, 0x00]),
+        "the colon carries the embellishment: {bytes:02x?}"
+    );
+    assert!(
+        holds(&bytes, &[0x02, 0x00, 0x81, 0x3d, 0x00]),
+        "the equals follows plainly: {bytes:02x?}"
+    );
+    assert!(
+        !holds(&bytes, &[0x02, 0x01, 0x86, 0x54, 0x22]),
+        "no single colon-equals record is written: {bytes:02x?}"
     );
 }
 

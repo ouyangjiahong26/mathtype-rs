@@ -113,6 +113,8 @@ pub(crate) const SYMBOLS: &[(&str, char, Class)] = &[
     ("supset", '⊃', Class::Rel),
     ("subseteq", '⊆', Class::Rel),
     ("supseteq", '⊇', Class::Rel),
+    ("succcurlyeq", '≽', Class::Rel),
+    ("coloneqq", '≔', Class::Rel),
     ("in", '∈', Class::Rel),
     ("notin", '∉', Class::Rel),
     ("ni", '∋', Class::Rel),

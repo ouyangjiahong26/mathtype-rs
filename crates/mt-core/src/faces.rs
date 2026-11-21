@@ -33,7 +33,8 @@ const BINARY: &str = "+-*\u{2212}\u{00B1}\u{2213}\u{00D7}\u{00F7}\u{22C5}\u{2217
 
 const RELATIONS: &str = "=<>:\u{2264}\u{2265}\u{2260}\u{2248}\u{2261}\u{2208}\u{2209}\u{2282}\u{2283}\u{2286}\u{2287}\
 \u{2192}\u{2190}\u{2194}\u{21D2}\u{21D4}\u{21A6}\u{2191}\u{2193}\u{27F9}\u{27FA}\u{223C}\u{221D}\u{2245}\u{225C}\
-\u{2323}\u{2254}\u{2255}\u{220B}\u{2225}\u{2223}\u{2224}\u{22A5}\u{224D}\u{226A}\u{226B}";
+\u{2323}\u{2254}\u{2255}\u{220B}\u{2225}\u{2223}\u{2224}\u{22A5}\u{224D}\u{226A}\u{226B}\
+\u{227D}";
 
 const OPENERS: &str = "([{\u{27E8}\u{230A}\u{2308}\u{27E6}\u{301A}";
 const CLOSERS: &str = ")]}\u{27E9}\u{230B}\u{2309}\u{27E7}\u{301B}";
@@ -124,7 +125,8 @@ pub fn is_large_op_with(ch: char, convention: Convention) -> bool {
 /// The face is the Symbol face when the Adobe Symbol encoding places the character, and the
 /// extra face when the Symbol encoding does not but the MT Extra encoding does, which is where
 /// MathType saves `ℓ` and `ℏ`. A character neither encoding places stays in the Symbol face
-/// without a position. [`symbol_position`] gives the face and position.
+/// without a position. A relation the Euclid Math Two face places is the exception: the writer
+/// takes that face, and [`euclid_math_two_position`] gives its position.
 pub fn is_symbol_face(ch: char) -> bool {
     if ch.is_ascii() {
         return false;
@@ -152,8 +154,9 @@ pub fn is_symbol_face(ch: char) -> bool {
 /// The Symbol face comes first: MathType draws a symbol there when the Adobe Symbol encoding
 /// gives it a position. A character the Symbol encoding does not place goes to the extra face at
 /// the position the MT Extra encoding gives it, which is where MathType saves `ℓ` and `ℏ`.
-/// Returns `None` when neither encoding places the character, which leaves the caller its plain
-/// codepoint form.
+/// Returns `None` when neither encoding places the character. A relation the Euclid Math Two
+/// face places also returns `None` here: [`euclid_math_two_position`] gives the position the
+/// writer and the preview take instead.
 ///
 /// The caller asks this for a character [`is_symbol_face`] accepts. An ASCII character has a
 /// position here because its own code is the position, but the text face draws it, so the face
@@ -162,6 +165,19 @@ pub fn symbol_position(ch: char) -> Option<(Font, u8)> {
     symbol_code(ch)
         .map(|code| (Font::Symbol, code))
         .or_else(|| extra_code(ch).map(|code| (Font::Extra, code)))
+}
+
+/// The position MathType draws `ch` at in the Euclid Math Two face, when that face carries it.
+///
+/// Euclid Math Two carries relations the Symbol and MT Extra encodings do not place, at the
+/// positions of its own `EuclidMath2` encoding. Its glyph `succeedsequal` at `B1` draws the
+/// succeeds-or-equal relation, which MathType's AMS TeX translator spells `\succcurlyeq` for
+/// MTCode `0x227D`.
+pub fn euclid_math_two_position(ch: char) -> Option<u8> {
+    match ch {
+        '\u{227D}' => Some(0xB1),
+        _ => None,
+    }
 }
 
 /// The code position `ch` takes in the Symbol face's legacy encoding.
@@ -593,6 +609,23 @@ mod tests {
         assert_eq!(class_of_char(','), Class::Punct);
         assert_eq!(class_of_char('x'), Class::Ord);
         assert_eq!(class_of_char('0'), Class::Ord);
+    }
+
+    #[test]
+    fn the_succeeds_or_equal_relation_is_a_relation() {
+        assert_eq!(class_of_char('\u{227D}'), Class::Rel);
+        assert!(
+            is_symbol_face('\u{227D}'),
+            "MathType draws the relation from a face other than the text face"
+        );
+    }
+
+    #[test]
+    fn the_euclid_math_two_encoding_names_the_succeeds_or_equal_position() {
+        use super::euclid_math_two_position;
+        assert_eq!(euclid_math_two_position('\u{227D}'), Some(0xB1));
+        assert_eq!(euclid_math_two_position('\u{227C}'), None);
+        assert_eq!(euclid_math_two_position('Q'), None);
     }
 
     #[test]

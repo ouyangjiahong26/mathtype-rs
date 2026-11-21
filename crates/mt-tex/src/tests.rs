@@ -1448,6 +1448,15 @@ fn standard_writes_omicron_as_the_latin_letter() {
 }
 
 #[test]
+fn standard_writes_coloneqq_as_the_colon_and_equals() {
+    // mathtools defines \coloneqq, the standard packages do not, so the standard flavor writes
+    // the two characters the relation spells.
+    let math = parse("a \\coloneqq b").unwrap();
+    assert_eq!(to_latex(&math), "a\\coloneqq b");
+    assert_eq!(to_latex_standard(&math), "a\\mathrel{:=}b");
+}
+
+#[test]
 fn standard_writes_slashed_fractions_inline() {
     use crate::to_latex_standard;
     let no_bar = parse("\\genfrac{}{}{}{}{T}{2}").unwrap();
@@ -1720,6 +1729,7 @@ const STANDARD_MACROS: &[&str] = &[
     "supset",
     "subseteq",
     "supseteq",
+    "succcurlyeq",
     "in",
     "notin",
     "ni",
@@ -1776,6 +1786,7 @@ fn standard_samples() -> Vec<Math> {
         "\\genfrac{}{}{}{}{T}{2}",
         "\\begin{gathered} a & b \\\\ c & d \\end{gathered}",
         "\\cup _{c\\in J}",
+        "Q \\succcurlyeq 0",
         "\\frac{a}{b}+\\sqrt{x_i^2}",
         "30\\degree",
         "\\omicron",

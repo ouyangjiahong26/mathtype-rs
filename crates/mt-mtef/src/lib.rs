@@ -86,6 +86,10 @@
 //! * A symbol both encodings place, such as `∩` or `∪`, is written in the Symbol face. A stream
 //!   that saved it in the extra face reads back there and is normalized to the Symbol face on the
 //!   next write.
+//! * `≔` has no glyph in any face MathType ships. It is written as the colon and the equals sign
+//!   the character spells, which is how mathtools builds `\coloneqq`, and reads back as those two
+//!   characters. An embellished `≔` is written as the colon carrying the embellishments followed
+//!   by the plain equals.
 //! * Greek letters are written in the lower- and upper-case Greek styles, which MathType draws
 //!   from the Symbol font, so their character records carry the glyph's legacy position and the
 //!   stream declares the Symbol definition for both slots. They read back as the italic and

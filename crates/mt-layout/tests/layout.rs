@@ -865,6 +865,20 @@ fn punctuation_after_inner_and_close_atoms() {
 }
 
 #[test]
+fn adjacent_relations_are_set_solid() {
+    // The TeXbook gives relations no space when another relation follows, which is what keeps a
+    // colon and an equals sign together as the colon-equals relation MathType has no glyph for.
+    let pair = lay(Node::row([
+        Node::symbol(':', Class::Rel),
+        Node::symbol('=', Class::Rel),
+    ]));
+    assert!(
+        kerns(&pair).is_empty(),
+        "relations next to each other take no kern"
+    );
+}
+
+#[test]
 fn a_trailing_binary_operator_is_an_ordinary_atom() {
     let boxes = lay(Node::row([
         Node::variable('x'),
