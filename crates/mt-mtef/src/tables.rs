@@ -5,7 +5,7 @@
 //! the writer cannot drift apart. A character's atom class and whether MathType draws it from
 //! the Symbol face are shared with the preview, so they live in [`mt_core::faces`].
 
-use mt_core::{AccentKind, Class, Delim, Font, Side};
+use mt_core::{AccentKind, Class, Delim, Font, Side, Space};
 
 use crate::Unit;
 
@@ -70,6 +70,40 @@ pub(crate) const CJK_NAME: &str = "宋体";
 pub(crate) const TF_EXPAND: i32 = 22;
 /// Typeface of characters used as explicit horizontal space.
 pub(crate) const TF_SPACE: i32 = 24;
+
+/// The private character MathType names each positive width with, as `Translators/Texvc
+/// (chars).tdl` defines the virtual spaces: U+EF01 zero width, U+EF02 1/6 em, U+EF03 1/4 em,
+/// U+EF04 1/3 em, U+EF05 one em, U+EF06 two em.
+///
+/// MathType spells 1/3 em once, as the space its own name calls thick, so the tree's thick space
+/// (5/18 em) and its 6/18 em space both take U+EF04. The 1/18 em between the two is finer than
+/// the format can tell apart, and reading the character gives the thick space back. A negative
+/// width keeps the plain space character, since MathType's spelling for one is not confirmed.
+pub(crate) fn space_char(space: Space) -> char {
+    match space {
+        Space::Thin => '\u{EF02}',
+        Space::Medium => '\u{EF03}',
+        Space::Thick | Space::Sixteenth => '\u{EF04}',
+        Space::Quad => '\u{EF05}',
+        Space::DoubleQuad => '\u{EF06}',
+        Space::NegativeThin | Space::NegativeMedium | Space::NegativeThick => ' ',
+    }
+}
+
+/// The width a space character names, the inverse of [`space_char`].
+///
+/// U+EF04 is the 1/3 em space MathType calls thick, so it reads back as [`Space::Thick`]. The
+/// zero-width character and the plain space character an earlier writer produced both read as
+/// [`Space::Thin`], the narrowest kind the tree has.
+pub(crate) fn space_of_char(ch: char) -> Space {
+    match ch {
+        '\u{EF03}' => Space::Medium,
+        '\u{EF04}' => Space::Thick,
+        '\u{EF05}' => Space::Quad,
+        '\u{EF06}' => Space::DoubleQuad,
+        _ => Space::Thin,
+    }
+}
 
 /// Index the first `ENCODING_DEF` record in a stream receives.
 pub(crate) const ENC_FIRST_DEFINED: usize = 5;

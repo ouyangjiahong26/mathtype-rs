@@ -262,14 +262,17 @@ pub(crate) fn space_text(space: Space) -> &'static str {
 }
 
 /// Inverse of [`space_text`].
+///
+/// A one-em space has two spellings: U+2003, which [`space_text`] writes, and U+2001, which
+/// pandoc's LaTeX reader writes for `\quad` and `\qquad`.
 pub(crate) fn space_of_text(text: &str) -> Option<Space> {
     Some(match text {
         "\u{2009}" => Space::Thin,
         "\u{2005}" => Space::Medium,
         "\u{2008}" => Space::Thick,
         "\u{2004}" => Space::Sixteenth,
-        "\u{2003}" => Space::Quad,
-        "\u{2003}\u{2003}" => Space::DoubleQuad,
+        "\u{2001}" | "\u{2003}" => Space::Quad,
+        "\u{2001}\u{2001}" | "\u{2003}\u{2003}" => Space::DoubleQuad,
         "\u{200B}" => Space::NegativeThin,
         "\u{200B}\u{200B}" => Space::NegativeMedium,
         "\u{200B}\u{200B}\u{200B}" => Space::NegativeThick,

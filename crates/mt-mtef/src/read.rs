@@ -5,7 +5,7 @@
 
 use mt_core::{
     Accent, BigOp, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math, MathStyle, Matrix,
-    MatrixKind, Node, Row, Scripts, Side, Space, Sqrt,
+    MatrixKind, Node, Row, Scripts, Side, Sqrt,
 };
 
 use crate::tables::*;
@@ -480,7 +480,7 @@ impl<'a> Parser<'a> {
             )
         };
         let mut node = if typeface == TF_SPACE {
-            Node::Space(Space::Thin)
+            Node::Space(space_of_char(ch))
         } else {
             Node::Char(mt_core::Char {
                 ch,

@@ -318,11 +318,11 @@ fn exception_cases() -> Vec<Case> {
                 ch('?', Class::Ord, Font::Upright),
             ]),
         ),
-        // Explicit spacing carries no width: every kind reads back as a thin space.
+        // MathType spells 1/3 em once, as its thick space.
         lost(
-            "wide space",
-            Node::row([Node::Space(Space::Quad), Node::variable('x')]),
-            Node::row([Node::Space(Space::Thin), Node::variable('x')]),
+            "sixteenth space",
+            Node::row([Node::Space(Space::Sixteenth), Node::variable('x')]),
+            Node::row([Node::Space(Space::Thick), Node::variable('x')]),
         ),
         // A custom delimiter spelling a drawn fence reads back as that fence.
         lost(
@@ -923,10 +923,26 @@ fn exact_cases() -> Vec<Case> {
         // fraktur and double-struck faces have no installed font of their own, so they are
         // written in the nearest standard face and read back as that face.
 
-        // Explicit thin spacing round trips exactly.
+        // Explicit spacing round trips exactly at every width MathType names.
         case(
             "thin space",
             Node::row([Node::Space(Space::Thin), Node::variable('x')]),
+        ),
+        case(
+            "medium space",
+            Node::row([Node::Space(Space::Medium), Node::variable('x')]),
+        ),
+        case(
+            "thick space",
+            Node::row([Node::Space(Space::Thick), Node::variable('x')]),
+        ),
+        case(
+            "quad space",
+            Node::row([Node::Space(Space::Quad), Node::variable('x')]),
+        ),
+        case(
+            "double quad space",
+            Node::row([Node::Space(Space::DoubleQuad), Node::variable('x')]),
         ),
         // A deep mix of everything at once.
         case(
