@@ -1088,8 +1088,8 @@ fn is_genuine(spec: &Spec, face: &Face<'_>, identity: &FaceIdentity) -> bool {
 
 /// The glyph `ch` takes in the Symbol face, whose characters sit at legacy code positions.
 ///
-/// The face names the characters at the positions of the Adobe Symbol encoding. An ASCII
-/// character sits at its own code, which [`symbol_code`] supplies.
+/// The face draws each character at the position [`symbol_code`] supplies. An ASCII character sits
+/// at its own code.
 fn symbol_glyph(face: &Face<'_>, ch: char) -> Option<GlyphId> {
     symbol_code(ch)
         .or_else(|| private_use_code(ch))

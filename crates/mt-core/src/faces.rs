@@ -164,12 +164,16 @@ pub fn symbol_position(ch: char) -> Option<(Font, u8)> {
 
 /// The code position `ch` takes in the Symbol face's legacy encoding.
 ///
-/// Derived from the Adobe Symbol encoding: the code-to-name table of `StandardSymbolsPS.afm`,
-/// whose names the Adobe Glyph List maps to Unicode. MathType's Symbol face and its lower- and
-/// upper-case Greek styles draw from that font, so an equation stream names a glyph's position in
-/// the character record and a preview translates the character before it looks the glyph up. An
-/// ASCII character sits at its own code, which the encoding does not list. Characters outside the
-/// table have no position in the encoding.
+/// The code-to-name table of `StandardSymbolsPS.afm` gives the positions of the characters in the
+/// face. MathType's Symbol face and its lower- and upper-case Greek styles draw from that font, so
+/// an equation stream names a glyph's position in the character record and a preview translates
+/// the character before it looks the glyph up.
+///
+/// The two phis are the exception. The Adobe Glyph List maps their names `phi` and `phi1` to
+/// U+03C6 and U+03D5, but the face draws the straight phi `ϕ` at `66` and the loopy phi `φ` at
+/// `6A`, the reverse of those names, as the face's own outlines show. MathType draws and saves by
+/// position, so the table follows the drawn shapes. An ASCII character sits at its own code, which
+/// the encoding does not list. Characters outside the table have no position in the encoding.
 pub fn symbol_code(ch: char) -> Option<u8> {
     if ch.is_ascii() {
         return Some(ch as u8);
@@ -260,13 +264,13 @@ const SYMBOL_CODES: &[(char, u8)] = &[
     ('\u{03C3}', 0x73),
     ('\u{03C4}', 0x74),
     ('\u{03C5}', 0x75),
-    ('\u{03C6}', 0x66),
+    ('\u{03C6}', 0x6A),
     ('\u{03C7}', 0x63),
     ('\u{03C8}', 0x79),
     ('\u{03C9}', 0x77),
     ('\u{03D1}', 0x4A),
     ('\u{03D2}', 0xA1),
-    ('\u{03D5}', 0x6A),
+    ('\u{03D5}', 0x66),
     ('\u{03D6}', 0x76),
     ('\u{2022}', 0xB7),
     ('\u{2026}', 0xBC),
@@ -558,11 +562,15 @@ mod tests {
         assert_eq!(symbol_code('\u{03BC}'), Some(0x6D));
         assert_eq!(symbol_code('\u{03A9}'), Some(0x57));
         assert_eq!(symbol_code('\u{03C2}'), Some(0x56));
-        assert_eq!(symbol_code('\u{03C6}'), Some(0x66));
+        assert_eq!(
+            symbol_code('\u{03C6}'),
+            Some(0x6A),
+            "the loopy phi takes the position the Symbol font draws it at"
+        );
         assert_eq!(
             symbol_code('\u{03D5}'),
-            Some(0x6A),
-            "the straight phi sits at its own position, not the loopy phi's"
+            Some(0x66),
+            "the straight phi takes the position the Symbol font draws it at"
         );
         assert_eq!(symbol_code('\u{2211}'), Some(0xE5));
         assert_eq!(symbol_code('\u{222B}'), Some(0xF2));

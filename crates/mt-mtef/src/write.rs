@@ -958,11 +958,9 @@ impl Writer<'_> {
 /// The Greek style and legacy position a Greek character is written with.
 ///
 /// MathType keeps Greek letters in the lower- and upper-case Greek styles, whose faces hold the
-/// Symbol font's glyphs at its legacy positions. A character record for those faces names the
-/// position because they do not map every Greek code point: the variable face has no position for
-/// the straight phi U+03D5, which is where MathType drew a missing glyph. The upper-case style is
-/// upright, so a Greek capital takes it only in the upright face, and the lower-case style is
-/// italic.
+/// Symbol font's glyphs at its legacy positions, so a character record for those faces names the
+/// position the face draws the glyph at. The upper-case style is upright, so a Greek capital takes
+/// it only in the upright face, and the lower-case style is italic.
 fn greek_face(ch: char, font: Font) -> Option<(i32, u8)> {
     let code = ch as u32;
     let uppercase = (0x0391..=0x03A9).contains(&code);
@@ -1415,18 +1413,18 @@ mod tests {
     #[test]
     fn greek_letters_use_the_greek_faces_and_positions() {
         // The lower- and upper-case Greek styles draw from the Symbol font, so the record names
-        // the glyph's legacy position. MathType has no position for the straight phi in the
-        // variable face, which is why it drew a missing glyph before this.
+        // the glyph's legacy position. The two phis name the position the face draws their
+        // shapes at, the straight phi at 0x66 and the loopy phi at 0x6A.
         for (ch, font, record) in [
             (
                 '\u{03D5}',
                 Font::Italic,
-                [0x02, 0x04, 0x84, 0xD5, 0x03, 0x6A],
+                [0x02, 0x04, 0x84, 0xD5, 0x03, 0x66],
             ),
             (
                 '\u{03C6}',
                 Font::Italic,
-                [0x02, 0x04, 0x84, 0xC6, 0x03, 0x66],
+                [0x02, 0x04, 0x84, 0xC6, 0x03, 0x6A],
             ),
             (
                 '\u{0393}',
