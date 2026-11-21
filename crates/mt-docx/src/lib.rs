@@ -57,14 +57,13 @@ mod rels;
 pub use container::Package;
 pub use error::DocxError;
 pub use model::{Block, Equation, EquationKind, Item, Paragraph, RunStyle, Table, VertAlign};
-pub use rels::{Relationship, Relationships};
+pub use rels::{Relationship, Relationships, kinds};
 
 use std::ops::Range;
 
 use mt_core::Math;
 
 use crate::content_types::ContentTypes;
-use crate::rels::kinds;
 
 /// The main document part, the one this crate indexes and edits.
 const DOCUMENT_PART: &str = "word/document.xml";
@@ -245,6 +244,28 @@ impl Document {
     /// this crate has no view of.
     pub fn set_part(&mut self, name: &str, data: Vec<u8>) {
         self.package.set_part(name, data);
+    }
+
+    /// Adds a part under `word/` with its relationship and content type, returning the
+    /// relationship id. The caller splices that id into the markup that names the part, a
+    /// footer reference for instance. An existing relationship to the same target is reused.
+    pub fn add_part(
+        &mut self,
+        name: &str,
+        data: Vec<u8>,
+        content_type: &str,
+        relationship_kind: &str,
+    ) -> Result<String, DocxError> {
+        let target = name
+            .strip_prefix("word/")
+            .ok_or_else(|| DocxError::Xml(format!("the part {name} is not under word/")))?;
+        let id = self.rels.add(relationship_kind, target, false);
+        if self.content_types.ensure_override(name, content_type) {
+            self.dirty_content_types = true;
+        }
+        self.dirty_rels = true;
+        self.package.set_part(name, data);
+        Ok(id)
     }
 
     /// Resizes an object's preview shape to `width_pt` × `height_pt`, so a regenerated preview

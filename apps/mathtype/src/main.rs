@@ -378,7 +378,7 @@ fn usage() {
          mathtype '\\frac{{a}}{{b}}' --to omml\n\
          mathtype --from omml --to latex --in equation.xml\n\
          mathtype batch-convert doc.docx --to omath --mode replace --json   # 文档级批量转换\n\
-         mathtype docx main.tex -o out.docx --bibliography refs.bib   # LaTeX 到 docx（公式为嵌入对象）\n\
+         mathtype docx main.tex -o out.docx --preset school-thesis --bibliography refs.bib   # LaTeX 到 docx（样张版式，公式为嵌入对象）\n\
          mathtype export-html doc.docx web/  # --script=mathjax|katex|none, --math=mathml|image\n\
          mathtype number doc.docx --style chapter --side right   # 公式编号（--at 只编第 N 个）\n\
          mathtype crossref doc.docx --to 2   # 交叉引用（--to latest 为最近一个）\n\

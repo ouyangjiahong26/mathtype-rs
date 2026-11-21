@@ -78,6 +78,23 @@ impl ContentTypes {
         }
     }
 
+    /// Ensures a part-name override exists, adding it when it does not. Returns whether the set
+    /// changed.
+    pub fn ensure_override(&mut self, name: &str, content_type: &str) -> bool {
+        let key = if name.starts_with('/') {
+            name.to_owned()
+        } else {
+            format!("/{name}")
+        };
+        match self.overrides.get(&key) {
+            Some(existing) if existing == content_type => false,
+            _ => {
+                self.overrides.insert(key, content_type.to_owned());
+                true
+            }
+        }
+    }
+
     /// Serialises the part, defaults first then overrides, both in name order.
     pub fn to_xml(&self) -> String {
         let mut out =

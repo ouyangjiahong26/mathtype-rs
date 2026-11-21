@@ -17,6 +17,9 @@ pub mod kinds {
     /// An embedded OLE object part, pointed at by `r:id` on `o:OLEObject`.
     pub const OLE_OBJECT: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject";
+    /// A footer part, pointed at by `r:id` on `w:footerReference`.
+    pub const FOOTER: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
 }
 
 /// One relationship: an id, the kind of thing it points at, and where that thing is.

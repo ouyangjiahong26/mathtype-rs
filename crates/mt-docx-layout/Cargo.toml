@@ -1,0 +1,15 @@
+[package]
+name = "mt-docx-layout"
+description = "Thesis layout presets applied to a generated .docx."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+mt-docx.workspace = true
+quick-xml = "0.42"
+
+[dev-dependencies]
+zip = { version = "9.0", default-features = false, features = ["deflate"] }

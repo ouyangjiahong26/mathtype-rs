@@ -21,6 +21,7 @@ mt-edit = { path = "crates/mt-edit", version = "0.2.0" }
 mt-render = { path = "crates/mt-render", version = "0.2.0" }
 mt-mtef = { path = "crates/mt-mtef", version = "0.2.0" }
 mt-docx = { path = "crates/mt-docx", version = "0.2.0" }
+mt-docx-layout = { path = "crates/mt-docx-layout", version = "0.2.0" }
 mt-html = { path = "crates/mt-html", version = "0.2.0" }
 mt-style-preset = { path = "crates/mt-style-preset", version = "0.2.0" }
 mt-batch = { path = "crates/mt-batch", version = "0.2.0" }

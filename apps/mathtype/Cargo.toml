@@ -17,6 +17,7 @@ mt-html.workspace = true
 mt-batch.workspace = true
 mt-numbering.workspace = true
 mt-docx.workspace = true
+mt-docx-layout.workspace = true
 mt-layout.workspace = true
 mt-mathml.workspace = true
 mt-mtef.workspace = true
