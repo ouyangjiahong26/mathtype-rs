@@ -5,13 +5,14 @@ use crate::spacing::Spacing;
 /// The functional style slots a preset fills, each naming the face that slot is set in.
 ///
 /// A character of the equation tree is drawn in the face of the slot its role names: variables in
-/// `variable`, upright digits in `number`, Greek in `greek`, bold letters and digits in `vector`,
-/// upright operator-like letters in `function`, and every other operator, relation and
-/// punctuation in `symbol`. Faces outside this system — script, fraktur, double-struck,
-/// sans-serif, monospace, symbol, extra — are explicit formatting and pass through untouched, as
-/// does anything under a [`mt_core::Node::Styled`] override. Bold italic passes through the same
-/// way: an equation stream names it with an explicit font definition, not a style slot, so its
-/// slant is kept.
+/// `variable`, upright digits in `number`, lowercase Greek in `greek`, bold letters and digits in
+/// `vector`, upright operator-like letters in `function`, and every other operator, relation and
+/// punctuation in `symbol`. Uppercase Greek is not a slot of its own: TeX and MathType set it
+/// upright, so it resolves to the upright face unless the tree asks for bold or italic. Faces
+/// outside this system — script, fraktur, double-struck, sans-serif, monospace, symbol, extra —
+/// are explicit formatting and pass through untouched, as does anything under a
+/// [`mt_core::Node::Styled`] override. Bold italic passes through the same way: an equation
+/// stream names it with an explicit font definition, not a style slot, so its slant is kept.
 ///
 /// [`Default`] is the identity mapping: every slot keeps the face the tree already carries, which
 /// is the classic look (italic variables, upright everything else).
@@ -23,7 +24,7 @@ pub struct StyleFonts {
     pub function: Font,
     /// Ordinary letters.
     pub variable: Font,
-    /// Greek letters set in a standard face.
+    /// Lowercase Greek letters set in a standard face.
     pub greek: Font,
     /// Operators, relations and punctuation.
     pub symbol: Font,
@@ -73,6 +74,15 @@ impl StyleFonts {
             };
         }
         if is_greek(ch) {
+            // TeX and MathType set Greek capitals upright. The lowercase letters are what the
+            // `greek` slot covers. An explicit slant or weight on the tree survives.
+            if !ch.is_lowercase() {
+                return match font {
+                    Font::Bold => self.vector,
+                    Font::Italic => Font::Italic,
+                    _ => Font::Upright,
+                };
+            }
             return if font == Font::Bold {
                 self.vector
             } else {
@@ -103,10 +113,20 @@ impl StyleFonts {
     }
 }
 
-/// Whether `ch` is a Greek letter the variant blocks and the `greek` slot cover.
+/// Whether `ch` is a cased Greek letter the style slots cover.
+///
+/// The Greek and Greek Extended blocks also hold punctuation, symbols, the caseless numeral
+/// sign and the Coptic letters at `U+03E2..=U+03EF`, which stay with the `symbol` slot.
+/// Capitals include the accented, polytonic and titlecase forms, not just the plain
+/// `U+0391..=U+03A9` run.
 fn is_greek(ch: char) -> bool {
     let code = ch as u32;
-    (0x0391..=0x03A1).contains(&code) || code == 0x03A9 || (0x03B1..=0x03C9).contains(&code)
+    let in_blocks = (0x0370..=0x03E1).contains(&code)
+        || (0x03F0..=0x03FF).contains(&code)
+        || (0x1F00..=0x1FFF).contains(&code);
+    in_blocks
+        && ch.is_alphabetic()
+        && (ch.to_uppercase().next() != Some(ch) || ch.to_lowercase().next() != Some(ch))
 }
 
 /// Size preset for one layout run.
@@ -212,6 +232,82 @@ mod tests {
         assert_eq!(slots.resolve('v', Class::Ord, Font::Bold), Font::Bold);
         assert_eq!(slots.resolve('x', Class::Ord, Font::Script), Font::Script);
         assert_eq!(slots.resolve('∑', Class::Op, Font::Upright), Font::Upright);
+    }
+
+    #[test]
+    fn uppercase_greek_is_upright_while_lowercase_takes_the_greek_slot() {
+        let slots = StyleFonts {
+            greek: Font::Script,
+            ..StyleFonts::default()
+        };
+        assert_eq!(slots.resolve('Δ', Class::Ord, Font::Upright), Font::Upright);
+        assert_eq!(slots.resolve('α', Class::Ord, Font::Italic), Font::Script);
+    }
+
+    #[test]
+    fn every_uppercase_greek_letter_resolves_upright() {
+        let slots = StyleFonts {
+            greek: Font::Script,
+            ..StyleFonts::default()
+        };
+        let capitals = [
+            'Α', 'Β', 'Γ', 'Δ', 'Ε', 'Ζ', 'Η', 'Θ', 'Ι', 'Κ', 'Λ', 'Μ', 'Ν', 'Ξ', 'Ο', 'Π', 'Ρ',
+            'Σ', 'Τ', 'Υ', 'Φ', 'Χ', 'Ψ', 'Ω', 'Ά', 'Έ', 'Ή', 'Ί', 'Ό', 'Ύ', 'Ώ', 'Ϊ', 'Ϋ', 'ϒ',
+            'ϓ', 'ϔ', 'ϴ', 'Ἀ', 'Ὠ', 'ᾼ',
+        ];
+        for ch in capitals {
+            assert_eq!(
+                slots.resolve(ch, Class::Ord, Font::Upright),
+                Font::Upright,
+                "U+{:04X} {ch}",
+                ch as u32
+            );
+        }
+    }
+
+    #[test]
+    fn every_lowercase_greek_letter_takes_the_greek_slot() {
+        let slots = StyleFonts {
+            greek: Font::Script,
+            symbol: Font::Monospace,
+            ..StyleFonts::default()
+        };
+        let small = [
+            'α', 'β', 'γ', 'δ', 'ε', 'ζ', 'η', 'θ', 'ι', 'κ', 'λ', 'μ', 'ν', 'ξ', 'ο', 'π', 'ρ',
+            'ς', 'σ', 'τ', 'υ', 'φ', 'χ', 'ψ', 'ω', 'ά', 'ϊ', 'ϑ', 'ϕ', 'ϰ', 'ϱ', 'ϵ', 'ἀ', 'ᾳ',
+        ];
+        for ch in small {
+            assert_eq!(
+                slots.resolve(ch, Class::Ord, Font::Italic),
+                Font::Script,
+                "U+{:04X} {ch}",
+                ch as u32
+            );
+        }
+        // Punctuation, symbols, the caseless numeral sign and the Coptic letters in the block
+        // are not Greek and stay in the symbol slot.
+        for ch in ['·', '϶', 'ʹ', 'Ϣ', 'ϣ'] {
+            assert_eq!(
+                slots.resolve(ch, Class::Ord, Font::Upright),
+                Font::Monospace,
+                "U+{:04X} {ch}",
+                ch as u32
+            );
+        }
+    }
+
+    #[test]
+    fn an_explicit_weight_or_slant_survives_on_uppercase_greek() {
+        let slots = StyleFonts {
+            greek: Font::Script,
+            vector: Font::BoldFraktur,
+            ..StyleFonts::default()
+        };
+        assert_eq!(
+            slots.resolve('Δ', Class::Ord, Font::Bold),
+            Font::BoldFraktur
+        );
+        assert_eq!(slots.resolve('Δ', Class::Ord, Font::Italic), Font::Italic);
     }
 
     #[test]
