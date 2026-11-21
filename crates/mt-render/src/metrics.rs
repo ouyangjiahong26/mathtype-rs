@@ -1478,6 +1478,16 @@ impl FontMetrics for FaceMetrics {
         )
     }
 
+    fn ink_left(&self, ch: char, font: Font) -> Option<f64> {
+        let (face, glyph) = self.glyph(ch, font)?;
+        let units = f64::from(face.units_per_em());
+        if units <= 0.0 {
+            return None;
+        }
+        face.glyph_bounding_box(glyph)
+            .map(|bounds| f64::from(bounds.x_min) / units)
+    }
+
     fn height(&self, ch: char, font: Font) -> f64 {
         self.ink_bounds(ch, font).1.max(0.0)
     }
@@ -1544,16 +1554,19 @@ impl FontMetrics for FaceMetrics {
         let mut piece = variant_metrics(face, glyph)?;
         // The standard Symbol face stores the right-hand pieces with their outline at the left of
         // their cell, and relies on the side bearing to put the ink on the hook's stem. Moving the
-        // outline by the difference between the two places every piece where the face means it.
-        piece.inset = match (
+        // outline by the difference between the two places every piece where the face means it,
+        // and the side bearing is where the ink then starts.
+        match (
             face.glyph_hor_side_bearing(glyph),
             face.glyph_bounding_box(glyph),
         ) {
             (Some(bearing), Some(bounds)) => {
-                (f64::from(bearing) - f64::from(bounds.x_min)) / f64::from(face.units_per_em())
+                let units = f64::from(face.units_per_em());
+                piece.inset = (f64::from(bearing) - f64::from(bounds.x_min)) / units;
+                piece.ink_left = f64::from(bearing) / units;
             }
-            _ => 0.0,
-        };
+            _ => piece.inset = 0.0,
+        }
         Some(piece)
     }
 }
@@ -1586,6 +1599,7 @@ fn variant_metrics(face: &Face<'static>, glyph: GlyphId) -> Option<GlyphVariant>
         height: (f64::from(bounds.y_max) / units).max(0.0),
         depth: (-f64::from(bounds.y_min) / units).max(0.0),
         inset: 0.0,
+        ink_left: f64::from(bounds.x_min) / units,
     })
 }
 
