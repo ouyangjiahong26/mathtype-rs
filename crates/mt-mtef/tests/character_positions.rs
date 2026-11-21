@@ -91,6 +91,23 @@ fn a_symbol_in_a_greek_style_reads_back_in_the_text_face() {
 }
 
 #[test]
+fn the_universal_quantifier_is_written_in_the_symbol_face() {
+    // The text face has no glyph for ∀, so an ordinary character that the Symbol encoding
+    // places goes to the Symbol face at its position rather than to the text face.
+    let bytes = record('\u{2200}', Class::Ord, Font::Upright);
+    assert!(
+        holds(&bytes, &[0x02, 0x04, 0x86, 0x00, 0x22, 0x22]),
+        "the universal quantifier takes the Symbol face at position 0x22: {bytes:02x?}"
+    );
+    let parsed = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(
+        parsed.body,
+        single('\u{2200}', Class::Ord, Font::Upright),
+        "the quantifier keeps its ordinary class and reads back in the text face"
+    );
+}
+
+#[test]
 fn a_symbol_face_ascii_letter_writes_its_code_position() {
     let bytes = record('x', Class::Ord, Font::Symbol);
     assert!(
