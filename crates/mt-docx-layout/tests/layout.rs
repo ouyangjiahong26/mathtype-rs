@@ -77,7 +77,15 @@ fn docx_without_settings(body: &str) -> Vec<u8> {
     docx_entries(body, None)
 }
 
+fn docx_with_styles(body: &str, styles: &str) -> Vec<u8> {
+    docx_parts(body, Some(&settings()), Some(styles))
+}
+
 fn docx_entries(body: &str, settings: Option<&str>) -> Vec<u8> {
+    docx_parts(body, settings, None)
+}
+
+fn docx_parts(body: &str, settings: Option<&str>, styles: Option<&str>) -> Vec<u8> {
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <w:document {NAMESPACES}>{body}</w:document>"
@@ -101,6 +109,9 @@ fn docx_entries(body: &str, settings: Option<&str>) -> Vec<u8> {
         ];
         if let Some(settings) = settings {
             entries.push(("word/settings.xml", settings.to_owned()));
+        }
+        if let Some(styles) = styles {
+            entries.push(("word/styles.xml", styles.to_owned()));
         }
         for (name, data) in entries {
             zip.start_file(name, options).expect("a zip entry");
@@ -1097,6 +1108,76 @@ fn chapter_numbering_restarts_at_each_chapter() {
         xml.contains("<w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>"),
         "hidden break marks"
     );
+}
+
+#[test]
+fn each_chapter_carries_mathtypes_own_equation_section() {
+    let preset = preset_with(mt_docx_layout::preset::EquationNumbering::Chapter, 1);
+    let (_document, xml) = laid_out_with(&preset, &numbered_body(), &[]);
+    assert_eq!(
+        xml.matches("MACROBUTTON MTEditEquationSection2").count(),
+        2,
+        "one section per chapter"
+    );
+    assert!(xml.contains("SEQ MTChap \\r 3 \\h"), "{xml}");
+    assert!(
+        xml.contains("SEQ MTSec \\r 3 \\h"),
+        "the chapter number also feeds MathType's section counter: {xml}"
+    );
+    assert!(xml.contains("SEQ MTChap \\r 4 \\h"), "{xml}");
+    assert!(xml.contains("SEQ MTSec \\r 4 \\h"), "{xml}");
+    assert!(xml.contains("SEQ MTEqn \\r 0 \\h"), "{xml}");
+    assert!(
+        xml.contains("w:rStyle w:val=\"MTEquationSection\""),
+        "the section runs are hidden by MathType's own style: {xml}"
+    );
+}
+
+#[test]
+fn section_breaks_carry_the_chapter_as_well() {
+    let preset = preset_with(mt_docx_layout::preset::EquationNumbering::Section, 1);
+    let body = "<w:body>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>第一节</w:t></w:r></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>b</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:sectPr/>\
+</w:body>";
+    let (_document, xml) = laid_out_with(&preset, body, &[]);
+    assert!(xml.contains("SEQ MTChap \\r 3 \\h"), "{xml}");
+    assert!(xml.contains("SEQ MTSec \\r 0 \\h"), "{xml}");
+    assert!(xml.contains("SEQ MTSec \\r 1 \\h"), "{xml}");
+    assert!(
+        xml.matches("MACROBUTTON MTEditEquationSection2").count() == 2,
+        "the chapter break and the heading-two break: {xml}"
+    );
+}
+
+#[test]
+fn a_pandoc_document_gains_mathtypes_equation_section_style() {
+    let preset = preset_with(mt_docx_layout::preset::EquationNumbering::Chapter, 1);
+    let styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:style w:type=\"paragraph\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+</w:styles>";
+    let mut document =
+        mt_docx::Document::open(&docx_with_styles(&numbered_body(), styles)).expect("opened");
+    mt_docx_layout::apply_with_equations(&mut document, &preset, &[]).expect("applied");
+    let bytes = document.into_bytes().expect("written");
+    let document = mt_docx::Document::open(&bytes).expect("reopened");
+    let styles = String::from_utf8(
+        document
+            .part("word/styles.xml")
+            .expect("a style table")
+            .expect("read"),
+    )
+    .expect("utf-8");
+    assert_eq!(
+        styles.matches("w:styleId=\"MTEquationSection\"").count(),
+        1,
+        "{styles}"
+    );
+    assert!(styles.contains("<w:vanish/>"), "{styles}");
 }
 
 #[test]

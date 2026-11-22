@@ -41,6 +41,22 @@ fn fixture(count: usize) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
+/// The same container with a style table.
+fn fixture_with_styles(styles: &str) -> Vec<u8> {
+    use zip::ZipWriter;
+    use zip::write::SimpleFileOptions;
+    let document = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
+         xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><w:body><w:p/></w:body></w:document>";
+    let mut writer = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default();
+    writer.start_file("word/document.xml", options).unwrap();
+    writer.write_all(document.as_bytes()).unwrap();
+    writer.start_file("word/styles.xml", options).unwrap();
+    writer.write_all(styles.as_bytes()).unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
 /// The character data of every `w:t` in a fragment, in document order.
 fn text_of(fragment: &str) -> String {
     let wrapped = format!(
@@ -105,8 +121,8 @@ fn plain_numbering_is_one_arabic_seq_inside_the_macrobutton() {
     );
     assert!(runs.contains(" SEQ MTEqn \\h "), "the hidden index: {runs}");
     assert!(
-        runs.contains(" SEQ MTEqn \\* ARABIC "),
-        "the visible number: {runs}"
+        runs.contains(" SEQ MTEqn \\c \\* ARABIC "),
+        "the visible number repeats the hidden index: {runs}"
     );
     assert!(!runs.contains("MTChap") && !runs.contains("MTSec"));
     well_formed(&runs);
@@ -116,7 +132,7 @@ fn plain_numbering_is_one_arabic_seq_inside_the_macrobutton() {
 fn chapter_numbering_reads_the_chapter_counter_without_incrementing() {
     let runs = numbering_field_runs(NumberStyle::Chapter);
     assert!(runs.contains(" SEQ MTChap \\c \\* ARABIC "), "{runs}");
-    assert!(runs.contains(" SEQ MTEqn \\* ARABIC "), "{runs}");
+    assert!(runs.contains(" SEQ MTEqn \\c \\* ARABIC "), "{runs}");
     assert!(!runs.contains("MTSec"));
     well_formed(&runs);
 }
@@ -137,7 +153,8 @@ fn section_numbering_is_the_full_triple_of_the_issue() {
 #[test]
 fn paragraph_numbering_restarts_at_heading_one() {
     let runs = numbering_field_runs(NumberStyle::Paragraph);
-    assert!(runs.contains(" SEQ MTEqn \\s 1 \\* ARABIC "), "{runs}");
+    assert!(runs.contains(" SEQ MTEqn \\s 1 \\h "), "{runs}");
+    assert!(runs.contains(" SEQ MTEqn \\c \\* ARABIC "), "{runs}");
     well_formed(&runs);
 }
 
@@ -617,10 +634,10 @@ fn the_label_codes_are_one_per_counter_the_style_shows() {
     );
 }
 
-/// The run markup and the host fields come from the same codes, so a change to one spelling
-/// shows up in both renderings.
+/// The run markup repeats every counter, so the hidden index is the only increment; the host
+/// field path keeps its incrementing equation code because it has no index.
 #[test]
-fn the_runs_render_the_field_codes() {
+fn the_runs_repeat_the_counters_the_index_advanced() {
     for style in [
         NumberStyle::Plain,
         NumberStyle::Chapter,
@@ -629,9 +646,14 @@ fn the_runs_render_the_field_codes() {
     ] {
         let runs = numbering_field_runs(style);
         for code in label_field_codes(style) {
+            let expected = if code.starts_with("SEQ MTEqn ") {
+                "SEQ MTEqn \\c \\* ARABIC"
+            } else {
+                code.as_str()
+            };
             assert!(
-                runs.contains(&format!(" {code} ")),
-                "{style:?} misses `{code}` in {runs}"
+                runs.contains(&format!(" {expected} ")),
+                "{style:?} misses `{expected}` in {runs}"
             );
         }
         well_formed(&runs);
@@ -684,9 +706,14 @@ fn a_number_field_shows_the_numbers_the_document_will_have() {
         NumberStyle::Paragraph,
     ] {
         for code in label_field_codes(style) {
+            let expected = if code.starts_with("SEQ MTEqn ") {
+                "SEQ MTEqn \\c \\* ARABIC"
+            } else {
+                code.as_str()
+            };
             assert!(
-                numbering_field_runs_at(style, 1, 1, 1).contains(&format!(" {code} ")),
-                "{style:?} misses `{code}`"
+                numbering_field_runs_at(style, 1, 1, 1).contains(&format!(" {expected} ")),
+                "{style:?} misses `{expected}`"
             );
         }
     }
@@ -716,4 +743,100 @@ fn break_and_start_paragraphs_hide_their_paragraph_marks() {
         );
         well_formed(&paragraph);
     }
+}
+
+// ------------------------------------------------------------------ MathType equation sections
+
+#[test]
+fn the_visible_number_repeats_the_hidden_index() {
+    for style in [
+        NumberStyle::Plain,
+        NumberStyle::Chapter,
+        NumberStyle::Section,
+        NumberStyle::Paragraph,
+    ] {
+        let runs = numbering_field_runs(style);
+        assert!(
+            runs.contains(" SEQ MTEqn \\c \\* ARABIC "),
+            "{style:?} repeats the counter the hidden index advanced: {runs}"
+        );
+        assert!(
+            !runs.contains(" SEQ MTEqn \\* ARABIC "),
+            "{style:?} must not advance the counter twice: {runs}"
+        );
+    }
+    assert!(
+        numbering_field_runs(NumberStyle::Paragraph).contains(" SEQ MTEqn \\s 1 \\h "),
+        "the paragraph style keeps its per-heading restart in the index"
+    );
+}
+
+#[test]
+fn an_equation_section_is_mathtypes_own_field() {
+    let chapter = equation_section_paragraph(5, 5);
+    assert!(
+        chapter.contains(" MACROBUTTON MTEditEquationSection2 "),
+        "{chapter}"
+    );
+    assert!(chapter.contains("SEQ MTEqn \\r 0"), "{chapter}");
+    assert!(chapter.contains("SEQ MTSec \\r 5"), "{chapter}");
+    assert!(chapter.contains("SEQ MTChap \\r 5"), "{chapter}");
+    assert!(
+        chapter.contains("w:rStyle w:val=\"MTEquationSection\""),
+        "{chapter}"
+    );
+    assert!(
+        chapter.contains("<w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>"),
+        "the break takes no line: {chapter}"
+    );
+    well_formed(&chapter);
+
+    let section = equation_section_paragraph(5, 2);
+    assert!(section.contains("SEQ MTSec \\r 2"), "{section}");
+    assert!(section.contains("SEQ MTChap \\r 5"), "{section}");
+    well_formed(&section);
+}
+
+#[test]
+fn the_equation_section_style_is_added_once() {
+    let styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:style w:type=\"paragraph\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+</w:styles>";
+    let mut document = Document::open(&fixture_with_styles(styles)).unwrap();
+    ensure_equation_section_style(&mut document).unwrap();
+    fn read(document: &Document) -> String {
+        String::from_utf8(
+            document
+                .part("word/styles.xml")
+                .expect("a style table")
+                .unwrap(),
+        )
+        .unwrap()
+    }
+    let added = read(&document);
+    assert_eq!(added.matches("w:styleId=\"MTEquationSection\"").count(), 1);
+    assert!(added.contains("<w:vanish/>"), "{added}");
+    ensure_equation_section_style(&mut document).unwrap();
+    assert_eq!(
+        read(&document)
+            .matches("w:styleId=\"MTEquationSection\"")
+            .count(),
+        1,
+        "a second call finds the style in place"
+    );
+}
+
+#[test]
+fn a_document_without_a_style_table_still_takes_an_equation_section() {
+    let mut document = Document::open(&fixture(1)).unwrap();
+    ensure_equation_section_style(&mut document).unwrap();
+    let document = reopened(document);
+    let paragraph = equation_section_paragraph(1, 1);
+    assert!(paragraph.contains("MACROBUTTON MTEditEquationSection2"));
+    well_formed(&paragraph);
+    assert!(
+        document.part("word/styles.xml").is_none(),
+        "no style table is invented"
+    );
 }
