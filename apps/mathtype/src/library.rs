@@ -9,8 +9,8 @@
 //! latex = x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
 //! ```
 //!
-//! The default location follows the XDG convention: `$XDG_DATA_HOME/mathtype/library.txt`,
-//! falling back to `~/.local/share/mathtype/library.txt`.
+//! The default location follows the XDG convention: `$XDG_DATA_HOME/mathtype-rs/library.txt`,
+//! falling back to `~/.local/share/mathtype-rs/library.txt`.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -49,11 +49,11 @@ pub struct Library {
 
 /// The library file inside `data_dir`, the XDG data home.
 pub fn path_under(data_dir: &Path) -> PathBuf {
-    data_dir.join("mathtype").join("library.txt")
+    data_dir.join("mathtype-rs").join("library.txt")
 }
 
-/// The default library location: `$XDG_DATA_HOME/mathtype/library.txt`, or
-/// `~/.local/share/mathtype/library.txt` when the variable is unset or relative.
+/// The default library location: `$XDG_DATA_HOME/mathtype-rs/library.txt`, or
+/// `~/.local/share/mathtype-rs/library.txt` when the variable is unset or relative.
 pub fn default_path() -> PathBuf {
     let from_xdg = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -238,7 +238,7 @@ pub fn parse(text: &str) -> Result<Vec<LibraryEntry>, LibraryError> {
 
 /// Write entries in the library file format.
 pub fn to_text(entries: &[LibraryEntry]) -> String {
-    let mut out = String::from("# mathtype 公式库 v1\n");
+    let mut out = String::from("# mathtype-rs 公式库 v1\n");
     for entry in entries {
         out.push_str("\n[formula]\n");
         out.push_str(&format!("name = {}\n", entry.name));
@@ -259,7 +259,7 @@ pub fn insert_entry(editor: &mut mt_edit::Editor, entry: &LibraryEntry) -> Resul
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "# mathtype 公式库 v1\n\
+    const SAMPLE: &str = "# mathtype-rs 公式库 v1\n\
                           \n\
                           [formula]\n\
                           name = 二次方程求根\n\
@@ -342,13 +342,13 @@ mod tests {
     fn the_library_lives_in_the_xdg_data_dir() {
         assert_eq!(
             path_under(Path::new("/data")),
-            Path::new("/data/mathtype/library.txt")
+            Path::new("/data/mathtype-rs/library.txt")
         );
     }
 
     #[test]
     fn saving_and_loading_round_trip_through_disk() {
-        let dir = std::env::temp_dir().join(format!("mathtype-library-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mathtype-rs-library-{}", std::process::id()));
         let path = dir.join("nested").join("library.txt");
         let mut library = Library {
             entries: Vec::new(),
@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_starts_an_empty_library() {
-        let missing = std::env::temp_dir().join("mathtype-library-missing-9431.txt");
+        let missing = std::env::temp_dir().join("mathtype-rs-library-missing-9431.txt");
         let library = Library::load(&missing).expect("a missing file is an empty library");
         assert!(library.entries.is_empty());
         assert_eq!(library.path, missing);

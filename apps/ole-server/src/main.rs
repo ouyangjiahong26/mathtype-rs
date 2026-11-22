@@ -64,7 +64,7 @@ mathtype-ole-server: an equation embedded in a document, as an out-of-process OL
   --log [<lines>]                print the tail of this server's log (default 40 lines)
   --help                         this text
 
-The editor the object opens is mathtype.exe next to this executable, or the file named by the
+The editor the object opens is mathtype-rs.exe next to this executable, or the file named by the
 environment variable MATHTYPE_RS_EDITOR.
 ";
 

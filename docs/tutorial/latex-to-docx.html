@@ -171,9 +171,6 @@
   --preset school-thesis \
   --bibliography refs.bib \
   --csl templates/gb-t-7714-2015-numeric.csl</code></pre>
-  <div class="note">
-    <p>命令行二进制现在仍叫 <code>mathtype</code>，改名完成后叫 <code>mathtype-rs</code>（#115）。改名落地前，把上面的 <code>mathtype-rs</code> 换成 <code>mathtype</code>。页面其余部分按目标名称书写。</p>
-  </div>
 
   <table>
     <thead>
@@ -393,11 +390,10 @@
 <section id="limits">
   <h2>当前边界</h2>
   <ul>
-    <li>公式编号还是纯文本。版式阶段在行间公式段落末尾写制表位与 <code>(N)</code>，不是 <code>SEQ</code> 域。Word 里更新域不会重排，<code>mathtype crossref</code> 也不能引用这些编号（#117）。</li>
+    <li>公式编号还是纯文本。版式阶段在行间公式段落末尾写制表位与 <code>(N)</code>，不是 <code>SEQ</code> 域。Word 里更新域不会重排，<code>mathtype-rs crossref</code> 也不能引用这些编号（#117）。</li>
     <li>pandoc 丢弃 <code>\tag</code>。源文件里 <code>\begin{equation}\tag{5}</code> 的显式编号不会进入 docx，随后的版式阶段又从 1 开始计数，编号与源文件不一致。</li>
     <li>没有 MathType 的机器只能看预览。对象与公式数据都在文档里，但双击时本机没有能打开 <code>Equation.DSMT4</code> 的服务，编辑不了。</li>
     <li>发布二进制尚未提供（#116）。当前从源码构建，pandoc 需要另装。</li>
-    <li>命令行还叫 <code>mathtype</code>（#115）。改名是破坏性的，脚本与文档要一起迁移。</li>
     <li>只覆盖 LaTeX 到 docx 一个方向。docx 里的公式转回 LaTeX 不属于这条流水线。</li>
   </ul>
 </section>

@@ -130,11 +130,11 @@ Step "2. baseline"
 $logBefore = if (Test-Path -LiteralPath $log) { @(Get-Content -LiteralPath $log).Count } else { 0 }
 $wordBefore   = Get-Pids 'WINWORD'
 $serverBefore = Get-Pids 'mathtype-ole-server'
-$editorBefore = Get-Pids 'mathtype'
+$editorBefore = Get-Pids 'mathtype-rs'
 Write-Host "  server.log lines : $logBefore"
 Write-Host "  WINWORD          : $($wordBefore -join ', ')"
 Write-Host "  mathtype-ole-server : $($serverBefore -join ', ')"
-Write-Host "  mathtype         : $($editorBefore -join ', ')"
+Write-Host "  mathtype-rs      : $($editorBefore -join ', ')"
 
 # ---------------------------------------------------------------------------------------------
 Step "3. ask Word to embed it (job, $TimeoutSeconds s at most)"
@@ -207,7 +207,7 @@ if ($new.Count -gt 0) {
 
 $wordAfter   = Get-Pids 'WINWORD'
 $serverAfter = Get-Pids 'mathtype-ole-server'
-$editorAfter = Get-Pids 'mathtype'
+$editorAfter = Get-Pids 'mathtype-rs'
 $newServers = @($serverAfter | Where-Object { $serverBefore -notcontains $_ })
 $newEditors = @($editorAfter | Where-Object { $editorBefore -notcontains $_ })
 if ($newServers.Count -gt 0) {
@@ -216,9 +216,9 @@ if ($newServers.Count -gt 0) {
     Note 'no mathtype-ole-server process appeared, so nothing asked COM to start one'
 }
 if ($newEditors.Count -gt 0) {
-    Ok "this run started the editor: mathtype pid $($newEditors -join ', ')"
+    Ok "this run started the editor: mathtype-rs pid $($newEditors -join ', ')"
 } else {
-    Note 'no mathtype editor process appeared'
+    Note 'no mathtype-rs editor process appeared'
 }
 
 $events = @()

@@ -1143,7 +1143,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
-name = "mathtype"
+name = "mathtype-ole-server"
+version = "0.2.1"
+dependencies = [
+ "mt-core",
+ "mt-layout",
+ "mt-mtef",
+ "mt-render",
+ "mt-tex",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "mathtype-rs"
 version = "0.2.1"
 dependencies = [
  "cfb",
@@ -1166,19 +1179,6 @@ dependencies = [
  "mt-tex",
  "ttf-parser",
  "zip",
-]
-
-[[package]]
-name = "mathtype-ole-server"
-version = "0.2.1"
-dependencies = [
- "mt-core",
- "mt-layout",
- "mt-mtef",
- "mt-render",
- "mt-tex",
- "windows",
- "windows-core",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-//! End to end: a small LaTeX draft through `mathtype docx` becomes a docx whose formulas are
+//! End to end: a small LaTeX draft through `mathtype-rs docx` becomes a docx whose formulas are
 //! MathType objects with visible previews. pandoc is a runtime dependency, so the tests that
 //! need it skip when it is not on PATH.
 
@@ -35,8 +35,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("mathtype-docx-e2e-{name}-{}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!(
+            "mathtype-rs-docx-e2e-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(directory.join("sections")).expect("a temporary project");
         std::fs::write(
@@ -202,7 +204,7 @@ fn a_latex_source_becomes_a_docx_of_mathtype_objects() {
         return;
     }
     let fixture = Fixture::new("objects");
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype"))
+    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
         .arg("docx")
         .arg(fixture.main())
         .arg("-o")
@@ -301,7 +303,7 @@ fn a_draft_without_formulas_still_gets_a_docx() {
         return;
     }
     let directory =
-        std::env::temp_dir().join(format!("mathtype-docx-e2e-plain-{}", std::process::id()));
+        std::env::temp_dir().join(format!("mathtype-rs-docx-e2e-plain-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).expect("a temporary project");
     std::fs::write(
@@ -310,7 +312,7 @@ fn a_draft_without_formulas_still_gets_a_docx() {
     )
     .expect("a main file");
     let output = directory.join("out.docx");
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype"))
+    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
         .arg("docx")
         .arg(directory.join("main.tex"))
         .arg("-o")
@@ -335,7 +337,7 @@ fn a_draft_without_formulas_still_gets_a_docx() {
 #[test]
 fn a_missing_pandoc_fails_and_names_it() {
     let fixture = Fixture::new("missing-pandoc");
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype"))
+    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
         .arg("docx")
         .arg(fixture.main())
         .arg("-o")
@@ -380,7 +382,7 @@ fn a_preset_applies_the_thesis_layout() {
     )
     .expect("a preset source");
 
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype"))
+    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
         .arg("docx")
         .arg(fixture.main())
         .arg("-o")
@@ -456,7 +458,7 @@ fn a_preset_file_can_override_the_chapter_start() {
     )
     .expect("a preset file");
 
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype"))
+    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
         .arg("docx")
         .arg(fixture.main())
         .arg("-o")

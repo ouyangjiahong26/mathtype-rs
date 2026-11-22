@@ -553,7 +553,7 @@ impl FaceReport {
 
 impl std::fmt::Display for FaceReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        writeln!(f, "mathtype preview font report")?;
+        writeln!(f, "mathtype-rs preview font report")?;
         match &self.directory {
             Some(directory) => writeln!(f, "  {}: {}", FONT_DIR_ENV, directory.display())?,
             None => writeln!(f, "  {}: not set", FONT_DIR_ENV)?,

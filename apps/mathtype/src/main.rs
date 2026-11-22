@@ -247,7 +247,7 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-/// `mathtype export-html <in.docx> <outdir> [--script=...] [--math=...]`: the document to a
+/// `mathtype-rs export-html <in.docx> <outdir> [--script=...] [--math=...]`: the document to a
 /// web page directory, formulas as MathML unless pictures are asked for.
 fn export_html(args: &[String]) -> Result<(), String> {
     let mut input: Option<std::path::PathBuf> = None;
@@ -260,7 +260,7 @@ fn export_html(args: &[String]) -> Result<(), String> {
         match argument {
             "--help" | "-h" => {
                 println!(
-                    "mathtype export-html <in.docx> <outdir> [--script=none|mathjax|katex] [--math=mathml|image]"
+                    "mathtype-rs export-html <in.docx> <outdir> [--script=none|mathjax|katex] [--math=mathml|image]"
                 );
                 return Ok(());
             }
@@ -288,8 +288,8 @@ fn export_html(args: &[String]) -> Result<(), String> {
             name => return Err(format!("unexpected argument {name}")),
         }
     }
-    let input = input.ok_or("usage: mathtype export-html <in.docx> <outdir>")?;
-    let outdir = outdir.ok_or("usage: mathtype export-html <in.docx> <outdir>")?;
+    let input = input.ok_or("usage: mathtype-rs export-html <in.docx> <outdir>")?;
+    let outdir = outdir.ok_or("usage: mathtype-rs export-html <in.docx> <outdir>")?;
     let bytes = std::fs::read(&input)
         .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
     let document = mt_docx::Document::open(&bytes)
@@ -348,10 +348,11 @@ fn run_cli(args: &[String]) -> Option<i32> {
 
 fn usage() {
     println!(
-        "mathtype [options] [<text>]\n\
+        "mathtype-rs [options] [<text>]\n\
          \n\
          Formats: latex, mathml, omml, svg, png, eps\n\
          \n\
+         --version        print the version and exit\n\
          --from <format>  input format; inferred from the text when omitted\n\
          --to <format>    output format (default: svg)\n\
          --in <file>      read the input from a file instead of the argument\n\
@@ -375,14 +376,14 @@ fn usage() {
                                Mt Extra Tiger.ttf replace the fences, symbol and extra faces.\n\
          \n\
          Examples:\n\
-         mathtype '\\frac{{a}}{{b}}' --to omml\n\
-         mathtype --from omml --to latex --in equation.xml\n\
-         mathtype batch-convert doc.docx --to omath --mode replace --json   # 文档级批量转换\n\
-         mathtype docx main.tex -o out.docx --preset school-thesis --bibliography refs.bib   # LaTeX 到 docx（样张版式，公式为嵌入对象）\n\
-         mathtype export-html doc.docx web/  # --script=mathjax|katex|none, --math=mathml|image\n\
-         mathtype number doc.docx --style chapter --side right   # 公式编号（--at 只编第 N 个）\n\
-         mathtype crossref doc.docx --to 2   # 交叉引用（--to latest 为最近一个）\n\
-         mathtype --serve 8760   # POST /convert?from=latex&to=omml for host add-ins"
+         mathtype-rs '\\frac{{a}}{{b}}' --to omml\n\
+         mathtype-rs --from omml --to latex --in equation.xml\n\
+         mathtype-rs batch-convert doc.docx --to omath --mode replace --json   # 文档级批量转换\n\
+         mathtype-rs docx main.tex -o out.docx --preset school-thesis --bibliography refs.bib   # LaTeX 到 docx（样张版式，公式为嵌入对象）\n\
+         mathtype-rs export-html doc.docx web/  # --script=mathjax|katex|none, --math=mathml|image\n\
+         mathtype-rs number doc.docx --style chapter --side right   # 公式编号（--at 只编第 N 个）\n\
+         mathtype-rs crossref doc.docx --to 2   # 交叉引用（--to latest 为最近一个）\n\
+         mathtype-rs --serve 8760   # POST /convert?from=latex&to=omml for host add-ins"
     );
 }
 
@@ -403,6 +404,10 @@ fn parse_job(args: &[String]) -> Result<Option<Job>, String> {
         match argument {
             "--help" | "-h" => {
                 usage();
+                return Ok(None);
+            }
+            "--version" => {
+                println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
                 return Ok(None);
             }
             "--from" => job.from = Some(read_format(args, &mut index, "--from")?),

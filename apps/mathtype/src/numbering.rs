@@ -1,9 +1,9 @@
-//! `mathtype number` and `mathtype crossref`: equation numbering and cross-references (#11).
+//! `mathtype-rs number` and `mathtype-rs crossref`: equation numbering and cross-references (#11).
 //!
 //! ```text
-//! mathtype number <in.docx> [--style plain|chapter|section|paragraph] [--side right|left]
+//! mathtype-rs number <in.docx> [--style plain|chapter|section|paragraph] [--side right|left]
 //!     [--at N] [--out <path>]
-//! mathtype crossref <in.docx> [--to N|latest] [--out <path>]
+//! mathtype-rs crossref <in.docx> [--to N|latest] [--out <path>]
 //! ```
 //!
 //! `number` appends a Word-field number to every equation of the document — or only to equation
@@ -36,7 +36,7 @@ pub fn run_number(args: &[String]) -> Result<i32, String> {
         match argument {
             "--help" | "-h" => {
                 println!(
-                    "mathtype number <in.docx> [--style plain|chapter|section|paragraph] \
+                    "mathtype-rs number <in.docx> [--style plain|chapter|section|paragraph] \
                      [--side right|left] [--at N] [--out <path>]"
                 );
                 return Ok(0);
@@ -63,7 +63,7 @@ pub fn run_number(args: &[String]) -> Result<i32, String> {
             other => return Err(format!("unexpected argument: {other}")),
         }
     }
-    let input = input.ok_or("usage: mathtype number <in.docx> [options]")?;
+    let input = input.ok_or("usage: mathtype-rs number <in.docx> [options]")?;
     let bytes = std::fs::read(&input)
         .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
     let mut document = mt_docx::Document::open(&bytes)
@@ -100,7 +100,7 @@ pub fn run_crossref(args: &[String]) -> Result<i32, String> {
         };
         match argument {
             "--help" | "-h" => {
-                println!("mathtype crossref <in.docx> [--to N|latest] [--out <path>]");
+                println!("mathtype-rs crossref <in.docx> [--to N|latest] [--out <path>]");
                 return Ok(0);
             }
             "--to" => {
@@ -120,7 +120,7 @@ pub fn run_crossref(args: &[String]) -> Result<i32, String> {
             other => return Err(format!("unexpected argument: {other}")),
         }
     }
-    let input = input.ok_or("usage: mathtype crossref <in.docx> [options]")?;
+    let input = input.ok_or("usage: mathtype-rs crossref <in.docx> [options]")?;
     let bytes = std::fs::read(&input)
         .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
     let mut document = mt_docx::Document::open(&bytes)
