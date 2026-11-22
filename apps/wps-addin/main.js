@@ -27,20 +27,66 @@ function bridgeUnreachableMessage(detail) {
     '详细信息：' + detail;
 }
 
+// Network errors have no status, HTTP errors carry one plus the bridge's own
+// message. Keeping both on the error lets every command say which happened
+// instead of blaming a stopped service for a 500.
+function bridgeHttpError(status, body) {
+  var error = new Error(body || ('HTTP ' + status));
+  error.status = status;
+  error.body = body || '';
+  return error;
+}
+
+function bridgeNetworkError() {
+  var error = new Error('网络错误');
+  error.unreachable = true;
+  return error;
+}
+
+function bridgeFailureMessage(error) {
+  if (!error) return '转换服务返回错误。';
+  if (error.unreachable) return bridgeUnreachableMessage(error.message);
+  if (typeof error.status === 'number') {
+    var title = error.status >= 500 ? '转换服务返回服务器错误' : '转换服务拒绝了请求';
+    if (error.body) return title + '（HTTP ' + error.status + '）。\n\n' + error.body;
+    return title + '（HTTP ' + error.status + '）。';
+  }
+  return '转换服务返回错误：' + (error.message || error);
+}
+
 // ---------------------------------------------------------------------------
 // Bridge HTTP helpers (callback style, XMLHttpRequest only)
 // ---------------------------------------------------------------------------
+
+// XMLHttpRequest reports a network failure twice: readystatechange with status 0
+// first, then `error` (or `timeout`). Answer the caller once, on the first
+// terminal event, and treat status 0 as an unreachable bridge rather than HTTP 0.
+function bridgeArm(xhr, onDone) {
+  var settled = false;
+  function finish(err, response) {
+    if (settled) return;
+    settled = true;
+    onDone(err, response || null);
+  }
+  xhr.onreadystatechange = function () {
+    if (xhr.readyState !== 4) return;
+    if (xhr.status === 0) { finish(bridgeNetworkError(), null); return; }
+    if (xhr.status === 200) { finish(null, xhr); return; }
+    finish(bridgeHttpError(xhr.status, xhr.responseText), null);
+  };
+  xhr.onerror = function () { finish(bridgeNetworkError(), null); };
+  xhr.ontimeout = function () { finish(bridgeNetworkError(), null); };
+}
+
+function bridgeText(err, response) {
+  return response ? response.responseText : null;
+}
 
 // GET a text resource. onDone(err, text).
 function bridgeGet(path, onDone) {
   var xhr = new XMLHttpRequest();
   xhr.open('GET', BRIDGE_BASE + path, true);
-  xhr.onreadystatechange = function () {
-    if (xhr.readyState !== 4) return;
-    if (xhr.status === 200) onDone(null, xhr.responseText);
-    else onDone(new Error('HTTP ' + xhr.status), null);
-  };
-  xhr.onerror = function () { onDone(new Error('网络错误'), null); };
+  bridgeArm(xhr, function (err, response) { onDone(err, bridgeText(err, response)); });
   xhr.send();
 }
 
@@ -49,12 +95,7 @@ function bridgePostText(query, body, onDone) {
   var xhr = new XMLHttpRequest();
   xhr.open('POST', BRIDGE_BASE + '/convert?' + query, true);
   xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  xhr.onreadystatechange = function () {
-    if (xhr.readyState !== 4) return;
-    if (xhr.status === 200) onDone(null, xhr.responseText);
-    else onDone(new Error('HTTP ' + xhr.status + ': ' + xhr.responseText), null);
-  };
-  xhr.onerror = function () { onDone(new Error('网络错误'), null); };
+  bridgeArm(xhr, function (err, response) { onDone(err, bridgeText(err, response)); });
   xhr.send(body);
 }
 
@@ -66,12 +107,7 @@ function bridgePostBinary(query, body, onDone) {
   xhr.open('POST', BRIDGE_BASE + '/convert?' + query, true);
   xhr.overrideMimeType('text/plain; charset=x-user-defined');
   xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  xhr.onreadystatechange = function () {
-    if (xhr.readyState !== 4) return;
-    if (xhr.status === 200) onDone(null, xhr.responseText);
-    else onDone(new Error('HTTP ' + xhr.status + ': ' + xhr.responseText), null);
-  };
-  xhr.onerror = function () { onDone(new Error('网络错误'), null); };
+  bridgeArm(xhr, function (err, response) { onDone(err, bridgeText(err, response)); });
   xhr.send(body);
 }
 
@@ -167,20 +203,15 @@ function bridgeCompose(onDone) {
   xhr.open('POST', BRIDGE_BASE + '/compose', true);
   xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
   xhr.timeout = 3600000;
-  xhr.onreadystatechange = function () {
-    if (xhr.readyState !== 4) return;
-    if (xhr.status !== 200) {
-      onDone(new Error('HTTP ' + xhr.status + ': ' + xhr.responseText), null);
-      return;
-    }
+  bridgeArm(xhr, function (err, response) {
+    if (err) { onDone(err, null); return; }
     try {
-      var answer = JSON.parse(xhr.responseText);
+      var answer = JSON.parse(response.responseText);
       onDone(null, answer.latex || '');
     } catch (e) {
       onDone(new Error('编辑器返回了无法解析的结果：' + (e && e.message ? e.message : e)), null);
     }
-  };
-  xhr.onerror = function () { onDone(new Error('网络错误'), null); };
+  });
   xhr.send('');
 }
 
@@ -194,16 +225,10 @@ function bridgeObjectize(path, latex, form, para, onDone) {
   var xhr = new XMLHttpRequest();
   xhr.open('POST', BRIDGE_BASE + query, true);
   xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  xhr.timeout = 3600000;
-  xhr.onreadystatechange = function () {
-    if (xhr.readyState !== 4) return;
-    if (xhr.status !== 200) {
-      onDone(new Error('HTTP ' + xhr.status + ': ' + xhr.responseText));
-      return;
-    }
-    onDone(null);
-  };
-  xhr.onerror = function () { onDone(new Error('网络错误')); };
+  // Writing the file is quick. A hung bridge must not leave the document closed
+  // for long, so this request times out like a network failure and reopens it.
+  xhr.timeout = 60000;
+  bridgeArm(xhr, function (err) { onDone(err || null); });
   xhr.send('');
 }
 
@@ -226,7 +251,7 @@ function insertEquationObject(form) {
   }
   inserting = true;
   bridgeCompose(function (err, latex) {
-    if (err) { inserting = false; alert(bridgeUnreachableMessage(err.message)); return; }
+    if (err) { inserting = false; alert(bridgeFailureMessage(err)); return; }
     if (isBlank(latex)) { inserting = false; return; } // empty session: nothing to insert
     // The caret's paragraph number, as the host counts paragraphs; the bridge places the
     // object there (inline) or in a new paragraph after it (display and numbered). Nothing
@@ -238,22 +263,57 @@ function insertEquationObject(form) {
       return;
     }
     var fullPath = doc.FullName;
+    // The bridge replaces the file on disk. WPS keeps an open document locked on
+    // Windows, so close it first to release the lock, then reopen it once the
+    // write has finished or failed.
+    if (!closeDocumentForBridge(app, doc)) {
+      inserting = false;
+      alert('无法关闭文档，公式未插入。请保存并关闭文档后重试。');
+      return;
+    }
     bridgeObjectize(fullPath, latex, form, para, function (err2) {
       inserting = false;
-      if (err2) { alert(bridgeUnreachableMessage(err2.message)); return; }
-      try {
-        try { app.DisplayAlerts = 0; } catch (e4) { /* not all builds expose it */ }
-        doc.Saved = true;
-        doc.Close(0);
-        try { app.DisplayAlerts = 1; } catch (e5) { /* leave as is */ }
-        app.Documents.Open(fullPath);
-      } catch (e3) {
-        try { app.DisplayAlerts = 1; } catch (e6) { /* leave as is */ }
-        alert('公式已写入。请手动操作：关闭文档时选择「不保存」，然后重新打开：' + fullPath +
-          '\n（不要用 WPS「保存/另存」，那会重写整个文档并破坏 MathType 格式）');
+      var reopened = reopenDocument(app, fullPath);
+      if (err2) {
+        var failure = bridgeFailureMessage(err2);
+        if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
+        alert(failure);
+        return;
       }
+      if (!reopened) alert('公式已写入。' + closedDocumentMessage(fullPath));
     });
   });
+}
+
+// Close the document without saving so the bridge can rewrite the file, then
+// turn WPS's alert setting back on for the reopen.
+function closeDocumentForBridge(app, doc) {
+  try {
+    try { app.DisplayAlerts = 0; } catch (e) { /* not all builds expose it */ }
+    doc.Saved = true;
+    doc.Close(0);
+    return true;
+  } catch (e2) {
+    return false;
+  } finally {
+    try { app.DisplayAlerts = 1; } catch (e3) { /* leave as is */ }
+  }
+}
+
+function reopenDocument(app, fullPath) {
+  try {
+    app.Documents.Open(fullPath);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// The bridge is done with the file, but WPS does not have it open. Tell the user
+// which file to open and why saving from WPS would damage it.
+function closedDocumentMessage(fullPath) {
+  return '文档处于关闭状态，请手动打开：' + fullPath +
+    '\n（不要用 WPS「保存/另存」，那会重写整个文档并破坏 MathType 格式）';
 }
 
 function OnInsertInline(control) { insertEquationObject('inline'); }
@@ -263,7 +323,7 @@ function OnInsertNumberedLeft(control) { insertEquationObject('numbered-left'); 
 
 function OnCheckBridge(control) {
   bridgeGet('/health', function (err, body) {
-    if (err) { alert(bridgeUnreachableMessage(err.message)); return; }
+    if (err) { alert(bridgeFailureMessage(err)); return; }
     alert('转换服务正常（' + BRIDGE_BASE + '）：' + body);
   });
 }
@@ -344,13 +404,9 @@ function activateEquationObject(app, index) {
     '&path=' + encodeURIComponent(fullPath) + '&out=' + encodeURIComponent(fullPath), true);
   xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
   xhr.timeout = 3600000; // the request lives as long as the editing session
-  xhr.onreadystatechange = function () {
-    if (xhr.readyState !== 4) return;
+  bridgeArm(xhr, function (err) {
     activating = false;
-    if (xhr.status !== 200) {
-      alert(bridgeUnreachableMessage('HTTP ' + xhr.status + ': ' + xhr.responseText));
-      return;
-    }
+    if (err) { alert(bridgeFailureMessage(err)); return; }
     try {
       try { app.DisplayAlerts = 0; } catch (e4) { /* not all builds expose it */ }
       doc.Saved = true;
@@ -362,11 +418,7 @@ function activateEquationObject(app, index) {
       alert('文档已在磁盘上更新。请手动操作：关闭文档时选择「不保存」，然后重新打开：' + fullPath +
         '\n（不要用 WPS「保存/另存」，那会重写整个文档并破坏 MathType 格式）');
     }
-  };
-  xhr.onerror = function () {
-    activating = false;
-    alert(bridgeUnreachableMessage('网络错误'));
-  };
+  });
   xhr.send('');
 }
 
@@ -390,18 +442,13 @@ function OnCopyEquation(control) {
     '&index=' + index, true);
   xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
   xhr.timeout = 30000;
-  xhr.onreadystatechange = function () {
-    if (xhr.readyState !== 4) return;
-    if (xhr.status !== 200) {
-      alert(bridgeUnreachableMessage('HTTP ' + xhr.status + ': ' + xhr.responseText));
-      return;
-    }
+  bridgeArm(xhr, function (err, response) {
+    if (err) { alert(bridgeFailureMessage(err)); return; }
     try {
-      var answer = JSON.parse(xhr.responseText);
+      var answer = JSON.parse(response.responseText);
       console.log('[MathTypeRs] 已复制：' + answer.latex);
     } catch (e) { /* the receipt is informational */ }
-  };
-  xhr.onerror = function () { alert(bridgeUnreachableMessage('网络错误')); };
+  });
   xhr.send('');
 }
 

@@ -84,8 +84,11 @@ if ($node) {
     & $node.Source --check $mainjs
     if ($LASTEXITCODE -eq 0) { Ok 'main.js passes node --check' }
     else { Fail 'main.js fails node --check' }
+    & $node.Source --test (Join-Path $SourceDir 'main.test.js')
+    if ($LASTEXITCODE -eq 0) { Ok 'main.js behaviour tests pass' }
+    else { Fail 'main.js behaviour tests fail' }
 } else {
-    Write-Warning 'node not found; skipping JavaScript syntax check'
+    Write-Warning 'node not found; skipping JavaScript checks'
 }
 
 Write-Host '=== 3. start WPS and wait for the add-in probe ===' -ForegroundColor Cyan
