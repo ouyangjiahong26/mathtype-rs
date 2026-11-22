@@ -465,6 +465,23 @@ fn detect_format(text: &str) -> Format {
     }
 }
 
+/// The text the input box is holding, and the format to read it as.
+///
+/// The box keeps a line that starts with `\` until it is committed. A LaTeX command starts with
+/// `\` itself, so that backslash is part of the source and is parsed with it. Markup has no such
+/// head, so `\<` marks it: there the `\` says the rest of the line is MathML or OMML and is the
+/// only backslash dropped.
+fn input_source(line: &str) -> Option<(&str, Format)> {
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    match line.strip_prefix('\\') {
+        Some(rest) if rest.starts_with('<') => Some((rest, detect_format(rest))),
+        _ => Some((line, detect_format(line))),
+    }
+}
+
 /// Read an equation from bytes, reporting parse errors with enough context to fix them.
 ///
 /// Text formats are decoded as UTF-8; the stream format is read as-is.
@@ -1161,7 +1178,8 @@ impl App {
     ///
     /// The box has one way in: a plain character goes into the equation at the caret as it is
     /// typed, so the canvas is showing the result while the key is still going down. A line that
-    /// starts with `\` is LaTeX source and is left in the box until it is committed.
+    /// starts with `\` is source and is left in the box until it is committed: LaTeX commands
+    /// start with `\`, and `\<` says the rest of the line is markup.
     fn absorb_typing(&mut self) {
         if self.tex_input.starts_with('\\') {
             return;
@@ -1171,20 +1189,17 @@ impl App {
         }
     }
 
-    /// Commit the LaTeX line the input box holds, at the caret.
+    /// Commit the line the input box holds, at the caret.
     ///
     /// The line is inserted where the caret is rather than replacing the equation, which is what
     /// typing a character does; the format is still recognised from the text itself, so a line of
-    /// MathML or OMML pasted behind the `\` goes in the same way. Failures keep their byte offset
-    /// so the input area can point at the offending spot.
+    /// MathML or OMML pasted behind `\<` goes in the same way. A LaTeX command keeps its leading
+    /// backslash, which is part of the source. Failures keep their byte offset so the input area
+    /// can point at the offending spot.
     fn commit_input(&mut self) {
-        let Some(source) = self.tex_input.trim().strip_prefix('\\') else {
+        let Some((source, from)) = input_source(&self.tex_input) else {
             return;
         };
-        if source.trim().is_empty() {
-            return;
-        }
-        let from = detect_format(source);
         if from == Format::Latex {
             match mt_tex::parse(source) {
                 Ok(math) => {
@@ -1256,12 +1271,16 @@ impl App {
 
     /// Show what the input box currently parses to, before it is committed to the canvas.
     ///
-    /// LaTeX that does not parse yet simply shows nothing; the status line carries the error.
+    /// The preview reads the same source the commit does, so the two never disagree. LaTeX that
+    /// does not parse yet simply shows nothing; the status line carries the error.
     fn draw_preview(&self, ui: &mut egui::Ui) {
-        if detect_format(&self.tex_input) != Format::Latex {
+        let Some((source, from)) = input_source(&self.tex_input) else {
+            return;
+        };
+        if from != Format::Latex {
             return;
         }
-        let Ok(math) = mt_tex::parse(&self.tex_input) else {
+        let Ok(math) = mt_tex::parse(source) else {
             return;
         };
         let mut style = self.style;
@@ -1921,14 +1940,16 @@ impl eframe::App for App {
                     );
                 }
                 // One input, one behaviour: characters typed here land in the equation at the
-                // caret and are drawn straight away; `\` at the start of the line means LaTeX
-                // source, which waits in the box until Enter puts the parsed equation where the
-                // caret is.
+                // caret and are drawn straight away; a line starting with `\` waits in the box
+                // until Enter puts the parsed equation where the caret is. That backslash is part
+                // of the LaTeX source; `\<` instead marks a line of MathML or OMML.
                 ui.horizontal(|ui| {
                     ui.label("输入");
                     let input = egui::TextEdit::singleline(&mut self.tex_input)
                         .desired_width(520.0)
-                        .hint_text("直接输入字符，或 \\ 后写 LaTeX 再回车");
+                        .hint_text(
+                            "直接输入字符；\\ 开头的行回车按 LaTeX 插入，\\< 开头按标记语言插入",
+                        );
                     let input_response = ui.add(input);
                     let commit = ui.button("插入公式").clicked();
                     let submitted = input_response.lost_focus()
@@ -3007,6 +3028,48 @@ mod tests {
             Some("  ^"),
             "byte 8 is column 2 of line 2"
         );
+    }
+
+    #[test]
+    fn a_command_at_the_head_of_the_input_keeps_its_backslash() {
+        let (source, format) = input_source(r"\frac{a}{b}").expect("a held line has a source");
+        assert_eq!(source, r"\frac{a}{b}");
+        assert_eq!(format, Format::Latex);
+        let math = mt_tex::parse(source).expect("parses");
+        assert!(
+            matches!(&math.body, Node::Row(row) if row.iter().any(|node| matches!(node, Node::Frac(_)))),
+            "a fraction, not six letters: {:?}",
+            math.body
+        );
+    }
+
+    #[test]
+    fn commands_other_than_frac_keep_their_backslash_too() {
+        for line in [r"\sqrt{x}", r"\alpha", r"\sum x"] {
+            let (source, format) = input_source(line).expect("a held line has a source");
+            assert_eq!(source, line);
+            assert_eq!(format, Format::Latex);
+            assert!(mt_tex::parse(source).is_ok(), "{line} parses");
+        }
+    }
+
+    #[test]
+    fn a_backslash_before_the_angle_bracket_only_marks_markup() {
+        let (source, format) = input_source(r"\<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>")
+            .expect("a held line has a source");
+        assert_eq!(source, "<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>");
+        assert_eq!(format, Format::MathMl);
+        assert!(read_math(source.as_bytes(), format).is_ok(), "MathML reads");
+        let (source, format) = input_source(r"\<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>")
+            .expect("a held line has a source");
+        assert_eq!(source, "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>");
+        assert_eq!(format, Format::Omml);
+        assert!(read_math(source.as_bytes(), format).is_ok(), "OMML reads");
+    }
+
+    #[test]
+    fn a_blank_input_holds_no_source() {
+        assert!(input_source("   ").is_none());
     }
 
     #[test]
