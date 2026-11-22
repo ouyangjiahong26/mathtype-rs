@@ -108,6 +108,38 @@ fn the_universal_quantifier_is_written_in_the_symbol_face() {
 }
 
 #[test]
+fn the_existential_quantifier_is_written_in_the_symbol_face() {
+    // The text face has no glyph for ∃, so an ordinary character that the Symbol encoding
+    // places goes to the Symbol face at its position rather than to the text face.
+    let bytes = record('\u{2203}', Class::Ord, Font::Upright);
+    assert!(
+        holds(&bytes, &[0x02, 0x04, 0x86, 0x03, 0x22, 0x24]),
+        "the existential quantifier takes the Symbol face at position 0x24: {bytes:02x?}"
+    );
+    let parsed = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(
+        parsed.body,
+        single('\u{2203}', Class::Ord, Font::Upright),
+        "the quantifier keeps its ordinary class and reads back in the text face"
+    );
+}
+
+#[test]
+fn a_formula_with_the_existential_quantifier_writes_the_symbol_face_record() {
+    let math = mt_tex::parse("\\exists x").expect("the formula parses");
+    let bytes = write_bare(&math);
+    assert!(
+        holds(&bytes, &[0x02, 0x04, 0x86, 0x03, 0x22, 0x24]),
+        "the quantifier parsed from LaTeX takes the Symbol face: {bytes:02x?}"
+    );
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(
+        read_back.body, math.body,
+        "the formula reads back with the same characters"
+    );
+}
+
+#[test]
 fn a_symbol_face_ascii_letter_writes_its_code_position() {
     let bytes = record('x', Class::Ord, Font::Symbol);
     assert!(
