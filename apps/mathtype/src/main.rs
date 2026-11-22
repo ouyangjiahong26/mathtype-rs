@@ -782,6 +782,8 @@ struct App {
     zoom: f32,
     /// Ink colour of the equation, on the canvas and in raster exports.
     ink: Color32,
+    /// Text typed into the input box and not yet committed: characters go into the equation as
+    /// they are typed, a line opening with `\` waits for Enter. Never the equation's source.
     tex_input: String,
     status: String,
     /// LaTeX parse failure to point at inside the input box: message and byte offset.
@@ -914,7 +916,7 @@ impl App {
             category: 0,
             zoom: 1.0,
             ink: cc.egui_ctx.global_style().visuals.text_color(),
-            tex_input: String::from(r"\frac{a}{b} + \sqrt{x_i^2}"),
+            tex_input: String::new(),
             status: "输入字符或点选面板插入模板；左右方向键在槽位间移动".to_owned(),
             path: None,
             dirty: false,
@@ -1270,7 +1272,7 @@ impl App {
         }
     }
 
-    /// Show what the input box currently parses to, before it is committed to the canvas.
+    /// Show what the input box currently holds, before it is committed to the canvas.
     ///
     /// The preview reads the same source the commit does, so the two never disagree. LaTeX that
     /// does not parse yet simply shows nothing; the status line carries the error.
@@ -3534,6 +3536,19 @@ mod tests {
                 .fold(row.top, f32::max);
             assert_eq!(row.height, bottom - row.top);
         }
+    }
+
+    #[test]
+    fn a_lone_marker_has_nothing_to_preview() {
+        // The preview draws the line `input_source` hands back, and skips LaTeX that does not
+        // parse. A lone `\` is exactly that: the box holds it, but no formula comes of it, so the
+        // preview box must not appear while the command is still being written.
+        let (source, format) = input_source("\\").expect("the marker is a held line");
+        assert_eq!(format, Format::Latex);
+        assert!(
+            mt_tex::parse(source).is_err(),
+            "a lone marker parses to nothing"
+        );
     }
 
     #[test]
