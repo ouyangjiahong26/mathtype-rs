@@ -102,6 +102,17 @@ pub const FENCE_KERN: f64 = 0.05;
 /// Thickness of each stroke a tall angle bracket is drawn with.
 pub const ANGLE_STROKE_THICKNESS: f64 = 0.04;
 
+/// Ink height a double-bar fence keeps when the material it encloses is shorter, in em.
+///
+/// MathType records the two double-bar decorations in its expansion face and draws them as one
+/// prepared glyph, so a short body does not shrink the bar to its plain character. The plain
+/// `‖` is 0.694 em of ink sitting on the baseline; MathType's bar around a single dotted letter
+/// comes out 12% taller, about 9.4 pt at 12 pt, which is this value. A fence shares the extra
+/// height evenly above and below its body. A parallel sign laid out as a plain character is
+/// stretched about its baseline, so whatever ink its face puts above and below the baseline grows
+/// by the same factor.
+pub const DOUBLE_BAR_MIN_EXTENT: f64 = 0.78;
+
 /// How much wider a tall angle bracket grows per unit of height and base width.
 ///
 /// MathType draws a tall angle bracket as two strokes meeting at mid-height instead of assembling

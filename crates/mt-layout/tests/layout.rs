@@ -1869,6 +1869,120 @@ fn a_vertical_bar_is_a_run_of_extension_segments() {
     close(bottom - top, body.height() + body.depth());
 }
 
+/// Metrics whose plain double-bar character is the short text glyph, 0.694 em of ink sitting on
+/// the baseline, like Times New Roman's `‖`.
+struct ShortDoubleBar;
+
+impl FontMetrics for ShortDoubleBar {
+    fn advance(&self, ch: char, font: Font) -> f64 {
+        ApproxMetrics.advance(ch, font)
+    }
+
+    fn height(&self, ch: char, font: Font) -> f64 {
+        if matches!(ch, '\u{2016}' | '\u{2225}') {
+            0.694
+        } else {
+            ApproxMetrics.height(ch, font)
+        }
+    }
+
+    fn depth(&self, ch: char, font: Font) -> f64 {
+        if matches!(ch, '\u{2016}' | '\u{2225}') {
+            0.0
+        } else {
+            ApproxMetrics.depth(ch, font)
+        }
+    }
+}
+
+#[test]
+fn a_short_double_bar_keeps_its_minimum_height() {
+    for size in [10.0, 16.0] {
+        let style = LayoutStyle::display(size);
+        let body = layout(&Math::new(table_body(1)), &ShortDoubleBar, &style);
+        let laid = layout(
+            &Math::new(fenced_body(Delim::DoubleBar, 1)),
+            &ShortDoubleBar,
+            &style,
+        );
+        let drawn = glyphs(&laid)
+            .into_iter()
+            .find(|glyph| glyph.ch == '\u{2016}')
+            .expect("the fence draws the double bar");
+        close(drawn.size, size);
+        // The text glyph is too short, so it is stretched to the floor MathType keeps for its
+        // expanded double bar, and the extra height is shared equally above and below the body.
+        close(drawn.yscale, c::DOUBLE_BAR_MIN_EXTENT / 0.694);
+        close(
+            laid.height() + laid.depth(),
+            c::DOUBLE_BAR_MIN_EXTENT * size,
+        );
+        let overhang = (c::DOUBLE_BAR_MIN_EXTENT * size - (body.height() + body.depth())) / 2.0;
+        close(laid.height() - body.height(), overhang);
+        close(laid.depth() - body.depth(), overhang);
+    }
+}
+
+#[test]
+fn a_parallel_sign_character_keeps_the_same_floor() {
+    // A formula written as two plain parallel signs is drawn as characters, not as a fence, and
+    // keeps the height of the expanded glyph MathType puts in its place.
+    for size in [10.0, 16.0] {
+        let style = LayoutStyle::display(size);
+        let laid = layout(
+            &Math::new(Node::row([
+                Node::symbol('\u{2016}', Class::Open),
+                Node::variable('a'),
+                Node::symbol('\u{2016}', Class::Close),
+            ])),
+            &ShortDoubleBar,
+            &style,
+        );
+        for sign in glyphs(&laid)
+            .into_iter()
+            .filter(|glyph| glyph.ch == '\u{2016}')
+        {
+            close(sign.yscale, c::DOUBLE_BAR_MIN_EXTENT / 0.694);
+        }
+        close(
+            laid.height() + laid.depth(),
+            c::DOUBLE_BAR_MIN_EXTENT * size,
+        );
+        close(laid.depth(), 0.0);
+    }
+}
+
+#[test]
+fn a_parallel_sign_written_as_u_2225_keeps_the_same_floor() {
+    let style = LayoutStyle::display(12.0);
+    let laid = layout(
+        &Math::new(fenced_body(Delim::Custom('\u{2225}'), 1)),
+        &ShortDoubleBar,
+        &style,
+    );
+    let drawn = glyphs(&laid)
+        .into_iter()
+        .find(|glyph| glyph.ch == '\u{2225}')
+        .expect("the fence draws the parallel sign");
+    close(drawn.yscale, c::DOUBLE_BAR_MIN_EXTENT / 0.694);
+    close(
+        laid.height() + laid.depth(),
+        c::DOUBLE_BAR_MIN_EXTENT * 12.0,
+    );
+}
+
+#[test]
+fn a_double_bar_taller_than_its_floor_still_fits_its_body() {
+    let body = lay_with(table_body(3), &ShortDoubleBar);
+    let laid = lay_with(fenced_body(Delim::DoubleBar, 3), &ShortDoubleBar);
+    assert!(
+        body.height() + body.depth() > c::DOUBLE_BAR_MIN_EXTENT * 10.0,
+        "three rows reach past the floor"
+    );
+    close(laid.height(), body.height());
+    close(laid.depth(), body.depth());
+}
+
 #[test]
 fn a_tall_radical_is_assembled_from_fences_pieces() {
     let radicand = table_body(3);
