@@ -667,13 +667,26 @@ pub(crate) fn accent_of_glyph(glyph: char) -> Option<(AccentKind, bool)> {
     })
 }
 
+/// The decorative glyph MathType writes in a horizontal brace template.
+///
+/// MathType names the brace through the Fences face's presentation-form characters: an under
+/// brace carries U+FE38 and an over brace U+FE37. The plain Unicode brace characters the tree
+/// carries (U+23DE and U+23DF) are not what its template draws.
+fn brace_glyph(kind: AccentKind) -> Option<char> {
+    match kind {
+        AccentKind::UnderBrace => Some('\u{FE38}'),
+        AccentKind::OverBrace => Some('\u{FE37}'),
+        _ => None,
+    }
+}
+
 /// The template and variation a written accent uses, with the decorative glyph to emit.
 ///
 /// The template decides which side of its contents the mark is drawn on, and the glyph decides
 /// which mark it is, so an accent that goes under its contents and has no template of its own is
 /// written as an underbar carrying its own glyph.
 pub(crate) fn template_of_accent(kind: AccentKind, under: bool) -> (u8, u32, Option<char>) {
-    let glyph = kind.glyph();
+    let glyph = brace_glyph(kind).or_else(|| kind.glyph());
     if let Some((selector, variation)) = brace_template(kind) {
         return (selector, variation, glyph);
     }
