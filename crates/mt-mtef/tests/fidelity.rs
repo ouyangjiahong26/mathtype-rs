@@ -1937,8 +1937,8 @@ fn a_labelled_horizontal_brace_is_written_as_math_types_brace_template() {
         0x01, 0x00, // small slot line
         0x02, 0x00, 0x83, 0x54, 0x00, // `T`
         0x00, // end of the small slot
-        0x02, 0x00, 0x96, 0xDF, 0x23, 0x00, // the brace character, in the expansion face
-        0x0A, // back to full size after the template
+        0x0A, // the brace returns to the size outside the template first
+        0x02, 0x00, 0x96, 0x38, 0xFE, // the under brace MathType names, in the fences face
         0x00, // end of the template
     ];
     assert!(
@@ -1954,6 +1954,11 @@ fn a_labelled_horizontal_brace_is_written_as_math_types_brace_template() {
             Some(Node::variable('T')),
             None,
         )])
+    );
+    assert_eq!(
+        write_bare(&read),
+        bytes,
+        "the read-back writes the same bytes"
     );
 }
 
@@ -1997,6 +2002,34 @@ fn an_overbrace_label_uses_the_upper_variation() {
             .any(|window| window == [0x03, 0x00, 0x18, 0x01]),
         "an overbrace label is written with variation 1: {bytes:02x?}"
     );
+    assert!(
+        bytes
+            .windows(5)
+            .any(|window| window == [0x02, 0x00, 0x96, 0x37, 0xFE]),
+        "an overbrace carries the glyph MathType names: {bytes:02x?}"
+    );
+}
+
+#[test]
+fn a_bare_horizontal_brace_carries_math_types_brace_glyph() {
+    for (kind, under, glyph) in [
+        (AccentKind::UnderBrace, true, [0x02, 0x00, 0x96, 0x38, 0xFE]),
+        (AccentKind::OverBrace, false, [0x02, 0x00, 0x96, 0x37, 0xFE]),
+    ] {
+        let math = Math::new(accent(kind, Node::variable('x'), under));
+        let bytes = write_bare(&math);
+        assert!(
+            bytes.windows(glyph.len()).any(|window| window == glyph),
+            "{kind:?} carries the brace glyph MathType names: {bytes:02x?}"
+        );
+
+        let read = parse_bare(&bytes).expect("the stream reads");
+        assert_eq!(
+            write_bare(&read),
+            bytes,
+            "{kind:?} writes the same bytes after a read"
+        );
+    }
 }
 
 #[test]
@@ -2012,6 +2045,12 @@ fn a_labelled_horizontal_bracket_uses_its_own_template() {
             .windows(4)
             .any(|window| window == [0x03, 0x00, 0x19, 0x00]),
         "a horizontal bracket is template 25: {bytes:02x?}"
+    );
+    assert!(
+        bytes
+            .windows(7)
+            .any(|window| window == [0x0A, 0x02, 0x00, 0x96, 0xB5, 0x23, 0x00]),
+        "a horizontal bracket restores the template's size before its decoration: {bytes:02x?}"
     );
     let read = parse_bare(&bytes).expect("the stream reads");
     assert_eq!(

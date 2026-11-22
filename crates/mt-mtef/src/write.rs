@@ -541,12 +541,14 @@ impl Writer<'_> {
         self.style = outer.smaller();
         self.size(self.style);
         self.write_line(&Slot::Node(label));
+        // MathType returns the list to the size outside the template before it names the
+        // decoration glyph, so the glyph keeps the template's size rather than the label's.
+        self.style = outer;
+        self.size(outer);
         if let Some(ch) = glyph {
             self.character(ch, class_of_char(ch), Font::Upright, Some(TF_EXPAND));
         }
         self.out.push(TAG_END);
-        self.style = outer;
-        self.size(outer);
         true
     }
 

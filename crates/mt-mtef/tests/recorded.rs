@@ -1,12 +1,14 @@
-//! Reading equations MathType 7 recorded that draw a math-alphabet face.
+//! Reading equations MathType recorded.
 //!
-//! Each fixture is the `Equation Native` stream of one equation saved by MathType 7: the object
-//! header followed by the MTEF data. They are the recorded form this crate has to accept. For a
-//! face MathType has no standard typeface slot for, it writes an encoding definition, a font
-//! definition and a font style definition after the equation preferences, at the character that
-//! first uses the face, and the character points at the style with a negative typeface.
+//! Each fixture is the `Equation Native` stream of one equation saved by MathType: the object
+//! header followed by the MTEF data. They are the recorded form this crate has to accept. The
+//! math-alphabet fixtures are saved by MathType 7: for a face MathType has no standard typeface
+//! slot for, it writes an encoding definition, a font definition and a font style definition
+//! after the equation preferences, at the character that first uses the face, and the character
+//! points at the style with a negative typeface. The horizontal fence fixture is saved by
+//! MathType 6 and records its brace and bracket templates.
 
-use mt_core::{Font, MatrixKind, Node};
+use mt_core::{AccentKind, Font, MatrixKind, Node};
 use mt_mtef::{parse_bare, read, write, write_bare};
 
 mod common;
@@ -19,6 +21,11 @@ const DOUBLE_STRUCK: &[u8] = include_bytes!("data/euclid-doublestruck.bin");
 const SCRIPT: &[u8] = include_bytes!("data/euclid-script.bin");
 /// An equation holding a pile and nested tables, saved by MathType 7.
 const MATRIX_PILE: &[u8] = include_bytes!("data/matrix-pile.bin");
+/// Horizontal brace and bracket templates saved by MathType 6.
+///
+/// The `Equation Native` stream of `mathtype5/fences.bin` in the `mathtype` gem; see
+/// `data/NOTICE`.
+const HORIZONTAL_FENCES: &[u8] = include_bytes!("data/horizontal-fences.bin");
 
 #[test]
 fn reads_the_fraktur_definition_math_type_writes() {
@@ -70,6 +77,72 @@ fn writes_the_vertical_alignment_math_type_records() {
         "the one-column table writes as another pile: {:#?}",
         read_back.body
     );
+}
+
+/// The bytes of one labelled horizontal template, as MathType records it.
+///
+/// The main slot holds `main` at the outer size, the small slot holds `label` at the script
+/// size, the full size returns before the decoration glyph, and the glyph is in the fences face.
+fn horizontal_template(
+    selector: u8,
+    variation: u8,
+    main: u8,
+    label: u8,
+    glyph: [u8; 2],
+) -> Vec<u8> {
+    vec![
+        0x03, 0x00, selector, variation, 0x00, // template, its variation and options
+        0x01, 0x00, 0x02, 0x00, 0x83, main, 0x00, 0x00, // main slot line
+        0x0B, 0x01, 0x00, 0x02, 0x00, 0x83, label, 0x00, 0x00, // script-size label line
+        0x0A, 0x02, 0x00, 0x96, glyph[0], glyph[1], 0x00, // full size, then the glyph
+    ]
+}
+
+#[test]
+fn reads_the_horizontal_fence_templates_math_type_records() {
+    // MathType records the bracket glyphs as the Fences face's private MTCodes U+EC0D and
+    // U+EC0C. The writer still names U+23B4 and U+23B5; the bracket glyph is #114, so this test
+    // pins the template order and the glyph each side records, not their agreement.
+    for records in [
+        horizontal_template(0x18, 0x01, b'a', b'b', [0x37, 0xFE]),
+        horizontal_template(0x18, 0x00, b'b', b'c', [0x38, 0xFE]),
+        horizontal_template(0x19, 0x01, b'a', b'b', [0x0D, 0xEC]),
+        horizontal_template(0x19, 0x00, b'a', b'b', [0x0C, 0xEC]),
+    ] {
+        assert!(
+            HORIZONTAL_FENCES
+                .windows(records.len())
+                .any(|window| window == records),
+            "the recorded stream holds {records:02x?}"
+        );
+    }
+
+    let parsed = read(HORIZONTAL_FENCES).expect("the recorded stream reads");
+    let mut kinds = Vec::new();
+    collect_accents(&parsed.math.body, &mut kinds);
+    for kind in [
+        AccentKind::OverBrace,
+        AccentKind::UnderBrace,
+        AccentKind::OverBracket,
+        AccentKind::UnderBracket,
+    ] {
+        assert!(
+            kinds.contains(&kind),
+            "{kind:?} is read from the recording: {kinds:?}"
+        );
+    }
+}
+
+/// Every accent kind in the tree, including nested tables and fences.
+fn collect_accents(node: &Node, kinds: &mut Vec<AccentKind>) {
+    if let Node::Accent(accent) = node {
+        kinds.push(accent.kind);
+    }
+    for index in 0..node.slot_count() {
+        if let Some(slot) = node.slot(index) {
+            collect_accents(slot, kinds);
+        }
+    }
 }
 
 /// Number of piles in the tree, including nested tables.
