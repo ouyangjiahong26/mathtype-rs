@@ -71,7 +71,7 @@ $classId             = '{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}'
 $miscStatus          = 0      # the value the control registers for the default aspect
 $root                = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $server              = Join-Path $root "target\$Configuration\mathtype-ole-server.exe"
-$editor              = Join-Path $root "target\$Configuration\mathtype.exe"
+$editor              = Join-Path $root "target\$Configuration\mathtype-rs.exe"
 
 if (-not (Test-Path -LiteralPath $server)) {
     throw "the server has not been built: $server"

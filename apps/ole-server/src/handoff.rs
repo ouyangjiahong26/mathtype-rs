@@ -16,7 +16,7 @@
 //! * `%TEMP%\mathtype-ole-server\server.log` — what the object did, see [`crate::trace`].
 //!
 //! The editor is read from the environment variable `MATHTYPE_RS_EDITOR` when that is set, and
-//! otherwise is `mathtype.exe` next to this server's own executable.
+//! otherwise is `mathtype-rs.exe` next to this server's own executable.
 
 use std::fs::{OpenOptions, create_dir_all};
 use std::io::Write;
@@ -194,7 +194,7 @@ pub fn editor_path() -> Result<PathBuf, String> {
     let directory = own
         .parent()
         .ok_or_else(|| format!("{} has no directory", own.display()))?;
-    let editor = directory.join("mathtype.exe");
+    let editor = directory.join("mathtype-rs.exe");
     if editor.is_file() {
         Ok(editor)
     } else {
@@ -218,7 +218,7 @@ mod tests {
         let named = editor_path();
         match named {
             Ok(path) => assert!(path.is_file()),
-            Err(message) => assert!(message.contains("mathtype.exe"), "{message}"),
+            Err(message) => assert!(message.contains("mathtype-rs.exe"), "{message}"),
         }
     }
 

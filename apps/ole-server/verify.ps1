@@ -10,7 +10,7 @@
       2. registers it (install.ps1, -Scope $Scope) and checks what was written in that same hive
       3. starts Word, creates a document and inserts the object with
          `$doc.InlineShapes.AddOLEObject("MathTypeRs.Equation.1")`
-      4. activates it with `$shape.OLEFormat.DoVerb(-2)` and waits for a `mathtype` editor process,
+      4. activates it with `$shape.OLEFormat.DoVerb(-2)` and waits for a `mathtype-rs` editor process,
          which is what a double-click on the equation does
       5. writes `\frac{a}{b}+\sqrt{x_i^2}` into the hand-off file the server is editing, closes the
          editor, and waits for the object to pick the change up
@@ -26,7 +26,7 @@
     reports there is evidence rather than a verdict, and it prints the exact recipe for doing it by
     hand.
 
-    The verification bridge on port 8760 (`mathtype.exe --serve 8760`) is never touched.
+    The verification bridge on port 8760 (`mathtype-rs.exe --serve 8760`) is never touched.
 
 .PARAMETER Configuration
     Which build of the server to test; debug by default.
@@ -73,7 +73,7 @@ $utf8NoBom   = New-Object System.Text.UTF8Encoding($false)
 $script:Failures = New-Object System.Collections.Generic.List[string]
 $script:Notes    = New-Object System.Collections.Generic.List[string]
 $script:StartedEditors = New-Object System.Collections.Generic.List[int]
-# The `mathtype` processes that were running when the run started, so the editor this run opens can
+# The `mathtype-rs` processes that were running when the run started, so the editor this run opens can
 # be told apart from the editor a machine that also has MathType 7 already has up.
 $script:EditorsBefore = @()
 
@@ -101,7 +101,7 @@ function Show-Log {
 }
 
 function Stop-EditorProcesses {
-    # Only the editors this run started: the conversion bridge on port 8760 is a `mathtype` process
+    # Only the editors this run started: the conversion bridge on port 8760 is a `mathtype-rs` process
     # of its own and must keep running.
     foreach ($id in $script:StartedEditors) {
         Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
@@ -182,7 +182,7 @@ try {
         Sort-Object StartTime -Descending | Select-Object -First 1).Id))"
     # Word asks the object to show itself (`OLEIVERB_SHOW`) while it inserts it, so this run's
     # editor can already be up before step 4 asks for one. This is what "this run's editor" means.
-    $script:EditorsBefore = @(Get-Process -Name mathtype -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+    $script:EditorsBefore = @(Get-Process -Name mathtype-rs -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
     $shape = $doc.InlineShapes.AddOLEObject($progId)
     if ($null -eq $shape) {
         Fail 'AddOLEObject returned nothing'
@@ -207,7 +207,7 @@ try {
 Step '4. activate it (the double-click path)'
 $editor = $null
 if ($null -ne $shape) {
-    $before = @(Get-Process -Name mathtype -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+    $before = @(Get-Process -Name mathtype-rs -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
     $verb = -2
     $verbError = $null
     try {
@@ -222,7 +222,7 @@ if ($null -ne $shape) {
     if (-not $verbError -or $verb -eq -1) {
         $deadline = (Get-Date).AddSeconds($EditorTimeoutSeconds)
         while ((Get-Date) -lt $deadline -and $null -eq $editor) {
-            $new = @(Get-Process -Name mathtype -ErrorAction SilentlyContinue |
+            $new = @(Get-Process -Name mathtype-rs -ErrorAction SilentlyContinue |
                 Where-Object { $before -notcontains $_.Id })
             if ($new.Count -gt 0) { $editor = $new[0] }
             else { Start-Sleep -Milliseconds 200 }
@@ -231,19 +231,19 @@ if ($null -ne $shape) {
             # The insertion itself may have opened the editor: it is this run's editor even though
             # it appeared before this step, and the hand-off file it is editing belongs to the
             # object this run inserted.
-            $opened = @(Get-Process -Name mathtype -ErrorAction SilentlyContinue |
+            $opened = @(Get-Process -Name mathtype-rs -ErrorAction SilentlyContinue |
                 Where-Object { $script:EditorsBefore -notcontains $_.Id })
             if ($opened.Count -gt 0) {
                 $editor = $opened[0]
-                Note "the editor was already running from the insertion: mathtype pid=$($editor.Id)"
+                Note "the editor was already running from the insertion: mathtype-rs pid=$($editor.Id)"
             }
         }
         if ($null -eq $editor) {
-            Fail "no mathtype editor process appeared within $EditorTimeoutSeconds seconds of DoVerb($verb)"
+            Fail "no mathtype-rs editor process appeared within $EditorTimeoutSeconds seconds of DoVerb($verb)"
         } else {
             $script:StartedEditors.Add($editor.Id) | Out-Null
             $commandLine = (Get-CimInstance Win32_Process -Filter "ProcessId = $($editor.Id)" -ErrorAction SilentlyContinue).CommandLine
-            Ok "the editor appeared: mathtype pid=$($editor.Id)"
+            Ok "the editor appeared: mathtype-rs pid=$($editor.Id)"
             Write-Host "    command line : $commandLine"
             Write-Host "    window title : $($editor.MainWindowTitle)"
         }
@@ -564,7 +564,7 @@ Write-Host 'To see WPS 文字 activate the object by hand:'
 Write-Host "  1. run  .\install.ps1 -Configuration $Configuration -Scope $Scope"
 Write-Host "  2. open $docx in WPS 文字 (Start-Process `"$($wpsExe.FullName)`" `"$docx`")"
 Write-Host '  3. double-click the equation in the page'
-Write-Host '  4. expect: a mathtype-ole-server.exe process, then a mathtype.exe editor window with the'
+Write-Host '  4. expect: a mathtype-ole-server.exe process, then a mathtype-rs.exe editor window with the'
 Write-Host '     equation from the document; Ctrl+S in the editor writes it back into the document'
 Write-Host "  5. the run leaves its log at $log"
 

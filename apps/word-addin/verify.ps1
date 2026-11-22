@@ -186,7 +186,7 @@ finally {
     Write-Host '--- 10. clean up ---'
     # Every equation object opens its editor when it is inserted; the ones this run started
     # must not be left open behind the script.
-    Get-Process mathtype, mathtype-ole-server -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process mathtype-rs, mathtype-ole-server -ErrorAction SilentlyContinue | Stop-Process -Force
     if ($null -ne $document) {
         try { $document.Close(0) } catch { Write-Host ("closing the document failed: " + $_.Exception.Message) }
     }

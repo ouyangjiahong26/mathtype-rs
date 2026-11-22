@@ -1,7 +1,7 @@
-//! `mathtype docx`: a LaTeX source to a Word document whose equations are MathType objects.
+//! `mathtype-rs docx`: a LaTeX source to a Word document whose equations are MathType objects.
 //!
 //! ```text
-//! mathtype docx main.tex -o out.docx [--preset NAME|FILE] [--bibliography refs.bib]
+//! mathtype-rs docx main.tex -o out.docx [--preset NAME|FILE] [--bibliography refs.bib]
 //! ```
 //!
 //! Four stages: expand `\input` and drop what a Word draft does not keep, let pandoc convert,
@@ -24,7 +24,7 @@ const EQUATION_SIZE: f64 = 12.0;
 /// How deep `\input` nesting may go before it is reported as a cycle.
 const MAX_INPUT_DEPTH: usize = 64;
 
-const USAGE: &str = "mathtype docx <主 tex> -o <输出 docx> [--preset NAME|FILE] [--bibliography refs.bib] [--csl style.csl] [--pandoc PATH]\n\
+const USAGE: &str = "mathtype-rs docx <主 tex> -o <输出 docx> [--preset NAME|FILE] [--bibliography refs.bib] [--csl style.csl] [--pandoc PATH]\n\
      \n\
      --preset       样张版式，内置 school-thesis，也可给 INI 文件\n\
      --bibliography 交给 pandoc 的参考文献库（--citeproc）\n\
@@ -360,7 +360,7 @@ mod tests {
 
     fn temp_dir(name: &str) -> PathBuf {
         let directory =
-            std::env::temp_dir().join(format!("mathtype-docx-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("mathtype-rs-docx-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("a temporary directory");
         directory

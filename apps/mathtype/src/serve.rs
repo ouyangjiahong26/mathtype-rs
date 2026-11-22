@@ -46,7 +46,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 pub fn serve(port: u16) -> Result<(), String> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|error| format!("cannot listen on 127.0.0.1:{port}: {error}"))?;
-    println!("mathtype conversion API listening on http://127.0.0.1:{port}");
+    println!("mathtype-rs conversion API listening on http://127.0.0.1:{port}");
     serve_listener(listener)
 }
 
@@ -278,12 +278,12 @@ fn export_html(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, 
 
 /// POST /batch?to=latex|mathml|omath|png|ole&mode=report|replace|export&dpi=N&size=pt[&out=dir],
 /// body a .docx container: the document-level batch conversion (#13), same options as
-/// `mathtype batch-convert`.
+/// `mathtype-rs batch-convert`.
 ///
 /// The answer is JSON: `{"report":{...},"docx":"<base64>"}` in replace mode — the rewritten
 /// container, base64 so a browser host can write it out byte-for-byte — and `{"report":{...}}`
 /// otherwise, the report's `entries` listing every converted formula (report mode) or the
-/// product file names written under `out` (export mode, default `$TMPDIR/mathtype-batch`).
+/// product file names written under `out` (export mode, default `$TMPDIR/mathtype-rs-batch`).
 fn batch(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, String> {
     // Parse errors are answered inline: propagating them out of the handler would drop the
     // connection instead of returning a status line.
@@ -330,7 +330,7 @@ fn batch(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, String
     };
     let export_dir = parameter(query, "out")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("mathtype-batch"));
+        .unwrap_or_else(|| std::env::temp_dir().join("mathtype-rs-batch"));
     let options = mt_batch::Options {
         format,
         mode,
@@ -374,7 +374,7 @@ fn batch(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, String
 }
 
 /// POST /number?style=plain|chapter|section|paragraph&side=right|left[&at=N], body a .docx
-/// container: equation numbering (#11), the same work `mathtype number` does.
+/// container: equation numbering (#11), the same work `mathtype-rs number` does.
 ///
 /// The answer is JSON like /batch in replace mode: `{"count": n, "docx": "<base64>"}` — the
 /// rewritten container, base64 so a browser host can write it out byte-for-byte.
@@ -438,7 +438,7 @@ fn number(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, Strin
 }
 
 /// POST /crossref?to=N|latest, body a .docx container: a cross-reference to a numbered
-/// equation (#11), appended at the end of the body — the same work `mathtype crossref` does.
+/// equation (#11), appended at the end of the body — the same work `mathtype-rs crossref` does.
 ///
 /// The answer is JSON: `{"bookmark": name, "docx": "<base64>"}`.
 fn crossref(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, String> {
@@ -1038,7 +1038,7 @@ fn preview_part(document: &mt_docx::Document, block: usize, item: usize) -> Opti
 /// removed. Failures come back as the status and message to answer with.
 fn edit_equation_session(kind: &str, serial: usize, seed: &str) -> Result<String, (u16, String)> {
     let equation_file = std::env::temp_dir().join(format!(
-        "mathtype-{kind}-{}-{serial}.tex",
+        "mathtype-rs-{kind}-{}-{serial}.tex",
         std::process::id()
     ));
     if let Err(error) = std::fs::write(&equation_file, seed) {
@@ -1086,7 +1086,7 @@ fn run_configured_editor(
 
 /// Start this same binary in editor mode on the equation file.
 fn run_builtin_editor(equation: &std::path::PathBuf) -> Result<std::process::Child, String> {
-    let program = std::env::current_exe().unwrap_or_else(|_| "mathtype".into());
+    let program = std::env::current_exe().unwrap_or_else(|_| "mathtype-rs".into());
     std::process::Command::new(program)
         .arg("--edit")
         .arg(equation)
@@ -1714,7 +1714,7 @@ mod tests {
     #[cfg(unix)]
     fn fake_editor(replacement: &str) -> std::path::PathBuf {
         let path =
-            std::env::temp_dir().join(format!("mathtype-fake-editor-{}", std::process::id()));
+            std::env::temp_dir().join(format!("mathtype-rs-fake-editor-{}", std::process::id()));
         let script = if replacement.is_empty() {
             "#!/bin/sh\nexit 3\n".to_owned()
         } else {
@@ -1739,7 +1739,7 @@ mod tests {
     #[cfg(unix)]
     fn fake_blank_editor() -> std::path::PathBuf {
         let path =
-            std::env::temp_dir().join(format!("mathtype-blank-editor-{}", std::process::id()));
+            std::env::temp_dir().join(format!("mathtype-rs-blank-editor-{}", std::process::id()));
         std::fs::write(
             &path,
             "#!/bin/sh
@@ -1870,7 +1870,7 @@ exit 0
         // A MathType (`Equation.DSMT4`) object is editable too, not only our own ProgID.
         let bytes = ole_docx();
         let path =
-            std::env::temp_dir().join(format!("mathtype-path-mode-{}.docx", std::process::id()));
+            std::env::temp_dir().join(format!("mathtype-rs-path-mode-{}.docx", std::process::id()));
         std::fs::write(&path, &bytes).expect("stage the document");
         let response = request(
             format!(

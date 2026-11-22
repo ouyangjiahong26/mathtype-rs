@@ -1,7 +1,7 @@
-//! `mathtype batch-convert`: every formula of a document to another form at once (#13).
+//! `mathtype-rs batch-convert`: every formula of a document to another form at once (#13).
 //!
 //! ```text
-//! mathtype batch-convert <in.docx> [--to latex|mathml|omath|png|ole] [--mode report|replace|export]
+//! mathtype-rs batch-convert <in.docx> [--to latex|mathml|omath|png|ole] [--mode report|replace|export]
 //!     [--dpi N] [--size pt] [--out <path>] [--json] [--dry-run]
 //! ```
 //!
@@ -43,7 +43,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         match argument {
             "--help" | "-h" => {
                 println!(
-                    "mathtype batch-convert <in.docx> [--to latex|mathml|omath|png|ole] \
+                    "mathtype-rs batch-convert <in.docx> [--to latex|mathml|omath|png|ole] \
                      [--mode report|replace|export] [--dpi N] [--size pt] [--out <path>] \
                      [--json] [--dry-run]\n\
                      \n\
@@ -88,7 +88,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             name => return Err(format!("unexpected argument {name}")),
         }
     }
-    let input = input.ok_or("usage: mathtype batch-convert <in.docx> [options]")?;
+    let input = input.ok_or("usage: mathtype-rs batch-convert <in.docx> [options]")?;
     let bytes = std::fs::read(&input)
         .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
     let stem = file_stem(&input);

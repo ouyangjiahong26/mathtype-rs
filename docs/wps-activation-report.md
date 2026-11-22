@@ -6,7 +6,7 @@
 
 | 能力 | 分类 | 依据 |
 | --- | --- | --- |
-| 转换桥 `mathtype --serve` 在 Linux 供 WPS 加载项调用 | **已验证可行** | §4.1：`/health`、`latex→latex`、`latex→png`、`latex→mtef` 全部 200 |
+| 转换桥 `mathtype-rs --serve` 在 Linux 供 WPS 加载项调用 | **已验证可行** | §4.1：`/health`、`latex→latex`、`latex→png`、`latex→mtef` 全部 200 |
 | WPS Linux 支持 JS 加载项（jsaddons）并能拉取我们的加载项 | **已验证可行**（发现与拉取） | §4.2：WPS 实际从 `http://127.0.0.1:3890/` 抓取了 `ribbon.xml`、`main.js` |
 | 加载项 ribbon 完整加载（OnAddinLoad / 四个按钮可用） | **需人工步骤** | §4.3：本机 WPS 12.1.2 只对 `authaddin.json` 中已授权的加载项（Zotero）完成加载；我们的加载项无未attended授权路径，无法盲操作完成一次性启用 |
 | WPS Linux 打开含第三方 ProgID OLE 对象的 docx | **已验证可行**（不报错、不丢数据） | §5.1：窗口正常打开，无错误对话框，对象部件保留 |
@@ -41,7 +41,7 @@
 ### 4.1 转换桥（已验证）
 
 ```
-cargo build -p mathtype && ./target/debug/mathtype --serve 8760   # /tmp/wps-probe/bridge.log
+cargo build -p mathtype-rs && ./target/debug/mathtype-rs --serve 8760   # /tmp/wps-probe/bridge.log
 curl http://127.0.0.1:8760/health                                  -> ok
 POST /convert?from=latex&to=latex  'E=mc^2'                        -> E=mc^2
 POST /convert?from=latex&to=png    'E=mc^2'                        -> PNG 232x79
@@ -97,7 +97,7 @@ POST /convert?from=latex&to=mtef   '\frac{a}{b}+\sqrt{x_i^2}'      -> 288 字节
 对对象所在行多点位双击后：
 
 - `strace-eq2.log` 的 execve 总数不变（前后均 375）——**没有任何进程被拉起**；
-- 无 `mathtype`/ole-server 子进程；无“错误/无法激活/服务器”等对话框窗口；
+- 无 `mathtype-rs`/ole-server 子进程；无“错误/无法激活/服务器”等对话框窗口；
 - 与预期一致：Linux 无 COM/SCM 激活基础设施，我们的 ole-server 是 Windows 二进制，
   WPS Linux 对未知 ProgID 的嵌入对象既不激活也不报错，静默呈现。
 

@@ -1,5 +1,5 @@
 [package]
-name = "mathtype"
+name = "mathtype-rs"
 description = "Desktop equation editor: palette-driven editing of the equation tree."
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "mathtype"
+name = "mathtype-rs"
 path = "src/main.rs"
 
 [dependencies]

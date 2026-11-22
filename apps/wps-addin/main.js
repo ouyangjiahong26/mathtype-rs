@@ -1,6 +1,6 @@
 // MathTypeRs WPS 文字 add-in.
 //
-// All equation work is delegated to the local conversion bridge (mathtype --serve).
+// All equation work is delegated to the local conversion bridge (mathtype-rs --serve).
 // The add-in itself only reads the current selection, talks to the bridge over HTTP,
 // and puts the result back into the document.
 //
@@ -11,7 +11,7 @@
 var BRIDGE_BASE = 'http://127.0.0.1:8760';
 
 // Command the user has to run when the bridge is not reachable.
-var BRIDGE_COMMAND = 'mathtype --serve 8760';
+var BRIDGE_COMMAND = 'mathtype-rs --serve 8760';
 
 // ProgID of the equation OLE server. When it is registered, "插入公式" embeds
 // an editable equation object instead of a flat picture.

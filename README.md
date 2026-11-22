@@ -31,7 +31,7 @@ mathtype-rs 把这条链路整体重做一遍，用好几个可以独立测试�
 | 公式编号与交叉引用（`mt-numbering`） | 可用。编号由 Word 域（MACROBUTTON 加 SEQ）生成，引用是指向编号书签的 REF 域，更新域即重排，支持按章与按节复位计数器。 |
 | 网页导出（`mt-html`） | 可用。文档结构映射为 HTML，公式为行内 MathML 或 PNG，可选 MathJax 与 KaTeX 脚本，图片写进 `media/` 目录或内嵌为 data URI。 |
 | 桌面编辑器（`apps/mathtype`） | 可用。11 个常显面板与 7 个分类面板插入模板与符号，画布直接编辑并带标尺，底栏管样式、缩放与颜色，附公式库。同一份二进制还提供命令行与回环 HTTP 转换接口。 |
-| 转换桥（`mathtype --serve`） | 可用，只绑定回环地址，随进程退出而结束。给无法启动进程的网页型加载项（WPS）调用同一套转换实现。 |
+| 转换桥（`mathtype-rs --serve`） | 可用，只绑定回环地址，随进程退出而结束。给无法启动进程的网页型加载项（WPS）调用同一套转换实现。 |
 | 嵌入对象服务器（`apps/ole-server`） | Windows 宿主走 COM 激活路径：双击文档里的公式对象拉起编辑器，保存后写回对象存储。Windows 侧插入、激活、回写与保存重开全链路通过（`apps/ole-server/verify.ps1` 9 步）。WPS 侧激活仍需用户手动双击验证。 |
 | Word 加载项（`apps/word-addin`） | 原生 COM Ribbon 加载项，只编译于 Windows。提供插入与转换公式的命令。 |
 | WPS 加载项（`apps/wps-addin`） | 命令面为 Word 的子集：插入、编辑、转 LaTeX、导出 PNG、批量转换、导出网页、编号与交叉引用。Linux 侧实测宿主不激活第三方 OLE 服务器，因此改走转换桥加文件级编辑（ADR 0003）。加载项完整加载需要用户在 WPS 界面里做一次性授权。 |
@@ -70,7 +70,7 @@ flowchart TB
     end
     docx_layout --> docx
     subgraph apps["应用"]
-        editor["mathtype<br/>编辑器、命令行、转换桥"]
+        editor["mathtype-rs<br/>编辑器、命令行、转换桥"]
         ole["ole-server"]
         word["word-addin"]
         wps["wps-addin"]
@@ -116,7 +116,7 @@ flowchart LR
 sequenceDiagram
     participant H as 宿主 Word
     participant S as ole-server
-    participant E as mathtype 编辑器
+    participant E as mathtype-rs 编辑器
     H->>S: 双击文档里的公式对象，激活
     S->>E: 以 --edit 交接公式文件
     E->>E: 编辑并保存
@@ -129,7 +129,7 @@ Linux 上宿主没有 COM 与类注册机制，双击第三方对象时不激活
 ```mermaid
 sequenceDiagram
     participant W as WPS 加载项
-    participant B as 转换桥 mathtype --serve
+    participant B as 转换桥 mathtype-rs --serve
     participant D as docx 部件
     W->>B: 提交选中的 LaTeX 或对象序号
     B->>D: 读改对象流、预览图、形状尺寸
@@ -178,10 +178,14 @@ flowchart TB
 ## 安装
 
 ```bash
+# 安装命令行，命令名为 mathtype-rs
+cargo install --git https://jihulab.com/cislunarspace/mathtype-rs mathtype-rs
+
+# 或者在克隆里自行构建
 git clone https://jihulab.com/cislunarspace/mathtype-rs
 cd mathtype-rs
 cargo build --release
-# 二进制：target/release/mathtype
+# 二进制：target/release/mathtype-rs
 ```
 
 - Rust 1.85 及以上，edition 2024。
@@ -197,7 +201,7 @@ cargo build --release
 不给参数启动图形编辑器，给公式文本就做一次转换：
 
 ```bash
-mathtype '\frac{a}{b}' --to omml
+mathtype-rs '\frac{a}{b}' --to omml
 ```
 
 ```xml
@@ -205,7 +209,7 @@ mathtype '\frac{a}{b}' --to omml
 ```
 
 ```bash
-mathtype '\sqrt{x^2+1}' --to mathml
+mathtype-rs '\sqrt{x^2+1}' --to mathml
 ```
 
 ```xml
@@ -215,7 +219,7 @@ mathtype '\sqrt{x^2+1}' --to mathml
 `--to` 接受 `latex`、`mathml`、`omml`、`mtef`、`svg`、`png`、`eps`，省略时默认 `svg`。`--from` 省略时按输入推断，`--in` 与 `--out` 从文件读写。`--size` 设全尺寸点数（默认 18），`--scale` 设 PNG 的每点设备像素（默认 3）：
 
 ```bash
-mathtype '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
+mathtype-rs '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 ```
 
 18 磅、每点 3 设备像素时，PNG 的像素尺寸随本机可用的预览字体变化。`--help` 打印完整用法。`svg` 与 `png`、`emf`、`eps` 一样以字形轮廓输出，不含 `<text>` 文本节点，依赖文本节点的下游脚本需要调整。
@@ -228,18 +232,18 @@ mathtype '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 超过字形高度的圆括号、方括号与大括号用 Symbol 字面的扩展字形（从 `U+F0E6` 起）拼装，竖线、底括号、上括号与根号用 `fences.ttf` 的部件。取不到对应字面时退回纵向拉伸。角括号没有部件，不论有没有这些字面都按 MathType 的画法画成两笔直线。
 
 要与 MathType 出图字形一致，正文需要正版 Times New Roman 四种样式，无衬线需要正版 Arial 四种样式，另有正版 Courier New、Symbol、MT Extra、宋体、Fences、五个 Euclid 字母面，公式流里出现 Euclid、Euclid Symbol、Euclid Extra 的字体定义时还需要这三个家族。改名为 Times New Roman 的度量兼容替身能通过家族名检查，字形与 MathType 不同，例如 TeX Gyre Termes 斜体被当作 Times New Roman 斜体时，`φ`、`δ` 的轮廓会变。
-`mathtype --font-report` 逐槽位列出实际使用的文件、来源、family、subfamily、版本、PostScript 名与 units per em，并标出缺失的槽位与替身字体：
+`mathtype-rs --font-report` 逐槽位列出实际使用的文件、来源、family、subfamily、版本、PostScript 名与 units per em，并标出缺失的槽位与替身字体：
 
 ```bash
-mathtype --font-report
+mathtype-rs --font-report
 ```
 
 ### 文档级批处理
 
 ```bash
-mathtype batch-convert doc.docx --to latex --mode export --out out/
-mathtype batch-convert doc.docx --to omath --mode replace --json
-mathtype batch-convert doc.docx --to ole --mode replace
+mathtype-rs batch-convert doc.docx --to latex --mode export --out out/
+mathtype-rs batch-convert doc.docx --to omath --mode replace --json
+mathtype-rs batch-convert doc.docx --to ole --mode replace
 ```
 
 `--mode` 取 `report`（默认，只出清单与统计，不改文档）、`export`（逐项产出文件，不改文档）、`replace`（文档内替换，默认写 `<名>-converted.docx`）。`--to` 取 `latex`、`mathml`、`omath`、`png`、`ole`。`ole` 把公式写成 MathType 嵌入对象，只适用于 `report` 与 `replace`。新建对象使用 `Equation.DSMT4`，按当前样式与 DPI 渲染 PNG 预览，并写入形状尺寸。行内对象所在的 run 按公式基线偏移下移，与行内图片一致。原位置已是嵌入对象时保留原预览、尺寸与垂直位置。`--dry-run` 只打印预览统计，`--json` 额外写出机器可读的 `report.json`。
@@ -249,7 +253,7 @@ mathtype batch-convert doc.docx --to ole --mode replace
 完整教程见 <https://mathtype-rs-ffc9f2.pages.jihulab.net>，源文件是 `docs/tutorial/latex-to-docx.html`。站点访问级别为 private，打开需要登录有仓库权限的极狐账号。教程讲四个阶段的分工、产物结构、字体来源与当前边界，参数与预设键仍以本节为准。
 
 ```bash
-mathtype docx main.tex -o out.docx --preset school-thesis \
+mathtype-rs docx main.tex -o out.docx --preset school-thesis \
   --bibliography refs.bib --csl templates/gb-t-7714-2015-numeric.csl
 ```
 
@@ -284,8 +288,8 @@ mathtype docx main.tex -o out.docx --preset school-thesis \
 ### 公式编号与交叉引用
 
 ```bash
-mathtype number doc.docx --style chapter --side right
-mathtype crossref doc.docx --to 2
+mathtype-rs number doc.docx --style chapter --side right
+mathtype-rs crossref doc.docx --to 2
 ```
 
 编号写进右侧（或左侧）制表位上的域，`--at N` 只编第 N 条。引用写成指向编号书签的 REF 域，编号变化后更新域即同步，`--to latest` 指向最近一个编号。
@@ -293,7 +297,7 @@ mathtype crossref doc.docx --to 2
 ### 网页导出
 
 ```bash
-mathtype export-html doc.docx web/ --script=katex --math=mathml
+mathtype-rs export-html doc.docx web/ --script=katex --math=mathml
 ```
 
 `--script` 取 `none`、`mathjax`、`katex`，`--math` 取 `mathml` 或 `image`。
@@ -301,8 +305,8 @@ mathtype export-html doc.docx web/ --script=katex --math=mathml
 ### 剪贴板互通
 
 ```bash
-mathtype clip-copy '\int_0^1 x^2 dx'
-mathtype clip-paste
+mathtype-rs clip-copy '\int_0^1 x^2 dx'
+mathtype-rs clip-paste
 ```
 
 `clip-copy` 把公式以 MTEF、HTML、LaTeX、PNG 四种形式写进剪贴板，宿主按自己的能力挑一种粘贴。`clip-paste` 读回剪贴板里的公式并输出 LaTeX。
@@ -310,7 +314,7 @@ mathtype clip-paste
 ### 转换桥
 
 ```bash
-mathtype --serve 8760
+mathtype-rs --serve 8760
 # POST /convert?from=latex&to=omml
 # GET  /health
 ```
