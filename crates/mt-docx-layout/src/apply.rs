@@ -143,6 +143,7 @@ pub fn apply_with_equations(
     )?);
     document.splice_range(content_start..content_end, &replacement)?;
     apply_compatibility(document, preset)?;
+    apply_default_typography(document, preset)?;
     Ok(())
 }
 
@@ -2065,6 +2066,77 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
 <w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\"/><w:jc w:val=\"center\"/></w:pPr>\
 <w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p></w:ftr>"
         .to_owned()
+}
+
+/// Gives the document's default run properties the preset's body font and type size.
+///
+/// Runs MathType inserts without their own character properties, such as the number of a
+/// manually inserted display equation, inherit `docDefaults`. The reference document's defaults
+/// name theme fonts, which resolve to the theme's minor font rather than the preset's body font.
+fn apply_default_typography(
+    document: &mut Document,
+    preset: &DocumentPreset,
+) -> Result<(), LayoutError> {
+    let bytes = match document.part("word/styles.xml") {
+        None => return Ok(()),
+        Some(result) => result?,
+    };
+    let text = String::from_utf8(bytes)
+        .map_err(|_| LayoutError::Xml("word/styles.xml 不是 UTF-8".to_owned()))?;
+    let updated = ensure_default_typography(&text, preset)?;
+    if updated != text {
+        document.set_part("word/styles.xml", updated.into_bytes());
+    }
+    Ok(())
+}
+
+/// The style table with its default run properties pointing at the preset's body text.
+fn ensure_default_typography(text: &str, preset: &DocumentPreset) -> Result<String, String> {
+    let root = xml::parse(text)?;
+    let properties = ordered(new_run_parts(&body_run(preset, None)));
+    let properties = format!("<w:rPr>{properties}</w:rPr>");
+    let Some(defaults) = root.child("docDefaults") else {
+        let block =
+            format!("<w:docDefaults><w:rPrDefault>{properties}</w:rPrDefault></w:docDefaults>");
+        return Ok(xml::apply_edits(
+            text,
+            vec![child_insertion(text, &root, &block)],
+        ));
+    };
+    let Some(default_properties) = defaults.child("rPrDefault") else {
+        let block = format!("<w:rPrDefault>{properties}</w:rPrDefault>");
+        return Ok(xml::apply_edits(
+            text,
+            vec![child_insertion(text, defaults, &block)],
+        ));
+    };
+    let Some(existing) = default_properties.child("rPr") else {
+        return Ok(xml::apply_edits(
+            text,
+            vec![child_insertion(text, default_properties, &properties)],
+        ));
+    };
+    let mut parts = new_run_parts(&body_run(preset, None));
+    for child in &existing.children {
+        if matches!(child.name.as_str(), "rFonts" | "sz" | "szCs") {
+            continue;
+        }
+        parts.push((rpr_rank(&child.name), child.slice(text).to_owned()));
+    }
+    let merged = format!("<w:rPr>{}</w:rPr>", ordered(parts));
+    Ok(xml::apply_edits(
+        text,
+        vec![(existing.range.clone(), merged)],
+    ))
+}
+
+/// An edit placing `inner` as the first child of `parent`, opening an empty element first.
+fn child_insertion(text: &str, parent: &Element, inner: &str) -> (Range<usize>, String) {
+    if parent.empty {
+        (parent.range.clone(), xml::expand_empty(text, parent, inner))
+    } else {
+        (parent.open_end..parent.open_end, inner.to_owned())
+    }
 }
 
 fn apply_compatibility(
