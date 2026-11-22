@@ -72,6 +72,26 @@ fn macro_rules_are_ordered_and_rewrite_the_source() {
 }
 
 #[test]
+fn equation_numbering_is_configured_by_the_preset() {
+    let preset = DocumentPreset::parse("[equation]\nnumbering = chapter\nstart = 4\n")
+        .expect("an equation section parses");
+    assert_eq!(
+        preset.equation.numbering,
+        mt_docx_layout::preset::EquationNumbering::Chapter
+    );
+    assert_eq!(preset.equation.start, 4);
+    let text = preset.to_text();
+    assert!(text.contains("[equation]"), "{text}");
+    assert!(text.contains("numbering = chapter"), "{text}");
+    assert!(text.contains("start = 4"), "{text}");
+    assert_eq!(DocumentPreset::parse(&text).unwrap(), preset);
+
+    let error = DocumentPreset::parse("[equation]\nnumbering = roman\n").unwrap_err();
+    assert!(error.to_string().contains("numbering"), "{error}");
+    assert!(error.to_string().contains("roman"), "{error}");
+}
+
+#[test]
 fn every_builtin_parses_its_own_text() {
     for name in mt_docx_layout::preset::builtin_names() {
         let preset = builtin(name).expect("a named builtin");

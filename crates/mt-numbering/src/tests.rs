@@ -41,6 +41,36 @@ fn fixture(count: usize) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
+/// The character data of every `w:t` in a fragment, in document order.
+fn text_of(fragment: &str) -> String {
+    let wrapped = format!(
+        "<root xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{fragment}</root>"
+    );
+    let mut reader = Reader::from_str(&wrapped);
+    reader.config_mut().check_end_names = true;
+    let mut out = String::new();
+    let mut in_text = false;
+    loop {
+        match reader.read_event() {
+            Ok(quick_xml::events::Event::Eof) => break,
+            Ok(quick_xml::events::Event::Start(element)) => {
+                in_text = element.local_name().as_ref() == "t";
+            }
+            Ok(quick_xml::events::Event::End(element)) => {
+                if element.local_name().as_ref() == "t" {
+                    in_text = false;
+                }
+            }
+            Ok(quick_xml::events::Event::Text(text)) if in_text => {
+                out.push_str(&text.xml10_content());
+            }
+            Ok(_) => {}
+            Err(error) => panic!("fragment is not well-formed: {error}: {fragment}"),
+        }
+    }
+    out
+}
+
 /// Re-parses a fragment as XML: names must balance and entities resolve.
 fn well_formed(fragment: &str) {
     let wrapped = format!(
@@ -631,4 +661,59 @@ fn the_number_tab_sits_at_the_side_edge() {
     assert_eq!(tab_position_twips(Side::Left), 0);
     assert!(tabs_paragraph_properties(Side::Right).contains("w:val=\"right\""));
     assert!(tabs_paragraph_properties(Side::Left).contains("w:val=\"left\""));
+}
+
+// ------------------------------------------------------------------ cached labels and starts
+
+#[test]
+fn a_number_field_shows_the_numbers_the_document_will_have() {
+    let plain = text_of(&numbering_field_runs_at(NumberStyle::Plain, 0, 0, 5));
+    assert!(plain.ends_with("(5)"), "{plain}");
+    let chapter = text_of(&numbering_field_runs_at(NumberStyle::Chapter, 3, 0, 2));
+    assert!(chapter.ends_with("(3.2)"), "{chapter}");
+    let section_runs = numbering_field_runs_at(NumberStyle::Section, 3, 2, 7);
+    assert!(text_of(&section_runs).ends_with("(3.2.7)"));
+    assert!(
+        section_runs.contains(" SEQ MTChap \\c \\* ARABIC "),
+        "{section_runs}"
+    );
+    for style in [
+        NumberStyle::Plain,
+        NumberStyle::Chapter,
+        NumberStyle::Section,
+        NumberStyle::Paragraph,
+    ] {
+        for code in label_field_codes(style) {
+            assert!(
+                numbering_field_runs_at(style, 1, 1, 1).contains(&format!(" {code} ")),
+                "{style:?} misses `{code}`"
+            );
+        }
+    }
+    well_formed(&section_runs);
+}
+
+#[test]
+fn a_start_paragraph_moves_the_equation_counter() {
+    let paragraph = equation_start_paragraph(4);
+    assert!(
+        paragraph.contains(" SEQ MTEqn \\r 3 "),
+        "the counter lands one below the first number: {paragraph}"
+    );
+    assert!(paragraph.contains("<w:vanish/>"), "{paragraph}");
+    well_formed(&paragraph);
+}
+
+#[test]
+fn break_and_start_paragraphs_hide_their_paragraph_marks() {
+    for paragraph in [
+        break_paragraph(BreakKind::Chapter, 2),
+        equation_start_paragraph(3),
+    ] {
+        assert!(
+            paragraph.contains("<w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>"),
+            "the paragraph mark is hidden so the break takes no line: {paragraph}"
+        );
+        well_formed(&paragraph);
+    }
 }

@@ -397,7 +397,28 @@ fn display_equations_get_centre_and_right_tabs_and_numbers() {
     assert!(stops[1].slice(&xml).contains("w:val=\"right\""));
     assert!(stops[1].slice(&xml).contains("w:pos=\"8312\""));
     assert!(paragraph.slice(&xml).contains("<w:tab/>"));
-    assert!(paragraph.slice(&xml).contains("(1)"));
+    assert_eq!(
+        paragraph.slice(&xml).matches("<w:tab/>").count(),
+        2,
+        "one tab reaches the centre stop and one the right stop: {}",
+        paragraph.slice(&xml)
+    );
+    assert!(
+        paragraph.slice(&xml).contains("<w:r><w:rPr><w:rFonts"),
+        "the visible number carries the body font: {}",
+        paragraph.slice(&xml)
+    );
+    assert!(
+        !paragraph.slice(&xml).contains("<w:r><w:rFonts"),
+        "run properties are wrapped in w:rPr: {}",
+        paragraph.slice(&xml)
+    );
+    assert!(
+        paragraph.text(&xml).ends_with("(1)"),
+        "{}",
+        paragraph.text(&xml)
+    );
+    assert!(paragraph.slice(&xml).contains("MACROBUTTON MTPlaceRef"));
 }
 
 #[test]
@@ -979,5 +1000,304 @@ fn a_chapter_ending_with_a_table_gets_a_trailing_paragraph() {
         content.children.last().map(|child| child.name.as_str()),
         Some("p"),
         "a cell cannot end with a table"
+    );
+}
+
+// ------------------------------------------------------------------ native equation numbering
+
+/// Two chapters with one display equation each, plus a marker referring to a labeled equation.
+fn numbered_body() -> String {
+    let marker = mt_docx_layout::reference_marker("eq:one");
+    format!(
+        "<w:body>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:p><w:r><w:t xml:space=\"preserve\">见 {marker} 式。</w:t></w:r></w:p>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>第二章</w:t></w:r></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>b</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:sectPr/>\
+</w:body>"
+    )
+}
+
+fn laid_out_with(
+    preset: &mt_docx_layout::DocumentPreset,
+    body: &str,
+    equations: &[mt_docx_layout::EquationSpec],
+) -> (mt_docx::Document, String) {
+    let mut document = mt_docx::Document::open(&docx(body)).expect("opened");
+    mt_docx_layout::apply_with_equations(&mut document, preset, equations)
+        .expect("equations numbered");
+    let bytes = document.into_bytes().expect("written");
+    let document = mt_docx::Document::open(&bytes).expect("reopened");
+    let xml = document.document_xml().to_owned();
+    (document, xml)
+}
+
+/// The equation paragraphs of a laid-out document, in document order.
+fn equation_paragraphs<'a>(root: &'a Element, xml: &'a str) -> Vec<&'a Element> {
+    let mut paragraphs = Vec::new();
+    let mut all = Vec::new();
+    root.descendants("w", "p", &mut all);
+    for paragraph in all {
+        if paragraph.slice(xml).contains("m:oMathPara") {
+            paragraphs.push(paragraph);
+        }
+    }
+    paragraphs
+}
+
+fn preset_with(
+    numbering: mt_docx_layout::preset::EquationNumbering,
+    start: usize,
+) -> mt_docx_layout::DocumentPreset {
+    let mut preset = builtin("school-thesis").expect("built-in").clone();
+    preset.equation.numbering = numbering;
+    preset.equation.start = start;
+    preset
+}
+
+#[test]
+fn display_equations_carry_native_numbering_fields() {
+    let (_document, xml) = laid_out();
+    let root = xml::parse(&xml).expect("a document");
+    let paragraph = equation_paragraphs(&root, &xml)
+        .into_iter()
+        .next()
+        .expect("the display equation");
+    let slice = paragraph.slice(&xml);
+    assert!(slice.contains("MACROBUTTON MTPlaceRef"), "{slice}");
+    assert!(slice.contains("SEQ MTEqn"), "{slice}");
+    assert!(slice.contains("_RefMTEq1"), "{slice}");
+    assert!(slice.contains("w:bookmarkStart"), "{slice}");
+}
+
+#[test]
+fn chapter_numbering_restarts_at_each_chapter() {
+    let preset = preset_with(mt_docx_layout::preset::EquationNumbering::Chapter, 1);
+    let (_document, xml) = laid_out_with(&preset, &numbered_body(), &[]);
+    let root = xml::parse(&xml).expect("a document");
+    let equations = equation_paragraphs(&root, &xml);
+    assert_eq!(equations.len(), 2);
+    assert!(xml.contains(" SEQ MTChap \\r 3 "), "{xml}");
+    assert!(equations[0].slice(&xml).contains("_RefMTEq1"));
+    assert!(
+        equations[0].text(&xml).contains("(3.1)"),
+        "{}",
+        equations[0].text(&xml)
+    );
+    assert!(xml.contains(" SEQ MTChap \\r 4 "), "{xml}");
+    assert!(equations[1].slice(&xml).contains("_RefMTEq2"));
+    assert!(
+        equations[1].text(&xml).contains("(4.1)"),
+        "{}",
+        equations[1].text(&xml)
+    );
+    assert!(
+        xml.contains("<w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>"),
+        "hidden break marks"
+    );
+}
+
+#[test]
+fn section_numbering_resets_at_each_heading_two() {
+    let preset = preset_with(mt_docx_layout::preset::EquationNumbering::Section, 1);
+    let body = "<w:body>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>第一节</w:t></w:r></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>b</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>第二节</w:t></w:r></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>c</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:sectPr/>\
+</w:body>";
+    let (_document, xml) = laid_out_with(&preset, body, &[]);
+    let root = xml::parse(&xml).expect("a document");
+    let equations = equation_paragraphs(&root, &xml);
+    assert_eq!(equations.len(), 3);
+    let texts: Vec<_> = equations
+        .iter()
+        .map(|paragraph| paragraph.text(&xml))
+        .collect();
+    assert!(texts[0].contains("(3.0.1)"), "{}", texts[0]);
+    assert!(texts[1].contains("(3.1.1)"), "{}", texts[1]);
+    assert!(texts[2].contains("(3.2.1)"), "{}", texts[2]);
+    assert!(xml.contains(" SEQ MTSec \\r 1 "), "{xml}");
+    assert!(xml.contains(" SEQ MTSec \\r 2 "), "{xml}");
+}
+
+#[test]
+fn an_explicit_tag_stays_literal_and_does_not_advance_the_counter() {
+    let body = "<w:body>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>b</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:sectPr/>\
+</w:body>";
+    let tagged = mt_docx_layout::EquationSpec {
+        numbered: true,
+        tag: Some("5".to_owned()),
+        label: Some("eq:tag".to_owned()),
+    };
+    let automatic = mt_docx_layout::EquationSpec {
+        numbered: true,
+        tag: None,
+        label: None,
+    };
+    let preset = builtin("school-thesis").expect("built-in");
+    let (_document, xml) = laid_out_with(preset, body, &[tagged, automatic]);
+    let root = xml::parse(&xml).expect("a document");
+    let equations = equation_paragraphs(&root, &xml);
+    assert_eq!(
+        equations[0].text(&xml),
+        "(5)",
+        "{}",
+        equations[0].text(&xml)
+    );
+    assert!(
+        !equations[0].slice(&xml).contains("MACROBUTTON"),
+        "{}",
+        equations[0].slice(&xml)
+    );
+    assert!(equations[0].slice(&xml).contains("_RefMTEq1"));
+    assert!(
+        equations[1].text(&xml).ends_with("(1)"),
+        "{}",
+        equations[1].text(&xml)
+    );
+    assert!(equations[1].slice(&xml).contains("_RefMTEq2"));
+}
+
+#[test]
+fn unnumbered_equations_keep_their_centre_and_get_no_number() {
+    let body = "<w:body>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:sectPr/>\
+</w:body>";
+    let spec = mt_docx_layout::EquationSpec {
+        numbered: false,
+        tag: None,
+        label: Some("eq:star".to_owned()),
+    };
+    let preset = builtin("school-thesis").expect("built-in");
+    let (_document, xml) = laid_out_with(preset, body, &[spec]);
+    let root = xml::parse(&xml).expect("a document");
+    let paragraph = equation_paragraphs(&root, &xml)
+        .into_iter()
+        .next()
+        .expect("the display equation");
+    let slice = paragraph.slice(&xml);
+    assert!(!slice.contains("MACROBUTTON"), "{slice}");
+    assert!(!slice.contains("_RefMTEq"), "{slice}");
+    assert!(!slice.contains("<w:tabs>"), "{slice}");
+    assert!(paragraph.text(&xml).is_empty(), "{}", paragraph.text(&xml));
+}
+
+#[test]
+fn a_reference_marker_becomes_a_ref_field_to_the_number() {
+    let spec = mt_docx_layout::EquationSpec {
+        numbered: true,
+        tag: None,
+        label: Some("eq:one".to_owned()),
+    };
+    let preset = builtin("school-thesis").expect("built-in");
+    let (_document, xml) = laid_out_with(preset, &numbered_body(), &[spec]);
+    let root = xml::parse(&xml).expect("a document");
+    let mut paragraphs = Vec::new();
+    root.descendants("w", "p", &mut paragraphs);
+    let reference = paragraphs
+        .into_iter()
+        .find(|paragraph| paragraph.text(&xml).contains("见"))
+        .expect("the paragraph holding the reference");
+    let slice = reference.slice(&xml);
+    assert!(slice.contains("REF _RefMTEq1 \\h"), "{slice}");
+    assert!(!slice.contains("[[MTREF:"), "{slice}");
+    assert_eq!(reference.text(&xml), "见 (1) 式。");
+}
+
+#[test]
+fn a_plain_start_value_moves_the_first_number() {
+    let preset = preset_with(mt_docx_layout::preset::EquationNumbering::Plain, 3);
+    let (_document, xml) = laid_out_with(&preset, &numbered_body(), &[]);
+    let root = xml::parse(&xml).expect("a document");
+    let equations = equation_paragraphs(&root, &xml);
+    assert!(
+        equations[0].text(&xml).contains("(3)"),
+        "{}",
+        equations[0].text(&xml)
+    );
+    assert!(
+        equations[1].text(&xml).contains("(4)"),
+        "{}",
+        equations[1].text(&xml)
+    );
+    assert!(xml.contains(" SEQ MTEqn \\r 2 "), "{xml}");
+}
+
+#[test]
+fn a_starred_equation_keeps_an_explicit_tag() {
+    let body = "<w:body>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:sectPr/>\
+</w:body>";
+    let spec = mt_docx_layout::EquationSpec {
+        numbered: false,
+        tag: Some("A".to_owned()),
+        label: Some("eq:star".to_owned()),
+    };
+    let preset = builtin("school-thesis").expect("built-in");
+    let (_document, xml) = laid_out_with(preset, body, &[spec]);
+    let root = xml::parse(&xml).expect("a document");
+    let paragraph = equation_paragraphs(&root, &xml)
+        .into_iter()
+        .next()
+        .expect("the display equation");
+    assert_eq!(paragraph.text(&xml), "(A)", "{}", paragraph.text(&xml));
+    assert!(paragraph.slice(&xml).contains("_RefMTEq1"));
+    assert!(!paragraph.slice(&xml).contains("MACROBUTTON"));
+}
+
+#[test]
+fn a_reference_to_unnumbered_front_matter_falls_back_to_its_label() {
+    let front = mt_docx_layout::reference_marker("eq:front");
+    let main = mt_docx_layout::reference_marker("eq:main");
+    let body = format!(
+        "<w:body>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:p><w:r><w:t xml:space=\"preserve\">见 {front} 与 {main}。</w:t></w:r></w:p>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>b</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:sectPr/>\
+</w:body>"
+    );
+    let specs = [
+        mt_docx_layout::EquationSpec {
+            numbered: true,
+            tag: None,
+            label: Some("eq:front".to_owned()),
+        },
+        mt_docx_layout::EquationSpec {
+            numbered: true,
+            tag: None,
+            label: Some("eq:main".to_owned()),
+        },
+    ];
+    let preset = preset_with(mt_docx_layout::preset::EquationNumbering::Chapter, 1);
+    let (_document, xml) = laid_out_with(&preset, &body, &specs);
+    let root = xml::parse(&xml).expect("a document");
+    let mut paragraphs = Vec::new();
+    root.descendants("w", "p", &mut paragraphs);
+    let reference = paragraphs
+        .into_iter()
+        .find(|paragraph| paragraph.text(&xml).contains("见"))
+        .expect("the paragraph holding the references");
+    assert_eq!(reference.text(&xml), "见 [eq:front] 与 (3.1)。");
+    assert!(reference.slice(&xml).contains(" REF _RefMTEq1 \\h "));
+    assert!(
+        !reference.slice(&xml).contains("[[MTREF:"),
+        "{}",
+        reference.slice(&xml)
     );
 }

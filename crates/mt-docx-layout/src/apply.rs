@@ -5,12 +5,19 @@
 //! two-row chapter table. The container's other parts are untouched except for the footer and
 //! the compatibility setting.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 
 use mt_docx::{Block, Document, DocxError, Paragraph};
+use mt_numbering::{
+    BOOKMARK_PREFIX, BreakKind, NumberStyle, bookmark_runs, bookmark_watermarks, break_paragraph,
+    equation_start_paragraph, numbering_field_runs_at, reference_code,
+};
 
-use crate::preset::{Alignment, DocumentPreset, HeadingStyle, Length, Numbering};
+use crate::preset::{
+    Alignment, DocumentPreset, EquationNumbering, HeadingStyle, Length, Numbering,
+};
 use crate::xml::{self, Element};
 
 /// Content type of a footer part.
@@ -57,8 +64,61 @@ impl From<String> for LayoutError {
     }
 }
 
-/// Applies `preset` to `document`.
+/// What the LaTeX source says about one display equation, in document order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EquationSpec {
+    /// Whether the equation takes an automatic number.
+    pub numbered: bool,
+    /// The explicit tag of `\tag{...}`, written literally instead of a field.
+    pub tag: Option<String>,
+    /// The `\label{...}` of the equation, the name cross-references use.
+    pub label: Option<String>,
+}
+
+/// The text marker a rewritten `\eqref` or `\ref` leaves for the layout to turn into a field.
+///
+/// The label is hex-encoded so the marker a reader never sees contains no `_`, `{` or other
+/// character pandoc would typeset: an underscore in a label would otherwise split the marker
+/// across runs, and the layout would not find it.
+pub fn reference_marker(label: &str) -> String {
+    let mut encoded = String::with_capacity(label.len() * 2);
+    for byte in label.as_bytes() {
+        use std::fmt::Write;
+        let _ = write!(encoded, "{byte:02x}");
+    }
+    format!("{REFERENCE_PREFIX}{encoded}]]")
+}
+
+/// The label a marker's hex text names, when it is well formed.
+fn decode_marker(text: &str) -> Option<String> {
+    if text.len() % 2 != 0 || !text.is_ascii() {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(text.len() / 2);
+    for index in (0..text.len()).step_by(2) {
+        bytes.push(u8::from_str_radix(&text[index..index + 2], 16).ok()?);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// The opening of [`reference_marker`]; the layout looks for it in text runs.
+const REFERENCE_PREFIX: &str = "[[MTREF:";
+
+/// Applies `preset` to `document`, numbering every display equation automatically.
 pub fn apply(document: &mut Document, preset: &DocumentPreset) -> Result<(), LayoutError> {
+    apply_with_equations(document, preset, &[])
+}
+
+/// Applies `preset` to `document`, numbering display equations as `equations` says.
+///
+/// `equations` lists the display equations in document order. A missing entry is a numbered
+/// equation with no explicit tag or label, the automatic numbering every document had before
+/// the source was consulted.
+pub fn apply_with_equations(
+    document: &mut Document,
+    preset: &DocumentPreset,
+    equations: &[EquationSpec],
+) -> Result<(), LayoutError> {
     let xml = document.document_xml().to_owned();
     let plan = plan_document(document, &xml, preset)?;
     let footer_id = if preset.page.footer {
@@ -66,7 +126,10 @@ pub fn apply(document: &mut Document, preset: &DocumentPreset) -> Result<(), Lay
     } else {
         None
     };
-    let body = build_body(&plan, preset)?;
+    let (max_id, last_bookmark) = bookmark_watermarks(&xml);
+    let mut numbering = NumberingState::new(preset, equations, max_id + 1, last_bookmark);
+    let body = build_body(&plan, preset, &mut numbering)?;
+    let body = rewrite_references(&body, &numbering.references)?;
     let (content_start, content_end, sect_pr) = body_ranges(&xml)?;
     let mut replacement = body;
     replacement.push_str(&build_sect_pr(
@@ -211,8 +274,170 @@ fn paragraph_data(paragraph: &Paragraph, xml: &str) -> ParagraphData {
     }
 }
 
-/// Rebuilds the body's chapter tables.
-fn build_body(plan: &Plan, preset: &DocumentPreset) -> Result<String, LayoutError> {
+/// One equation's number as the layout writes it.
+struct NumberedDisplay {
+    /// The bookmark cross-references point at.
+    bookmark: String,
+    /// The bookmark id.
+    id: i32,
+    /// The field or literal that shows the number.
+    inner: String,
+}
+
+/// Where a cross-reference marker points.
+struct ReferenceTarget {
+    /// The bookmark around the number.
+    bookmark: String,
+    /// The number the bookmark shows, cached in the REF field.
+    cached: String,
+}
+
+/// The numbering state carried through the body, in document order.
+struct NumberingState<'a> {
+    /// The scheme.
+    style: NumberStyle,
+    /// The first number of each sequence.
+    start: usize,
+    /// The source's description of each display equation.
+    equations: &'a [EquationSpec],
+    /// How many descriptions have been consumed.
+    index: usize,
+    /// The next `_RefMTEqN` suffix.
+    bookmark_index: usize,
+    /// The next free bookmark id.
+    next_id: i32,
+    /// The current chapter number, zero outside chapters.
+    chapter: usize,
+    /// The current section number within the chapter, zero before the first section.
+    section: usize,
+    /// The next automatic equation number.
+    equation: usize,
+    /// The references found while numbering, by label.
+    references: BTreeMap<String, ReferenceTarget>,
+}
+
+impl<'a> NumberingState<'a> {
+    fn new(
+        preset: &DocumentPreset,
+        equations: &'a [EquationSpec],
+        next_id: i32,
+        bookmark_index: usize,
+    ) -> Self {
+        let start = preset.equation.start.max(1);
+        Self {
+            style: number_style(preset.equation.numbering),
+            start,
+            equations,
+            index: 0,
+            bookmark_index,
+            next_id,
+            chapter: 0,
+            section: 0,
+            equation: start,
+            references: BTreeMap::new(),
+        }
+    }
+
+    /// The next equation description; a missing one is an automatic number.
+    fn take_spec(&mut self) -> EquationSpec {
+        let spec = self.equations.get(self.index).cloned();
+        self.index += 1;
+        spec.unwrap_or(EquationSpec {
+            numbered: true,
+            tag: None,
+            label: None,
+        })
+    }
+
+    /// Enters a chapter: section and equation counters restart for composite schemes.
+    fn enter_chapter(&mut self, chapter: usize) {
+        self.chapter = chapter;
+        if self.style != NumberStyle::Plain {
+            self.section = 0;
+            self.equation = self.start;
+        }
+    }
+
+    /// The number to write for one equation, or nothing when it stays unnumbered.
+    fn placement(
+        &mut self,
+        spec: &EquationSpec,
+        chapter: Option<usize>,
+    ) -> Option<NumberedDisplay> {
+        if spec.tag.is_none() {
+            if !spec.numbered {
+                return None;
+            }
+            if self.style != NumberStyle::Plain && chapter.is_none() {
+                return None;
+            }
+        }
+        let (inner, cached) = match &spec.tag {
+            Some(tag) => {
+                let number = format!("({tag})");
+                let text = xml::escape_text(&number);
+                (
+                    format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>"),
+                    number,
+                )
+            }
+            None => {
+                let equation = self.equation;
+                self.equation += 1;
+                let (chapter_number, section_number) = match self.style {
+                    NumberStyle::Plain | NumberStyle::Paragraph => (0, 0),
+                    NumberStyle::Chapter => (self.chapter, 0),
+                    NumberStyle::Section => (self.chapter, self.section),
+                };
+                let cached = match self.style {
+                    NumberStyle::Plain | NumberStyle::Paragraph => format!("({equation})"),
+                    NumberStyle::Chapter => format!("({chapter_number}.{equation})"),
+                    NumberStyle::Section => {
+                        format!("({chapter_number}.{section_number}.{equation})")
+                    }
+                };
+                (
+                    numbering_field_runs_at(self.style, chapter_number, section_number, equation),
+                    cached,
+                )
+            }
+        };
+        self.bookmark_index += 1;
+        let bookmark = format!("{BOOKMARK_PREFIX}{}", self.bookmark_index);
+        let id = self.next_id;
+        self.next_id += 1;
+        if let Some(label) = &spec.label {
+            self.references.insert(
+                label.clone(),
+                ReferenceTarget {
+                    bookmark: bookmark.clone(),
+                    cached: cached.clone(),
+                },
+            );
+        }
+        Some(NumberedDisplay {
+            bookmark,
+            id,
+            inner,
+        })
+    }
+}
+
+/// The mt-numbering scheme a preset names.
+fn number_style(numbering: EquationNumbering) -> NumberStyle {
+    match numbering {
+        EquationNumbering::Plain => NumberStyle::Plain,
+        EquationNumbering::Chapter => NumberStyle::Chapter,
+        EquationNumbering::Section => NumberStyle::Section,
+    }
+}
+
+/// Builds the body with its chapter tables and display-equation numbering.
+fn build_body(
+    plan: &Plan,
+    preset: &DocumentPreset,
+    numbering: &mut NumberingState<'_>,
+) -> Result<String, LayoutError> {
     let text_width = page_text_width(preset);
     let body_height =
         preset.page.height.twips() - preset.page.top.twips() - preset.page.bottom.twips();
@@ -223,19 +448,22 @@ fn build_body(plan: &Plan, preset: &DocumentPreset) -> Result<String, LayoutErro
     );
 
     let mut out = String::new();
-    let mut equation = 0usize;
     let mut figure = 0usize;
     let mut table = 0usize;
+    if numbering.style == NumberStyle::Plain && numbering.start > 1 {
+        out.push_str(&equation_start_paragraph(numbering.start));
+    }
     if !plan.front.is_empty() {
         let mut counters = [0usize; 5];
         format_children(
             &plan.front,
             preset,
             &mut counters,
-            &mut equation,
             &mut figure,
             &mut table,
             &mut out,
+            numbering,
+            None,
         )?;
         out.push_str(&page_break());
     }
@@ -249,10 +477,11 @@ fn build_body(plan: &Plan, preset: &DocumentPreset) -> Result<String, LayoutErro
                 &chapter.before,
                 preset,
                 &mut counters,
-                &mut equation,
                 &mut figure,
                 &mut table,
                 &mut out,
+                numbering,
+                None,
             )?;
             out.push_str(&page_break());
         }
@@ -265,15 +494,26 @@ fn build_body(plan: &Plan, preset: &DocumentPreset) -> Result<String, LayoutErro
             preset,
         )?;
         let mut content = String::new();
+        if numbering.style != NumberStyle::Plain {
+            content.push_str(&break_paragraph(BreakKind::Chapter, chapter_number));
+            if numbering.style == NumberStyle::Section {
+                content.push_str(&break_paragraph(BreakKind::Section, 0));
+            }
+            if numbering.start > 1 {
+                content.push_str(&equation_start_paragraph(numbering.start));
+            }
+            numbering.enter_chapter(chapter_number);
+        }
         let mut counters = [0usize; 5];
         format_children(
             &chapter.content,
             preset,
             &mut counters,
-            &mut equation,
             &mut figure,
             &mut table,
             &mut content,
+            numbering,
+            Some(chapter_number),
         )?;
         if plan.target == Some(chapter_index) && !plan.bibliography.is_empty() {
             content.push_str(&bibliography_heading(preset));
@@ -295,14 +535,20 @@ fn build_body(plan: &Plan, preset: &DocumentPreset) -> Result<String, LayoutErro
     if !plan.back.is_empty() {
         out.push_str(&page_break());
         let mut counters = [0usize; 5];
+        let back_chapter = plan
+            .chapters
+            .len()
+            .checked_sub(1)
+            .map(|last| preset.chapter.start + last);
         format_children(
             &plan.back,
             preset,
             &mut counters,
-            &mut equation,
             &mut figure,
             &mut table,
             &mut out,
+            numbering,
+            back_chapter,
         )?;
     }
     Ok(out)
@@ -313,21 +559,25 @@ fn format_children(
     children: &[ChildData],
     preset: &DocumentPreset,
     counters: &mut [usize; 5],
-    equation: &mut usize,
     figure: &mut usize,
     table: &mut usize,
     out: &mut String,
+    numbering: &mut NumberingState<'_>,
+    chapter: Option<usize>,
 ) -> Result<(), LayoutError> {
     for child in children {
         match child {
-            ChildData::Table(raw) => out.push_str(&format_table(raw, preset)?),
+            ChildData::Table(raw) => out.push_str(&format_table(raw, preset, numbering)?),
             ChildData::Paragraph(paragraph) => {
                 let Some(level) = heading_level(paragraph.style.as_deref()) else {
                     if paragraph.display_equation {
-                        *equation += 1;
+                        let spec = numbering.take_spec();
+                        let display = numbering.placement(&spec, chapter);
                         out.push_str(&format_paragraph(
                             paragraph,
-                            ParagraphKind::DisplayEquation { number: *equation },
+                            ParagraphKind::DisplayEquation {
+                                number: display.as_ref(),
+                            },
                             preset,
                         )?);
                     } else {
@@ -357,7 +607,20 @@ fn format_children(
                 for deeper in counters.iter_mut().skip(level) {
                     *deeper = 0;
                 }
+                if paragraph.display_equation {
+                    // A display equation inside a heading still holds its place in the source's
+                    // equation sequence, though the heading itself is not numbered.
+                    numbering.take_spec();
+                }
                 let number = counters[level - 1];
+                if level == 2 && numbering.style == NumberStyle::Section && chapter.is_some() {
+                    numbering.section = number;
+                    out.push_str(&break_paragraph(BreakKind::Section, number));
+                    if numbering.start > 1 {
+                        out.push_str(&equation_start_paragraph(numbering.start));
+                    }
+                    numbering.equation = numbering.start;
+                }
                 out.push_str(&format_paragraph(
                     paragraph,
                     ParagraphKind::Heading { level, number },
@@ -367,6 +630,121 @@ fn format_children(
         }
     }
     Ok(())
+}
+
+/// One stretch of a text run: literal text or a cross-reference marker.
+enum ReferenceSegment {
+    Text(String),
+    Reference(String),
+}
+
+/// Splits a run's text at its reference markers.
+fn reference_segments(text: &str) -> Vec<ReferenceSegment> {
+    let mut segments = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(REFERENCE_PREFIX) {
+        if at > 0 {
+            segments.push(ReferenceSegment::Text(rest[..at].to_owned()));
+        }
+        let after = &rest[at + REFERENCE_PREFIX.len()..];
+        match after.find("]]") {
+            Some(end) => {
+                let encoded = &after[..end];
+                match decode_marker(encoded) {
+                    Some(label) => segments.push(ReferenceSegment::Reference(label)),
+                    None => segments.push(ReferenceSegment::Text(
+                        rest[..at + REFERENCE_PREFIX.len() + end + 2].to_owned(),
+                    )),
+                }
+                rest = &after[end + 2..];
+            }
+            None => {
+                segments.push(ReferenceSegment::Text(rest.to_owned()));
+                return segments;
+            }
+        }
+    }
+    if !rest.is_empty() {
+        segments.push(ReferenceSegment::Text(rest.to_owned()));
+    }
+    segments
+}
+
+/// Turns the reference markers the source left in text runs into `REF` fields.
+fn rewrite_references(
+    body: &str,
+    references: &BTreeMap<String, ReferenceTarget>,
+) -> Result<String, LayoutError> {
+    const OPEN: &str = "<w:body>";
+    const CLOSE: &str = "</w:body>";
+    let wrapped = format!("{OPEN}{body}{CLOSE}");
+    let root = xml::parse(&wrapped)
+        .map_err(|error| LayoutError::Xml(format!("重排后的正文无法解析：{error}")))?;
+    let mut runs = Vec::new();
+    root.descendants("w", "r", &mut runs);
+    let mut edits = Vec::new();
+    for run in runs {
+        let text = run.text(&wrapped);
+        if !text.contains(REFERENCE_PREFIX) {
+            continue;
+        }
+        let properties = run
+            .child("rPr")
+            .map(|properties| properties.slice(&wrapped).to_owned())
+            .unwrap_or_default();
+        let mut replacement = String::new();
+        for segment in reference_segments(&text) {
+            match segment {
+                ReferenceSegment::Text(text) if !text.is_empty() => {
+                    replacement.push_str(&run_with(
+                        &format!(
+                            "<w:t xml:space=\"preserve\">{}</w:t>",
+                            xml::escape_text(&text)
+                        ),
+                        &properties,
+                    ));
+                }
+                ReferenceSegment::Text(_) => {}
+                ReferenceSegment::Reference(label) => match references.get(&label) {
+                    Some(target) => {
+                        let instruction =
+                            xml::escape_text(&format!(" {} ", reference_code(&target.bookmark)));
+                        let cached = xml::escape_text(&target.cached);
+                        replacement.push_str(&run_with(
+                            "<w:fldChar w:fldCharType=\"begin\"/>",
+                            &properties,
+                        ));
+                        replacement.push_str(&run_with(
+                            &format!(
+                                "<w:instrText xml:space=\"preserve\">{instruction}</w:instrText>"
+                            ),
+                            &properties,
+                        ));
+                        replacement.push_str(&run_with(
+                            "<w:fldChar w:fldCharType=\"separate\"/>",
+                            &properties,
+                        ));
+                        replacement.push_str(&run_with(
+                            &format!("<w:t xml:space=\"preserve\">{cached}</w:t>"),
+                            &properties,
+                        ));
+                        replacement
+                            .push_str(&run_with("<w:fldChar w:fldCharType=\"end\"/>", &properties));
+                    }
+                    None => replacement.push_str(&run_with(
+                        &format!(
+                            "<w:t xml:space=\"preserve\">{}</w:t>",
+                            xml::escape_text(&format!("[{label}]"))
+                        ),
+                        &properties,
+                    )),
+                },
+            }
+        }
+        edits.push((run.range.clone(), replacement));
+    }
+    let rewritten = xml::apply_edits(&wrapped, edits);
+    Ok(rewritten[OPEN.len()..rewritten.len() - CLOSE.len()].to_owned())
 }
 
 /// The level of a `Heading2` through `Heading5` style.
@@ -402,7 +780,7 @@ fn bibliography_heading(preset: &DocumentPreset) -> String {
 #[derive(Clone, Copy)]
 enum ParagraphKind<'a> {
     Body,
-    DisplayEquation { number: usize },
+    DisplayEquation { number: Option<&'a NumberedDisplay> },
     ChapterTitle { number: usize },
     Heading { level: usize, number: usize },
     Caption { label: &'a str, number: usize },
@@ -471,15 +849,26 @@ fn format_paragraph(
             },
             None,
         ),
-        ParagraphKind::DisplayEquation { .. } => (
-            ParagraphSpec {
-                align: Some(Alignment::Left),
-                line_spacing: Some(preset.text.line_spacing),
-                first_line: Some((0.0, 0)),
-                space_before_lines: Some(0),
-                space_after_lines: Some(0),
-                tabs: Some((page_text_width(preset) / 2, page_text_width(preset))),
-                ..ParagraphSpec::default()
+        ParagraphKind::DisplayEquation { number } => (
+            if number.is_some() {
+                ParagraphSpec {
+                    align: Some(Alignment::Left),
+                    line_spacing: Some(preset.text.line_spacing),
+                    first_line: Some((0.0, 0)),
+                    space_before_lines: Some(0),
+                    space_after_lines: Some(0),
+                    tabs: Some((page_text_width(preset) / 2, page_text_width(preset))),
+                    ..ParagraphSpec::default()
+                }
+            } else {
+                ParagraphSpec {
+                    align: Some(Alignment::Center),
+                    line_spacing: Some(preset.text.line_spacing),
+                    first_line: Some((0.0, 0)),
+                    space_before_lines: Some(0),
+                    space_after_lines: Some(0),
+                    ..ParagraphSpec::default()
+                }
             },
             None,
         ),
@@ -577,12 +966,14 @@ fn format_paragraph(
                 caption_prefix(label, number, preset),
             ));
         }
-        ParagraphKind::DisplayEquation { number } => {
+        ParagraphKind::DisplayEquation {
+            number: Some(number),
+        } => {
             edits.push((content_start..content_start, tab_run(preset)));
-            edits.push((
-                root.close_start..root.close_start,
-                number_runs(number, preset),
-            ));
+            let markup = bookmark_runs(&number.bookmark, number.id, &number.inner);
+            let mut fragment = tab_run(preset);
+            fragment.push_str(&styled_runs(&markup, preset));
+            edits.push((root.close_start..root.close_start, fragment));
         }
         _ => {}
     }
@@ -651,13 +1042,24 @@ fn tab_run(preset: &DocumentPreset) -> String {
     run_xml("<w:tab/>", &body_run(preset, None))
 }
 
-fn number_runs(number: usize, preset: &DocumentPreset) -> String {
-    let properties = body_run(preset, None);
-    format!(
-        "{}<w:r>{}<w:t xml:space=\"preserve\">({number})</w:t></w:r>",
-        run_xml("<w:tab/>", &properties),
-        run_properties_xml(&properties)
-    )
+/// Gives the visible text runs of generated field markup the body's character properties.
+///
+/// The fields themselves are mt-numbering's spelling. Its visible number runs carry no
+/// properties, so they would take the paragraph style's font instead of the preset's; hidden
+/// runs keep their own `w:vanish` and are left alone.
+fn styled_runs(fragment: &str, preset: &DocumentPreset) -> String {
+    let properties = run_properties_xml(&body_run(preset, None));
+    let mut out = String::with_capacity(fragment.len() + properties.len() * 4);
+    let mut rest = fragment;
+    while let Some(at) = rest.find("<w:r>") {
+        out.push_str(&rest[..at + "<w:r>".len()]);
+        rest = &rest[at + "<w:r>".len()..];
+        if rest.starts_with("<w:t") {
+            out.push_str(&properties);
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Character properties: only what a run should set, with other properties left in place.
@@ -1283,7 +1685,11 @@ fn rewrite_number_separator(fragment: &str) -> String {
 
 // ------------------------------------------------------------------ tables
 
-fn format_table(raw: &str, preset: &DocumentPreset) -> Result<String, LayoutError> {
+fn format_table(
+    raw: &str,
+    preset: &DocumentPreset,
+    numbering: &mut NumberingState<'_>,
+) -> Result<String, LayoutError> {
     let root = xml::parse(raw)?;
     let mut edits = Vec::new();
     let properties = table_properties(root.child("tblPr"), raw, preset);
@@ -1309,6 +1715,11 @@ fn format_table(raw: &str, preset: &DocumentPreset) -> Result<String, LayoutErro
                 Alignment::Left
             };
             for paragraph in cell.children_named("p") {
+                // A display equation inside a table keeps the document's equation sequence in
+                // step even though the table cell does not receive a number.
+                if paragraph.slice(raw).contains("m:oMathPara") {
+                    numbering.take_spec();
+                }
                 let data = ParagraphData {
                     style: None,
                     text: String::new(),
@@ -1320,7 +1731,7 @@ fn format_table(raw: &str, preset: &DocumentPreset) -> Result<String, LayoutErro
                 edits.push((paragraph.range.clone(), formatted));
             }
             for nested in cell.children_named("tbl") {
-                let formatted = format_table(nested.slice(raw), preset)?;
+                let formatted = format_table(nested.slice(raw), preset, numbering)?;
                 edits.push((nested.range.clone(), formatted));
             }
         }
