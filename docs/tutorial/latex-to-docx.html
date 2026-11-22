@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>从 LaTeX 到 docx：mathtype-rs 流水线教程</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #fbfaf7;
+    --ink: #23201c;
+    --muted: #6b655d;
+    --rule: #ddd7cd;
+    --panel: #f3f0ea;
+    --code: #eee9e1;
+    --accent: #7a4a1f;
+    --accent-soft: #f0e2d2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #1b1917;
+      --ink: #e8e3db;
+      --muted: #a49c92;
+      --rule: #3a3530;
+      --panel: #24211d;
+      --code: #2c2823;
+      --accent: #d9a66c;
+      --accent-soft: #33281d;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--page); }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background: var(--page);
+    font-family: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", SimSun, Georgia, serif;
+    font-size: 17px;
+    line-height: 1.85;
+  }
+  main {
+    max-width: 54rem;
+    margin: 0 auto;
+    padding: 3rem 1.5rem 5rem;
+  }
+  header { margin-bottom: 2rem; }
+  h1 {
+    font-size: 2.1rem;
+    line-height: 1.3;
+    margin: 0 0 0.75rem;
+    letter-spacing: 0.01em;
+  }
+  h2 {
+    font-size: 1.45rem;
+    line-height: 1.4;
+    margin: 3rem 0 1rem;
+    padding-bottom: 0.35rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  h3 {
+    font-size: 1.12rem;
+    line-height: 1.5;
+    margin: 2rem 0 0.6rem;
+  }
+  p { margin: 0.8rem 0; }
+  .lead { font-size: 1.06rem; color: var(--muted); }
+  a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+  nav {
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 1rem 1.4rem;
+    margin: 1.5rem 0 2rem;
+  }
+  nav p { margin: 0 0 0.4rem; color: var(--muted); font-size: 0.92rem; }
+  nav ol { margin: 0; padding-left: 1.4rem; }
+  nav li { margin: 0.15rem 0; }
+  ul, ol { padding-left: 1.6rem; }
+  li { margin: 0.35rem 0; }
+  code {
+    font-family: "JetBrains Mono", "Source Code Pro", "DejaVu Sans Mono", Consolas, monospace;
+    font-size: 0.88em;
+    background: var(--code);
+    border-radius: 4px;
+    padding: 0.1em 0.35em;
+  }
+  pre {
+    background: var(--code);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 1rem 1.2rem;
+    overflow-x: auto;
+    line-height: 1.6;
+  }
+  pre code { background: none; padding: 0; font-size: 0.86em; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1.2rem 0;
+    font-size: 0.95rem;
+  }
+  th, td {
+    text-align: left;
+    vertical-align: top;
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  th {
+    background: var(--panel);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  td code { white-space: nowrap; }
+  .note {
+    border-left: 3px solid var(--accent);
+    background: var(--accent-soft);
+    padding: 0.8rem 1.1rem;
+    margin: 1.2rem 0;
+    border-radius: 0 6px 6px 0;
+  }
+  .note p { margin: 0.3rem 0; }
+  .stage {
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 1.1rem 1.3rem 0.9rem;
+    margin: 1.2rem 0;
+  }
+  .stage h3 { margin-top: 0; }
+  .stage dl { margin: 0; }
+  .stage dt { color: var(--muted); font-size: 0.9rem; margin-top: 0.6rem; }
+  .stage dd { margin: 0.1rem 0 0; }
+  footer {
+    margin-top: 4rem;
+    padding-top: 1.2rem;
+    border-top: 1px solid var(--rule);
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  @media print {
+    body { font-size: 11pt; }
+    main { max-width: none; padding: 0; }
+    nav { break-inside: avoid; }
+    pre, table, .stage { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>从 LaTeX 到 docx</h1>
+  <p class="lead">mathtype-rs 把一篇 LaTeX 稿件变成 Word 文档，公式在文档里是 MathType 嵌入对象。这份教程说明流水线的四个阶段、产物结构、字体来源与当前边界。</p>
+</header>
+
+<nav>
+  <p>目录</p>
+  <ol>
+    <li><a href="#command">一条命令</a></li>
+    <li><a href="#stages">四个阶段与分工</a></li>
+    <li><a href="#not-ours">mathtype-rs 不负责什么</a></li>
+    <li><a href="#artifact">产物结构</a></li>
+    <li><a href="#fonts">字体与预览</a></li>
+    <li><a href="#limits">当前边界</a></li>
+    <li><a href="#verify">验证</a></li>
+  </ol>
+</nav>
+
+<section id="command">
+  <h2>一条命令</h2>
+  <p>最完整的调用给出主文件、输出文件、样张版式与参考文献：</p>
+  <pre><code>mathtype-rs docx main.tex -o out.docx \
+  --preset school-thesis \
+  --bibliography refs.bib \
+  --csl templates/gb-t-7714-2015-numeric.csl</code></pre>
+  <div class="note">
+    <p>命令行二进制现在仍叫 <code>mathtype</code>，改名完成后叫 <code>mathtype-rs</code>（#115）。改名落地前，把上面的 <code>mathtype-rs</code> 换成 <code>mathtype</code>。页面其余部分按目标名称书写。</p>
+  </div>
+
+  <table>
+    <thead>
+      <tr><th>参数</th><th>作用</th><th>何时需要</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>docx</code></td>
+        <td>子命令，选择 LaTeX 到 docx 这条流水线。</td>
+        <td>总是。</td>
+      </tr>
+      <tr>
+        <td><code>-o</code></td>
+        <td>输出 docx 的路径。</td>
+        <td>总是必需。</td>
+      </tr>
+      <tr>
+        <td><code>--preset</code></td>
+        <td>样张版式。内置名 <code>school-thesis</code>，也可以给一个 INI 文件。</td>
+        <td>要论文版式时。省略则不运行版式阶段，保留 pandoc 的默认文档。</td>
+      </tr>
+      <tr>
+        <td><code>--bibliography</code></td>
+        <td>参考文献库，交给 pandoc 的 <code>--citeproc</code>。</td>
+        <td>正文有 <code>\cite</code> 时。默认记法与 CSL 由 pandoc 决定。</td>
+      </tr>
+      <tr>
+        <td><code>--csl</code></td>
+        <td>引用样式文件，交给 pandoc。</td>
+        <td>要指定参考文献格式时，例如国标顺序编码制。</td>
+      </tr>
+      <tr>
+        <td><code>--pandoc</code></td>
+        <td>pandoc 可执行文件的路径，覆盖预设里的 <code>[pandoc] binary</code>。</td>
+        <td>pandoc 不在 <code>PATH</code>，或要用某个特定版本时。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>pandoc 是运行时依赖，默认从 <code>PATH</code> 找 <code>pandoc</code>。找不到或执行失败时命令以非零状态退出并打印原因，不写输出文件。成功时打印实际运行的阶段：</p>
+  <pre><code>已应用样张版式「school-thesis」
+12 条公式已转换为 MathType 嵌入对象
+写出 out.docx</code></pre>
+  <p>文档里没有公式时，打印公式条数的那一行换成 <code>文档里没有公式，跳过公式阶段</code>，文档照常写出。没有给 <code>--preset</code> 时不打印版式那一行。</p>
+</section>
+
+<section id="stages">
+  <h2>四个阶段与分工</h2>
+  <p>四个阶段按顺序运行，前一个阶段的输出是后一个阶段的输入。样张版式阶段只在给了 <code>--preset</code> 时运行，其余三个阶段总会运行。</p>
+
+  <table>
+    <thead>
+      <tr><th>阶段</th><th>输入</th><th>输出</th><th>归属</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>展开与清理</td>
+        <td>主 tex 文件与它 <code>\input</code> 的文件</td>
+        <td>一段没有导言区与目录、分页命令的 LaTeX 正文</td>
+        <td><code>apps/mathtype</code> 的 <code>docx</code> 子命令</td>
+      </tr>
+      <tr>
+        <td>pandoc 文档转换</td>
+        <td>清理后的 LaTeX 正文，参考文献库与样式</td>
+        <td>docx 字节流</td>
+        <td>pandoc</td>
+      </tr>
+      <tr>
+        <td>样张版式</td>
+        <td>docx 字节流与样张版式</td>
+        <td>重排后的 docx 字节流</td>
+        <td><code>mt-docx-layout</code></td>
+      </tr>
+      <tr>
+        <td>公式对象替换</td>
+        <td>docx 字节流里的每条 Office 公式</td>
+        <td>公式为 <code>Equation.DSMT4</code> 嵌入对象的 docx</td>
+        <td><code>mt-batch</code>、<code>mt-mtef</code>、<code>mt-docx</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="stage">
+    <h3>1. 展开与清理</h3>
+    <dl>
+      <dt>输入</dt>
+      <dd>主 tex 文件。它引用的 <code>\input{...}</code> 文件按主文件所在目录解析，没有扩展名时补 <code>.tex</code>。被 <code>%</code> 注释掉的 <code>\input</code> 不展开。</dd>
+      <dt>做什么</dt>
+      <dd>
+        <ul>
+          <li>递归展开 <code>\input</code>，最多 64 层，超过时报循环引用。</li>
+          <li>只保留 <code>\begin{document}</code> 与 <code>\end{document}</code> 之间的正文。</li>
+          <li>没有预设时，删掉 <code>titlepage</code> 环境与 <code>\tableofcontents</code>、<code>\newpage</code>、<code>\printbibliography</code>，把 <code>\diffmark</code> 改成 <code>\hl</code>。这些位置不进入 docx。</li>
+          <li>有预设时，改按预设的 <code>[strip]</code> 删环境与命令，按 <code>[macros]</code> 把 <code>\宏名</code> 替换成给定文本。</li>
+        </ul>
+      </dd>
+      <dt>输出</dt>
+      <dd>一段 LaTeX 正文，写到 pandoc 的标准输入。这一步不解释 TeX 语义，只做文本级展开、删除与替换。</dd>
+    </dl>
+  </div>
+
+  <div class="stage">
+    <h3>2. pandoc 文档转换</h3>
+    <p>命令以主文件所在目录为工作目录运行 pandoc：</p>
+    <pre><code>pandoc --from=latex --to=docx --citeproc --output=-</code></pre>
+    <p>预设的 <code>[pandoc] args</code> 接在默认参数后，重复的默认参数不重复添加。<code>--bibliography</code> 与 <code>--csl</code> 换成绝对路径后传给 pandoc。<code>--pandoc</code> 没给时用预设里的 <code>[pandoc] binary</code>，预设也没写时用 <code>pandoc</code>。</p>
+    <p>章节、列表、表格、图片、脚注与引文的结构映射由 pandoc 负责。mathtype-rs 只保证交给 pandoc 的正文是它认识的 LaTeX，不在这里做排版。</p>
+  </div>
+
+  <div class="stage">
+    <h3>3. 样张版式</h3>
+    <p>只在给了 <code>--preset</code> 时运行。版式阶段把 pandoc 的 docx 打开，逐段重排后再写回：</p>
+    <ul>
+      <li>正文放进单列两行的章节表格，形成章节外框与标题分隔线。</li>
+      <li>正文与五级标题的字体、字号、粗斜体、对齐、行距、首行缩进、段前段后。</li>
+      <li>页面尺寸、页边距、页脚页码域。</li>
+      <li>行间公式右侧的编号。当前写法是纯文本序号，不是 Word 域。</li>
+      <li>图题与表题的标签与 <code>SEQ</code> 域。</li>
+      <li>参考文献的位置与悬挂缩进。</li>
+    </ul>
+    <p>版式阶段刻意排在公式替换之前。此时行间公式还是 Office 公式，编号按公式段落处理。公式换成嵌入对象后再编号，段落结构已经变了。</p>
+    <p>没有给 <code>--preset</code> 时这一步跳过，docx 保持 pandoc 的默认版式，也没有公式编号。</p>
+  </div>
+
+  <div class="stage">
+    <h3>4. 公式对象替换</h3>
+    <p>最后一步总会运行。它枚举 docx 里的每条 Office 公式，把公式树写成 MTEF，再包成 MathType 的 OLE 复合文档：</p>
+    <ul>
+      <li><code>mt-batch</code> 以替换模式逐条处理，按文档倒序改写，避免前面的编辑移动后面公式的位置。</li>
+      <li><code>mt-mtef</code> 写出 <code>Equation Native</code> 流，并生成 <code>Equation.DSMT4</code> 的对象簿记流。</li>
+      <li><code>mt-docx</code> 把对象放进 <code>word/embeddings/</code>，把预览图放进 <code>word/media/</code>，在 <code>word/document.xml</code> 里写对象形状与关系。</li>
+      <li>预览按 600 dpi 渲染，公式按 12 磅排版，形状尺寸按磅记在 VML 样式里。</li>
+    </ul>
+    <p>任何一条公式失败，命令打印失败的序号、位置与原因，以非零状态退出，不写输出文件。全部成功才写出 <code>-o</code> 指定的文件。</p>
+  </div>
+</section>
+
+<section id="not-ours">
+  <h2>mathtype-rs 不负责什么</h2>
+  <p>把职责划清，出问题时才知道该找谁。</p>
+  <ul>
+    <li>不做 LaTeX 排版。分页、浮动体位置、断行与 PDF 输出都不在范围内，稿件的页面效果由 Word 与样张版式决定。</li>
+    <li>不实现完整 TeX 语义。除了 <code>\input</code> 展开、预设的宏替换与环境删除，其余命令原样交给 pandoc。自定义宏、条件编译与计数器不会在清理阶段求值。</li>
+    <li>不生成参考文献格式。<code>--citeproc</code> 与 CSL 样式决定文末条目与正文引文的写法。</li>
+    <li>不控制 Word 的最终显示。本机缺字体时由预览的字体回退决定字形，docx 里的公式数据不受影响。</li>
+    <li>不做 docx 回流 LaTeX。反方向的能力另有入口，不属于这份教程。</li>
+    <li>不提供可更新的公式编号域。当前编号是纯文本，见下文与 #117。</li>
+  </ul>
+</section>
+
+<section id="artifact">
+  <h2>产物结构</h2>
+  <p>docx 是一个 zip 容器。转换后与公式相关的部分如下：</p>
+
+  <table>
+    <thead>
+      <tr><th>部件</th><th>内容</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>word/document.xml</code></td>
+        <td>正文与每条公式的对象形状。形状带 <code>o:ole</code>，大小按磅写，关系指向对象与预览图。</td>
+      </tr>
+      <tr>
+        <td><code>word/embeddings/oleObjectN.bin</code></td>
+        <td>一条公式的 OLE 复合文档，内含 <code>Equation Native</code> 流。N 从 1 开始，与已有部件不重名。</td>
+      </tr>
+      <tr>
+        <td><code>word/media/imageN.png</code></td>
+        <td>对应公式的预览图，600 dpi。没有 MathType 的机器靠它显示公式。</td>
+      </tr>
+      <tr>
+        <td><code>word/_rels/document.xml.rels</code></td>
+        <td>对象与图片的关系项。</td>
+      </tr>
+      <tr>
+        <td><code>[Content_Types].xml</code></td>
+        <td>给 <code>bin</code> 与 <code>png</code> 注册内容类型。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>打开一个 <code>oleObjectN.bin</code>，会看到四个流：</p>
+  <table>
+    <thead>
+      <tr><th>流</th><th>作用</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>\x01CompObj</code></td><td>对象身份，含 ProgID <code>Equation.DSMT4</code>。Word 按它决定双击时由谁打开。</td></tr>
+      <tr><td><code>\x01Ole</code></td><td>OLE 状态。</td></tr>
+      <tr><td><code>\x03ObjInfo</code></td><td>对象簿记。</td></tr>
+      <tr><td><code>Equation Native</code></td><td>公式本体，MTEF 字节流。</td></tr>
+    </tbody>
+  </table>
+
+  <p>复合文档的根存储类标识是 <code>0002CE03-0000-0000-C000-000000000046</code>，这是 MathType 的类。MathType 靠 ProgID 与这个类标识认领对象，所以本工具不换这两个值。</p>
+
+  <p><code>Equation Native</code> 开头 28 字节是头，偏移 8 的 4 字节小端整数记录后面的公式数据长度。头之后是 MTEF，MathType 双击编辑时读写的正是这段数据。预览图只是显示用的位图，不参与编辑。替换预览图不会改变公式，删掉预览图则 Word 里只剩一个没有内容的方框。</p>
+</section>
+
+<section id="fonts">
+  <h2>字体与预览</h2>
+  <p>预览的字形来自本机或配置目录里的字体。公式数据与预览相互独立，换字体只改预览。</p>
+  <ul>
+    <li>Latin Modern Math 编译进 <code>mt-render</code>，随二进制分发。编辑器画布用它绘制，预览的字母面找不到 MathType 字体时也回退到它。</li>
+    <li>正文、无衬线、等宽、Symbol、MT Extra、Fences、Euclid、Euclid Symbol、Euclid Extra、汉字面运行时从本机读取。汉字优先宋体，取不到时按 Noto CJK、Source Han Serif、PingFang、Songti 的顺序找。</li>
+    <li>Euclid 字母面不随发布包分发。仓库的 <code>assets/fonts/mathtype/</code> 里有五个开发用字母面 <code>eumat1.ttf</code>、<code>eumat1b.ttf</code>、<code>eumat2.ttf</code>、<code>eufrak.ttf</code>、<code>eufrakb.ttf</code>。运行时把 <code>MATHTYPE_RS_FONT_DIR</code> 指向该目录，或指向自己有权使用的同名字体目录。</li>
+    <li>目录里同时有 ViewPlus 的 <code>Tiger.ttf</code>、<code>Symbol Tiger.ttf</code>、<code>Mt Extra Tiger.ttf</code> 时，它们分别取代 Fences、Symbol、MT Extra 三个槽位的字面。本机安装的同名字体不会被自动取用。</li>
+  </ul>
+
+  <p>转换前先看预览会用到哪些文件：</p>
+  <pre><code>mathtype-rs --font-report</code></pre>
+  <p><code>--font-report</code> 是全局参数，不是 <code>docx</code> 子命令的参数。它逐槽位列出实际使用的文件、来源、family、subfamily、版本、PostScript 名与 units per em，并标出缺失的槽位与替身字面。替身字面的 family、粗斜体、PostScript 名或 units per em 与 MathType 正版不一致，能通过家族名检查，字形却可能不同。</p>
+  <p>缺字体不会让转换失败。对应槽位回退到仍可用的面，预览可能与 MathType 出图不同。要让预览与 MathType 一致，需要正版 Times New Roman 四种样式、Arial 四种样式、Courier New、Symbol、MT Extra、宋体、Fences 与 Euclid 字母面。</p>
+</section>
+
+<section id="limits">
+  <h2>当前边界</h2>
+  <ul>
+    <li>公式编号还是纯文本。版式阶段在行间公式段落末尾写制表位与 <code>(N)</code>，不是 <code>SEQ</code> 域。Word 里更新域不会重排，<code>mathtype crossref</code> 也不能引用这些编号（#117）。</li>
+    <li>pandoc 丢弃 <code>\tag</code>。源文件里 <code>\begin{equation}\tag{5}</code> 的显式编号不会进入 docx，随后的版式阶段又从 1 开始计数，编号与源文件不一致。</li>
+    <li>没有 MathType 的机器只能看预览。对象与公式数据都在文档里，但双击时本机没有能打开 <code>Equation.DSMT4</code> 的服务，编辑不了。</li>
+    <li>发布二进制尚未提供（#116）。当前从源码构建，pandoc 需要另装。</li>
+    <li>命令行还叫 <code>mathtype</code>（#115）。改名是破坏性的，脚本与文档要一起迁移。</li>
+    <li>只覆盖 LaTeX 到 docx 一个方向。docx 里的公式转回 LaTeX 不属于这条流水线。</li>
+  </ul>
+</section>
+
+<section id="verify">
+  <h2>验证</h2>
+  <ol>
+    <li>转换前运行 <code>--font-report</code>，确认关键槽位没有缺失或替身。缺字体只影响预览，可以先转换再补。</li>
+    <li>运行转换命令，记下打印的公式条数。条数为 0 而源文件确有公式时，先检查清理阶段是否删掉了公式所在的环境。</li>
+    <li>数一数容器里的嵌入对象，应与打印的条数相等：
+      <pre><code>unzip -l out.docx 'word/embeddings/*'</code></pre>
+    </li>
+    <li>用 Word 打开 docx，检查章节版式、页码、题注与参考文献位置。公式位置显示预览图，而不是空框或 Office 公式占位。</li>
+    <li>双击一条公式。装有 MathType 时应打开 MathType 并载入该公式，改完保存回 Word，预览随之更新。</li>
+    <li>放大预览，600 dpi 的图在高倍缩放下仍应清晰。图糊而公式可编辑时，问题在预览而不是公式数据。</li>
+  </ol>
+  <div class="note">
+    <p>预览显示为灰底方框时，先确认 <code>word/media</code> 里有对应图片，再确认 <code>word/document.xml</code> 里的对象形状指向它。两步都在，问题通常在本机的图片解码或 Word 版本，不在公式数据。</p>
+  </div>
+</section>
+
+<footer>
+  <p>源文件：<code>docs/tutorial/latex-to-docx.html</code>。参数与预设键的完整参考见仓库 README 的 LaTeX 到 docx 一节。</p>
+</footer>
+</main>
+</body>
+</html>

@@ -10,6 +10,7 @@
 stages:
   - check
   - test
+  - deploy
 
 # 非默认分支只在有 MR 时跑管线，避免同一提交既跑分支管线又跑 MR 管线。
 workflow:
@@ -66,3 +67,17 @@ test:
   needs: []
   script:
     - cargo test --workspace --no-fail-fast
+
+# 教程页面：默认分支的管线把 docs/tutorial/latex-to-docx.html 发布到 Pages。
+# 站点访问级别是 private，只有有仓库权限的账号能打开。页面是自包含的单文件，
+# 不需要构建，复制成 public/index.html 即可。
+pages:
+  stage: deploy
+  cache: []
+  script:
+    - mkdir -p public
+    - cp docs/tutorial/latex-to-docx.html public/index.html
+  pages:
+    publish: public
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
