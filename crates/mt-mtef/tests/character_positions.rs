@@ -73,6 +73,35 @@ fn a_minus_is_written_in_the_symbol_face_at_its_adobe_position() {
 }
 
 #[test]
+fn the_mid_relation_takes_the_symbol_bar_position() {
+    // The Symbol face has no glyph of its own for U+2223. Its `bar` at position 0x7C draws the
+    // same vertical line, and MathType finds a face glyph only by the position the record names.
+    let record_bytes = record('\u{2223}', Class::Rel, Font::Upright);
+    assert!(
+        holds(&record_bytes, &[0x02, 0x04, 0x86, 0x23, 0x22, 0x7c]),
+        "the relation takes the Symbol face at position 0x7C: {record_bytes:02x?}"
+    );
+    let parsed = parse_bare(&record_bytes).expect("the written stream reads");
+    assert_eq!(
+        parsed.body,
+        single('\u{2223}', Class::Rel, Font::Upright),
+        "the relation keeps its character and reads back in the text face"
+    );
+    assert_eq!(
+        write_bare(&Math::new(parsed.body)),
+        record_bytes,
+        "the relation is written back unchanged"
+    );
+
+    let source = mt_tex::parse("a\\mid b").expect("the source parses");
+    let written = write_bare(&source);
+    assert!(
+        holds(&written, &[0x02, 0x04, 0x86, 0x23, 0x22, 0x7c]),
+        "the LaTeX relation is written with its position: {written:02x?}"
+    );
+}
+
+#[test]
 fn a_symbol_in_a_greek_style_reads_back_in_the_text_face() {
     // MathType's Greek styles point at the Symbol font. A symbol recorded there is still a
     // symbol the tree spells in the text face, so it must not come back as Font::Symbol.

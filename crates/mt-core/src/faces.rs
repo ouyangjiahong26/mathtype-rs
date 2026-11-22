@@ -191,8 +191,11 @@ pub fn euclid_math_two_position(ch: char) -> Option<u8> {
 /// The two phis are the exception. The Adobe Glyph List maps their names `phi` and `phi1` to
 /// U+03C6 and U+03D5, but the face draws the straight phi `ϕ` at `66` and the loopy phi `φ` at
 /// `6A`, the reverse of those names, as the face's own outlines show. MathType draws and saves by
-/// position, so the table follows the drawn shapes. An ASCII character sits at its own code, which
-/// the encoding does not list. Characters outside the table have no position in the encoding.
+/// position, so the table follows the drawn shapes. U+2223 `∣` is the other exception: the
+/// encoding lists no such character, but its `bar` at `7C` draws the same vertical line, and
+/// MathType finds a Symbol-face glyph only by the position the record names. An ASCII character
+/// sits at its own code, which the encoding does not list. Characters outside the table have no
+/// position in the encoding.
 pub fn symbol_code(ch: char) -> Option<u8> {
     if ch.is_ascii() {
         return Some(ch as u8);
@@ -330,6 +333,7 @@ const SYMBOL_CODES: &[(char, u8)] = &[
     ('\u{221D}', 0xB5),
     ('\u{221E}', 0xA5),
     ('\u{2220}', 0xD0),
+    ('\u{2223}', 0x7C),
     ('\u{2227}', 0xD9),
     ('\u{2228}', 0xDA),
     ('\u{2229}', 0xC7),
@@ -745,6 +749,11 @@ mod tests {
         assert_eq!(symbol_code('\u{2211}'), Some(0xE5));
         assert_eq!(symbol_code('\u{222B}'), Some(0xF2));
         assert_eq!(symbol_code('\u{2264}'), Some(0xA3));
+        assert_eq!(
+            symbol_code('\u{2223}'),
+            Some(0x7C),
+            "the relation takes the bar glyph's position"
+        );
         assert_eq!(symbol_code('A'), Some(0x41), "ASCII sits at its own code");
         assert_eq!(symbol_code('\u{1D465}'), None);
     }
@@ -781,6 +790,11 @@ mod tests {
             symbol_position('\u{222A}'),
             Some((Font::Symbol, 0xC8)),
             "a character the Symbol encoding places stays in that face"
+        );
+        assert_eq!(
+            symbol_position('\u{2223}'),
+            Some((Font::Symbol, 0x7C)),
+            "the relation takes the Symbol face's bar"
         );
         assert_eq!(symbol_position('\u{2225}'), None);
     }
