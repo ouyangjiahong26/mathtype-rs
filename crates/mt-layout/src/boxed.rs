@@ -52,9 +52,9 @@ pub enum Box {
     ///
     /// MathType assembles a delimiter taller than its base glyph from pieces of the Symbol face:
     /// a top hook, a repeating extension segment and a bottom hook. The Fences face supplies the
-    /// bar, floor and ceiling corners and the radical. `face` names the face the codepoint belongs
-    /// to, and the piece is drawn at the surrounding size, so its stroke keeps the weight the face
-    /// gave it whatever the assembled height is.
+    /// bar, floor and ceiling corners. `face` names the face the codepoint belongs to, and the
+    /// piece is drawn at the surrounding size, so its stroke keeps the weight the face gave it
+    /// whatever the assembled height is.
     FenceGlyph {
         face: PieceFace,
         ch: char,

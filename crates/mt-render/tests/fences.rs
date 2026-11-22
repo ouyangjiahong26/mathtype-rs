@@ -5,10 +5,12 @@
 //! backends produce: which pieces a delimiter is made of, that the stroke keeps its width however
 //! tall the assembly is, and that a missing Symbol face falls back to the stretched glyph.
 
-use mt_core::{Accent, AccentKind, Class, Delim, Fence, Font, Frac, Math, Matrix, Node, Scripts};
+use mt_core::{
+    Accent, AccentKind, Class, Delim, Fence, Font, Frac, Math, Matrix, Node, Scripts, Sqrt,
+};
 use mt_layout::{Box as LBox, FontMetrics, LayoutStyle, PieceFace, layout};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
-use mt_render::{RenderOptions, render, render_emf, render_svg};
+use mt_render::{RenderOptions, image_bounds, render, render_emf, render_svg};
 
 fn style(size: f64) -> LayoutStyle {
     LayoutStyle::display(size)
@@ -265,6 +267,95 @@ fn a_tall_parenthesis_is_assembled_from_symbol_pieces() {
             '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}' | '\u{F0F6}' | '\u{F0F7}' | '\u{F0F8}'
         )),
         "a parenthesis is assembled from the parenthesis pieces only: {pieces:?}"
+    );
+}
+
+#[test]
+fn a_tall_radical_is_one_stretched_symbol_glyph() {
+    let Some(metrics) = fence_metrics() else {
+        return;
+    };
+    let tree = layout(
+        &Math::new(Node::Sqrt(Box::new(Sqrt::square(body(3))))),
+        &metrics,
+        &style(12.0),
+    );
+    let mut roots = Vec::new();
+    tree.visit(&mut |node| {
+        if let LBox::Glyph {
+            ch, font, yscale, ..
+        } = node
+            && *ch == '\u{F0D6}'
+        {
+            roots.push((*font, *yscale));
+        }
+    });
+    assert_eq!(roots.len(), 1, "one whole glyph: {roots:?}");
+    let (font, yscale) = roots[0];
+    assert_eq!(font, Font::Symbol);
+    assert!(yscale > 1.0, "the glyph stretches to cover its radicand");
+
+    let options = RenderOptions {
+        scale: 4.0,
+        ..RenderOptions::default()
+    };
+    let image = render(&tree, &style(12.0), metrics.faces(), &options);
+    // The overbar starts at the radical's advance, so ink left of it can only be the radical
+    // glyph itself. Counting the whole picture would also pass on the radicand's ink.
+    let bar_x = {
+        let mut found = None;
+        tree.visit(&mut |node| {
+            if let LBox::Rule {
+                x, dashed: false, ..
+            } = node
+            {
+                found.get_or_insert(*x);
+            }
+        });
+        found.expect("the radical draws an overbar")
+    };
+    let (x0, _, _, _) = image_bounds(&tree, &style(12.0), metrics.faces(), &options);
+    let limit = (((bar_x - x0) * options.scale).floor() as u32).min(image.width);
+    let inked = (0..image.height)
+        .map(|row| {
+            (0..limit)
+                .filter(|&column| {
+                    let offset = ((row * image.width + column) * 4) as usize;
+                    image.rgba[offset + 3] > 0
+                })
+                .count()
+        })
+        .sum::<usize>();
+    assert!(
+        inked > 0,
+        "the Symbol radical left no ink left of the overbar"
+    );
+}
+
+#[test]
+fn without_the_symbol_face_a_tall_radical_stretches_its_base_glyph() {
+    let metrics = latin_metrics();
+    let tree = layout(
+        &Math::new(Node::Sqrt(Box::new(Sqrt::square(body(3))))),
+        &metrics,
+        &style(12.0),
+    );
+    let mut symbol = 0;
+    let mut root = None;
+    tree.visit(&mut |node| match node {
+        LBox::Glyph { ch, .. } if *ch == '\u{F0D6}' => symbol += 1,
+        LBox::Glyph {
+            ch,
+            yscale,
+            variant,
+            ..
+        } if *ch == '\u{221A}' => root = Some((*yscale, *variant)),
+        _ => {}
+    });
+    assert_eq!(symbol, 0, "no Symbol glyph without the face");
+    assert!(
+        root.is_some_and(|(yscale, variant)| yscale > 1.0 || variant > 0),
+        "the upright face's radical grows instead: {root:?}"
     );
 }
 

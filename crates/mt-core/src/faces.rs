@@ -206,6 +206,26 @@ pub fn symbol_code(ch: char) -> Option<u8> {
     Some(SYMBOL_CODES[index].1)
 }
 
+/// The radical glyph MathType names in the Symbol face at its legacy position `D6`.
+///
+/// The face carries this one root glyph. MathType draws every radical that outgrows the base
+/// glyph with it, and the face has no taller radical or size variant, so taller content stretches
+/// this shape vertically.
+pub const SYMBOL_RADICAL: char = '\u{F0D6}';
+
+/// The legacy position of a private-use codepoint MathType names a Symbol glyph by.
+///
+/// The face carries its radical at `U+F0D6` and its extended delimiter glyphs at `U+F0E6`
+/// through `U+F0FE`. Those codepoints name the glyphs in the face's cmap, which is how a preview
+/// names a piece, and their low byte is the position in the face's legacy encoding. An equation
+/// stream records the position byte itself, not the private-use codepoint. The private-use ranges
+/// MathType uses for styled letters, `U+F000` through `U+F033` and `U+F080` through `U+F0B3`, are
+/// not positions in the face and return `None`.
+pub fn symbol_private_use_code(ch: char) -> Option<u8> {
+    let code = u32::from(ch);
+    (code == u32::from(SYMBOL_RADICAL) || (0xF0E6..=0xF0FE).contains(&code)).then_some(code as u8)
+}
+
 /// The code position `ch` takes in MT Extra's legacy encoding.
 ///
 /// MT Extra holds the marks MathType's other faces lack, at the positions of the MathType Extra
@@ -510,8 +530,8 @@ pub fn is_extra_face(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Convention, class_of_char, class_of_char_with, extra_code, is_cjk, is_large_op_with,
-        is_symbol_face, symbol_code, symbol_position,
+        Convention, SYMBOL_RADICAL, class_of_char, class_of_char_with, extra_code, is_cjk,
+        is_large_op_with, is_symbol_face, symbol_code, symbol_position, symbol_private_use_code,
     };
     use crate::{Class, Font};
 
@@ -604,6 +624,22 @@ mod tests {
         assert_eq!(symbol_code('\u{222B}'), Some(0xF2));
         assert_eq!(symbol_code('\u{2264}'), Some(0xA3));
         assert_eq!(symbol_code('\u{1D465}'), None);
+    }
+
+    #[test]
+    fn private_use_codepoints_name_symbol_positions() {
+        assert_eq!(symbol_private_use_code(SYMBOL_RADICAL), Some(0xD6));
+        assert_eq!(symbol_private_use_code('\u{F0E6}'), Some(0xE6));
+        assert_eq!(symbol_private_use_code('\u{F0F0}'), Some(0xF0));
+        assert_eq!(symbol_private_use_code('\u{F0FE}'), Some(0xFE));
+        // The radical is the only position below the extended delimiter range.
+        assert_eq!(symbol_private_use_code('\u{F0D5}'), None);
+        assert_eq!(symbol_private_use_code('\u{F0E5}'), None);
+        assert_eq!(symbol_private_use_code('\u{F0FF}'), None);
+        // The styled-letter ranges are not positions in the face.
+        assert_eq!(symbol_private_use_code('\u{F000}'), None);
+        assert_eq!(symbol_private_use_code('\u{F041}'), None);
+        assert_eq!(symbol_private_use_code('\u{F0B3}'), None);
     }
 
     #[test]

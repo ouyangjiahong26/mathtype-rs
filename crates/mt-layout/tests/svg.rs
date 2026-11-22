@@ -231,7 +231,7 @@ fn a_variant_grown_glyph_keeps_its_base_size_in_the_text_svg() {
 /// Metrics carrying the tall pieces, with the faces' own measurements in em.
 ///
 /// `U+F0E6`/`F0E7`/`F0E8` are the left parenthesis hook, segment and foot in the Symbol face;
-/// `X`/`Y`/`Z` are the radical's three pieces in the Fences face.
+/// `U+F0D6` is that face's whole radical glyph, which layout stretches to cover a tall radicand.
 struct Pieces;
 
 impl FontMetrics for Pieces {
@@ -250,10 +250,8 @@ impl FontMetrics for Pieces {
     fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
         let (advance, height, depth) = match (face, ch) {
             (PieceFace::Symbol, '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}') => (0.384, 0.926, 0.081),
+            (PieceFace::Symbol, '\u{F0D6}') => (0.549, 0.913, 0.038),
             (PieceFace::Fences, '|') => (0.247, 0.468, 0.040),
-            (PieceFace::Fences, 'X') => (0.343, 0.461, 0.042),
-            (PieceFace::Fences, 'Y') => (0.137, 0.488, 0.044),
-            (PieceFace::Fences, 'Z') => (0.343, 0.461, 0.041),
             _ => return None,
         };
         Some(GlyphVariant {
@@ -339,6 +337,34 @@ fn a_fences_piece_delimiter_previews_in_the_fences_face() {
     // name these pieces in the Symbol face and show a different glyph.
     assert_eq!(svg.matches("font-family=\"Fences\"").count(), pieces.len());
     assert!(svg.contains("font-size=\"10\" font-family=\"Fences\">|</text>"));
+}
+
+#[test]
+fn a_tall_radical_previews_as_one_stretched_symbol_glyph() {
+    let mut matrix = Matrix::empty(3, 1);
+    for row in &mut matrix.rows {
+        row[0] = Node::variable('a');
+    }
+    let boxes = layout(
+        &Math::new(Node::Sqrt(Box::new(Sqrt::square(Node::Matrix(Box::new(
+            matrix,
+        )))))),
+        &Pieces,
+        &style(),
+    );
+    let svg = to_svg(&boxes, &style());
+    assert!(
+        svg.contains("font-family=\"Symbol\"") && svg.contains(">\u{F0D6}</text>"),
+        "the radical is the Symbol face's whole glyph: {svg}"
+    );
+    assert!(
+        svg.contains(" scale(1 "),
+        "the whole glyph is stretched to the radicand: {svg}"
+    );
+    assert!(
+        !svg.contains("font-family=\"Fences\">X</text>"),
+        "the radical is one Symbol glyph, not a Fences stack: {svg}"
+    );
 }
 
 #[test]

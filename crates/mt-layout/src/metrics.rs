@@ -37,12 +37,12 @@ pub struct GlyphVariant {
 /// The face a tall piece is drawn from.
 ///
 /// MathType draws a delimiter taller than its base glyph from the Symbol face's prepared tall
-/// glyphs, the same pieces its own preview stacks. The Fences face supplies the pieces of the
-/// constructs MathType registers there instead: the vertical bar, the floor and ceiling corners
-/// and the radical.
+/// glyphs, the same pieces its own preview stacks, and draws a tall radical from that face's whole
+/// radical glyph. The Fences face supplies the pieces of the constructs MathType registers there
+/// instead: the vertical bar, the floor and ceiling corners.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PieceFace {
-    /// The Symbol face's extended delimiter glyphs.
+    /// The Symbol face's extended delimiter glyphs and its radical.
     Symbol,
     /// The Fences face's pieces.
     Fences,
@@ -139,9 +139,9 @@ pub trait FontMetrics {
     ///
     /// MathType assembles a delimiter taller than its base glyph from the Symbol face's prepared
     /// tall glyphs: a top hook, a repeating extension segment and a bottom hook, with a brace
-    /// adding a middle cusp. Its Fences face holds the pieces of the vertical bar, the floor and
-    /// ceiling corners and the radical. A source without the named face returns `None`, which
-    /// makes layout fall back to stretching the base glyph.
+    /// adding a middle cusp. The same face holds the radical as one whole glyph. Its Fences face
+    /// holds the pieces of the vertical bar and the floor and ceiling corners. A source without
+    /// the named face returns `None`, which makes layout fall back to stretching the base glyph.
     fn fence_piece(&self, _face: PieceFace, _ch: char) -> Option<GlyphVariant> {
         None
     }
