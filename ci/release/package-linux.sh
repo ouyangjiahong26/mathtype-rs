@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 构建 Linux amd64 发布包。产物 release-out/mathtype-rs-<版本>-linux-amd64.tar.gz
-# 只含五项：可执行文件、两份代码许可、Latin Modern Math 许可、字体 NOTICE。
+# 含可执行文件、两份代码许可、Latin Modern Math 许可、字体 NOTICE，以及 apps/wps-addin 加载项。
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -45,18 +45,43 @@ cp LICENSE-MIT LICENSE-APACHE "$STAGE/"
 cp crates/mt-render/assets/fonts/LM-MATH-LICENSE.txt "$STAGE/"
 cp assets/fonts/mathtype/NOTICE "$STAGE/"
 
+# 加载项随包发布。VERSION 取同一个工作区版本，install.ps1 在没有仓库 Cargo.toml 时读它。
+mkdir -p "$STAGE/apps"
+cp -R apps/wps-addin "$STAGE/apps/"
+printf '%s' "$VERSION" > "$STAGE/apps/wps-addin/VERSION"
+
 ARCHIVE="$OUT/$NAME.tar.gz"
 (
     cd "$STAGE"
     tar -czf "../$NAME.tar.gz" \
-        mathtype-rs LICENSE-APACHE LICENSE-MIT LM-MATH-LICENSE.txt NOTICE
+        mathtype-rs LICENSE-APACHE LICENSE-MIT LM-MATH-LICENSE.txt NOTICE apps
 )
 
-EXPECTED_MEMBERS="$(printf '%s\n' LICENSE-APACHE LICENSE-MIT LM-MATH-LICENSE.txt NOTICE mathtype-rs | LC_ALL=C sort)"
-ACTUAL_MEMBERS="$(tar -tzf "$ARCHIVE" | LC_ALL=C sort)"
-if [ "$ACTUAL_MEMBERS" != "$EXPECTED_MEMBERS" ]; then
-    echo "错误：$ARCHIVE 成员与预期不符" >&2
-    printf '预期：\n%s\n实际：\n%s\n' "$EXPECTED_MEMBERS" "$ACTUAL_MEMBERS" >&2
+ACTUAL_MEMBERS="$(tar -tzf "$ARCHIVE" | sed 's:/$::' | LC_ALL=C sort -u)"
+UNEXPECTED="$(printf '%s\n' "$ACTUAL_MEMBERS" | grep -Ev '^(LICENSE-APACHE|LICENSE-MIT|LM-MATH-LICENSE\.txt|NOTICE|mathtype-rs|apps(/wps-addin(/.*)?)?)$' || true)"
+if [ -n "$UNEXPECTED" ]; then
+    echo "错误：$ARCHIVE 含预期之外的成员" >&2
+    printf '%s\n' "$UNEXPECTED" >&2
+    exit 1
+fi
+for required in \
+    apps/wps-addin/install.ps1 \
+    apps/wps-addin/uninstall.ps1 \
+    apps/wps-addin/verify.ps1 \
+    apps/wps-addin/version.ps1 \
+    apps/wps-addin/VERSION \
+    apps/wps-addin/main.js \
+    apps/wps-addin/ribbon.xml \
+    apps/wps-addin/images/check_bridge.png
+do
+    if ! printf '%s\n' "$ACTUAL_MEMBERS" | grep -qx "$required"; then
+        echo "错误：$ARCHIVE 缺少 $required" >&2
+        exit 1
+    fi
+done
+MARKER="$(cat "$STAGE/apps/wps-addin/VERSION")"
+if [ "$MARKER" != "$VERSION" ]; then
+    echo "错误：包内加载项版本标记为“$MARKER”，预期“$VERSION”" >&2
     exit 1
 fi
 

@@ -7,10 +7,14 @@
     Copies the add-in into the per-user WPS add-in directory and registers it in
     the local add-in manifests that WPS reads on start-up:
 
-      * <jsaddons>\MathTypeRs_0.1.0\  - the versioned add-in directory
+      * <jsaddons>\MathTypeRs_<version>\  - the versioned add-in directory
       * <jsaddons>\MathTypeRs_\       - the "<name>_" directory WPS resolves for name "MathTypeRs"
       * <jsaddons>\jsplugins.xml      - local deployment list (name/version/url)
       * <jsaddons>\publish.xml        - manifest used by newer WPS builds
+
+    <version> comes from the workspace version in the repository's Cargo.toml, or
+    from the VERSION marker shipped next to this script in a release package. Pass
+    -Version to override both.
 
     Each add-in directory contains ribbon.xml, main.js, images/ and js/main.js,
     plus an index.html that loads js/main.js (WPS generates the same index.html
@@ -25,13 +29,15 @@
 [CmdletBinding()]
 param(
     [string]$AddinName = 'MathTypeRs',
-    [string]$Version   = '0.1.0',
+    [string]$Version   = '',
     [string]$AddinType = 'wps'
 )
 
 $ErrorActionPreference = 'Stop'
 
 $SourceDir   = $PSScriptRoot
+. (Join-Path $SourceDir 'version.ps1')
+$Version     = Get-AddinVersion -Explicit $Version -ScriptRoot $SourceDir
 $ImagesDir   = Join-Path $SourceDir 'images'
 $RealName    = "${AddinName}_$Version"
 $LinkName    = "${AddinName}_"
@@ -54,6 +60,15 @@ function Remove-AnyDir([string]$p) {
     else { Remove-Item -LiteralPath $p -Recurse -Force }
 }
 
+# Stamp a copied main.js with the resolved version. The installed add-in cannot read
+# the repository or the manifests at run time, so the version travels in the code.
+function Set-AddinVersion([string]$Path, [string]$Value) {
+    $placeholder = '__MATHTYPE_RS_VERSION__'
+    $text = [IO.File]::ReadAllText($Path)
+    if (-not $text.Contains($placeholder)) { throw "main.js has no version placeholder: $Path" }
+    [IO.File]::WriteAllText($Path, $text.Replace($placeholder, $Value), (New-Object System.Text.UTF8Encoding($false)))
+}
+
 # --- 1. copy the add-in files ------------------------------------------------
 foreach ($dirName in @($RealName, $LinkName)) {
     $dir = Join-Path $JsAddonsDir $dirName
@@ -66,6 +81,11 @@ foreach ($dirName in @($RealName, $LinkName)) {
     }
     # WPS's generated index.html loads js/main.js.
     Copy-Item -LiteralPath (Join-Path $SourceDir 'main.js') -Destination (Join-Path $dir 'js\main.js') -Force
+    # Both copies are entry points (WPS loads main.js directly or index.html -> js/main.js),
+    # so both carry the version the check-service dialog reports.
+    foreach ($copy in @((Join-Path $dir 'main.js'), (Join-Path $dir 'js\main.js'))) {
+        Set-AddinVersion $copy $Version
+    }
     Copy-Item -LiteralPath $ImagesDir -Destination $dir -Recurse -Force
     [IO.File]::WriteAllText((Join-Path $dir 'index.html'), $IndexHtml)
     Write-Host "[install] copied add-in into $dir"
@@ -120,10 +140,11 @@ Set-PluginEntry (Join-Path $JsAddonsDir 'jsplugins.xml') @{
 }
 
 Set-PluginEntry (Join-Path $JsAddonsDir 'publish.xml') @{
-    enable = 'enable_dev'
-    name   = $AddinName
-    url    = $RealName
-    type   = $AddinType
+    enable  = 'enable_dev'
+    name    = $AddinName
+    version = $Version
+    url     = $RealName
+    type    = $AddinType
 }
 
 Write-Host '[install] done'
