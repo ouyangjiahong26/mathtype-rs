@@ -387,7 +387,8 @@ fn picture_extent(xml: &str) -> Option<(u32, u32)> {
 fn expected_lowering(source: &str, options: &Options) -> i32 {
     let math = mt_tex::parse(source).unwrap();
     let metrics = mt_render::metrics::FaceMetrics::load();
-    let style = mt_layout::LayoutStyle::display(options.size);
+    let preferences = mt_mtef::default_preferences_at(options.size);
+    let style = mt_style_preset::layout_style_from_sizes(&preferences);
     let tree = mt_layout::layout(&math, &metrics, &style);
     let render = mt_render::RenderOptions {
         scale: options.dpi / 72.0,
@@ -424,6 +425,42 @@ fn first_picture_size(docx: &[u8]) -> (u32, u32) {
         u32::from_be_bytes(header[16..20].try_into().unwrap()),
         u32::from_be_bytes(header[20..24].try_into().unwrap()),
     )
+}
+
+/// The first four typesizes the first embedded object's stream declares: full, sub, subsub and
+/// symbol.
+fn first_ole_sizes(docx: &[u8]) -> Vec<String> {
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(docx)).expect("the document is a zip");
+    let name = (0..archive.len())
+        .map(|index| {
+            archive
+                .by_index(index)
+                .unwrap()
+                .name()
+                .expect("the entry has a name")
+                .into_owned()
+        })
+        .find(|name| name.starts_with("word/embeddings/") && name.ends_with(".bin"))
+        .expect("an object part is embedded");
+    let mut object = Vec::new();
+    archive
+        .by_name(&name)
+        .expect("the object opens")
+        .read_to_end(&mut object)
+        .expect("the object reads");
+    let stream = mt_mtef::read_from_ole(&object)
+        .expect("the compound file reads")
+        .expect("an equation stream");
+    let parsed = mt_mtef::read(&stream).expect("the stream reads");
+    parsed
+        .header
+        .preferences
+        .sizes
+        .iter()
+        .take(4)
+        .map(|dimension| dimension.value.clone())
+        .collect()
 }
 
 /// An inline picture is lowered far enough that the equation's own baseline meets the text
@@ -550,6 +587,38 @@ fn inline_objects_are_lowered_by_the_formula_baseline() {
     assert!(
         seen.iter().collect::<std::collections::HashSet<_>>().len() == seen.len(),
         "the formulas share a lowering: {seen:?}"
+    );
+}
+
+/// An object's stream declares the sizes the run laid its preview out with, so MathType and the
+/// cached picture agree at any size, and the picture scales with the table.
+#[test]
+fn an_objects_stream_declares_the_run_size() {
+    let mut widths = Vec::new();
+    for (size, expected) in [
+        (12.0, ["12", "7", "5", "18"]),
+        (18.0, ["18", "10.5", "7.5", "27"]),
+    ] {
+        let bytes = inline_formula_fixture("x_0");
+        let dir = temp_dir("object-sizes");
+        let options = Options {
+            size,
+            ..options(TargetFormat::Ole, Mode::Replace, &dir)
+        };
+        let outcome = run(&bytes, &options, &mut keep_going).unwrap();
+        let docx = outcome.docx.unwrap();
+        assert_eq!(
+            first_ole_sizes(&docx),
+            expected,
+            "size {size}: the object's typesize table"
+        );
+        widths.push(first_picture_size(&docx).0);
+        drop(dir);
+    }
+    let ratio = f64::from(widths[1]) / f64::from(widths[0]);
+    assert!(
+        (ratio - 1.5).abs() < 0.02,
+        "the preview follows the table's full size: {widths:?}"
     );
 }
 

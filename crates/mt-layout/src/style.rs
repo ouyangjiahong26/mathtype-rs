@@ -131,10 +131,12 @@ fn is_greek(ch: char) -> bool {
 
 /// Size preset for one layout run.
 ///
-/// A style carries the full size and the two scale factors used for nested material; the nesting
-/// level of a piece of the equation is tracked separately, so the same style can be reused for
-/// every slot. The spacing table and the font slots ride along, so one value describes the whole
-/// preset layout is run with; both default to the classic engine behaviour.
+/// A style carries the full size and the size factors the material below it is set at: the two
+/// nesting factors and the factor of a large operator's own glyph. The nesting level of a piece of
+/// the equation is tracked separately, so the same style can be reused for every slot. The spacing
+/// table and the font slots ride along, so one value describes the whole preset layout is run
+/// with; the defaults are MathType's, whose typesize table sets 7, 5 and 18 points at a 12 point
+/// full size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutStyle {
     /// Font size in points at full size.
@@ -143,6 +145,8 @@ pub struct LayoutStyle {
     pub script_scale: f64,
     /// Size factor for material two or more levels deep.
     pub script_script_scale: f64,
+    /// Size factor of a large operator's own glyph, the equation's symbol size.
+    pub symbol_scale: f64,
     /// Spacing table, in em units.
     pub spacing: Spacing,
     /// Font slots the functional styles of the tree resolve through.
@@ -179,12 +183,14 @@ impl LayoutStyle {
 }
 
 impl Default for LayoutStyle {
-    /// Ten point at full size, with the customary 0.7 and 0.5 nesting factors.
+    /// Ten point at full size, with MathType's default typesize ratios: 7, 5 and 18 points at a
+    /// 12 point full size.
     fn default() -> Self {
         Self {
             size: 10.0,
-            script_scale: 0.7,
-            script_script_scale: 0.5,
+            script_scale: 7.0 / 12.0,
+            script_script_scale: 5.0 / 12.0,
+            symbol_scale: 1.5,
             spacing: Spacing::default(),
             fonts: StyleFonts::default(),
             cramped: false,
@@ -202,11 +208,19 @@ mod tests {
     fn scale_saturates_at_the_second_factor() {
         let style = LayoutStyle::display(12.0);
         assert_eq!(style.scale(0), 1.0);
-        assert_eq!(style.scale(1), 0.7);
-        assert_eq!(style.scale(2), 0.5);
-        assert_eq!(style.scale(9), 0.5);
+        assert_eq!(style.scale(1), 7.0 / 12.0);
+        assert_eq!(style.scale(2), 5.0 / 12.0);
+        assert_eq!(style.scale(9), 5.0 / 12.0);
         assert_eq!(style.size_at(0), 12.0);
-        assert_eq!(style.size_at(1), 12.0 * 0.7);
+        assert_eq!(style.size_at(1), 7.0);
+    }
+
+    #[test]
+    fn the_defaults_are_math_types_typesize_table() {
+        let style = LayoutStyle::display(12.0);
+        assert_eq!(style.size_at(1), 7.0);
+        assert_eq!(style.size_at(2), 5.0);
+        assert_eq!(style.size * style.symbol_scale, 18.0);
     }
 
     #[test]
@@ -219,7 +233,7 @@ mod tests {
         assert!(style.cramped);
         assert_eq!(style.level, 2);
         assert_eq!(style.size, 8.0);
-        assert_eq!(style.script_scale, 0.7);
+        assert_eq!(style.script_scale, 7.0 / 12.0);
     }
 
     #[test]

@@ -36,7 +36,7 @@ use mt_layout::{LayoutStyle, Spacing, StyleFonts};
 
 mod mtef;
 
-pub use mtef::{from_preferences, to_preferences};
+pub use mtef::{from_preferences, layout_style_from_sizes, to_preferences};
 
 // --------------------------------------------------------------------------- format
 

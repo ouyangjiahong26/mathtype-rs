@@ -14,26 +14,55 @@
 //! full size.
 
 use mt_core::Font;
-use mt_layout::StyleFonts;
+use mt_layout::{LayoutStyle, StyleFonts};
 use mt_mtef::{Dimension, Preferences, StyleDef, Unit};
 
 use crate::{PresetSizes, StylePreset, number};
 
+/// The layout style a stream's typesize table describes: its full size and the ratios of the sub,
+/// subsub and symbol entries. The spacing table and the font slots stay the engine defaults, so a
+/// caller that adopts only the sizes of a stream keeps the faces the preview draws with.
+///
+/// A stream whose full size or an entry does not read falls back to the engine defaults for that
+/// value.
+pub fn layout_style_from_sizes(preferences: &Preferences) -> LayoutStyle {
+    let default = StylePreset::default();
+    let full = dimension(&preferences.sizes.first(), None).unwrap_or(default.sizes.full);
+    let ratio = |index: usize, fallback: f64| {
+        dimension(&preferences.sizes.get(index), Some(full))
+            .map(|points| points / full)
+            .filter(|scale| scale.is_finite())
+            .unwrap_or(fallback)
+    };
+    LayoutStyle {
+        size: full,
+        script_scale: ratio(1, default.sizes.script / default.sizes.full),
+        script_script_scale: ratio(2, default.sizes.script_script / default.sizes.full),
+        symbol_scale: ratio(3, LayoutStyle::default().symbol_scale),
+        ..LayoutStyle::default()
+    }
+}
+
 /// The preferences a stream written under this preset declares.
 ///
-/// The typesize table's full, script and script-script entries become the preset's; the style
-/// slots follow the preset's seven functional styles in typeface order; everything the preset
-/// does not model keeps [`mt_mtef::default_preferences`].
+/// The typesize table's full, script, script-script and symbol entries become the preset's, the
+/// symbol size being the full size times the factor the preview draws a large operator at; the
+/// style slots follow the preset's seven functional styles in typeface order; everything the
+/// preset does not model keeps [`mt_mtef::default_preferences`].
 ///
 /// A stream holding Greek letters declares the Symbol definition in both Greek slots, because
 /// the character records carry Symbol positions. Reading such a stream back therefore imports
 /// `greek` as the Symbol face, not as the preset's own face.
 pub fn to_preferences(preset: &StylePreset) -> Preferences {
     let mut preferences = mt_mtef::default_preferences();
+    let style = preset.layout_style();
     let sizes = [
         ("full", preset.sizes.full),
         ("script", preset.sizes.script),
         ("script-script", preset.sizes.script_script),
+        // The symbol size is the factor the preview draws a large operator's own glyph at, so a
+        // MathType reader typesets the operator at the size the canvas shows.
+        ("symbol", preset.sizes.full * style.symbol_scale),
     ];
     for (index, (_, value)) in sizes.iter().enumerate() {
         preferences.sizes[index] = Dimension {
@@ -64,7 +93,8 @@ pub fn to_preferences(preset: &StylePreset) -> Preferences {
 /// The preset a stream's preferences describe.
 ///
 /// The name is [`StylePreset::default`]'s, since a stream carries none; sizes convert from
-/// whatever unit they were written in, with percent entries read against the full size; style
+/// whatever unit they were written in, with percent entries read against the full size; the
+/// symbol size stays the engine's large-operator factor, which a preset has no field for; style
 /// slots past the seven functional ones (user styles, MT Extra) are ignored.
 pub fn from_preferences(preferences: &Preferences) -> StylePreset {
     let default = StylePreset::default();
@@ -187,6 +217,8 @@ mod tests {
         let preferences = to_preferences(&expressible());
         let value = |index: usize| preferences.sizes[index].value.as_str();
         assert_eq!((value(0), value(1), value(2)), ("14", "9", "6"));
+        // The symbol size is the full size at the preview's large-operator factor, 1.5.
+        assert_eq!(value(3), "21");
         assert_eq!(preferences.sizes[0].unit, Unit::Points);
         let def = |index: usize| preferences.styles[index];
         assert_eq!(
@@ -235,6 +267,65 @@ mod tests {
         assert_eq!(back.sizes, preset.sizes);
         assert_eq!(back.styles, preset.styles);
         assert_eq!(back.spaces, preset.spaces);
+    }
+
+    #[test]
+    fn builtins_declare_the_sizes_the_canvas_uses() {
+        for (preset, symbol) in crate::builtins().iter().zip(["27", "18", "18", "30"]) {
+            let preferences = to_preferences(preset);
+            let value = |index: usize| preferences.sizes[index].value.as_str();
+            assert_eq!(value(0), number(preset.sizes.full), "{}", preset.name);
+            assert_eq!(value(1), number(preset.sizes.script), "{}", preset.name);
+            assert_eq!(
+                value(2),
+                number(preset.sizes.script_script),
+                "{}",
+                preset.name
+            );
+            assert_eq!(value(3), symbol, "{}: the symbol size", preset.name);
+        }
+    }
+
+    #[test]
+    fn a_streams_typesizes_give_their_ratios_with_the_engine_faces() {
+        let style = layout_style_from_sizes(&mt_mtef::default_preferences());
+        assert_eq!(style.size, 12.0);
+        assert!((style.script_scale - 7.0 / 12.0).abs() < 1e-12);
+        assert!((style.script_script_scale - 5.0 / 12.0).abs() < 1e-12);
+        assert!((style.symbol_scale - 1.5).abs() < 1e-12);
+        assert_eq!(style.fonts, StyleFonts::default());
+        assert_eq!(style.spacing, mt_layout::Spacing::default());
+    }
+
+    #[test]
+    fn sizes_that_do_not_read_keep_the_engine_ratio() {
+        let mut preferences = mt_mtef::default_preferences();
+        preferences.sizes.clear();
+        let style = layout_style_from_sizes(&preferences);
+        assert_eq!(style.size, StylePreset::default().sizes.full);
+        assert!((style.script_scale - 7.0 / 12.0).abs() < 1e-12);
+        assert!((style.script_script_scale - 5.0 / 12.0).abs() < 1e-12);
+        assert!((style.symbol_scale - 1.5).abs() < 1e-12);
+
+        // Units convert against the full size; a zero entry falls back on its own.
+        let mut preferences = mt_mtef::default_preferences();
+        preferences.sizes[0] = Dimension {
+            unit: Unit::Inches,
+            value: "0.25".to_owned(),
+        };
+        preferences.sizes[1] = Dimension {
+            unit: Unit::Percent,
+            value: "50".to_owned(),
+        };
+        preferences.sizes[2] = Dimension {
+            unit: Unit::Points,
+            value: "0".to_owned(),
+        };
+        let style = layout_style_from_sizes(&preferences);
+        assert_eq!(style.size, 18.0);
+        assert!((style.script_scale - 0.5).abs() < 1e-12);
+        assert!((style.script_script_scale - 5.0 / 12.0).abs() < 1e-12);
+        assert!((style.symbol_scale - 1.0).abs() < 1e-12);
     }
 
     #[test]

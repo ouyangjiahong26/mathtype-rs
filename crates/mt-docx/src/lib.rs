@@ -118,15 +118,19 @@ pub enum Replacement {
     /// `Equation Native` stream.
     ///
     /// When the item being replaced is already an object, the stream is rewritten inside the
-    /// existing compound file — its other streams, its preview picture, its shape binding, its
-    /// size and its vertical placement are kept. Otherwise a minimal compound file is added as a
-    /// new part. A preview given here becomes a media part and the VML shape around it; its size
-    /// becomes the object's natural size, so hosts show the picture by it without stretching, and
-    /// its baseline lowers the run as it lowers a picture. Without one, hosts show a placeholder
-    /// box until the object is edited once.
+    /// existing compound file. Its other streams, its preview picture, its shape binding, its
+    /// size, its vertical placement and the typesizes its stream declares are kept. Otherwise a
+    /// minimal compound file is added as a new part, declaring the given preferences. A preview
+    /// given here becomes a media part and the VML shape around it; its size becomes the object's
+    /// natural size, so hosts show the picture by it without stretching, and its baseline lowers
+    /// the run as it lowers a picture. Without one, hosts show a placeholder box until the object
+    /// is edited once.
     Ole {
         /// The equation.
         math: Math,
+        /// The equation preferences a newly created stream declares. The sizes are the ones the
+        /// caller laid the preview out with, so a MathType reader typesets the object the same way.
+        preferences: mt_mtef::Preferences,
         /// The ProgID of a newly created object; the object's own when one already exists.
         /// `Equation.DSMT4` makes the object MathType's own, so MathType users can edit it.
         prog_id: Option<String>,
@@ -375,11 +379,17 @@ impl Document {
             }
             Replacement::Ole {
                 math,
+                preferences,
                 prog_id,
                 preview,
             } => {
-                let object =
-                    self.ole_replacement(&target, &math, prog_id.as_deref(), preview.as_ref())?;
+                let object = self.ole_replacement(
+                    &target,
+                    &math,
+                    &preferences,
+                    prog_id.as_deref(),
+                    preview.as_ref(),
+                )?;
                 let shape_type = self.take_shape_type(object.preview.is_some());
                 let preview = preview_markup(object.preview.as_deref(), shape_type);
                 fragment::object_run(
@@ -609,15 +619,19 @@ impl Document {
         &mut self,
         target: &ObjectTarget,
         math: &Math,
+        preferences: &mt_mtef::Preferences,
         wanted_prog_id: Option<&str>,
         wanted_preview: Option<&ImageData>,
     ) -> Result<ObjectMarkup, DocxError> {
-        let stream = mt_mtef::write(math);
         if let Some(rel_id) = &target.rel_id {
             if let Some(part) = self.relationship_part(rel_id) {
                 if let Some(Ok(existing)) = self.package.part(&part) {
-                    if let Ok(rewritten) = mt_mtef::write_into_ole(&existing, &stream) {
-                        self.package.set_part(&part, rewritten);
+                    // The object keeps its preview and its size, so it keeps the sizes its stream
+                    // declares too: the given preferences describe a newly created object.
+                    let own = object_preferences(&existing).unwrap_or_else(|| preferences.clone());
+                    let rewritten = mt_mtef::write_with_preferences(math, &own);
+                    if let Ok(compound) = mt_mtef::write_into_ole(&existing, &rewritten) {
+                        self.package.set_part(&part, compound);
                         let preview = target
                             .preview_range
                             .clone()
@@ -645,6 +659,7 @@ impl Document {
         // both back rather than leaving an unreferenced picture behind.
         let mut object = self.create_equation_object(
             math,
+            preferences,
             wanted_prog_id.unwrap_or(DEFAULT_PROG_ID),
             wanted_preview,
         )?;
@@ -677,10 +692,11 @@ impl Document {
     fn create_equation_object(
         &mut self,
         math: &Math,
+        preferences: &mt_mtef::Preferences,
         prog_id: &str,
         preview: Option<&ImageData>,
     ) -> Result<ObjectMarkup, DocxError> {
-        let stream = mt_mtef::write(math);
+        let stream = mt_mtef::write_with_preferences(math, preferences);
         let bytes = mt_mtef::create_ole(&stream)
             .map_err(|error| DocxError::Xml(format!("building an object failed: {error}")))?;
         let part = self.unused_part_name("word/embeddings", "oleObject", "bin");
@@ -726,10 +742,11 @@ impl Document {
     pub fn new_equation_object_runs(
         &mut self,
         math: &Math,
+        preferences: &mt_mtef::Preferences,
         prog_id: &str,
         preview: Option<&ImageData>,
     ) -> Result<String, DocxError> {
-        let object = self.create_equation_object(math, prog_id, preview)?;
+        let object = self.create_equation_object(math, preferences, prog_id, preview)?;
         let shape_type = self.take_shape_type(object.preview.is_some());
         let preview = preview_markup(object.preview.as_deref(), shape_type);
         Ok(fragment::object_run(
@@ -778,6 +795,15 @@ impl Document {
 /// The relationship target of a part: its name relative to the main part's directory.
 fn relationship_target(part: &str) -> String {
     part.strip_prefix("word/").unwrap_or(part).to_owned()
+}
+
+/// The equation preferences an existing object's stream declares, when the compound file and the
+/// stream both read.
+fn object_preferences(compound: &[u8]) -> Option<mt_mtef::Preferences> {
+    let stream = mt_mtef::read_from_ole(compound).ok().flatten()?;
+    mt_mtef::read(&stream)
+        .ok()
+        .map(|parsed| parsed.header.preferences)
 }
 
 /// The object facts a replacement may reuse, copied out of the index before an edit begins.

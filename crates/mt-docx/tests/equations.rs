@@ -317,6 +317,7 @@ fn a_formula_is_replaced_by_an_ole_object() {
             equation.item,
             Replacement::Ole {
                 math,
+                preferences: mt_mtef::default_preferences(),
                 prog_id: None,
                 preview: None,
             },
@@ -352,6 +353,49 @@ fn a_formula_is_replaced_by_an_ole_object() {
     ));
 }
 
+/// The stream of a replaced object declares the typesizes the caller laid its preview out with.
+#[test]
+fn an_object_stream_declares_the_given_typesizes() {
+    let mut document = open(&realistic_docx());
+    let equation = document.equations().into_iter().next().expect("a formula");
+    let preferences = mt_mtef::default_preferences_at(18.0);
+    document
+        .replace(
+            equation.block,
+            equation.item,
+            Replacement::Ole {
+                math: parse_tex("x+1").unwrap(),
+                preferences,
+                prog_id: None,
+                preview: None,
+            },
+        )
+        .expect("the formula becomes an object");
+
+    let written = document.into_bytes().expect("written");
+    let parts = parts_of(&written);
+    let object = parts
+        .iter()
+        .find(|(name, _)| name == "word/embeddings/oleObject2.bin")
+        .map(|(_, bytes)| bytes)
+        .expect("the new object part");
+    let stream = mt_mtef::read_from_ole(object)
+        .expect("the compound file reads")
+        .expect("an equation stream");
+    let parsed = mt_mtef::read(&stream).expect("the stream reads");
+    let sizes = &parsed.header.preferences.sizes;
+    assert_eq!(
+        [
+            sizes[0].value.as_str(),
+            sizes[1].value.as_str(),
+            sizes[2].value.as_str(),
+            sizes[3].value.as_str()
+        ],
+        ["18", "10.5", "7.5", "27"],
+        "the object declares the sizes its preview was laid out with"
+    );
+}
+
 /// Rewriting an object's equation: the stream inside the existing compound file changes, the part
 /// keeps its name, and the preview markup survives.
 #[test]
@@ -370,6 +414,8 @@ fn an_ole_equation_is_rewritten_in_place() {
             object.item,
             Replacement::Ole {
                 math,
+                // New objects would declare 18 pt; an existing one keeps its own table.
+                preferences: mt_mtef::default_preferences_at(18.0),
                 prog_id: None,
                 preview: None,
             },
@@ -413,6 +459,27 @@ fn an_ole_equation_is_rewritten_in_place() {
         after.math.as_ref().unwrap(),
         &parse_tex("\\sqrt[n]{x}").unwrap()
     ));
+
+    // The stream keeps the sizes the object declared, not the ones given for a new object.
+    let object = parts
+        .iter()
+        .find(|(name, _)| name == "word/embeddings/oleObject1.bin")
+        .map(|(_, bytes)| bytes)
+        .expect("the object part");
+    let stream = mt_mtef::read_from_ole(object)
+        .expect("the compound file reads")
+        .expect("an equation stream");
+    let parsed = mt_mtef::read(&stream).expect("the stream reads");
+    let sizes = &parsed.header.preferences.sizes;
+    assert_eq!(
+        [
+            sizes[0].value.as_str(),
+            sizes[1].value.as_str(),
+            sizes[3].value.as_str()
+        ],
+        ["12", "7", "18"],
+        "an existing object keeps its own typesize table"
+    );
 }
 
 /// Replacing every object with a formula retires the objects' relationship once nothing uses it,
@@ -619,6 +686,7 @@ fn a_new_object_with_a_preview_carries_its_size_and_a_bound_shape() {
             equation.item,
             Replacement::Ole {
                 math: parse_tex("x+1").unwrap(),
+                preferences: mt_mtef::default_preferences(),
                 prog_id: None,
                 preview: Some(preview),
             },
@@ -706,6 +774,7 @@ fn a_new_objects_run_is_lowered_by_its_preview_baseline() {
             equation.item,
             Replacement::Ole {
                 math: parse_tex("x+1").unwrap(),
+                preferences: mt_mtef::default_preferences(),
                 prog_id: None,
                 preview: Some(preview),
             },
@@ -730,6 +799,7 @@ fn a_new_object_without_a_preview_writes_no_preview_markup() {
             equation.item,
             Replacement::Ole {
                 math: parse_tex("x+1").unwrap(),
+                preferences: mt_mtef::default_preferences(),
                 prog_id: None,
                 preview: None,
             },
@@ -775,6 +845,7 @@ fn rewriting_an_object_keeps_its_preview_binding_and_size() {
             object.item,
             Replacement::Ole {
                 math: parse_tex("x+1").unwrap(),
+                preferences: mt_mtef::default_preferences(),
                 prog_id: None,
                 preview: None,
             },
@@ -841,6 +912,7 @@ fn rewriting_an_object_keeps_the_placement_of_its_run() {
             object.item,
             Replacement::Ole {
                 math: parse_tex("x+1").unwrap(),
+                preferences: mt_mtef::default_preferences(),
                 prog_id: None,
                 preview: None,
             },
@@ -873,6 +945,7 @@ fn rewriting_an_object_without_a_shape_id_uses_the_preview_shape() {
             object.item,
             Replacement::Ole {
                 math: parse_tex("x+1").unwrap(),
+                preferences: mt_mtef::default_preferences(),
                 prog_id: None,
                 preview: None,
             },
@@ -914,6 +987,7 @@ fn generated_shape_ids_avoid_existing_ones() {
             equation.item,
             Replacement::Ole {
                 math: parse_tex("x+1").unwrap(),
+                preferences: mt_mtef::default_preferences(),
                 prog_id: None,
                 preview: Some(preview),
             },
@@ -975,6 +1049,7 @@ fn an_unrewritable_object_keeps_its_preview() {
             equation.item,
             Replacement::Ole {
                 math: parse_tex("x+1").unwrap(),
+                preferences: mt_mtef::default_preferences(),
                 prog_id: None,
                 preview: None,
             },
@@ -1034,6 +1109,7 @@ fn new_object_previews_share_one_shape_type_definition() {
                 equation.item,
                 Replacement::Ole {
                     math: parse_tex("x+1").unwrap(),
+                    preferences: mt_mtef::default_preferences(),
                     prog_id: None,
                     preview: Some(preview()),
                 },
