@@ -136,6 +136,7 @@ pub fn is_symbol_face(ch: char) -> bool {
         || matches!(
             ch,
             '\u{2200}'
+                | '\u{2203}'
                 | '\u{2205}'
                 | '\u{221E}'
                 | '\u{2202}'
@@ -561,7 +562,9 @@ mod tests {
 
     #[test]
     fn ordinary_symbols_the_text_face_lacks_take_the_symbol_face() {
-        for ch in ['\u{2205}', '\u{221E}', '\u{2202}', '\u{2207}', '\u{2200}'] {
+        for ch in [
+            '\u{2205}', '\u{221E}', '\u{2202}', '\u{2207}', '\u{2200}', '\u{2203}',
+        ] {
             assert!(is_symbol_face(ch), "{ch:?} is drawn from the Symbol face");
         }
     }
