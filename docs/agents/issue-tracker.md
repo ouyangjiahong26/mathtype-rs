@@ -58,15 +58,22 @@ node "<merge-pr 技能目录>/scripts/mr-status.js" <MR 编号> \
 
 项目设置把“Squash commits when merging”设为 Always，并开启“Pipelines must succeed”与“All threads must be resolved”。管线未通过、出现未解决会话或 MR 关联管线仍运行时，平台拒绝合并，预检要等管线结束后再判定。
 
-`merge_method` 保持 `merge`。GitLab 的 `merge_method` 只接受 `merge`、`rebase_merge`、`ff`，取 `squash` 会被平台拒绝（HTTP 400），强制 squash 由 `squash_option=always` 完成，不要为它改 `merge_method`。
+合并方法用半线性历史（`merge_method=rebase_merge`），落后目标分支的 MR 不能合并。这个合并方法只在源分支已包含目标分支最新提交时才允许合并，MR 落后时 `detailed_merge_status` 为 `need_rebase`，要先 rebase 源分支或把目标分支合入源分支。`automatic_rebase_enabled` 保持 `false`，打开后平台会在合并时自动 rebase，落后的 MR 又能直接合并，与这条要求相反。强制 squash 由 `squash_option=always` 完成，不要为它改 `merge_method`，`merge_method` 也不接受 `squash`（HTTP 400）。
 
 设置位于仓库之外，随时可能被改回，预检时读回确认：
 
 ```bash
-glab api projects/:id | jq -c '{merge_method, squash_option, only_allow_merge_if_pipeline_succeeds, only_allow_merge_if_all_discussions_are_resolved}'
+glab api projects/:id | jq -c '{merge_method, automatic_rebase_enabled, squash_option, only_allow_merge_if_pipeline_succeeds, only_allow_merge_if_all_discussions_are_resolved}'
 ```
 
-期望输出 `{"merge_method":"merge","squash_option":"always","only_allow_merge_if_pipeline_succeeds":true,"only_allow_merge_if_all_discussions_are_resolved":true}`。
+期望输出 `{"merge_method":"rebase_merge","automatic_rebase_enabled":false,"squash_option":"always","only_allow_merge_if_pipeline_succeeds":true,"only_allow_merge_if_all_discussions_are_resolved":true}`。
+
+合并前读 `detailed_merge_status`，为 `need_rebase` 时先 rebase，等它重跑的管线结束后再合并：
+
+```bash
+glab api projects/:id/merge_requests/<MR 编号> | jq -r .detailed_merge_status
+glab mr rebase <MR 编号>
+```
 
 ```bash
 glab mr merge <MR 编号> --squash --remove-source-branch --yes \
