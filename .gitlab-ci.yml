@@ -1,8 +1,8 @@
-# GitLab CI：格式、lint 与测试。
+# GitLab CI：格式、lint、测试与发布。
 #
-# 共享 runner 只有 Linux amd64 镜像，apps/word-addin 与 apps/ole-server 在这里编译不了，
-# Linux 工作区把两者当作空 crate。这两个 crate 的编译与 lint 需要在本地用 Windows 工具链跑
-# `cargo clippy --workspace --all-targets -- -D warnings`。
+# Linux 作业跑在 mathtype-ci runner。Windows x64 发布包跑在组 runner win-ci-vm（标签 windows）。
+# apps/word-addin 与 apps/ole-server 在 Linux 工作区里是空 crate，它们的编译与 lint 仍需要
+# 在本地用 Windows 工具链跑 `cargo clippy --workspace --all-targets -- -D warnings`。
 #
 # 检查跑在合并结果上。MR 管线检出的是源分支，两个同时改一处代码的 MR 各自的检查都可能绿，
 # 合并后才坏，例如 #66 与 #68 都改 tests/mathtype.rs，类型合不上而文本能合上。
@@ -10,12 +10,16 @@
 stages:
   - check
   - test
+  - build
+  - release
   - deploy
 
 # 非默认分支只在有 MR 时跑管线，避免同一提交既跑分支管线又跑 MR 管线。
+# 标签推送跑完整发布流水线。
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "web"
 
@@ -26,13 +30,16 @@ variables:
   # git 报的是没有共同祖先而不是冲突。仓库打包后不到 2 MiB，全量克隆比按需补历史简单。
   GIT_DEPTH: "0"
 
-default:
-  # 预装 clippy、rustfmt 与 LibreOffice 的镜像，构建方式见 ci/README.md。三条作业共用，
+# Linux 作业的镜像与 runner。Windows 作业不继承这两项，改用 tags: [windows]。
+.linux:
+  # 预装 clippy、rustfmt 与 LibreOffice 的镜像，构建方式见 ci/README.md。
   # 组件与 soffice 依赖都不必在作业里下载。
   image: $CI_REGISTRY_IMAGE/ci@sha256:fe33132623533531e5528a56e0de190d81d791c59bbe89fcb96eb0faf0b41418
   # 本项目专用 runner，/cache 是共享命名卷，缓存不随并发槽位漂移。见 ci/README.md。
   tags:
     - mathtype-ci
+
+default:
   interruptible: true
   before_script:
     # MR 管线先合入目标分支的最新提交，后面三条作业检查的才是合并结果。
@@ -52,27 +59,118 @@ default:
 
 fmt:
   stage: check
+  extends: .linux
   script:
     - cargo fmt --all -- --check
 
 # 警告即失败，避免逐个放开又慢慢长回来。
 clippy:
   stage: check
+  extends: .linux
   script:
     - cargo clippy --workspace --all-targets -- -D warnings
 
 test:
   stage: test
+  extends: .linux
   # 与 check 阶段并行。clippy 与 test 的耗时接近，串行会让整条时间相加。
   needs: []
   script:
     - cargo test --workspace --no-fail-fast
+
+# 标签与工作区版本不一致时在 check 阶段失败，两个构建作业都等它通过才开始。
+validate-release:
+  stage: check
+  extends: .linux
+  cache: []
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - bash ci/release/validate.sh
+
+# 两个平台的包只在 MR 与标签流水线生成。MR 用来验证打包路径，标签流水线供 release 消费。
+build-linux:
+  stage: build
+  extends: .linux
+  # 发布包在 Debian 12 上构建，glibc 下限为 2.35。CI 镜像基于 Debian 13，
+  # 产物会要求 GLIBC_2.41，Ubuntu 24.04 与 Debian 12 都跑不起来。
+  image: rust@sha256:9181b56c2a21ab1d5e73cffe04fc762426d30aa7fac3c91141dd033f49a7fc8b
+  cache:
+    - key: cargo-registry
+      paths:
+        - .cargo/registry/
+    # 镜像与检查作业不同，target 不能复用其他镜像编译的产物。
+    - key:
+        files:
+          - Cargo.lock
+        prefix: cargo-target-build-linux-bookworm
+      paths:
+        - target/
+  needs:
+    - job: validate-release
+      optional: true
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - bash ci/release/package-linux.sh
+  artifacts:
+    name: mathtype-rs-linux-amd64
+    paths:
+      - release-out/*.tar.gz
+    expire_in: 7 days
+
+# win-ci-vm 是 shell 执行器，默认的 before_script（sh 语法）与 cache 路径都不适用。
+# 合入目标分支的步骤改在 PowerShell 脚本里做。
+build-windows:
+  stage: build
+  tags:
+    - windows
+  needs:
+    - job: validate-release
+      optional: true
+  timeout: 2h
+  before_script: []
+  cache: []
+  variables:
+    # 保留跨 job 的编译产物与 crate 下载，避免每次从头编译 eframe。
+    GIT_CLEAN_FLAGS: -ffdx -e target -e .cargo
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ci/release/package-windows.ps1
+  artifacts:
+    name: mathtype-rs-windows-x64
+    paths:
+      - release-out/*.zip
+    expire_in: 7 days
+
+# 等检查与两个构建都通过才发布。release-create.json 的附件指向 generic 包仓库。
+release:
+  stage: release
+  extends: .linux
+  image: node:22-bookworm
+  needs:
+    - validate-release
+    - fmt
+    - clippy
+    - test
+    - build-linux
+    - build-windows
+  cache: []
+  timeout: 30m
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - bash ci/release/publish.sh
 
 # 教程页面：默认分支的管线把 docs/tutorial/latex-to-docx.html 发布到 Pages。
 # 站点访问级别是 private，只有有仓库权限的账号能打开。页面是自包含的单文件，
 # 不需要构建，复制成 public/index.html 即可。
 pages:
   stage: deploy
+  extends: .linux
   cache: []
   script:
     - mkdir -p public
