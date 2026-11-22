@@ -1180,6 +1180,211 @@ fn a_pandoc_document_gains_mathtypes_equation_section_style() {
     assert!(styles.contains("<w:vanish/>"), "{styles}");
 }
 
+/// The style table a preset lays out, read back from the written document.
+fn styles_after_layout(styles: &str) -> String {
+    let preset = preset_with(mt_docx_layout::preset::EquationNumbering::Chapter, 1);
+    let mut document =
+        mt_docx::Document::open(&docx_with_styles(&numbered_body(), styles)).expect("opened");
+    mt_docx_layout::apply_with_equations(&mut document, &preset, &[]).expect("applied");
+    let bytes = document.into_bytes().expect("written");
+    let document = mt_docx::Document::open(&bytes).expect("reopened");
+    String::from_utf8(
+        document
+            .part("word/styles.xml")
+            .expect("a style table")
+            .expect("read"),
+    )
+    .expect("utf-8")
+}
+
+#[test]
+fn preset_fonts_replace_the_theme_defaults() {
+    let styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
+xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" \
+xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\" \
+xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\" mc:Ignorable=\"w14 w15\">\
+<w:docDefaults><w:rPrDefault><w:rPr>\
+<w:rFonts w:asciiTheme=\"minorHAnsi\" w:eastAsiaTheme=\"minorEastAsia\" \
+w:hAnsiTheme=\"minorHAnsi\" w:cstheme=\"minorBidi\"/>\
+<w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/><w:lang w:val=\"en-US\"/>\
+</w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>\
+<w:style w:type=\"paragraph\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+</w:styles>";
+    let styles = styles_after_layout(styles);
+    assert!(
+        styles.contains("xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\""),
+        "{styles}"
+    );
+    assert!(
+        styles.contains("xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\""),
+        "{styles}"
+    );
+    assert!(styles.contains("mc:Ignorable=\"w14 w15\""), "{styles}");
+    let root = xml::parse(&styles).expect("a style table");
+    let defaults = root.child("docDefaults").expect("document defaults");
+    assert_eq!(
+        styles.matches("<w:docDefaults>").count(),
+        1,
+        "no second defaults block: {styles}"
+    );
+    let properties = defaults
+        .child("rPrDefault")
+        .and_then(|default| default.child("rPr"))
+        .expect("default run properties");
+    let fonts = properties.child("rFonts").expect("fonts");
+    let fonts = fonts.slice(&styles);
+    assert!(fonts.contains("w:ascii=\"Times New Roman\""), "{fonts}");
+    assert!(fonts.contains("w:hAnsi=\"Times New Roman\""), "{fonts}");
+    assert!(fonts.contains("w:cs=\"Times New Roman\""), "{fonts}");
+    assert!(fonts.contains("w:eastAsia=\"宋体\""), "{fonts}");
+    assert!(!fonts.contains("Theme"), "theme fonts are gone: {fonts}");
+    assert!(!fonts.contains("minorHAnsi"), "{fonts}");
+    assert!(
+        properties
+            .child("sz")
+            .expect("size")
+            .slice(&styles)
+            .contains("w:val=\"24\""),
+        "{styles}"
+    );
+    assert!(
+        properties
+            .child("szCs")
+            .expect("complex script size")
+            .slice(&styles)
+            .contains("w:val=\"24\""),
+        "{styles}"
+    );
+    assert!(
+        properties
+            .child("lang")
+            .expect("other properties stay")
+            .slice(&styles)
+            .contains("w:val=\"en-US\""),
+        "{styles}"
+    );
+}
+
+#[test]
+fn a_style_table_without_defaults_gains_them_first() {
+    let styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:style w:type=\"paragraph\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+</w:styles>";
+    let styles = styles_after_layout(styles);
+    let root = xml::parse(&styles).expect("a style table");
+    let defaults = root.child("docDefaults").expect("document defaults");
+    assert_eq!(
+        root.children.first().map(|child| child.name.as_str()),
+        Some("docDefaults"),
+        "defaults come before every style: {styles}"
+    );
+    assert_eq!(root.children_named("docDefaults").count(), 1, "{styles}");
+    let properties = defaults
+        .child("rPrDefault")
+        .and_then(|default| default.child("rPr"))
+        .expect("default run properties");
+    let fonts = properties.child("rFonts").expect("fonts").slice(&styles);
+    assert!(fonts.contains("w:ascii=\"Times New Roman\""), "{fonts}");
+    assert!(fonts.contains("w:eastAsia=\"宋体\""), "{fonts}");
+}
+
+#[test]
+fn defaults_without_a_run_properties_block_gain_one() {
+    let styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:docDefaults><w:pPrDefault/></w:docDefaults>\
+<w:style w:type=\"paragraph\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+</w:styles>";
+    let styles = styles_after_layout(styles);
+    let root = xml::parse(&styles).expect("a style table");
+    let defaults = root.child("docDefaults").expect("document defaults");
+    assert_eq!(
+        defaults.children.first().map(|child| child.name.as_str()),
+        Some("rPrDefault"),
+        "run properties come before paragraph properties: {styles}"
+    );
+    let properties = defaults
+        .child("rPrDefault")
+        .and_then(|default| default.child("rPr"))
+        .expect("default run properties");
+    assert!(
+        properties
+            .child("rFonts")
+            .expect("fonts")
+            .slice(&styles)
+            .contains("w:eastAsia=\"宋体\""),
+        "{styles}"
+    );
+    assert!(
+        defaults.child("pPrDefault").is_some(),
+        "the paragraph defaults stay: {styles}"
+    );
+}
+
+#[test]
+fn a_run_properties_block_without_properties_gains_them() {
+    let styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:docDefaults><w:rPrDefault></w:rPrDefault></w:docDefaults>\
+<w:style w:type=\"paragraph\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+</w:styles>";
+    let styles = styles_after_layout(styles);
+    let root = xml::parse(&styles).expect("a style table");
+    let properties = root
+        .child("docDefaults")
+        .and_then(|defaults| defaults.child("rPrDefault"))
+        .and_then(|default| default.child("rPr"))
+        .expect("default run properties");
+    assert!(
+        properties
+            .child("rFonts")
+            .expect("fonts")
+            .slice(&styles)
+            .contains("w:ascii=\"Times New Roman\""),
+        "{styles}"
+    );
+    assert!(
+        properties
+            .child("sz")
+            .expect("size")
+            .slice(&styles)
+            .contains("w:val=\"24\""),
+        "{styles}"
+    );
+}
+
+#[test]
+fn an_empty_defaults_element_is_opened_for_the_fonts() {
+    let styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:docDefaults/>\
+<w:style w:type=\"paragraph\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+</w:styles>";
+    let styles = styles_after_layout(styles);
+    assert!(!styles.contains("<w:docDefaults/>"), "{styles}");
+    let root = xml::parse(&styles).expect("a style table");
+    let defaults = root.child("docDefaults").expect("document defaults");
+    assert_eq!(
+        defaults.children.first().map(|child| child.name.as_str()),
+        Some("rPrDefault"),
+        "{styles}"
+    );
+    let properties = defaults
+        .child("rPrDefault")
+        .and_then(|default| default.child("rPr"))
+        .expect("default run properties");
+    assert!(
+        properties
+            .child("rFonts")
+            .expect("fonts")
+            .slice(&styles)
+            .contains("w:eastAsia=\"宋体\""),
+        "{styles}"
+    );
+}
+
 #[test]
 fn section_numbering_resets_at_each_heading_two() {
     let preset = preset_with(mt_docx_layout::preset::EquationNumbering::Section, 1);
