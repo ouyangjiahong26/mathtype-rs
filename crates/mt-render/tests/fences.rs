@@ -48,6 +48,22 @@ fn fence_metrics() -> Option<FaceMetrics> {
     Some(metrics)
 }
 
+/// Metrics whose text face draws the double bar shorter than MathType's floor, or a skipped test.
+///
+/// The double bar is a plain character rather than a piece of the Symbol face. The tests below
+/// check that it is stretched up to the floor, which only happens with a face whose glyph is
+/// shorter than the floor: Latin Modern's bar already reaches further, so it is skipped.
+fn short_double_bar_metrics() -> Option<FaceMetrics> {
+    let metrics = FaceMetrics::load();
+    let extent =
+        metrics.height('\u{2016}', Font::Upright) + metrics.depth('\u{2016}', Font::Upright);
+    if extent >= mt_layout::constants::DOUBLE_BAR_MIN_EXTENT {
+        eprintln!("skipping: the text face draws the double bar {extent} em tall");
+        return None;
+    }
+    Some(metrics)
+}
+
 /// With no tall-piece face at all, the preview is the compiled-in Latin Modern Math.
 fn latin_metrics() -> FaceMetrics {
     FaceMetrics::parse(MATH_FONT, 0).expect("Latin Modern Math parses")
@@ -151,6 +167,81 @@ fn a_fraction_fence_is_fitted_to_the_fraction_it_covers() {
             '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}' | '\u{F0F6}' | '\u{F0F7}' | '\u{F0F8}'
         )),
         "the parenthesis is assembled from its own pieces: {pieces:?}"
+    );
+}
+
+/// A short body keeps MathType's floor for the expanded double bar, and a tall one still fits.
+#[test]
+fn a_short_double_bar_keeps_math_types_height() {
+    let Some(metrics) = short_double_bar_metrics() else {
+        return;
+    };
+    let short = layout(&Math::new(body(1)), &metrics, &style(12.0));
+    let tree = layout(&fenced(Delim::DoubleBar, 1), &metrics, &style(12.0));
+    let extent = tree.height() + tree.depth();
+    // The text glyph is 0.694 em, which is what the fence used to draw; the expanded double bar
+    // MathType draws is 0.78 em at the smallest size it uses.
+    assert!(
+        extent >= 0.75 * 12.0,
+        "the double bar is {extent} pt tall, the body {}",
+        short.height() + short.depth()
+    );
+    assert!(
+        (tree.height() - short.height() - (tree.depth() - short.depth())).abs() < 1e-9,
+        "the floor is shared above and below the body"
+    );
+
+    let tall = layout(&Math::new(body(3)), &metrics, &style(12.0));
+    let tree = layout(&fenced(Delim::DoubleBar, 3), &metrics, &style(12.0));
+    assert!(
+        tall.height() + tall.depth() > 0.78 * 12.0,
+        "three rows reach past the floor"
+    );
+    // A face with taller prepared shapes may overshoot, but the bar always covers its body.
+    assert!(tree.height() >= tall.height());
+    assert!(tree.depth() >= tall.depth());
+}
+
+/// Two plain parallel signs, the way a reader keeps `\|x\|`, get the same floor as the fence.
+#[test]
+fn a_pair_of_parallel_signs_keeps_math_types_height() {
+    let Some(metrics) = short_double_bar_metrics() else {
+        return;
+    };
+    let tree = layout(
+        &Math::new(Node::row([
+            Node::symbol('\u{2016}', Class::Open),
+            Node::variable('a'),
+            Node::symbol('\u{2016}', Class::Close),
+        ])),
+        &metrics,
+        &style(12.0),
+    );
+    let mut signs = Vec::new();
+    tree.visit(&mut |node| {
+        if let LBox::Glyph { ch, y, yscale, .. } = node {
+            if *ch == '\u{2016}' {
+                signs.push((*y, *yscale));
+            }
+        }
+    });
+    assert_eq!(signs.len(), 2, "both signs are drawn: {signs:?}");
+    let plain = (metrics.height('\u{2016}', Font::Upright)
+        + metrics.depth('\u{2016}', Font::Upright))
+        * 12.0;
+    for (_, yscale) in &signs {
+        assert!(
+            yscale * plain >= 0.75 * 12.0,
+            "the sign is drawn {} pt tall, the plain glyph {plain}",
+            yscale * plain
+        );
+    }
+    // A sign stretched about its baseline reaches as far as the floor asks, whatever ink the
+    // face puts below the baseline.
+    assert!(
+        tree.height() + tree.depth() >= 0.75 * 12.0,
+        "the row is {} pt tall",
+        tree.height() + tree.depth()
     );
 }
 

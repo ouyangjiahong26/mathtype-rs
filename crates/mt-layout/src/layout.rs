@@ -594,27 +594,36 @@ fn edge_chars(node: &Node) -> Option<((char, Class), (char, Class))> {
 // Leaves
 // -------------------------------------------------------------------------------------------
 
-/// Lay one glyph of the tree: `ch` in the already-resolved face `font`.
+/// Lay one glyph of the tree, stretched vertically until its ink is at least `min_extent` points
+/// tall.
 ///
 /// The codepoint moves to the mathematical alphanumeric variant of the face, so the glyph the
-/// metrics measure is the glyph the box draws.
-fn glyph_leaf(ch: char, font: Font, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
+/// metrics measure is the glyph the box draws. The stretch is about the glyph's baseline, so the
+/// strokes keep their weight and only the ink reaches further above and below the line. A glyph
+/// already that tall is drawn as it is.
+fn glyph_leaf_at_least(ch: char, font: Font, ctx: &Ctx, ox: f64, oy: f64, min_extent: f64) -> Laid {
     let size = ctx.size();
     let ch = math_variant(ch, font);
     let advance = ctx.metrics.advance(ch, font) * size;
     let height = ctx.metrics.height(ch, font) * size;
     let depth = ctx.metrics.depth(ch, font) * size;
+    let extent = height + depth;
+    let yscale = if extent > 0.0 && extent < min_extent {
+        min_extent / extent
+    } else {
+        1.0
+    };
     let glyph = Box::Glyph {
         ch,
         font,
         x: ox,
         y: oy,
         size,
-        yscale: 1.0,
+        yscale,
         xscale: 1.0,
         variant: 0,
     };
-    let mut laid = leaf(glyph, advance, height, depth);
+    let mut laid = leaf(glyph, advance, height * yscale, depth * yscale);
     laid.italic_correction = ctx.metrics.italic_correction(ch, font) * size;
     laid
 }
@@ -625,7 +634,14 @@ fn layout_char(character: Char, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
             .fonts
             .resolve(character.ch, character.class, character.font)
     });
-    glyph_leaf(character.ch, font, ctx, ox, oy)
+    // A parallel sign is drawn by MathType's expansion face as a prepared glyph taller than the
+    // plain character, so the character keeps that floor even on its own.
+    let min_extent = if is_double_bar_ch(character.ch) {
+        ctx.em(DOUBLE_BAR_MIN_EXTENT)
+    } else {
+        0.0
+    };
+    glyph_leaf_at_least(character.ch, font, ctx, ox, oy, min_extent)
 }
 
 fn layout_text(run: &TextRun, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
@@ -660,7 +676,7 @@ fn text_leaf(chars: impl Iterator<Item = char>, font: Font, ctx: &Ctx, ox: f64, 
                 pen += kern;
             }
         }
-        let laid = glyph_leaf(ch, font, ctx, pen, oy);
+        let laid = glyph_leaf_at_least(ch, font, ctx, pen, oy, 0.0);
         pen += laid.w;
         height = height.max(laid.h);
         depth = depth.max(laid.d);
@@ -903,14 +919,23 @@ struct DelimiterFit {
 /// without pieces falls back to a stretched base glyph, which is the path a preview without the
 /// face takes.
 ///
+/// A double bar is the exception among the glyph-only delimiters: MathType draws its decorations
+/// as prepared expansion glyphs, so the bar keeps a floor taller than the plain character even
+/// when the material it encloses is short.
+///
 /// An opening delimiter assembled from pieces starts its ink on the left bearing the base glyph
 /// declares, and keeps it when a negative space pulls the cell left; a closing delimiter keeps
 /// the placement its pieces declare. The cell keeps the assembly's advance either way.
 fn delimiter(ctx: &Ctx, delim: Delim, ch: char, font: Font, fit: DelimiterFit) -> Delimiter {
     let size = ctx.size();
-    if fit.need > base_extent(ctx, ch, font) {
+    let need = if is_double_bar_ch(ch) {
+        fit.need.max(ctx.em(DOUBLE_BAR_MIN_EXTENT))
+    } else {
+        fit.need
+    };
+    if need > base_extent(ctx, ch, font) {
         let face = crate::fences::face_of(ch);
-        if let Some(assembly) = crate::fences::assemble(ctx.metrics, face, ch, fit.need / size) {
+        if let Some(assembly) = crate::fences::assemble(ctx.metrics, face, ch, need / size) {
             let height = assembly.height * size;
             let shift = if fit.opening {
                 ctx.metrics
@@ -929,12 +954,12 @@ fn delimiter(ctx: &Ctx, delim: Delim, ch: char, font: Font, fit: DelimiterFit) -
             );
         }
         if matches!(delim, Delim::Angle | Delim::Custom('\u{27E8}' | '\u{27E9}')) {
-            if let Some(stroked) = angle_stroke(ctx, ch, font, fit.need, fit.centre, fit.x, fit.y) {
+            if let Some(stroked) = angle_stroke(ctx, ch, font, need, fit.centre, fit.x, fit.y) {
                 return stroked;
             }
         }
     }
-    let fitted = fit_glyph(ctx, ch, font, fit.need);
+    let fitted = fit_glyph(ctx, ch, font, need);
     let offset = align_centre(&fitted, fit.centre);
     let (height, depth) = fitted_extents(&fitted, offset);
     Delimiter {
@@ -980,6 +1005,11 @@ fn assembled(
         depth: ink_top + height,
         assembled: true,
     }
+}
+
+/// Whether `ch` draws a double bar, the one delimiter MathType expands as a whole glyph.
+fn is_double_bar_ch(ch: char) -> bool {
+    matches!(ch, '\u{2016}' | '\u{2225}')
 }
 
 /// The height in points of `ch` at its base shape, without variants or stretching.
