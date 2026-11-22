@@ -1,6 +1,6 @@
 # GLOSSARY.md
 
-面向公式编辑器的领域词汇与代码地图。提到领域概念时按这里的用词。
+面向公式编辑器的领域词汇与代码位置。提到领域概念时按这里的用词。crate 划分见 `docs/architecture.md`。
 
 ## 项目
 
@@ -54,30 +54,8 @@ MathType 的功能面与文档互通能力。
 | 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零 | `mt-numbering` |
 | 交叉引用 (cross-reference) | 指向编号书签 `_RefMTEqN` 的 REF 域（\h 超链接），编号变化后更新域同步 | `mt-numbering` |
 
-## crate 地图
-
-| crate | 职责 |
-| --- | --- |
-| `mt-core` | 公式树、槽位访问、路径导航。所有其它 crate 的共同契约 |
-| `mt-tex` | LaTeX 源码 ⇄ 公式树 |
-| `mt-mathml` | Presentation MathML ⇄ 公式树 |
-| `mt-omml` | Office 原生公式 ⇄ 公式树 |
-| `mt-mtef` | 嵌入对象数据流与偏好预设的读写 |
-| `mt-docx` | .docx 容器读写与轻索引：定位段落/公式/嵌入对象/图片，替换与插入，未触碰部件原样写回 |
-| `mt-docx-layout` | 样张版式的文本格式与文档级重排：章节表格、标题与正文、页面与页码、公式编号、题注、参考文献 |
-| `mt-html` | .docx → 网页导出：结构映射为 HTML，公式为行内 MathML（或 PNG），图片入 media/ 目录或 data URI 内嵌 |
-| `mt-style-preset` | 样式预设的文本格式、内置预设，与 `LayoutStyle`、MTEF 偏好的互转 |
-| `mt-batch` | 文档级批量转换：枚举全篇公式、预览统计、逐项转换（清单/导出/替换三种模式）、失败逐项记录、中止回调 |
-| `mt-numbering` | 公式编号与交叉引用：SEQ/MACROBUTTON/REF 域生成、编号段落组装、章/节复位域、编号设置持久化、已有编号枚举 |
-| `mt-layout` | 公式树 → 带位置的盒子树；字形度量抽象；间距表与字体槽可由预设注入 |
-| `mt-render` | 盒子树 → 屏幕 / PNG / SVG / EPS / EMF |
-| `mt-edit` | 编辑模型：光标导航、模板插入、撤销、面板内容 |
-| `apps/mathtype` | 桌面编辑器；同一份二进制还提供转换命令行与回环 HTTP 转换接口（供宿主加载项调用） |
-| `apps/ole-server` | 嵌入对象服务器：宿主双击激活与保存写回（ADR 0002 为准） |
-| `apps/word-addin` | Word 加载项：在文档里插入/转换公式 |
-| `apps/wps-addin` | WPS 加载项：命令面为 Word 子集——插入（OLE 或图片）、编辑公式对象（双击或按钮，经桥 /activate 拉起编辑器）、转 LaTeX、导出 PNG、批量转换、导出网页、公式编号、交叉引用、检查转换服务 |
-
 ## 相关文档
 
-- `docs/agents/domain.md` — 领域文档的读取方式
-- `docs/adr/` — 已确立的架构决策
+- `docs/architecture.md`：架构、crate 地图、格式互通与宿主集成
+- `docs/agents/domain.md`：领域文档的读取方式
+- `docs/adr/`：已确立的架构决策

@@ -1,0 +1,133 @@
+# 命令行
+
+`mathtype-rs` 不给参数时启动图形编辑器，给参数时执行一次命令。安装见 [README](../README.md)，架构见 [architecture.md](architecture.md)。
+
+## 单次转换
+
+给公式文本就做一次转换：
+
+```bash
+mathtype-rs '\frac{a}{b}' --to omml
+```
+
+```xml
+<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>
+```
+
+```bash
+mathtype-rs '\sqrt{x^2+1}' --to mathml
+```
+
+```xml
+<m:math xmlns:m="http://www.w3.org/1998/Math/MathML" display="block"><m:mrow><m:msqrt><m:mrow><m:msup><m:mi>x</m:mi><m:mn>2</m:mn></m:msup><m:mo>+</m:mo><m:mn>1</m:mn></m:mrow></m:msqrt></m:mrow></m:math>
+```
+
+`--to` 接受 `latex`、`mathml`、`omml`、`mtef`、`svg`、`png`、`eps`，省略时默认 `svg`。`--from` 省略时按输入推断，`--in` 与 `--out` 从文件读写。`--size` 设全尺寸点数（默认 18），`--scale` 设 PNG 的每点设备像素（默认 3）：
+
+```bash
+mathtype-rs '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
+```
+
+18 磅、每点 3 设备像素时，PNG 的像素尺寸随本机可用的预览字体变化。`--help` 打印完整用法。`svg` 与 `png`、`emf`、`eps` 一样以字形轮廓输出，不含 `<text>` 文本节点，依赖文本节点的下游脚本需要调整。
+
+## 字体与字形来源
+
+预览的变量、正文用本机的 Times New Roman，无衬线、等宽、符号、补充记号分别用 Arial、Courier New、Symbol、MT Extra，汉字用宋体（或本机的 Noto CJK 等中文面），Fences 留作 MTEF 里以 typeface 22 记录的字符所用，手写体、双线体、哥特体用 MathType 的 Euclid 字母面，公式流里以显式字体定义命名的 Euclid、Euclid Symbol、Euclid Extra 各用同名字面。`assets/fonts/mathtype/` 里是仓库自带的五个 Euclid 字母面，其余字面从 `MATHTYPE_RS_FONT_DIR` 目录或本机字体目录读取，取不到时回退 Latin Modern Math 及其自带的数学字母变体字形。
+设置 `MATHTYPE_RS_FONT_DIR` 指向存放字体的目录可覆盖对应字面。
+字母面为 `eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`，正文为 `times.ttf`、`timesi.ttf`、`timesbd.ttf`、`timesbi.ttf`，无衬线为 `arial.ttf`、`ariali.ttf`、`arialbd.ttf`、`arialbi.ttf`，汉字为 `simsun.ttc` 或 `simsun.ttf`，另有 `cour.ttf`、`symbol.ttf`、`mtextra.ttf`、`fences.ttf`，Euclid 为 `euclid.ttf`、`euclidi.ttf`、`euclidb.ttf`、`euclidbi.ttf`，Euclid Symbol 为 `eucsym.ttf`、`eucsymi.ttf`、`eucsymb.ttf`、`eucsymbi.ttf`，Euclid Extra 为 `euextra.ttf`、`euextrab.ttf`。目录里没有汉字面时，按字体族查本机的宋体、Noto CJK、Source Han Serif、PingFang、Songti，字体集合按序号取简体中文面。
+目录里同时有 ViewPlus 的 `Tiger.ttf`、`Symbol Tiger.ttf`、`Mt Extra Tiger.ttf` 时，它们分别取代 Fences、Symbol、MT Extra 三个槽位的字面。这三款只在目录里选择，本机安装的同名字体不会被自动取用，`--font-report` 把它们标为替身。
+文件名大小写不敏感，缺少的文件只影响对应字面。PNG、SVG、EMF 与宿主预览共用一套字形，编辑器画布不受这些设置影响，仍用 Latin Modern 绘制。
+运算符、关系符与大运算符按 MathType 的规则从符号编码对应的面绘制，与嵌入对象用同一套判定，不受公式树里字体的影响。Symbol 编码有位置的字符从 Symbol 面取字形。Symbol 编码缺位而 MT Extra 编码有位置的符号（`ℓ`、`ℏ`、`∓`）从 MT Extra 面取字形。两套编码都没有位置的符号按 Symbol 面处理，取不到字形时回退正文字面与 Latin Modern Math。MathType 存进 MT Extra 的字母面字符（`ℝ`、`ℤ`、`ℂ`、`ℚ`、`ℕ`）也从该面取，该面没有的字形仍从 Euclid 字母面取，最后回退 Latin Modern Math。
+超过字形高度的圆括号、方括号与大括号用 Symbol 字面的扩展字形（从 `U+F0E6` 起）拼装，竖线、底括号、上括号与根号用 `fences.ttf` 的部件。取不到对应字面时退回纵向拉伸。角括号没有部件，不论有没有这些字面都按 MathType 的画法画成两笔直线。
+
+要与 MathType 出图字形一致，正文需要正版 Times New Roman 四种样式，无衬线需要正版 Arial 四种样式，另有正版 Courier New、Symbol、MT Extra、宋体、Fences、五个 Euclid 字母面，公式流里出现 Euclid、Euclid Symbol、Euclid Extra 的字体定义时还需要这三个家族。改名为 Times New Roman 的度量兼容替身能通过家族名检查，字形与 MathType 不同，例如 TeX Gyre Termes 斜体被当作 Times New Roman 斜体时，`φ`、`δ` 的轮廓会变。
+`mathtype-rs --font-report` 逐槽位列出实际使用的文件、来源、family、subfamily、版本、PostScript 名与 units per em，并标出缺失的槽位与替身字体：
+
+```bash
+mathtype-rs --font-report
+```
+
+字体运行时加载的设计取舍见 [ADR 0004](adr/0004-euclid-fonts-at-runtime.md)。
+
+## 文档级批处理
+
+```bash
+mathtype-rs batch-convert doc.docx --to latex --mode export --out out/
+mathtype-rs batch-convert doc.docx --to omath --mode replace --json
+mathtype-rs batch-convert doc.docx --to ole --mode replace
+```
+
+`--mode` 取 `report`（默认，只出清单与统计，不改文档）、`export`（逐项产出文件，不改文档）、`replace`（文档内替换，默认写 `<名>-converted.docx`）。`--to` 取 `latex`、`mathml`、`omath`、`png`、`ole`。`ole` 把公式写成 MathType 嵌入对象，只适用于 `report` 与 `replace`。新建对象使用 `Equation.DSMT4`，按当前样式与 DPI 渲染 PNG 预览，并写入形状尺寸。行内对象所在的 run 按公式基线偏移下移，与行内图片一致。原位置已是嵌入对象时保留原预览、尺寸与垂直位置。`--dpi`（默认 300）与 `--size`（默认 12 磅）设预览图的分辨率与排版磅值。`--out` 在 `replace` 下是输出 docx 路径，在 `report` 与 `export` 下是输出目录（默认 `<名>-batch`）。`--dry-run` 只打印预览统计，`--json` 额外写出机器可读的 `report.json`。单条公式失败只逐项记录并回调，不中断整篇。
+
+## LaTeX 到 docx
+
+完整教程见 <https://mathtype-rs-ffc9f2.pages.jihulab.net>，源文件是 [tutorial/latex-to-docx.html](tutorial/latex-to-docx.html)。站点访问级别为 private，打开需要登录有仓库权限的极狐账号。教程讲四个阶段的分工、产物结构、字体来源与当前边界，参数与预设键仍以本节为准。
+
+```bash
+mathtype-rs docx main.tex -o out.docx --preset school-thesis \
+  --bibliography refs.bib --csl templates/gb-t-7714-2015-numeric.csl
+```
+
+`\input` 按主文件所在目录递归展开，封面环境、目录、分页与参考文献命令在交给 pandoc 前去掉，`\diffmark` 改写成 `\hl`。pandoc 默认用 `--from=latex --to=docx --citeproc`，二进制用 `--pandoc` 指定，找不到或执行失败时命令以非零退出并给出原因。
+
+带 `--preset` 时先按预设重排 pandoc 产物，再把 Office 公式换成 `Equation.DSMT4` 嵌入对象。版式阶段完成章节表格、标题与正文字体字号、页面与页码、行间公式编号、题注 `SEQ` 域、参考文献位置。公式阶段完成对象的 OLE 簿记流与预览图，预览按 600 dpi 渲染、公式 12 磅。文档没有公式时照常写出并说明跳过公式阶段。
+
+`--preset` 取内置名 `school-thesis` 或一个 INI 文件。文件只写要覆盖的字段，其余沿用内置值。长度带单位 `cm`、`pt` 或 `twips`，缩进按字符计，行距按倍数计。未知段或未知键报错并指出行号。
+
+| 节 | 键 | 含义 |
+| --- | --- | --- |
+| `[meta]` | `name` | 预设名 |
+| `[page]` | `width`、`height`、`top`、`bottom`、`left`、`right` | 页面尺寸与页边距 |
+| `[page]` | `footer` | `page` 放居中 `PAGE` 域，`none` 不放 |
+| `[text]` | `west`、`east` | 正文西文与中文字体 |
+| `[text]` | `size`、`line-spacing`、`first-line` | 正文字号、行距、首行缩进字符数 |
+| `[heading-1]` 至 `[heading-5]` | `west`、`east`、`size`、`bold`、`italic` | 各级标题字体与字形 |
+| `[heading-1]` 至 `[heading-5]` | `align`、`line-spacing`、`first-line` | 对齐、行距、首行缩进字符数 |
+| `[heading-1]` 至 `[heading-5]` | `space-before-lines`、`space-after-lines` | 段前段后行数 |
+| `[heading-1]` 至 `[heading-5]` | `numbering` | `chinese`、`chinese-paren`、`arabic-dot`、`arabic-paren`、`arabic-paren-close`、`none` |
+| `[chapter]` | `start` | 第一章序号，样张从 3 起 |
+| `[chapter]` | `border`、`separator`、`content-border` | 外框、标题分隔线、内容表格框线宽度 |
+| `[chapter]` | `content-size` | 内容表格字号 |
+| `[chapter]` | `min-body-row`、`title-row`、`page-break-allowance` | 内容行最小高度、标题行占用、分页余量 |
+| `[caption]` | `figure`、`table` | 图题与表题的标签 |
+| `[bibliography]` | `chapter`、`heading`、`hanging` | 参考文献所属章、标题文字、悬挂缩进字符数 |
+| `[macros]` | 任意宏名 | 值为替换文本，提交 pandoc 前把 `\宏名` 换掉 |
+| `[strip]` | `environments`、`commands` | 提交 pandoc 前删掉的环境与命令，逗号分隔 |
+| `[pandoc]` | `binary`、`args` | pandoc 可执行文件与额外参数，额外参数接在默认 `--from=latex --to=docx --citeproc` 之后，参数可用双引号包含空格 |
+| `[compat]` | `mode` | 兼容模式，样张为 15，对应 Word 2013 |
+
+## 公式编号与交叉引用
+
+```bash
+mathtype-rs number doc.docx --style chapter --side right
+mathtype-rs crossref doc.docx --to 2
+```
+
+编号写进右侧（或左侧）制表位上的域，`--at N` 只编第 N 条。`--style` 取 `plain`、`chapter`、`section`、`paragraph`，`--side` 取 `right` 或 `left`。引用写成指向编号书签的 REF 域，编号变化后更新域即同步，`--to latest` 指向最近一个编号。两条命令都用 `--out` 指定输出路径。
+
+## 网页导出
+
+```bash
+mathtype-rs export-html doc.docx web/ --script=katex --math=mathml
+```
+
+`--script` 取 `none`、`mathjax`、`katex`，`--math` 取 `mathml` 或 `image`。
+
+## 剪贴板互通
+
+```bash
+mathtype-rs clip-copy '\int_0^1 x^2 dx'
+mathtype-rs clip-paste
+```
+
+`clip-copy` 把公式以 MTEF、HTML、LaTeX、PNG 四种形式写进剪贴板，宿主按自己的能力挑一种粘贴。`clip-paste` 读回剪贴板里的公式并输出 LaTeX。
+
+## 转换桥
+
+```bash
+mathtype-rs --serve 8760
+# POST /convert?from=latex&to=omml
+# GET  /health
+```
+
+只绑定回环地址，随进程退出而结束，供不能启动进程的宿主加载项调用，与命令行共用同一套转换实现。宿主侧怎么接见 [architecture.md](architecture.md) 的宿主集成一节。
