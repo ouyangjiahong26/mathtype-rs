@@ -1,37 +1,83 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Custom ribbon for the WPS 文字 add-in. WPS parses this file, builds the tab,
      and dispatches each button's onAction to the like-named global function in main.js.
-     Grouping follows MathType's tab: the four insert forms first, then the numbering
-     resets, then editing and conversion, then document-level operations, then the
-     bridge probe. -->
+     Buttons get their icon from GetImage in main.js: WPS's image attribute only names
+     built-in icons, so custom artwork is returned as a path into images/.
+     Grouping follows MathType's tab: the four insert forms first, then numbering,
+     then editing and conversion, then document-level operations, then the bridge probe. -->
 <customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui" onLoad="OnAddinLoad">
   <ribbon startFromScratch="false">
     <tabs>
       <tab id="MathTypeRsTab" label="MathType-rs">
         <group id="MathTypeRsInsertGroup" label="插入公式">
-          <button id="btnInsertInline" label="内联公式" onAction="OnInsertInline" size="large"/>
-          <button id="btnInsertDisplay" label="显示公式" onAction="OnInsertDisplay" size="large"/>
-          <button id="btnInsertNumberedRight" label="右编号公式" onAction="OnInsertNumberedRight" size="large"/>
-          <button id="btnInsertNumberedLeft" label="左编号公式" onAction="OnInsertNumberedLeft" size="large"/>
+          <button id="btnInsertInline" label="内联公式" size="large"
+                  onAction="OnInsertInline" getImage="GetImage"
+                  screentip="在光标处插入行内公式"
+                  supertip="打开公式编辑器输入公式，以内联对象插入光标所在段落。双击对象可再次编辑。"/>
+          <button id="btnInsertDisplay" label="显示公式" size="large"
+                  onAction="OnInsertDisplay" getImage="GetImage"
+                  screentip="插入独立成段的公式"
+                  supertip="打开公式编辑器输入公式，在光标所在段落之后新建一段插入，公式独占一行。"/>
+          <button id="btnInsertNumberedRight" label="右编号公式" size="large"
+                  onAction="OnInsertNumberedRight" getImage="GetImage"
+                  screentip="插入右侧带编号的公式"
+                  supertip="打开公式编辑器输入公式，公式与右侧编号放在新的一段，编号由 SEQ 域生成。"/>
+          <button id="btnInsertNumberedLeft" label="左编号公式" size="large"
+                  onAction="OnInsertNumberedLeft" getImage="GetImage"
+                  screentip="插入左侧带编号的公式"
+                  supertip="打开公式编辑器输入公式，左侧编号与公式放在新的一段，编号由 SEQ 域生成。"/>
         </group>
         <group id="MathTypeRsNumberingGroup" label="编号">
-          <button id="btnNextChapter" label="下一章" onAction="OnInsertChapterBreak" size="large"/>
-          <button id="btnNextSection" label="下一节" onAction="OnInsertSectionBreak" size="large"/>
+          <button id="btnInsertChapterBreak" label="下一章"
+                  onAction="OnInsertChapterBreak" getImage="GetImage"
+                  screentip="插入章复位域"
+                  supertip="在光标处插入复位域：章计数加一，公式计数清零，之后更新域时编号按新章重排。"/>
+          <button id="btnInsertSectionBreak" label="下一节"
+                  onAction="OnInsertSectionBreak" getImage="GetImage"
+                  screentip="插入节复位域"
+                  supertip="在光标处插入复位域：节计数加一，公式计数清零，之后更新域时编号按新节重排。"/>
+          <button id="btnCrossReference" label="交叉引用"
+                  onAction="OnCrossReference" getImage="GetImage"
+                  screentip="引用最近一个编号"
+                  supertip="在光标处插入指向最近一个公式编号的 REF 域（超链接）。编号变化后更新域即同步。"/>
+          <button id="btnNumberEquations" label="公式编号设置"
+                  onAction="OnNumberEquations" getImage="GetImage"
+                  screentip="为整篇文档的公式编号"
+                  supertip="选择编号格式为纯序号、章.序号、章.节.序号或按标题重排，结果另存为 &lt;名&gt;-numbered.docx，原文档不变。"/>
         </group>
         <group id="MathTypeRsEditGroup" label="编辑与转换">
-          <button id="btnEditEquation" label="编辑公式" onAction="OnEditEquation" size="large"/>
-          <button id="btnCopyEquation" label="复制公式" onAction="OnCopyEquation" size="large"/>
-          <button id="btnEquationToLatex" label="转为 LaTeX" onAction="OnEquationToLatex" size="large"/>
-          <button id="btnExportPng" label="导出 PNG" onAction="OnExportPng" size="large"/>
+          <button id="btnEditEquation" label="编辑公式"
+                  onAction="OnEditEquation" getImage="GetImage"
+                  screentip="编辑选中的公式对象"
+                  supertip="把选中的公式对象交给公式编辑器，保存后写回文档。双击对象效果相同。"/>
+          <button id="btnCopyEquation" label="复制公式"
+                  onAction="OnCopyEquation" getImage="GetImage"
+                  screentip="复制选中的公式对象"
+                  supertip="把选中的公式写入系统剪贴板，可直接粘贴到其它程序。"/>
+          <button id="btnEquationToLatex" label="转为 LaTeX"
+                  onAction="OnEquationToLatex" getImage="GetImage"
+                  screentip="把选中的公式转换为 LaTeX"
+                  supertip="读取选区中的公式，写出等价的 LaTeX 源码替换选区。"/>
+          <button id="btnExportPng" label="导出 PNG"
+                  onAction="OnExportPng" getImage="GetImage"
+                  screentip="把选中的公式渲染成图片"
+                  supertip="把选区中的公式排版渲染为 PNG，写到文档所在目录。"/>
         </group>
         <group id="MathTypeRsDocumentGroup" label="文档">
-          <button id="btnNumberEquations" label="公式编号…" onAction="OnNumberEquations" size="large"/>
-          <button id="btnCrossReference" label="交叉引用…" onAction="OnCrossReference" size="large"/>
-          <button id="btnBatchConvert" label="批量转换…" onAction="OnBatchConvert" size="large"/>
-          <button id="btnExportHtml" label="导出网页" onAction="OnExportHtml" size="large"/>
+          <button id="btnBatchConvert" label="批量转换…"
+                  onAction="OnBatchConvert" getImage="GetImage"
+                  screentip="整篇文档的公式批量转换"
+                  supertip="读取整篇文档，把每个公式转换为 Office 原生公式（读取失败的公式对象跳过并记录），结果另存为 &lt;名&gt;-converted.docx。"/>
+          <button id="btnExportHtml" label="导出网页"
+                  onAction="OnExportHtml" getImage="GetImage"
+                  screentip="把文档导出为网页"
+                  supertip="把整个文档导出为网页目录：公式转为 MathML，图片写入 media/ 子目录，浏览器直接打开。"/>
         </group>
         <group id="MathTypeRsServiceGroup" label="服务">
-          <button id="btnCheckBridge" label="检查转换服务" onAction="OnCheckBridge" size="large"/>
+          <button id="btnCheckBridge" label="检查转换服务"
+                  onAction="OnCheckBridge" getImage="GetImage"
+                  screentip="检查本地转换服务"
+                  supertip="访问本地转换服务的 /health，确认公式转换服务已启动并能响应。"/>
         </group>
       </tab>
     </tabs>

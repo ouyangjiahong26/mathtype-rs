@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Acceptance test for the MathTypeRs WPS 文字 add-in.
@@ -51,10 +51,18 @@ Write-Host '=== 2. files and manifests ===' -ForegroundColor Cyan
 $ribbon = Join-Path $TargetDir 'ribbon.xml'
 $mainjs = Join-Path $TargetDir 'main.js'
 $jsmain = Join-Path $TargetDir 'js\main.js'
+$images = Join-Path $TargetDir 'images'
 foreach ($f in @($ribbon, $mainjs, $jsmain)) {
     if (Test-Path -LiteralPath $f) { Ok "exists: $f" } else { Fail "missing: $f" }
 }
 if (Test-Path -LiteralPath $LinkDir) { Ok "add-in link exists: $LinkDir" } else { Fail "missing add-in link: $LinkDir" }
+if (Test-Path -LiteralPath $images) {
+    $pngCount = @(Get-ChildItem -LiteralPath $images -Filter '*.png' -File -ErrorAction SilentlyContinue).Count
+    if ($pngCount -ge 15) { Ok "icon directory holds $pngCount PNG files: $images" }
+    else { Fail "icon directory holds only $pngCount PNG files: $images" }
+} else {
+    Fail "missing icon directory: $images"
+}
 
 foreach ($x in @($ribbon, (Join-Path $JsAddonsDir 'jsplugins.xml'))) {
     if (Test-Path -LiteralPath $x) {
@@ -63,6 +71,35 @@ foreach ($x in @($ribbon, (Join-Path $JsAddonsDir 'jsplugins.xml'))) {
     } else {
         Fail "missing manifest: $x"
     }
+}
+
+# The installed ribbon is the user-visible contract: five task groups in order, and every
+# button carries the tooltips and getImage hook that fill in its text and icon.
+try {
+    $doc = [xml](Get-Content -Raw -Encoding UTF8 -LiteralPath $ribbon)
+    $groups = @($doc.SelectNodes("//*[local-name()='group']"))
+    $actual = @($groups | ForEach-Object {
+        [string]$_.label + ':' + @($_.SelectNodes("./*[local-name()='button']")).Count
+    })
+    $expected = @('插入公式:4', '编号:4', '编辑与转换:4', '文档:2', '服务:1')
+    if (($actual -join '|') -eq ($expected -join '|')) {
+        Ok "ribbon groups: $($actual -join '，')"
+    } else {
+        Fail "ribbon groups differ: got '$($actual -join '，')', want '$($expected -join '，')'"
+    }
+    $incomplete = New-Object System.Collections.Generic.List[string]
+    foreach ($g in $groups) {
+        foreach ($b in @($g.SelectNodes("./*[local-name()='button']"))) {
+            $absent = @(@('label', 'screentip', 'supertip', 'getImage', 'onAction') | Where-Object { -not $b.GetAttribute($_) })
+            if ($absent.Count -gt 0) { $incomplete.Add("$($b.id) lacks $($absent -join '/')") | Out-Null }
+            $callback = $b.GetAttribute('getImage')
+            if ($callback -and $callback -ne 'GetImage') { $incomplete.Add("$($b.id) uses getImage '$callback'") | Out-Null }
+        }
+    }
+    if ($incomplete.Count -eq 0) { Ok 'every button has label, screentip, supertip, getImage and onAction' }
+    else { Fail "buttons with missing attributes: $($incomplete -join '; ')" }
+} catch {
+    Fail "could not read ribbon groups: $($_.Exception.Message)"
 }
 
 # jsplugins.xml must actually list this add-in with name, version and url.
@@ -87,6 +124,39 @@ if ($node) {
     & $node.Source --test (Join-Path $SourceDir 'main.test.js')
     if ($LASTEXITCODE -eq 0) { Ok 'main.js behaviour tests pass' }
     else { Fail 'main.js behaviour tests fail' }
+
+    # getImage names the icon file; resolve every button against the installed copy so a
+    # missing or renamed image fails here instead of showing a blank button in the ribbon.
+    $iconCheck = @'
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const dir = process.argv[2];
+const context = {};
+vm.runInNewContext(fs.readFileSync(path.join(dir, 'main.js'), 'utf8'), context);
+const ribbon = fs.readFileSync(path.join(dir, 'ribbon.xml'), 'utf8');
+const ids = [...ribbon.matchAll(/<button\b[^>]*\bid="([^"]+)"/g)].map((m) => m[1]);
+const missing = ids.filter((id) => {
+  const icon = context.GetImage({ Id: id });
+  return !icon || !fs.existsSync(path.join(dir, icon));
+});
+if (missing.length) {
+  console.error('buttons without an installed icon: ' + missing.join(', '));
+  process.exit(1);
+}
+console.log(ids.length + ' ribbon icons installed');
+'@
+    # A here-string passed through -e loses its double quotes in Windows PowerShell 5.1,
+    # so the check goes through a temporary file.
+    $iconCheckPath = [IO.Path]::GetTempFileName()
+    try {
+        Set-Content -LiteralPath $iconCheckPath -Value $iconCheck -Encoding UTF8
+        & $node.Source $iconCheckPath $TargetDir
+        if ($LASTEXITCODE -eq 0) { Ok 'every button icon is installed and resolvable' }
+        else { Fail 'one or more button icons are missing from the installed add-in' }
+    } finally {
+        Remove-Item -LiteralPath $iconCheckPath -Force -ErrorAction SilentlyContinue
+    }
 } else {
     Write-Warning 'node not found; skipping JavaScript checks'
 }

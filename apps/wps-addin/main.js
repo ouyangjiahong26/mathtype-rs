@@ -149,6 +149,35 @@ function writeBinaryFile(path, data) {
 // Ribbon callbacks
 // ---------------------------------------------------------------------------
 
+// Icons for the ribbon buttons. WPS's `image` attribute only names built-in
+// icons, so custom artwork reaches the ribbon through getImage, whose result is
+// a path relative to the add-in root. One 32x32 PNG serves both sizes WPS
+// draws: 32 px for large buttons and 16 px for normal ones.
+var RIBBON_ICONS = {
+  btnInsertInline: 'images/insert_inline.png',
+  btnInsertDisplay: 'images/insert_display.png',
+  btnInsertNumberedRight: 'images/insert_numbered_right.png',
+  btnInsertNumberedLeft: 'images/insert_numbered_left.png',
+  btnInsertChapterBreak: 'images/chapter_break.png',
+  btnInsertSectionBreak: 'images/section_break.png',
+  btnCrossReference: 'images/cross_reference.png',
+  btnNumberEquations: 'images/numbering_settings.png',
+  btnEditEquation: 'images/edit_equation.png',
+  btnCopyEquation: 'images/copy_equation.png',
+  btnEquationToLatex: 'images/to_latex.png',
+  btnExportPng: 'images/export_png.png',
+  btnBatchConvert: 'images/batch_convert.png',
+  btnExportHtml: 'images/export_html.png',
+  btnCheckBridge: 'images/check_bridge.png'
+};
+
+function GetImage(control) {
+  // WPS hands the control over with a capitalised Id; accept the lower-case
+  // spelling too, as some builds use it.
+  var id = control && (control.Id || control.id);
+  return RIBBON_ICONS[id] || '';
+}
+
 // Called once when WPS finishes loading the add-in's ribbon.
 // The single health probe issued here is the bridge log line that proves the
 // add-in was loaded.
