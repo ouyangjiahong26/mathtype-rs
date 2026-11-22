@@ -89,16 +89,18 @@ sequenceDiagram
     Note over E,S: 关闭窗口时选不保存即取消，对象保留原公式
 ```
 
-Linux 上宿主没有 COM 与类注册机制，双击第三方对象时不激活也不报错，进程内这条路走不通。替代方案是把编辑降级到文件级：加载项把文档路径与对象序号交给转换桥，桥直接读写 docx 部件，全程不调用宿主的保存，因此宿主不会重写整篇文档：
+Linux 上宿主没有 COM 与类注册机制，双击第三方对象时不激活也不报错，进程内这条路走不通。替代方案是把编辑降级到文件级：加载项把文档复制成临时副本，再把副本路径与对象序号交给转换桥，桥直接读写副本的 docx 部件，全程不调用宿主的保存，因此宿主不会重写整篇文档。原文档在编辑会话期间保持打开，只在写回时短暂关闭重开：
 
 ```mermaid
 sequenceDiagram
     participant W as WPS 加载项
     participant B as 转换桥 mathtype-rs --serve
-    participant D as docx 部件
-    W->>B: 提交选中的 LaTeX 或对象序号
-    B->>D: 读改对象流、预览图、形状尺寸
-    Note over W,D: 不调用宿主保存，关闭重开生效
+    participant C as 临时副本
+    W->>C: 复制原文档
+    W->>B: 提交副本路径与对象序号
+    B->>C: 读改对象流、预览图、形状尺寸
+    W->>W: 关闭原文档，副本写回，重新打开
+    Note over W,C: 编辑会话期间原文档保持打开，WPS 不停在开始页
 ```
 
 两条路径的取舍见 [ADR 0002](adr/0002-host-integration.md) 与 [ADR 0003](adr/0003-linux-host-integration.md)。Windows 侧插入、激活、回写与保存重开全链路通过（`apps/ole-server/verify.ps1` 9 步），WPS 侧激活仍需用户手动双击验证，实测结果见 [wps-activation-report.md](wps-activation-report.md)。

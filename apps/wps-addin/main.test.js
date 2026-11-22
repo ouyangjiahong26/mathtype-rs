@@ -42,8 +42,14 @@ function makeHost() {
     confirmed: 0,
     objectizeSawClosed: null,
     activateSawClosed: null,
+    activateUrl: null,
+    activatePath: null,
     requests: [],
     paragraphs: [{ Range: { Start: 0 } }],
+    files: { 'C:\\docs\\locked.docx': 'ORIGINAL' },
+    writes: [],
+    removed: [],
+    writeFails: null,
   };
   const equationShape = {
     OLEFormat: { ProgID: 'Equation.DSMT4' },
@@ -75,6 +81,26 @@ function makeHost() {
   const app = {
     DisplayAlerts: 1,
     ActiveDocument: doc,
+    Env: {
+      GetTempPath() {
+        return 'C:\\temp\\';
+      },
+    },
+    FileSystem: {
+      readAsBinaryString(path) {
+        if (!(path in state.files)) throw new Error('no such file: ' + path);
+        return state.files[path];
+      },
+      writeAsBinaryString(path, data) {
+        if (state.writeFails === path) throw new Error('cannot write ' + path);
+        state.writes.push({ path, data, closed: state.closed });
+        state.files[path] = data;
+      },
+      Remove(path) {
+        state.removed.push(path);
+        delete state.files[path];
+      },
+    },
     Selection: {
       Text: 'x',
       Paragraphs: {
@@ -398,47 +424,287 @@ test('keeps the document open and silent when the compose session is cancelled',
   assert.deepStrictEqual(host.state.alerts, [], 'a cancellation is not an error');
 });
 
-// The activation path hands the object to the desktop editor through the bridge
-// and the bridge rewrites the docx on disk, so the host must not hold the file
-// open for the whole session.
+// The activation path keeps the document open and lets the bridge edit a copy in
+// the temp directory. The add-in writes the copy back only after the session ends.
 
-function activateResponder(host, answer) {
+function activateResponder(host, answer, onActivate) {
   return (url) => {
     if (url.indexOf('/activate') >= 0) {
+      host.state.activateUrl = url;
       host.state.activateSawClosed = host.state.closed;
+      host.state.activatePath = parameterFrom(url, 'path');
+      if (onActivate) onActivate(host.state.activatePath);
       return answer;
     }
     return { status: 200, body: '{"ok":true}' };
   };
 }
 
+function parameterFrom(url, name) {
+  const match = new RegExp('[?&]' + name + '=([^&]*)').exec(url);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 async function flush() {
   for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
-test('closes the document before /activate and reopens it after the edit', async () => {
+// Writes the add-in made to the document itself, excluding the staged copy.
+function originalWrites(host) {
+  return host.state.writes.filter((write) => write.path === 'C:\\docs\\locked.docx');
+}
+
+test('edits a copy in the temp directory while the document stays open', async () => {
   const host = makeHost();
-  const context = load(host, activateResponder(host, { status: 200, body: '{"ok":true}' }));
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      host.state.copyAtActivate = host.state.files[copy];
+    })
+  );
   context.activateEquationObject(host.app, 1);
   await flush();
 
-  assert.strictEqual(host.state.activateSawClosed, true, 'the document is still open during /activate');
-  assert.strictEqual(host.state.reopened, 1, 'the document is reopened');
+  assert.strictEqual(host.state.activateSawClosed, false, 'the document is still open during /activate');
+  assert.match(host.state.activatePath, /^C:\\temp\\mathtype-rs-\d+\.docx$/);
+  assert.strictEqual(parameterFrom(host.state.activateUrl, 'out'), host.state.activatePath);
+  assert.strictEqual(host.state.copyAtActivate, 'ORIGINAL', 'the copy holds the document');
+  assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL', 'the original is untouched');
+});
+
+test('writes the edited copy back to the original path and reopens it once', async () => {
+  const host = makeHost();
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+    })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.deepStrictEqual(originalWrites(host), [
+    { path: 'C:\\docs\\locked.docx', data: 'EDITED', closed: true },
+  ]);
+  assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'EDITED');
+  assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
+  assert.strictEqual(host.state.reopened, 1);
   assert.strictEqual(host.state.openedPath, 'C:\\docs\\locked.docx');
   assert.deepStrictEqual(host.state.alerts, []);
 });
 
-test('reopens the document without a message when the editing session is cancelled', async () => {
+test('leaves the original untouched and open when the editing session is cancelled', async () => {
   const host = makeHost();
-  const context = load(host, activateResponder(host, { status: 200, body: '{"cancelled":true}' }));
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"cancelled":true}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+    })
+  );
   context.activateEquationObject(host.app, 1);
   await flush();
 
-  assert.strictEqual(host.state.reopened, 1, 'the document is reopened unchanged');
+  assert.strictEqual(host.state.closed, false, 'the document is never closed');
+  assert.strictEqual(host.state.reopened, 0, 'the document is never reopened');
+  assert.deepStrictEqual(originalWrites(host), [], 'nothing is written back');
+  assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL');
+  assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
   assert.deepStrictEqual(host.state.alerts, [], 'a cancellation is not an error');
 });
 
-test('reopens the document and reports a badly exited editor', async () => {
+test('asks before replacing edits typed into the document during the session', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+      host.app.ActiveDocument.Saved = false;
+    })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1, 'the write-back asks once');
+  assert.deepStrictEqual(originalWrites(host), []);
+  assert.strictEqual(host.state.closed, false, 'the document stays open');
+  assert.ok(!host.state.removed.includes(host.state.activatePath), 'the copy is kept');
+  assert.match(host.state.alerts[0], /编辑结果未写回/);
+  assert.ok(host.state.alerts[0].includes(host.state.activatePath));
+});
+
+test('writes back when the user accepts losing edits typed during the session', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+      host.app.ActiveDocument.Saved = false;
+    })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.deepStrictEqual(originalWrites(host), [
+    { path: 'C:\\docs\\locked.docx', data: 'EDITED', closed: true },
+  ]);
+  assert.strictEqual(host.state.reopened, 1);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('asks before replacing edits saved into the document during the session', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+      host.state.files['C:\\docs\\locked.docx'] = 'SAVED-EDIT';
+      host.app.ActiveDocument.Saved = true;
+    })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1, 'the saved edit is not discarded silently');
+  assert.deepStrictEqual(originalWrites(host), []);
+  assert.strictEqual(host.state.closed, false);
+  assert.ok(!host.state.removed.includes(host.state.activatePath), 'the copy is kept');
+  assert.match(host.state.alerts[0], /编辑结果未写回/);
+});
+
+test('writes back without asking when the document was not touched during the session', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+    })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 0, 'no prompt for an untouched document');
+  assert.deepStrictEqual(originalWrites(host), [
+    { path: 'C:\\docs\\locked.docx', data: 'EDITED', closed: true },
+  ]);
+  assert.strictEqual(host.state.reopened, 1);
+});
+
+test('refuses insert commands while an editing session is running', async () => {
+  const host = makeHost();
+  const urls = [];
+  const answer = activateResponder(host, { status: 200, body: '{"ok":true}' });
+  const context = load(host, (url) => {
+    urls.push(url);
+    return answer(url);
+  });
+  context.activateEquationObject(host.app, 1);
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.ok(!urls.some((url) => url.indexOf('/objectize') >= 0), 'no insert request was sent');
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /公式正在编辑器中编辑/);
+});
+
+test('refuses to start an edit while an insert command is running', async () => {
+  const host = makeHost();
+  const urls = [];
+  const context = load(host, (url) => {
+    urls.push(url);
+    return { status: 200, body: '{"ok":true,"index":6}' };
+  });
+  context.OnInsertChapterBreak({});
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.ok(!urls.some((url) => url.indexOf('/activate') >= 0), 'no edit request was sent');
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /插入公式或编号复位正在进行/);
+});
+
+test('keeps the copy when another document is active at the write-back', async () => {
+  const host = makeHost();
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+      host.app.ActiveDocument = { FullName: 'C:\\docs\\other.docx' };
+    })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.deepStrictEqual(originalWrites(host), []);
+  assert.strictEqual(host.state.closed, false, 'the original is never closed');
+  assert.ok(!host.state.removed.includes(host.state.activatePath), 'the copy is kept');
+  assert.match(host.state.alerts[0], /文档已切换/);
+});
+
+test('writes back when the host returns a new wrapper for the same document', async () => {
+  const host = makeHost();
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+      host.app.ActiveDocument = {
+        FullName: 'C:\\docs\\locked.docx',
+        Path: 'C:\\docs',
+        Saved: false,
+        Close() {
+          host.state.closed = true;
+        },
+      };
+    })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.deepStrictEqual(originalWrites(host), [
+    { path: 'C:\\docs\\locked.docx', data: 'EDITED', closed: true },
+  ]);
+  assert.strictEqual(host.state.reopened, 1);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('writes back when the host reports the same path in another case', async () => {
+  const host = makeHost();
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+      host.app.ActiveDocument = {
+        FullName: 'c:/DOCS/locked.docx',
+        Path: 'C:\\docs',
+        Saved: false,
+        Close() {
+          host.state.closed = true;
+        },
+      };
+    })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.deepStrictEqual(originalWrites(host), [
+    { path: 'C:\\docs\\locked.docx', data: 'EDITED', closed: true },
+  ]);
+  assert.strictEqual(host.state.reopened, 1);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('leaves the original untouched and open when the bridge rejects the edit', async () => {
   const host = makeHost();
   const context = load(
     host,
@@ -447,92 +713,117 @@ test('reopens the document and reports a badly exited editor', async () => {
   context.activateEquationObject(host.app, 1);
   await flush();
 
-  assert.strictEqual(host.state.reopened, 1);
+  assert.strictEqual(host.state.closed, false, 'the document is never closed');
+  assert.strictEqual(host.state.reopened, 0);
+  assert.deepStrictEqual(originalWrites(host), []);
+  assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL');
+  assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
   assert.strictEqual(host.state.alerts.length, 1);
   assert.match(host.state.alerts[0], /服务器错误/);
   assert.match(host.state.alerts[0], /nothing was changed/);
 });
 
-test('reopens the document and reports the bridge body when the write fails', async () => {
-  const host = makeHost();
-  const context = load(
-    host,
-    activateResponder(host, { status: 500, body: 'cannot write C:\\docs\\locked.docx: os error 32' })
-  );
-  context.activateEquationObject(host.app, 1);
-  await flush();
-
-  assert.strictEqual(host.state.activateSawClosed, true);
-  assert.strictEqual(host.state.reopened, 1);
-  assert.match(host.state.alerts[0], /os error 32/);
-  assert.doesNotMatch(host.state.alerts[0], /无法连接本地转换服务/);
-});
-
-test('reopens the document and reports an unreachable bridge after /activate', async () => {
+test('leaves the original untouched and open when the bridge is unreachable', async () => {
   const host = makeHost();
   const context = load(host, activateResponder(host, { network: true }));
   context.activateEquationObject(host.app, 1);
   await flush();
 
-  assert.strictEqual(host.state.reopened, 1);
+  assert.strictEqual(host.state.closed, false, 'the document is never closed');
+  assert.deepStrictEqual(originalWrites(host), []);
+  assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL');
+  assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
   assert.match(host.state.alerts[0], /无法连接本地转换服务/);
   assert.match(host.state.alerts[0], /mathtype-rs --serve 8760/);
 });
 
-test('tells the user which file to open when the document cannot be reopened after an edit', async () => {
+test('does not call the bridge when the document copy cannot be made', async () => {
   const host = makeHost();
-  host.app.Documents.Open = () => {
-    throw new Error('cannot reopen');
+  host.app.FileSystem.readAsBinaryString = () => {
+    throw new Error('denied');
   };
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.strictEqual(requests, 0, 'no bridge request was sent');
+  assert.strictEqual(host.state.closed, false, 'the document was never closed');
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /无法创建文档副本/);
+});
+
+test('keeps the edited copy and names it when the write-back fails', async () => {
+  const host = makeHost();
+  host.state.writeFails = 'C:\\docs\\locked.docx';
   const context = load(
     host,
-    activateResponder(host, { status: 500, body: 'the editor could not be started: gone' })
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+    })
   );
   context.activateEquationObject(host.app, 1);
   await flush();
 
-  assert.strictEqual(host.state.reopened, 0);
+  assert.deepStrictEqual(originalWrites(host), []);
+  assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL');
+  assert.ok(!host.state.removed.includes(host.state.activatePath), 'the copy is kept');
+  assert.strictEqual(host.state.reopened, 1, 'the untouched original is reopened');
   assert.strictEqual(host.state.alerts.length, 1);
-  assert.match(host.state.alerts[0], /gone/);
-  assert.match(host.state.alerts[0], /C:\\docs\\locked\.docx/);
-  assert.match(host.state.alerts[0], /手动打开/);
+  assert.match(host.state.alerts[0], /无法写回/);
+  assert.ok(host.state.alerts[0].includes(host.state.activatePath), 'the alert names the copy');
+  assert.doesNotMatch(host.state.alerts[0], /服务器错误/);
 });
 
-test('keeps the document open when the edit confirmation is declined', async () => {
+test('keeps the copy and the document open when the write-back confirmation is declined', async () => {
   const host = makeHost();
   host.wps.confirm = () => {
     host.state.confirmed += 1;
     return false;
   };
-  let requests = 0;
-  const context = load(host, () => {
-    requests += 1;
-    return { status: 200, body: '{"ok":true}' };
-  });
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+    })
+  );
   context.activateEquationObject(host.app, 1);
   await flush();
 
-  assert.strictEqual(host.state.confirmed, 1);
-  assert.strictEqual(requests, 0, 'no bridge request was sent');
+  assert.strictEqual(host.state.confirmed, 1, 'the write-back asks once');
+  assert.deepStrictEqual(originalWrites(host), []);
   assert.strictEqual(host.state.closed, false, 'the document was never closed');
+  assert.ok(!host.state.removed.includes(host.state.activatePath), 'the copy is kept');
+  assert.match(host.state.alerts[0], /编辑结果未写回/);
 });
 
-test('does not call the bridge when the document cannot be closed', async () => {
+test('keeps the edited copy and names it when the document cannot be closed for the write-back', async () => {
   const host = makeHost();
   host.app.ActiveDocument.Close = () => {
     throw new Error('cannot close');
   };
   let requests = 0;
-  const context = load(host, () => {
-    requests += 1;
-    return { status: 200, body: '{"ok":true}' };
-  });
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
+      requests += 1;
+      host.state.files[copy] = 'EDITED';
+    })
+  );
   context.activateEquationObject(host.app, 1);
   await flush();
 
-  assert.strictEqual(requests, 0, 'no bridge request was sent');
+  assert.strictEqual(requests, 1, 'the bridge edited the copy');
+  assert.deepStrictEqual(originalWrites(host), []);
+  assert.strictEqual(host.state.reopened, 0);
+  assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL');
+  assert.ok(!host.state.removed.includes(host.state.activatePath), 'the copy is kept');
   assert.strictEqual(host.state.alerts.length, 1);
   assert.match(host.state.alerts[0], /无法关闭文档/);
+  assert.ok(host.state.alerts[0].includes(host.state.activatePath), 'the alert names the copy');
 });
 
 test('tells the user the equation was saved when the document cannot be reopened after a success', async () => {
@@ -551,7 +842,7 @@ test('tells the user the equation was saved when the document cannot be reopened
   assert.doesNotMatch(host.state.alerts[0], /服务器错误/);
 });
 
-test('closes the document only after the double-click event has returned', async () => {
+test('starts the edit only after the double-click event has returned', async () => {
   const host = makeHost();
   const listeners = {};
   host.wps.ApiEvent.AddApiEventListener = (name, handler) => {
@@ -566,8 +857,9 @@ test('closes the document only after the double-click event has returned', async
   await new Promise((resolve) => setTimeout(resolve, 0));
   await flush();
 
-  assert.strictEqual(host.state.activateSawClosed, true, 'the document is closed once the event has returned');
+  assert.strictEqual(host.state.activateSawClosed, false, 'the document stays open through the edit');
   assert.strictEqual(host.state.reopened, 1);
+  assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
 });
 
 // The ribbon is the add-in's UI contract: WPS reads it once per start-up and
