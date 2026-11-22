@@ -2,6 +2,45 @@
 
 本项目的显著变更记录在此文件中。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。发布说明取对应版本小节的正文，末尾由发布作业追加两个平台的解压与放入 PATH 的步骤。
 
+## v0.3.0
+
+工作区 14 个库 crate 与 3 个应用 crate 升到 0.3.0。本轮补齐 MathType 字形与模板的细节，docx 公式编号改用原生域，命令行与包名改为 mathtype-rs，并接上双平台 Release 流水线。mt-layout 的公开常量与 LayoutStyle 字段有破坏性变更，见升级须知。
+
+### 字形与面
+
+- ∃ 写进符号面并带位置码（#109、!131）
+- `\mid` 写入 Symbol 面 0x7C 位置码（#110、!132）
+- 横括模板写 MathType 的横括字形与字号恢复（#111、!133）
+- 预览与 MTEF 共用一张字号表，积分上下限按 SUB、字形按 SYM 取字号（#112、!134）
+- 双竖线在预览里保留 MathType 的高度下限（#113、!135）
+- 横方括号模板写 Fences 面 U+EC0D 与 U+EC0C（#114、!136）
+
+### 文档处理
+
+- docx 公式编号改用 MathType 原生域，更新域即重排，mt-numbering 新增 `numbering_field_runs_at` 并公开 `BOOKMARK_PREFIX`（#117、!143）
+- WPS 加载项插入公式前先关闭文档再回写，编辑会话结束后重新打开，避免文件锁冲突（#119、!140、#124、!147）
+
+### 界面与文档
+
+- 输入框提交保留行首反斜杠，`\frac` 不再变成 fracab（#122、!145）
+- 编辑器打开公式时输入框不再回显内置样例（#123、!146）
+- 精简 README，架构与用法细节移入 `docs/`（#121、!141）
+- 新增 LaTeX 到 docx 的网页教程并发布到 Pages（#118、!137）
+- 补写 WPS 加载项的安装、验证与卸载说明（#120、!142）
+
+### 命名与工程
+
+- 命令行与包名从 mathtype 改为 mathtype-rs，补 `--version`（#115、!138）
+- 标签推送接上 validate-release、build-linux、build-windows、release 四段流水线，附件为 Linux amd64 与 Windows x64 压缩包及 SHA256SUMS（#116、!144）
+- 合并方法改为半线性，落后目标分支的 MR 不能合并（!139）
+
+### 升级须知
+
+- 命令行命令从 `mathtype` 改为 `mathtype-rs`，旧脚本里的命令名需要同步修改。
+- mt-layout 删除公开常量 `BIG_OP_SCALE_LIMITS`、`BIG_OP_SCALE_INLINE`、`BIG_OP_SCALE_INTEGRAL`。大运算符的比例改由 `LayoutStyle` 的字段与字号表决定。
+- `LayoutStyle` 新增必填字段 `symbol_scale`。按字段全写构造的字面量需要补上该字段，或改用 `Default` 与构造函数。
+- 从 crates.io 安装的库 crate 升到 0.3.0。公开删除项只涉及 mt-layout，见上。
+
 ## v0.2.1
 
 工作区 14 个库 crate 同步升到 0.2.1。本轮恢复三个 crate 的发布路径并新增 mt-docx-layout：mt-render、mt-html、mt-batch 从 0.1.2 补发，mt-docx-layout 首次发布。MathType 的 Euclid 字体改为运行时加载（ADR 0004），发布包只含 Latin Modern Math，从 crates.io 安装的人设置 `MATHTYPE_RS_FONT_DIR` 后可用同一套字母面。
