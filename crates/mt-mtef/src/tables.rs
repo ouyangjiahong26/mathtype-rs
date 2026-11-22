@@ -661,21 +661,24 @@ pub(crate) fn accent_of_glyph(glyph: char) -> Option<(AccentKind, bool)> {
         '\u{23DD}' | '\u{2323}' => (AccentKind::UnderParen, true),
         '\u{23DE}' => (AccentKind::OverBrace, false),
         '\u{23DF}' => (AccentKind::UnderBrace, true),
-        '\u{23B4}' => (AccentKind::OverBracket, false),
-        '\u{23B5}' => (AccentKind::UnderBracket, true),
+        '\u{23B4}' | '\u{EC0D}' => (AccentKind::OverBracket, false),
+        '\u{23B5}' | '\u{EC0C}' => (AccentKind::UnderBracket, true),
         _ => return None,
     })
 }
 
-/// The decorative glyph MathType writes in a horizontal brace template.
+/// The decorative glyph MathType writes in a horizontal template.
 ///
-/// MathType names the brace through the Fences face's presentation-form characters: an under
-/// brace carries U+FE38 and an over brace U+FE37. The plain Unicode brace characters the tree
-/// carries (U+23DE and U+23DF) are not what its template draws.
-fn brace_glyph(kind: AccentKind) -> Option<char> {
+/// MathType names a brace through the Fences face's presentation forms, an under brace U+FE38 and
+/// an over brace U+FE37, and names a bracket through that face's private MTCodes, an under bracket
+/// U+EC0C and an over bracket U+EC0D. The plain Unicode bracket characters the tree carries
+/// (U+23B4 and U+23B5) are not what its template draws.
+fn horizontal_glyph(kind: AccentKind) -> Option<char> {
     match kind {
         AccentKind::UnderBrace => Some('\u{FE38}'),
         AccentKind::OverBrace => Some('\u{FE37}'),
+        AccentKind::UnderBracket => Some('\u{EC0C}'),
+        AccentKind::OverBracket => Some('\u{EC0D}'),
         _ => None,
     }
 }
@@ -686,7 +689,7 @@ fn brace_glyph(kind: AccentKind) -> Option<char> {
 /// which mark it is, so an accent that goes under its contents and has no template of its own is
 /// written as an underbar carrying its own glyph.
 pub(crate) fn template_of_accent(kind: AccentKind, under: bool) -> (u8, u32, Option<char>) {
-    let glyph = brace_glyph(kind).or_else(|| kind.glyph());
+    let glyph = horizontal_glyph(kind).or_else(|| kind.glyph());
     if let Some((selector, variation)) = brace_template(kind) {
         return (selector, variation, glyph);
     }
