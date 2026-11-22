@@ -380,6 +380,24 @@ test('tells the user the break was written when the document cannot be reopened'
   assert.doesNotMatch(host.state.alerts[0], /服务器错误/);
 });
 
+test('keeps the document open and silent when the compose session is cancelled', async () => {
+  const host = makeHost();
+  let objectized = 0;
+  const context = load(host, (url) => {
+    if (url.indexOf('/objectize') >= 0) {
+      objectized += 1;
+      return { status: 200, body: '{"ok":true}' };
+    }
+    return { status: 200, body: '{"latex":"","cancelled":true}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.closed, false, 'the document is never closed');
+  assert.strictEqual(objectized, 0, 'nothing is inserted');
+  assert.deepStrictEqual(host.state.alerts, [], 'a cancellation is not an error');
+});
+
 // The activation path hands the object to the desktop editor through the bridge
 // and the bridge rewrites the docx on disk, so the host must not hold the file
 // open for the whole session.
@@ -410,7 +428,17 @@ test('closes the document before /activate and reopens it after the edit', async
   assert.deepStrictEqual(host.state.alerts, []);
 });
 
-test('reopens the document when the editing session is cancelled', async () => {
+test('reopens the document without a message when the editing session is cancelled', async () => {
+  const host = makeHost();
+  const context = load(host, activateResponder(host, { status: 200, body: '{"cancelled":true}' }));
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.strictEqual(host.state.reopened, 1, 'the document is reopened unchanged');
+  assert.deepStrictEqual(host.state.alerts, [], 'a cancellation is not an error');
+});
+
+test('reopens the document and reports a badly exited editor', async () => {
   const host = makeHost();
   const context = load(
     host,

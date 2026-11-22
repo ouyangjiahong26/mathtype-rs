@@ -16,6 +16,7 @@ mod numbering;
 mod serve;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui::{
     self, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Sense,
@@ -231,7 +232,8 @@ fn main() -> eframe::Result<()> {
             .get(1)
             .cloned()
             .unwrap_or_else(|| "equation.tex".to_owned());
-        return run_editor(std::path::PathBuf::from(path));
+        let code = run_editor(std::path::PathBuf::from(path))?;
+        std::process::exit(code);
     }
     if let Some(code) = run_cli(&args) {
         std::process::exit(code);
@@ -300,11 +302,19 @@ fn export_html(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Open the editor on an equation stored as text in `path`, writing it back when the user saves.
+/// Exit code an `--edit` session reports when the user closed it and threw the changes away. The
+/// bridge and the object server read it as "nothing changed" instead of as a failure; any other
+/// non-zero code still means the editor broke.
+const SESSION_CANCELLED_EXIT_CODE: i32 = 4;
+
+/// Open the editor on an equation stored as text in `path`, writing it back only when the user
+/// saves.
 ///
 /// This is the hand-off used when an embedded object is opened from a document: the object server
-/// writes the equation out, starts this process, and picks the result up afterwards.
-fn run_editor(path: std::path::PathBuf) -> eframe::Result<()> {
+/// writes the equation out, starts this process, and picks the result up afterwards. A session
+/// whose changes the user discarded ends with [`SESSION_CANCELLED_EXIT_CODE`], so the caller
+/// leaves the document alone even when an earlier save left something in the file.
+fn run_editor(path: std::path::PathBuf) -> eframe::Result<i32> {
     let title = format!(
         "公式编辑器 — {}",
         path.file_name().map_or_else(
@@ -318,11 +328,18 @@ fn run_editor(path: std::path::PathBuf) -> eframe::Result<()> {
             .with_title(title),
         ..Default::default()
     };
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancelled);
     eframe::run_native(
         "mathtype-rs",
         options,
-        Box::new(move |cc| Ok(Box::new(App::editing(cc, path)))),
-    )
+        Box::new(move |cc| Ok(Box::new(App::editing(cc, path, flag)))),
+    )?;
+    Ok(if cancelled.load(Ordering::Relaxed) {
+        SESSION_CANCELLED_EXIT_CODE
+    } else {
+        0
+    })
 }
 
 /// Run a headless conversion when the command line asked for one. `None` starts the editor.
@@ -793,6 +810,9 @@ struct App {
     /// File the equation is read from and written back to, when opened from a document object.
     path: Option<std::path::PathBuf>,
     dirty: bool,
+    /// Set when the user closed the session and chose to discard the changes; an `--edit` session
+    /// reports it as its exit code so the caller leaves the document alone.
+    cancelled: Arc<AtomicBool>,
     /// True while the export-web dialog is up, with its two path fields.
     web_dialog: bool,
     web_docx: String,
@@ -920,6 +940,7 @@ impl App {
             status: "输入字符或点选面板插入模板；左右方向键在槽位间移动".to_owned(),
             path: None,
             dirty: false,
+            cancelled: Arc::new(AtomicBool::new(false)),
             parse_error: None,
             exit_prompt: false,
             web_dialog: false,
@@ -933,8 +954,13 @@ impl App {
     }
 
     /// Open on the equation stored in `path`; the file is rewritten whenever the user saves.
-    fn editing(cc: &eframe::CreationContext<'_>, path: std::path::PathBuf) -> Self {
+    fn editing(
+        cc: &eframe::CreationContext<'_>,
+        path: std::path::PathBuf,
+        cancelled: Arc<AtomicBool>,
+    ) -> Self {
         let mut app = Self::new(cc);
+        app.cancelled = cancelled;
         app.status = match std::fs::read(&path) {
             Ok(bytes) => {
                 let format = detect_format(&String::from_utf8_lossy(&bytes));
@@ -1486,7 +1512,13 @@ impl App {
         }
     }
 
+    /// Ask before unsaved work is lost. A hand-off session offers to save and exit, because that
+    /// is what writes the equation back; discarding leaves the file as it was, which its caller
+    /// reads as a cancellation.
     fn show_exit_prompt(&mut self, ctx: &egui::Context) {
+        let hand_off = self.path.is_some();
+        let mut save = false;
+        let mut discard = false;
         egui::Window::new("未保存的修改")
             .collapsible(false)
             .resizable(false)
@@ -1494,15 +1526,43 @@ impl App {
             .show(ctx, |ui| {
                 ui.label("公式有未保存的修改，直接退出将丢失这些修改。");
                 ui.horizontal(|ui| {
-                    if ui.button("放弃修改并退出").clicked() {
-                        self.exit_prompt = false;
-                        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                    if hand_off && ui.button("保存并退出").clicked() {
+                        save = true;
+                    }
+                    if ui
+                        .button(if hand_off {
+                            "不保存并退出"
+                        } else {
+                            "放弃修改并退出"
+                        })
+                        .clicked()
+                    {
+                        discard = true;
                     }
                     if ui.button("继续编辑").clicked() {
                         self.exit_prompt = false;
                     }
                 });
             });
+        if save {
+            self.save();
+            if !self.dirty {
+                self.exit_prompt = false;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            // A failed save keeps the prompt up; the status bar says why.
+        } else if discard {
+            self.discard_changes(ctx);
+        }
+    }
+
+    /// End the session with the changes thrown away: the file is not written, and an `--edit`
+    /// caller is told the edit was cancelled.
+    fn discard_changes(&mut self, ctx: &egui::Context) {
+        self.exit_prompt = false;
+        self.dirty = false;
+        self.cancelled.store(true, Ordering::Relaxed);
+        ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 
     /// First save of a composed equation: where its MathType object should go.
@@ -1546,15 +1606,16 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // Standalone sessions ask before discarding unsaved work; hand-off (--edit) sessions
-        // always write the file back on exit, so closing is unconditional there.
-        if ui.ctx().input(|input| input.viewport().close_requested())
-            && self.path.is_none()
-            && self.dirty
-            && !self.exit_prompt
-        {
+        // Closing asks before unsaved work is lost, in a standalone session and in a hand-off one
+        // alike. The prompt is the only way out while it is up, so another close request cannot
+        // skip it.
+        if ui.ctx().input(|input| input.viewport().close_requested()) && self.dirty {
             ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
             self.exit_prompt = true;
+        }
+        if self.exit_prompt && !self.dirty {
+            // A save while the prompt was up, from Ctrl+S or the menu, answered it.
+            self.exit_prompt = false;
         }
         if self.exit_prompt {
             self.show_exit_prompt(ui.ctx());
@@ -2027,13 +2088,6 @@ impl eframe::App for App {
 
             self.handle_keys(ui.ctx());
         });
-    }
-
-    /// The object server reads the file back once this process exits, so write on the way out.
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.dirty && self.path.is_some() {
-            self.save();
-        }
     }
 }
 

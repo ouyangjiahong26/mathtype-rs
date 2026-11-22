@@ -13,7 +13,8 @@
 //! POST /crossref?to=N|latest body=.docx -> JSON {"docx": base64, "bookmark": name}
 //! POST /clipboard/write (body=LaTeX, or ?path=&index= for a document's object) -> the
 //!     equation lands on the system clipboard in all four formats
-//! POST /compose?seed= (body ignored) -> JSON {"latex": "..."} from one editor session
+//! POST /compose?seed= (body ignored) -> JSON {"latex": "..."} from one editor session; a
+//!     session the user closed without saving answers {"latex":"","cancelled":true}
 //! POST /objectize?token=&latex=[&progid=][&number=right|left][&style=] [path=|body] -> the
 //!     marker text becomes a fresh equation object (MathType's by default) with a rendered
 //!     preview, optionally with its numbering field; JSON {"ok":true,"path":...} or {"docx":...}
@@ -21,7 +22,8 @@
 //!     or {"ok":true,"path":...} (file mode), after the object's
 //!     equation went through the desktop editor (`--edit`, or $MATHTYPE_RS_EDITOR) and came
 //!     back with a refreshed preview — the add-in's "double-click to edit" on hosts without
-//!     OLE. The request runs for as long as the editing session does.
+//!     OLE. The request runs for as long as the editing session does; a session the user
+//!     closed without saving answers {"cancelled":true} and leaves the document alone.
 //! POST /break?kind=chapter|section&para=N[&path=<docx>[&out=<docx>]] -> a hidden paragraph
 //!     of reset fields after the caret's paragraph, numbered by the resets already in the
 //!     document; JSON {"ok":true,"index":n} or {"docx":...}
@@ -583,7 +585,11 @@ fn activate(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, Str
     };
 
     let edited = match edit_equation_session("activate", index, &mt_tex::to_latex(&parsed.math)) {
-        Ok(edited) => edited,
+        Ok(Some(edited)) => edited,
+        Ok(None) => {
+            println!("activate object {index} -> cancelled");
+            return respond(stream, 200, "application/json", "{\"cancelled\":true}");
+        }
         Err((status, message)) => return respond(stream, status, "text/plain", &message),
     };
     let math = match mt_tex::parse(&edited) {
@@ -1070,7 +1076,16 @@ fn clipboard_write(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u
 fn compose(stream: &mut TcpStream, query: &str, _body: &[u8]) -> Result<u16, String> {
     let seed = parameter(query, "seed").unwrap_or_default();
     let edited = match edit_equation_session("compose", 0, &seed) {
-        Ok(edited) => edited,
+        Ok(Some(edited)) => edited,
+        Ok(None) => {
+            println!("compose -> cancelled");
+            return respond(
+                stream,
+                200,
+                "application/json",
+                "{\"latex\":\"\",\"cancelled\":true}",
+            );
+        }
         Err((status, message)) => return respond(stream, status, "text/plain", &message),
     };
     if edited.trim().is_empty() {
@@ -1135,8 +1150,14 @@ fn preview_part(document: &mt_docx::Document, block: usize, item: usize) -> Opti
 /// Run one editing session on a staged equation file and return what the editor wrote back.
 ///
 /// The file is seeded with `seed`, the editor runs to completion, and its result is read and
-/// removed. Failures come back as the status and message to answer with.
-fn edit_equation_session(kind: &str, serial: usize, seed: &str) -> Result<String, (u16, String)> {
+/// removed. `Ok(None)` means the session changed nothing or discarded its changes: the caller must
+/// answer with a cancellation instead of inserting or rewriting anything. Failures come back as
+/// the status and message to answer with.
+fn edit_equation_session(
+    kind: &str,
+    serial: usize,
+    seed: &str,
+) -> Result<Option<String>, (u16, String)> {
     let equation_file = std::env::temp_dir().join(format!(
         "mathtype-rs-{kind}-{}-{serial}.tex",
         std::process::id()
@@ -1156,21 +1177,39 @@ fn edit_equation_session(kind: &str, serial: usize, seed: &str) -> Result<String
                 return Err((500, format!("the editor could not be started: {error}")));
             }
         };
-    let edited = match std::fs::read_to_string(&equation_file) {
-        Ok(text) => text,
-        Err(error) => {
-            let _ = std::fs::remove_file(&equation_file);
-            return Err((500, format!("the edited equation is unreadable: {error}")));
-        }
-    };
+    let outcome = session_result(finished, &equation_file, seed);
     let _ = std::fs::remove_file(&equation_file);
-    if !finished.success() {
+    outcome
+}
+
+/// What a finished editor session hands back: the text it saved, nothing when it changed nothing,
+/// or the failure to answer with.
+///
+/// A session that exits successfully but leaves the file as it was has nothing to hand back: the
+/// seeded equation is what the caller already had. A session whose changes were discarded has its
+/// own exit code, because an earlier save may have left something in the file.
+///
+/// Cancellation and failure are different exit codes, so an editor that broke is still reported:
+/// nothing it left behind is trusted, because it may have died half-way through writing.
+fn session_result(
+    status: std::process::ExitStatus,
+    equation_file: &std::path::Path,
+    seed: &str,
+) -> Result<Option<String>, (u16, String)> {
+    if status.code() == Some(crate::SESSION_CANCELLED_EXIT_CODE) {
+        return Ok(None);
+    }
+    if !status.success() {
         return Err((
             500,
-            format!("the editor exited with {finished}; nothing was changed"),
+            format!("the editor exited with {status}; nothing was changed"),
         ));
     }
-    Ok(edited)
+    match std::fs::read_to_string(equation_file) {
+        Ok(text) if text == seed => Ok(None),
+        Ok(text) => Ok(Some(text)),
+        Err(error) => Err((500, format!("the edited equation is unreadable: {error}"))),
+    }
 }
 
 /// Start `$MATHTYPE_RS_EDITOR`, which takes the equation file as its only argument.
@@ -1825,6 +1864,19 @@ mod tests {
         path
     }
 
+    /// An editor that overwrites the equation file with `replacement` and exits with `code`.
+    #[cfg(unix)]
+    fn fake_editor_exiting(replacement: &str, code: i32) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "mathtype-rs-fake-editor-{code}-{}",
+            std::process::id()
+        ));
+        let script = format!("#!/bin/sh\nprintf '%s' '{replacement}' > \"$1\"\nexit {code}\n");
+        std::fs::write(&path, script).expect("write the fake editor");
+        make_executable(&path);
+        path
+    }
+
     #[cfg(unix)]
     fn make_executable(path: &std::path::Path) {
         use std::os::unix::fs::PermissionsExt;
@@ -1833,6 +1885,75 @@ mod tests {
             .permissions();
         permissions.set_mode(0o755);
         std::fs::set_permissions(path, permissions).expect("chmod the editor");
+    }
+
+    /// The exit status a stand-in editor reports, built from its code.
+    ///
+    /// A Unix raw status is not the exit code itself: the code sits in the second byte, and a bare
+    /// 4 would read as signal 4.
+    #[cfg(unix)]
+    fn exit_status(code: i32) -> std::process::ExitStatus {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw((code & 0xff) << 8)
+    }
+
+    #[cfg(windows)]
+    fn exit_status(code: i32) -> std::process::ExitStatus {
+        use std::os::windows::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(code as u32)
+    }
+
+    /// A staged equation file holding `text`, as the editor would leave it. `tag` keeps tests
+    /// that run in parallel from sharing one file.
+    fn staged_equation(tag: &str, text: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "mathtype-rs-staged-{tag}-{}.tex",
+            std::process::id()
+        ));
+        std::fs::write(&path, text).expect("stage the equation");
+        path
+    }
+
+    #[test]
+    fn a_cancelled_session_hands_nothing_back() {
+        // Closing the editor after typing and then discarding leaves the file holding what was
+        // typed; a cancelled session must hand back nothing so no object is inserted or
+        // rewritten.
+        let path = staged_equation("cancel", "s");
+        let cancelled = exit_status(crate::SESSION_CANCELLED_EXIT_CODE);
+        assert_eq!(
+            cancelled.code(),
+            Some(crate::SESSION_CANCELLED_EXIT_CODE),
+            "the stand-in status must carry the exit code itself, not a signal"
+        );
+        let outcome = session_result(cancelled, &path, "x=y");
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(outcome, Ok(None)), "{outcome:?}");
+    }
+
+    #[test]
+    fn an_unchanged_session_hands_nothing_back() {
+        // Opening the editor and closing it without touching the file changes nothing.
+        let path = staged_equation("unchanged", "a+b");
+        let outcome = session_result(exit_status(0), &path, "a+b");
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(outcome, Ok(None)), "{outcome:?}");
+    }
+
+    #[test]
+    fn a_saved_session_hands_the_file_back() {
+        let path = staged_equation("saved", "a+b");
+        let outcome = session_result(exit_status(0), &path, "x=y");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(outcome, Ok(Some("a+b".to_owned())));
+    }
+
+    #[test]
+    fn a_failed_session_is_still_an_error() {
+        let path = staged_equation("failed", "a+b");
+        let outcome = session_result(exit_status(3), &path, "x=y");
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(outcome, Err((500, _))), "{outcome:?}");
     }
 
     /// An editor that leaves the equation file alone and exits successfully.
@@ -1946,10 +2067,21 @@ exit 0
             body(&response)
         );
 
-        // An editor session that produces nothing is a user-level error.
+        // An editor session that closes without touching the file changed nothing.
         unsafe { std::env::set_var("MATHTYPE_RS_EDITOR", fake_blank_editor()) };
         let response =
             request(b"POST /compose HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
+        assert!(status(&response).contains("200"), "{}", status(&response));
+        assert!(
+            body(&response).contains("\"cancelled\":true"),
+            "{}",
+            body(&response)
+        );
+
+        // Saving an empty equation deletes the one that was seeded: nothing to insert.
+        unsafe { std::env::set_var("MATHTYPE_RS_EDITOR", fake_editor_exiting("", 0)) };
+        let response =
+            request(b"POST /compose?seed=x HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
         assert!(status(&response).contains("400"), "{}", status(&response));
 
         // A broken editor is a server-side failure.
@@ -1958,6 +2090,41 @@ exit 0
             request(b"POST /compose HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
         assert!(status(&response).contains("500"), "{}", status(&response));
         unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn compose_treats_a_cancelled_editor_as_nothing_to_insert() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // The reported session: a character was typed into the file, then the window was closed
+        // without saving. Nothing may be inserted, and nothing may be reported as a failure.
+        unsafe {
+            std::env::set_var(
+                "MATHTYPE_RS_EDITOR",
+                fake_editor_exiting("s", crate::SESSION_CANCELLED_EXIT_CODE),
+            );
+        }
+        let response =
+            request(b"POST /compose HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
+        unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+        assert!(
+            status(&response).contains("200"),
+            "{} — {}",
+            status(&response),
+            body(&response)
+        );
+        assert!(
+            body(&response).contains("\"cancelled\":true"),
+            "{}",
+            body(&response)
+        );
+        assert!(
+            !body(&response).contains("\"latex\":\"s\""),
+            "{}",
+            body(&response)
+        );
     }
 
     #[cfg(unix)]
@@ -1999,6 +2166,51 @@ exit 0
         );
         let _ = std::fs::remove_file(&path);
         unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn activate_keeps_the_document_when_the_editor_cancels() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        unsafe {
+            std::env::set_var(
+                "MATHTYPE_RS_EDITOR",
+                fake_editor_exiting("u+v", crate::SESSION_CANCELLED_EXIT_CODE),
+            );
+        }
+        let bytes = ole_docx();
+        let path = std::env::temp_dir().join(format!(
+            "mathtype-rs-cancel-path-{}.docx",
+            std::process::id()
+        ));
+        std::fs::write(&path, &bytes).expect("stage the document");
+        let response = request(
+            format!(
+                "POST /activate?index=1&path={} HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+                path.display()
+            )
+            .as_bytes(),
+        );
+        let kept = std::fs::read(&path).expect("the document reads");
+        let _ = std::fs::remove_file(&path);
+        unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+        assert!(
+            status(&response).contains("200"),
+            "{} — {}",
+            status(&response),
+            body(&response)
+        );
+        assert!(
+            body(&response).contains("\"cancelled\":true"),
+            "{}",
+            body(&response)
+        );
+        assert_eq!(
+            kept, bytes,
+            "a cancelled session must not rewrite the document"
+        );
     }
 
     /// A document whose one paragraph holds the add-in's marker text.
