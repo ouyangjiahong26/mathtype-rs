@@ -8,6 +8,29 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+const ribbon = fs.readFileSync(path.join(__dirname, 'ribbon.xml'), 'utf8');
+
+function xmlAttributes(markup) {
+  const attrs = {};
+  const pattern = /([\w:-]+)="([^"]*)"/g;
+  let match;
+  while ((match = pattern.exec(markup))) attrs[match[1]] = match[2];
+  return attrs;
+}
+
+function ribbonGroups() {
+  const groups = [];
+  const groupPattern = /<group\b([^>]*)>([\s\S]*?)<\/group>/g;
+  let group;
+  while ((group = groupPattern.exec(ribbon))) {
+    const buttons = [];
+    const buttonPattern = /<button\b([^>]*?)\/>/g;
+    let button;
+    while ((button = buttonPattern.exec(group[2]))) buttons.push(xmlAttributes(button[1]));
+    groups.push({ attrs: xmlAttributes(group[1]), buttons });
+  }
+  return groups;
+}
 
 // A host whose document records whether it was closed when the bridge request
 // was sent, so the test can tell "close before write" from "write while open".
@@ -517,4 +540,89 @@ test('closes the document only after the double-click event has returned', async
 
   assert.strictEqual(host.state.activateSawClosed, true, 'the document is closed once the event has returned');
   assert.strictEqual(host.state.reopened, 1);
+});
+
+// The ribbon is the add-in's UI contract: WPS reads it once per start-up and
+// dispatches each button by the callback name written here.
+
+test('the ribbon lays out five task groups in MathType order', () => {
+  const layout = ribbonGroups().map((group) => [group.attrs.label, group.buttons.length]);
+  assert.deepStrictEqual(layout, [
+    ['插入公式', 4],
+    ['编号', 4],
+    ['编辑与转换', 4],
+    ['文档', 2],
+    ['服务', 1],
+  ]);
+});
+
+test('numbering commands live in the numbering group', () => {
+  const groups = ribbonGroups();
+  const labels = (label) => groups.find((group) => group.attrs.label === label).buttons.map((b) => b.label);
+  assert.deepStrictEqual(labels('编号'), ['下一章', '下一节', '交叉引用', '公式编号设置']);
+  assert.deepStrictEqual(labels('文档'), ['批量转换…', '导出网页']);
+});
+
+test('every ribbon button names its action, icon and tooltips', () => {
+  const buttons = ribbonGroups().flatMap((group) => group.buttons);
+  const ids = buttons.map((button) => button.id);
+  assert.strictEqual(new Set(ids).size, ids.length, 'button ids are unique');
+  for (const button of buttons) {
+    for (const attr of ['label', 'screentip', 'supertip', 'getImage', 'onAction']) {
+      assert.ok(button[attr], `${button.id} has no ${attr}`);
+    }
+  }
+});
+
+test('the ribbon uses both ribbon button sizes', () => {
+  const buttons = ribbonGroups().flatMap((group) => group.buttons);
+  assert.ok(buttons.some((button) => button.size === 'large'), 'no large button');
+  assert.ok(buttons.some((button) => !button.size), 'no normal-size button');
+});
+
+test('the chapter and section buttons reserve their #131 callbacks', () => {
+  const buttons = ribbonGroups().flatMap((group) => group.buttons);
+  const action = (label) => buttons.find((button) => button.label === label).onAction;
+  assert.strictEqual(action('下一章'), 'OnInsertChapterBreak');
+  assert.strictEqual(action('下一节'), 'OnInsertSectionBreak');
+});
+
+const iconNames = [
+  'insert_inline.png',
+  'insert_display.png',
+  'insert_numbered_right.png',
+  'insert_numbered_left.png',
+  'chapter_break.png',
+  'section_break.png',
+  'cross_reference.png',
+  'numbering_settings.png',
+  'edit_equation.png',
+  'copy_equation.png',
+  'to_latex.png',
+  'export_png.png',
+  'batch_convert.png',
+  'export_html.png',
+  'check_bridge.png',
+].map((name) => `images/${name}`);
+
+test('every ribbon button resolves to a 32x32 icon file', () => {
+  const context = {};
+  vm.runInNewContext(source, context);
+  const used = [];
+  for (const button of ribbonGroups().flatMap((group) => group.buttons)) {
+    assert.strictEqual(button.getImage, 'GetImage', `${button.id} does not use GetImage`);
+    const icon = context.GetImage({ Id: button.id });
+    assert.strictEqual(context.GetImage({ id: button.id }), icon, `${button.id} resolves a lower-case control id`);
+    assert.match(icon || '', /^images\/[a-z_]+\.png$/, `${button.id} has no icon path`);
+    const file = path.join(__dirname, icon);
+    assert.ok(fs.existsSync(file), `${button.id} points at a missing file: ${icon}`);
+    const png = fs.readFileSync(file);
+    assert.deepStrictEqual([...png.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], `${icon} is not a PNG`);
+    assert.strictEqual(png.readUInt32BE(16), 32, `${icon} is not 32 px wide`);
+    assert.strictEqual(png.readUInt32BE(20), 32, `${icon} is not 32 px tall`);
+    used.push(icon);
+  }
+  assert.deepStrictEqual([...new Set(used)].sort(), [...iconNames].sort());
+  const onDisk = fs.readdirSync(path.join(__dirname, 'images')).filter((f) => f.endsWith('.png')).map((f) => `images/${f}`);
+  assert.deepStrictEqual(onDisk.sort(), [...iconNames].sort());
 });

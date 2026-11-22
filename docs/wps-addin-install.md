@@ -29,10 +29,12 @@ powershell -ExecutionPolicy Bypass -File apps\wps-addin\install.ps1
 
 脚本在 `%APPDATA%\kingsoft\wps\jsaddons` 下写入：
 
-- `MathTypeRs_0.1.0\`：加载项目录，含 `ribbon.xml`、`main.js`、`js\main.js`、`index.html`。
+- `MathTypeRs_0.1.0\`：加载项目录，含 `ribbon.xml`、`main.js`、`images\`、`js\main.js`、`index.html`。
 - `MathTypeRs_\`：WPS 按加载项名解析的目录，内容与上一项相同。
 - `jsplugins.xml`：本地部署清单，脚本为 `MathTypeRs` 增加一条 `jsplugin` 条目，原有的其它加载项条目保留。
 - `publish.xml`：较新 WPS 版本读取的清单，条目与 `jsplugins.xml` 用同一种 `jsplugin` 元素，`enable` 为 `enable_dev`，不带 `version`。
+
+`images\` 保存功能区按钮图标。WPS 的 `image` 属性只识别内置图标，自定义图标由 `main.js` 的 `GetImage` 返回相对加载项目录的路径。每个按钮一张 32×32 像素的 PNG，同一张图供 large 与 normal 两种按钮尺寸使用。
 
 `install.ps1` 接受 `-AddinName`、`-Version`、`-AddinType` 三个参数，默认 `MathTypeRs`、`0.1.0`、`wps`。前两个决定上面两个目录名，`-AddinType` 是清单里的宿主类型，装 WPS 文字加载项时不用改。清单文件已存在但解析失败时脚本会停止并提示，不会覆盖它，以免丢掉其它加载项的条目。
 
@@ -40,9 +42,11 @@ powershell -ExecutionPolicy Bypass -File apps\wps-addin\install.ps1
 
 1. 退出全部 WPS 进程，重新启动 WPS 文字。
 2. WPS 发现新安装或内容有变化的加载项时会弹窗询问，第一次装完后的提示类似“加载项 MathTypeRs 已经被修改，是否继续加载？”，点“确定”。确认一次之后，后续启动不再询问。
-3. 功能区出现 `MathType-rs` 选项卡，含“插入公式”“编号”“编辑与转换”“文档”“服务”五组按钮。点“编号”组的“下一章”或“下一节”，加载项关闭文档，由桥在光标段落之后写入一个隐藏复位段，再重新打开文档。更新域后，后续公式从 1 重新编号。
+3. 功能区出现 `MathType-rs` 选项卡，按顺序含“插入公式”“编号”“编辑与转换”“文档”“服务”五组按钮。每个按钮显示图标，悬停时出现说明文字。点“编号”组的“下一章”或“下一节”，加载项关闭文档，由桥在光标段落之后写入一个隐藏复位段，再重新打开文档。更新域后，后续公式从 1 重新编号。
 4. 打开 `%APPDATA%\kingsoft\wps\jsaddons\authaddin.json`，`wps` 下 `name` 为 `MathTypeRs` 的条目中 `isload` 为 `true`。这条记录由 WPS 在确认加载后写入，之后每次启动自动加载。
 5. 点“服务”组里的“检查转换服务”。弹窗显示 `转换服务正常（http://127.0.0.1:8760）：ok` 时，加载项、桥都正常。
+
+仓库自带 `apps\wps-addin\verify.ps1`，自动完成安装、文件与图标检查、启动 WPS 等待健康探针、卸载。它需要 `-BridgeLog <路径>` 或环境变量 `MATHTYPE_BRIDGE_LOG` 指向转换服务的日志。检查内容包括两个安装目录中的 `images\`、每个按钮引用的图标文件、五个分组的名称与每组按钮数量，以及加载项是否真的执行了健康探针。输出 `PASS` 即全部通过。
 
 ## 卸载
 

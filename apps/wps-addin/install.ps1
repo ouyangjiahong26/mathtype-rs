@@ -12,9 +12,10 @@
       * <jsaddons>\jsplugins.xml      - local deployment list (name/version/url)
       * <jsaddons>\publish.xml        - manifest used by newer WPS builds
 
-    Each add-in directory contains ribbon.xml, main.js, js/main.js and an
-    index.html that loads js/main.js (WPS generates the same index.html when it
-    loads an add-in that has none).
+    Each add-in directory contains ribbon.xml, main.js, images/ and js/main.js,
+    plus an index.html that loads js/main.js (WPS generates the same index.html
+    when it loads an add-in that has none). The images/ directory holds the
+    ribbon button icons that ribbon.xml asks for through getImage.
 
     Existing entries for other add-ins are preserved; only the entry for this
     add-in is added or replaced. A manifest that exists but cannot be parsed is
@@ -31,9 +32,12 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $SourceDir   = $PSScriptRoot
+$ImagesDir   = Join-Path $SourceDir 'images'
 $RealName    = "${AddinName}_$Version"
 $LinkName    = "${AddinName}_"
 $JsAddonsDir = Join-Path $env:APPDATA 'kingsoft\wps\jsaddons'
+
+if (-not (Test-Path -LiteralPath $ImagesDir)) { throw "missing add-in directory: $ImagesDir" }
 
 $IndexHtml = "<!DOCTYPE html>`n<html>`n<meta charset='utf-8'>`n" +
              "<script type='text/javascript' src='js/main.js'></script>`n</html>"
@@ -62,6 +66,7 @@ foreach ($dirName in @($RealName, $LinkName)) {
     }
     # WPS's generated index.html loads js/main.js.
     Copy-Item -LiteralPath (Join-Path $SourceDir 'main.js') -Destination (Join-Path $dir 'js\main.js') -Force
+    Copy-Item -LiteralPath $ImagesDir -Destination $dir -Recurse -Force
     [IO.File]::WriteAllText((Join-Path $dir 'index.html'), $IndexHtml)
     Write-Host "[install] copied add-in into $dir"
 }
