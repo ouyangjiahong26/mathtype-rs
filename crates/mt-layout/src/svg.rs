@@ -3,16 +3,18 @@
 //! The output is a self-contained document: one `<text>` per glyph, one `<rect>` per rule and one
 //! `<line>` per stroked segment, with no external references, so it can be shown in a browser,
 //! embedded in a report or diffed in a test. Two elements do name a face a reader may not have:
-//! a piece of an assembled delimiter is set in the Symbol face, a system font most Linux installs
-//! lack, or in the Fences face, which is MathType's own, and a stroked angle bracket is drawn as
-//! lines instead of a glyph. A viewer without the named face shows a missing-glyph box for a
-//! Symbol piece, which is a private-use codepoint, or the piece's own letter for a Fences piece.
+//! a piece of an assembled delimiter or a tall radical is set in the Symbol face, a system font
+//! most Linux installs lack, a bar or corner piece is set in the Fences face, which is MathType's
+//! own, and a stroked angle bracket is drawn as lines instead of a glyph. A viewer without the
+//! named face shows a missing-glyph box for a Symbol piece, which is a private-use codepoint, or
+//! the piece's own letter for a Fences piece.
 //! [`to_svg`] documents those limits. Use `mt_render::render_svg` for a picture whose glyphs are
 //! outlines.
 
 use crate::constants::{PLACEHOLDER_DASH, PLACEHOLDER_STROKE, SVG_PADDING};
 use crate::{Box, LayoutStyle, PieceFace};
 use mt_core::Font;
+use mt_core::faces::symbol_private_use_code;
 
 /// Font stack every glyph is set in.
 const FONT_FAMILY: &str = "Latin Modern Math, STIX Two Math, Cambria Math, serif";
@@ -86,9 +88,12 @@ fn write_box(svg: &mut String, node: &Box) {
             variant: _,
         } => {
             let stretch = (*yscale != 1.0 || *xscale != 1.0).then_some((*xscale, *yscale));
-            // A Fences codepoint is a letter of that face, not of the math-font stack.
+            // A Fences codepoint is a letter of that face, and the Symbol face's private-use
+            // glyphs, the radical among them, have no character in the math-font stack.
             let family = if *font == Font::Fences {
                 "Fences"
+            } else if *font == Font::Symbol && symbol_private_use_code(*ch).is_some() {
+                "Symbol"
             } else {
                 FONT_FAMILY
             };

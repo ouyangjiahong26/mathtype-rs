@@ -9,9 +9,9 @@
 //! Parentheses take `U+F0E6`/`F0E7`/`F0E8` and `U+F0F6`/`F0F7`/`F0F8`, brackets
 //! `U+F0E9`/`F0EA`/`F0EB` and `U+F0F9`/`F0FA`/`F0FB`, braces `U+F0EC`/`F0EF`/`F0ED`/`F0EE` and
 //! `U+F0FC`/`F0EF`/`F0FD`/`F0FE`. The Fences face supplies the pieces MathType registers there:
-//! the vertical bar is extension segments alone, floor and ceiling one bracket corner with
-//! extension segments, and a radical takes `X`/`Y`/`Z`, a top hook, an extension segment and a
-//! bottom piece.
+//! the vertical bar is extension segments alone, and floor and ceiling one bracket corner with
+//! extension segments. The radical is not assembled: the Symbol face carries it as one whole
+//! glyph, which layout stretches to the height of its radicand.
 
 use crate::{FontMetrics, GlyphVariant, PieceFace};
 
@@ -77,12 +77,6 @@ fn parts(face: PieceFace, ch: char) -> Option<Parts> {
         (PieceFace::Fences, '\u{230B}') => Parts::ceiling_and_floor(None, 'P', Some('Q')),
         (PieceFace::Fences, '\u{2308}') => Parts::ceiling_and_floor(Some('L'), 'M', None),
         (PieceFace::Fences, '\u{2309}') => Parts::ceiling_and_floor(Some('O'), 'P', None),
-        (PieceFace::Fences, '\u{221A}') => Parts {
-            top: Some('X'),
-            extend: 'Y',
-            middle: None,
-            bottom: Some('Z'),
-        },
         _ => return None,
     };
     Some(parts)
@@ -129,8 +123,9 @@ pub(crate) fn horizontal_braces(under: bool) -> [char; 7] {
 /// The face the pieces of the delimiter `ch` live in.
 ///
 /// MathType draws parentheses, brackets and braces from the Symbol face's extended glyphs, and
-/// keeps the bar, the floor and ceiling corners in the Fences face. A delimiter with pieces in
-/// neither face falls through to the stretched base glyph in [`assemble`].
+/// keeps the bar, the floor and ceiling corners in the Fences face. The radical is not a stack,
+/// so its codepoint has no parts either. A delimiter with pieces in neither face falls through to
+/// the stretched base glyph in [`assemble`].
 pub(crate) fn face_of(ch: char) -> PieceFace {
     match ch {
         '(' | ')' | '[' | ']' | '{' | '}' => PieceFace::Symbol,

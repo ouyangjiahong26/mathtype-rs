@@ -33,6 +33,7 @@ use std::sync::{Arc, LazyLock};
 
 use mt_core::faces::{
     euclid_math_two_position, extra_code, extra_symbol, symbol_code, symbol_position,
+    symbol_private_use_code,
 };
 use mt_core::{Font, is_cjk, is_extra_face, is_symbol_face};
 use mt_layout::{FontMetrics, GlyphVariant, PieceFace, math_base, math_variant};
@@ -1109,24 +1110,9 @@ fn is_genuine(spec: &Spec, face: &Face<'_>, identity: &FaceIdentity) -> bool {
 /// at its own code.
 fn symbol_glyph(face: &Face<'_>, ch: char) -> Option<GlyphId> {
     symbol_code(ch)
-        .or_else(|| private_use_code(ch))
+        .or_else(|| symbol_private_use_code(ch))
         .and_then(|code| legacy_glyph(face, code))
         .or_else(|| face.glyph_index(ch))
-}
-
-/// The legacy code of a private-use character, when it names a position in the Symbol face's
-/// legacy encoding.
-///
-/// A symbol font's cmap is not a Unicode encoding, so the parser does not expose it through
-/// [`Face::glyph_index`]. MathType names the extended delimiter glyphs by the private-use
-/// codepoints `U+F0E6` through `U+F0FE`, whose low byte is the legacy position; the range also
-/// covers the ordinary Symbol glyphs at `U+F0F0` through `U+F0F5`. The private-use ranges
-/// MathType uses for styled letters, `U+F000` through `U+F033` and `U+F080` through `U+F0B3`, are
-/// not positions in the Symbol face: a letter is resolved by its letter face before any symbol
-/// lookup, so they stay excluded here.
-fn private_use_code(ch: char) -> Option<u8> {
-    let code = u32::from(ch);
-    (0xF0E6..=0xF0FE).contains(&code).then_some(code as u8)
 }
 
 /// The glyph `ch` takes in MT Extra, which places its marks at legacy code positions.
@@ -1148,8 +1134,8 @@ fn euclid_math_two_glyph(face: &Face<'_>, ch: char) -> Option<GlyphId> {
 ///
 /// The face maps ASCII code positions directly, so a character an equation stream recorded there
 /// is looked up by its own code before the Unicode cmap is asked. Its glyphs are the pieces of the
-/// bar, the floor and ceiling corners and the radical, so a whole delimiter drawn here is a piece
-/// rather than the shape MathType shows.
+/// bar and the floor and ceiling corners, so a whole delimiter drawn here is a piece rather than
+/// the shape MathType shows.
 fn fence_glyph(face: &Face<'_>, ch: char) -> Option<GlyphId> {
     u8::try_from(u32::from(ch))
         .ok()
@@ -2011,21 +1997,6 @@ mod tests {
             "a code outside the extended glyph range is not a Symbol piece"
         );
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn private_use_piece_codes_name_symbol_extended_glyphs() {
-        // The private-use codepoints `U+F0E6` through `U+F0FE` name the legacy positions of
-        // their low byte.
-        assert_eq!(super::private_use_code('\u{F0E6}'), Some(0xE6));
-        assert_eq!(super::private_use_code('\u{F0F0}'), Some(0xF0));
-        assert_eq!(super::private_use_code('\u{F0FE}'), Some(0xFE));
-        assert_eq!(super::private_use_code('\u{F0E5}'), None);
-        assert_eq!(super::private_use_code('\u{F0FF}'), None);
-        // Codes outside the range, the styled-letter ranges included, are not piece codes.
-        assert_eq!(super::private_use_code('\u{F000}'), None);
-        assert_eq!(super::private_use_code('\u{F041}'), None);
-        assert_eq!(super::private_use_code('\u{F0B3}'), None);
     }
 
     #[test]

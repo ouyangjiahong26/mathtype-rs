@@ -17,6 +17,7 @@
 
 use std::cell::RefCell;
 
+use mt_core::faces::SYMBOL_RADICAL;
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
     MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Sqrt, Styled, TextRun, is_cjk,
@@ -886,10 +887,11 @@ struct Delimiter {
     items: Vec<Box>,
     height: f64,
     depth: f64,
-    /// Whether the shape is a stack of tall pieces rather than one glyph.
+    /// Whether the shape's ink reaches its advance where the overbar joins.
     ///
-    /// A radical's overbar starts at the right edge of its sign; an assembled sign already reaches
-    /// that far with its top piece, while a single glyph needs the overbar over its whole width.
+    /// A radical's overbar starts at the right edge of its sign. An assembled delimiter and the
+    /// Symbol face's radical both end their top stroke at their advance, while a single fallback
+    /// glyph needs the overbar over its whole width.
     assembled: bool,
 }
 
@@ -911,8 +913,8 @@ struct DelimiterFit {
 /// The delimiter `ch`, drawn tall enough to cover `fit.need` points.
 ///
 /// A delimiter that outgrows its base glyph is assembled from the tall pieces of the face that
-/// carries them: the Symbol face's extended glyphs for parentheses, brackets and braces, the
-/// Fences face's pieces for the bar, the floor and ceiling corners and the radical. An angle
+/// carries them: the Symbol face's extended glyphs for parentheses, brackets and braces, and the
+/// Fences face's pieces for the bar, the floor and the ceiling corners. An angle
 /// bracket has no pieces in either face, so it is drawn with two strokes meeting at mid-height,
 /// which is how MathType draws it too; a fence with an unbalanced side arrives as
 /// `Delim::Custom(ch)`, so the codepoint decides as well as the variant. Every other delimiter
@@ -1056,17 +1058,39 @@ fn angle_stroke(
     })
 }
 
-/// The radical sign, assembled from Fences pieces when it has to reach further than its base glyph.
+/// The radical sign, tall enough to reach the overbar `top` points above the radical's baseline.
 ///
-/// The assembly hangs from the line `top` points above the radical's baseline and is as wide as its
-/// pieces make it, so the radicand follows its advance the way it follows a fitted glyph's.
+/// A sign that outgrows the base glyph takes the Symbol face's whole radical glyph and is
+/// stretched vertically to cover the radicand. Its ink top meets the overbar's top edge, and its
+/// advance is where the long diagonal ends, so the overbar starts there. Without the Symbol face
+/// the upright face's base glyph takes a size variant or is stretched instead, and the overbar
+/// covers its whole width.
 fn radical_sign(ctx: &Ctx, font: Font, need: f64, top: f64, x: f64, y: f64) -> Delimiter {
     let size = ctx.size();
     if need > base_extent(ctx, '\u{221A}', font) {
-        if let Some(assembly) =
-            crate::fences::assemble(ctx.metrics, PieceFace::Fences, '\u{221A}', need / size)
-        {
-            return assembled(ctx, PieceFace::Fences, &assembly, x, -top, y);
+        if let Some(piece) = ctx.metrics.fence_piece(PieceFace::Symbol, SYMBOL_RADICAL) {
+            let extent = (piece.height + piece.depth) * size;
+            if extent > 0.0 {
+                let yscale = if extent < need { need / extent } else { 1.0 };
+                let height = piece.height * size * yscale;
+                let depth = piece.depth * size * yscale;
+                return Delimiter {
+                    advance: piece.advance * size,
+                    items: vec![Box::Glyph {
+                        ch: SYMBOL_RADICAL,
+                        font: Font::Symbol,
+                        x,
+                        y: y + height - top,
+                        size,
+                        yscale,
+                        xscale: 1.0,
+                        variant: 0,
+                    }],
+                    height: top,
+                    depth: height + depth - top,
+                    assembled: true,
+                };
+            }
         }
     }
     let fitted = fit_glyph(ctx, '\u{221A}', font, need);
@@ -1271,10 +1295,9 @@ fn layout_sqrt(sqrt: &Sqrt, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         items.push(node);
     }
     items.extend(sign.items);
-    // An assembled sign already reaches past the point where its top piece meets the overbar, so
-    // the bar starts at its advance; a single glyph needs the bar over its whole width. This
-    // relies on the Fences radical's top piece ending its diagonal at its advance, which is how
-    // the face draws it.
+    // The Symbol radical's diagonal ends at its advance, and an assembled delimiter's top piece
+    // ends there too, so the bar starts at the advance. A single fallback glyph needs the bar over
+    // its whole width.
     let bar_x = if sign.assembled {
         sign_x + sign.advance
     } else {

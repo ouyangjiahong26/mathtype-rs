@@ -1337,11 +1337,12 @@ fn a_growing_delimiter_uses_the_first_variant_that_covers_the_body() {
 /// The Symbol face supplies the tall delimiter glyphs: `U+F0E6`/`F0E7`/`F0E8` the left
 /// parenthesis hook, extension segment and foot, `U+F0F6`/`F0F7`/`F0F8` the right parenthesis,
 /// `U+F0E9`/`F0EA`/`F0EB` and `U+F0F9`/`F0FA`/`F0FB` the brackets, and `U+F0EC`/`F0EF`/`F0ED`/
-/// `F0EE` plus `U+F0FC`/`F0EF`/`F0FD`/`F0FE` the braces. The Fences face supplies the bar, the
-/// floor and ceiling corners and the radical pieces, `X`/`Y`/`Z`. The insets are the standard
-/// Symbol face's, which places the right-hand pieces and the left brace's hook and segment on
-/// their stem instead of where their outlines start. The ink left edges are the side bearings
-/// the same face declares, which a left delimiter keeps on the base glyph's bearing.
+/// `F0EE` plus `U+F0FC`/`F0EF`/`F0FD`/`F0FE` the braces. The Fences face supplies the bar and the
+/// floor and ceiling corners. The Symbol face also supplies the radical at its legacy position
+/// `D6`, named `U+F0D6`: one whole glyph rather than a piece of a stack. The insets are the
+/// standard Symbol face's, which places the right-hand pieces and the left brace's hook and
+/// segment on their stem instead of where their outlines start. The ink left edges are the side
+/// bearings the same face declares, which a left delimiter keeps on the base glyph's bearing.
 struct Pieces;
 
 impl FontMetrics for Pieces {
@@ -1390,9 +1391,8 @@ impl FontMetrics for Pieces {
                 (0.192, 0.463, 0.040, 0.0, 0.0)
             }
             (PieceFace::Fences, '|') => (0.247, 0.468, 0.040, 0.0, 0.0),
-            (PieceFace::Fences, 'X') => (0.343, 0.461, 0.042, 0.0, 0.0),
-            (PieceFace::Fences, 'Y') => (0.137, 0.488, 0.044, 0.0, 0.0),
-            (PieceFace::Fences, 'Z') => (0.343, 0.461, 0.041, 0.0, 0.0),
+            // The Symbol face's radical, a whole glyph: U+F0D6 is its legacy position D6.
+            (PieceFace::Symbol, '\u{F0D6}') => (0.549, 0.913, 0.038, 0.0, 0.041),
             _ => return None,
         };
         Some(GlyphVariant {
@@ -1984,7 +1984,29 @@ fn a_double_bar_taller_than_its_floor_still_fits_its_body() {
 }
 
 #[test]
-fn a_tall_radical_is_assembled_from_fences_pieces() {
+fn a_small_radical_keeps_the_base_glyph() {
+    let laid = lay_with(
+        Node::Sqrt(Box::new(Sqrt::square(Node::variable('x')))),
+        &Pieces,
+    );
+    assert!(
+        glyphs(&laid).iter().all(|glyph| glyph.ch != '\u{F0D6}'),
+        "content within the base glyph never takes the Symbol radical"
+    );
+    let sign = glyph(&laid, '\u{221A}');
+    close(sign.size, 10.0);
+    close(sign.yscale, 1.0);
+    close(sign.xscale, 1.0);
+    // The overbar covers the whole base glyph.
+    let bar = rules(&laid)
+        .into_iter()
+        .find(|rule| !rule.dashed)
+        .expect("the radical draws an overbar");
+    close(bar.x, sign.x);
+}
+
+#[test]
+fn a_tall_radical_is_one_symbol_glyph() {
     let radicand = table_body(3);
     let laid = lay_with(
         Node::Sqrt(Box::new(Sqrt {
@@ -1993,23 +2015,35 @@ fn a_tall_radical_is_assembled_from_fences_pieces() {
         })),
         &Pieces,
     );
-    let pieces = fence_pieces(&laid);
-    assert!(pieces.len() >= 3, "X, a segment and Z: {pieces:?}");
-    assert_eq!(pieces[0].ch, 'X');
-    assert_eq!(pieces.last().unwrap().ch, 'Z');
-    // The assembly hangs from the overbar's top edge.
+    let roots: Vec<Glyph> = glyphs(&laid)
+        .into_iter()
+        .filter(|glyph| glyph.ch == '\u{F0D6}')
+        .collect();
+    assert_eq!(roots.len(), 1, "the radical is one whole glyph: {roots:?}");
+    let sign = roots[0];
+    assert_eq!(sign.font, Font::Symbol);
+    assert_eq!(sign.ch, '\u{F0D6}', "the face's legacy radical position");
+    close(sign.size, 10.0);
+    assert!(
+        sign.yscale > 1.0,
+        "the whole glyph stretches to cover a tall radicand"
+    );
+    // The glyph's ink top meets the overbar's top edge.
     let overbar = rules(&laid)
         .into_iter()
         .find(|rule| !rule.dashed)
         .expect("the radical draws an overbar");
-    close(pieces[0].y - 0.461 * 10.0, overbar.y - overbar.height);
-    // The bar starts at the sign's advance, where the top piece's diagonal ends, and reaches the
-    // radicand's right edge. `X` is the widest piece of the radical, so the advance is its width.
-    close(overbar.x, 0.343 * 10.0);
+    close(
+        sign.y - 0.913 * sign.size * sign.yscale,
+        overbar.y - overbar.height,
+    );
+    // The bar starts at the sign's advance, where its long diagonal ends, and reaches the
+    // radicand's right edge.
+    close(overbar.x, 0.549 * sign.size);
     close(overbar.x + overbar.width, laid.width());
 
-    // A sign with no Fences face keeps the bar over the whole glyph, so the two paths differ by
-    // exactly the assembled sign's advance.
+    // Without the Symbol face the radical keeps the upright face's base glyph, whose bar starts
+    // at the sign's pen instead.
     let stretched = lay_with(
         Node::Sqrt(Box::new(Sqrt::square(table_body(3)))),
         &ApproxMetrics,
@@ -2019,7 +2053,6 @@ fn a_tall_radical_is_assembled_from_fences_pieces() {
         .find(|rule| !rule.dashed)
         .expect("the radical draws an overbar");
     close(bar.x, glyph(&stretched, '\u{221A}').x);
-    close(overbar.x - bar.x, 0.343 * 10.0);
 }
 
 // -------------------------------------------------------------------------------------------
