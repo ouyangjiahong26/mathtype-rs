@@ -2,8 +2,8 @@
 //!
 //! The rewrite is one pass over the main part. Every top-level paragraph or table is copied
 //! out of its byte range, formatted according to its style, and put back inside a one-column,
-//! two-row chapter table. The container's other parts are untouched except for the footer and
-//! the compatibility setting.
+//! two-row chapter table. The container's other parts are untouched except for the footer, the
+//! compatibility setting, and MathType's equation section character style.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -11,8 +11,9 @@ use std::ops::Range;
 
 use mt_docx::{Block, Document, DocxError, Paragraph};
 use mt_numbering::{
-    BOOKMARK_PREFIX, BreakKind, NumberStyle, bookmark_runs, bookmark_watermarks, break_paragraph,
-    equation_start_paragraph, numbering_field_runs_at, reference_code,
+    BOOKMARK_PREFIX, NumberStyle, bookmark_runs, bookmark_watermarks,
+    ensure_equation_section_style, equation_section_paragraph, equation_start_paragraph,
+    numbering_field_runs_at, reference_code,
 };
 
 use crate::preset::{
@@ -127,6 +128,9 @@ pub fn apply_with_equations(
         None
     };
     let (max_id, last_bookmark) = bookmark_watermarks(&xml);
+    if preset.equation.numbering != EquationNumbering::Plain {
+        ensure_equation_section_style(document)?;
+    }
     let mut numbering = NumberingState::new(preset, equations, max_id + 1, last_bookmark);
     let body = build_body(&plan, preset, &mut numbering)?;
     let body = rewrite_references(&body, &numbering.references)?;
@@ -424,7 +428,7 @@ impl<'a> NumberingState<'a> {
 }
 
 /// The mt-numbering scheme a preset names.
-fn number_style(numbering: EquationNumbering) -> NumberStyle {
+pub fn number_style(numbering: EquationNumbering) -> NumberStyle {
     match numbering {
         EquationNumbering::Plain => NumberStyle::Plain,
         EquationNumbering::Chapter => NumberStyle::Chapter,
@@ -495,10 +499,13 @@ fn build_body(
         )?;
         let mut content = String::new();
         if numbering.style != NumberStyle::Plain {
-            content.push_str(&break_paragraph(BreakKind::Chapter, chapter_number));
-            if numbering.style == NumberStyle::Section {
-                content.push_str(&break_paragraph(BreakKind::Section, 0));
-            }
+            // MathType's default number shows its section counter, so a chapter scheme puts the
+            // chapter number there as well as in the chapter counter.
+            let section = match numbering.style {
+                NumberStyle::Section => 0,
+                _ => chapter_number,
+            };
+            content.push_str(&equation_section_paragraph(chapter_number, section));
             if numbering.start > 1 {
                 content.push_str(&equation_start_paragraph(numbering.start));
             }
@@ -615,7 +622,7 @@ fn format_children(
                 let number = counters[level - 1];
                 if level == 2 && numbering.style == NumberStyle::Section && chapter.is_some() {
                     numbering.section = number;
-                    out.push_str(&break_paragraph(BreakKind::Section, number));
+                    out.push_str(&equation_section_paragraph(chapter.unwrap_or(0), number));
                     if numbering.start > 1 {
                         out.push_str(&equation_start_paragraph(numbering.start));
                     }

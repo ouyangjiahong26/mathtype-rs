@@ -11,16 +11,21 @@
 //! * **Numbering** — the visible part is one or more SEQ fields, one per counter the style
 //!   shows, spelled by [`label_field_codes`]: plain `(n)`, `chapter` `(c.n)`, `section`
 //!   `(c.s.n)` — the full triple of the issue — and `paragraph` `(n)`, where `\s 1` makes Word
-//!   restart the counter at every Heading 1. Chapter and section counters are read with `\c`
+//!   restart the counter at every Heading 1. Every counter the label repeats is read with `\c`
 //!   (repeat the most recent number without incrementing): they are advanced only by the break
-//!   fields, so the label cannot drift. The codes render two ways, one per way a host takes
-//!   content: real fields through `Fields.Add` (what the Word add-in inserts) and the run
-//!   markup of [`numbered_inline`], whose document-XML spelling wraps the label in a
-//!   `MACROBUTTON MTPlaceRef` whose display is `{SEQ MTEqn \h}`, a hidden per-equation index
-//!   the macro can read.
-//! * **Breaks** — a hidden paragraph of SEQ fields with `\r`: `SEQ MTChap \r k` sets the chapter
-//!   counter, `SEQ MTSec \r k` the section counter, and `SEQ MTEqn \r 0` restarts the equation
-//!   counter, so the first equation after a break is number 1 of the new chapter/section.
+//!   fields and the hidden index, so the label cannot drift. The codes render two ways, one per
+//!   way a host takes content: real fields through `Fields.Add` (what the Word add-in inserts,
+//!   where the equation field itself advances the counter) and the run markup of
+//!   [`numbered_inline`], whose document-XML spelling wraps the label in a `MACROBUTTON
+//!   MTPlaceRef` whose display is `{SEQ MTEqn \h}`, a hidden per-equation index the macro can
+//!   read. In that markup the index is what advances the equation counter, so the label repeats
+//!   it with `\c`; advancing twice would skip every other number.
+//! * **Breaks** — a hidden paragraph MathType reads as an equation section:
+//!   `MACROBUTTON MTEditEquationSection2` wraps `SEQ MTChap \r m`, `SEQ MTSec \r k` and
+//!   `SEQ MTEqn \r 0`, so the first equation after a break is number 1 of the new
+//!   chapter/section, and MathType's own number insertion in the host takes the same counters.
+//!   The plain reset paragraph of [`break_paragraph`] carries the same SEQ resets for hosts
+//!   that only insert fields.
 //! * **Cross-reference** — `REF <bookmark> \h` on the `_RefMTEqN` bookmark wrapped around each
 //!   number, `\h` making it a live hyperlink; updating fields refreshes the text.
 //!
@@ -270,11 +275,11 @@ fn field_runs(instr: &str, cached: &str, cached_hidden: bool) -> String {
 
 /// The visible label of a numbering field, per style, without the wrapper.
 ///
-/// The codes come from [`label_field_codes`], so the two renderings of a number - real host
-/// fields and this run markup - cannot drift apart. `numbers` holds the cached result of each
-/// code, in the codes' order; the label's parentheses and dots are text runs.
+/// The codes come from [`repeated_label_field_codes`], because the hidden index of the markup
+/// already advanced the equation counter; `numbers` holds the cached result of each code, in
+/// the codes' order, and the label's parentheses and dots are text runs.
 fn label_runs(style: NumberStyle, numbers: &[usize]) -> String {
-    let fields: Vec<String> = label_field_codes(style)
+    let fields: Vec<String> = repeated_label_field_codes(style)
         .iter()
         .zip(numbers.iter().copied())
         .map(|(code, number)| field_runs(&format!(" {code} "), &number.to_string(), false))
@@ -285,6 +290,32 @@ fn label_runs(style: NumberStyle, numbers: &[usize]) -> String {
         fields.join(&text_run(".", false)),
         text_run(")", false)
     )
+}
+
+/// The label codes of the run markup: every counter repeats its current value, including the
+/// equation one, which [`index_field_code`] advances.
+fn repeated_label_field_codes(style: NumberStyle) -> Vec<String> {
+    label_field_codes(style)
+        .into_iter()
+        .map(|code| {
+            if code.starts_with(&format!("SEQ {EQN_COUNTER} ")) {
+                format!("SEQ {EQN_COUNTER} \\c \\* ARABIC")
+            } else {
+                code
+            }
+        })
+        .collect()
+}
+
+/// The hidden per-equation index field of the run markup: the counter MathType's macro reads
+/// and the one the label repeats.
+fn index_field_code(style: NumberStyle) -> String {
+    match style {
+        NumberStyle::Paragraph => format!("SEQ {EQN_COUNTER} \\s 1 \\h"),
+        NumberStyle::Plain | NumberStyle::Chapter | NumberStyle::Section => {
+            format!("SEQ {EQN_COUNTER} \\h")
+        }
+    }
 }
 
 /// The cached counters a style's label shows, in the order of [`label_field_codes`].
@@ -323,7 +354,7 @@ pub fn numbering_field_runs_at(
         "{}{}{}{}{}",
         fldchar("begin"),
         instr_run(&format!(" MACROBUTTON {PLACE_MACRO} ")),
-        field_runs(&format!(" SEQ {EQN_COUNTER} \\h "), "1", true),
+        field_runs(&format!(" {} ", index_field_code(style)), "1", true),
         label_runs(style, &cached_numbers(style, chapter, section, equation)),
         fldchar("end")
     )
@@ -454,6 +485,88 @@ pub fn break_paragraph_standalone(kind: BreakKind, index: usize) -> String {
             .trim_start_matches("<w:p>")
             .trim_end_matches("</w:p>")
     )
+}
+
+/// The character style of a MathType equation section's runs.
+pub const EQUATION_SECTION_STYLE: &str = "MTEquationSection";
+
+/// The style definition this crate adds when the document lacks one: hidden, red, like the
+/// style MathType writes.
+const EQUATION_SECTION_STYLE_XML: &str = concat!(
+    "<w:style w:type=\"character\" w:customStyle=\"1\" w:styleId=\"MTEquationSection\">",
+    "<w:name w:val=\"MTEquationSection\"/>",
+    "<w:rPr><w:vanish/><w:color w:val=\"FF0000\"/></w:rPr></w:style>"
+);
+
+/// One run of an equation section, in MathType's character style and hidden.
+fn section_run(inner: &str) -> String {
+    format!(
+        "<w:r><w:rPr><w:rStyle w:val=\"{EQUATION_SECTION_STYLE}\"/><w:vanish/></w:rPr>{inner}</w:r>"
+    )
+}
+
+/// A field nested in the section's instruction: its result does not exist, so its reset stays
+/// where MathType and Word both read it.
+fn nested_section_field(code: &str) -> String {
+    format!(
+        "{}{}{}",
+        section_run("<w:fldChar w:fldCharType=\"begin\"/>"),
+        section_run(&format!(
+            "<w:instrText xml:space=\"preserve\"> {code} </w:instrText>"
+        )),
+        section_run("<w:fldChar w:fldCharType=\"end\"/>")
+    )
+}
+
+/// The hidden paragraph MathType reads as an equation section.
+///
+/// `MACROBUTTON MTEditEquationSection2` wraps the counter resets, so MathType's own number
+/// insertion in a host numbers from the same chapter and section the fields do. `chapter` is
+/// the chapter counter the equations belong to; `section` is the section counter. A scheme that
+/// numbers by chapter passes the chapter number as both, because MathType's default number
+/// shows its section counter.
+pub fn equation_section_paragraph(chapter: usize, section: usize) -> String {
+    let mut out = String::from("<w:p>");
+    out.push_str(hidden_paragraph_properties());
+    out.push_str(&section_run("<w:fldChar w:fldCharType=\"begin\"/>"));
+    out.push_str(&section_run(
+        "<w:instrText xml:space=\"preserve\"> MACROBUTTON MTEditEquationSection2 </w:instrText>",
+    ));
+    out.push_str(&section_run(&format!(
+        "<w:instrText xml:space=\"preserve\">Equation Chapter {chapter} Section {section}</w:instrText>"
+    )));
+    out.push_str(&nested_section_field(&format!(
+        "SEQ {EQN_COUNTER} \\r 0 \\h \\* MERGEFORMAT"
+    )));
+    out.push_str(&nested_section_field(&format!(
+        "SEQ {SECTION_COUNTER} \\r {section} \\h \\* MERGEFORMAT"
+    )));
+    out.push_str(&nested_section_field(&format!(
+        "SEQ {CHAPTER_COUNTER} \\r {chapter} \\h \\* MERGEFORMAT"
+    )));
+    out.push_str(&section_run("<w:fldChar w:fldCharType=\"end\"/>"));
+    out.push_str("</w:p>");
+    out
+}
+
+/// Adds MathType's equation section character style to the document's style table when it is
+/// missing, so the break's label inherits the hidden formatting MathType gives it.
+pub fn ensure_equation_section_style(document: &mut Document) -> Result<(), DocxError> {
+    let Some(styles) = document.part("word/styles.xml") else {
+        return Ok(());
+    };
+    let text =
+        String::from_utf8(styles?).map_err(|_| DocxError::NotUtf8("word/styles.xml".into()))?;
+    if text.contains(&format!("w:styleId=\"{EQUATION_SECTION_STYLE}\"")) {
+        return Ok(());
+    }
+    let Some(end) = text.rfind("</w:styles>") else {
+        return Ok(());
+    };
+    let mut updated = text;
+    updated.insert_str(end, EQUATION_SECTION_STYLE_XML);
+    document.set_part("word/styles.xml", updated.into_bytes());
+    Ok(())
 }
 
 /// A hidden paragraph that moves the equation counter to one below `start`.

@@ -147,6 +147,14 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             .map_err(|error| format!("pandoc 产物不是可读的 docx：{error}"))?;
         mt_docx_layout::apply_with_equations(&mut opened, preset, &equations)
             .map_err(|error| format!("应用样张版式失败：{error}"))?;
+        // The numbering style lives in the document, so a host that numbers equations later
+        // keeps the preset's shape instead of falling back to plain numbering.
+        mt_numbering::write_settings(
+            &mut opened,
+            mt_docx_layout::number_style(preset.equation.numbering),
+            mt_numbering::Side::Right,
+        )
+        .map_err(|error| format!("写入编号设置失败：{error}"))?;
         document = opened
             .into_bytes()
             .map_err(|error| format!("写出应用版式后的 docx 失败：{error}"))?;

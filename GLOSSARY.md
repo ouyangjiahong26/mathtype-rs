@@ -31,6 +31,7 @@ MathType 的功能面与文档互通能力。
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS）|
 | 样式预设 (style preset) | 字号、间距、字体槽与对齐默认值的一整套样式，文本格式，可导入导出 | `mt-style-preset` |
 | 样张版式 (document layout preset) | 文档级预设：页面与页边距、正文与五级标题、章节表格、页码、题注、公式编号、参考文献位置，文本格式，内置 `school-thesis` | `mt-docx-layout` |
+| 公式节 (equation section) | MathType 的编号分节标记：隐藏段里的 `MACROBUTTON MTEditEquationSection2` 字段，段内用 `SEQ MTChap \r`、`SEQ MTSec \r`、`SEQ MTEqn \r 0` 复位计数。MathType 7 的右编号按最近的公式节取章节号，样张版式在每章或每节起点写入 | `mt-numbering`、`mt-docx-layout` |
 | 字体槽 (style slot) | 功能样式（文本/函数/变量/小写希腊/符号/向量/数字）各自使用的字体。大写希腊字母没有自己的槽位，按 TeX 与 MathType 的惯例用正体，只有树里显式要求粗体或斜体时才跟着走 | `mt_layout::StyleFonts` |
 | 数学字母变体 (math variant) | 字母在某种字面下的 Unicode 数学字母数字区码位。花体、双线体、哥特体由 MathType 的 Euclid 字母面按字形名取字形，没有字母面时由主字体按同一码位取字形，其余字面先还原成基础字母，再从正文字体取字形 | `mt_layout::math_variant`、`mt_render::metrics::Faces` |
 | 字母面 (letter face) | 数学字母变体对应的 MathType 字体文件，手写体、双线体、哥特体各一套，粗体各一套。运行时从 `MATHTYPE_RS_FONT_DIR` 读取，不进入发布包 | `mt_render::metrics::Faces` |
@@ -50,8 +51,8 @@ MathType 的功能面与文档互通能力。
 | 横线重音 (rule accent) | 画成水平线的重音。单横线是 `AccentKind::Bar`，MTEF 用上横线模板 variation 0（在上）或下横线模板 variation 0（在下），OMML 的 `m:bar` 与 U+00AF、U+0304、U+0305、U+203E 都归到它。双横线是 `AccentKind::Line`，MTEF 用 variation 1，标记语言里用 U+033F 表示。预览按种类画一条或两条横线 | `mt_core::AccentKind`、`mt_mtef::tables`、`mt_layout::layout` |
 | 帽线 (hat accent) | 画成两笔细线的重音。窄帽是 `AccentKind::Hat`，宽帽是 `AccentKind::WideHat`。MTEF 里单字符的帽线写成 embellishment 9，跨多个字符的写成帽线模板 selector 33，写在基座下方用 selector 12。MathType 不取字面的抑扬符，预览画两笔线段组成的尖角：墨迹宽 0.44 em、高 0.18 em、每笔粗细 0.04 em，墨迹与基座隔一个重音间隙。窄帽宽度固定，宽帽只横向拉伸到覆盖基座，笔画粗细与墨迹高度不变 | `mt_core::AccentKind`、`mt_mtef::tables`、`mt_layout::constants`、`mt_layout::layout` |
 | 公式库 (formula library) | 用户数据目录下可检索、可插入的命名公式集 | `apps/mathtype/src/library.rs` |
-| 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，由 Word SEQ 域生成。域码以 `label_field_codes` 为单一来源，宿主的真实域与文档级 XML 两种形态都由它渲染，更新域即重排。`mathtype docx` 的版式阶段用同一套域，按预设的样式与起始值编号，`\tag` 保留为字面编号 | `mt-numbering`、`mt-docx-layout` |
-| 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零 | `mt-numbering` |
+| 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，由 Word SEQ 域生成，更新域即重排。域码分两条路径：加载项按 `label_field_codes` 插真实域，公式计数域自行递增。文档级 XML 先写隐藏索引 `SEQ MTEqn \h`，可见域用 `\c` 重复该计数。`mathtype docx` 的版式阶段用后者，按预设的样式与起始值编号，`\tag` 保留为字面编号 | `mt-numbering`、`mt-docx-layout` |
+| 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零。版式阶段把复位写进 MathType 公式节，加载项写纯复位域段落 | `mt-numbering` |
 | 交叉引用 (cross-reference) | 指向编号书签 `_RefMTEqN` 的 REF 域（\h 超链接），编号变化后更新域同步 | `mt-numbering` |
 
 ## 相关文档
