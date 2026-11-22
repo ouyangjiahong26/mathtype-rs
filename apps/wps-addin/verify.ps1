@@ -22,7 +22,7 @@ param(
     [string]$BridgeLog  = $env:MATHTYPE_BRIDGE_LOG,
     [int]$LaunchTimeout = 150,
     [string]$AddinName  = 'MathTypeRs',
-    [string]$Version    = '0.1.0'
+    [string]$Version    = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,12 +30,14 @@ if (-not $BridgeLog) {
     Write-Host '[FAIL] no bridge log given: pass -BridgeLog <path> or set the MATHTYPE_BRIDGE_LOG environment variable' -ForegroundColor Red
     exit 1
 }
+$SourceDir = $PSScriptRoot
+. (Join-Path $SourceDir 'version.ps1')
+$Version     = Get-AddinVersion -Explicit $Version -ScriptRoot $SourceDir
 $RealName    = "${AddinName}_$Version"
 $LinkName    = "${AddinName}_"
 $JsAddonsDir = Join-Path $env:APPDATA 'kingsoft\wps\jsaddons'
 $TargetDir   = Join-Path $JsAddonsDir $RealName
 $LinkDir     = Join-Path $JsAddonsDir $LinkName
-$SourceDir   = $PSScriptRoot
 
 $script:Failures = New-Object System.Collections.Generic.List[string]
 function Fail([string]$m) { $script:Failures.Add($m) | Out-Null; Write-Host "[FAIL] $m" -ForegroundColor Red }
@@ -114,6 +116,31 @@ if (Test-Path -LiteralPath $jsp) {
             Fail "jsplugins.xml entry for $AddinName is missing or wrong (name/version/url)"
         }
     } catch { Fail "could not read jsplugins.xml entry: $($_.Exception.Message)" }
+}
+
+# publish.xml is the manifest newer WPS builds read; its entry carries the same version.
+$pub = Join-Path $JsAddonsDir 'publish.xml'
+if (Test-Path -LiteralPath $pub) {
+    try {
+        $doc = [xml](Get-Content -Raw -Encoding UTF8 -LiteralPath $pub)
+        $entry = $doc.jsplugins.jsplugin | Where-Object { $_.name -eq $AddinName } | Select-Object -First 1
+        if ($entry -and $entry.version -eq $Version) {
+            Ok "publish.xml lists $AddinName v$Version"
+        } else {
+            Fail "publish.xml entry for $AddinName is missing or has the wrong version"
+        }
+    } catch { Fail "could not read publish.xml entry: $($_.Exception.Message)" }
+} else {
+    Fail "missing manifest: $pub"
+}
+
+# The installed code must report the same version the manifests declare.
+foreach ($stamped in @($mainjs, $jsmain)) {
+    if (-not (Test-Path -LiteralPath $stamped)) { continue }
+    $code = Get-Content -Raw -Encoding UTF8 -LiteralPath $stamped
+    $marker = "var ADDIN_VERSION = '$Version';"
+    if ($code.Contains($marker)) { Ok "version $Version stamped into $stamped" }
+    else { Fail "version $Version not stamped into $stamped" }
 }
 
 $node = Get-Command node -ErrorAction SilentlyContinue

@@ -25,7 +25,7 @@
 记录于 `/tmp/wps-probe/install-addin.sh`（未入仓库）。要点：
 
 1. 拷贝 `ribbon.xml` + `main.js`（另复制到 `js/main.js`、生成 `index.html`）到
-   `~/.local/share/Kingsoft/wps/jsaddons/MathTypeRs_0.1.0/` 与 `MathTypeRs_/`。
+   `~/.local/share/Kingsoft/wps/jsaddons/MathTypeRs_<版本>/` 与 `MathTypeRs_/`。
 2. 在 `~/.local/share/Kingsoft/wps/jsaddons/jsplugins.xml` 与 `publish.xml` 注册（保留 Zotero 等已有条目）。
 3. **本地目录形式不生效**；改为官方 wpsjs/MathCapture 形式：静态 HTTP 服务
    （`python3 -m http.server 3890 --bind 127.0.0.1`，工作目录含 ribbon.xml/main.js/index.html）

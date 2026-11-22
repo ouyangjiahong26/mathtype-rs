@@ -1,5 +1,5 @@
 ﻿# 构建 Windows x64 发布包。产物 release-out\mathtype-rs-<版本>-windows-x64.zip
-# 只含五项：可执行文件、两份代码许可、Latin Modern Math 许可、字体 NOTICE。
+# 含可执行文件、两份代码许可、Latin Modern Math 许可、字体 NOTICE，以及 apps/wps-addin 加载项。
 #
 # win-ci-vm 是 shell 执行器（Windows PowerShell 5.1）。不设 $ErrorActionPreference='Stop'：
 # runner 重定向 stderr 时，原生命令的告警会被包装成 ErrorRecord，Stop 会让第一条告警终止脚本。
@@ -76,6 +76,12 @@ Copy-Item 'LICENSE-MIT', 'LICENSE-APACHE' $stage
 Copy-Item 'crates\mt-render\assets\fonts\LM-MATH-LICENSE.txt' $stage
 Copy-Item 'assets\fonts\mathtype\NOTICE' $stage
 
+# 加载项随包发布。VERSION 取同一个工作区版本，install.ps1 在没有仓库 Cargo.toml 时读它。
+$stageApps = Join-Path $stage 'apps'
+New-Item -ItemType Directory -Force -Path $stageApps | Out-Null
+Copy-Item 'apps\wps-addin' $stageApps -Recurse
+[IO.File]::WriteAllText((Join-Path $stageApps 'wps-addin\VERSION'), $version)
+
 $name = "mathtype-rs-$version-windows-x64"
 $archive = Join-Path $out "$name.zip"
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -CompressionLevel Optimal
@@ -86,18 +92,31 @@ if (-not (Test-Path $archive)) {
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $archive).Path)
-$entries = @($zip.Entries | ForEach-Object { $_.FullName }) | Sort-Object
+$entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' } | ForEach-Object { $_.TrimEnd('/') })
 $zip.Dispose()
-$expectedEntries = @(
+$required = @(
     'LICENSE-APACHE'
     'LICENSE-MIT'
     'LM-MATH-LICENSE.txt'
     'NOTICE'
     'mathtype-rs.exe'
-) | Sort-Object
-$differences = Compare-Object $entries $expectedEntries
-if ($differences) {
-    Write-Error "压缩包成员与预期不符：`n$($differences | Out-String)"
+    'apps/wps-addin/install.ps1'
+    'apps/wps-addin/uninstall.ps1'
+    'apps/wps-addin/verify.ps1'
+    'apps/wps-addin/version.ps1'
+    'apps/wps-addin/VERSION'
+    'apps/wps-addin/main.js'
+    'apps/wps-addin/ribbon.xml'
+    'apps/wps-addin/images/check_bridge.png'
+)
+$missing = @($required | Where-Object { $entries -notcontains $_ })
+$unexpected = @($entries | Where-Object { $required -notcontains $_ -and $_ -notmatch '^apps(/wps-addin(/.*)?)?$' })
+if ($missing) {
+    Write-Error "压缩包缺少成员：`n$($missing | Out-String)"
+    exit 1
+}
+if ($unexpected) {
+    Write-Error "压缩包含预期之外的成员：`n$($unexpected | Out-String)"
     exit 1
 }
 
@@ -112,6 +131,60 @@ try {
     if ($actual -ne $expected) {
         Write-Error "压缩包内的可执行文件 --version 输出为“$actual”，预期“$expected”"
         exit 1
+    }
+
+    # 包内加载项必须按同一个工作区版本安装、登记与卸载。用临时 APPDATA，不碰本机配置。
+    $addinSource = Join-Path $tmp 'apps\wps-addin'
+    $marker = (Get-Content -Raw -LiteralPath (Join-Path $addinSource 'VERSION')).Trim()
+    if ($marker -ne $version) {
+        Write-Error "包内加载项版本标记为“$marker”，预期“$version”"
+        exit 1
+    }
+    $tmpAppData = Join-Path $tmp 'appdata'
+    New-Item -ItemType Directory -Force -Path $tmpAppData | Out-Null
+    $savedAppData = $env:APPDATA
+    try {
+        $env:APPDATA = $tmpAppData
+        try {
+            & (Join-Path $addinSource 'install.ps1') -AddinName MathTypeRs
+        }
+        catch {
+            Write-Error "包内 install.ps1 失败：$($_.Exception.Message)"
+            exit 1
+        }
+        $jsAddons = Join-Path $tmpAppData 'kingsoft\wps\jsaddons'
+        $installed = Join-Path $jsAddons "MathTypeRs_$version"
+        if (-not (Test-Path -LiteralPath $installed)) {
+            Write-Error "install.ps1 未生成 $installed"
+            exit 1
+        }
+        foreach ($manifest in @('jsplugins.xml', 'publish.xml')) {
+            $doc = [xml](Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $jsAddons $manifest))
+            $entry = $doc.jsplugins.jsplugin | Where-Object { $_.name -eq 'MathTypeRs' } | Select-Object -First 1
+            if (-not $entry -or $entry.version -ne $version) {
+                Write-Error "$manifest 中的加载项版本不是 $version"
+                exit 1
+            }
+        }
+        $stamped = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $installed 'js\main.js')
+        if (-not $stamped.Contains("var ADDIN_VERSION = '$version';")) {
+            Write-Error "安装后的 main.js 没有写入版本 $version"
+            exit 1
+        }
+        try {
+            & (Join-Path $addinSource 'uninstall.ps1') -AddinName MathTypeRs
+        }
+        catch {
+            Write-Error "包内 uninstall.ps1 失败：$($_.Exception.Message)"
+            exit 1
+        }
+        if (Test-Path -LiteralPath $installed) {
+            Write-Error "uninstall.ps1 未删除 $installed"
+            exit 1
+        }
+    }
+    finally {
+        $env:APPDATA = $savedAppData
     }
 }
 finally {

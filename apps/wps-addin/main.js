@@ -13,6 +13,15 @@ var BRIDGE_BASE = 'http://127.0.0.1:8760';
 // Command the user has to run when the bridge is not reachable.
 var BRIDGE_COMMAND = 'mathtype-rs --serve 8760';
 
+// The add-in version. install.ps1 replaces the placeholder with the resolved
+// workspace version in the installed copies; the untouched source copy reports
+// itself as not installed.
+var ADDIN_VERSION = '__MATHTYPE_RS_VERSION__';
+
+function addinVersion() {
+  return ADDIN_VERSION.indexOf('__MATHTYPE_RS_') === 0 ? '未安装' : ADDIN_VERSION;
+}
+
 // ProgID of the equation OLE server. When it is registered, "插入公式" embeds
 // an editable equation object instead of a flat picture.
 
@@ -446,7 +455,7 @@ function OnInsertSectionBreak(control) { insertBreak('section'); }
 function OnCheckBridge(control) {
   bridgeGet('/health', function (err, body) {
     if (err) { alert(bridgeFailureMessage(err)); return; }
-    alert('转换服务正常（' + BRIDGE_BASE + '）：' + body);
+    alert('转换服务正常（' + BRIDGE_BASE + '）：' + body + '\n加载项版本：' + addinVersion());
   });
 }
 

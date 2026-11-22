@@ -12,11 +12,14 @@
 [CmdletBinding()]
 param(
     [string]$AddinName = 'MathTypeRs',
-    [string]$Version   = '0.1.0'
+    [string]$Version   = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
+$SourceDir = $PSScriptRoot
+. (Join-Path $SourceDir 'version.ps1')
+$Version     = Get-AddinVersion -Explicit $Version -ScriptRoot $SourceDir
 $RealName    = "${AddinName}_$Version"
 $LinkName    = "${AddinName}_"
 $JsAddonsDir = Join-Path $env:APPDATA 'kingsoft\wps\jsaddons'

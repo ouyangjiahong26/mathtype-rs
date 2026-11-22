@@ -133,7 +133,7 @@ function makeHost() {
   return { state, app, wps };
 }
 
-function load(host, respond) {
+function load(host, respond, sourceOverride) {
   const context = {
     window: { Application: host.app },
     wps: host.wps,
@@ -168,7 +168,7 @@ function load(host, respond) {
       }
     },
   };
-  vm.runInNewContext(source, context);
+  vm.runInNewContext(sourceOverride || source, context);
   return context;
 }
 
@@ -945,4 +945,25 @@ test('every ribbon button resolves to a 32x32 icon file', () => {
   assert.deepStrictEqual([...new Set(used)].sort(), [...iconNames].sort());
   const onDisk = fs.readdirSync(path.join(__dirname, 'images')).filter((f) => f.endsWith('.png')).map((f) => `images/${f}`);
   assert.deepStrictEqual(onDisk.sort(), [...iconNames].sort());
+});
+
+test('the health check reports the installed add-in version', async () => {
+  const host = makeHost();
+  const installed = source.replace('__MATHTYPE_RS_VERSION__', '1.2.3');
+  const context = load(host, () => ({ status: 200, body: 'ok' }), installed);
+  context.OnCheckBridge();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /转换服务正常/);
+  assert.match(host.state.alerts[0], /加载项版本：1\.2\.3/);
+});
+
+test('an unstamped source copy says it is not installed instead of showing the placeholder', async () => {
+  const host = makeHost();
+  const context = load(host, () => ({ status: 200, body: 'ok' }));
+  context.OnCheckBridge();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /加载项版本：未安装/);
+  assert.doesNotMatch(host.state.alerts[0], /__MATHTYPE_RS_VERSION__/);
 });
