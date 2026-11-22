@@ -125,15 +125,18 @@ function isBlank(s) {
   return !s || s.replace(/\s/g, '') === '';
 }
 
-function tempPngPath() {
+function tempPath(extension) {
   var dir = '';
   try { dir = hostApp().Env.GetTempPath(); } catch (e) { dir = ''; }
   if (!dir) dir = '';
   // Append the separator the platform actually uses: GetTempPath returns a
   // Windows path on Windows hosts and a POSIX path on the Linux ones.
   if (dir && !/[\\\/]$/.test(dir)) dir += dir.indexOf('\\') >= 0 ? '\\' : '/';
-  var name = 'mathtype-rs-' + new Date().getTime() + '.png';
-  return dir + name;
+  return dir + 'mathtype-rs-' + new Date().getTime() + extension;
+}
+
+function tempPngPath() {
+  return tempPath('.png');
 }
 
 function stripExtension(name) {
@@ -141,8 +144,25 @@ function stripExtension(name) {
   return dot > 0 ? name.substring(0, dot) : name;
 }
 
+// FullName may come back from the host with different case (Windows) or
+// separators than the path captured at the start of the command.
+function sameDocumentPath(one, other) {
+  if (!one || !other) return false;
+  var left = one.replace(/\\/g, '/');
+  var right = other.replace(/\\/g, '/');
+  if (/^[A-Za-z]:\//.test(left) || /^[A-Za-z]:\//.test(right)) {
+    left = left.toLowerCase();
+    right = right.toLowerCase();
+  }
+  return left === right;
+}
+
 function writeBinaryFile(path, data) {
   hostApp().FileSystem.writeAsBinaryString(path, data);
+}
+
+function removeTempFile(path) {
+  try { hostApp().FileSystem.Remove(path); } catch (e) { /* the temp directory is not precious */ }
 }
 
 // ---------------------------------------------------------------------------
@@ -264,6 +284,7 @@ function bridgeObjectize(path, latex, form, para, onDone) {
 // Insert one equation object in the requested form.
 function insertEquationObject(form) {
   if (inserting) return;
+  if (activating) { alert('公式正在编辑器中编辑，请保存或取消后再插入。'); return; }
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
@@ -362,6 +383,7 @@ function OnInsertNumberedLeft(control) { insertEquationObject('numbered-left'); 
 // the page and never appears in print.
 function insertBreak(kind) {
   if (inserting) return;
+  if (activating) { alert('公式正在编辑器中编辑，请保存或取消后再插入复位段。'); return; }
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
@@ -478,12 +500,22 @@ function selectedEquationOrdinal(app) {
   return ordinal === 1 ? 1 : 0;
 }
 
-// Hand the object's equation to the editor through the bridge (which reads and
-// rewrites the file itself, so document size is no limit). WPS holds the open
-// file locked on Windows, so close it first and reopen it once the bridge has
-// answered, success or not. The editing session keeps the document closed.
+// The bridge answers a session the user closed without saving with {"cancelled":true}.
+function cancelledAnswer(response) {
+  try {
+    return !!(response && JSON.parse(response.responseText).cancelled);
+  } catch (e) {
+    return false;
+  }
+}
+
+// Hand the object's equation to the editor through the bridge. WPS holds the open
+// file locked on Windows, so the bridge edits a copy in the temp directory and the
+// document stays open for the whole session. Only the write-back closes the
+// document, and it is reopened at once, like the insert path.
 function activateEquationObject(app, index) {
   if (activating) return;
+  if (inserting) { alert('插入公式或编号复位正在进行，请完成后再编辑公式。'); return; }
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
     alert('请先保存文档，再编辑公式对象。');
@@ -491,36 +523,91 @@ function activateEquationObject(app, index) {
   }
   var fullPath = doc.FullName;
   // Never call doc.Save() here: WPS's own writer re-serialises the whole document
-  // (and that is what scrambles MathType documents). The bridge edits the file on
-  // disk, so whatever WPS holds unsaved would be discarded by the reopen — ask first.
-  var unsaved = true;
-  try { unsaved = doc.Saved === false; } catch (e0) { unsaved = false; }
-  if (unsaved) {
-    var go = false;
-    try { go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n编辑公式将以磁盘上的版本为准并重新打开，未保存的修改会丢弃。继续吗？'); } catch (e1) { go = true; }
-    if (!go) return;
-  }
-  activating = true;
-  if (!closeDocumentForBridge(app, doc)) {
-    activating = false;
-    alert('无法关闭文档，公式未进入编辑。请关闭文档后重试。');
+  // (and that is what scrambles MathType documents). The bridge edits a copy of the
+  // file on disk; the write-back asks before dropping anything WPS still holds.
+  var copyPath = tempPath('.docx');
+  // The bytes read here are also the baseline for the write-back check: WPS keeps
+  // the document visible, so the user can edit it (and save) during the session.
+  var originalBytes = null;
+  try {
+    originalBytes = hostApp().FileSystem.readAsBinaryString(fullPath);
+    writeBinaryFile(copyPath, originalBytes);
+  } catch (e2) {
+    alert('无法创建文档副本，公式未进入编辑：' + copyPath);
     return;
   }
+  // The document stays visible during the session, so anything typed into it is
+  // replaced by the edited copy at the write-back; the check below asks first.
+  activating = true;
   var xhr = new XMLHttpRequest();
   xhr.open('POST', BRIDGE_BASE + '/activate?index=' + index +
-    '&path=' + encodeURIComponent(fullPath) + '&out=' + encodeURIComponent(fullPath), true);
+    '&path=' + encodeURIComponent(copyPath) + '&out=' + encodeURIComponent(copyPath), true);
   xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
   xhr.timeout = 3600000; // the request lives as long as the editing session
-  bridgeArm(xhr, function (err) {
+  bridgeArm(xhr, function (err, response) {
     activating = false;
-    var reopened = reopenDocument(app, fullPath);
     if (err) {
-      var failure = bridgeFailureMessage(err);
-      if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
+      removeTempFile(copyPath);
+      alert(bridgeFailureMessage(err));
+      return;
+    }
+    if (cancelledAnswer(response)) {
+      removeTempFile(copyPath);
+      return;
+    }
+    // The add-in's own entries take turns, but another host command can still have
+    // replaced the window; never write into a document this session did not start on.
+    // Compare paths, not JS wrappers: the host may hand back a new wrapper for the
+    // same open document, and Windows paths vary in case and separators.
+    var current = null;
+    try { current = app.ActiveDocument; } catch (e3) { current = null; }
+    var samePath = false;
+    try { samePath = !!current && sameDocumentPath(current.FullName, fullPath); } catch (e4) { samePath = false; }
+    if (!samePath) {
+      alert('文档已切换，编辑结果未写回。副本保留在：' + copyPath);
+      return;
+    }
+    // The document stayed open, so the user may have typed into it, saved it, or
+    // both. Detect saved changes by comparing the file with the staged copy, and
+    // unsaved ones by the dirty flag. The staged bytes are dropped right after the
+    // comparison so at most two copies of the document stay in memory.
+    var onDisk = null;
+    try { onDisk = hostApp().FileSystem.readAsBinaryString(fullPath); } catch (e5) { onDisk = null; }
+    var changed = onDisk !== originalBytes;
+    originalBytes = null;
+    var unsavedNow = false;
+    try { unsavedNow = current.Saved === false; } catch (e6) { unsavedNow = false; }
+    if (changed || unsavedNow) {
+      var commit = false;
+      try {
+        commit = wps.confirm('文档里有编辑公式期间产生的修改，或会话开始前就没保存的修改。\n写回编辑结果会丢弃它们并重新打开，继续吗？');
+      } catch (e7) { commit = true; }
+      if (!commit) {
+        alert('编辑结果未写回，文档保持打开。副本保留在：' + copyPath);
+        return;
+      }
+    }
+    var edited;
+    try {
+      edited = hostApp().FileSystem.readAsBinaryString(copyPath);
+    } catch (e8) {
+      alert('无法读取编辑后的副本，原文档未改动。副本保留在：' + copyPath);
+      return;
+    }
+    if (!closeDocumentForBridge(app, current)) {
+      alert('无法关闭文档，编辑结果未写回。副本保留在：' + copyPath);
+      return;
+    }
+    try {
+      writeBinaryFile(fullPath, edited);
+    } catch (e9) {
+      var failure = '编辑结果无法写回：' + fullPath + '\n副本保留在：' + copyPath;
+      if (!reopenDocument(app, fullPath)) failure += '\n\n' + closedDocumentMessage(fullPath);
       alert(failure);
       return;
     }
-    if (!reopened) alert('公式已更新。' + closedDocumentMessage(fullPath));
+    removeTempFile(copyPath);
+    if (!reopenDocument(app, fullPath)) alert('公式已更新。' + closedDocumentMessage(fullPath));
   });
   xhr.send('');
 }
