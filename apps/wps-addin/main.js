@@ -268,7 +268,7 @@ function insertEquationObject(form) {
     // write has finished or failed.
     if (!closeDocumentForBridge(app, doc)) {
       inserting = false;
-      alert('无法关闭文档，公式未插入。请保存并关闭文档后重试。');
+      alert('无法关闭文档，公式未插入。请关闭文档后重试。');
       return;
     }
     bridgeObjectize(fullPath, latex, form, para, function (err2) {
@@ -378,8 +378,10 @@ function selectedEquationOrdinal(app) {
   return ordinal === 1 ? 1 : 0;
 }
 
-// Save, hand the object's equation to the editor through the bridge (which reads
-// and rewrites the file itself, so document size is no limit), and reopen it.
+// Hand the object's equation to the editor through the bridge (which reads and
+// rewrites the file itself, so document size is no limit). WPS holds the open
+// file locked on Windows, so close it first and reopen it once the bridge has
+// answered, success or not. The editing session keeps the document closed.
 function activateEquationObject(app, index) {
   if (activating) return;
   var doc = app.ActiveDocument;
@@ -387,7 +389,6 @@ function activateEquationObject(app, index) {
     alert('请先保存文档，再编辑公式对象。');
     return;
   }
-  activating = true;
   var fullPath = doc.FullName;
   // Never call doc.Save() here: WPS's own writer re-serialises the whole document
   // (and that is what scrambles MathType documents). The bridge edits the file on
@@ -397,7 +398,13 @@ function activateEquationObject(app, index) {
   if (unsaved) {
     var go = false;
     try { go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n编辑公式将以磁盘上的版本为准并重新打开，未保存的修改会丢弃。继续吗？'); } catch (e1) { go = true; }
-    if (!go) { activating = false; return; }
+    if (!go) return;
+  }
+  activating = true;
+  if (!closeDocumentForBridge(app, doc)) {
+    activating = false;
+    alert('无法关闭文档，公式未进入编辑。请关闭文档后重试。');
+    return;
   }
   var xhr = new XMLHttpRequest();
   xhr.open('POST', BRIDGE_BASE + '/activate?index=' + index +
@@ -406,18 +413,14 @@ function activateEquationObject(app, index) {
   xhr.timeout = 3600000; // the request lives as long as the editing session
   bridgeArm(xhr, function (err) {
     activating = false;
-    if (err) { alert(bridgeFailureMessage(err)); return; }
-    try {
-      try { app.DisplayAlerts = 0; } catch (e4) { /* not all builds expose it */ }
-      doc.Saved = true;
-      doc.Close(0);
-      try { app.DisplayAlerts = 1; } catch (e5) { /* leave as is */ }
-      app.Documents.Open(fullPath);
-    } catch (e) {
-      try { app.DisplayAlerts = 1; } catch (e6) { /* leave as is */ }
-      alert('文档已在磁盘上更新。请手动操作：关闭文档时选择「不保存」，然后重新打开：' + fullPath +
-        '\n（不要用 WPS「保存/另存」，那会重写整个文档并破坏 MathType 格式）');
+    var reopened = reopenDocument(app, fullPath);
+    if (err) {
+      var failure = bridgeFailureMessage(err);
+      if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
+      alert(failure);
+      return;
     }
+    if (!reopened) alert('公式已更新。' + closedDocumentMessage(fullPath));
   });
   xhr.send('');
 }
@@ -487,7 +490,9 @@ function registerActivationEvents() {
     var index = selectedEquationOrdinal(app);
     if (index === 0) return;
     try { if (typeof wps !== 'undefined' && wps.ApiEvent) wps.ApiEvent.Cancel = true; } catch (e) {}
-    activateEquationObject(app, index);
+    // Closing the document inside the handler would leave the host dispatching
+    // the double click against it, so wait until the event has returned.
+    setTimeout(function () { activateEquationObject(app, index); }, 0);
   });
   var selection = hook('WindowSelectionChange', function () {
     var app = hostApp();
