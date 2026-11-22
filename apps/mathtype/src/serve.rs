@@ -22,6 +22,9 @@
 //!     equation went through the desktop editor (`--edit`, or $MATHTYPE_RS_EDITOR) and came
 //!     back with a refreshed preview — the add-in's "double-click to edit" on hosts without
 //!     OLE. The request runs for as long as the editing session does.
+//! POST /break?kind=chapter|section&para=N[&path=<docx>[&out=<docx>]] -> a hidden paragraph
+//!     of reset fields after the caret's paragraph, numbered by the resets already in the
+//!     document; JSON {"ok":true,"index":n} or {"docx":...}
 //! ```
 //!
 //! Only the loopback interface is bound, and the server stops when its process does.
@@ -165,6 +168,7 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
         ("POST", "/activate") => activate(&mut stream, &query, &request.body),
         ("POST", "/compose") => compose(&mut stream, &query, &request.body),
         ("POST", "/objectize") => objectize(&mut stream, &query, &request.body),
+        ("POST", "/break") => break_at(&mut stream, &query, &request.body),
         ("POST", "/clipboard") => clipboard_write(&mut stream, &query, &request.body),
         ("GET", _) | ("POST", _) => respond(&mut stream, 404, "text/plain", "unknown path"),
         _ => respond(&mut stream, 405, "text/plain", "method not allowed"),
@@ -863,6 +867,102 @@ fn objectize(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, St
             200,
             "application/json",
             &format!("{{\"ok\":true,\"path\":\"{}\"}}", json_escape(&out)),
+        );
+    }
+    respond(
+        stream,
+        200,
+        "application/json",
+        &format!("{{\"docx\":\"{}\"}}", base64(&bytes)),
+    )
+}
+
+/// POST /break — the add-in's chapter and section reset, at the file level like /objectize.
+///
+/// The host cannot keep a paragraph it inserted once the add-in closes the document for the
+/// next bridge write, so the reset paragraph is written straight into the file: a hidden
+/// paragraph of reset fields after the caret's paragraph, numbered by the resets already in
+/// the document. `para` is the 1-based number of the caret's paragraph as the host counts them.
+fn break_at(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, String> {
+    fn bad(stream: &mut TcpStream, message: String) -> Result<u16, String> {
+        respond(stream, 400, "text/plain", &message)
+    }
+    let kind = match parameter(query, "kind").as_deref() {
+        Some("chapter") => mt_numbering::BreakKind::Chapter,
+        Some("section") => mt_numbering::BreakKind::Section,
+        other => {
+            return bad(
+                stream,
+                format!("?kind= must be chapter or section, not {other:?}"),
+            );
+        }
+    };
+    let Some(para) = parameter(query, "para")
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|para| *para >= 1)
+    else {
+        return bad(
+            stream,
+            "?para= must give the 1-based number of the caret's paragraph".to_owned(),
+        );
+    };
+    let path_parameter = parameter(query, "path");
+    let document_bytes: Vec<u8> = match &path_parameter {
+        Some(path) => match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => return bad(stream, format!("cannot read {path}: {error}")),
+        },
+        None => body.to_vec(),
+    };
+    let mut document = match mt_docx::Document::open(&document_bytes) {
+        Ok(document) => document,
+        Err(error) => return bad(stream, format!("the document does not open: {error}")),
+    };
+    let Some((block, _)) = document.paragraphs().nth(para - 1) else {
+        return bad(stream, format!("paragraph {para} is not in the document"));
+    };
+    let index = mt_numbering::break_count_in_xml(document.document_xml(), kind) + 1;
+    let paragraph = mt_numbering::break_paragraph(kind, index);
+    if let Err(error) =
+        document.insert_fragment(mt_docx::Position::AfterParagraph { block }, &paragraph)
+    {
+        return respond(
+            stream,
+            500,
+            "text/plain",
+            &format!("placing the break failed: {error}"),
+        );
+    }
+    println!("break -> {} {index} after paragraph {para}", kind.as_str());
+
+    let bytes = match document.into_bytes() {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return respond(
+                stream,
+                500,
+                "text/plain",
+                &format!("writing the document failed: {error}"),
+            );
+        }
+    };
+    if path_parameter.is_some() {
+        let out = parameter(query, "out")
+            .or(path_parameter.clone())
+            .expect("path present");
+        if let Err(error) = std::fs::write(&out, &bytes) {
+            return respond(
+                stream,
+                500,
+                "text/plain",
+                &format!("cannot write {out}: {error}"),
+            );
+        }
+        return respond(
+            stream,
+            200,
+            "application/json",
+            &format!("{{\"ok\":true,\"index\":{index}}}"),
         );
     }
     respond(
@@ -2006,5 +2106,148 @@ exit 0
                 "{form}: a preview picture part exists"
             );
         }
+    }
+
+    #[test]
+    fn break_writes_a_hidden_reset_paragraph_after_the_caret() {
+        let bytes = marker_docx("plain text");
+        let mut raw = format!(
+            "POST /break?para=1&kind=chapter HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&bytes);
+        let response = request(&raw);
+        assert!(
+            status(&response).contains("200"),
+            "{} — {}",
+            status(&response),
+            body(&response)
+        );
+        let json = body(&response);
+        let encoded = json
+            .rsplit_once("\"docx\":\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let document =
+            mt_docx::Document::open(&base64_decode(encoded)).expect("the returned container opens");
+        let xml = document.document_xml();
+        assert!(xml.contains(" SEQ MTChap \\r 1 "), "{xml}");
+        assert!(xml.contains(" SEQ MTEqn \\r 0 "), "{xml}");
+        assert!(
+            xml.contains("<w:vanish/>"),
+            "the break paragraph is hidden: {xml}"
+        );
+        let caret = xml.find("plain text").unwrap();
+        let reset = xml.find(" SEQ MTChap \\r 1 ").unwrap();
+        assert!(caret < reset, "the reset follows the caret's paragraph");
+
+        // The section counter counts its own resets, and the chapter reset stays put.
+        let bytes = base64_decode(encoded);
+        let mut raw = format!(
+            "POST /break?para=2&kind=section HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&bytes);
+        let response = request(&raw);
+        assert!(
+            status(&response).contains("200"),
+            "{} — {}",
+            status(&response),
+            body(&response)
+        );
+        let json = body(&response);
+        let encoded = json
+            .rsplit_once("\"docx\":\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let document =
+            mt_docx::Document::open(&base64_decode(encoded)).expect("the returned container opens");
+        let xml = document.document_xml();
+        assert!(xml.contains(" SEQ MTSec \\r 1 "), "{xml}");
+        assert!(xml.contains(" SEQ MTChap \\r 1 "), "{xml}");
+    }
+
+    #[test]
+    fn break_rejects_an_unknown_kind() {
+        let response = request(
+            b"POST /break?para=1&kind=volume HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert!(status(&response).contains("400"), "{}", status(&response));
+        assert!(
+            body(&response).contains("chapter or section"),
+            "{}",
+            body(&response)
+        );
+    }
+
+    #[test]
+    fn break_rejects_a_paragraph_below_one() {
+        let response = request(
+            b"POST /break?para=0&kind=chapter HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert!(status(&response).contains("400"), "{}", status(&response));
+        assert!(body(&response).contains("1-based"), "{}", body(&response));
+    }
+
+    #[test]
+    fn break_writes_the_reset_into_the_file_in_path_mode() {
+        // The add-in calls /break with ?path= and ?out=, so the file on disk is the only
+        // place the reset can land; the body-mode tests do not touch the write path.
+        let bytes = marker_docx("plain text");
+        let path =
+            std::env::temp_dir().join(format!("mathtype-rs-break-{}.docx", std::process::id()));
+        std::fs::write(&path, &bytes).expect("stage the document");
+        let response = request(
+            format!(
+                "POST /break?kind=chapter&para=1&path={0}&out={0} HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+                path.display()
+            )
+            .as_bytes(),
+        );
+        assert!(
+            status(&response).contains("200"),
+            "{} — {}",
+            status(&response),
+            body(&response)
+        );
+        assert_eq!(
+            body(&response).trim(),
+            "{\"ok\":true,\"index\":1}",
+            "{}",
+            body(&response)
+        );
+        let rewritten = std::fs::read(&path).expect("the file was rewritten");
+        let document = mt_docx::Document::open(&rewritten).expect("rewritten container opens");
+        let xml = document.document_xml();
+        assert!(xml.contains(" SEQ MTChap \\r 1 "), "{xml}");
+        assert!(xml.contains(" SEQ MTEqn \\r 0 "), "{xml}");
+        assert!(xml.contains("<w:vanish/>"), "{xml}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn break_rejects_a_paragraph_after_the_document() {
+        let bytes = marker_docx("plain text");
+        let mut raw = format!(
+            "POST /break?para=2&kind=chapter HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&bytes);
+        let response = request(&raw);
+        assert!(status(&response).contains("400"), "{}", status(&response));
+        assert!(
+            body(&response).contains("paragraph 2 is not in the document"),
+            "{}",
+            body(&response)
+        );
     }
 }

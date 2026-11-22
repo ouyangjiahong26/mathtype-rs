@@ -19,6 +19,8 @@ function makeHost() {
     confirmed: 0,
     objectizeSawClosed: null,
     activateSawClosed: null,
+    requests: [],
+    paragraphs: [{ Range: { Start: 0 } }],
   };
   const equationShape = {
     OLEFormat: { ProgID: 'Equation.DSMT4' },
@@ -29,9 +31,11 @@ function makeHost() {
     Path: 'C:\\docs',
     Saved: false,
     Paragraphs: {
-      Count: 1,
-      Item() {
-        return { Range: { Start: 0 } };
+      get Count() {
+        return state.paragraphs.length;
+      },
+      Item(index) {
+        return state.paragraphs[index - 1];
       },
     },
     InlineShapes: {
@@ -44,6 +48,7 @@ function makeHost() {
       state.closed = true;
     },
   };
+  const lastParagraph = () => state.paragraphs[state.paragraphs.length - 1];
   const app = {
     DisplayAlerts: 1,
     ActiveDocument: doc,
@@ -51,7 +56,7 @@ function makeHost() {
       Text: 'x',
       Paragraphs: {
         Item() {
-          return { Range: { Start: 0 } };
+          return lastParagraph();
         },
       },
       InlineShapes: {
@@ -221,6 +226,135 @@ test('leaves the document open when the compose request fails', async () => {
   assert.strictEqual(host.state.alerts.length, 1);
   assert.match(host.state.alerts[0], /服务器错误/);
   assert.match(host.state.alerts[0], /editor unavailable/);
+});
+
+// The break commands write the reset paragraph at the file level, like the insert
+// commands: the host cannot keep a paragraph the add-in typed once the next bridge
+// write closes the document, so the bridge writes it and the document is reopened.
+
+function recordRequests(host) {
+  return (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: '{"ok":true,"index":1}' };
+  };
+}
+
+test('writes a chapter break through the bridge after closing the document', async () => {
+  const host = makeHost();
+  let sawClosed = null;
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    sawClosed = host.state.closed;
+    return { status: 200, body: '{"ok":true,"index":6}' };
+  });
+  context.OnInsertChapterBreak({});
+  await flush();
+
+  assert.strictEqual(sawClosed, true, 'the document is closed while the bridge writes');
+  assert.strictEqual(host.state.reopened, 1, 'the document is reopened');
+  assert.strictEqual(host.state.requests.length, 1);
+  assert.match(
+    host.state.requests[0],
+    /\/break\?kind=chapter&para=1&path=C%3A%5Cdocs%5Clocked\.docx&out=C%3A%5Cdocs%5Clocked\.docx/
+  );
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('sends the section kind for the section break', async () => {
+  const host = makeHost();
+  const context = load(host, recordRequests(host));
+  context.OnInsertSectionBreak({});
+  await flush();
+
+  assert.strictEqual(host.state.requests.length, 1);
+  assert.match(host.state.requests[0], /\/break\?kind=section&/);
+  assert.strictEqual(host.state.reopened, 1);
+});
+
+test('reopens the document and reports a server error when the break write fails', async () => {
+  const host = makeHost();
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 500, body: 'cannot write: os error 32' };
+  });
+  context.OnInsertChapterBreak({});
+  await flush();
+
+  assert.strictEqual(host.state.reopened, 1);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /服务器错误/);
+  assert.match(host.state.alerts[0], /os error 32/);
+});
+
+test('reopens the document and reports an unreachable bridge', async () => {
+  const host = makeHost();
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { network: true };
+  });
+  context.OnInsertChapterBreak({});
+  await flush();
+
+  assert.strictEqual(host.state.reopened, 1);
+  assert.match(host.state.alerts[0], /无法连接本地转换服务/);
+});
+
+test('keeps the document open when the break confirmation is declined', async () => {
+  const host = makeHost();
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
+  const context = load(host, recordRequests(host));
+  context.OnInsertChapterBreak({});
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.deepStrictEqual(host.state.requests, [], 'no bridge request was sent');
+  assert.strictEqual(host.state.closed, false, 'the document was never closed');
+});
+
+test('does not call the bridge when the document cannot be closed', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Close = () => {
+    throw new Error('cannot close');
+  };
+  const context = load(host, recordRequests(host));
+  context.OnInsertChapterBreak({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.requests, [], 'no bridge request was sent');
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /无法关闭文档/);
+});
+
+test('reports an unlocatable caret without touching the document', async () => {
+  const host = makeHost();
+  host.app.Selection.Paragraphs.Item = () => ({ Range: {} });
+  const context = load(host, recordRequests(host));
+  context.OnInsertChapterBreak({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.requests, [], 'no bridge request was sent');
+  assert.strictEqual(host.state.closed, false);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /无法定位插入点/);
+});
+
+test('tells the user the break was written when the document cannot be reopened', async () => {
+  const host = makeHost();
+  host.app.Documents.Open = () => {
+    throw new Error('cannot reopen');
+  };
+  const context = load(host, recordRequests(host));
+  context.OnInsertChapterBreak({});
+  await flush();
+
+  assert.strictEqual(host.state.reopened, 0);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /复位段已插入/);
+  assert.match(host.state.alerts[0], /C:\\docs\\locked\.docx/);
+  assert.doesNotMatch(host.state.alerts[0], /服务器错误/);
 });
 
 // The activation path hands the object to the desktop editor through the bridge

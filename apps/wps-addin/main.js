@@ -321,6 +321,77 @@ function OnInsertDisplay(control) { insertEquationObject('display'); }
 function OnInsertNumberedRight(control) { insertEquationObject('numbered-right'); }
 function OnInsertNumberedLeft(control) { insertEquationObject('numbered-left'); }
 
+// ---------------------------------------------------------------------------
+// Numbering breaks: a hidden paragraph of reset fields, the same paragraph the
+// Word add-in writes. The host cannot keep a paragraph the add-in inserted once
+// the next command closes the document for the bridge, so the reset is written
+// straight into the file, like every other command that edits the document.
+// ---------------------------------------------------------------------------
+
+// Insert one break paragraph after the caret's paragraph. The bridge numbers it by
+// the resets already in the document and writes it hidden, so it takes no line on
+// the page and never appears in print.
+function insertBreak(kind) {
+  if (inserting) return;
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.FullName || !doc.Path) {
+    alert('请先保存文档，再插入编号复位段。');
+    return;
+  }
+  // The bridge edits the file on disk; unsaved WPS-side edits would be discarded.
+  var unsaved = true;
+  try { unsaved = doc.Saved === false; } catch (e0) { unsaved = false; }
+  if (unsaved) {
+    var go = false;
+    try { go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n插入复位段将以磁盘上的版本为准并重新打开，未保存的修改会丢弃。继续吗？'); } catch (e1) { go = true; }
+    if (!go) return;
+  }
+  // The caret's paragraph number, as the host counts paragraphs; the bridge places the
+  // break after that paragraph. Nothing is typed or saved in WPS, so WPS's writer never
+  // touches the document.
+  var para = caretParagraphIndex(app);
+  if (!para) {
+    alert('无法定位插入点，请将光标放在正文段落中再试。');
+    return;
+  }
+  var fullPath = doc.FullName;
+  inserting = true;
+  if (!closeDocumentForBridge(app, doc)) {
+    inserting = false;
+    alert('无法关闭文档，编号复位段未插入。请关闭文档后重试。');
+    return;
+  }
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', BRIDGE_BASE + '/break?kind=' + kind + '&para=' + para +
+    '&path=' + encodeURIComponent(fullPath) + '&out=' + encodeURIComponent(fullPath), true);
+  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
+  xhr.timeout = 60000;
+  bridgeArm(xhr, function (err, response) {
+    inserting = false;
+    var reopened = reopenDocument(app, fullPath);
+    if (err) {
+      var failure = bridgeFailureMessage(err);
+      if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
+      alert(failure);
+      return;
+    }
+    var index = 0;
+    try { index = JSON.parse(response.responseText).index || 0; } catch (e2) { index = 0; }
+    var message = (kind === 'chapter' ? '下一章' : '下一节') + '复位段已插入' +
+      (index ? '（第 ' + index + ' 个）' : '');
+    if (!reopened) {
+      alert(message + '。' + closedDocumentMessage(fullPath));
+      return;
+    }
+    console.log('[MathTypeRs] ' + message);
+  });
+  xhr.send('');
+}
+
+function OnInsertChapterBreak(control) { insertBreak('chapter'); }
+function OnInsertSectionBreak(control) { insertBreak('section'); }
+
 function OnCheckBridge(control) {
   bridgeGet('/health', function (err, body) {
     if (err) { alert(bridgeFailureMessage(err)); return; }
