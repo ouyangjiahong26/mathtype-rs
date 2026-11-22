@@ -3077,6 +3077,55 @@ fn an_underbrace_wider_than_every_variant_is_stretched() {
 }
 
 #[test]
+fn a_horizontal_bracket_is_drawn_with_its_own_glyph() {
+    for (kind, under, ch) in [
+        (AccentKind::UnderBracket, true, '\u{23B5}'),
+        (AccentKind::OverBracket, false, '\u{23B4}'),
+    ] {
+        let boxes = lay_with(
+            Node::Accent(Box::new(Accent {
+                kind,
+                base: Node::row([Node::variable('a'), Node::variable('b')]),
+                under,
+            })),
+            &ApproxMetrics,
+        );
+        let bracket = glyph(&boxes, ch);
+        let base = glyph(&boxes, 'a');
+        close(bracket.size, 10.0);
+        assert_eq!(
+            under,
+            bracket.y > base.y,
+            "{kind:?} is drawn on the side its accent names"
+        );
+    }
+}
+
+#[test]
+fn a_labelled_horizontal_bracket_keeps_its_glyph() {
+    let boxes = lay_with(
+        Node::Limits(Box::new(Limits {
+            base: Node::Accent(Box::new(Accent {
+                kind: AccentKind::UnderBracket,
+                base: Node::row([Node::variable('a'), Node::variable('b')]),
+                under: true,
+            })),
+            under: Some(Node::variable('T')),
+            over: None,
+            align: Side::Center,
+        })),
+        &ApproxMetrics,
+    );
+    let bracket = glyph(&boxes, '\u{23B5}');
+    let label = glyph(&boxes, 'T');
+    assert!(
+        bracket.y < label.y,
+        "the bracket sits between the base and its label"
+    );
+    assert!(label.size < 10.0, "a limit is set at script size");
+}
+
+#[test]
 fn a_label_under_a_brace_is_centred_in_script_size() {
     let boxes = lay_with(
         Node::Limits(Box::new(Limits {

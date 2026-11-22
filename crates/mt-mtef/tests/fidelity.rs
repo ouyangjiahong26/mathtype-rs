@@ -2049,7 +2049,7 @@ fn a_labelled_horizontal_bracket_uses_its_own_template() {
     assert!(
         bytes
             .windows(7)
-            .any(|window| window == [0x0A, 0x02, 0x00, 0x96, 0xB5, 0x23, 0x00]),
+            .any(|window| window == [0x0A, 0x02, 0x00, 0x96, 0x0C, 0xEC, 0x00]),
         "a horizontal bracket restores the template's size before its decoration: {bytes:02x?}"
     );
     let read = parse_bare(&bytes).expect("the stream reads");
@@ -2061,6 +2061,72 @@ fn a_labelled_horizontal_bracket_uses_its_own_template() {
             None,
         )])
     );
+}
+
+#[test]
+fn an_over_bracket_label_uses_the_upper_variation_and_glyph() {
+    let math = Math::new(limits(
+        accent(AccentKind::OverBracket, Node::variable('x'), false),
+        None,
+        Some(Node::variable('T')),
+    ));
+    let bytes = write_bare(&math);
+    assert!(
+        bytes
+            .windows(4)
+            .any(|window| window == [0x03, 0x00, 0x19, 0x01]),
+        "an over bracket label is written with variation 1: {bytes:02x?}"
+    );
+    assert!(
+        bytes
+            .windows(7)
+            .any(|window| window == [0x0A, 0x02, 0x00, 0x96, 0x0D, 0xEC, 0x00]),
+        "an over bracket carries the glyph MathType names: {bytes:02x?}"
+    );
+    let read = parse_bare(&bytes).expect("the stream reads");
+    assert_eq!(
+        read.body,
+        Node::row([limits(
+            accent(AccentKind::OverBracket, Node::variable('x'), false),
+            None,
+            Some(Node::variable('T')),
+        )])
+    );
+}
+
+#[test]
+fn a_bare_horizontal_bracket_carries_math_types_bracket_glyph() {
+    for (kind, under, glyph) in [
+        (
+            AccentKind::UnderBracket,
+            true,
+            [0x02, 0x00, 0x96, 0x0C, 0xEC],
+        ),
+        (
+            AccentKind::OverBracket,
+            false,
+            [0x02, 0x00, 0x96, 0x0D, 0xEC],
+        ),
+    ] {
+        let math = Math::new(accent(kind, Node::variable('x'), under));
+        let bytes = write_bare(&math);
+        assert!(
+            bytes.windows(glyph.len()).any(|window| window == glyph),
+            "{kind:?} carries the bracket glyph MathType names: {bytes:02x?}"
+        );
+
+        let read = parse_bare(&bytes).expect("the stream reads");
+        assert_eq!(
+            read.body,
+            Node::row([accent(kind, Node::variable('x'), under)]),
+            "{kind:?} reads back as the same accent"
+        );
+        assert_eq!(
+            write_bare(&read),
+            bytes,
+            "{kind:?} writes the same bytes after a read"
+        );
+    }
 }
 
 #[test]

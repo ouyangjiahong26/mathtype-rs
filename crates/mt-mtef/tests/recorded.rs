@@ -101,8 +101,7 @@ fn horizontal_template(
 #[test]
 fn reads_the_horizontal_fence_templates_math_type_records() {
     // MathType records the bracket glyphs as the Fences face's private MTCodes U+EC0D and
-    // U+EC0C. The writer still names U+23B4 and U+23B5; the bracket glyph is #114, so this test
-    // pins the template order and the glyph each side records, not their agreement.
+    // U+EC0C, and writes them back the same way.
     for records in [
         horizontal_template(0x18, 0x01, b'a', b'b', [0x37, 0xFE]),
         horizontal_template(0x18, 0x00, b'b', b'c', [0x38, 0xFE]),
@@ -129,6 +128,51 @@ fn reads_the_horizontal_fence_templates_math_type_records() {
         assert!(
             kinds.contains(&kind),
             "{kind:?} is read from the recording: {kinds:?}"
+        );
+    }
+
+    let written = write_bare(&parsed.math);
+    for glyph in [
+        [0x02, 0x00, 0x96, 0x37, 0xFE],
+        [0x02, 0x00, 0x96, 0x38, 0xFE],
+        [0x02, 0x00, 0x96, 0x0D, 0xEC],
+        [0x02, 0x00, 0x96, 0x0C, 0xEC],
+    ] {
+        assert!(
+            written.windows(glyph.len()).any(|window| window == glyph),
+            "the read recording writes MathType's glyph {glyph:02x?}: {written:02x?}"
+        );
+    }
+    let read_back = parse_bare(&written).expect("the written stream reads");
+    let mut read_kinds = Vec::new();
+    collect_accents(&read_back.body, &mut read_kinds);
+    for kind in [
+        AccentKind::OverBrace,
+        AccentKind::UnderBrace,
+        AccentKind::OverBracket,
+        AccentKind::UnderBracket,
+    ] {
+        assert!(
+            read_kinds.contains(&kind),
+            "{kind:?} survives a read and a write: {read_kinds:?}"
+        );
+    }
+    let rewritten = write_bare(&read_back);
+    for records in [
+        &[0x03, 0x00, 0x18, 0x01][..],
+        &[0x03, 0x00, 0x18, 0x00][..],
+        &[0x03, 0x00, 0x19, 0x01][..],
+        &[0x03, 0x00, 0x19, 0x00][..],
+        &[0x02, 0x00, 0x96, 0x37, 0xFE][..],
+        &[0x02, 0x00, 0x96, 0x38, 0xFE][..],
+        &[0x02, 0x00, 0x96, 0x0D, 0xEC][..],
+        &[0x02, 0x00, 0x96, 0x0C, 0xEC][..],
+    ] {
+        assert!(
+            rewritten
+                .windows(records.len())
+                .any(|window| window == records),
+            "the read-back keeps MathType's {records:02x?}: {rewritten:02x?}"
         );
     }
 }
