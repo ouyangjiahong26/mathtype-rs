@@ -41,6 +41,21 @@ fn float(value: f64) -> f64 {
     value * 10.0
 }
 
+/// The script size at the test style's ten point full size, from MathType's 7/12 ratio.
+fn script_size() -> f64 {
+    7.0 / 12.0 * 10.0
+}
+
+/// The script-script size at the ten point full size, from MathType's 5/12 ratio.
+fn script_script_size() -> f64 {
+    5.0 / 12.0 * 10.0
+}
+
+/// The symbol size at the ten point full size, from MathType's 18/12 ratio.
+fn symbol_size() -> f64 {
+    18.0 / 12.0 * 10.0
+}
+
 fn lay(node: Node) -> LBox {
     layout(&Math::new(node), &ApproxMetrics, &style())
 }
@@ -367,9 +382,8 @@ fn fraction_grows_when_the_numerator_carries_limits() {
     let raised = lay(frac_of(Node::Limits(Box::new(limits)), Node::variable('b')));
 
     let growth = (raised.height() + raised.depth()) - (plain.height() + plain.depth());
-    // The numerator is a script-level integral with a script-script limit above it.
-    close(growth, 12.15);
-    assert!(growth > 0.0);
+    // The numerator is an integral at full size with a script-level limit above it.
+    close(growth, 11.625);
     assert!(growth > 0.0);
 }
 
@@ -416,8 +430,8 @@ fn script_glyphs_use_the_script_scale() {
         Some(Node::variable('2')),
     ))));
     close(glyph(&boxes, 'x').size, 10.0);
-    close(glyph(&boxes, 'i').size, 0.7 * 10.0);
-    close(glyph(&boxes, '2').size, 0.7 * 10.0);
+    close(glyph(&boxes, 'i').size, script_size());
+    close(glyph(&boxes, '2').size, script_size());
     // Both scripts start the same distance after the base.
     close(glyph(&boxes, 'i').x, glyph(&boxes, '2').x);
     close(glyph(&boxes, 'i').x, 5.0 + c::SCRIPT_KERN * 10.0);
@@ -462,8 +476,8 @@ fn second_nesting_level_uses_the_script_script_scale() {
         None,
     ))));
     close(glyph(&boxes, 'x').size, 10.0);
-    close(glyph(&boxes, 'n').size, 0.7 * 10.0);
-    close(glyph(&boxes, 'a').size, 0.5 * 10.0);
+    close(glyph(&boxes, 'n').size, script_size());
+    close(glyph(&boxes, 'a').size, script_script_size());
     // A fraction argument reaches the second level as well.
     let fraction = lay(frac_of(
         Node::variable('x'),
@@ -473,7 +487,7 @@ fn second_nesting_level_uses_the_script_script_scale() {
             None,
         ))),
     ));
-    close(glyph(&fraction, 'a').size, 0.7 * 10.0); // a script inside the numerator
+    close(glyph(&fraction, 'a').size, script_size()); // a script inside the numerator
 }
 
 #[test]
@@ -674,7 +688,7 @@ fn a_subscript_alone_keeps_the_base_advance() {
     close(glyph(&boxes, 'j').x, 0.7 * 10.0 + kern);
     close(
         boxes.width(),
-        plain.width() + kern + ApproxMetrics.advance('j', Font::Italic) * 7.0,
+        plain.width() + kern + ApproxMetrics.advance('j', Font::Italic) * script_size(),
     );
 }
 
@@ -692,7 +706,9 @@ fn a_negative_correction_does_not_pull_the_superscript_back() {
     close(glyph(&boxes, '2').x, 0.7 * 10.0 + c::SCRIPT_KERN * 10.0);
     close(
         boxes.width(),
-        0.7 * 10.0 + c::SCRIPT_KERN * 10.0 + ApproxMetrics.advance('2', Font::Upright) * 7.0,
+        0.7 * 10.0
+            + c::SCRIPT_KERN * 10.0
+            + ApproxMetrics.advance('2', Font::Upright) * script_size(),
     );
 }
 
@@ -713,7 +729,7 @@ fn an_italic_correction_widens_the_scripted_box() {
         plain.width()
             + 0.06 * 10.0
             + c::SCRIPT_KERN * 10.0
-            + ApproxMetrics.advance('2', Font::Upright) * 7.0,
+            + ApproxMetrics.advance('2', Font::Upright) * script_size(),
     );
 }
 
@@ -2342,9 +2358,9 @@ fn radical_indices_are_set_small_and_raised() {
     ))));
     let index = glyph(&boxes, 'n');
     let sign = glyph(&boxes, '\u{221A}');
-    close(index.size, 0.7 * 10.0);
+    close(index.size, script_size());
     close(index.x, 0.0);
-    close(sign.x, index.x + 3.5);
+    close(sign.x, index.x + 0.5 * script_size());
     assert!(
         index.y < sign.y,
         "the index is raised above the radical sign"
@@ -2606,19 +2622,19 @@ fn large_operators_place_limits_above_or_beside() {
         sup: Some(Node::variable('n')),
         limits: false,
     })));
-    close(beside.height(), float(0.75) * c::BIG_OP_SCALE_INLINE);
+    close(beside.height(), 0.75 * symbol_size());
     close(
         beside.depth(),
-        float(0.25) * c::BIG_OP_SCALE_INLINE + c::SUBSCRIPT_OFFSET * 10.0,
+        0.25 * symbol_size() + c::SUBSCRIPT_OFFSET * 10.0,
     );
     close(
         beside.width(),
-        10.0 * c::BIG_OP_SCALE_INLINE + c::SCRIPT_KERN * 10.0 + 3.5,
+        symbol_size() + c::SCRIPT_KERN * 10.0 + 0.5 * script_size(),
     );
-    close(glyph(&beside, 'k').size, 0.7 * 10.0);
+    close(glyph(&beside, 'k').size, script_size());
     close(
         glyph(&beside, 'k').y,
-        float(0.25) * c::BIG_OP_SCALE_INLINE + c::SUBSCRIPT_OFFSET * 10.0,
+        0.25 * symbol_size() + c::SUBSCRIPT_OFFSET * 10.0,
     );
 
     let above = lay(Node::Big(Box::new(BigOp {
@@ -2627,20 +2643,20 @@ fn large_operators_place_limits_above_or_beside() {
         sup: Some(Node::variable('n')),
         limits: true,
     })));
-    close(above.width(), 14.0);
-    // The operator is 1.4 times the enclosing size, the limits stay at script size.
-    close(glyph(&above, '\u{2211}').size, 14.0);
-    close(glyph(&above, 'n').size, 7.0);
+    close(above.width(), 15.0);
+    // The operator glyph is drawn at the symbol size, the limits stay at script size.
+    close(glyph(&above, '\u{2211}').size, symbol_size());
+    close(glyph(&above, 'n').size, script_size());
     // The operator is shifted down so its centre lands on the axis, which moves the limits with it.
-    close(glyph(&above, '\u{2211}').y, 1.0);
-    close(glyph(&above, 'n').y, -11.0);
-    close(glyph(&above, 'k').y, 9.15);
-    close(above.height(), 14.15);
-    close(above.depth(), 9.15);
+    close(glyph(&above, '\u{2211}').y, 1.25);
+    close(glyph(&above, 'n').y, -11.5);
+    close(glyph(&above, 'k').y, 9.125);
+    close(above.height(), 14.125);
+    close(above.depth(), 9.125);
 }
 
 #[test]
-fn big_operators_grow_more_with_stacked_limits_than_beside() {
+fn big_operators_use_the_symbol_size_with_limits_beside_or_above() {
     let build = |limits| {
         lay(Node::Big(Box::new(BigOp {
             base: Node::symbol('\u{2211}', Class::Op),
@@ -2651,19 +2667,13 @@ fn big_operators_grow_more_with_stacked_limits_than_beside() {
     };
     let beside = glyph(&build(false), '\u{2211}');
     let above = glyph(&build(true), '\u{2211}');
-    close(beside.size, c::BIG_OP_SCALE_INLINE * 10.0);
-    close(above.size, c::BIG_OP_SCALE_LIMITS * 10.0);
-    // `ApproxMetrics` gives the summation an advance of one em, so its size is its advance.
-    assert!(
-        above.size > beside.size,
-        "stacked limits draw the operator larger: {} vs {}",
-        above.size,
-        beside.size
-    );
+    // One symbol size serves both forms, as one typesize record in the stream does.
+    close(beside.size, symbol_size());
+    close(above.size, symbol_size());
     // Only the operator grows; its scripts keep the script size in both constructions.
     for boxes in [build(false), build(true)] {
-        close(glyph(&boxes, 'k').size, 0.7 * 10.0);
-        close(glyph(&boxes, 'n').size, 0.7 * 10.0);
+        close(glyph(&boxes, 'k').size, script_size());
+        close(glyph(&boxes, 'n').size, script_size());
     }
 }
 
@@ -2690,13 +2700,13 @@ fn stacked_limits_share_one_centre_on_the_axis() {
         -float(0.25),
     );
     assert!(
-        (centre(base) - 7.0).abs() < 1e-9,
-        "the construct is 14 points wide"
+        (centre(base) - 7.5).abs() < 1e-9,
+        "the construct is 15 points wide"
     );
 }
 
 #[test]
-fn integrals_grow_less_than_summations() {
+fn integrals_use_the_symbol_size() {
     let integral = |limits| {
         lay(Node::Big(Box::new(BigOp {
             base: Node::symbol('\u{222B}', Class::Op),
@@ -2711,36 +2721,31 @@ fn integrals_grow_less_than_summations() {
         sup: Some(Node::variable('b')),
         limits: true,
     })));
-    // The display ratio applies whether the limits stack or sit beside the operator, and it is
-    // slimmer than the one a summation is drawn at.
+    // An integral takes the same symbol size as a summation, with the limits beside or above it.
     for limits in [false, true] {
-        close(
-            glyph(&integral(limits), '\u{222B}').size,
-            c::BIG_OP_SCALE_INTEGRAL * 10.0,
-        );
-        close(glyph(&integral(limits), 'a').size, 0.7 * 10.0);
+        close(glyph(&integral(limits), '\u{222B}').size, symbol_size());
+        close(glyph(&integral(limits), 'a').size, script_size());
     }
     close(
         glyph(&integral(false), '\u{222B}').size,
-        glyph(&integral(true), '\u{222B}').size,
+        glyph(&summation, '\u{2211}').size,
     );
-    assert!(glyph(&integral(false), '\u{222B}').size < glyph(&summation, '\u{2211}').size);
 }
 
 #[test]
-fn an_integral_with_its_limits_beside_it_keeps_the_display_size() {
+fn an_integral_with_its_limits_beside_it_keeps_the_symbol_size() {
     let boxes = layout(
         &mt_tex::parse("\\int_0^{t_f}").expect("the source parses"),
         &ApproxMetrics,
         &style(),
     );
     let integral = glyph(&boxes, '\u{222B}');
-    close(integral.size, c::BIG_OP_SCALE_INTEGRAL * 10.0);
+    close(integral.size, symbol_size());
     // The limits stay at the script size; the subscript of the superscript steps down again.
     for ch in ['0', 't'] {
-        close(glyph(&boxes, ch).size, 0.7 * 10.0);
+        close(glyph(&boxes, ch).size, script_size());
     }
-    close(glyph(&boxes, 'f').size, 0.5 * 10.0);
+    close(glyph(&boxes, 'f').size, script_script_size());
 }
 
 #[test]
@@ -2762,7 +2767,7 @@ fn limits_nodes_do_not_enlarge_their_base() {
         close(
             part.size,
             if math_base(part.ch) == Some('x') {
-                7.0
+                script_size()
             } else {
                 10.0
             },
@@ -2777,7 +2782,7 @@ fn limits_nodes_do_not_enlarge_their_base() {
     })));
     close(glyph(&operator, '\u{2211}').size, 10.0);
     close(glyph(&operator, '\u{2211}').y, 0.0);
-    close(glyph(&operator, 'n').size, 7.0);
+    close(glyph(&operator, 'n').size, script_size());
 }
 
 #[test]
@@ -2788,8 +2793,8 @@ fn limits_align_inside_the_widest_part() {
         under: None,
         align: Side::Left,
     })));
-    // The over-script is script size, so "abc" is 10.5 points wide against the base's 5.
-    close(boxes.width(), 10.5);
+    // The over-script is script size, so "abc" is 1.5 script ems wide against the base's 5.
+    close(boxes.width(), 1.5 * script_size());
     close(glyph(&boxes, 'x').x, 0.0);
     close(glyph(&boxes, 'a').x, 0.0);
     let boxes = lay(Node::Limits(Box::new(Limits {
@@ -2798,11 +2803,11 @@ fn limits_align_inside_the_widest_part() {
         under: None,
         align: Side::Center,
     })));
-    close(glyph(&boxes, 'x').x, (10.5 - 5.0) / 2.0);
+    close(glyph(&boxes, 'x').x, (1.5 * script_size() - 5.0) / 2.0);
     close(glyph(&boxes, 'a').x, 0.0);
     close(
         boxes.height(),
-        float(0.45) + c::LIMIT_GAP * 10.0 + 0.45 * 7.0,
+        float(0.45) + c::LIMIT_GAP * 10.0 + 0.45 * script_size(),
     );
 }
 
@@ -2814,7 +2819,7 @@ fn styled_overrides_style_font_and_class() {
         font: Some(Font::Bold),
         class: None,
     })));
-    close(glyph(&boxes, 'x').size, 0.7 * 10.0);
+    close(glyph(&boxes, 'x').size, script_size());
     assert_eq!(glyph(&boxes, 'x').font, Font::Bold);
 
     let inner = || frac_of(Node::variable('a'), Node::variable('b'));

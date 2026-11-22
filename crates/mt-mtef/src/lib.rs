@@ -456,6 +456,52 @@ pub fn default_preferences() -> Preferences {
     write::default_preferences()
 }
 
+/// Number of leading typesize entries that are font sizes: full, sub, subsub, symbol and
+/// symbol-script.
+const TYPESIZE_FONT_SIZES: usize = 5;
+
+/// The default equation preferences with their font typesizes scaled to a `full` full size.
+///
+/// The ratios of [`default_preferences`] are kept, so a caller that lays an equation out at a size
+/// other than MathType's 12 point default declares the sizes it drew: 7, 5, 18 and 12 points at a
+/// 12 point full size scale with it. Entries that are not font sizes stay as they are.
+pub fn default_preferences_at(full: f64) -> Preferences {
+    let mut preferences = default_preferences();
+    let base = preferences
+        .sizes
+        .first()
+        .and_then(|dimension| dimension.value.parse::<f64>().ok())
+        .filter(|base| *base > 0.0)
+        .unwrap_or(12.0);
+    let ratio = full / base;
+    if !ratio.is_finite() || ratio <= 0.0 {
+        return preferences;
+    }
+    for dimension in preferences.sizes.iter_mut().take(TYPESIZE_FONT_SIZES) {
+        if dimension.unit != Unit::Points {
+            continue;
+        }
+        if let Ok(value) = dimension.value.parse::<f64>() {
+            dimension.value = short_number(value * ratio);
+        }
+    }
+    preferences
+}
+
+/// `value` rounded to a thousandth, without a trailing `.0` or trailing zeros.
+fn short_number(value: f64) -> String {
+    let mut text = format!("{}", (value * 1000.0).round() / 1000.0);
+    if text.contains('.') {
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
+    text
+}
+
 // --------------------------------------------------------------------------- errors
 
 /// Why a stream could not be read or written.

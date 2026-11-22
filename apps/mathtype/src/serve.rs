@@ -614,7 +614,9 @@ fn activate(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, Str
     document.set_part(&part, rewritten);
     let preview = preview_part(&document, target.block, target.item);
     if let Some(preview) = preview {
-        let style = mt_layout::LayoutStyle::display(18.0);
+        // The rewritten stream declares the object's own sizes, so the refreshed picture takes
+        // the same ratios and the two stay together.
+        let style = mt_style_preset::layout_style_from_sizes(&parsed.header.preferences);
         let picture = if preview.ends_with(".emf") {
             crate::write_emf(&math, &style)
         } else {
@@ -730,8 +732,10 @@ fn objectize(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, St
         return bad(stream, format!("paragraph {para} is not in the document"));
     };
 
-    // A freshly rendered preview, sized in points at the render scale (3 px per point).
-    let style = mt_layout::LayoutStyle::display(18.0);
+    // A freshly rendered preview, sized in points at the render scale (3 px per point). The
+    // object's stream declares the same typesize table, so MathType typesets it the same way.
+    let preferences = mt_mtef::default_preferences_at(18.0);
+    let style = mt_style_preset::layout_style_from_sizes(&preferences);
     let picture = match crate::write_math_with_style(
         &math,
         crate::Format::Png,
@@ -763,7 +767,8 @@ fn objectize(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, St
         // The picture is the cached view of an embedded object, not a placed drawing.
         baseline_emu: 0,
     };
-    let runs = match document.new_equation_object_runs(&math, &prog_id, Some(&preview)) {
+    let inserted = document.new_equation_object_runs(&math, &preferences, &prog_id, Some(&preview));
+    let runs = match inserted {
         Ok(runs) => runs,
         Err(error) => {
             return respond(

@@ -12,10 +12,11 @@ mt-core.workspace = true
 mt-docx.workspace = true
 mt-layout.workspace = true
 mt-mathml.workspace = true
+mt-mtef.workspace = true
 mt-omml.workspace = true
 mt-render.workspace = true
+mt-style-preset.workspace = true
 mt-tex.workspace = true
 
 [dev-dependencies]
-mt-mtef.workspace = true
 zip = { version = "9.0", default-features = false, features = ["deflate"] }

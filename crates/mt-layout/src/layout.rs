@@ -1326,7 +1326,7 @@ fn layout_limits(limits: &Limits, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 }
 
 fn layout_big(big: &BigOp, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
-    let base_ctx = ctx.slot(0).scaled(operator_scale(&big.base, big.limits));
+    let base_ctx = ctx.slot(0).scaled(ctx.style.symbol_scale);
     let base = layout_node(&big.base, &base_ctx, 0.0, 0.0);
     let script_ctx = |slot: usize| {
         let ctx = ctx.slot(slot).at_level(ctx.level + 1);
@@ -1361,39 +1361,6 @@ fn layout_big(big: &BigOp, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         // The operator is a single glyph drawn larger, not a template, so its scripts stay beside
         // it where they were.
         attach_scripts(base, sub, sup, false, ctx, ox, oy)
-    }
-}
-
-/// Whether a large operator is an integral, which keeps a much slimmer display shape.
-fn is_integral(node: &Node) -> bool {
-    match node {
-        Node::Char(character) => {
-            matches!(
-                character.ch,
-                '\u{222B}' | '\u{222E}' | '\u{222F}' | '\u{2230}'
-            )
-        }
-        Node::Row(row) => row.iter().any(is_integral),
-        Node::Styled(styled) => is_integral(&styled.body),
-        Node::Scripts(scripts) => is_integral(&scripts.base),
-        _ => false,
-    }
-}
-
-/// Size factor the glyph of a large operator is drawn at.
-///
-/// A display-style operator is set larger than the text around it — noticeably so when its limits
-/// are stacked above and below — while an integral grows far less, so that it keeps its slim
-/// shape. An integral keeps that display shape whether its limits stack or sit beside it, unlike
-/// a summation, whose beside-limits form is the smaller one. The factor applies to the operator
-/// itself only; its scripts stay at script size.
-fn operator_scale(node: &Node, limits: bool) -> f64 {
-    if is_integral(node) {
-        BIG_OP_SCALE_INTEGRAL
-    } else if limits {
-        BIG_OP_SCALE_LIMITS
-    } else {
-        BIG_OP_SCALE_INLINE
     }
 }
 

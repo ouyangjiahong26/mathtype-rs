@@ -32,7 +32,7 @@ use std::path::Path;
 
 use mt_core::Math;
 use mt_docx::{Document, Equation, EquationKind, Replacement, RunStyle};
-use mt_layout::{LayoutStyle, layout};
+use mt_layout::layout;
 use mt_render::RenderOptions;
 use mt_render::metrics::FaceMetrics;
 
@@ -160,7 +160,8 @@ pub struct Options {
     pub mode: Mode,
     /// Image resolution in dots per inch; the layout scale is `dpi / 72`.
     pub dpi: f64,
-    /// Layout size in points, the size a replaced picture claims in the document.
+    /// Layout size in points, the size a replaced picture claims in the document and the full
+    /// size an embedded object declares in its stream.
     pub size: f64,
     /// Where `Mode::Export` writes its product files (and callers may drop reports).
     pub export_dir: std::path::PathBuf,
@@ -724,7 +725,8 @@ fn convert_item(
             }
         }
         TargetFormat::Png => {
-            let preview = render_png(&math, options)?;
+            let preferences = mt_mtef::default_preferences_at(options.size);
+            let preview = render_png(&math, options, &preferences)?;
             let (width, height) = (preview.width, preview.height);
             match options.mode {
                 Mode::Report => Ok(format!(
@@ -758,12 +760,13 @@ fn convert_item(
             }),
             Mode::Export => Err("ole 目标不支持 export 模式".to_owned()),
             Mode::Replace => {
+                let preferences = mt_mtef::default_preferences_at(options.size);
                 // A new object needs a picture for hosts to show before activation. An existing
                 // object keeps its own preview and size when its part is rewritten, so no picture
                 // is rendered for it.
                 let (preview, note) = match &equation.kind {
                     EquationKind::Omath { .. } => {
-                        let preview = render_png(&math, options)?;
+                        let preview = render_png(&math, options, &preferences)?;
                         let (width, height) = (preview.width, preview.height);
                         let placed = placed_preview(doc, equation.block, preview);
                         (
@@ -778,6 +781,7 @@ fn convert_item(
                     equation.item,
                     Replacement::Ole {
                         math,
+                        preferences,
                         prog_id: Some(MATHTYPE_PROG_ID.to_owned()),
                         preview,
                     },
@@ -881,9 +885,15 @@ fn image_data(preview: Preview, item: &PlanItem, options: &Options) -> mt_docx::
 const EMU_PER_POINT: f64 = 12700.0;
 
 /// Renders one tree to a PNG preview.
-fn render_png(math: &Math, options: &Options) -> Result<Preview, String> {
+fn render_png(
+    math: &Math,
+    options: &Options,
+    preferences: &mt_mtef::Preferences,
+) -> Result<Preview, String> {
     let metrics = FaceMetrics::load();
-    let style = LayoutStyle::display(options.size);
+    // The stream written beside this picture declares these sizes, so the cached preview and
+    // MathType's typesetting of the same object agree. The faces stay the preview's own.
+    let style = mt_style_preset::layout_style_from_sizes(preferences);
     let boxes = layout(math, &metrics, &style);
     let render = RenderOptions {
         scale: options.dpi / 72.0,

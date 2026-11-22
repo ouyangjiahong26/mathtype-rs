@@ -22,6 +22,7 @@ MathType 的功能面与文档互通能力。
 | 对齐点 (alignment point) | 多行公式行内决定分列位置的标记。MTEF 写成 marker 面的 0xEF00 字符记录，OMML 写成 `<m:aln/>` 空 run，pandoc 把 `<m:eqArr>` 行内的文本 & 也作同一个意思。预览按它把 aligned 与 pile 的行切成左右交替对齐的列，行与行之间至少隔 150% 的满尺寸基线距离，行内墨迹更高时按上一行深度与下一行高度撑开，保持半个满尺寸的墨迹间隙 | `mt_core::Node::Align` |
 | 字体 (font) | 变量体、正体、粗体、花体、双线体等具体字面 | `mt_core::Font` |
 | 字号预设 (size preset) | 全尺寸/正文/一级脚本/二级脚本四档 | `mt_core::MathStyle` |
+| 字号表 (typesize table) | 公式的字号来源：全尺寸、一级脚本、二级脚本、符号，MathType 默认 12/7/5/18 pt。表里另有符号下标一项，预览不用。预览的脚本比例与大运算符字形比例取这张表，MTEF 的 `EQN_PREFS` 声明同一张表，两侧不各自维护比例 | `mt_layout::LayoutStyle`、`mt_mtef::Preferences` |
 | 光标 (cursor) | 所在行 + 行内插入位置 | `mt_edit::Cursor` |
 | 面板 (palette) | 工具栏里成组的符号与模板条目 | `mt_edit::Palette` |
 | 分类面板 (category palette) | 标签页切换的附加面板，与 11 个常显面板并列 | `mt_edit::category_palettes` |
