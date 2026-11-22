@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Custom ribbon for the WPS 文字 add-in. WPS parses this file, builds the tab,
      and dispatches each button's onAction to the like-named global function in main.js.
-     Grouping follows MathType's tab: the four insert forms first, then editing and
-     conversion, then document-level operations, then the bridge probe. -->
+     Grouping follows MathType's tab: the four insert forms first, then the numbering
+     resets, then editing and conversion, then document-level operations, then the
+     bridge probe. -->
 <customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui" onLoad="OnAddinLoad">
   <ribbon startFromScratch="false">
     <tabs>
@@ -12,6 +13,10 @@
           <button id="btnInsertDisplay" label="显示公式" onAction="OnInsertDisplay" size="large"/>
           <button id="btnInsertNumberedRight" label="右编号公式" onAction="OnInsertNumberedRight" size="large"/>
           <button id="btnInsertNumberedLeft" label="左编号公式" onAction="OnInsertNumberedLeft" size="large"/>
+        </group>
+        <group id="MathTypeRsNumberingGroup" label="编号">
+          <button id="btnNextChapter" label="下一章" onAction="OnInsertChapterBreak" size="large"/>
+          <button id="btnNextSection" label="下一节" onAction="OnInsertSectionBreak" size="large"/>
         </group>
         <group id="MathTypeRsEditGroup" label="编辑与转换">
           <button id="btnEditEquation" label="编辑公式" onAction="OnEditEquation" size="large"/>
