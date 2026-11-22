@@ -10,6 +10,7 @@
 mod batch;
 mod clipboard;
 mod docx;
+mod equation_source;
 mod library;
 mod numbering;
 mod serve;

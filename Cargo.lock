@@ -1280,6 +1280,7 @@ name = "mt-docx-layout"
 version = "0.2.1"
 dependencies = [
  "mt-docx",
+ "mt-numbering",
  "quick-xml 0.42.0",
  "zip",
 ]

@@ -480,3 +480,143 @@ fn a_preset_file_can_override_the_chapter_start() {
         "the file overrides the start"
     );
 }
+
+#[test]
+fn equations_get_native_fields_tags_and_cross_references() {
+    if !pandoc_available() {
+        eprintln!("未安装 pandoc，跳过端到端测试");
+        return;
+    }
+    let fixture = Fixture::new("native-numbering");
+    std::fs::write(
+        fixture.main(),
+        "\\documentclass{article}\n\
+         \\begin{document}\n\
+         \\section{第一章}\n\
+         \\begin{equation}\\label{eq:wave_eq} a+b=c \\end{equation}\n\
+         见 \\eqref{eq:wave_eq} 与 \\ref{eq:wave_eq}。\n\
+         \\begin{equation}\\tag{5} x=1 \\end{equation}\n\
+         \\begin{equation} u=v \\end{equation}\n\
+         \\section{第二章}\n\
+         \\begin{equation} y=2 \\end{equation}\n\
+         \\begin{equation*} z=3 \\end{equation*}\n\
+         \\end{document}\n",
+    )
+    .expect("a numbering source");
+
+    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
+        .arg("docx")
+        .arg(fixture.main())
+        .arg("-o")
+        .arg(fixture.output())
+        .arg("--preset")
+        .arg("school-thesis")
+        .arg("--equation-numbering")
+        .arg("chapter")
+        .output()
+        .expect("the command runs");
+    assert!(
+        result.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let bytes = std::fs::read(fixture.output()).expect("the written document");
+    let document = Document::open(&bytes).expect("a readable document");
+    let xml = document.document_xml().to_owned();
+    assert!(xml.contains("MACROBUTTON MTPlaceRef"), "{xml}");
+    assert!(xml.contains("SEQ MTEqn"), "{xml}");
+    assert!(xml.contains(" SEQ MTChap \\r 3 "), "{xml}");
+    assert!(xml.contains(" SEQ MTChap \\r 4 "), "{xml}");
+    assert!(xml.contains("_RefMTEq1"), "{xml}");
+    assert!(xml.contains(" REF _RefMTEq1 \\h "), "{xml}");
+    assert!(!xml.contains("[[MTREF:"), "no marker leaks: {xml}");
+    assert_eq!(
+        xml.matches("MACROBUTTON MTPlaceRef").count(),
+        3,
+        "two automatic equations in the first chapter and one in the second"
+    );
+    let text: String = document
+        .paragraphs()
+        .map(|(_, paragraph)| paragraph.text())
+        .collect::<Vec<_>>()
+        .join("|");
+    assert!(text.contains("(3.1)"), "{text}");
+    assert!(text.contains("(5)"), "the explicit tag survives: {text}");
+    assert!(
+        text.contains("(3.2)"),
+        "the tag does not advance the counter: {text}"
+    );
+    assert!(text.contains("(4.1)"), "{text}");
+    assert_eq!(mt_numbering::enumerate(&document).len(), 3);
+
+    let reference = fixture.directory.join("reference.docx");
+    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
+        .arg("crossref")
+        .arg(fixture.output())
+        .arg("--to")
+        .arg("1")
+        .arg("--out")
+        .arg(&reference)
+        .output()
+        .expect("the cross-reference command runs");
+    assert!(
+        result.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let bytes = std::fs::read(&reference).expect("the referenced document");
+    let document = Document::open(&bytes).expect("a readable referenced document");
+    let xml = document.document_xml();
+    assert!(
+        xml.contains(" REF _RefMTEq1 \\h "),
+        "the inserted reference names the bookmark: {xml}"
+    );
+}
+
+#[test]
+fn the_start_option_moves_the_first_equation_number() {
+    if !pandoc_available() {
+        eprintln!("未安装 pandoc，跳过端到端测试");
+        return;
+    }
+    let fixture = Fixture::new("equation-start");
+    std::fs::write(
+        fixture.main(),
+        "\\documentclass{article}\n\
+         \\begin{document}\n\
+         \\section{第一章}\n\
+         \\begin{equation} a=b \\end{equation}\n\
+         \\begin{equation} c=d \\end{equation}\n\
+         \\end{document}\n",
+    )
+    .expect("a numbering source");
+    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
+        .arg("docx")
+        .arg(fixture.main())
+        .arg("-o")
+        .arg(fixture.output())
+        .arg("--preset")
+        .arg("school-thesis")
+        .arg("--equation-start")
+        .arg("3")
+        .output()
+        .expect("the command runs");
+    assert!(
+        result.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let bytes = std::fs::read(fixture.output()).expect("the written document");
+    let document = Document::open(&bytes).expect("a readable document");
+    let text: String = document
+        .paragraphs()
+        .map(|(_, paragraph)| paragraph.text())
+        .collect::<Vec<_>>()
+        .join("|");
+    assert!(text.contains("(3)"), "{text}");
+    assert!(text.contains("(4)"), "{text}");
+}

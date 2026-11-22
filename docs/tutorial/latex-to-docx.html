@@ -265,6 +265,7 @@
           <li>只保留 <code>\begin{document}</code> 与 <code>\end{document}</code> 之间的正文。</li>
           <li>没有预设时，删掉 <code>titlepage</code> 环境与 <code>\tableofcontents</code>、<code>\newpage</code>、<code>\printbibliography</code>，把 <code>\diffmark</code> 改成 <code>\hl</code>。这些位置不进入 docx。</li>
           <li>有预设时，改按预设的 <code>[strip]</code> 删环境与命令，按 <code>[macros]</code> 把 <code>\宏名</code> 替换成给定文本。</li>
+          <li>有预设时，读出每个行间公式的编号属性、<code>\tag</code> 与 <code>\label</code>，把指向公式的 <code>\eqref</code>、<code>\ref</code> 换成版式阶段识别的标记。</li>
         </ul>
       </dd>
       <dt>输出</dt>
@@ -287,7 +288,7 @@
       <li>正文放进单列两行的章节表格，形成章节外框与标题分隔线。</li>
       <li>正文与五级标题的字体、字号、粗斜体、对齐、行距、首行缩进、段前段后。</li>
       <li>页面尺寸、页边距、页脚页码域。</li>
-      <li>行间公式右侧的编号。当前写法是纯文本序号，不是 Word 域。</li>
+      <li>行间公式右侧的编号。编号写成 <code>MACROBUTTON MTPlaceRef</code> 包住的 <code>SEQ MTEqn</code> 域，带 <code>_RefMTEqN</code> 书签；按章或按节编号时在章、节前写复位计数器的隐藏段。只有 <code>equation</code>、<code>align</code> 这类带编号环境会加编号，<code>equation*</code>、<code>\[...\]</code>、<code>$$...$$</code> 不加编号，保持居中。样式与起始值取预设的 <code>[equation]</code> 节，可用 <code>--equation-numbering</code> 与 <code>--equation-start</code> 覆盖。</li>
       <li>图题与表题的标签与 <code>SEQ</code> 域。</li>
       <li>参考文献的位置与悬挂缩进。</li>
     </ul>
@@ -317,7 +318,7 @@
     <li>不生成参考文献格式。<code>--citeproc</code> 与 CSL 样式决定文末条目与正文引文的写法。</li>
     <li>不控制 Word 的最终显示。本机缺字体时由预览的字体回退决定字形，docx 里的公式数据不受影响。</li>
     <li>不做 docx 回流 LaTeX。反方向的能力另有入口，不属于这份教程。</li>
-    <li>不提供可更新的公式编号域。当前编号是纯文本，见下文与 #117。</li>
+    <li>不逐行编号多行对齐环境。<code>align</code>、<code>gather</code> 等环境按一个行间公式处理，行内的 <code>\nonumber</code> 不参与编号。</li>
   </ul>
 </section>
 
@@ -390,8 +391,8 @@
 <section id="limits">
   <h2>当前边界</h2>
   <ul>
-    <li>公式编号还是纯文本。版式阶段在行间公式段落末尾写制表位与 <code>(N)</code>，不是 <code>SEQ</code> 域。Word 里更新域不会重排，<code>mathtype-rs crossref</code> 也不能引用这些编号（#117）。</li>
-    <li>pandoc 丢弃 <code>\tag</code>。源文件里 <code>\begin{equation}\tag{5}</code> 的显式编号不会进入 docx，随后的版式阶段又从 1 开始计数，编号与源文件不一致。</li>
+    <li>多行对齐环境（<code>align</code>、<code>gather</code> 等）按一个行间公式编号，不支持逐行编号与行内 <code>\nonumber</code>。</li>
+    <li>脚注里的公式交叉引用不转 <code>REF</code> 域，仍交给 pandoc 按普通引用处理。<code>\tag*</code> 与自定义编号格式也不在范围内。</li>
     <li>没有 MathType 的机器只能看预览。对象与公式数据都在文档里，但双击时本机没有能打开 <code>Equation.DSMT4</code> 的服务，编辑不了。</li>
     <li>发布二进制尚未提供（#116）。当前从源码构建，pandoc 需要另装。</li>
     <li>只覆盖 LaTeX 到 docx 一个方向。docx 里的公式转回 LaTeX 不属于这条流水线。</li>

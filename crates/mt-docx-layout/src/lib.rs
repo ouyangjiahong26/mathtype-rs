@@ -11,5 +11,5 @@ pub mod apply;
 pub mod preset;
 pub mod xml;
 
-pub use apply::{LayoutError, apply};
+pub use apply::{EquationSpec, LayoutError, apply, apply_with_equations, reference_marker};
 pub use preset::DocumentPreset;

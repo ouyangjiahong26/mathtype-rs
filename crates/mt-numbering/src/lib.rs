@@ -50,7 +50,7 @@ const SECTION_COUNTER: &str = "MTSec";
 /// The macrobutton wrapper that carries each number, as in the issue.
 const PLACE_MACRO: &str = "MTPlaceRef";
 /// Prefix of the bookmark wrapped around each number; cross-references point at it.
-const BOOKMARK_PREFIX: &str = "_RefMTEq";
+pub const BOOKMARK_PREFIX: &str = "_RefMTEq";
 /// Name of the bookmark that carries the persisted settings.
 const SETTINGS_BOOKMARK: &str = "MTNumberSettings";
 /// Where the number's tab stop sits: the right margin of an A4 page with 3 cm side margins,
@@ -271,12 +271,13 @@ fn field_runs(instr: &str, cached: &str, cached_hidden: bool) -> String {
 /// The visible label of a numbering field, per style, without the wrapper.
 ///
 /// The codes come from [`label_field_codes`], so the two renderings of a number - real host
-/// fields and this run markup - cannot drift apart. Each code is one field run with `1` as its
-/// cached result, the label's parentheses and dots are text runs.
-fn label_runs(style: NumberStyle) -> String {
+/// fields and this run markup - cannot drift apart. `numbers` holds the cached result of each
+/// code, in the codes' order; the label's parentheses and dots are text runs.
+fn label_runs(style: NumberStyle, numbers: &[usize]) -> String {
     let fields: Vec<String> = label_field_codes(style)
         .iter()
-        .map(|code| field_runs(&format!(" {code} "), "1", false))
+        .zip(numbers.iter().copied())
+        .map(|(code, number)| field_runs(&format!(" {code} "), &number.to_string(), false))
         .collect();
     format!(
         "{}{}{}",
@@ -286,15 +287,44 @@ fn label_runs(style: NumberStyle) -> String {
     )
 }
 
+/// The cached counters a style's label shows, in the order of [`label_field_codes`].
+fn cached_numbers(
+    style: NumberStyle,
+    chapter: usize,
+    section: usize,
+    equation: usize,
+) -> Vec<usize> {
+    match style {
+        NumberStyle::Plain | NumberStyle::Paragraph => vec![equation],
+        NumberStyle::Chapter => vec![chapter, equation],
+        NumberStyle::Section => vec![chapter, section, equation],
+    }
+}
+
 /// The numbering field of the issue, as runs: a `MACROBUTTON MTPlaceRef` wrapper whose display
 /// is the hidden equation index `{SEQ MTEqn \h}` followed by the style's label.
 pub fn numbering_field_runs(style: NumberStyle) -> String {
+    numbering_field_runs_at(style, 1, 1, 1)
+}
+
+/// The same field with the numbers it will show before any host updates it.
+///
+/// A freshly written document has no field engine behind it, so every visible counter carries
+/// the value the numbering sequence gives it: `equation` for plain and paragraph styles, and
+/// chapter and section values for the composite styles. Word replaces the cached text when it
+/// updates the fields; until then the document reads like an updated one.
+pub fn numbering_field_runs_at(
+    style: NumberStyle,
+    chapter: usize,
+    section: usize,
+    equation: usize,
+) -> String {
     format!(
         "{}{}{}{}{}",
         fldchar("begin"),
         instr_run(&format!(" MACROBUTTON {PLACE_MACRO} ")),
         field_runs(&format!(" SEQ {EQN_COUNTER} \\h "), "1", true),
-        label_runs(style),
+        label_runs(style, &cached_numbers(style, chapter, section, equation)),
         fldchar("end")
     )
 }
@@ -391,6 +421,12 @@ pub fn numbered_paragraph_standalone(
     )
 }
 
+/// Paragraph properties that hide the paragraph mark, so a paragraph of hidden fields takes no
+/// line on the page.
+fn hidden_paragraph_properties() -> &'static str {
+    "<w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>"
+}
+
 /// The hidden paragraph of reset fields a chapter or section break inserts.
 ///
 /// `index` is the break's 1-based number among breaks of its kind, so the first chapter break
@@ -405,7 +441,9 @@ pub fn break_paragraph(kind: BreakKind, index: usize) -> String {
         .zip(cached.iter())
         .map(|(code, cached)| field_runs(&format!(" {code} "), cached, true))
         .collect();
-    format!("<w:p>{fields}</w:p>")
+    // The mark is hidden too: the reset fields themselves are hidden runs, and a visible mark
+    // would still take a line between the heading and the content that follows.
+    format!("<w:p>{}{fields}</w:p>", hidden_paragraph_properties())
 }
 
 /// The same break paragraph with namespaces declared, for raw-XML insertion into a host.
@@ -416,6 +454,20 @@ pub fn break_paragraph_standalone(kind: BreakKind, index: usize) -> String {
             .trim_start_matches("<w:p>")
             .trim_end_matches("</w:p>")
     )
+}
+
+/// A hidden paragraph that moves the equation counter to one below `start`.
+///
+/// Break paragraphs reset the counter to 0. When the document's numbering starts at a value
+/// other than 1, this paragraph follows each break, so the next automatic number is `start`.
+pub fn equation_start_paragraph(start: usize) -> String {
+    let reset = start.saturating_sub(1);
+    let field = field_runs(
+        &format!(" SEQ {EQN_COUNTER} \\r {reset} "),
+        &reset.to_string(),
+        true,
+    );
+    format!("<w:p>{}{field}</w:p>", hidden_paragraph_properties())
 }
 
 /// The field codes behind the visible label of one equation, one per counter the style shows.
@@ -628,8 +680,11 @@ pub fn unique_bookmark(document: &Document) -> (String, i32) {
     unique_bookmark_in_xml(document.document_xml())
 }
 
-/// The same against raw document XML, for hosts that hand the markup over as a string.
-pub fn unique_bookmark_in_xml(xml: &str) -> (String, i32) {
+/// The highest bookmark id and `_RefMTEqN` suffix the document already holds.
+///
+/// One scan answers both what [`unique_bookmark_in_xml`] needs and what a caller writing many
+/// numbers needs: the next id and the next suffix must both clear the document's own bookmarks.
+pub fn bookmark_watermarks(xml: &str) -> (i32, usize) {
     use quick_xml::Reader;
     use quick_xml::events::Event;
 
@@ -654,7 +709,7 @@ pub fn unique_bookmark_in_xml(xml: &str) -> (String, i32) {
                         }
                         "name" => {
                             if let Some(rest) = value.strip_prefix(BOOKMARK_PREFIX) {
-                                if let Ok(number) = rest.parse::<u32>() {
+                                if let Ok(number) = rest.parse::<usize>() {
                                     max_number = max_number.max(number);
                                 }
                             }
@@ -665,6 +720,12 @@ pub fn unique_bookmark_in_xml(xml: &str) -> (String, i32) {
             }
         }
     }
+    (max_id, max_number)
+}
+
+/// The same against raw document XML, for hosts that hand the markup over as a string.
+pub fn unique_bookmark_in_xml(xml: &str) -> (String, i32) {
+    let (max_id, max_number) = bookmark_watermarks(xml);
     (format!("{BOOKMARK_PREFIX}{}", max_number + 1), max_id + 1)
 }
 

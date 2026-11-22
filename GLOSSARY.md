@@ -50,7 +50,7 @@ MathType 的功能面与文档互通能力。
 | 横线重音 (rule accent) | 画成水平线的重音。单横线是 `AccentKind::Bar`，MTEF 用上横线模板 variation 0（在上）或下横线模板 variation 0（在下），OMML 的 `m:bar` 与 U+00AF、U+0304、U+0305、U+203E 都归到它。双横线是 `AccentKind::Line`，MTEF 用 variation 1，标记语言里用 U+033F 表示。预览按种类画一条或两条横线 | `mt_core::AccentKind`、`mt_mtef::tables`、`mt_layout::layout` |
 | 帽线 (hat accent) | 画成两笔细线的重音。窄帽是 `AccentKind::Hat`，宽帽是 `AccentKind::WideHat`。MTEF 里单字符的帽线写成 embellishment 9，跨多个字符的写成帽线模板 selector 33，写在基座下方用 selector 12。MathType 不取字面的抑扬符，预览画两笔线段组成的尖角：墨迹宽 0.44 em、高 0.18 em、每笔粗细 0.04 em，墨迹与基座隔一个重音间隙。窄帽宽度固定，宽帽只横向拉伸到覆盖基座，笔画粗细与墨迹高度不变 | `mt_core::AccentKind`、`mt_mtef::tables`、`mt_layout::constants`、`mt_layout::layout` |
 | 公式库 (formula library) | 用户数据目录下可检索、可插入的命名公式集 | `apps/mathtype/src/library.rs` |
-| 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，由 Word SEQ 域生成。域码以 `label_field_codes` 为单一来源，宿主的真实域与文档级 XML 两种形态都由它渲染，更新域即重排 | `mt-numbering` |
+| 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，由 Word SEQ 域生成。域码以 `label_field_codes` 为单一来源，宿主的真实域与文档级 XML 两种形态都由它渲染，更新域即重排。`mathtype docx` 的版式阶段用同一套域，按预设的样式与起始值编号，`\tag` 保留为字面编号 | `mt-numbering`、`mt-docx-layout` |
 | 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零 | `mt-numbering` |
 | 交叉引用 (cross-reference) | 指向编号书签 `_RefMTEqN` 的 REF 域（\h 超链接），编号变化后更新域同步 | `mt-numbering` |
 

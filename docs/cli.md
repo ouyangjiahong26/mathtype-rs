@@ -70,7 +70,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 
 `\input` 按主文件所在目录递归展开，封面环境、目录、分页与参考文献命令在交给 pandoc 前去掉，`\diffmark` 改写成 `\hl`。pandoc 默认用 `--from=latex --to=docx --citeproc`，二进制用 `--pandoc` 指定，找不到或执行失败时命令以非零退出并给出原因。
 
-带 `--preset` 时先按预设重排 pandoc 产物，再把 Office 公式换成 `Equation.DSMT4` 嵌入对象。版式阶段完成章节表格、标题与正文字体字号、页面与页码、行间公式编号、题注 `SEQ` 域、参考文献位置。公式阶段完成对象的 OLE 簿记流与预览图，预览按 600 dpi 渲染、公式 12 磅。文档没有公式时照常写出并说明跳过公式阶段。
+带 `--preset` 时先按预设重排 pandoc 产物，再把 Office 公式换成 `Equation.DSMT4` 嵌入对象。版式阶段完成章节表格、标题与正文字体字号、页面与页码、行间公式编号、题注 `SEQ` 域、参考文献位置。行间公式的编号是 MathType 原生域：`MACROBUTTON MTPlaceRef` 包住 `SEQ MTEqn`，按章或按节编号时另有 `MTChap`、`MTSec` 复位段，编号带 `_RefMTEqN` 书签，可供 `mathtype-rs crossref` 引用。`\tag{n}` 写成字面编号，`\eqref` 与 `\ref` 指向公式时写成 `REF` 域。只有 `equation`、`align` 这类带编号环境会加编号，`equation*`、`\[...\]`、`$$...$$` 不加编号，保持居中。编号样式与起始值取预设的 `[equation]` 节，可用 `--equation-numbering` 与 `--equation-start` 覆盖。公式阶段完成对象的 OLE 簿记流与预览图，预览按 600 dpi 渲染、公式 12 磅。文档没有公式时照常写出并说明跳过公式阶段。
 
 `--preset` 取内置名 `school-thesis` 或一个 INI 文件。文件只写要覆盖的字段，其余沿用内置值。长度带单位 `cm`、`pt` 或 `twips`，缩进按字符计，行距按倍数计。未知段或未知键报错并指出行号。
 
@@ -89,6 +89,8 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | `[chapter]` | `border`、`separator`、`content-border` | 外框、标题分隔线、内容表格框线宽度 |
 | `[chapter]` | `content-size` | 内容表格字号 |
 | `[chapter]` | `min-body-row`、`title-row`、`page-break-allowance` | 内容行最小高度、标题行占用、分页余量 |
+| `[equation]` | `numbering` | 行间公式编号样式：`plain`、`chapter`、`section` |
+| `[equation]` | `start` | 每段编号序列的起始值，默认 1 |
 | `[caption]` | `figure`、`table` | 图题与表题的标签 |
 | `[bibliography]` | `chapter`、`heading`、`hanging` | 参考文献所属章、标题文字、悬挂缩进字符数 |
 | `[macros]` | 任意宏名 | 值为替换文本，提交 pandoc 前把 `\宏名` 换掉 |
@@ -104,6 +106,8 @@ mathtype-rs crossref doc.docx --to 2
 ```
 
 编号写进右侧（或左侧）制表位上的域，`--at N` 只编第 N 条。`--style` 取 `plain`、`chapter`、`section`、`paragraph`，`--side` 取 `right` 或 `left`。引用写成指向编号书签的 REF 域，编号变化后更新域即同步，`--to latest` 指向最近一个编号。两条命令都用 `--out` 指定输出路径。
+
+`mathtype-rs docx --preset` 生成的文档已经带同一套编号域与 `_RefMTEqN` 书签，可以直接用 `crossref` 引用，不必再运行 `number`。
 
 ## 网页导出
 

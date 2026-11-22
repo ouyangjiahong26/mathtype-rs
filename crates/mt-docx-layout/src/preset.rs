@@ -112,6 +112,47 @@ pub enum Numbering {
     ArabicParenClose,
 }
 
+/// How display equations are numbered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquationNumbering {
+    /// `(n)` over the whole document.
+    Plain,
+    /// `(c.n)`, restarting in every chapter.
+    Chapter,
+    /// `(c.s.n)`, restarting in every chapter and section.
+    Section,
+}
+
+impl EquationNumbering {
+    /// The scheme a `plain|chapter|section` word names.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "plain" => Some(Self::Plain),
+            "chapter" => Some(Self::Chapter),
+            "section" => Some(Self::Section),
+            _ => None,
+        }
+    }
+
+    /// The word that names this scheme.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Plain => "plain",
+            Self::Chapter => "chapter",
+            Self::Section => "section",
+        }
+    }
+}
+
+/// Equation numbering settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EquationStyle {
+    /// The scheme.
+    pub numbering: EquationNumbering,
+    /// The first number of each sequence.
+    pub start: usize,
+}
+
 /// Paragraph alignment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alignment {
@@ -249,6 +290,8 @@ pub struct DocumentPreset {
     pub headings: [HeadingStyle; 5],
     /// Chapter tables.
     pub chapter: ChapterStyle,
+    /// Display equation numbering.
+    pub equation: EquationStyle,
     /// Caption labels.
     pub caption: CaptionStyle,
     /// Bibliography placement.
@@ -394,6 +437,10 @@ impl DocumentPreset {
             &self.chapter.page_break_allowance.to_string(),
         );
 
+        out.push_str("\n[equation]\n");
+        push_key(&mut out, "numbering", self.equation.numbering.as_str());
+        push_key(&mut out, "start", &self.equation.start.to_string());
+
         out.push_str("\n[caption]\n");
         push_key(&mut out, "figure", &self.caption.figure);
         push_key(&mut out, "table", &self.caption.table);
@@ -452,6 +499,7 @@ fn known_section(name: &str) -> bool {
             | "heading-4"
             | "heading-5"
             | "chapter"
+            | "equation"
             | "caption"
             | "bibliography"
             | "macros"
@@ -538,6 +586,23 @@ fn apply_key(
                 preset.chapter.page_break_allowance = parse_length(value, line)?
             }
             other => return Err(bad(format!("unknown key '{other}' in section [chapter]"))),
+        },
+        "equation" => match key {
+            "numbering" => {
+                preset.equation.numbering = EquationNumbering::parse(value).ok_or_else(|| {
+                    bad(format!(
+                        "equation numbering must be plain, chapter or section, not '{value}'"
+                    ))
+                })?;
+            }
+            "start" => {
+                let start = parse_count(value, line, key)?;
+                if start == 0 {
+                    return Err(bad("start must be at least 1".to_owned()));
+                }
+                preset.equation.start = start as usize;
+            }
+            other => return Err(bad(format!("unknown key '{other}' in section [equation]"))),
         },
         "caption" => match key {
             "figure" => preset.caption.figure = value.to_owned(),
@@ -866,6 +931,10 @@ static SCHOOL_THESIS: LazyLock<DocumentPreset> = LazyLock::new(|| DocumentPreset
     caption: CaptionStyle {
         figure: "图".to_owned(),
         table: "表".to_owned(),
+    },
+    equation: EquationStyle {
+        numbering: EquationNumbering::Plain,
+        start: 1,
     },
     bibliography: BibliographyStyle {
         chapter: "国内外研究概况和水平".to_owned(),

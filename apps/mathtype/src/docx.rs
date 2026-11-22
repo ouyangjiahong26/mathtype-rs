@@ -15,6 +15,9 @@ use std::process::{Command, Stdio};
 
 use mt_batch::{Mode, Options, TargetFormat};
 use mt_docx_layout::DocumentPreset;
+use mt_docx_layout::preset::EquationNumbering;
+
+use crate::equation_source;
 
 /// Preview resolution of the embedded objects.
 const PREVIEW_DPI: f64 = 600.0;
@@ -27,6 +30,8 @@ const MAX_INPUT_DEPTH: usize = 64;
 const USAGE: &str = "mathtype-rs docx <主 tex> -o <输出 docx> [--preset NAME|FILE] [--bibliography refs.bib] [--csl style.csl] [--pandoc PATH]\n\
      \n\
      --preset       样张版式，内置 school-thesis，也可给 INI 文件\n\
+     --equation-numbering  公式编号样式 plain、chapter、section，覆盖预设\n\
+     --equation-start      每段编号序列的起始值，覆盖预设\n\
      --bibliography 交给 pandoc 的参考文献库（--citeproc）\n\
      --csl          交给 pandoc 的引用样式\n\
      --pandoc       pandoc 可执行文件（覆盖预设里的 binary）";
@@ -38,6 +43,8 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     let mut bibliography: Option<PathBuf> = None;
     let mut csl: Option<PathBuf> = None;
     let mut preset_name: Option<String> = None;
+    let mut equation_numbering: Option<EquationNumbering> = None;
+    let mut equation_start: Option<usize> = None;
     let mut pandoc = "pandoc".to_owned();
     let mut pandoc_given = false;
     let mut index = 0;
@@ -61,6 +68,22 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             "--bibliography" => bibliography = Some(PathBuf::from(value("--bibliography")?)),
             "--csl" => csl = Some(PathBuf::from(value("--csl")?)),
             "--preset" => preset_name = Some(value("--preset")?),
+            "--equation-numbering" => {
+                let name = value("--equation-numbering")?;
+                equation_numbering = Some(EquationNumbering::parse(&name).ok_or_else(|| {
+                    format!("--equation-numbering 取 plain、chapter 或 section，不是 {name}")
+                })?);
+            }
+            "--equation-start" => {
+                let text = value("--equation-start")?;
+                let start: usize = text
+                    .parse()
+                    .map_err(|_| format!("--equation-start 需要正整数，不是 {text}"))?;
+                if start == 0 {
+                    return Err("--equation-start 需要正整数，不能是 0".to_owned());
+                }
+                equation_start = Some(start);
+            }
             "--pandoc" => {
                 pandoc = value("--pandoc")?;
                 pandoc_given = true;
@@ -78,17 +101,39 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     }
     let input = input.ok_or_else(|| format!("缺少主 tex 文件\n{USAGE}"))?;
     let output = output.ok_or_else(|| format!("缺少输出文件（-o）\n{USAGE}"))?;
-    let preset = preset_name.as_deref().map(load_preset).transpose()?;
-    if let Some(preset) = &preset
-        && !pandoc_given
-    {
-        pandoc = preset.pandoc.binary.clone();
+    if (equation_numbering.is_some() || equation_start.is_some()) && preset_name.is_none() {
+        return Err(
+            "公式编号属于版式阶段，--equation-numbering 与 --equation-start 需要 --preset"
+                .to_owned(),
+        );
+    }
+    let mut preset = preset_name.as_deref().map(load_preset).transpose()?;
+    if let Some(preset) = &mut preset {
+        if let Some(numbering) = equation_numbering {
+            preset.equation.numbering = numbering;
+        }
+        if let Some(start) = equation_start {
+            preset.equation.start = start;
+        }
+        if !pandoc_given {
+            pandoc = preset.pandoc.binary.clone();
+        }
     }
 
     let source = std::fs::read_to_string(&input)
         .map_err(|error| format!("读不到 {}：{error}", input.display()))?;
     let root = input.parent().filter(|path| !path.as_os_str().is_empty());
     let flattened = flatten(&source, root.unwrap_or(Path::new(".")), preset.as_ref())?;
+    let equations = if preset.is_some() {
+        equation_source::scan(&flattened)
+    } else {
+        Vec::new()
+    };
+    let flattened = if preset.is_some() {
+        equation_source::rewrite_references(&flattened, &equations)
+    } else {
+        flattened
+    };
     let mut document = pandoc_docx(
         &pandoc,
         preset.as_ref(),
@@ -100,7 +145,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     if let Some(preset) = &preset {
         let mut opened = mt_docx::Document::open(&document)
             .map_err(|error| format!("pandoc 产物不是可读的 docx：{error}"))?;
-        mt_docx_layout::apply(&mut opened, preset)
+        mt_docx_layout::apply_with_equations(&mut opened, preset, &equations)
             .map_err(|error| format!("应用样张版式失败：{error}"))?;
         document = opened
             .into_bytes()
@@ -452,6 +497,31 @@ mod tests {
             .expect_err("a missing input is an error");
         assert!(error.contains("sections/absent.tex"), "{error}");
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn numbering_options_need_a_preset() {
+        let error = run(&[
+            "--equation-numbering".to_owned(),
+            "plain".to_owned(),
+            "a.tex".to_owned(),
+            "-o".to_owned(),
+            "b.docx".to_owned(),
+        ])
+        .expect_err("numbering needs a layout preset");
+        assert!(error.contains("--preset"), "{error}");
+
+        let error = run(&[
+            "--equation-numbering".to_owned(),
+            "roman".to_owned(),
+            "a.tex".to_owned(),
+            "-o".to_owned(),
+            "b.docx".to_owned(),
+            "--preset".to_owned(),
+            "school-thesis".to_owned(),
+        ])
+        .expect_err("an unknown scheme is rejected");
+        assert!(error.contains("roman"), "{error}");
     }
 
     #[test]
