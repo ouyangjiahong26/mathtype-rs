@@ -18,12 +18,19 @@
 //! POST /objectize?token=&latex=[&progid=][&number=right|left][&style=] [path=|body] -> the
 //!     marker text becomes a fresh equation object (MathType's by default) with a rendered
 //!     preview, optionally with its numbering field; JSON {"ok":true,"path":...} or {"docx":...}
-//! POST /activate?index=N[&path=<docx>[&out=<docx>]] -> JSON {"docx": base64} (body mode)
-//!     or {"ok":true,"path":...} (file mode), after the object's
+//! POST /activate?index=N[&path=<docx>[&out=<docx>][&token=...]] -> JSON {"docx": base64}
+//!     (body mode) or {"ok":true,"path":...,"revision":n} (file mode), after the object's
 //!     equation went through the desktop editor (`--edit`, or $MATHTYPE_RS_EDITOR) and came
 //!     back with a refreshed preview — the add-in's "double-click to edit" on hosts without
 //!     OLE. The request runs for as long as the editing session does; a session the user
-//!     closed without saving answers {"cancelled":true} and leaves the document alone.
+//!     closed without saving answers {"cancelled":true,"revision":n} and leaves the document
+//!     alone. With ?token=, each save made while the editor is open is published below and
+//!     written to ?out= (or ?path= without one) at once, so an explicit save survives a
+//!     later cancel.
+//! GET  /session?token=                    -> JSON {"revision":n,"active":bool,
+//!     "cancelled":bool,"error":...} for a live or finished `/activate` session
+//! GET  /session/document?token=&revision=N -> the document as of one published save, raw
+//!     bytes; only the newest revision is kept, an older one answers 409
 //! POST /break?kind=chapter|section&para=N[&path=<docx>[&out=<docx>]] -> a hidden paragraph
 //!     of reset fields after the caret's paragraph, numbered by the resets already in the
 //!     document; JSON {"ok":true,"index":n} or {"docx":...}
@@ -31,8 +38,11 @@
 //!
 //! Only the loopback interface is bound, and the server stops when its process does.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 /// Largest request body accepted, in bytes.
@@ -46,6 +56,107 @@ const MAX_HEADERS: usize = 100;
 
 /// How long a single connection may stall on a read or a write before it is dropped.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often a live editing session looks for a save of the equation file.
+const SAVE_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Finished sessions kept so a save the add-in had not fetched yet stays readable.
+const KEPT_SESSIONS: usize = 4;
+
+/// The equation object an editing session rewrites, located from the document's current bytes.
+struct ObjectTarget {
+    part: String,
+    block: usize,
+    item: usize,
+    /// The stream came inside a compound file, which is rewritten around it.
+    compound: bool,
+    /// Preferences recovered from the stream, written back into it.
+    preferences: mt_mtef::Preferences,
+}
+
+/// The live state of one `/activate` session.
+///
+/// The add-in's request stays blocked for as long as the editor runs, so every save the editor
+/// makes while it is open is published here and the add-in polls it. A finished session keeps
+/// its last document so a save the add-in had not fetched yet can still be written back.
+struct SessionState {
+    created: u64,
+    revision: u64,
+    active: bool,
+    cancelled: bool,
+    error: Option<String>,
+    document: Option<Vec<u8>>,
+}
+
+static SESSION_IDS: AtomicU64 = AtomicU64::new(1);
+static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<Mutex<SessionState>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Lock a mutex, taking the data even if another thread panicked while holding it.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Register one `/activate` session under the add-in's token and answer its shared state.
+fn register_session(token: &str) -> Arc<Mutex<SessionState>> {
+    let mut sessions = lock(&SESSIONS);
+    // Finished sessions are the only ones that may be dropped: a running session's
+    // token has to keep answering until its request returns.
+    while sessions.len() >= KEPT_SESSIONS {
+        let oldest = sessions
+            .iter()
+            .filter(|(_, state)| !lock(state).active)
+            .min_by_key(|(_, state)| lock(state).created)
+            .map(|(token, _)| token.clone());
+        let Some(oldest) = oldest else {
+            break;
+        };
+        sessions.remove(&oldest);
+    }
+    let state = Arc::new(Mutex::new(SessionState {
+        created: SESSION_IDS.fetch_add(1, Ordering::Relaxed),
+        revision: 0,
+        active: true,
+        cancelled: false,
+        error: None,
+        document: None,
+    }));
+    sessions.insert(token.to_owned(), Arc::clone(&state));
+    state
+}
+
+/// Look one session up by the token the add-in passed to `/activate`.
+fn find_session(token: &str) -> Option<Arc<Mutex<SessionState>>> {
+    let sessions = lock(&SESSIONS);
+    sessions.get(token).cloned()
+}
+
+/// Publish a save the add-in can fetch while the editor is still open.
+fn publish_save(session: &Arc<Mutex<SessionState>>, revision: u64, document: &[u8]) {
+    let mut state = lock(session);
+    state.revision = revision;
+    state.document = Some(document.to_vec());
+    // A save that went through makes an earlier failed one no longer the session's
+    // current state.
+    state.error = None;
+}
+
+/// Record why a save could not be applied, without ending the session.
+fn publish_failure(session: &Arc<Mutex<SessionState>>, error: &str) {
+    lock(session).error = Some(error.to_owned());
+}
+
+/// End a session, keeping the last document readable for an add-in that has not fetched it.
+fn finish_session(session: &Arc<Mutex<SessionState>>, cancelled: bool, error: Option<String>) {
+    let mut state = lock(session);
+    state.active = false;
+    state.cancelled = cancelled;
+    if error.is_some() {
+        state.error = error;
+    }
+}
 
 /// Serve until the process is stopped.
 pub fn serve(port: u16) -> Result<(), String> {
@@ -161,6 +272,8 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
 
     let status = match (request.method.as_str(), path.as_str()) {
         ("GET", "/health") => respond(&mut stream, 200, "text/plain", "ok"),
+        ("GET", "/session") => session_status(&mut stream, &query),
+        ("GET", "/session/document") => session_document(&mut stream, &query),
         ("POST", "/convert") => convert(&mut stream, &query, &request.body),
         ("POST", "/svg") => svg(&mut stream, &query, &request.body),
         ("POST", "/export-html") => export_html(&mut stream, &query, &request.body),
@@ -496,13 +609,18 @@ fn crossref(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, Str
     )
 }
 
-/// POST /activate?index=N&progid=Prefix body=.docx — the "double-click" edit round trip.
+/// POST /activate?index=N[&progid=Prefix][&path=<docx>[&out=<docx>]][&token=...] — the
+/// "double-click" edit round trip.
 ///
 /// The `index`-th embedded equation object whose ProgID starts with `progid` (default
 /// `MathTypeRs`) is handed to the desktop editor as LaTeX — the same hand-off the object server
 /// uses — and this request blocks until the editor exits. Its LaTeX comes back, becomes a tree,
 /// and is written into the object's stream with the stream's own preferences, with the preview
 /// picture re-rendered from the edited equation. The whole document is returned as base64.
+///
+/// With `?token=`, the session is also published at `/session`, so a save the editor makes while
+/// it is still open reaches the caller before this request returns: each save rewrites the
+/// document, bumps the session revision and stays fetchable at `/session/document`.
 fn activate(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, String> {
     fn bad(stream: &mut TcpStream, message: String) -> Result<u16, String> {
         respond(stream, 400, "text/plain", &message)
@@ -528,17 +646,214 @@ fn activate(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, Str
     // The document comes from `?path=` (the add-in's way: no size limit, no big transfer)
     // or from the request body.
     let path_parameter = parameter(query, "path");
-    let document_bytes: Vec<u8> = match &path_parameter {
+    let mut document_bytes: Vec<u8> = match &path_parameter {
         Some(path) => match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => return bad(stream, format!("cannot read {path}: {error}")),
         },
         None => body.to_vec(),
     };
-    let mut document = match mt_docx::Document::open(&document_bytes) {
-        Ok(document) => document,
-        Err(error) => return bad(stream, format!("the document does not open: {error}")),
+    let seed = match locate_equation(&document_bytes, index, &filters) {
+        Ok((_document, _target, seed)) => seed,
+        Err(message) => return bad(stream, message),
     };
+
+    // The file the add-in writes back from and names as the recovery copy. Each save updates it
+    // as well, so a failed write-back leaves the user the equation they last saved, not the one
+    // the session started from.
+    let out_parameter = parameter(query, "out");
+    let destination = path_parameter
+        .as_ref()
+        .map(|path| out_parameter.clone().unwrap_or_else(|| path.clone()));
+
+    // Only a token-carrying caller can act on a save while the session runs, so only that caller
+    // makes the bridge watch the equation file.
+    let session = parameter(query, "token").map(|token| register_session(&token));
+    let mut revision = 0_u64;
+    let mut applied: Option<String> = None;
+    let outcome = match &session {
+        Some(session) => {
+            let mut on_save = |latex: &str| -> Result<(), String> {
+                match rewrite_saved_equation(&document_bytes, index, &filters, latex) {
+                    Ok(bytes) => {
+                        revision += 1;
+                        document_bytes = bytes;
+                        applied = Some(latex.to_owned());
+                        publish_save(session, revision, &document_bytes);
+                        if let Some(destination) = &destination {
+                            if let Err(error) = std::fs::write(destination, &document_bytes) {
+                                publish_failure(
+                                    session,
+                                    &format!("cannot write {destination}: {error}"),
+                                );
+                            }
+                        }
+                        println!("activate object {index} -> saved revision {revision}");
+                        Ok(())
+                    }
+                    Err((_status, message)) => {
+                        publish_failure(session, &message);
+                        Err(message)
+                    }
+                }
+            };
+            edit_equation_session_watched("activate", index, &seed, Some(&mut on_save))
+        }
+        None => edit_equation_session("activate", index, &seed),
+    };
+
+    let edited = match outcome {
+        Ok(Some(edited)) => edited,
+        Ok(None) => {
+            if let Some(session) = &session {
+                finish_session(session, true, None);
+            }
+            println!("activate object {index} -> cancelled");
+            return respond(
+                stream,
+                200,
+                "application/json",
+                &format!("{{\"cancelled\":true,\"revision\":{revision}}}"),
+            );
+        }
+        Err((status, message)) => {
+            if let Some(session) = &session {
+                finish_session(session, false, Some(message.clone()));
+            }
+            return respond(stream, status, "text/plain", &message);
+        }
+    };
+    // A save the live poll did not see (the editor saved and closed at once) is applied here.
+    if applied.as_deref() != Some(edited.as_str()) {
+        match rewrite_saved_equation(&document_bytes, index, &filters, &edited) {
+            Ok(bytes) => {
+                revision += 1;
+                document_bytes = bytes;
+                if let Some(session) = &session {
+                    publish_save(session, revision, &document_bytes);
+                }
+            }
+            Err((status, message)) => {
+                if let Some(session) = &session {
+                    finish_session(session, false, Some(message.clone()));
+                }
+                return respond(stream, status, "text/plain", &message);
+            }
+        }
+    }
+
+    println!(
+        "activate object {index} -> {} bytes after editing",
+        document_bytes.len()
+    );
+    // File mode: write the edited document to the caller's destination and answer with a small
+    // receipt instead of the bytes.
+    if let Some(destination) = &destination {
+        if let Err(error) = std::fs::write(destination, &document_bytes) {
+            let message = format!("cannot write {destination}: {error}");
+            if let Some(session) = &session {
+                finish_session(session, false, Some(message.clone()));
+            }
+            return respond(stream, 500, "text/plain", &message);
+        }
+        if let Some(session) = &session {
+            finish_session(session, false, None);
+        }
+        return respond(
+            stream,
+            200,
+            "application/json",
+            &format!(
+                "{{\"ok\":true,\"path\":\"{}\",\"revision\":{revision}}}",
+                json_escape(destination)
+            ),
+        );
+    }
+    if let Some(session) = &session {
+        finish_session(session, false, None);
+    }
+    respond(
+        stream,
+        200,
+        "application/json",
+        &format!(
+            "{{\"docx\":\"{}\",\"revision\":{revision}}}",
+            base64(&document_bytes)
+        ),
+    )
+}
+
+/// GET /session?token= — how a blocked `/activate` caller learns the editor saved.
+fn session_status(stream: &mut TcpStream, query: &str) -> Result<u16, String> {
+    let Some(token) = parameter(query, "token") else {
+        return respond(stream, 400, "text/plain", "missing ?token=");
+    };
+    let Some(session) = find_session(&token) else {
+        return respond(stream, 404, "text/plain", "unknown session");
+    };
+    let (revision, active, cancelled, error) = {
+        let state = lock(&session);
+        (
+            state.revision,
+            state.active,
+            state.cancelled,
+            state.error.clone(),
+        )
+    };
+    let error = match error {
+        Some(error) => format!("\"{}\"", json_escape(&error)),
+        None => "null".to_owned(),
+    };
+    respond(
+        stream,
+        200,
+        "application/json",
+        &format!(
+            "{{\"revision\":{revision},\"active\":{active},\"cancelled\":{cancelled},\"error\":{error}}}"
+        ),
+    )
+}
+
+/// GET /session/document?token=&revision=N — the document as of one published save.
+///
+/// Only the newest revision is held, so a caller that lost a race gets 409 and retries with the
+/// revision the status now reports.
+fn session_document(stream: &mut TcpStream, query: &str) -> Result<u16, String> {
+    let Some(token) = parameter(query, "token") else {
+        return respond(stream, 400, "text/plain", "missing ?token=");
+    };
+    let Some(revision) = parameter(query, "revision").and_then(|value| value.parse::<u64>().ok())
+    else {
+        return respond(stream, 400, "text/plain", "?revision= must be a number");
+    };
+    let Some(session) = find_session(&token) else {
+        return respond(stream, 404, "text/plain", "unknown session");
+    };
+    let (current, document) = {
+        let state = lock(&session);
+        (state.revision, state.document.clone())
+    };
+    match document {
+        Some(document) if current == revision => {
+            respond_bytes(stream, 200, "application/octet-stream", &document)
+        }
+        _ => respond(
+            stream,
+            409,
+            "text/plain",
+            "that revision is no longer available",
+        ),
+    }
+}
+
+/// Locate the `index`-th equation object of the accepted kinds and hand its LaTeX back.
+fn locate_equation(
+    bytes: &[u8],
+    index: usize,
+    filters: &[String],
+) -> Result<(mt_docx::Document, ObjectTarget, String), String> {
+    let document = mt_docx::Document::open(bytes)
+        .map_err(|error| format!("the document does not open: {error}"))?;
     let target = document
         .equations()
         .into_iter()
@@ -550,83 +865,79 @@ fn activate(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, Str
         })
         .nth(index - 1);
     let Some(target) = target else {
-        return bad(
-            stream,
-            format!(
-                "no equation object {index} with a {} ProgID",
-                filters.join(" or ")
-            ),
-        );
+        return Err(format!(
+            "no equation object {index} with a {} ProgID",
+            filters.join(" or ")
+        ));
     };
     let part = match &target.kind {
         mt_docx::EquationKind::Ole {
             part: Some(part), ..
         } => part.clone(),
-        _ => return bad(stream, "the object has no data part".to_owned()),
+        _ => return Err("the object has no data part".to_owned()),
     };
     let object_bytes = match document.part(&part) {
         Some(Ok(bytes)) => bytes,
-        _ => return bad(stream, format!("the object part {part} cannot be read")),
+        _ => return Err(format!("the object part {part} cannot be read")),
     };
     // A real embedded object is a compound file around the equation stream; the bridge also
     // accepts the bare stream, and hands back whichever shape it was given.
     let (equation_bytes, compound) = match mt_mtef::ole::read_from_ole(&object_bytes) {
         Ok(Some(stream)) => (stream, true),
-        _ => (object_bytes.clone(), false),
+        _ => (object_bytes, false),
     };
-    let parsed = match mt_mtef::read(&equation_bytes) {
-        Ok(parsed) => parsed,
-        Err(error) => {
-            return bad(
-                stream,
-                format!("the object's equation stream is unreadable: {error}"),
-            );
-        }
-    };
+    let parsed = mt_mtef::read(&equation_bytes)
+        .map_err(|error| format!("the object's equation stream is unreadable: {error}"))?;
+    let seed = mt_tex::to_latex(&parsed.math);
+    Ok((
+        document,
+        ObjectTarget {
+            part,
+            block: target.block,
+            item: target.item,
+            compound,
+            preferences: parsed.header.preferences,
+        },
+        seed,
+    ))
+}
 
-    let edited = match edit_equation_session("activate", index, &mt_tex::to_latex(&parsed.math)) {
-        Ok(Some(edited)) => edited,
-        Ok(None) => {
-            println!("activate object {index} -> cancelled");
-            return respond(stream, 200, "application/json", "{\"cancelled\":true}");
+/// Write one saved equation into the located object: the stream, the preview and the shape size.
+fn rewrite_equation(
+    document: &mut mt_docx::Document,
+    target: &ObjectTarget,
+    latex: &str,
+) -> Result<(), (u16, String)> {
+    let math = mt_tex::parse(latex).map_err(|error| {
+        (
+            400,
+            format!(
+                "the edited equation does not parse at byte {}: {}",
+                error.offset, error.message
+            ),
+        )
+    })?;
+    let object_bytes = match document.part(&target.part) {
+        Some(Ok(bytes)) => bytes,
+        _ => {
+            return Err((
+                500,
+                format!("the object part {} cannot be read", target.part),
+            ));
         }
-        Err((status, message)) => return respond(stream, status, "text/plain", &message),
     };
-    let math = match mt_tex::parse(&edited) {
-        Ok(math) => math,
-        Err(error) => {
-            return bad(
-                stream,
-                format!(
-                    "the edited equation does not parse at byte {}: {}",
-                    error.offset, error.message
-                ),
-            );
-        }
-    };
-
-    let equation = mt_mtef::write_with_preferences(&math, &parsed.header.preferences);
-    let rewritten = if compound {
-        match mt_mtef::ole::write_into_ole(&object_bytes, &equation) {
-            Ok(ole) => ole,
-            Err(error) => {
-                return respond(
-                    stream,
-                    500,
-                    "text/plain",
-                    &format!("writing the object stream failed: {error}"),
-                );
-            }
-        }
+    let equation = mt_mtef::write_with_preferences(&math, &target.preferences);
+    let rewritten = if target.compound {
+        mt_mtef::ole::write_into_ole(&object_bytes, &equation)
+            .map_err(|error| (500, format!("writing the object stream failed: {error}")))?
     } else {
         equation
     };
-    document.set_part(&part, rewritten);
-    let preview = preview_part(&document, target.block, target.item);
-    if let Some(preview) = preview {
+    document.set_part(&target.part, rewritten);
+    if let Some(preview) = preview_part(document, target.block, target.item) {
         // The rewritten stream declares the object's own sizes, so the refreshed picture takes
         // the same ratios and the two stay together.
-        let style = mt_style_preset::layout_style_from_sizes(&parsed.header.preferences);
+        let style = mt_style_preset::layout_style_from_sizes(&target.preferences);
         let picture = if preview.ends_with(".emf") {
             crate::write_emf(&math, &style)
         } else {
@@ -647,47 +958,22 @@ fn activate(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, Str
             document.set_part(&preview, picture);
         }
     }
-    let bytes = match document.into_bytes() {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return respond(
-                stream,
-                500,
-                "text/plain",
-                &format!("writing the document failed: {error}"),
-            );
-        }
-    };
-    println!(
-        "activate object {index} -> {} bytes after editing",
-        bytes.len()
-    );
-    let out_parameter = parameter(query, "out");
-    if let Some(path) = &path_parameter {
-        // File mode: write the edited document where the caller wants it (in place by default)
-        // and answer with a small receipt instead of the bytes.
-        let destination = out_parameter.as_deref().unwrap_or(path.as_str());
-        if let Err(error) = std::fs::write(destination, &bytes) {
-            return respond(
-                stream,
-                500,
-                "text/plain",
-                &format!("cannot write {destination}: {error}"),
-            );
-        }
-        return respond(
-            stream,
-            200,
-            "application/json",
-            &format!("{{\"ok\":true,\"path\":\"{}\"}}", json_escape(destination)),
-        );
-    }
-    respond(
-        stream,
-        200,
-        "application/json",
-        &format!("{{\"docx\":\"{}\"}}", base64(&bytes)),
-    )
+    Ok(())
+}
+
+/// Rewrite one equation in a document held as bytes, answering the document's new bytes.
+fn rewrite_saved_equation(
+    bytes: &[u8],
+    index: usize,
+    filters: &[String],
+    latex: &str,
+) -> Result<Vec<u8>, (u16, String)> {
+    let (mut document, target, _seed) =
+        locate_equation(bytes, index, filters).map_err(|message| (400, message))?;
+    rewrite_equation(&mut document, &target, latex)?;
+    document
+        .into_bytes()
+        .map_err(|error| (500, format!("writing the document failed: {error}")))
 }
 
 /// POST /objectize — the add-in's insert, at the file level so no WPS rewrite ever happens:
@@ -1158,6 +1444,24 @@ fn edit_equation_session(
     serial: usize,
     seed: &str,
 ) -> Result<Option<String>, (u16, String)> {
+    edit_equation_session_watched(kind, serial, seed, None)
+}
+
+/// Receives each save an editing session makes while the editor is still open.
+type SaveObserver<'a> = Option<&'a mut dyn FnMut(&str) -> Result<(), String>>;
+
+/// Run one editing session, optionally reporting each save while the editor is still open.
+///
+/// `on_save` is called for a save once the equation file has stopped changing, so a half-written
+/// file is never handed on. A callback failure is logged and the session continues: the file
+/// still holds the last save, and a save that could not be applied must not end the user's
+/// session.
+fn edit_equation_session_watched(
+    kind: &str,
+    serial: usize,
+    seed: &str,
+    on_save: SaveObserver<'_>,
+) -> Result<Option<String>, (u16, String)> {
     let equation_file = std::env::temp_dir().join(format!(
         "mathtype-rs-{kind}-{}-{serial}.tex",
         std::process::id()
@@ -1169,14 +1473,70 @@ fn edit_equation_session(
         Some(editor) => run_configured_editor(&editor, &equation_file),
         None => run_builtin_editor(&equation_file),
     };
-    let finished =
-        match editor.and_then(|mut child| child.wait().map_err(|error| error.to_string())) {
+    let mut editor = match editor {
+        Ok(editor) => editor,
+        Err(error) => {
+            let _ = std::fs::remove_file(&equation_file);
+            return Err((500, format!("the editor could not be started: {error}")));
+        }
+    };
+    let finished = if let Some(save) = on_save {
+        // The editor writes the equation file on a save and stays open. A change is reported
+        // only after two reads agree, so a file caught mid-write is not mistaken for a save.
+        let mut last_seen = seed.to_owned();
+        let mut candidate: Option<String> = None;
+        loop {
+            match editor.try_wait() {
+                Ok(Some(status)) => {
+                    // A save written just before the editor closed still reaches the caller,
+                    // including a session whose changes were later discarded.
+                    if status.success() || status.code() == Some(crate::SESSION_CANCELLED_EXIT_CODE)
+                    {
+                        if let Ok(current) = std::fs::read_to_string(&equation_file) {
+                            if current != last_seen {
+                                if let Err(error) = save(&current) {
+                                    eprintln!(
+                                        "a save during the editing session was not applied: {error}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    break status;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = std::fs::remove_file(&equation_file);
+                    return Err((500, format!("the editor could not be waited on: {error}")));
+                }
+            }
+            std::thread::sleep(SAVE_POLL_INTERVAL);
+            let Ok(current) = std::fs::read_to_string(&equation_file) else {
+                continue;
+            };
+            if current == last_seen {
+                candidate = None;
+                continue;
+            }
+            if candidate.as_deref() != Some(current.as_str()) {
+                candidate = Some(current);
+                continue;
+            }
+            if let Err(error) = save(&current) {
+                eprintln!("a save during the editing session was not applied: {error}");
+            }
+            last_seen = current;
+            candidate = None;
+        }
+    } else {
+        match editor.wait() {
             Ok(status) => status,
             Err(error) => {
                 let _ = std::fs::remove_file(&equation_file);
-                return Err((500, format!("the editor could not be started: {error}")));
+                return Err((500, format!("the editor could not be waited on: {error}")));
             }
-        };
+        }
+    };
     let outcome = session_result(finished, &equation_file, seed);
     let _ = std::fs::remove_file(&equation_file);
     outcome
@@ -1436,6 +1796,16 @@ mod tests {
             .split_once("\r\n\r\n")
             .map(|(_, body)| body.to_owned())
             .unwrap_or_default()
+    }
+
+    /// The response body as bytes, for the endpoints that answer a container.
+    #[cfg(unix)]
+    fn raw_body(response: &[u8]) -> Vec<u8> {
+        let header_end = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("the response has headers");
+        response[header_end + 4..].to_vec()
     }
 
     #[test]
@@ -1777,9 +2147,6 @@ mod tests {
     }
 
     /// A document whose one paragraph embeds a MathTypeRs equation object with a PNG preview.
-    ///
-    /// Only the editor hand-off tests build it, and those stand in a shell script for the editor.
-    #[cfg(unix)]
     fn ole_docx() -> Vec<u8> {
         use std::io::Write;
         let math = mt_tex::parse("\\frac{a+b}{c}").expect("the object equation parses");
@@ -1885,6 +2252,21 @@ mod tests {
             .permissions();
         permissions.set_mode(0o755);
         std::fs::set_permissions(path, permissions).expect("chmod the editor");
+    }
+
+    /// An editor that saves `first`, stays open, saves `second`, and exits successfully.
+    #[cfg(unix)]
+    fn fake_editor_saving_twice(first: &str, second: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "mathtype-rs-fake-editor-live-{}",
+            std::process::id()
+        ));
+        let script = format!(
+            "#!/bin/sh\nprintf '%s' '{first}' > \"$1\"\nsleep 2\nprintf '%s' '{second}' > \"$1\"\nexit 0\n"
+        );
+        std::fs::write(&path, script).expect("write the fake editor");
+        make_executable(&path);
+        path
     }
 
     /// The exit status a stand-in editor reports, built from its code.
@@ -2213,6 +2595,252 @@ exit 0
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_save_during_the_session_is_published_before_the_editor_closes() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        unsafe {
+            std::env::set_var("MATHTYPE_RS_EDITOR", fake_editor_saving_twice("a+b", "c+d"));
+        }
+        let token = format!("live-session-{}", std::process::id());
+        let bytes = ole_docx();
+        let mut raw = format!(
+            "POST /activate?index=1&token={token} HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&bytes);
+        let editor = std::thread::spawn(move || request(&raw));
+
+        // The first save is readable while the editor is still open.
+        let mut published = String::new();
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(100));
+            let response = request(
+                format!("GET /session?token={token} HTTP/1.1\r\nHost: test\r\n\r\n").as_bytes(),
+            );
+            let json = body(&response);
+            if json.contains("\"revision\":1") {
+                published = json;
+                break;
+            }
+        }
+        assert!(
+            published.contains("\"active\":true"),
+            "the first save was not published during the session: {published}"
+        );
+        let response = request(
+            format!(
+                "GET /session/document?token={token}&revision=1 HTTP/1.1\r\nHost: test\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        assert!(status(&response).contains("200"), "{}", status(&response));
+        let document =
+            mt_docx::Document::open(&raw_body(&response)).expect("the published save opens");
+        let equations = document.equations();
+        let equation = equations[0]
+            .math
+            .as_ref()
+            .expect("the published object parses");
+        assert_eq!(mt_tex::to_latex(equation), "a+b");
+
+        let response = editor.join().expect("the request thread finished");
+        unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+        assert!(
+            status(&response).contains("200"),
+            "{} — {}",
+            status(&response),
+            body(&response)
+        );
+        let json = body(&response);
+        assert!(json.contains("\"revision\":2"), "{json}");
+        let encoded = json
+            .rsplit_once("\"docx\":\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let document =
+            mt_docx::Document::open(&base64_decode(encoded)).expect("the final document opens");
+        let equations = document.equations();
+        let equation = equations[0].math.as_ref().expect("the final object parses");
+        assert_eq!(mt_tex::to_latex(equation), "c+d");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_written_just_before_a_cancelled_exit_is_still_published() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // The user pressed Ctrl+S and closed the window within one poll interval: the
+        // explicit save must still reach the caller even though the session is cancelled.
+        unsafe {
+            std::env::set_var(
+                "MATHTYPE_RS_EDITOR",
+                fake_editor_exiting("u+v", crate::SESSION_CANCELLED_EXIT_CODE),
+            );
+        }
+        let token = format!("final-save-{}", std::process::id());
+        let bytes = ole_docx();
+        let mut raw = format!(
+            "POST /activate?index=1&token={token} HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&bytes);
+        let response = request(&raw);
+        unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+        assert!(
+            status(&response).contains("200"),
+            "{} — {}",
+            status(&response),
+            body(&response)
+        );
+        let json = body(&response);
+        assert!(json.contains("\"cancelled\":true"), "{json}");
+        assert!(json.contains("\"revision\":1"), "{json}");
+
+        let response = request(
+            format!(
+                "GET /session/document?token={token}&revision=1 HTTP/1.1\r\nHost: test\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        assert!(status(&response).contains("200"), "{}", status(&response));
+        let document =
+            mt_docx::Document::open(&raw_body(&response)).expect("the published save opens");
+        let equations = document.equations();
+        let equation = equations[0]
+            .math
+            .as_ref()
+            .expect("the published object parses");
+        assert_eq!(mt_tex::to_latex(equation), "u+v");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_live_save_updates_the_out_file_while_the_editor_is_open() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        unsafe {
+            std::env::set_var("MATHTYPE_RS_EDITOR", fake_editor_saving_twice("u+v", "u*w"));
+        }
+        let token = format!("live-out-{}", std::process::id());
+        let bytes = ole_docx();
+        let document_path =
+            std::env::temp_dir().join(format!("mathtype-rs-live-out-{}.docx", std::process::id()));
+        let copy_path = std::env::temp_dir().join(format!(
+            "mathtype-rs-live-out-copy-{}.docx",
+            std::process::id()
+        ));
+        std::fs::write(&document_path, &bytes).expect("stage the document");
+        std::fs::write(&copy_path, &bytes).expect("stage the copy");
+        let raw = format!(
+            "POST /activate?index=1&token={token}&path={}&out={} HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+            document_path.display(),
+            copy_path.display()
+        )
+        .into_bytes();
+        let editor = std::thread::spawn(move || request(&raw));
+
+        let mut revision = 0;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(100));
+            let response = request(
+                format!("GET /session?token={token} HTTP/1.1\r\nHost: test\r\n\r\n").as_bytes(),
+            );
+            if body(&response).contains("\"revision\":1") {
+                revision = 1;
+                break;
+            }
+        }
+        assert_eq!(revision, 1, "the first save was not published");
+        // The copy the add-in names as its recovery path holds that save already.
+        let staged = std::fs::read(&copy_path).expect("the copy reads");
+        let document = mt_docx::Document::open(&staged).expect("the copy opens");
+        let equations = document.equations();
+        let equation = equations[0].math.as_ref().expect("the object parses");
+        assert_eq!(mt_tex::to_latex(equation), "u+v");
+
+        let response = editor.join().expect("the request thread finished");
+        unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+        assert!(
+            status(&response).contains("200"),
+            "{} — {}",
+            status(&response),
+            body(&response)
+        );
+        let finished = std::fs::read(&copy_path).expect("the copy reads after the session");
+        let document = mt_docx::Document::open(&finished).expect("the finished copy opens");
+        let equations = document.equations();
+        let equation = equations[0].math.as_ref().expect("the object parses");
+        assert_eq!(mt_tex::to_latex(equation), "u*w");
+        let _ = std::fs::remove_file(&document_path);
+        let _ = std::fs::remove_file(&copy_path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_copy_write_is_reported_on_the_session() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        unsafe {
+            std::env::set_var("MATHTYPE_RS_EDITOR", fake_editor_saving_twice("u+v", "u*w"));
+        }
+        let token = format!("copy-fail-{}", std::process::id());
+        let bytes = ole_docx();
+        let document_path =
+            std::env::temp_dir().join(format!("mathtype-rs-copy-fail-{}.docx", std::process::id()));
+        // A directory cannot be written as a file: the copy the add-in names as its
+        // recovery path never gets the save.
+        let out_path =
+            std::env::temp_dir().join(format!("mathtype-rs-copy-fail-out-{}", std::process::id()));
+        std::fs::write(&document_path, &bytes).expect("stage the document");
+        std::fs::create_dir_all(&out_path).expect("make the directory");
+        let raw = format!(
+            "POST /activate?index=1&token={token}&path={}&out={} HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+            document_path.display(),
+            out_path.display()
+        )
+        .into_bytes();
+        let editor = std::thread::spawn(move || request(&raw));
+
+        let mut reported = String::new();
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(100));
+            let response = request(
+                format!("GET /session?token={token} HTTP/1.1\r\nHost: test\r\n\r\n").as_bytes(),
+            );
+            let json = body(&response);
+            if json.contains("cannot write") && json.contains("\"active\":true") {
+                reported = json;
+                break;
+            }
+        }
+        let response = editor.join().expect("the request thread finished");
+        unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+        let _ = std::fs::remove_file(&document_path);
+        let _ = std::fs::remove_dir_all(&out_path);
+        assert!(
+            reported.contains("cannot write"),
+            "the failed copy write was not reported during the session: {reported}"
+        );
+        // The final write to the same path fails too.
+        assert!(
+            status(&response).contains("500"),
+            "{} — {}",
+            status(&response),
+            body(&response)
+        );
+    }
+
     /// A document whose one paragraph holds the add-in's marker text.
     fn marker_docx(token: &str) -> Vec<u8> {
         use std::io::Write;
@@ -2461,5 +3089,130 @@ exit 0
             "{}",
             body(&response)
         );
+    }
+
+    /// The filters `/activate` accepts by default.
+    fn equation_filters() -> Vec<String> {
+        ["MathTypeRs", "Equation.DSMT4"]
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect()
+    }
+
+    fn rewrite_save(bytes: &[u8], latex: &str) -> Vec<u8> {
+        rewrite_saved_equation(bytes, 1, &equation_filters(), latex)
+            .expect("a save rewrites the document")
+    }
+
+    fn object_latex(document: &mt_docx::Document) -> String {
+        let equations = document.equations();
+        assert_eq!(equations.len(), 1, "the object survived the save");
+        let equation = equations[0].math.as_ref().expect("the object parses");
+        mt_tex::to_latex(equation)
+    }
+
+    #[test]
+    fn a_live_save_rewrites_the_object_and_its_preview() {
+        let saved = rewrite_save(&ole_docx(), "a+b");
+        let document = mt_docx::Document::open(&saved).expect("the saved document opens");
+        assert_eq!(object_latex(&document), "a+b");
+        let preview = document
+            .part("word/media/image1.png")
+            .expect("the preview part is present")
+            .expect("the preview reads");
+        assert_eq!(&preview[..4], b"\x89PNG", "the preview was re-rendered");
+    }
+
+    #[test]
+    fn each_save_starts_from_the_document_the_previous_save_left() {
+        let first = rewrite_save(&ole_docx(), "a+b");
+        let second = rewrite_save(&first, "c+d");
+        let document = mt_docx::Document::open(&second).expect("the second save opens");
+        assert_eq!(object_latex(&document), "c+d");
+    }
+
+    #[test]
+    fn a_save_that_does_not_parse_is_rejected() {
+        let error = rewrite_saved_equation(&ole_docx(), 1, &equation_filters(), "\\frac{")
+            .expect_err("an unparsable save is rejected");
+        assert_eq!(error.0, 400, "{error:?}");
+        assert!(error.1.contains("does not parse"), "{error:?}");
+    }
+
+    #[test]
+    fn a_live_session_publishes_its_saves_and_keeps_the_last_document() {
+        let token = format!("test-session-{}", std::process::id());
+        let session = register_session(&token);
+
+        let response = request(
+            format!("GET /session?token={token} HTTP/1.1\r\nHost: test\r\n\r\n").as_bytes(),
+        );
+        assert!(status(&response).contains("200"), "{}", status(&response));
+        let json = body(&response);
+        assert!(json.contains("\"revision\":0"), "{json}");
+        assert!(json.contains("\"active\":true"), "{json}");
+
+        publish_save(&session, 1, b"first save");
+        let response = request(
+            format!(
+                "GET /session/document?token={token}&revision=1 HTTP/1.1\r\nHost: test\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        assert!(status(&response).contains("200"), "{}", status(&response));
+        assert_eq!(body(&response), "first save");
+
+        // A failed save is reported until a later one goes through.
+        publish_failure(&session, "the edited equation does not parse");
+        let response = request(
+            format!("GET /session?token={token} HTTP/1.1\r\nHost: test\r\n\r\n").as_bytes(),
+        );
+        assert!(
+            body(&response).contains("\"error\":\"the edited equation does not parse\""),
+            "{}",
+            body(&response)
+        );
+
+        // Only the newest revision is held.
+        publish_save(&session, 2, b"second save");
+        let response = request(
+            format!("GET /session?token={token} HTTP/1.1\r\nHost: test\r\n\r\n").as_bytes(),
+        );
+        assert!(
+            body(&response).contains("\"error\":null"),
+            "{}",
+            body(&response)
+        );
+        let response = request(
+            format!(
+                "GET /session/document?token={token}&revision=1 HTTP/1.1\r\nHost: test\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        assert!(status(&response).contains("409"), "{}", status(&response));
+
+        finish_session(&session, false, None);
+        let response = request(
+            format!("GET /session?token={token} HTTP/1.1\r\nHost: test\r\n\r\n").as_bytes(),
+        );
+        let json = body(&response);
+        assert!(json.contains("\"active\":false"), "{json}");
+        assert!(json.contains("\"revision\":2"), "{json}");
+        // A save the add-in had not fetched before the session ended stays readable.
+        let response = request(
+            format!(
+                "GET /session/document?token={token}&revision=2 HTTP/1.1\r\nHost: test\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        assert!(status(&response).contains("200"), "{}", status(&response));
+        assert_eq!(body(&response), "second save");
+    }
+
+    #[test]
+    fn an_unknown_session_is_not_found() {
+        let response =
+            request(b"GET /session?token=never-registered HTTP/1.1\r\nHost: test\r\n\r\n");
+        assert!(status(&response).contains("404"), "{}", status(&response));
     }
 }

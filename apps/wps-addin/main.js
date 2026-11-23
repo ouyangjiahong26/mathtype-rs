@@ -99,6 +99,15 @@ function bridgeGet(path, onDone) {
   xhr.send();
 }
 
+// GET raw bytes as a binary string. onDone(err, binaryString).
+function bridgeGetBinary(path, onDone) {
+  var xhr = new XMLHttpRequest();
+  xhr.open('GET', BRIDGE_BASE + path, true);
+  xhr.overrideMimeType('text/plain; charset=x-user-defined');
+  bridgeArm(xhr, function (err, response) { onDone(err, bridgeText(err, response)); });
+  xhr.send();
+}
+
 // POST a text body to /convert and receive text. onDone(err, text).
 function bridgePostText(query, body, onDone) {
   var xhr = new XMLHttpRequest();
@@ -469,6 +478,9 @@ function OnCheckBridge(control) {
 // One editing round trip is in flight; further triggers are ignored.
 var activating = false;
 
+// How often a running edit session asks the bridge whether the editor saved.
+var SESSION_POLL_MS = 400;
+
 // Equations the bridge can edit: our own objects and MathType's (`Equation.DSMT4`).
 function isOurEquationShape(shape) {
   try {
@@ -509,19 +521,72 @@ function selectedEquationOrdinal(app) {
   return ordinal === 1 ? 1 : 0;
 }
 
-// The bridge answers a session the user closed without saving with {"cancelled":true}.
-function cancelledAnswer(response) {
-  try {
-    return !!(response && JSON.parse(response.responseText).cancelled);
-  } catch (e) {
+// Select the index-th equation object among the editable ones, so the document shows
+// which object the editor is working on. Returns false when the host cannot select.
+function selectEquationObject(app, index) {
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.InlineShapes) return false;
+  var ordinal = 0;
+  for (var i = 1; i <= doc.InlineShapes.Count; i++) {
+    var shape;
+    try { shape = doc.InlineShapes.Item(i); } catch (e) { continue; }
+    if (!isOurEquationShape(shape)) continue;
+    ordinal++;
+    if (ordinal !== index) continue;
+    try { shape.Range.Select(); return true; } catch (e2) { /* older host */ }
+    try { shape.Select(); return true; } catch (e3) { /* no selection API */ }
     return false;
   }
+  return false;
+}
+
+// Mark the object being edited. Selecting it is the marker; a status-bar hint stands
+// in when the host cannot select an inline shape.
+function markEquationEdit(app, index) {
+  if (selectEquationObject(app, index)) return;
+  try { app.StatusBar = '正在编辑第 ' + index + ' 个公式'; } catch (e) { /* not exposed */ }
+}
+
+function clearEquationMark(app) {
+  try { app.StatusBar = ''; } catch (e) { /* not exposed */ }
+}
+
+// The document stayed open during the session, so the user may have typed into it,
+// saved it, or both. Ask before a write-back replaces those edits.
+function confirmReplacingEdits() {
+  var commit = false;
+  try {
+    commit = wps.confirm('文档里有编辑公式期间产生的修改，或会话开始前就没保存的修改。\n写回编辑结果会丢弃它们并重新打开，继续吗？');
+  } catch (e) { commit = true; }
+  return commit;
+}
+
+// Whether the document holds edits this session did not make: saved ones show up as
+// different bytes on disk, unsaved ones as the dirty flag. Pre-existing unsaved state
+// was confirmed before the session started and compatibility mode keeps the flag set
+// after a reopen, so only a dirty flag that appeared during the session is new evidence.
+function documentChangedSince(session, current) {
+  var onDisk = null;
+  try { onDisk = hostApp().FileSystem.readAsBinaryString(session.fullPath); } catch (e) { onDisk = null; }
+  if (onDisk !== session.baseline) return true;
+  var unsavedNow = false;
+  try { unsavedNow = current.Saved === false; } catch (e2) { unsavedNow = false; }
+  return unsavedNow && !session.dirtyAtStart;
+}
+
+function sameDocumentAsSession(app, session) {
+  var current = null;
+  try { current = app.ActiveDocument; } catch (e) { current = null; }
+  var samePath = false;
+  try { samePath = !!current && sameDocumentPath(current.FullName, session.fullPath); } catch (e2) { samePath = false; }
+  return samePath ? current : null;
 }
 
 // Hand the object's equation to the editor through the bridge. WPS holds the open
 // file locked on Windows, so the bridge edits a copy in the temp directory and the
-// document stays open for the whole session. Only the write-back closes the
-// document, and it is reopened at once, like the insert path.
+// document stays open for the whole session. Each save made in the editor is written
+// back while the session runs, and only that write-back closes the document; it is
+// reopened at once and the edited object is selected again, like the insert path.
 function activateEquationObject(app, index) {
   if (activating) return;
   if (inserting) { alert('插入公式或编号复位正在进行，请完成后再编辑公式。'); return; }
@@ -530,95 +595,322 @@ function activateEquationObject(app, index) {
     alert('请先保存文档，再编辑公式对象。');
     return;
   }
-  var fullPath = doc.FullName;
   // Never call doc.Save() here: WPS's own writer re-serialises the whole document
-  // (and that is what scrambles MathType documents). The bridge edits a copy of the
-  // file on disk; the write-back asks before dropping anything WPS still holds.
+  // (and that is what scrambles MathType documents). Unsaved text cannot survive the
+  // first write-back, so it is confirmed once here, the way the insert path does;
+  // compatibility mode reports an unmodified document as unsaved too, so this prompt
+  // can appear there as well. Later write-backs only ask about edits made during the
+  // session.
+  var unsaved = false;
+  try { unsaved = doc.Saved === false; } catch (e0) { unsaved = false; }
+  if (unsaved) {
+    var go = false;
+    try {
+      go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n编辑公式会在写回时改用磁盘上的版本并重新打开，未保存的修改会丢弃。继续吗？');
+    } catch (e1) { go = true; }
+    if (!go) return;
+  }
+  // The bridge edits a copy of the file on disk; every write-back asks before dropping
+  // anything WPS gained after this point.
   var copyPath = tempPath('.docx');
-  // The bytes read here are also the baseline for the write-back check: WPS keeps
-  // the document visible, so the user can edit it (and save) during the session.
-  var originalBytes = null;
+  var session = {
+    token: 'mathtype-rs-' + new Date().getTime(),
+    copyPath: copyPath,
+    fullPath: doc.FullName,
+    index: index,
+    // The document's bytes as of the last write this session made: the baseline for
+    // telling this session's own writes from edits made in WPS while it ran.
+    baseline: null,
+    // Highest save revision the poll has written back.
+    written: 0,
+    // Highest save revision seen, written back once the current write finishes.
+    pending: 0,
+    busy: false,
+    // Set when a write-back must not happen again: the user kept their edits, the
+    // document was switched, or the document could not take the write. The copy stays.
+    stopped: false,
+    active: true,
+    timer: null,
+    pollMisses: 0,
+    // Whether WPS already marked the document unsaved when the session started. That
+    // state was confirmed before the copy was made.
+    dirtyAtStart: unsaved
+  };
   try {
-    originalBytes = hostApp().FileSystem.readAsBinaryString(fullPath);
-    writeBinaryFile(copyPath, originalBytes);
+    session.baseline = hostApp().FileSystem.readAsBinaryString(session.fullPath);
+    writeBinaryFile(copyPath, session.baseline);
   } catch (e2) {
     alert('无法创建文档副本，公式未进入编辑：' + copyPath);
     return;
   }
-  // The document stays visible during the session, so anything typed into it is
-  // replaced by the edited copy at the write-back; the check below asks first.
   activating = true;
+  markEquationEdit(app, index);
   var xhr = new XMLHttpRequest();
   xhr.open('POST', BRIDGE_BASE + '/activate?index=' + index +
-    '&path=' + encodeURIComponent(copyPath) + '&out=' + encodeURIComponent(copyPath), true);
+    '&path=' + encodeURIComponent(copyPath) +
+    '&out=' + encodeURIComponent(copyPath) +
+    '&token=' + encodeURIComponent(session.token), true);
   xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
   xhr.timeout = 3600000; // the request lives as long as the editing session
   bridgeArm(xhr, function (err, response) {
-    activating = false;
-    if (err) {
-      removeTempFile(copyPath);
-      alert(bridgeFailureMessage(err));
-      return;
-    }
-    if (cancelledAnswer(response)) {
-      removeTempFile(copyPath);
-      return;
-    }
-    // The add-in's own entries take turns, but another host command can still have
-    // replaced the window; never write into a document this session did not start on.
-    // Compare paths, not JS wrappers: the host may hand back a new wrapper for the
-    // same open document, and Windows paths vary in case and separators.
-    var current = null;
-    try { current = app.ActiveDocument; } catch (e3) { current = null; }
-    var samePath = false;
-    try { samePath = !!current && sameDocumentPath(current.FullName, fullPath); } catch (e4) { samePath = false; }
-    if (!samePath) {
-      alert('文档已切换，编辑结果未写回。副本保留在：' + copyPath);
-      return;
-    }
-    // The document stayed open, so the user may have typed into it, saved it, or
-    // both. Detect saved changes by comparing the file with the staged copy, and
-    // unsaved ones by the dirty flag. The staged bytes are dropped right after the
-    // comparison so at most two copies of the document stay in memory.
-    var onDisk = null;
-    try { onDisk = hostApp().FileSystem.readAsBinaryString(fullPath); } catch (e5) { onDisk = null; }
-    var changed = onDisk !== originalBytes;
-    originalBytes = null;
-    var unsavedNow = false;
-    try { unsavedNow = current.Saved === false; } catch (e6) { unsavedNow = false; }
-    if (changed || unsavedNow) {
-      var commit = false;
-      try {
-        commit = wps.confirm('文档里有编辑公式期间产生的修改，或会话开始前就没保存的修改。\n写回编辑结果会丢弃它们并重新打开，继续吗？');
-      } catch (e7) { commit = true; }
-      if (!commit) {
-        alert('编辑结果未写回，文档保持打开。副本保留在：' + copyPath);
-        return;
-      }
-    }
-    var edited;
-    try {
-      edited = hostApp().FileSystem.readAsBinaryString(copyPath);
-    } catch (e8) {
-      alert('无法读取编辑后的副本，原文档未改动。副本保留在：' + copyPath);
-      return;
-    }
-    if (!closeDocumentForBridge(app, current)) {
-      alert('无法关闭文档，编辑结果未写回。副本保留在：' + copyPath);
-      return;
-    }
-    try {
-      writeBinaryFile(fullPath, edited);
-    } catch (e9) {
-      var failure = '编辑结果无法写回：' + fullPath + '\n副本保留在：' + copyPath;
-      if (!reopenDocument(app, fullPath)) failure += '\n\n' + closedDocumentMessage(fullPath);
-      alert(failure);
-      return;
-    }
-    removeTempFile(copyPath);
-    if (!reopenDocument(app, fullPath)) alert('公式已更新。' + closedDocumentMessage(fullPath));
+    session.active = false;
+    stopSessionPolling(session);
+    finishActivation(app, session, err, response);
   });
   xhr.send('');
+  pollSession(session);
+}
+
+// Ask the bridge whether the editor saved. A save reaches the document as soon as
+// the poll sees it, without waiting for the session to end.
+function pollSession(session) {
+  if (!session.active) return;
+  session.timer = setTimeout(function () {
+    if (!session.active) return;
+    bridgeGet('/session?token=' + encodeURIComponent(session.token), function (err, text) {
+      if (!session.active) return;
+      if (err) {
+        // A bridge that went away fails the /activate request too; stop asking.
+        if (err.unreachable) return;
+        // The first poll can overtake the request that registers the session, and a
+        // bridge that does not publish sessions answers 404 forever. Give the former
+        // a few seconds, then stop for good.
+        var retries = err.status === 404 ? 25 : (err.status >= 500 ? 5 : 0);
+        if (session.pollMisses < retries) {
+          session.pollMisses += 1;
+          pollSession(session);
+        }
+        return;
+      }
+      session.pollMisses = 0;
+      var state = null;
+      try { state = JSON.parse(text); } catch (e) { state = null; }
+      if (state && state.revision > session.written) requestWriteBack(session, state.revision);
+      pollSession(session);
+    });
+  }, SESSION_POLL_MS);
+}
+
+function stopSessionPolling(session) {
+  if (session.timer) {
+    clearTimeout(session.timer);
+    session.timer = null;
+  }
+}
+
+function requestWriteBack(session, revision) {
+  if (revision > session.pending) session.pending = revision;
+  pumpWriteBack(session);
+}
+
+// One write-back at a time: a save seen while the document is closed waits its turn.
+function pumpWriteBack(session) {
+  if (session.busy || session.stopped || session.pending <= session.written) return;
+  session.busy = true;
+  var revision = session.pending;
+  bridgeGetBinary('/session/document?token=' + encodeURIComponent(session.token) +
+    '&revision=' + revision, function (err, data) {
+    if (err) {
+      session.busy = false;
+      // 409: a newer save replaced this one; the next poll brings its number.
+      // Any other failure drops this fetch: the bridge writes the session's last
+      // document to the copy at the end, so the final write-back still has it.
+      if (err.status !== 409) session.pending = session.written;
+      return;
+    }
+    writeBackDuringSession(session, data, function (written) {
+      if (written) session.written = revision;
+      session.busy = false;
+      pumpWriteBack(session);
+    });
+  });
+}
+
+// Put one save into the open document. Only this closes the document: WPS keeps the
+// file locked while it is open, so the bytes are written with the document closed and
+// the document is reopened and the edited object selected again at once.
+function writeBackDuringSession(session, data, done) {
+  var app = hostApp();
+  var current = sameDocumentAsSession(app, session);
+  if (!current) {
+    session.stopped = true;
+    alert('文档已切换，编辑结果未写回。副本保留在：' + session.copyPath);
+    done(false);
+    return;
+  }
+  if (documentChangedSince(session, current) && !confirmReplacingEdits()) {
+    session.stopped = true;
+    alert('编辑结果未写回，文档保持打开。副本保留在：' + session.copyPath);
+    done(false);
+    return;
+  }
+  if (!closeDocumentForBridge(app, current)) {
+    session.stopped = true;
+    alert('无法关闭文档，编辑结果未写回。副本保留在：' + session.copyPath);
+    done(false);
+    return;
+  }
+  try {
+    writeBinaryFile(session.fullPath, data);
+  } catch (e) {
+    var failure = '编辑结果无法写回：' + session.fullPath + '\n副本保留在：' + session.copyPath;
+    if (!reopenDocument(app, session.fullPath)) failure += '\n\n' + closedDocumentMessage(session.fullPath);
+    session.stopped = true;
+    alert(failure);
+    done(false);
+    return;
+  }
+  session.baseline = data;
+  if (!reopenDocument(app, session.fullPath)) {
+    session.stopped = true;
+    alert('公式已更新。' + closedDocumentMessage(session.fullPath) +
+      '\n后续保存会写入副本：' + session.copyPath);
+    done(true);
+    return;
+  }
+  selectEquationObject(app, session.index);
+  done(true);
+}
+
+// Wait for a write-back in flight, then settle the session.
+function finishActivation(app, session, err, response) {
+  if (session.busy) {
+    setTimeout(function () { finishActivation(app, session, err, response); }, 50);
+    return;
+  }
+  settleActivation(app, session, err, response);
+}
+
+function settleActivation(app, session, err, response) {
+  var copyPath = session.copyPath;
+  if (err) {
+    // The editor may have saved after the last poll, and the bridge keeps a failed
+    // session readable. Fetch its last revision and write that back before deciding
+    // what to do with the copy.
+    bridgeGet('/session?token=' + encodeURIComponent(session.token), function (statusErr, text) {
+      var revision = null;
+      if (!statusErr && text) {
+        try {
+          var state = JSON.parse(text);
+          if (state && typeof state.revision === 'number') revision = state.revision;
+        } catch (e) { revision = null; }
+      }
+      function finish(settled) {
+        activating = false;
+        clearEquationMark(app);
+        if (!settled) {
+          alert(bridgeFailureMessage(err) + '\n\n副本保留在：' + copyPath);
+          return;
+        }
+        removeTempFile(copyPath);
+        alert(bridgeFailureMessage(err));
+      }
+      if (revision === null) {
+        // Nothing says what the bridge published. A stopped session already named the
+        // copy as its recovery path, so only a session that never stopped may drop it.
+        finish(!session.stopped);
+        return;
+      }
+      flushSavedRevision(session, revision, finish);
+    });
+    return;
+  }
+  var answer = null;
+  try { answer = JSON.parse(response.responseText); } catch (e) { answer = null; }
+  // A bridge that does not report revisions writes every save back only at the end.
+  var revisioned = !!(answer && typeof answer.revision === 'number');
+  var revision = revisioned ? answer.revision : 0;
+  if (answer && answer.cancelled) {
+    // The window closed without saving anything after the last Ctrl+S, but that
+    // explicit save is what the user asked to keep. Stay busy until it is written.
+    flushSavedRevision(session, revisioned ? revision : 0, function (settled) {
+      activating = false;
+      if (settled) removeTempFile(copyPath);
+      clearEquationMark(app);
+    });
+    return;
+  }
+  activating = false;
+  if (session.stopped) {
+    // The user kept their edits, or the document could not take the write. Any save
+    // the poll did not write is in the copy, which the alerts already named.
+    if (revisioned && revision > session.written) {
+      alert('会话结束时仍有未写回的保存，副本保留在：' + copyPath);
+    }
+    clearEquationMark(app);
+    return;
+  }
+  if (revisioned && revision <= session.written) {
+    // Every save, including the last one, already reached the document.
+    removeTempFile(copyPath);
+    clearEquationMark(app);
+    return;
+  }
+  // The last save was made as the session ended and the poll did not fetch it: the
+  // bridge wrote the finished document to the copy, so it is written back as before.
+  var current = sameDocumentAsSession(app, session);
+  if (!current) {
+    alert('文档已切换，编辑结果未写回。副本保留在：' + copyPath);
+    clearEquationMark(app);
+    return;
+  }
+  if (documentChangedSince(session, current) && !confirmReplacingEdits()) {
+    alert('编辑结果未写回，文档保持打开。副本保留在：' + copyPath);
+    clearEquationMark(app);
+    return;
+  }
+  var edited;
+  try {
+    edited = hostApp().FileSystem.readAsBinaryString(copyPath);
+  } catch (e8) {
+    alert('无法读取编辑后的副本，原文档未改动。副本保留在：' + copyPath);
+    clearEquationMark(app);
+    return;
+  }
+  if (!closeDocumentForBridge(app, current)) {
+    alert('无法关闭文档，编辑结果未写回。副本保留在：' + copyPath);
+    clearEquationMark(app);
+    return;
+  }
+  try {
+    writeBinaryFile(session.fullPath, edited);
+  } catch (e9) {
+    var failure = '编辑结果无法写回：' + session.fullPath + '\n副本保留在：' + copyPath;
+    if (!reopenDocument(app, session.fullPath)) failure += '\n\n' + closedDocumentMessage(session.fullPath);
+    alert(failure);
+    clearEquationMark(app);
+    return;
+  }
+  removeTempFile(copyPath);
+  if (reopenDocument(app, session.fullPath)) {
+    selectEquationObject(app, session.index);
+  } else {
+    alert('公式已更新。' + closedDocumentMessage(session.fullPath));
+  }
+  clearEquationMark(app);
+}
+
+// Write the newest save the poll did not fetch before the session ended. `done` is told
+// whether the copy can be removed: only a session that wrote everything may drop it.
+function flushSavedRevision(session, revision, done) {
+  if (session.stopped) {
+    done(false);
+    return;
+  }
+  if (revision <= session.written || revision === 0) {
+    done(true);
+    return;
+  }
+  bridgeGetBinary('/session/document?token=' + encodeURIComponent(session.token) +
+    '&revision=' + revision, function (err, data) {
+    if (err) {
+      alert('编辑器最后一次保存未能写回，副本保留在：' + session.copyPath +
+        '\n\n' + bridgeFailureMessage(err));
+      done(false);
+      return;
+    }
+    writeBackDuringSession(session, data, function (written) { done(written); });
+  });
 }
 
 // Ribbon entry: copy the selected equation object to the system clipboard in
