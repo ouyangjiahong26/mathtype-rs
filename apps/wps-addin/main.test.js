@@ -245,6 +245,10 @@ test('reopens the document and reports a server error when the bridge returns 50
   assert.match(host.state.alerts[0], /服务器错误/);
   assert.match(host.state.alerts[0], /os error 32/);
   assert.doesNotMatch(host.state.alerts[0], /无法连接本地转换服务/);
+  const kept = host.state.writes.filter((write) => /\.tex$/.test(write.path));
+  assert.strictEqual(kept.length, 1, 'the failed insert keeps the composed LaTeX');
+  assert.strictEqual(kept[0].data, 'x+1');
+  assert.ok(host.state.alerts[0].includes(kept[0].path));
 });
 
 test('reports an unreachable bridge when the request never gets a status', async () => {
@@ -310,6 +314,238 @@ test('leaves the document open when the compose request fails', async () => {
   assert.strictEqual(host.state.alerts.length, 1);
   assert.match(host.state.alerts[0], /服务器错误/);
   assert.match(host.state.alerts[0], /editor unavailable/);
+});
+
+test('refuses to insert without a paragraph before opening the editor', async () => {
+  const host = makeHost();
+  host.app.Selection.Paragraphs.Item = () => ({ Range: { Start: 42 } });
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{"latex":"x+1"}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(requests, 0, 'no bridge request was sent');
+  assert.strictEqual(host.state.closed, false, 'the document was never closed');
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /无法定位插入点/);
+});
+
+test('asks before discarding text typed during the editor session', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
+  let objectized = 0;
+  const context = load(host, (url) => {
+    if (url.indexOf('/compose') >= 0) {
+      host.app.ActiveDocument.Saved = false;
+      return { status: 200, body: '{"latex":"x+1"}' };
+    }
+    if (url.indexOf('/objectize') >= 0) objectized += 1;
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1, 'the edit made during the session is confirmed');
+  assert.strictEqual(objectized, 0, 'nothing is inserted');
+  assert.strictEqual(host.state.closed, false, 'the document stays open');
+  assert.strictEqual(host.app.ActiveDocument.Saved, false, 'the edit is not marked saved');
+  const kept = host.state.writes.filter((write) => /\.tex$/.test(write.path));
+  assert.strictEqual(kept.length, 1, 'the composed LaTeX goes to a temp file');
+  assert.strictEqual(kept[0].data, 'x+1');
+  assert.match(host.state.alerts[0], /未保存/);
+  assert.ok(host.state.alerts[0].includes(kept[0].path));
+});
+
+test('inserts when the user accepts losing text typed during the editor session', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  let objectized = 0;
+  let sawClosed = null;
+  const context = load(host, (url) => {
+    if (url.indexOf('/compose') >= 0) {
+      host.app.ActiveDocument.Saved = false;
+      return { status: 200, body: '{"latex":"x+1"}' };
+    }
+    if (url.indexOf('/objectize') >= 0) {
+      objectized += 1;
+      sawClosed = host.state.closed;
+    }
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.strictEqual(objectized, 1);
+  assert.strictEqual(sawClosed, true, 'the document is closed for the write');
+  assert.strictEqual(host.state.reopened, 1);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('inserts at the session-start paragraph when new paragraphs are discarded', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  let objectizeUrl = null;
+  const context = load(host, (url) => {
+    if (url.indexOf('/compose') >= 0) {
+      host.state.paragraphs.push({ Range: { Start: 10 } });
+      host.app.Selection.Paragraphs.Item = () => ({ Range: { Start: 10 } });
+      host.app.ActiveDocument.Saved = false;
+      return { status: 200, body: '{"latex":"x+1"}' };
+    }
+    if (url.indexOf('/objectize') >= 0) objectizeUrl = url;
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.match(objectizeUrl, /[?&]para=1(&|$)/, 'discarded paragraphs are not counted');
+  assert.strictEqual(host.state.reopened, 1);
+});
+
+test('keeps the document open and keeps the equation when another document is active after the session', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  let objectized = 0;
+  const context = load(host, (url) => {
+    if (url.indexOf('/compose') >= 0) {
+      host.app.ActiveDocument = {
+        FullName: 'C:\\docs\\other.docx',
+        Path: 'C:\\docs',
+        Saved: true,
+        Close() {
+          host.state.closed = true;
+        },
+      };
+      return { status: 200, body: '{"latex":"x+1"}' };
+    }
+    if (url.indexOf('/objectize') >= 0) objectized += 1;
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(objectized, 0, 'nothing is inserted');
+  assert.strictEqual(host.state.closed, false, 'no document is closed');
+  assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL');
+  assert.match(host.state.alerts[0], /文档已切换/);
+  const kept = host.state.writes.filter((write) => /\.tex$/.test(write.path));
+  assert.strictEqual(kept.length, 1);
+  assert.strictEqual(kept[0].data, 'x+1');
+  assert.ok(host.state.alerts[0].includes(kept[0].path));
+});
+
+test('keeps non-ASCII LaTeX as UTF-8 when the insertion is abandoned', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const latex = '\\text{中}';
+  const context = load(host, (url) => {
+    if (url.indexOf('/compose') >= 0) {
+      host.app.ActiveDocument = {
+        FullName: 'C:\\docs\\other.docx',
+        Path: 'C:\\docs',
+        Saved: true,
+        Close() {
+          host.state.closed = true;
+        },
+      };
+      return { status: 200, body: JSON.stringify({ latex }) };
+    }
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  const kept = host.state.writes.filter((write) => /\.tex$/.test(write.path));
+  assert.strictEqual(kept.length, 1);
+  assert.strictEqual(kept[0].data, Buffer.from(latex, 'utf8').toString('latin1'));
+});
+
+test('asks once when the document was already unsaved before the editor session', async () => {
+  const host = makeHost();
+  let objectized = 0;
+  const context = load(host, (url) => {
+    if (url.indexOf('/objectize') >= 0) objectized += 1;
+    return { status: 200, body: '{"latex":"x+1"}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1, 'the pre-existing unsaved state is not asked again');
+  assert.strictEqual(objectized, 1);
+  assert.strictEqual(host.state.reopened, 1);
+});
+
+test('does not ask about edits saved during the editor session', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  let objectizeUrl = null;
+  let sawClosed = null;
+  const context = load(host, (url) => {
+    if (url.indexOf('/compose') >= 0) {
+      host.state.files['C:\\docs\\locked.docx'] = 'SAVED-EDIT';
+      return { status: 200, body: '{"latex":"x+1"}' };
+    }
+    if (url.indexOf('/objectize') >= 0) {
+      objectizeUrl = url;
+      sawClosed = host.state.closed;
+    }
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 0, 'a saved edit is not discarded by the insert');
+  assert.strictEqual(sawClosed, true, 'the document is closed for the write');
+  assert.match(objectizeUrl, /path=C%3A%5Cdocs%5Clocked\.docx/);
+  assert.strictEqual(host.state.reopened, 1);
+});
+
+test('closes the current document wrapper and recomputes the paragraph after the session', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  let closedCurrent = 0;
+  let objectizeUrl = null;
+  const context = load(host, (url) => {
+    if (url.indexOf('/compose') >= 0) {
+      host.state.paragraphs.push({ Range: { Start: 10 } });
+      host.app.Selection.Paragraphs.Item = () => ({ Range: { Start: 10 } });
+      host.app.ActiveDocument = {
+        FullName: 'C:\\docs\\locked.docx',
+        Path: 'C:\\docs',
+        Saved: true,
+        Paragraphs: {
+          get Count() {
+            return host.state.paragraphs.length;
+          },
+          Item(index) {
+            return host.state.paragraphs[index - 1];
+          },
+        },
+        Close() {
+          closedCurrent += 1;
+          host.state.closed = true;
+        },
+      };
+      return { status: 200, body: '{"latex":"x+1"}' };
+    }
+    if (url.indexOf('/objectize') >= 0) objectizeUrl = url;
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(closedCurrent, 1, 'the wrapper active after the session is closed');
+  assert.match(objectizeUrl, /[?&]para=2(&|$)/, 'the paragraph is taken from the document as it is now');
+  assert.strictEqual(host.state.reopened, 1);
 });
 
 // The break commands write the reset paragraph at the file level, like the insert

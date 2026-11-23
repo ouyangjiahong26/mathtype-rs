@@ -299,6 +299,31 @@ function bridgeObjectize(path, latex, form, para, onDone) {
   xhr.send('');
 }
 
+// The host's file API writes one byte per character. Encoding the composed LaTeX
+// as UTF-8 keeps non-ASCII text readable in the kept file; ASCII is unchanged.
+function utf8BinaryString(text) {
+  try { return unescape(encodeURIComponent(text)); } catch (e) { return text; }
+}
+
+// The composed LaTeX is everything the user typed in the editor. Keep it on disk
+// when the insertion is abandoned, so a switched document or kept edits do not
+// lose it too.
+function keepComposedLatex(latex) {
+  var path = tempPath('.tex');
+  try {
+    writeBinaryFile(path, utf8BinaryString(latex));
+    return path;
+  } catch (e) {
+    return null;
+  }
+}
+
+function abandonedInsertionMessage(reason, latex) {
+  var path = keepComposedLatex(latex);
+  if (!path) return reason + '\n\n编辑器结果也无法保存到临时文件，请重新插入。';
+  return reason + '\n\n编辑器结果已保存到：' + path;
+}
+
 // Insert one equation object in the requested form.
 function insertEquationObject(form) {
   if (inserting) return;
@@ -314,36 +339,81 @@ function insertEquationObject(form) {
   try { unsaved = doc.Saved === false; } catch (e0) { unsaved = false; }
   if (unsaved) {
     var go = false;
-    try { go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n插入公式将以磁盘上的版本为准并重新打开，未保存的修改会丢弃。继续吗？'); } catch (e1) { go = true; }
+    try { go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n插入公式将以磁盘上的版本为准并重新打开，未保存的修改会丢弃。会话结束时若仍未保存，插入点按会话开始时的位置计算。继续吗？'); } catch (e1) { go = true; }
     if (!go) return;
   }
+  // The paragraph is fixed before the editor opens. If the session leaves unsaved
+  // edits that the user agrees to discard, the file on disk is the one from this
+  // point, and the caret's later position has no paragraph number in that file.
+  var paraAtStart = caretParagraphIndex(app);
+  if (!paraAtStart) {
+    alert('无法定位插入点，请将光标放在正文段落中再试。');
+    return;
+  }
+  // The editor runs in its own process while the WPS window stays editable. Record
+  // which document this command started on and whether it was already unsaved, so
+  // the return path can tell new edits from the state confirmed above.
+  var session = {
+    fullPath: doc.FullName,
+    dirtyAtStart: unsaved,
+    paraAtStart: paraAtStart
+  };
   inserting = true;
   bridgeCompose(function (err, latex) {
     if (err) { inserting = false; alert(bridgeFailureMessage(err)); return; }
     if (isBlank(latex)) { inserting = false; return; } // empty session: nothing to insert
-    // The caret's paragraph number, as the host counts paragraphs; the bridge places the
-    // object there (inline) or in a new paragraph after it (display and numbered). Nothing
-    // is typed or saved in WPS, so WPS's writer never touches the document.
-    var para = caretParagraphIndex(app);
-    if (!para) {
+    // Only the document this command started on may be closed and rewritten. The
+    // user may have switched documents while the editor was open.
+    var current = sameDocumentAsSession(app, session);
+    if (!current) {
       inserting = false;
-      alert('无法定位插入点，请将光标放在正文段落中再试。');
+      alert(abandonedInsertionMessage('文档已切换，公式未插入。请回到原文档后重试。', latex));
       return;
     }
-    var fullPath = doc.FullName;
+    // Text typed during the session and not saved would be discarded by the close.
+    // Edits already saved to disk are not lost: the bridge rewrites the file it finds.
+    var unsavedNow = false;
+    try { unsavedNow = current.Saved === false; } catch (e2) { unsavedNow = false; }
+    var para = 0;
+    if (unsavedNow) {
+      if (!session.dirtyAtStart) {
+        var discard = false;
+        try {
+          discard = wps.confirm('文档在编辑公式期间有未保存的修改。\n继续插入会关闭文档且不保存，这些修改会丢弃，插入点按会话开始时的位置计算。继续吗？');
+        } catch (e3) { discard = true; }
+        if (!discard) {
+          inserting = false;
+          alert(abandonedInsertionMessage('公式未插入，文档里的未保存修改保持不变。', latex));
+          return;
+        }
+      }
+      // The file on disk lacks these unsaved edits, so the caret counts paragraphs
+      // the bridge cannot see. Use the paragraph captured before the editor opened.
+      para = session.paraAtStart;
+    } else {
+      // Everything in memory is on disk, so the caret still names the paragraph the
+      // bridge will see.
+      para = caretParagraphIndex(app);
+      if (!para) {
+        inserting = false;
+        alert(abandonedInsertionMessage('无法定位插入点，请将光标放在正文段落中再试。', latex));
+        return;
+      }
+    }
+    var fullPath = session.fullPath;
     // The bridge replaces the file on disk. WPS keeps an open document locked on
     // Windows, so close it first to release the lock, then reopen it once the
     // write has finished or failed.
-    if (!closeDocumentForBridge(app, doc)) {
+    if (!closeDocumentForBridge(app, current)) {
       inserting = false;
-      alert('无法关闭文档，公式未插入。请关闭文档后重试。');
+      alert(abandonedInsertionMessage('无法关闭文档，公式未插入。请关闭文档后重试。', latex));
       return;
     }
     bridgeObjectize(fullPath, latex, form, para, function (err2) {
       inserting = false;
       var reopened = reopenDocument(app, fullPath);
       if (err2) {
-        var failure = bridgeFailureMessage(err2);
+        var failure = abandonedInsertionMessage('公式未插入。\n' + bridgeFailureMessage(err2), latex);
         if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
         alert(failure);
         return;
