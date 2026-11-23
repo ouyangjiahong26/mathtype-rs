@@ -90,7 +90,8 @@ pub fn presentation(
     let (boxes, style, metrics) = lay_out(math, size)?;
     let options = RenderOptions {
         scale: DIB_SCALE,
-        padding_em: 0.0,
+        vertical_padding_em: 0.0,
+        horizontal_padding_em: 0.0,
         foreground: [0, 0, 0, 255],
         background: Some([255, 255, 255, 255]),
     };
@@ -105,7 +106,8 @@ pub fn presentation(
         metrics.faces(),
         &RenderOptions {
             scale: 1.0,
-            padding_em: 0.0,
+            vertical_padding_em: 0.0,
+            horizontal_padding_em: 0.0,
             foreground: [0, 0, 0, 255],
             background: None,
         },

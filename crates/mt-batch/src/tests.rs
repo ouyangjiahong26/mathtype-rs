@@ -98,6 +98,18 @@ fn two_display_fixture() -> Vec<u8> {
     pack(&xml, empty_rels(), &[])
 }
 
+/// One display formula alone in its paragraph, as an Office Math run.
+fn one_display_fixture(source: &str) -> Vec<u8> {
+    let mut xml = documents_open();
+    xml.push_str("<w:p>");
+    xml.push_str(&mt_omml::write_paragraph(
+        &mt_tex::parse(source).unwrap(),
+        Some("center"),
+    ));
+    xml.push_str("</w:p></w:body></w:document>");
+    pack(&xml, empty_rels(), &[])
+}
+
 /// A container holding one real equation object, with MathType's ProgID and no preview.
 fn object_fixture() -> Vec<u8> {
     object_between("", "")
@@ -615,9 +627,11 @@ fn an_objects_stream_declares_the_run_size() {
         widths.push(first_picture_size(&docx).0);
         drop(dir);
     }
-    let ratio = f64::from(widths[1]) / f64::from(widths[0]);
+    // An inline preview carries no side padding, so its width is the equation box rounded up to
+    // whole pixels: the size ratio holds up to that rounding, not to a fixed percentage.
+    let scaled = 1.5 * f64::from(widths[0]);
     assert!(
-        (ratio - 1.5).abs() < 0.02,
+        (f64::from(widths[1]) - scaled).abs() <= 1.0,
         "the preview follows the table's full size: {widths:?}"
     );
 }
@@ -1341,5 +1355,174 @@ fn ole_replace_preserves_an_existing_object_preview() {
     assert!(xml.contains("ShapeID=\"_s1\""), "{xml}");
     assert!(xml.contains("r:id=\"rIdImg\""), "{xml}");
     assert!(!xml.contains("_mt_shape_"), "no generated shape is added");
+    drop(dir);
+}
+
+/// The pixel size a preview of `source` gets from the renderer's default padding.
+fn default_preview_size(source: &str, options: &Options) -> (u32, u32) {
+    let math = mt_tex::parse(source).unwrap();
+    let metrics = mt_render::metrics::FaceMetrics::load();
+    let preferences = mt_mtef::default_preferences_at(options.size);
+    let style = mt_style_preset::layout_style_from_sizes(&preferences);
+    let tree = mt_layout::layout(&math, &metrics, &style);
+    let render = mt_render::RenderOptions {
+        scale: options.dpi / 72.0,
+        ..Default::default()
+    };
+    let picture = mt_render::image_metrics(&tree, &style, metrics.faces(), &render);
+    (picture.width, picture.height)
+}
+
+/// Width, height and the outermost inked columns of the first PNG embedded in `docx`. A preview
+/// whose ink starts at column 0 and ends at `width - 1` carries no transparent side band.
+fn first_picture_ink(docx: &[u8]) -> (u32, u32, u32, u32) {
+    let mut picture = Vec::new();
+    {
+        let mut archive =
+            zip::ZipArchive::new(std::io::Cursor::new(docx)).expect("the document is a zip");
+        let name = (0..archive.len())
+            .map(|index| {
+                archive
+                    .by_index(index)
+                    .unwrap()
+                    .name()
+                    .map(|name| name.to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .expect("the entries have names")
+            .into_iter()
+            .find(|name| name.starts_with("word/media/") && name.ends_with(".png"))
+            .expect("a picture is embedded");
+        archive
+            .by_name(&name)
+            .expect("the picture opens")
+            .read_to_end(&mut picture)
+            .expect("the picture reads");
+    }
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&picture))
+        .read_info()
+        .expect("the picture decodes");
+    let mut buffer = vec![0; reader.output_buffer_size().expect("a buffer size")];
+    let info = reader.next_frame(&mut buffer).expect("the frame decodes");
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    let (width, height) = (info.width, info.height);
+    let alpha = |x: u32, y: u32| buffer[((y * width + x) * 4 + 3) as usize];
+    let mut left = width;
+    let mut right = 0;
+    for y in 0..height {
+        for x in 0..width {
+            if alpha(x, y) > 0 {
+                left = left.min(x);
+                right = right.max(x);
+            }
+        }
+    }
+    (width, height, left, right)
+}
+
+/// An inline formula's preview carries no horizontal margin: the object is as wide as the
+/// equation's own box, so Word shows no gap before or after the formula. The vertical padding
+/// stays, because the object's height and baseline offset depend on it.
+#[test]
+fn inline_object_previews_carry_no_horizontal_margin() {
+    for source in ["x", "g", "x_0", "T"] {
+        let bytes = inline_formula_fixture(source);
+        let dir = temp_dir("inline-preview-margin");
+        let options = options(TargetFormat::Ole, Mode::Replace, &dir);
+        let outcome = run(&bytes, &options, &mut keep_going).unwrap();
+        let docx = outcome.docx.unwrap();
+        let (width, height, left, right) = first_picture_ink(&docx);
+        let (padded_width, padded_height) = default_preview_size(source, &options);
+        assert_eq!(
+            height, padded_height,
+            "{source}: the vertical padding changed"
+        );
+        let pad = 0.3 * options.size * options.dpi / 72.0;
+        let band = f64::from(padded_width - width) / 2.0;
+        assert!(
+            (band - pad).abs() <= 1.0,
+            "{source}: {band} pixels trimmed per side, expected {pad}"
+        );
+        // The glyph keeps its own side bearing, which is a fraction of the padding; what must be
+        // gone is the 0.3 em band the renderer added.
+        let (before, after) = (f64::from(left), f64::from(width - right - 1));
+        assert!(
+            before < pad / 2.0 && after < pad / 2.0,
+            "{source}: {before} and {after} transparent columns in {width}x{height}, padding is {pad}"
+        );
+        // The object is as wide as the new picture, and it is still a MathType object lowered by
+        // its baseline: the width shrinks, nothing else about the carrier changes.
+        let doc = Document::open(&docx).unwrap();
+        assert_eq!(
+            doc.equations().len(),
+            1,
+            "{source} is not an object any more"
+        );
+        let xml = doc.document_xml().to_owned();
+        assert!(
+            xml.contains("ProgID=\"Equation.DSMT4\""),
+            "{source}: the ProgID changed: {xml}"
+        );
+        let twips = (f64::from(width) * 914400.0 / options.dpi / 635.0).round() as u32;
+        assert!(
+            xml.contains(&format!("w:dxaOrig=\"{twips}\"")),
+            "{source}: the object width does not match {width} pixels: {xml}"
+        );
+        let points = f64::from(width) * 72.0 / options.dpi;
+        assert!(
+            xml.contains(&format!("width:{points:.1}pt")),
+            "{source}: the shape width does not match {width} pixels: {xml}"
+        );
+        assert_eq!(
+            xml.matches("w:position").count(),
+            1,
+            "{source}: the inline object lost its baseline lowering: {xml}"
+        );
+        drop(dir);
+    }
+}
+
+/// A formula alone in its paragraph is display maths: its preview keeps the padding on all sides,
+/// and centring it is unaffected.
+#[test]
+fn display_object_previews_keep_their_horizontal_margin() {
+    let bytes = one_display_fixture("\\frac{a}{b}");
+    let dir = temp_dir("display-preview-margin");
+    let options = options(TargetFormat::Ole, Mode::Replace, &dir);
+    let outcome = run(&bytes, &options, &mut keep_going).unwrap();
+    let docx = outcome.docx.unwrap();
+    let (width, height, left, right) = first_picture_ink(&docx);
+    let (padded_width, padded_height) = default_preview_size("\\frac{a}{b}", &options);
+    assert_eq!((width, height), (padded_width, padded_height));
+    assert!(left > 5, "the ink reaches the left edge at column {left}");
+    assert!(
+        right + 6 < width,
+        "the ink reaches the right edge at column {right} of {width}"
+    );
+    drop(dir);
+}
+
+/// `--to png --mode replace` embeds the same margin-free preview for an inline formula.
+#[test]
+fn inline_pictures_carry_no_horizontal_margin() {
+    let bytes = inline_formula_fixture("x_0");
+    let dir = temp_dir("inline-picture-margin");
+    let options = options(TargetFormat::Png, Mode::Replace, &dir);
+    let outcome = run(&bytes, &options, &mut keep_going).unwrap();
+    let docx = outcome.docx.unwrap();
+    let (width, height, left, right) = first_picture_ink(&docx);
+    let (padded_width, padded_height) = default_preview_size("x_0", &options);
+    assert_eq!(height, padded_height, "the vertical padding changed");
+    let pad = 0.3 * options.size * options.dpi / 72.0;
+    let band = f64::from(padded_width - width) / 2.0;
+    assert!(
+        (band - pad).abs() <= 1.0,
+        "{band} pixels trimmed per side, expected {pad}"
+    );
+    let (before, after) = (f64::from(left), f64::from(width - right - 1));
+    assert!(
+        before < pad / 2.0 && after < pad / 2.0,
+        "{before} and {after} transparent columns in {width}x{height}, padding is {pad}"
+    );
     drop(dir);
 }

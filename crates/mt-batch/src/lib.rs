@@ -726,13 +726,16 @@ fn convert_item(
         }
         TargetFormat::Png => {
             let preferences = mt_mtef::default_preferences_at(options.size);
-            let preview = render_png(&math, options, &preferences)?;
-            let (width, height) = (preview.width, preview.height);
             match options.mode {
-                Mode::Report => Ok(format!(
-                    "{width}×{height} px（清单模式不写出文件；用 --mode export 导出图片）"
-                )),
+                Mode::Report => {
+                    let preview = render_png(&math, options, &preferences, false)?;
+                    Ok(format!(
+                        "{}×{} px（清单模式不写出文件；用 --mode export 导出图片）",
+                        preview.width, preview.height
+                    ))
+                }
                 Mode::Export => {
+                    let preview = render_png(&math, options, &preferences, false)?;
                     let name = product_name(item, options.format.extension());
                     let path = options.export_dir.join(&name);
                     std::fs::write(&path, &preview.bytes)
@@ -740,8 +743,10 @@ fn convert_item(
                     Ok(name)
                 }
                 Mode::Replace => {
-                    let placed = placed_preview(doc, equation.block, preview);
-                    let data = image_data(placed, item, options);
+                    let inline = block_is_inline(doc, equation.block);
+                    let preview = render_png(&math, options, &preferences, inline)?;
+                    let (width, height) = (preview.width, preview.height);
+                    let data = image_data(placed_preview(inline, preview), item, options);
                     doc.replace(equation.block, equation.item, Replacement::Image(data))
                         .map_err(|error| format!("替换失败: {error}"))?;
                     Ok(format!("已替换为图片 {width}×{height} px").to_string())
@@ -766,11 +771,11 @@ fn convert_item(
                 // is rendered for it.
                 let (preview, note) = match &equation.kind {
                     EquationKind::Omath { .. } => {
-                        let preview = render_png(&math, options, &preferences)?;
+                        let inline = block_is_inline(doc, equation.block);
+                        let preview = render_png(&math, options, &preferences, inline)?;
                         let (width, height) = (preview.width, preview.height);
-                        let placed = placed_preview(doc, equation.block, preview);
                         (
-                            Some(image_data(placed, item, options)),
+                            Some(image_data(placed_preview(inline, preview), item, options)),
                             format!("，预览 {width}×{height} px"),
                         )
                     }
@@ -793,15 +798,20 @@ fn convert_item(
     }
 }
 
-/// The preview a replacement embeds or places. A formula meets the text baseline only when the
-/// paragraph carries text around it: a formula alone in its paragraph is a display equation
-/// whether an Office Math run or a MathType object carries it, so the paragraph decides, not the
-/// carrier's display flag.
-fn placed_preview(doc: &Document, block: usize, preview: Preview) -> Preview {
-    let inline = match doc.blocks().get(block) {
+/// Whether the paragraph around `block` carries text. A formula meets the text baseline, and
+/// shares the line with its neighbours, only then: a formula alone in its paragraph is a display
+/// equation whether an Office Math run or a MathType object carries it, so the paragraph decides,
+/// not the carrier's display flag.
+fn block_is_inline(doc: &Document, block: usize) -> bool {
+    match doc.blocks().get(block) {
         Some(mt_docx::Block::Paragraph(paragraph)) => !paragraph.text().trim().is_empty(),
         _ => false,
-    };
+    }
+}
+
+/// The preview a replacement embeds or places. Only an inline preview carries the lowering: a
+/// display one is placed by its box.
+fn placed_preview(inline: bool, preview: Preview) -> Preview {
     if inline {
         preview
     } else {
@@ -884,21 +894,27 @@ fn image_data(preview: Preview, item: &PlanItem, options: &Options) -> mt_docx::
 /// English Metric Units per typographic point: 914400 per inch, 72 points per inch.
 const EMU_PER_POINT: f64 = 12700.0;
 
-/// Renders one tree to a PNG preview.
+/// Renders one tree to a PNG preview. An inline `preview` is part of the text line, so its width
+/// must be the equation's own width; the side padding would show as a gap between the text and
+/// the formula.
 fn render_png(
     math: &Math,
     options: &Options,
     preferences: &mt_mtef::Preferences,
+    inline: bool,
 ) -> Result<Preview, String> {
     let metrics = FaceMetrics::load();
     // The stream written beside this picture declares these sizes, so the cached preview and
     // MathType's typesetting of the same object agree. The faces stay the preview's own.
     let style = mt_style_preset::layout_style_from_sizes(preferences);
     let boxes = layout(math, &metrics, &style);
-    let render = RenderOptions {
+    let mut render = RenderOptions {
         scale: options.dpi / 72.0,
         ..RenderOptions::default()
     };
+    if inline {
+        render.horizontal_padding_em = 0.0;
+    }
     let picture = mt_render::image_metrics(&boxes, &style, metrics.faces(), &render);
     let (width, height) = (picture.width, picture.height);
     let pixels = u64::from(width) * u64::from(height);
