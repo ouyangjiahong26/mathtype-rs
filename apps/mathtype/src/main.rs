@@ -2843,7 +2843,8 @@ fn draw_rendered_box(
             let style = LayoutStyle::display(size);
             let options = RenderOptions {
                 scale,
-                padding_em: 0.0,
+                vertical_padding_em: 0.0,
+                horizontal_padding_em: 0.0,
                 foreground: color.to_srgba_unmultiplied(),
                 background: None,
             };
