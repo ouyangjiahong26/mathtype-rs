@@ -39,7 +39,7 @@
           <button id="btnCrossReference" label="交叉引用"
                   onAction="OnCrossReference" getImage="GetImage"
                   screentip="引用最近一个编号"
-                  supertip="在光标处插入指向最近一个公式编号的 REF 域（超链接）。编号变化后更新域即同步。"/>
+                  supertip="在光标所在段落末尾插入指向最近一个公式编号的 REF 域（超链接）。编号变化后更新域即同步。"/>
           <button id="btnNumberEquations" label="公式编号设置"
                   onAction="OnNumberEquations" getImage="GetImage"
                   screentip="为整篇文档的公式编号"
@@ -71,7 +71,7 @@
           <button id="btnExportHtml" label="导出网页"
                   onAction="OnExportHtml" getImage="GetImage"
                   screentip="把文档导出为网页"
-                  supertip="把整个文档导出为网页目录：公式转为 MathML，图片写入 media/ 子目录，浏览器直接打开。"/>
+                  supertip="把整个文档导出为单个 &lt;名&gt;.html，公式转为 MathML，图片以 data URI 内联，浏览器直接打开。"/>
         </group>
         <group id="MathTypeRsServiceGroup" label="服务">
           <button id="btnCheckBridge" label="检查转换服务"

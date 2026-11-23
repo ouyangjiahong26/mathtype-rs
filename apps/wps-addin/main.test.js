@@ -56,6 +56,7 @@ function makeHost() {
     activateUrl: null,
     activatePath: null,
     requests: [],
+    bodies: [],
     paragraphs: [{ Range: { Start: 0 } }],
     files: { 'C:\\docs\\locked.docx': 'ORIGINAL' },
     writes: [],
@@ -74,6 +75,7 @@ function makeHost() {
   };
   const doc = {
     FullName: 'C:\\docs\\locked.docx',
+    Name: 'locked.docx',
     Path: 'C:\\docs',
     Saved: false,
     Paragraphs: {
@@ -120,6 +122,7 @@ function makeHost() {
     },
     Selection: {
       Text: 'x',
+      Range: { Text: 'x' },
       Paragraphs: {
         Item() {
           return lastParagraph();
@@ -185,7 +188,8 @@ function load(host, respond, sourceOverride) {
       }
       setRequestHeader() {}
       overrideMimeType() {}
-      send() {
+      send(body) {
+        host.state.bodies.push(body);
         const answer = respond(this.url);
         if (answer && answer.defer) {
           pending.push({ url: this.url, xhr: this });
@@ -1574,6 +1578,406 @@ test('starts the edit only after the double-click event has returned', async () 
   assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
 });
 
+// The six conversion and document commands were dropped when insertion moved to
+// equation objects. These checks pin them to the bridge contracts they now use.
+
+function conversionResponder(host, latex) {
+  return (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/equation') >= 0) {
+      return { status: 200, body: JSON.stringify({ latex }) };
+    }
+    if (url.indexOf('to=png') >= 0) {
+      return { status: 200, body: 'PNGDATA' };
+    }
+    return { status: 200, body: latex };
+  };
+}
+
+test('turns the selected equation object into LaTeX in the selection', async () => {
+  const host = makeHost();
+  const context = load(host, conversionResponder(host, '\\frac{a+b}{c}'));
+  context.OnEquationToLatex({});
+  await flush();
+
+  assert.match(host.state.requests[0], /\/equation\?index=1$/);
+  assert.ok(ArrayBuffer.isView(host.state.bodies[0]), 'the document is uploaded as bytes');
+  assert.deepStrictEqual([...host.state.bodies[0]], [...Buffer.from('ORIGINAL')]);
+  assert.match(host.state.requests[1], /\/convert\?from=latex&to=latex/);
+  assert.strictEqual(host.app.Selection.Range.Text, '\\frac{a+b}{c}');
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('normalises selected LaTeX text when the selection is not an equation object', async () => {
+  const host = makeHost();
+  host.app.Selection.InlineShapes = {
+    Count: 1,
+    Item() { return { Range: { Start: 5 } }; },
+  };
+  host.app.Selection.Text = 'a+b';
+  host.app.Selection.Range.Text = 'a+b';
+  const context = load(host, conversionResponder(host, 'a + b'));
+  context.OnEquationToLatex({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.requests.map((url) => url.includes('/equation')), [false]);
+  assert.match(host.state.requests[0], /\/convert\?from=latex&to=latex/);
+  assert.strictEqual(host.app.Selection.Range.Text, 'a + b');
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('writes the converted LaTeX into the selection captured at the start', async () => {
+  const host = makeHost();
+  host.app.Selection.InlineShapes = {
+    Count: 1,
+    Item() { return { Range: { Start: 5 } }; },
+  };
+  host.app.Selection.Text = 'a+b';
+  host.app.Selection.Range.Text = 'a+b';
+  const context = load(host, conversionResponder(host, 'a + b'));
+  const originalRange = host.app.Selection.Range;
+  context.OnEquationToLatex({});
+  host.app.Selection.Range = { Text: 'MOVED' };
+  await flush();
+
+  assert.strictEqual(originalRange.Text, 'a + b');
+  assert.strictEqual(host.app.Selection.Range.Text, 'MOVED');
+});
+
+test('asks for an equation or LaTeX text when the selection is empty', async () => {
+  const host = makeHost();
+  host.app.Selection.InlineShapes = {
+    Count: 1,
+    Item() { return { Range: { Start: 5 } }; },
+  };
+  host.app.Selection.Text = '  ';
+  host.app.Selection.Range.Text = '  ';
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{}' };
+  });
+  context.OnEquationToLatex({});
+  await flush();
+
+  assert.strictEqual(requests, 0);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /选中/);
+});
+
+test('exports the selected equation object as a PNG next to the document', async () => {
+  const host = makeHost();
+  const context = load(host, conversionResponder(host, 'x+1'));
+  context.OnExportPng({});
+  await flush();
+
+  assert.match(host.state.requests[0], /\/equation\?/);
+  assert.match(host.state.requests[1], /\/convert\?from=latex&to=png/);
+  assert.deepStrictEqual(host.state.writes, [
+    { path: 'C:\\docs\\locked.png', data: 'PNGDATA', closed: false },
+  ]);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /C:\\docs\\locked\.png/);
+});
+
+test('reports an unreachable bridge from the conversion commands', async () => {
+  const host = makeHost();
+  const context = load(host, () => ({ network: true }));
+  context.OnExportPng({});
+  await flush();
+
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /无法连接本地转换服务/);
+});
+
+test('numbers the document and saves a numbered copy beside it', async () => {
+  const host = makeHost();
+  const docx = Buffer.from('NUMBERED').toString('base64');
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: JSON.stringify({ count: 3, docx }) };
+  });
+  context.window.prompt = () => 'chapter';
+  context.OnNumberEquations({});
+  await flush();
+
+  assert.match(host.state.requests[0], /\/number\?style=chapter&side=right$/);
+  assert.deepStrictEqual([...host.state.bodies[0]], [...Buffer.from('ORIGINAL')]);
+  assert.deepStrictEqual(host.state.writes, [
+    { path: 'C:\\docs\\locked-numbered.docx', data: 'NUMBERED', closed: false },
+  ]);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /3/);
+  assert.match(host.state.alerts[0], /locked-numbered\.docx/);
+});
+
+test('batch converts the whole document into a separate copy', async () => {
+  const host = makeHost();
+  const docx = Buffer.from('CONVERTED').toString('base64');
+  const report = {
+    format: 'omath',
+    mode: 'replace',
+    total: 3,
+    succeeded: 2,
+    aborted: false,
+    failures: [{ index: 2, location: '第 1 段', error: '读不出公式' }],
+    entries: [],
+  };
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: JSON.stringify({ report, docx }) };
+  });
+  context.window.prompt = () => 'omath';
+  context.OnBatchConvert({});
+  await flush();
+
+  assert.match(host.state.requests[0], /\/batch\?to=omath&mode=replace$/);
+  assert.deepStrictEqual([...host.state.bodies[0]], [...Buffer.from('ORIGINAL')]);
+  assert.deepStrictEqual(host.state.writes, [
+    { path: 'C:\\docs\\locked-converted.docx', data: 'CONVERTED', closed: false },
+  ]);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /成功 2/);
+  assert.match(host.state.alerts[0], /读不出公式/);
+});
+
+test('exports the document as an HTML page beside it', async () => {
+  const host = makeHost();
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: '<!DOCTYPE html><p>正文</p>' };
+  });
+  context.OnExportHtml({});
+  await flush();
+
+  assert.match(host.state.requests[0], /\/export-html$/);
+  assert.deepStrictEqual([...host.state.bodies[0]], [...Buffer.from('ORIGINAL')]);
+  assert.deepStrictEqual(host.state.writes, [
+    { path: 'C:\\docs\\locked.html', data: '<!DOCTYPE html><p>正文</p>', closed: false },
+  ]);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /C:\\docs\\locked\.html/);
+});
+
+test('inserts a cross-reference at the caret paragraph and reopens the document', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  let sawClosed = null;
+  const crossref = Buffer.from('CROSSREF').toString('base64');
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    sawClosed = host.state.closed;
+    return {
+      status: 200,
+      body: JSON.stringify({ bookmark: 'ZEqnNum100000', docx: crossref }),
+    };
+  });
+  context.window.prompt = () => 'latest';
+  context.OnCrossReference({});
+  await flush();
+
+  assert.strictEqual(sawClosed, true, 'the document is closed while the bridge works');
+  assert.match(host.state.requests[0], /\/crossref\?to=latest&at=1$/);
+  assert.deepStrictEqual([...host.state.bodies[0]], [...Buffer.from('ORIGINAL')]);
+  assert.deepStrictEqual(host.state.writes, [
+    { path: 'C:\\docs\\locked.docx', data: 'CROSSREF', closed: true },
+  ]);
+  assert.strictEqual(host.state.reopened, 1, 'the document is reopened');
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('sends the chosen equation number to the cross-reference command', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return {
+      status: 200,
+      body: JSON.stringify({
+        bookmark: 'ZEqnNum100002',
+        docx: Buffer.from('UPDATED').toString('base64'),
+      }),
+    };
+  });
+  context.window.prompt = () => '3';
+  context.OnCrossReference({});
+  await flush();
+
+  assert.match(host.state.requests[0], /\/crossref\?to=3&at=1$/);
+});
+
+test('reopens and reports the bridge error when no equation is numbered', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 400, body: 'the document has no numbered equation to reference' };
+  });
+  context.window.prompt = () => 'latest';
+  context.OnCrossReference({});
+  await flush();
+
+  assert.strictEqual(host.state.reopened, 1);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /没有可用于交叉引用的编号公式/);
+});
+
+test('does not request the bridge when the format prompt is cancelled', async () => {
+  const host = makeHost();
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{}' };
+  });
+  context.window.prompt = () => null;
+  context.OnNumberEquations({});
+  context.OnBatchConvert({});
+  await flush();
+
+  assert.strictEqual(requests, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('does not read the document when the unsaved-changes confirmation is declined', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{}' };
+  });
+  context.window.prompt = () => 'plain';
+  context.OnNumberEquations({});
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.strictEqual(requests, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('does not read the selected object when the unsaved confirmation is declined', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{}' };
+  });
+  context.OnEquationToLatex({});
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.strictEqual(requests, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('reports the bridge reason when the selected object cannot be read', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const context = load(host, () => ({
+    status: 400,
+    body: 'no equation object 1 in the document',
+  }));
+  context.OnEquationToLatex({});
+  await flush();
+
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /拒绝了请求/);
+  assert.match(host.state.alerts[0], /no equation object 1/);
+});
+
+test('does not read the document while an insert is running', async () => {
+  const host = makeHost();
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{}' };
+  });
+  context.inserting = true;
+  context.OnEquationToLatex({});
+  context.OnExportPng({});
+  context.OnNumberEquations({});
+  context.OnBatchConvert({});
+  context.OnExportHtml({});
+  await flush();
+
+  assert.strictEqual(requests, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('refuses a document command while an editing session is running', async () => {
+  const host = makeHost();
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{}' };
+  });
+  context.activating = true;
+  context.OnExportHtml({});
+  await flush();
+
+  assert.strictEqual(requests, 0);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /正在编辑器中编辑/);
+});
+
+test('reports an unreadable numbering answer', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const context = load(host, () => ({ status: 200, body: 'not json' }));
+  context.window.prompt = () => 'plain';
+  context.OnNumberEquations({});
+  await flush();
+
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /无法解析/);
+  assert.deepStrictEqual(host.state.writes, []);
+});
+
+test('reports an unexpected batch answer', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const context = load(host, () => ({
+    status: 200,
+    body: JSON.stringify({ report: { mode: 'report' } }),
+  }));
+  context.window.prompt = () => 'omath';
+  context.OnBatchConvert({});
+  await flush();
+
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /意外的结果形态/);
+  assert.deepStrictEqual(host.state.writes, []);
+});
+
+test('reopens and reports a failed cross-reference write-back', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  host.state.writeFails = 'C:\\docs\\locked.docx';
+  const context = load(host, () => ({
+    status: 200,
+    body: JSON.stringify({
+      bookmark: 'ZEqnNum100000',
+      docx: Buffer.from('UPDATED').toString('base64'),
+    }),
+  }));
+  context.window.prompt = () => 'latest';
+  context.OnCrossReference({});
+  await flush();
+
+  assert.strictEqual(host.state.reopened, 1);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /写回文档失败/);
+});
+
 // The ribbon is the add-in's UI contract: WPS reads it once per start-up and
 // dispatches each button by the callback name written here.
 
@@ -1603,6 +2007,18 @@ test('every ribbon button names its action, icon and tooltips', () => {
     for (const attr of ['label', 'screentip', 'supertip', 'getImage', 'onAction']) {
       assert.ok(button[attr], `${button.id} has no ${attr}`);
     }
+  }
+});
+
+test('every ribbon button action names a function in the add-in', () => {
+  const context = {};
+  vm.runInNewContext(source, context);
+  for (const button of ribbonGroups().flatMap((group) => group.buttons)) {
+    assert.strictEqual(
+      typeof context[button.onAction],
+      'function',
+      `${button.id} calls ${button.onAction}, which main.js does not define`
+    );
   }
 });
 

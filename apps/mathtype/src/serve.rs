@@ -10,7 +10,8 @@
 //! POST /export-html?script=mathjax body=.docx -> one self-contained HTML page
 //! POST /batch?to=&mode=&dpi= body=.docx -> JSON report (+ base64 docx in replace mode)
 //! POST /number?style=&side=&at= body=.docx -> JSON {"docx": base64, "count": n}
-//! POST /crossref?to=N|latest body=.docx -> JSON {"docx": base64, "bookmark": name}
+//! POST /crossref?to=N|latest[&at=N] body=.docx -> JSON {"docx": base64, "bookmark": name}
+//! POST /equation?index=N[&progid=...] body=.docx -> JSON {"latex": "..."} for one object
 //! POST /clipboard/write (body=LaTeX, or ?path=&index= for a document's object) -> the
 //!     equation lands on the system clipboard in all four formats
 //! POST /compose?seed= (body ignored) -> JSON {"latex": "..."} from one editor session; a
@@ -280,6 +281,7 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
         ("POST", "/batch") => batch(&mut stream, &query, &request.body),
         ("POST", "/number") => number(&mut stream, &query, &request.body),
         ("POST", "/crossref") => crossref(&mut stream, &query, &request.body),
+        ("POST", "/equation") => equation(&mut stream, &query, &request.body),
         ("POST", "/activate") => activate(&mut stream, &query, &request.body),
         ("POST", "/compose") => compose(&mut stream, &query, &request.body),
         ("POST", "/objectize") => objectize(&mut stream, &query, &request.body),
@@ -556,8 +558,10 @@ fn number(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, Strin
     )
 }
 
-/// POST /crossref?to=N|latest, body a .docx container: a cross-reference to a numbered
-/// equation (#11), appended at the end of the body — the same work `mathtype-rs crossref` does.
+/// POST /crossref?to=N|latest[&at=N] — a cross-reference to a numbered equation (#11).
+/// Without `at` the reference is appended at the end of the body, the same work
+/// `mathtype-rs crossref` does; with `at` it goes at the end of that 1-based paragraph,
+/// which is where the add-in puts it.
 ///
 /// The answer is JSON: `{"bookmark": name, "docx": "<base64>"}`.
 fn crossref(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, String> {
@@ -579,20 +583,38 @@ fn crossref(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, Str
             }
         },
     };
+    let at = match parameter(query, "at") {
+        Some(value) => match value.parse::<usize>() {
+            Ok(at) if at >= 1 => Some(at),
+            _ => {
+                return bad(
+                    stream,
+                    "?at= must give the 1-based number of the paragraph".to_owned(),
+                );
+            }
+        },
+        None => None,
+    };
     let mut document = match mt_docx::Document::open(body) {
         Ok(document) => document,
         Err(error) => return bad(stream, format!("cannot open the document: {error}")),
     };
-    let bookmark =
-        match mt_numbering::insert_reference(&mut document, mt_docx::Position::BodyEnd, target) {
-            Ok(bookmark) => bookmark,
-            Err(error) => {
-                return bad(
-                    stream,
-                    format!("inserting the cross-reference failed: {error}"),
-                );
-            }
-        };
+    let position = match at {
+        Some(at) => match document.paragraphs().nth(at - 1) {
+            Some((block, _)) => mt_docx::Position::ParagraphEnd { block },
+            None => return bad(stream, format!("paragraph {at} is not in the document")),
+        },
+        None => mt_docx::Position::BodyEnd,
+    };
+    let bookmark = match mt_numbering::insert_reference(&mut document, position, target) {
+        Ok(bookmark) => bookmark,
+        Err(error) => {
+            return bad(
+                stream,
+                format!("inserting the cross-reference failed: {error}"),
+            );
+        }
+    };
     let bytes = match document.into_bytes() {
         Ok(bytes) => bytes,
         Err(error) => return bad(stream, format!("writing the document failed: {error}")),
@@ -1275,6 +1297,76 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((width, height))
 }
 
+/// The `?index=` that names one equation object in a document.
+fn equation_index(query: &str) -> Result<usize, String> {
+    parameter(query, "index")
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|index| *index >= 1)
+        .ok_or_else(|| "?index= must give the 1-based number of the object".to_owned())
+}
+
+/// The `?progid=` list an equation object must match, defaulting to our objects and MathType's.
+fn equation_filters(query: &str) -> Vec<String> {
+    parameter(query, "progid")
+        .unwrap_or_else(|| "MathTypeRs,Equation.DSMT4".to_owned())
+        .split(',')
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// The `?path=`, `?index=` and `?progid=` that name one equation object in a document.
+fn equation_location(query: &str) -> Result<(String, usize, Vec<String>), String> {
+    let path =
+        parameter(query, "path").ok_or_else(|| "?path= must name the document".to_owned())?;
+    Ok((path, equation_index(query)?, equation_filters(query)))
+}
+
+/// Read the equation stored in the `index`-th object of the document bytes whose ProgID
+/// starts with one of `filters`.
+fn read_equation_object(
+    bytes: &[u8],
+    index: usize,
+    filters: &[String],
+) -> Result<mt_core::Math, String> {
+    let document = mt_docx::Document::open(bytes)
+        .map_err(|error| format!("the document does not open: {error}"))?;
+    document
+        .equations()
+        .into_iter()
+        .filter(|equation| match &equation.kind {
+            mt_docx::EquationKind::Ole { prog_id, .. } => prog_id
+                .as_deref()
+                .is_some_and(|id| filters.iter().any(|filter| id.starts_with(filter.as_str()))),
+            _ => false,
+        })
+        .nth(index - 1)
+        .and_then(|equation| equation.math)
+        .ok_or_else(|| format!("no equation object {index} in the document"))
+}
+
+/// POST /equation?index=N[&progid=Prefix,...], body a .docx container: the LaTeX of one
+/// equation object, read without touching the clipboard or changing the document. The add-in
+/// uses it to feed "转为 LaTeX" and "导出 PNG" from the object a user selected.
+fn equation(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u16, String> {
+    let index = match equation_index(query) {
+        Ok(index) => index,
+        Err(message) => return respond(stream, 400, "text/plain", &message),
+    };
+    match read_equation_object(body, index, &equation_filters(query)) {
+        Ok(math) => {
+            let latex = mt_tex::to_latex(&math);
+            respond(
+                stream,
+                200,
+                "application/json",
+                &format!("{{\"latex\":\"{}\"}}", json_escape(&latex)),
+            )
+        }
+        Err(message) => respond(stream, 400, "text/plain", &message),
+    }
+}
+
 /// POST /clipboard/write — put one equation on the system clipboard in all four formats
 /// (MTEF, HTML with MathML and OMML, LaTeX text, PNG). The equation comes from the request
 /// body as LaTeX, or from `?path=&index=` straight out of a document's equation object.
@@ -1282,43 +1374,18 @@ fn clipboard_write(stream: &mut TcpStream, query: &str, body: &[u8]) -> Result<u
     fn bad(stream: &mut TcpStream, message: String) -> Result<u16, String> {
         respond(stream, 400, "text/plain", &message)
     }
-    let math = if let Some(path) = parameter(query, "path") {
-        let index = match parameter(query, "index").and_then(|value| value.parse::<usize>().ok()) {
-            Some(index) if index >= 1 => index,
-            _ => {
-                return bad(
-                    stream,
-                    "?index= must give the 1-based number of the object".to_owned(),
-                );
-            }
+    let math = if parameter(query, "path").is_some() {
+        let (path, index, filters) = match equation_location(query) {
+            Ok(location) => location,
+            Err(message) => return bad(stream, message),
         };
-        let filters: Vec<String> = parameter(query, "progid")
-            .unwrap_or_else(|| "MathTypeRs,Equation.DSMT4".to_owned())
-            .split(',')
-            .map(|name| name.trim().to_owned())
-            .filter(|name| !name.is_empty())
-            .collect();
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) => return bad(stream, format!("cannot read {path}: {error}")),
         };
-        let document = match mt_docx::Document::open(&bytes) {
-            Ok(document) => document,
-            Err(error) => return bad(stream, format!("the document does not open: {error}")),
-        };
-        let equation = document
-            .equations()
-            .into_iter()
-            .filter(|equation| match &equation.kind {
-                mt_docx::EquationKind::Ole { prog_id, .. } => prog_id
-                    .as_deref()
-                    .is_some_and(|id| filters.iter().any(|filter| id.starts_with(filter.as_str()))),
-                _ => false,
-            })
-            .nth(index - 1);
-        match equation.and_then(|equation| equation.math) {
-            Some(math) => math,
-            None => return bad(stream, format!("no equation object {index} to copy")),
+        match read_equation_object(&bytes, index, &filters) {
+            Ok(math) => math,
+            Err(message) => return bad(stream, message),
         }
     } else {
         let latex = String::from_utf8_lossy(body).trim().to_owned();
@@ -1886,13 +1953,18 @@ mod tests {
 
     /// A one-paragraph .docx holding one Office Math formula, zipped like a real container.
     fn tiny_docx() -> Vec<u8> {
+        tiny_docx_with("")
+    }
+
+    /// The tiny document with extra body markup after its equation paragraph.
+    fn tiny_docx_with(extra: &str) -> Vec<u8> {
         use std::io::Write;
         let math = mt_tex::parse("x^2").expect("the test equation parses");
         let document = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
              <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
              xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><w:body>\
-             <w:p><w:r><w:t>a</w:t></w:r>{omath}</w:p></w:body></w:document>",
+             <w:p><w:r><w:t>a</w:t></w:r>{omath}</w:p>{extra}</w:body></w:document>",
             omath = mt_omml::write(&math)
         );
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -2076,6 +2148,115 @@ mod tests {
         let document =
             mt_docx::Document::open(&base64_decode(encoded)).expect("the container opens");
         assert!(document.document_xml().contains(" REF ZEqnNum100000 \\h "));
+    }
+
+    #[test]
+    fn crossref_inserts_into_the_named_paragraph() {
+        let bytes = tiny_docx_with("<w:p><w:r><w:t>tail</w:t></w:r></w:p>");
+        let mut raw = format!(
+            "POST /number HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&bytes);
+        let json = body(&request(&raw));
+        let numbered = base64_decode(
+            json.rsplit_once("\"docx\":\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap(),
+        );
+        let paragraphs_before = mt_docx::Document::open(&numbered)
+            .expect("the numbered container opens")
+            .paragraphs()
+            .count();
+
+        let mut raw = format!(
+            "POST /crossref?to=latest&at=2 HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n",
+            numbered.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&numbered);
+        let response = request(&raw);
+        assert!(
+            status(&response).contains("200"),
+            "{} — {}",
+            status(&response),
+            body(&response)
+        );
+        let json = body(&response);
+        assert!(json.contains("\"bookmark\":\"ZEqnNum100000\""), "{json}");
+        let encoded = json
+            .rsplit_once("\"docx\":\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let document =
+            mt_docx::Document::open(&base64_decode(encoded)).expect("the container opens");
+        let xml = document.document_xml();
+        assert!(xml.contains(" REF ZEqnNum100000 \\h "), "{xml}");
+        assert!(
+            xml.find(" REF ZEqnNum100000 \\h ").unwrap() > xml.find("tail").unwrap(),
+            "the reference went into the second paragraph, after its text: {xml}"
+        );
+        assert_eq!(
+            document.paragraphs().count(),
+            paragraphs_before,
+            "the reference went into the named paragraph, not a new one"
+        );
+    }
+
+    #[test]
+    fn crossref_rejects_a_paragraph_after_the_document() {
+        let bytes = tiny_docx();
+        let mut raw = format!(
+            "POST /crossref?at=99 HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&bytes);
+        let response = request(&raw);
+        assert!(status(&response).contains("400"), "{}", status(&response));
+        assert!(
+            body(&response).contains("paragraph 99"),
+            "{}",
+            body(&response)
+        );
+    }
+
+    #[test]
+    fn equation_reads_an_object_by_index() {
+        let bytes = ole_docx();
+        let mut raw = format!(
+            "POST /equation?index=1 HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&bytes);
+        let response = request(&raw);
+        assert!(
+            status(&response).contains("200"),
+            "{} — {}",
+            status(&response),
+            body(&response)
+        );
+        assert!(
+            body(&response).contains("\"latex\":\"\\\\frac{a+b}{c}\""),
+            "{}",
+            body(&response)
+        );
+        let mut raw = format!(
+            "POST /equation?index=2 HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&bytes);
+        let missing = request(&raw);
+        assert!(status(&missing).contains("400"), "{}", status(&missing));
     }
 
     #[test]

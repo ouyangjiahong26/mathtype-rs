@@ -538,6 +538,111 @@ function OnCheckBridge(control) {
   });
 }
 
+// Ribbon entry: put a REF field to a numbered equation at the caret's paragraph.
+// The reference is written into the file, so the document is closed for the
+// bridge write and reopened afterwards, like the chapter and section resets.
+function OnCrossReference(control) {
+  if (inserting) return;
+  if (activating) {
+    alert('公式正在编辑器中编辑，请保存或取消后再插入交叉引用。');
+    return;
+  }
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.FullName || !doc.Path) {
+    alert('请先保存文档，再执行“交叉引用”。');
+    return;
+  }
+  var target = 'latest';
+  try {
+    var asked = window.prompt('引用第几个编号公式？（数字，或 latest 表示最近一个）', 'latest');
+    if (asked === null) return;
+    asked = (asked || '').replace(/\s/g, '');
+    if (/^\d+$/.test(asked) || asked.toLowerCase() === 'latest') target = asked;
+  } catch (e) { /* keep the default */ }
+  // The bridge edits the file on disk; unsaved WPS-side edits would be discarded.
+  var unsaved = true;
+  try { unsaved = doc.Saved === false; } catch (e0) { unsaved = false; }
+  if (unsaved) {
+    var go = false;
+    try {
+      go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n' +
+        '插入交叉引用将以磁盘上的版本为准并重新打开，未保存的修改会丢弃。继续吗？');
+    } catch (e1) { go = true; }
+    if (!go) return;
+  }
+  var para = caretParagraphIndex(app);
+  if (!para) {
+    alert('无法定位插入点，请将光标放在正文段落中再试。');
+    return;
+  }
+  var data;
+  try {
+    data = readDocumentBytes(app, doc);
+  } catch (e0b) {
+    alert('读取文档失败：' + (e0b && e0b.message ? e0b.message : e0b));
+    return;
+  }
+  var fullPath = doc.FullName;
+  inserting = true;
+  if (!closeDocumentForBridge(app, doc)) {
+    inserting = false;
+    alert('无法关闭文档，交叉引用未插入。请关闭文档后重试。');
+    return;
+  }
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', BRIDGE_BASE + '/crossref?to=' + encodeURIComponent(target) +
+    '&at=' + para, true);
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  xhr.timeout = 60000;
+  bridgeArm(xhr, function (err, response) {
+    inserting = false;
+    if (err) {
+      var failure = bridgeFailureMessage(err);
+      if (err.status === 400 && /numbered equation/.test(err.body || '')) {
+        failure = '文档里没有可用于交叉引用的编号公式。\n\n' + failure;
+      }
+      var reopened = reopenDocument(app, fullPath);
+      if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
+      alert(failure);
+      return;
+    }
+    var answer;
+    try {
+      answer = JSON.parse(response.responseText);
+    } catch (e2) {
+      var reopenedParse = reopenDocument(app, fullPath);
+      alert('交叉引用返回了无法解析的结果：' + (e2 && e2.message ? e2.message : e2) +
+        (reopenedParse ? '' : '\n\n' + closedDocumentMessage(fullPath)));
+      return;
+    }
+    if (typeof answer.docx !== 'string') {
+      var reopenedShape = reopenDocument(app, fullPath);
+      alert('交叉引用返回了意外的结果形态。' +
+        (reopenedShape ? '' : '\n\n' + closedDocumentMessage(fullPath)));
+      return;
+    }
+    try {
+      writeBinaryFile(fullPath, base64ToBinary(answer.docx));
+    } catch (e3) {
+      var reopenedWrite = reopenDocument(app, fullPath);
+      var writeFailure = '写回文档失败：' + (e3 && e3.message ? e3.message : e3);
+      if (!reopenedWrite) writeFailure += '\n\n' + closedDocumentMessage(fullPath);
+      alert(writeFailure);
+      return;
+    }
+    var reopenedAfterWrite = reopenDocument(app, fullPath);
+    var bookmark = answer.bookmark || '';
+    var message = '交叉引用已插入' + (bookmark ? '（' + bookmark + '）' : '');
+    if (!reopenedAfterWrite) {
+      alert(message + '。' + closedDocumentMessage(fullPath));
+      return;
+    }
+    console.log('[MathTypeRs] ' + message);
+  });
+  xhr.send(binaryStringToBytes(data));
+}
+
 // ---------------------------------------------------------------------------
 // Object activation ("double-click to edit") — WPS on Linux has no OLE host, so
 // the add-in asks the bridge to hand the object's equation to the desktop
@@ -1022,6 +1127,358 @@ function OnEditEquation(control) {
     return;
   }
   activateEquationObject(app, index);
+}
+
+// ---------------------------------------------------------------------------
+// Conversion and document commands: they read the selection or the whole file,
+// hand it to the bridge, and put the answer back. Every one of them reports the
+// bridge's reason instead of failing silently.
+// ---------------------------------------------------------------------------
+
+// A bridge failure keeps its own message (unreachable or HTTP status); an error
+// raised before the request is shown as it is.
+function bridgeOrLocalMessage(error) {
+  if (error && (error.unreachable || typeof error.status === 'number')) {
+    return bridgeFailureMessage(error);
+  }
+  return error && error.message ? error.message : String(error);
+}
+
+// <document directory>/<document stem><suffix>, with the host's own separator.
+function documentOutputPath(doc, suffix) {
+  var dir = doc.Path;
+  var sep = dir.indexOf('\\') >= 0 ? '\\' : '/';
+  return dir + sep + stripExtension(doc.Name) + suffix;
+}
+
+// The ordinal of the equation object the user has selected, or 0 when the
+// selection is not an equation object. Unlike selectedEquationOrdinal there is
+// no "only one object in the document" fallback: conversion commands act on the
+// selection, not on an arbitrary object.
+function selectedEquationForConversion(app) {
+  var shape = null;
+  try {
+    if (app.Selection.InlineShapes && app.Selection.InlineShapes.Count > 0) {
+      shape = app.Selection.InlineShapes.Item(1);
+    }
+  } catch (e) { shape = null; }
+  if (!shape || !isOurEquationShape(shape)) return 0;
+  return selectedEquationOrdinal(app);
+}
+
+// The LaTeX behind the selection: the selected equation object's stream when one
+// is selected, the selected text otherwise. onDone(err, latex).
+function selectionLatexSource(app, onDone) {
+  var index = selectedEquationForConversion(app);
+  if (index === 0) {
+    onDone(null, selectionLatex());
+    return;
+  }
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.FullName) {
+    onDone(new Error('请先保存文档，再转换公式。'), null);
+    return;
+  }
+  if (!confirmDiskVersion(doc, '转换公式')) {
+    onDone({ cancelled: true }, null);
+    return;
+  }
+  var data;
+  try {
+    data = readDocumentBytes(app, doc);
+  } catch (e) {
+    onDone(new Error('读取文档失败：' + (e && e.message ? e.message : e)), null);
+    return;
+  }
+  bridgePostDocument('/equation?index=' + index, data, false, function (err, text) {
+    if (err) { onDone(err, null); return; }
+    try {
+      var answer = JSON.parse(text);
+      onDone(null, answer.latex || '');
+    } catch (e) {
+      onDone(new Error('转换服务返回了无法解析的结果：' + (e && e.message ? e.message : e)), null);
+    }
+  });
+}
+
+// A ribbon command that reads the document must not run while an insert or an
+// editing session owns it: the file on disk is then mid-change or unlocked only
+// for the bridge. Silent for an insert in flight, explained for an editor session.
+function busyWithDocument(action) {
+  if (inserting) return true;
+  if (activating) {
+    alert('公式正在编辑器中编辑，请保存或取消后再' + action + '。');
+    return true;
+  }
+  return false;
+}
+
+// Ribbon entry: replace the selection with the LaTeX of the selected equation.
+function OnEquationToLatex(control) {
+  if (busyWithDocument('转换公式')) return;
+  var app = hostApp();
+  // Keep the selection's Range: the bridge round trips take time, and the user
+  // may move the caret before the answer arrives.
+  var target = null;
+  try { target = app.Selection.Range; } catch (e) { target = null; }
+  selectionLatexSource(app, function (err, latex) {
+    if (err) { if (!err.cancelled) alert(bridgeOrLocalMessage(err)); return; }
+    if (isBlank(latex)) {
+      alert('请先选中一个公式对象或 LaTeX 文本，再执行“转为 LaTeX”。');
+      return;
+    }
+    bridgePostText('from=latex&to=latex', latex, function (err2, canonical) {
+      if (err2) { alert(bridgeFailureMessage(err2)); return; }
+      try {
+        if (target && typeof target.Text === 'string') target.Text = canonical;
+        else app.Selection.Text = canonical;
+      } catch (e) {
+        alert('替换文本失败：' + (e && e.message ? e.message : e));
+      }
+    });
+  });
+}
+
+// Ribbon entry: render the selected equation and save the PNG next to the document.
+function OnExportPng(control) {
+  if (busyWithDocument('导出 PNG')) return;
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.Path || !doc.Name) {
+    alert('请先保存文档，再执行“导出 PNG”。');
+    return;
+  }
+  selectionLatexSource(app, function (err, latex) {
+    if (err) { if (!err.cancelled) alert(bridgeOrLocalMessage(err)); return; }
+    if (isBlank(latex)) {
+      alert('请先选中一个公式对象或 LaTeX 文本，再执行“导出 PNG”。');
+      return;
+    }
+    var outPath = documentOutputPath(doc, '.png');
+    bridgePostBinary('from=latex&to=png', latex, function (err2, data) {
+      if (err2) { alert(bridgeFailureMessage(err2)); return; }
+      try {
+        writeBinaryFile(outPath, data);
+      } catch (e) {
+        alert('写入 PNG 失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
+        return;
+      }
+      alert('已导出：' + outPath);
+    });
+  });
+}
+
+// Standard base64 back to a one-character-per-byte binary string.
+function base64ToBinary(text) {
+  var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  var out = [];
+  var buffer = 0;
+  var bits = 0;
+  for (var i = 0; i < text.length; i++) {
+    var ch = text.charAt(i);
+    if (ch === '=') break;
+    var value = alphabet.indexOf(ch);
+    if (value < 0) continue;
+    buffer = (buffer << 6) | value;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push(String.fromCharCode((buffer >> bits) & 0xff));
+    }
+  }
+  return out.join('');
+}
+
+// The host reads a file as one character per byte; XHR must send the bytes as a
+// typed array, or the browser would UTF-8 encode everything above 0x7f.
+function binaryStringToBytes(text) {
+  var bytes = new Uint8Array(text.length);
+  for (var i = 0; i < text.length; i++) {
+    bytes[i] = text.charCodeAt(i) & 0xff;
+  }
+  return bytes;
+}
+
+function readDocumentBytes(app, doc) {
+  return app.FileSystem.readAsBinaryString(doc.FullName);
+}
+
+// POST one document as raw bytes. `binary` selects the one-char-per-byte
+// response the HTML page needs; JSON answers come back as ordinary text.
+function bridgePostDocument(path, data, binary, onDone) {
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', BRIDGE_BASE + path, true);
+  if (binary) xhr.overrideMimeType('text/plain; charset=x-user-defined');
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  bridgeArm(xhr, function (err, response) {
+    onDone(err || null, response ? response.responseText : null);
+  });
+  xhr.send(binaryStringToBytes(data));
+}
+
+// WPS marks documents as unsaved in compatibility mode. Any command that reads
+// the file from disk works on that version, so say so before going ahead.
+function confirmDiskVersion(doc, action) {
+  var unsaved = true;
+  try { unsaved = doc.Saved === false; } catch (e) { unsaved = false; }
+  if (!unsaved) return true;
+  try {
+    return wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n' +
+      action + '将以磁盘上的版本为准，未保存的修改不会出现在结果里。继续吗？');
+  } catch (e2) {
+    return true;
+  }
+}
+
+// Ask for one of `choices`; null means the user cancelled. A host without prompt,
+// or an answer outside the list, keeps the fallback.
+function promptChoice(question, fallback, choices) {
+  try {
+    var asked = window.prompt(question, fallback);
+    if (asked === null) return null;
+    asked = (asked || '').replace(/\s/g, '').toLowerCase();
+    return choices.indexOf(asked) >= 0 ? asked : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+// Ribbon entry: number every equation of the document into a separate copy.
+function OnNumberEquations(control) {
+  if (busyWithDocument('设置公式编号')) return;
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
+    alert('请先保存文档，再执行“公式编号设置”。');
+    return;
+  }
+  var style = promptChoice(
+    '编号格式：plain（纯序号）/ chapter（章.序号）/ section（章.节.序号）/ paragraph（按标题重排）',
+    'plain',
+    ['plain', 'chapter', 'section', 'paragraph']
+  );
+  if (style === null) return;
+  if (!confirmDiskVersion(doc, '公式编号设置')) return;
+  var data;
+  try {
+    data = readDocumentBytes(app, doc);
+  } catch (e) {
+    alert('读取文档失败：' + (e && e.message ? e.message : e));
+    return;
+  }
+  var outPath = documentOutputPath(doc, '-numbered.docx');
+  bridgePostDocument('/number?style=' + style + '&side=right', data, false,
+    function (err, text) {
+    if (err) { alert(bridgeFailureMessage(err)); return; }
+    var answer;
+    try {
+      answer = JSON.parse(text);
+    } catch (e) {
+      alert('编号返回了无法解析的结果：' + (e && e.message ? e.message : e));
+      return;
+    }
+    if (typeof answer.docx !== 'string') {
+      alert('编号返回了意外的结果形态。');
+      return;
+    }
+    try {
+      writeBinaryFile(outPath, base64ToBinary(answer.docx));
+    } catch (e) {
+      alert('写入编号后的文档失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
+      return;
+    }
+    alert('已为 ' + (answer.count || 0) + ' 个公式编号（' + style + ' 格式）。\n' +
+      '已另存为：' + outPath + '\n' +
+      '编号是 Word 域：在宿主里全选后按 F9 更新域即可重排。');
+  });
+}
+
+// Ribbon entry: convert every equation of the document into a separate copy.
+function OnBatchConvert(control) {
+  if (busyWithDocument('批量转换')) return;
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
+    alert('请先保存文档，再执行“批量转换”。');
+    return;
+  }
+  var format = promptChoice(
+    '目标格式：latex / mathml / omath / png',
+    'omath',
+    ['latex', 'mathml', 'omath', 'png']
+  );
+  if (format === null) return;
+  if (!confirmDiskVersion(doc, '批量转换')) return;
+  var data;
+  try {
+    data = readDocumentBytes(app, doc);
+  } catch (e) {
+    alert('读取文档失败：' + (e && e.message ? e.message : e));
+    return;
+  }
+  var outPath = documentOutputPath(doc, '-converted.docx');
+  bridgePostDocument('/batch?to=' + format + '&mode=replace', data, false,
+    function (err, text) {
+    if (err) { alert(bridgeFailureMessage(err)); return; }
+    var answer;
+    try {
+      answer = JSON.parse(text);
+    } catch (e) {
+      alert('批量转换返回了无法解析的结果：' + (e && e.message ? e.message : e));
+      return;
+    }
+    var report = answer.report || {};
+    if (report.mode !== 'replace' || typeof answer.docx !== 'string') {
+      alert('批量转换返回了意外的结果形态。');
+      return;
+    }
+    try {
+      writeBinaryFile(outPath, base64ToBinary(answer.docx));
+    } catch (e) {
+      alert('写入转换后的文档失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
+      return;
+    }
+    var failures = report.failures || [];
+    var summary = '批量转换完成：共 ' + (report.total || 0) + ' 个，成功 ' +
+      (report.succeeded || 0) + '，失败 ' + failures.length + '。\n' +
+      '已另存为：' + outPath;
+    for (var i = 0; i < failures.length && i < 5; i++) {
+      summary += '\n  #' + failures[i].index + ' ' + failures[i].location + '：' + failures[i].error;
+    }
+    if (failures.length > 5) summary += '\n  …（其余见转换服务日志）';
+    summary += '\n注意：整篇文档级转换。原文档未被修改。';
+    alert(summary);
+  });
+}
+
+// Ribbon entry: export the whole document as one self-contained web page.
+function OnExportHtml(control) {
+  if (busyWithDocument('导出网页')) return;
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
+    alert('请先保存文档，再执行“导出网页”。');
+    return;
+  }
+  if (!confirmDiskVersion(doc, '导出网页')) return;
+  var data;
+  try {
+    data = readDocumentBytes(app, doc);
+  } catch (e) {
+    alert('读取文档失败：' + (e && e.message ? e.message : e));
+    return;
+  }
+  var outPath = documentOutputPath(doc, '.html');
+  bridgePostDocument('/export-html', data, true, function (err, html) {
+    if (err) { alert(bridgeFailureMessage(err)); return; }
+    try {
+      writeBinaryFile(outPath, html);
+    } catch (e) {
+      alert('写入网页失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
+      return;
+    }
+    alert('已导出：' + outPath);
+  });
 }
 
 // Where WPS exposes them, hook the document events: a double click edits the
