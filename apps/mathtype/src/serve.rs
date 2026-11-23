@@ -284,7 +284,7 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
         ("POST", "/compose") => compose(&mut stream, &query, &request.body),
         ("POST", "/objectize") => objectize(&mut stream, &query, &request.body),
         ("POST", "/break") => break_at(&mut stream, &query, &request.body),
-        ("POST", "/clipboard") => clipboard_write(&mut stream, &query, &request.body),
+        ("POST", "/clipboard/write") => clipboard_write(&mut stream, &query, &request.body),
         ("GET", _) | ("POST", _) => respond(&mut stream, 404, "text/plain", "unknown path"),
         _ => respond(&mut stream, 405, "text/plain", "method not allowed"),
     }?;
@@ -1842,6 +1842,26 @@ mod tests {
     #[test]
     fn unknown_path_is_rejected() {
         let response = request(b"POST /nope HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
+        assert!(status(&response).contains("404"), "{}", status(&response));
+    }
+
+    #[test]
+    fn clipboard_write_path_reaches_the_handler() {
+        // An empty body stops short of the clipboard itself; reaching the handler's own
+        // 400 proves the route, not a 404 from the unknown-path branch.
+        let response =
+            request(b"POST /clipboard/write HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
+        assert!(status(&response).contains("400"), "{}", status(&response));
+        assert_eq!(
+            body(&response),
+            "the body must carry LaTeX, or give ?path=&index="
+        );
+    }
+
+    #[test]
+    fn the_old_clipboard_path_is_not_routed() {
+        let response =
+            request(b"POST /clipboard HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
         assert!(status(&response).contains("404"), "{}", status(&response));
     }
 

@@ -32,6 +32,17 @@ function ribbonGroups() {
   return groups;
 }
 
+// The bridge's route table is the contract the add-in posts to: a path missing
+// there is answered 404, and the ribbon command fails at runtime.
+function bridgeRoutePaths() {
+  const serve = fs.readFileSync(path.join(__dirname, '..', 'mathtype', 'src', 'serve.rs'), 'utf8');
+  const paths = [];
+  const pattern = /\("(?:GET|POST)", "([^"]+)"\)/g;
+  let match;
+  while ((match = pattern.exec(serve))) paths.push(match[1]);
+  return paths;
+}
+
 // A host whose document records whether it was closed when the bridge request
 // was sent, so the test can tell "close before write" from "write while open".
 function makeHost() {
@@ -1410,6 +1421,24 @@ test('every ribbon button resolves to a 32x32 icon file', () => {
   assert.deepStrictEqual([...new Set(used)].sort(), [...iconNames].sort());
   const onDisk = fs.readdirSync(path.join(__dirname, 'images')).filter((f) => f.endsWith('.png')).map((f) => `images/${f}`);
   assert.deepStrictEqual(onDisk.sort(), [...iconNames].sort());
+});
+
+test('copying an equation posts to a path the bridge routes', async () => {
+  const host = makeHost();
+  let requested = null;
+  const context = load(host, (url) => {
+    if (url.indexOf('/clipboard') >= 0) requested = url;
+    return { status: 200, body: '{"ok":true,"latex":"x"}' };
+  });
+  context.OnCopyEquation(null);
+  assert.ok(requested, 'the copy command sends a request');
+  const pathname = requested.replace(/^http:\/\/[^/]+/, '').split('?')[0];
+  assert.ok(
+    bridgeRoutePaths().includes(pathname),
+    `${pathname} is not in the bridge route table: ${bridgeRoutePaths().join(', ')}`
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(host.state.alerts, []);
 });
 
 test('the health check reports the installed add-in version', async () => {
