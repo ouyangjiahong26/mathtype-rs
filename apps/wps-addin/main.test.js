@@ -50,10 +50,16 @@ function makeHost() {
     writes: [],
     removed: [],
     writeFails: null,
+    selected: 0,
   };
   const equationShape = {
     OLEFormat: { ProgID: 'Equation.DSMT4' },
-    Range: { Start: 5 },
+    Range: {
+      Start: 5,
+      Select() {
+        state.selected += 1;
+      },
+    },
   };
   const doc = {
     FullName: 'C:\\docs\\locked.docx',
@@ -134,6 +140,24 @@ function makeHost() {
 }
 
 function load(host, respond, sourceOverride) {
+  // Requests a test holds open: a live edit session needs /activate pending while the
+  // poll and the write-back happen.
+  const pending = [];
+  function deliver(xhr, answer) {
+    if (answer.network) {
+      // A network failure fires readystatechange with status 0 before `error`.
+      xhr.status = 0;
+      xhr.responseText = '';
+      xhr.readyState = 4;
+      xhr.onreadystatechange();
+      if (xhr.onerror) xhr.onerror();
+      return;
+    }
+    xhr.status = answer.status;
+    xhr.responseText = answer.body;
+    xhr.readyState = 4;
+    xhr.onreadystatechange();
+  }
   const context = {
     window: { Application: host.app },
     wps: host.wps,
@@ -143,32 +167,32 @@ function load(host, respond, sourceOverride) {
       host.state.alerts.push(message);
     },
     setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id),
     XMLHttpRequest: class {
       open(method, url) {
         this.url = url;
       }
       setRequestHeader() {}
+      overrideMimeType() {}
       send() {
-        setImmediate(() => {
-          const answer = respond(this.url);
-          if (answer.network) {
-            // A network failure fires readystatechange with status 0 before `error`.
-            this.status = 0;
-            this.responseText = '';
-            this.readyState = 4;
-            this.onreadystatechange();
-            if (this.onerror) this.onerror();
-            return;
-          }
-          this.status = answer.status;
-          this.responseText = answer.body;
-          this.readyState = 4;
-          this.onreadystatechange();
-        });
+        const answer = respond(this.url);
+        if (answer && answer.defer) {
+          pending.push({ url: this.url, xhr: this });
+          return;
+        }
+        setImmediate(() => deliver(this, answer));
       }
     },
   };
   vm.runInNewContext(sourceOverride || source, context);
+  // Answer every open request whose URL contains `pattern`.
+  context.__release = (pattern, answer) => {
+    for (let i = pending.length - 1; i >= 0; i--) {
+      if (pending[i].url.indexOf(pattern) < 0) continue;
+      const xhr = pending.splice(i, 1)[0].xhr;
+      setImmediate(() => deliver(xhr, answer));
+    }
+  };
   return context;
 }
 
@@ -432,6 +456,7 @@ function activateResponder(host, answer, onActivate) {
     if (url.indexOf('/activate') >= 0) {
       host.state.activateUrl = url;
       host.state.activateSawClosed = host.state.closed;
+      host.state.selectedAtActivate = host.state.selected;
       host.state.activatePath = parameterFrom(url, 'path');
       if (onActivate) onActivate(host.state.activatePath);
       return answer;
@@ -780,6 +805,7 @@ test('keeps the edited copy and names it when the write-back fails', async () =>
 
 test('keeps the copy and the document open when the write-back confirmation is declined', async () => {
   const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
   host.wps.confirm = () => {
     host.state.confirmed += 1;
     return false;
@@ -788,6 +814,7 @@ test('keeps the copy and the document open when the write-back confirmation is d
     host,
     activateResponder(host, { status: 200, body: '{"ok":true}' }, (copy) => {
       host.state.files[copy] = 'EDITED';
+      host.app.ActiveDocument.Saved = false;
     })
   );
   context.activateEquationObject(host.app, 1);
@@ -840,6 +867,444 @@ test('tells the user the equation was saved when the document cannot be reopened
   assert.match(host.state.alerts[0], /公式已更新/);
   assert.match(host.state.alerts[0], /C:\\docs\\locked\.docx/);
   assert.doesNotMatch(host.state.alerts[0], /服务器错误/);
+});
+
+// A bridge that keeps one edit session open while it publishes saves. The test calls
+// `__release('/activate', ...)` when the session ends.
+function liveSessionResponder(host, session) {
+  return (url) => {
+    if (url.indexOf('/activate') >= 0) {
+      host.state.activateUrl = url;
+      host.state.activateSawClosed = host.state.closed;
+      host.state.selectedAtActivate = host.state.selected;
+      host.state.activatePath = parameterFrom(url, 'path');
+      host.state.activateToken = parameterFrom(url, 'token');
+      return { defer: true };
+    }
+    if (url.indexOf('/session/document') >= 0) {
+      const revision = Number(parameterFrom(url, 'revision'));
+      if (session.conflicts && session.conflicts[revision]) {
+        return { status: 409, body: 'that revision is no longer available' };
+      }
+      const body = session.documents[revision];
+      if (body === undefined) {
+        return { status: 409, body: 'that revision is no longer available' };
+      }
+      return { status: 200, body };
+    }
+    if (url.indexOf('/session') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({
+          revision: session.revision,
+          active: true,
+          cancelled: false,
+          error: null,
+        }),
+      };
+    }
+    return { status: 200, body: '{"ok":true}' };
+  };
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Wait for a condition the polling code reaches after a chain of timers and requests.
+async function waitFor(check, timeout = 2000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (check()) return true;
+    await sleep(5);
+  }
+  return check();
+}
+
+test('selects the object when the edit starts', async () => {
+  const host = makeHost();
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true,"revision":1}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+    })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.ok(host.state.selectedAtActivate >= 1, 'the object is selected before the request');
+  assert.ok(host.state.selected >= 2, 'the object is selected again after the write-back');
+});
+
+test('writes a save back while the editing session is still running', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const session = { revision: 1, documents: { 1: 'FIRST-SAVE' } };
+  const context = load(host, liveSessionResponder(host, session));
+  context.SESSION_POLL_MS = 1;
+  context.activateEquationObject(host.app, 1);
+  await flush();
+  try {
+    assert.ok(
+      await waitFor(() => originalWrites(host).length >= 1),
+      'the save never reached the document'
+    );
+
+    assert.deepStrictEqual(originalWrites(host), [
+      { path: 'C:\\docs\\locked.docx', data: 'FIRST-SAVE', closed: true },
+    ]);
+    assert.strictEqual(host.state.reopened, 1, 'the document is reopened at once');
+    assert.strictEqual(host.state.closed, false, 'the document is open again');
+    assert.strictEqual(host.state.activateSawClosed, false, 'the request was sent with it open');
+    assert.match(host.state.activateToken, /^mathtype-rs-\d+$/);
+    assert.deepStrictEqual(host.state.alerts, []);
+  } finally {
+    context.__release('/activate', { status: 200, body: '{"ok":true,"revision":1}' });
+    await flush();
+  }
+
+  assert.strictEqual(originalWrites(host).length, 1, 'the final revision is already written');
+  assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('keeps polling when the first poll overtakes the session registration', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const session = { revision: 1, documents: { 1: 'FIRST-SAVE' } };
+  const answer = liveSessionResponder(host, session);
+  let polls = 0;
+  const context = load(host, (url) => {
+    if (url.indexOf('/session?') >= 0) {
+      polls += 1;
+      if (polls === 1) return { status: 404, body: 'unknown session' };
+    }
+    return answer(url);
+  });
+  context.SESSION_POLL_MS = 1;
+  context.activateEquationObject(host.app, 1);
+  await flush();
+  try {
+    assert.ok(
+      await waitFor(() => originalWrites(host).length >= 1),
+      'the save never reached the document after the first poll missed the session'
+    );
+    assert.ok(polls >= 2, 'the poll is retried');
+    assert.deepStrictEqual(originalWrites(host).map((write) => write.data), ['FIRST-SAVE']);
+  } finally {
+    context.__release('/activate', { status: 200, body: '{"ok":true,"revision":1}' });
+    await flush();
+  }
+});
+
+test('writes each save back in order and keeps the latest', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const session = { revision: 1, documents: { 1: 'FIRST-SAVE' } };
+  const context = load(host, liveSessionResponder(host, session));
+  context.SESSION_POLL_MS = 1;
+  context.activateEquationObject(host.app, 1);
+  await flush();
+  try {
+    assert.ok(await waitFor(() => originalWrites(host).length >= 1), 'the first save was missed');
+    session.revision = 2;
+    session.documents[2] = 'SECOND-SAVE';
+    assert.ok(await waitFor(() => originalWrites(host).length >= 2), 'the second save was missed');
+
+    assert.deepStrictEqual(
+      originalWrites(host).map((write) => write.data),
+      ['FIRST-SAVE', 'SECOND-SAVE']
+    );
+    assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'SECOND-SAVE');
+    assert.deepStrictEqual(host.state.alerts, []);
+  } finally {
+    context.__release('/activate', { status: 200, body: '{"ok":true,"revision":2}' });
+    await flush();
+  }
+});
+
+test('keeps a save the editor made before closing without saving', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const session = { revision: 1, documents: { 1: 'SAVED' } };
+  const context = load(host, liveSessionResponder(host, session));
+  context.SESSION_POLL_MS = 1;
+  context.activateEquationObject(host.app, 1);
+  await flush();
+  try {
+    assert.ok(
+      await waitFor(() => originalWrites(host).length >= 1),
+      'the save never reached the document'
+    );
+  } finally {
+    context.__release('/activate', { status: 200, body: '{"cancelled":true,"revision":1}' });
+    await flush();
+    await sleep(10);
+  }
+
+  assert.deepStrictEqual(originalWrites(host).map((write) => write.data), ['SAVED']);
+  assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
+  assert.deepStrictEqual(host.state.alerts, [], 'an explicit save is not an error');
+});
+
+test('keeps the copy when a stopped session ends with an unreadable status', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  host.app.Documents.Open = () => {
+    throw new Error('cannot reopen');
+  };
+  const session = { revision: 1, documents: { 1: 'FIRST-SAVE' } };
+  const answer = liveSessionResponder(host, session);
+  let statusFails = false;
+  const context = load(host, (url) => {
+    if (url.indexOf('/activate') >= 0) {
+      host.state.activatePath = parameterFrom(url, 'path');
+      return { defer: true };
+    }
+    if (statusFails && url.indexOf('/session') >= 0) {
+      return { status: 500, body: 'the bridge restarted' };
+    }
+    return answer(url);
+  });
+  context.SESSION_POLL_MS = 1;
+  context.activateEquationObject(host.app, 1);
+  await flush();
+  try {
+    assert.ok(
+      await waitFor(() => host.state.alerts.length >= 1),
+      'the reopen failure was never reported'
+    );
+    statusFails = true;
+  } finally {
+    context.__release('/activate', {
+      status: 500,
+      body: 'the editor exited with exit status: 1; nothing was changed',
+    });
+    await flush();
+  }
+  assert.ok(
+    await waitFor(() => host.state.alerts.length >= 2),
+    'the failed session was never reported'
+  );
+  assert.ok(!host.state.removed.includes(host.state.activatePath), 'the copy is kept');
+  assert.ok(
+    host.state.alerts[1].includes(host.state.activatePath),
+    'the error names the copy it keeps'
+  );
+});
+
+test('writes the newer revision when the fetched one was replaced', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const session = {
+    revision: 1,
+    documents: { 1: 'FIRST-SAVE', 2: 'SECOND-SAVE' },
+    conflicts: { 1: true },
+  };
+  let fetches = 0;
+  const answer = liveSessionResponder(host, session);
+  const context = load(host, (url) => {
+    if (url.indexOf('/session/document') >= 0) fetches += 1;
+    return answer(url);
+  });
+  context.SESSION_POLL_MS = 1;
+  context.activateEquationObject(host.app, 1);
+  await flush();
+  try {
+    assert.ok(await waitFor(() => fetches >= 1), 'the first revision was fetched');
+    session.revision = 2;
+    assert.ok(
+      await waitFor(() => originalWrites(host).length >= 1),
+      'the newer save was never written'
+    );
+    assert.deepStrictEqual(originalWrites(host).map((write) => write.data), ['SECOND-SAVE']);
+  } finally {
+    context.__release('/activate', { status: 200, body: '{"ok":true,"revision":2}' });
+    await flush();
+  }
+});
+
+test('writes the last published save when the session ends with an error', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const session = { revision: 1, documents: { 1: 'SAVED' } };
+  const answer = liveSessionResponder(host, session);
+  const context = load(host, (url) => {
+    if (url.indexOf('/activate') >= 0) {
+      host.state.activatePath = parameterFrom(url, 'path');
+      return { status: 500, body: 'the editor exited with exit status: 1; nothing was changed' };
+    }
+    return answer(url);
+  });
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.ok(
+    await waitFor(() => originalWrites(host).length >= 1),
+    'the published save never reached the document'
+  );
+  assert.deepStrictEqual(originalWrites(host).map((write) => write.data), ['SAVED']);
+  assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /服务器错误/);
+});
+
+test('writes the last save at the end when the poll did not fetch it', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true,"revision":1}' }, (copy) => {
+      host.state.files[copy] = 'EDITED';
+    })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.deepStrictEqual(originalWrites(host), [
+    { path: 'C:\\docs\\locked.docx', data: 'EDITED', closed: true },
+  ]);
+  assert.strictEqual(host.state.reopened, 1);
+  assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
+});
+
+test('stops writing when the document cannot be reopened for a save', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  host.app.Documents.Open = () => {
+    throw new Error('cannot reopen');
+  };
+  const session = { revision: 1, documents: { 1: 'FIRST-SAVE' } };
+  const context = load(host, liveSessionResponder(host, session));
+  context.SESSION_POLL_MS = 1;
+  context.activateEquationObject(host.app, 1);
+  await flush();
+  try {
+    assert.ok(
+      await waitFor(() => originalWrites(host).length >= 1),
+      'the save never reached the file'
+    );
+    assert.strictEqual(host.state.reopened, 0);
+    assert.ok(!host.state.removed.includes(host.state.activatePath), 'the copy is kept');
+    assert.strictEqual(host.state.alerts.length, 1);
+    assert.match(host.state.alerts[0], /公式已更新/);
+    assert.match(host.state.alerts[0], /C:\\docs\\locked\.docx/);
+    assert.ok(host.state.alerts[0].includes(host.state.activatePath), 'the alert names the copy');
+
+    session.revision = 2;
+    session.documents[2] = 'SECOND-SAVE';
+    await sleep(80);
+    assert.strictEqual(originalWrites(host).length, 1, 'no further write without a document');
+  } finally {
+    context.__release('/activate', { status: 200, body: '{"ok":true,"revision":2}' });
+    await flush();
+    await sleep(10);
+  }
+  assert.strictEqual(host.state.alerts.length, 2, 'the end names the unwritten save');
+  assert.match(host.state.alerts[1], /未写回的保存/);
+  assert.ok(host.state.alerts[1].includes(host.state.activatePath), 'the copy is named again');
+});
+
+test('writes the last save from the copy when a live fetch fails', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const session = { revision: 1, documents: { 1: 'FIRST-SAVE' } };
+  const answer = liveSessionResponder(host, session);
+  const context = load(host, (url) => {
+    if (url.indexOf('/session/document') >= 0) {
+      return { status: 500, body: 'cannot serve that save' };
+    }
+    return answer(url);
+  });
+  context.SESSION_POLL_MS = 1;
+  context.activateEquationObject(host.app, 1);
+  await flush();
+  await sleep(20);
+  // The bridge still writes the finished document to the copy the add-in names.
+  host.state.files[host.state.activatePath] = 'EDITED';
+
+  context.__release('/activate', { status: 200, body: '{"ok":true,"revision":1}' });
+  await flush();
+  assert.ok(
+    await waitFor(() => originalWrites(host).length >= 1),
+    'the copy was never written back after the fetch failed'
+  );
+
+  assert.deepStrictEqual(originalWrites(host), [
+    { path: 'C:\\docs\\locked.docx', data: 'EDITED', closed: true },
+  ]);
+  assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('keeps the copy when the last save cannot be fetched after a cancel', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const session = { revision: 1, documents: { 1: 'FIRST-SAVE' } };
+  const answer = liveSessionResponder(host, session);
+  const context = load(host, (url) => {
+    if (url.indexOf('/session/document') >= 0) {
+      return { status: 500, body: 'cannot serve that save' };
+    }
+    return answer(url);
+  });
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  // No poll ran before the session ended, so the explicit save is flushed at the end.
+  context.__release('/activate', { status: 200, body: '{"cancelled":true,"revision":1}' });
+  await flush();
+  await sleep(10);
+
+  assert.deepStrictEqual(originalWrites(host), []);
+  assert.ok(!host.state.removed.includes(host.state.activatePath), 'the copy is kept');
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /未能写回/);
+  assert.ok(host.state.alerts[0].includes(host.state.activatePath), 'the alert names the copy');
+});
+
+test('asks once when the document was already unsaved, then saves without asking again', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  const session = { revision: 1, documents: { 1: 'FIRST-SAVE' } };
+  const context = load(host, liveSessionResponder(host, session));
+  context.SESSION_POLL_MS = 1;
+  context.activateEquationObject(host.app, 1);
+  await flush();
+  try {
+    assert.strictEqual(host.state.confirmed, 1, 'the unsaved state is confirmed at the start');
+    assert.ok(
+      await waitFor(() => originalWrites(host).length >= 1),
+      'the save never reached the document'
+    );
+    assert.strictEqual(host.state.confirmed, 1, 'compatibility mode does not ask on every save');
+  } finally {
+    context.__release('/activate', { status: 200, body: '{"ok":true,"revision":1}' });
+    await flush();
+  }
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('does not start the edit when the unsaved-changes confirmation is declined', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.strictEqual(requests, 0, 'no bridge request was sent');
+  assert.strictEqual(host.state.selected, 0, 'the session never started');
+  assert.strictEqual(host.state.closed, false);
+  assert.deepStrictEqual(host.state.alerts, []);
 });
 
 test('starts the edit only after the double-click event has returned', async () => {
