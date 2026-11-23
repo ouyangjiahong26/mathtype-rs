@@ -175,7 +175,7 @@ try {
     Test-It 'the chapter break carries a SEQ MTChap field' ($chapFields.Count -ge 1) ("fields=" + $document.Fields.Count)
     $message = $addinObject.InsertCrossReference()
     Write-Host ("message: " + $message)
-    $refFields = @($document.Fields | Where-Object { $_.Code.Text -match 'REF _RefMTEq' })
+    $refFields = @($document.Fields | Where-Object { $_.Code.Text -match 'REF ZEqnNum' })
     Test-It 'the cross-reference carries a REF field' ($refFields.Count -ge 1) ("fields=" + $document.Fields.Count)
 }
 catch {

@@ -53,7 +53,7 @@ MathType 的功能面与文档互通能力。
 | 公式库 (formula library) | 用户数据目录下可检索、可插入的命名公式集 | `apps/mathtype/src/library.rs` |
 | 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，由 Word SEQ 域生成，更新域即重排。域码分两条路径：加载项按 `label_field_codes` 插真实域，公式计数域自行递增。文档级 XML 先写隐藏索引 `SEQ MTEqn \h`，可见域用 `\c` 重复该计数。`mathtype docx` 的版式阶段用后者，按预设的样式与起始值编号，`\tag` 保留为字面编号 | `mt-numbering`、`mt-docx-layout` |
 | 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零。版式阶段把复位写进 MathType 公式节，加载项写纯复位域段落 | `mt-numbering` |
-| 交叉引用 (cross-reference) | 指向编号书签 `_RefMTEqN` 的 REF 域（\h 超链接），编号变化后更新域同步 | `mt-numbering` |
+| 交叉引用 (cross-reference) | 指向编号书签的 REF 域（\h 超链接），编号变化后更新域同步。书签名是 `ZEqnNum` 加六位数字，位于 `MACROBUTTON MTPlaceRef` 域显示内、包住可见编号与圆括号，MathType 更新公式编号时只在这个范围内恢复书签 | `mt-numbering` |
 
 ## 相关文档
 

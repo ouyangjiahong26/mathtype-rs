@@ -11,9 +11,9 @@ use std::ops::Range;
 
 use mt_docx::{Block, Document, DocxError, Paragraph};
 use mt_numbering::{
-    BOOKMARK_PREFIX, NumberStyle, bookmark_runs, bookmark_watermarks,
-    ensure_equation_section_style, equation_section_paragraph, equation_start_paragraph,
-    numbering_field_runs_at, reference_code,
+    NumberStyle, bookmark_name, bookmark_runs, bookmark_watermarks,
+    bookmarked_numbering_field_runs_at, ensure_equation_section_style, equation_section_paragraph,
+    equation_start_paragraph, next_bookmark_number, reference_code,
 };
 
 use crate::preset::{
@@ -131,7 +131,7 @@ pub fn apply_with_equations(
     if preset.equation.numbering != EquationNumbering::Plain {
         ensure_equation_section_style(document)?;
     }
-    let mut numbering = NumberingState::new(preset, equations, max_id + 1, last_bookmark);
+    let mut numbering = NumberingState::new(preset, equations, &xml, max_id + 1, last_bookmark);
     let body = build_body(&plan, preset, &mut numbering)?;
     let body = rewrite_references(&body, &numbering.references)?;
     let (content_start, content_end, sect_pr) = body_ranges(&xml)?;
@@ -281,12 +281,8 @@ fn paragraph_data(paragraph: &Paragraph, xml: &str) -> ParagraphData {
 
 /// One equation's number as the layout writes it.
 struct NumberedDisplay {
-    /// The bookmark cross-references point at.
-    bookmark: String,
-    /// The bookmark id.
-    id: i32,
-    /// The field or literal that shows the number.
-    inner: String,
+    /// The field or literal that shows the number, bookmark included.
+    markup: String,
 }
 
 /// Where a cross-reference marker points.
@@ -305,9 +301,11 @@ struct NumberingState<'a> {
     start: usize,
     /// The source's description of each display equation.
     equations: &'a [EquationSpec],
+    /// The document's XML before the rebuild, read for the names its bookmarks already use.
+    xml: &'a str,
     /// How many descriptions have been consumed.
     index: usize,
-    /// The next `_RefMTEqN` suffix.
+    /// The next `ZEqnNum` number.
     bookmark_index: usize,
     /// The next free bookmark id.
     next_id: i32,
@@ -325,6 +323,7 @@ impl<'a> NumberingState<'a> {
     fn new(
         preset: &DocumentPreset,
         equations: &'a [EquationSpec],
+        xml: &'a str,
         next_id: i32,
         bookmark_index: usize,
     ) -> Self {
@@ -333,6 +332,7 @@ impl<'a> NumberingState<'a> {
             style: number_style(preset.equation.numbering),
             start,
             equations,
+            xml,
             index: 0,
             bookmark_index,
             next_id,
@@ -377,14 +377,16 @@ impl<'a> NumberingState<'a> {
                 return None;
             }
         }
-        let (inner, cached) = match &spec.tag {
+        self.bookmark_index = next_bookmark_number(self.xml, self.bookmark_index);
+        let bookmark = bookmark_name(self.bookmark_index);
+        let id = self.next_id;
+        self.next_id += 1;
+        let (markup, cached) = match &spec.tag {
             Some(tag) => {
                 let number = format!("({tag})");
                 let text = xml::escape_text(&number);
-                (
-                    format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>"),
-                    number,
-                )
+                let run = format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>");
+                (bookmark_runs(&bookmark, id, &run), number)
             }
             None => {
                 let equation = self.equation;
@@ -401,16 +403,17 @@ impl<'a> NumberingState<'a> {
                         format!("({chapter_number}.{section_number}.{equation})")
                     }
                 };
-                (
-                    numbering_field_runs_at(self.style, chapter_number, section_number, equation),
-                    cached,
-                )
+                let markup = bookmarked_numbering_field_runs_at(
+                    self.style,
+                    chapter_number,
+                    section_number,
+                    equation,
+                    &bookmark,
+                    id,
+                );
+                (markup, cached)
             }
         };
-        self.bookmark_index += 1;
-        let bookmark = format!("{BOOKMARK_PREFIX}{}", self.bookmark_index);
-        let id = self.next_id;
-        self.next_id += 1;
         if let Some(label) = &spec.label {
             self.references.insert(
                 label.clone(),
@@ -420,11 +423,7 @@ impl<'a> NumberingState<'a> {
                 },
             );
         }
-        Some(NumberedDisplay {
-            bookmark,
-            id,
-            inner,
-        })
+        Some(NumberedDisplay { markup })
     }
 }
 
@@ -978,9 +977,8 @@ fn format_paragraph(
             number: Some(number),
         } => {
             edits.push((content_start..content_start, tab_run(preset)));
-            let markup = bookmark_runs(&number.bookmark, number.id, &number.inner);
             let mut fragment = tab_run(preset);
-            fragment.push_str(&styled_runs(&markup, preset));
+            fragment.push_str(&styled_runs(&number.markup, preset));
             edits.push((root.close_start..root.close_start, fragment));
         }
         _ => {}

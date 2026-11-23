@@ -26,8 +26,11 @@
 //!   chapter/section, and MathType's own number insertion in the host takes the same counters.
 //!   The plain reset paragraph of [`break_paragraph`] carries the same SEQ resets for hosts
 //!   that only insert fields.
-//! * **Cross-reference** — `REF <bookmark> \h` on the `_RefMTEqN` bookmark wrapped around each
-//!   number, `\h` making it a live hyperlink; updating fields refreshes the text.
+//! * **Cross-reference** — `REF <bookmark> \h` on the `ZEqnNum` bookmark wrapping each number,
+//!   `\h` making it a live hyperlink; updating fields refreshes the text. The bookmark sits
+//!   inside the `MACROBUTTON MTPlaceRef` display, around the visible label and its parentheses,
+//!   which is where MathType keeps it: its renumbering command deletes and rebuilds the display
+//!   and only bookmarks inside that range survive.
 //!
 //! The style and side choices persist as a hidden run inside the `MTNumberSettings` bookmark at
 //! the head of the document — plain Word content, so it survives any host's resave (a custom
@@ -54,8 +57,13 @@ const CHAPTER_COUNTER: &str = "MTChap";
 const SECTION_COUNTER: &str = "MTSec";
 /// The macrobutton wrapper that carries each number, as in the issue.
 const PLACE_MACRO: &str = "MTPlaceRef";
-/// Prefix of the bookmark wrapped around each number; cross-references point at it.
-pub const BOOKMARK_PREFIX: &str = "_RefMTEq";
+/// Prefix of the bookmark around each number; cross-references point at it. MathType names
+/// these `ZEqnNum` followed by six digits.
+pub const BOOKMARK_PREFIX: &str = "ZEqnNum";
+/// First number MathType gives a `ZEqnNum` bookmark.
+pub const BOOKMARK_NUMBER_MIN: usize = 100_000;
+/// Last number MathType gives a `ZEqnNum` bookmark.
+pub const BOOKMARK_NUMBER_MAX: usize = 999_999;
 /// Name of the bookmark that carries the persisted settings.
 const SETTINGS_BOOKMARK: &str = "MTNumberSettings";
 /// Where the number's tab stop sits: the right margin of an A4 page with 3 cm side margins,
@@ -350,12 +358,47 @@ pub fn numbering_field_runs_at(
     section: usize,
     equation: usize,
 ) -> String {
+    field_runs_with(
+        style,
+        &cached_numbers(style, chapter, section, equation),
+        None,
+    )
+}
+
+/// The same field with the cross-reference bookmark inside the `MACROBUTTON` display, wrapping
+/// the visible label and its parentheses.
+///
+/// This is MathType's own position. Its renumbering command selects the label fields and the
+/// character after them, deletes the old number, and restores the bookmarks found in that
+/// range, so a bookmark around the whole field is lost on every update.
+pub fn bookmarked_numbering_field_runs_at(
+    style: NumberStyle,
+    chapter: usize,
+    section: usize,
+    equation: usize,
+    bookmark: &str,
+    id: i32,
+) -> String {
+    field_runs_with(
+        style,
+        &cached_numbers(style, chapter, section, equation),
+        Some((bookmark, id)),
+    )
+}
+
+/// The field runs shared by both spellings; `bookmark` wraps the label when given.
+fn field_runs_with(style: NumberStyle, numbers: &[usize], bookmark: Option<(&str, i32)>) -> String {
+    let label = label_runs(style, numbers);
+    let label = match bookmark {
+        Some((name, id)) => bookmark_runs(name, id, &label),
+        None => label,
+    };
     format!(
         "{}{}{}{}{}",
         fldchar("begin"),
         instr_run(&format!(" MACROBUTTON {PLACE_MACRO} ")),
         field_runs(&format!(" {} ", index_field_code(style)), "1", true),
-        label_runs(style, &cached_numbers(style, chapter, section, equation)),
+        label,
         fldchar("end")
     )
 }
@@ -402,7 +445,7 @@ pub fn tabs_paragraph_properties(side: Side) -> String {
     format!("<w:pPr>{}</w:pPr>", tabs_properties(side))
 }
 
-/// Equation, tab, and number as run-level markup, the number wrapped in its bookmark.
+/// Equation, tab, and number as run-level markup, the number carrying its bookmark.
 ///
 /// `math_xml` is a whole `m:oMath` element, as `mt_omml::write` produces.
 pub fn numbered_inline(
@@ -412,7 +455,7 @@ pub fn numbered_inline(
     bookmark: &str,
     id: i32,
 ) -> String {
-    let number = bookmark_runs(bookmark, id, &numbering_field_runs(style));
+    let number = bookmarked_numbering_field_runs_at(style, 1, 1, 1, bookmark, id);
     match side {
         Side::Right => format!("{math_xml}{}{number}", tab_run()),
         Side::Left => format!("{number}{}{math_xml}", tab_run()),
@@ -631,7 +674,8 @@ pub fn reference_runs(bookmark: &str, number: usize) -> String {
 struct Found {
     /// Byte offset of the field's instruction text.
     offset: usize,
-    /// The bookmark open around it, when there is one.
+    /// The bookmark that marks the number. MathType keeps it inside the field display, around
+    /// the visible label; older documents wrapped it around the whole field.
     bookmark: Option<String>,
 }
 
@@ -654,15 +698,16 @@ fn scan_numbered(xml: &str) -> Vec<Found> {
 
     let mut reader = Reader::from_str(xml);
     reader.config_mut().check_end_names = false;
-    let mut found = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
     // Bookmarks seen but not yet closed, most recent last: a number belongs to the bookmark
     // that wraps it.
     let mut open: Vec<(String, String)> = Vec::new();
     // The character data of the `w:instrText` currently being read, if one is.
     let mut instr: Option<String> = None;
-    // One entry per field currently open, saying whether it is the MACROBUTTON wrapper: a SEQ
-    // nested inside the wrapper is the label of an already-counted number, not a number.
-    let mut fields: Vec<bool> = Vec::new();
+    // One entry per field currently open, holding the index of the numbering field it belongs
+    // to when it is the MACROBUTTON wrapper: a SEQ nested inside the wrapper is the label of an
+    // already-counted number, not a number of its own.
+    let mut fields: Vec<Option<usize>> = Vec::new();
     loop {
         let event = match reader.read_event() {
             Ok(Event::Eof) | Err(_) => break,
@@ -683,6 +728,11 @@ fn scan_numbered(xml: &str) -> Vec<Found> {
                         }
                     }
                     if let (Some(name), Some(id)) = (name, id) {
+                        // A bookmark inside a numbering field's display marks that number and
+                        // takes precedence over one wrapped around the whole field.
+                        if let Some(Some(index)) = fields.last() {
+                            found[*index].bookmark = Some(name.clone());
+                        }
                         open.push((name, id));
                     }
                 }
@@ -704,7 +754,7 @@ fn scan_numbered(xml: &str) -> Vec<Found> {
                         .find(|attribute| attribute.key.local_name().as_ref() == "fldCharType")
                         .map(|attribute| attribute.value.clone().into_owned());
                     match kind.as_deref() {
-                        Some("begin") => fields.push(false),
+                        Some("begin") => fields.push(None),
                         Some("end") => {
                             fields.pop();
                         }
@@ -735,14 +785,16 @@ fn scan_numbered(xml: &str) -> Vec<Found> {
             Event::End(end) if end.local_name().as_ref() == "instrText" => {
                 if let Some(text) = instr.take() {
                     if text.contains(PLACE_MACRO) {
-                        if let Some(current) = fields.last_mut() {
-                            *current = true;
-                        }
                         found.push(Found {
                             offset,
+                            // An older document may wrap the bookmark around the whole field.
                             bookmark: open.last().map(|(name, _)| name.clone()),
                         });
-                    } else if is_numbering_instr(&text) && !fields.iter().any(|place| *place) {
+                        let index = found.len() - 1;
+                        if let Some(current) = fields.last_mut() {
+                            *current = Some(index);
+                        }
+                    } else if is_numbering_instr(&text) && !fields.iter().any(Option::is_some) {
                         found.push(Found {
                             offset,
                             bookmark: open.last().map(|(name, _)| name.clone()),
@@ -788,12 +840,33 @@ pub fn enumerate(document: &Document) -> Vec<NumberedEquation> {
         .collect()
 }
 
-/// A bookmark name and id no existing bookmark uses: the next free `_RefMTEqN`.
+/// The bookmark name MathType writes for a number: the prefix and six digits.
+pub fn bookmark_name(number: usize) -> String {
+    format!("{BOOKMARK_PREFIX}{number:06}")
+}
+
+/// The first `ZEqnNum` number after `after` that `xml` has not used, wrapping to
+/// [`BOOKMARK_NUMBER_MIN`] when the range past `after` is full.
+///
+/// A caller writing many numbers passes the previous result back as `after`, so every number
+/// clears the document's own bookmarks.
+pub fn next_bookmark_number(xml: &str, after: usize) -> usize {
+    let start = after.saturating_add(1).max(BOOKMARK_NUMBER_MIN);
+    let used = |number: usize| xml.contains(&format!("w:name=\"{}\"", bookmark_name(number)));
+    (start..=BOOKMARK_NUMBER_MAX)
+        .chain(BOOKMARK_NUMBER_MIN..start)
+        .find(|number| !used(*number))
+        // A document holding every name in the range cannot take another native one. Keeping the
+        // sequence going past the range stays unique, which matters more than the digit count.
+        .unwrap_or(BOOKMARK_NUMBER_MAX + 1)
+}
+
+/// A bookmark name and id no existing bookmark uses: the next free `ZEqnNum` number.
 pub fn unique_bookmark(document: &Document) -> (String, i32) {
     unique_bookmark_in_xml(document.document_xml())
 }
 
-/// The highest bookmark id and `_RefMTEqN` suffix the document already holds.
+/// The highest bookmark id and `ZEqnNum` suffix the document already holds.
 ///
 /// One scan answers both what [`unique_bookmark_in_xml`] needs and what a caller writing many
 /// numbers needs: the next id and the next suffix must both clear the document's own bookmarks.
@@ -839,7 +912,10 @@ pub fn bookmark_watermarks(xml: &str) -> (i32, usize) {
 /// The same against raw document XML, for hosts that hand the markup over as a string.
 pub fn unique_bookmark_in_xml(xml: &str) -> (String, i32) {
     let (max_id, max_number) = bookmark_watermarks(xml);
-    (format!("{BOOKMARK_PREFIX}{}", max_number + 1), max_id + 1)
+    (
+        bookmark_name(next_bookmark_number(xml, max_number)),
+        max_id + 1,
+    )
 }
 
 /// How many breaks of a kind the document already holds, by counting the reset fields.
@@ -1048,7 +1124,7 @@ pub fn number_existing(
     for (block, item) in targets.into_iter().rev() {
         ensure_tab_stop(document, block, side)?;
         let (bookmark, id) = unique_bookmark(document);
-        let number = bookmark_runs(&bookmark, id, &numbering_field_runs(style));
+        let number = bookmarked_numbering_field_runs_at(style, 1, 1, 1, &bookmark, id);
         let fragment = match side {
             Side::Right => format!("{}{number}", tab_run()),
             Side::Left => format!("{number}{}", tab_run()),
