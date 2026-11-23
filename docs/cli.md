@@ -70,7 +70,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 
 `\input` 按主文件所在目录递归展开，封面环境、目录、分页与参考文献命令在交给 pandoc 前去掉，`\diffmark` 改写成 `\hl`。pandoc 默认用 `--from=latex --to=docx --citeproc`，二进制用 `--pandoc` 指定，找不到或执行失败时命令以非零退出并给出原因。
 
-带 `--preset` 时先按预设重排 pandoc 产物，再把 Office 公式换成 `Equation.DSMT4` 嵌入对象。版式阶段完成章节表格、标题与正文字体字号、页面与页码、行间公式编号、题注 `SEQ` 域、参考文献位置。行间公式的编号是 MathType 原生域：`MACROBUTTON MTPlaceRef` 包住隐藏的 `SEQ MTEqn \h` 计数域，可见编号用 `SEQ MTEqn \c` 重复该计数，所以域更新后逐条连续。按章或按节编号时，每章或每节的第一个公式前有 MathType 的公式节 `MACROBUTTON MTEditEquationSection2`，段内写 `SEQ MTChap \r`、`SEQ MTSec \r`、`SEQ MTEqn \r 0`，运行使用隐藏的 `MTEquationSection` 字符样式，缺少该样式时补上。MathType 7 的右编号读的正是这些公式节与计数域，插入的新公式与本机编号连续。编号带 `_RefMTEqN` 书签，可供 `mathtype-rs crossref` 引用。正文第一个段落之前另有隐藏的 `MTNumberSettings` 书签记录编号样式与侧别。`\tag{n}` 写成字面编号，`\eqref` 与 `\ref` 指向公式时写成 `REF` 域。只有 `equation`、`align` 这类带编号环境会加编号，`equation*`、`\[...\]`、`$$...$$` 不加编号，保持居中。编号样式与起始值取预设的 `[equation]` 节，可用 `--equation-numbering` 与 `--equation-start` 覆盖。公式阶段完成对象的 OLE 簿记流与预览图，预览按 600 dpi 渲染、公式 12 磅。文档没有公式时照常写出并说明跳过公式阶段。
+带 `--preset` 时先按预设重排 pandoc 产物，再把 Office 公式换成 `Equation.DSMT4` 嵌入对象。版式阶段完成章节表格、标题与正文字体字号、页面与页码、行间公式编号、题注 `SEQ` 域、参考文献位置。行间公式的编号是 MathType 原生域：`MACROBUTTON MTPlaceRef` 包住隐藏的 `SEQ MTEqn \h` 计数域，可见编号用 `SEQ MTEqn \c` 重复该计数，所以域更新后逐条连续。按章或按节编号时，每章或每节的第一个公式前有 MathType 的公式节 `MACROBUTTON MTEditEquationSection2`，段内写 `SEQ MTChap \r`、`SEQ MTSec \r`、`SEQ MTEqn \r 0`，运行使用隐藏的 `MTEquationSection` 字符样式，缺少该样式时补上。MathType 7 的右编号读的正是这些公式节与计数域，插入的新公式与本机编号连续。编号带 `ZEqnNum` 编号书签，可供 `mathtype-rs crossref` 引用。正文第一个段落之前另有隐藏的 `MTNumberSettings` 书签记录编号样式与侧别。`\tag{n}` 写成字面编号，`\eqref` 与 `\ref` 指向公式时写成 `REF` 域。只有 `equation`、`align` 这类带编号环境会加编号，`equation*`、`\[...\]`、`$$...$$` 不加编号，保持居中。编号样式与起始值取预设的 `[equation]` 节，可用 `--equation-numbering` 与 `--equation-start` 覆盖。公式阶段完成对象的 OLE 簿记流与预览图，预览按 600 dpi 渲染、公式 12 磅。文档没有公式时照常写出并说明跳过公式阶段。
 
 `--preset` 取内置名 `school-thesis` 或一个 INI 文件。文件只写要覆盖的字段，其余沿用内置值。长度带单位 `cm`、`pt` 或 `twips`，缩进按字符计，行距按倍数计。未知段或未知键报错并指出行号。
 
@@ -107,7 +107,7 @@ mathtype-rs crossref doc.docx --to 2
 
 编号写进右侧（或左侧）制表位上的域，`--at N` 只编第 N 条。`--style` 取 `plain`、`chapter`、`section`、`paragraph`，`--side` 取 `right` 或 `left`。引用写成指向编号书签的 REF 域，编号变化后更新域即同步，`--to latest` 指向最近一个编号。两条命令都用 `--out` 指定输出路径。
 
-`mathtype-rs docx --preset` 生成的文档已经带同一套编号域与 `_RefMTEqN` 书签，可以直接用 `crossref` 引用，不必再运行 `number`。
+`mathtype-rs docx --preset` 生成的文档已经带同一套编号域与 `ZEqnNum` 编号书签，可以直接用 `crossref` 引用，不必再运行 `number`。
 
 ## 网页导出
 

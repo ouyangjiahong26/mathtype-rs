@@ -110,6 +110,36 @@ fn reopened(document: Document) -> Document {
     Document::open(&document.into_bytes().unwrap()).unwrap()
 }
 
+/// The byte range of the numbered field carrying `bookmark`: its opening field character
+/// through the matching close.
+fn field_span(xml: &str, bookmark: &str) -> std::ops::Range<usize> {
+    let tag = xml
+        .find(&format!("w:name=\"{bookmark}\""))
+        .expect("the bookmark is in the document");
+    let instr = xml[..tag]
+        .rfind(" MACROBUTTON MTPlaceRef ")
+        .expect("the bookmark sits in a numbering field");
+    let start = xml[..instr]
+        .rfind("<w:fldChar w:fldCharType=\"begin\"/>")
+        .expect("the field opens before its instruction");
+    let mut depth = 0usize;
+    let mut at = start;
+    while let Some(relative) = xml[at..].find("w:fldCharType=\"") {
+        let kind = at + relative + "w:fldCharType=\"".len();
+        if xml[kind..].starts_with("begin") {
+            depth += 1;
+        } else if xml[kind..].starts_with("end") {
+            depth -= 1;
+        }
+        let close = xml[kind..].find("\"/>").expect("a closed field character") + kind + 3;
+        if depth == 0 {
+            return start..close;
+        }
+        at = close;
+    }
+    panic!("the field never closes");
+}
+
 // ------------------------------------------------------------------ field XML
 
 #[test]
@@ -176,33 +206,102 @@ fn the_simple_spelling_covers_single_seq_styles_only() {
 #[test]
 fn both_sides_place_the_number_against_the_tab() {
     let equation = "<m:oMath xmlns:m=\"urn:m\"/>";
-    let right = numbered_inline(equation, NumberStyle::Plain, Side::Right, "_RefMTEq1", 1);
+    let right = numbered_inline(
+        equation,
+        NumberStyle::Plain,
+        Side::Right,
+        "ZEqnNum100000",
+        1,
+    );
     let tab = right.find("<w:tab/>").unwrap();
     let number = right.find("MACROBUTTON").unwrap();
     assert!(
         tab < number,
         "right side: the tab comes between equation and number: {right}"
     );
-    let left = numbered_inline(equation, NumberStyle::Plain, Side::Left, "_RefMTEq1", 1);
+    let left = numbered_inline(equation, NumberStyle::Plain, Side::Left, "ZEqnNum100000", 1);
     let tab = left.find("<w:tab/>").unwrap();
     let number = left.find("MACROBUTTON").unwrap();
     assert!(
         number < tab,
         "left side: the number comes before the tab: {left}"
     );
-    let paragraph = numbered_paragraph(equation, NumberStyle::Plain, Side::Right, "_RefMTEq1", 1);
+    let paragraph = numbered_paragraph(
+        equation,
+        NumberStyle::Plain,
+        Side::Right,
+        "ZEqnNum100000",
+        1,
+    );
     assert!(
         paragraph.contains("<w:tab w:val=\"right\" w:pos=\"8296\"/>"),
         "{paragraph}"
     );
     let left_paragraph =
-        numbered_paragraph_standalone(equation, NumberStyle::Plain, Side::Left, "_RefMTEq1", 1);
+        numbered_paragraph_standalone(equation, NumberStyle::Plain, Side::Left, "ZEqnNum100000", 1);
     assert!(
         left_paragraph.contains("<w:tab w:val=\"left\" w:pos=\"0\"/>"),
         "{left_paragraph}"
     );
     well_formed(&paragraph);
     well_formed(&left_paragraph);
+}
+
+#[test]
+fn the_bookmark_sits_inside_the_macrobutton_display_around_the_label() {
+    let runs = bookmarked_numbering_field_runs_at(NumberStyle::Plain, 0, 0, 3, "ZEqnNum100000", 4);
+    let instruction = runs.find(" MACROBUTTON MTPlaceRef ").unwrap();
+    let index = runs.find(" SEQ MTEqn \\h ").unwrap();
+    let start = runs.find("<w:bookmarkStart").unwrap();
+    let end = runs.find("<w:bookmarkEnd").unwrap();
+    let field_end = runs.rfind("<w:fldChar w:fldCharType=\"end\"/>").unwrap();
+    assert!(
+        instruction < start,
+        "the bookmark is inside the field, not around it: {runs}"
+    );
+    assert!(index < start, "the hidden index stays outside: {runs}");
+    assert!(
+        start < end && end < field_end,
+        "the bookmark closes before the field does: {runs}"
+    );
+    let inner = &runs[start..end];
+    assert!(
+        !inner.contains("MACROBUTTON"),
+        "the wrapper's instruction stays outside: {runs}"
+    );
+    assert!(
+        inner.contains(" SEQ MTEqn \\c \\* ARABIC "),
+        "the visible label is inside: {runs}"
+    );
+    assert_eq!(text_of(inner), "(3)", "parentheses included: {runs}");
+    well_formed(&runs);
+}
+
+#[test]
+fn bookmark_numbers_are_mathtype_six_digit_names() {
+    assert_eq!(bookmark_name(BOOKMARK_NUMBER_MIN), "ZEqnNum100000");
+    assert_eq!(bookmark_name(420_189), "ZEqnNum420189");
+    assert_eq!(unique_bookmark_in_xml("<w:document/>").0, "ZEqnNum100000");
+    assert_eq!(
+        unique_bookmark_in_xml(
+            "<w:document><w:bookmarkStart w:id=\"7\" w:name=\"ZEqnNum420189\"/></w:document>"
+        )
+        .0,
+        "ZEqnNum420190"
+    );
+    // The end of MathType's range wraps to the first free number, not past it.
+    assert_eq!(
+        unique_bookmark_in_xml(
+            "<w:document><w:bookmarkStart w:id=\"1\" w:name=\"ZEqnNum999999\"/>\
+             <w:bookmarkStart w:id=\"2\" w:name=\"ZEqnNum100000\"/></w:document>"
+        )
+        .0,
+        "ZEqnNum100001"
+    );
+    let name = unique_bookmark_in_xml("<w:document/>").0;
+    assert_eq!(name.len(), BOOKMARK_PREFIX.len() + 6, "{name}");
+    let number: usize = name[BOOKMARK_PREFIX.len()..].parse().unwrap();
+    assert!((BOOKMARK_NUMBER_MIN..=BOOKMARK_NUMBER_MAX).contains(&number));
 }
 
 #[test]
@@ -224,8 +323,8 @@ fn chapter_breaks_reset_the_counters_the_break_sets() {
 
 #[test]
 fn a_reference_is_a_hyperlinked_ref_field_on_the_bookmark() {
-    let runs = reference_runs("_RefMTEq7", 7);
-    assert!(runs.contains(" REF _RefMTEq7 \\h "), "{runs}");
+    let runs = reference_runs("ZEqnNum100007", 7);
+    assert!(runs.contains(" REF ZEqnNum100007 \\h "), "{runs}");
     assert!(
         runs.contains("(7)"),
         "the cached text shows the number: {runs}"
@@ -235,10 +334,10 @@ fn a_reference_is_a_hyperlinked_ref_field_on_the_bookmark() {
 
 #[test]
 fn the_bookmark_wraps_what_it_marks() {
-    let runs = bookmark_runs("_RefMTEq1", 3, "inner");
+    let runs = bookmark_runs("ZEqnNum100000", 3, "inner");
     assert_eq!(
         runs,
-        "<w:bookmarkStart w:id=\"3\" w:name=\"_RefMTEq1\"/>inner<w:bookmarkEnd w:id=\"3\"/>"
+        "<w:bookmarkStart w:id=\"3\" w:name=\"ZEqnNum100000\"/>inner<w:bookmarkEnd w:id=\"3\"/>"
     );
 }
 
@@ -267,11 +366,47 @@ fn five_inserted_numbers_enumerate_back_after_reopening() {
             .collect::<Vec<_>>(),
         [1, 2, 3, 4, 5]
     );
-    for found in &numbered {
-        assert!(found.bookmark.starts_with("_RefMTEq"), "{found:?}");
+    for (index, found) in numbered.iter().enumerate() {
+        assert_eq!(
+            found.bookmark,
+            bookmark_name(BOOKMARK_NUMBER_MIN + index),
+            "the bookmark is MathType's ZEqnNum name: {found:?}"
+        );
     }
     let xml = document.document_xml();
     assert_eq!(xml.matches("MACROBUTTON MTPlaceRef").count(), 5);
+    assert_eq!(
+        xml.matches("w:bookmarkStart").count(),
+        5,
+        "every number keeps its bookmark through the save and reopen"
+    );
+}
+
+#[test]
+fn an_outer_bookmark_of_an_older_document_still_names_the_number() {
+    // Before the native position, the bookmark wrapped the whole field.
+    let outer = "<w:document><w:body><w:p>\
+        <w:bookmarkStart w:id=\"3\" w:name=\"ZEqnNum420189\"/>\
+        <w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>\
+        <w:r><w:instrText xml:space=\"preserve\"> MACROBUTTON MTPlaceRef </w:instrText></w:r>\
+        <w:r><w:fldChar w:fldCharType=\"end\"/></w:r>\
+        <w:bookmarkEnd w:id=\"3\"/></w:p></w:body></w:document>";
+    assert_eq!(
+        numbered_in_xml(outer),
+        vec![(1, "ZEqnNum420189".to_owned())]
+    );
+
+    // A bookmark inside the display wins over one around the field.
+    let both = "<w:document><w:body><w:p>\
+        <w:bookmarkStart w:id=\"5\" w:name=\"ZEqnNum420189\"/>\
+        <w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>\
+        <w:r><w:instrText xml:space=\"preserve\"> MACROBUTTON MTPlaceRef </w:instrText></w:r>\
+        <w:bookmarkStart w:id=\"6\" w:name=\"ZEqnNum100000\"/>\
+        <w:r><w:t xml:space=\"preserve\">(1)</w:t></w:r>\
+        <w:bookmarkEnd w:id=\"6\"/>\
+        <w:r><w:fldChar w:fldCharType=\"end\"/></w:r>\
+        <w:bookmarkEnd w:id=\"5\"/></w:p></w:body></w:document>";
+    assert_eq!(numbered_in_xml(both), vec![(1, "ZEqnNum100000".to_owned())]);
 }
 
 #[test]
@@ -314,27 +449,10 @@ fn deleting_a_number_resequences_the_rest() {
         )
         .unwrap();
     }
-    // Delete the third number: its field is the Other item that holds the bookmarkStart.
+    // Delete the third number: its whole field, bookmark included.
     let numbered = enumerate(&document);
-    let target = &numbered[2];
-    let xml = document.document_xml();
-    let marker = format!("w:name=\"{}\"", target.bookmark);
-    let tag = xml.find(&marker).unwrap();
-    let start = xml[..tag].rfind("<w:bookmarkStart").unwrap();
-    let id = xml[start..tag]
-        .split("w:id=\"")
-        .nth(1)
-        .unwrap()
-        .split('"')
-        .next()
-        .unwrap()
-        .to_owned();
-    let end_tag = xml[start..]
-        .find(&format!("w:bookmarkEnd w:id=\"{id}\""))
-        .unwrap()
-        + start;
-    let end = xml[end_tag..].find('/').unwrap() + end_tag + 2;
-    document.splice_range(start..end, "").unwrap();
+    let span = field_span(document.document_xml(), &numbered[2].bookmark);
+    document.splice_range(span, "").unwrap();
 
     let document = reopened(document);
     let numbered = enumerate(&document);
@@ -360,7 +478,7 @@ fn deleting_a_number_resequences_the_rest() {
     .unwrap();
     let numbered = enumerate(&document);
     assert_eq!(numbered.len(), 5);
-    assert_eq!(numbered[4].bookmark, "_RefMTEq6");
+    assert_eq!(numbered[4].bookmark, "ZEqnNum100005");
 }
 
 #[test]
@@ -449,19 +567,19 @@ fn a_cross_reference_points_at_the_bookmark_of_its_target() {
     }
     let bookmark =
         insert_reference(&mut document, Position::BodyEnd, ReferenceTarget::Number(2)).unwrap();
-    assert_eq!(bookmark, "_RefMTEq2");
+    assert_eq!(bookmark, "ZEqnNum100001");
     let document = reopened(document);
     let xml = document.document_xml();
-    assert!(xml.contains(" REF _RefMTEq2 \\h "));
+    assert!(xml.contains(" REF ZEqnNum100001 \\h "));
     assert!(
-        xml.contains("w:name=\"_RefMTEq2\""),
+        xml.contains("w:name=\"ZEqnNum100001\""),
         "the bookmark is still there"
     );
 
     let mut document = document;
     let latest =
         insert_reference(&mut document, Position::BodyEnd, ReferenceTarget::Latest).unwrap();
-    assert_eq!(latest, "_RefMTEq3");
+    assert_eq!(latest, "ZEqnNum100002");
 }
 
 #[test]
@@ -577,27 +695,11 @@ fn replacing_a_number_with_text_leaves_the_rest_numbered() {
         )
         .unwrap();
     }
-    // The number spans its bookmark; replace the whole bookmarked span with plain text.
+    // Replace the whole numbered field with plain text.
     let numbered = enumerate(&document);
-    let xml = document.document_xml();
-    let marker = format!("w:name=\"{}\"", numbered[1].bookmark);
-    let tag = xml.find(&marker).unwrap();
-    let start = xml[..tag].rfind("<w:bookmarkStart").unwrap();
-    let id = xml[start..tag]
-        .split("w:id=\"")
-        .nth(1)
-        .unwrap()
-        .split('"')
-        .next()
-        .unwrap()
-        .to_owned();
-    let end_tag = xml[start..]
-        .find(&format!("w:bookmarkEnd w:id=\"{id}\""))
-        .unwrap()
-        + start;
-    let end = xml[end_tag..].find('/').unwrap() + end_tag + 2;
+    let span = field_span(document.document_xml(), &numbered[1].bookmark);
     document
-        .splice_range(start..end, "<w:r><w:t>(固定)</w:t></w:r>")
+        .splice_range(span, "<w:r><w:t>(固定)</w:t></w:r>")
         .unwrap();
     let numbered = enumerate(&document);
     assert_eq!(
@@ -665,9 +767,9 @@ fn the_runs_repeat_the_counters_the_index_advanced() {
     }
     well_formed(&paragraph);
 
-    let runs = reference_runs("_RefMTEq7", 7);
+    let runs = reference_runs("ZEqnNum100007", 7);
     assert!(
-        runs.contains(&format!(" {} ", reference_code("_RefMTEq7"))),
+        runs.contains(&format!(" {} ", reference_code("ZEqnNum100007"))),
         "{runs}"
     );
     well_formed(&runs);

@@ -1079,8 +1079,25 @@ fn display_equations_carry_native_numbering_fields() {
     let slice = paragraph.slice(&xml);
     assert!(slice.contains("MACROBUTTON MTPlaceRef"), "{slice}");
     assert!(slice.contains("SEQ MTEqn"), "{slice}");
-    assert!(slice.contains("_RefMTEq1"), "{slice}");
+    assert!(slice.contains("ZEqnNum100000"), "{slice}");
     assert!(slice.contains("w:bookmarkStart"), "{slice}");
+}
+
+#[test]
+fn layout_bookmarks_wrap_inside_math_types_range() {
+    let preset = preset_with(mt_docx_layout::preset::EquationNumbering::Plain, 1);
+    let body = "<w:body>\
+<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>\
+<w:p><w:bookmarkStart w:id=\"3\" w:name=\"ZEqnNum999999\"/><w:bookmarkEnd w:id=\"3\"/></w:p>\
+<w:p><m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></w:p>\
+<w:sectPr/>\
+</w:body>";
+    let (_document, xml) = laid_out_with(&preset, body, &[]);
+    assert!(xml.contains("ZEqnNum100000"), "{xml}");
+    assert!(
+        !xml.contains("ZEqnNum1000000"),
+        "the number wraps instead of growing a seventh digit: {xml}"
+    );
 }
 
 #[test]
@@ -1091,14 +1108,14 @@ fn chapter_numbering_restarts_at_each_chapter() {
     let equations = equation_paragraphs(&root, &xml);
     assert_eq!(equations.len(), 2);
     assert!(xml.contains(" SEQ MTChap \\r 3 "), "{xml}");
-    assert!(equations[0].slice(&xml).contains("_RefMTEq1"));
+    assert!(equations[0].slice(&xml).contains("ZEqnNum100000"));
     assert!(
         equations[0].text(&xml).contains("(3.1)"),
         "{}",
         equations[0].text(&xml)
     );
     assert!(xml.contains(" SEQ MTChap \\r 4 "), "{xml}");
-    assert!(equations[1].slice(&xml).contains("_RefMTEq2"));
+    assert!(equations[1].slice(&xml).contains("ZEqnNum100001"));
     assert!(
         equations[1].text(&xml).contains("(4.1)"),
         "{}",
@@ -1445,13 +1462,13 @@ fn an_explicit_tag_stays_literal_and_does_not_advance_the_counter() {
         "{}",
         equations[0].slice(&xml)
     );
-    assert!(equations[0].slice(&xml).contains("_RefMTEq1"));
+    assert!(equations[0].slice(&xml).contains("ZEqnNum100000"));
     assert!(
         equations[1].text(&xml).ends_with("(1)"),
         "{}",
         equations[1].text(&xml)
     );
-    assert!(equations[1].slice(&xml).contains("_RefMTEq2"));
+    assert!(equations[1].slice(&xml).contains("ZEqnNum100001"));
 }
 
 #[test]
@@ -1475,7 +1492,7 @@ fn unnumbered_equations_keep_their_centre_and_get_no_number() {
         .expect("the display equation");
     let slice = paragraph.slice(&xml);
     assert!(!slice.contains("MACROBUTTON"), "{slice}");
-    assert!(!slice.contains("_RefMTEq"), "{slice}");
+    assert!(!slice.contains("ZEqnNum"), "{slice}");
     assert!(!slice.contains("<w:tabs>"), "{slice}");
     assert!(paragraph.text(&xml).is_empty(), "{}", paragraph.text(&xml));
 }
@@ -1497,7 +1514,7 @@ fn a_reference_marker_becomes_a_ref_field_to_the_number() {
         .find(|paragraph| paragraph.text(&xml).contains("见"))
         .expect("the paragraph holding the reference");
     let slice = reference.slice(&xml);
-    assert!(slice.contains("REF _RefMTEq1 \\h"), "{slice}");
+    assert!(slice.contains("REF ZEqnNum100000 \\h"), "{slice}");
     assert!(!slice.contains("[[MTREF:"), "{slice}");
     assert_eq!(reference.text(&xml), "见 (1) 式。");
 }
@@ -1541,7 +1558,7 @@ fn a_starred_equation_keeps_an_explicit_tag() {
         .next()
         .expect("the display equation");
     assert_eq!(paragraph.text(&xml), "(A)", "{}", paragraph.text(&xml));
-    assert!(paragraph.slice(&xml).contains("_RefMTEq1"));
+    assert!(paragraph.slice(&xml).contains("ZEqnNum100000"));
     assert!(!paragraph.slice(&xml).contains("MACROBUTTON"));
 }
 
@@ -1580,7 +1597,7 @@ fn a_reference_to_unnumbered_front_matter_falls_back_to_its_label() {
         .find(|paragraph| paragraph.text(&xml).contains("见"))
         .expect("the paragraph holding the references");
     assert_eq!(reference.text(&xml), "见 [eq:front] 与 (3.1)。");
-    assert!(reference.slice(&xml).contains(" REF _RefMTEq1 \\h "));
+    assert!(reference.slice(&xml).contains(" REF ZEqnNum100000 \\h "));
     assert!(
         !reference.slice(&xml).contains("[[MTREF:"),
         "{}",

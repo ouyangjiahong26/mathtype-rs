@@ -288,7 +288,7 @@
       <li>正文放进单列两行的章节表格，形成章节外框与标题分隔线。</li>
       <li>正文与五级标题的字体、字号、粗斜体、对齐、行距、首行缩进、段前段后。</li>
       <li>页面尺寸、页边距、页脚页码域。</li>
-      <li>行间公式右侧的编号。编号写成 <code>MACROBUTTON MTPlaceRef</code> 包住的 <code>SEQ MTEqn</code> 域，带 <code>_RefMTEqN</code> 书签；按章或按节编号时在章、节前写复位计数器的隐藏段。只有 <code>equation</code>、<code>align</code> 这类带编号环境会加编号，<code>equation*</code>、<code>\[...\]</code>、<code>$$...$$</code> 不加编号，保持居中。样式与起始值取预设的 <code>[equation]</code> 节，可用 <code>--equation-numbering</code> 与 <code>--equation-start</code> 覆盖。</li>
+      <li>行间公式右侧的编号。编号写成 <code>MACROBUTTON MTPlaceRef</code> 包住的 <code>SEQ MTEqn</code> 域，带 <code>ZEqnNum</code> 编号书签；按章或按节编号时在章、节前写复位计数器的隐藏段。只有 <code>equation</code>、<code>align</code> 这类带编号环境会加编号，<code>equation*</code>、<code>\[...\]</code>、<code>$$...$$</code> 不加编号，保持居中。样式与起始值取预设的 <code>[equation]</code> 节，可用 <code>--equation-numbering</code> 与 <code>--equation-start</code> 覆盖。</li>
       <li>图题与表题的标签与 <code>SEQ</code> 域。</li>
       <li>参考文献的位置与悬挂缩进。</li>
     </ul>

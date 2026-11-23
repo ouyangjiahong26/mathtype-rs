@@ -2045,7 +2045,7 @@ mod tests {
         let response = request(&raw);
         assert_eq!(status(&response), "HTTP/1.1 200 OK");
         let json = body(&response);
-        assert!(json.contains("\"bookmark\":\"_RefMTEq1\""), "{json}");
+        assert!(json.contains("\"bookmark\":\"ZEqnNum100000\""), "{json}");
         let encoded = json
             .rsplit_once("\"docx\":\"")
             .unwrap()
@@ -2055,7 +2055,7 @@ mod tests {
             .unwrap();
         let document =
             mt_docx::Document::open(&base64_decode(encoded)).expect("the container opens");
-        assert!(document.document_xml().contains(" REF _RefMTEq1 \\h "));
+        assert!(document.document_xml().contains(" REF ZEqnNum100000 \\h "));
     }
 
     #[test]

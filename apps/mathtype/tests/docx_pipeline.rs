@@ -529,8 +529,8 @@ fn equations_get_native_fields_tags_and_cross_references() {
     assert!(xml.contains("SEQ MTEqn"), "{xml}");
     assert!(xml.contains(" SEQ MTChap \\r 3 "), "{xml}");
     assert!(xml.contains(" SEQ MTChap \\r 4 "), "{xml}");
-    assert!(xml.contains("_RefMTEq1"), "{xml}");
-    assert!(xml.contains(" REF _RefMTEq1 \\h "), "{xml}");
+    assert!(xml.contains("ZEqnNum100000"), "{xml}");
+    assert!(xml.contains(" REF ZEqnNum100000 \\h "), "{xml}");
     assert!(!xml.contains("[[MTREF:"), "no marker leaks: {xml}");
     assert_eq!(
         xml.matches("MACROBUTTON MTPlaceRef").count(),
@@ -571,7 +571,7 @@ fn equations_get_native_fields_tags_and_cross_references() {
     let document = Document::open(&bytes).expect("a readable referenced document");
     let xml = document.document_xml();
     assert!(
-        xml.contains(" REF _RefMTEq1 \\h "),
+        xml.contains(" REF ZEqnNum100000 \\h "),
         "the inserted reference names the bookmark: {xml}"
     );
 }
