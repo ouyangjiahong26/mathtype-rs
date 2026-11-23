@@ -485,10 +485,9 @@ fn detect_format(text: &str) -> Format {
 
 /// The text the input box is holding, and the format to read it as.
 ///
-/// The box keeps a line that starts with `\` until it is committed. A LaTeX command starts with
-/// `\` itself, so that backslash is part of the source and is parsed with it. Markup has no such
-/// head, so `\<` marks it: there the `\` says the rest of the line is MathML or OMML and is the
-/// only backslash dropped.
+/// A LaTeX command starts with `\` itself, so that backslash is part of the source and is
+/// parsed with it. Markup has no such head, so `\<` marks it: there the `\` says the rest of
+/// the line is MathML or OMML and is the only backslash dropped.
 fn input_source(line: &str) -> Option<(&str, Format)> {
     let line = line.trim();
     if line.is_empty() {
@@ -497,6 +496,189 @@ fn input_source(line: &str) -> Option<(&str, Format)> {
     match line.strip_prefix('\\') {
         Some(rest) if rest.starts_with('<') => Some((rest, detect_format(rest))),
         _ => Some((line, detect_format(line))),
+    }
+}
+
+/// Id of the LaTeX source box. The canvas keys ask it whether the box holds the keyboard.
+fn source_input_id() -> egui::Id {
+    egui::Id::new("latex-source-input")
+}
+
+/// Draw the LaTeX source box; report whether Enter or the button submitted its line.
+///
+/// Characters stay in the box. A submit asks for focus back, so the box is ready for the next
+/// line; the caller clears the text once the commit succeeds.
+fn draw_source_input(ui: &mut egui::Ui, text: &mut String) -> bool {
+    let mut submitted = false;
+    ui.horizontal(|ui| {
+        ui.label("输入");
+        let response = ui.add(
+            egui::TextEdit::singleline(text)
+                .id(source_input_id())
+                .desired_width(520.0)
+                .hint_text("输入 LaTeX；回车或“插入公式”插入到画布"),
+        );
+        let commit = ui.button("插入公式").clicked();
+        let enter = response.lost_focus() && ui.input(|state| state.key_pressed(egui::Key::Enter));
+        if commit || enter {
+            response.request_focus();
+            submitted = true;
+        }
+    });
+    submitted
+}
+
+/// Whether a key event is one the canvas handles and an empty source box has no use for.
+fn is_canvas_key(event: &egui::Event) -> bool {
+    let egui::Event::Key {
+        key,
+        pressed: true,
+        modifiers,
+        ..
+    } = event
+    else {
+        return false;
+    };
+    match key {
+        egui::Key::Backspace
+        | egui::Key::Delete
+        | egui::Key::ArrowLeft
+        | egui::Key::ArrowRight
+        | egui::Key::ArrowUp
+        | egui::Key::ArrowDown
+        | egui::Key::Home
+        | egui::Key::End => true,
+        egui::Key::Z => modifiers.command,
+        _ => false,
+    }
+}
+
+/// Take the key events an empty source box must leave to the canvas.
+///
+/// A focused text edit owns the keyboard, but an empty one has nothing to edit: backspace,
+/// the arrows, Home/End and undo do nothing there. Taking those events before the box sees
+/// them keeps its undo history from restoring a committed line and lets the equation react.
+/// Typed text stays with the box.
+fn take_canvas_keys(ctx: &egui::Context, text: &str) -> Vec<egui::Event> {
+    if !text.is_empty() || !ctx.memory(|memory| memory.has_focus(source_input_id())) {
+        return Vec::new();
+    }
+    ctx.input_mut(|input| {
+        let mut taken = Vec::new();
+        input.events.retain(|event| {
+            if is_canvas_key(event) {
+                taken.push(event.clone());
+                false
+            } else {
+                true
+            }
+        });
+        taken
+    })
+}
+
+/// Take Ctrl+S from the input, wherever the keyboard focus is; saving is the app's shortcut.
+fn take_save_shortcut(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S))
+}
+
+/// Who gets the keyboard this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KeyboardRoute {
+    /// Ctrl+S was answered for the app.
+    save: bool,
+    /// What is left belongs to the equation rather than to a focused text field.
+    equation: bool,
+}
+
+/// Decide who gets the keyboard this frame.
+///
+/// Saving is answered first, so it survives a text field holding the keyboard; the equation
+/// takes what is left only when no text field is editing.
+fn route_keyboard(ctx: &egui::Context) -> KeyboardRoute {
+    KeyboardRoute {
+        save: take_save_shortcut(ctx),
+        equation: !ctx.egui_wants_keyboard_input(),
+    }
+}
+
+/// Apply events to the equation, reporting whether it changed.
+fn apply_editor_keys(editor: &mut Editor, events: &[egui::Event]) -> bool {
+    let mut changed = false;
+    for event in events {
+        match event {
+            egui::Event::Text(text) => {
+                for ch in text.chars() {
+                    changed |= editor.insert_char(ch);
+                }
+            }
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => match key {
+                egui::Key::Backspace => changed |= editor.backspace(),
+                egui::Key::Delete => changed |= editor.delete(),
+                egui::Key::ArrowLeft => editor.move_left(),
+                egui::Key::ArrowRight => editor.move_right(),
+                egui::Key::ArrowUp => editor.move_vertical(true),
+                egui::Key::ArrowDown => editor.move_vertical(false),
+                egui::Key::Tab => editor.tab(!modifiers.shift),
+                egui::Key::Home => editor.move_line_start(),
+                egui::Key::End => editor.move_line_end(),
+                egui::Key::Z if modifiers.command => {
+                    changed |= if modifiers.shift {
+                        editor.redo()
+                    } else {
+                        editor.undo()
+                    };
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    changed
+}
+
+/// What committing the held line did.
+enum CommitResult {
+    /// The box was blank.
+    Empty,
+    /// The line went into the equation as this format.
+    Inserted(Format),
+    /// LaTeX did not parse; the line stays in the box.
+    LatexError(ParseFailure),
+    /// Markup did not read; the line stays in the box.
+    MarkupError(String),
+}
+
+/// Commit the held line to the equation at the caret, clearing it only when it inserted.
+fn commit_source(text: &mut String, editor: &mut Editor) -> CommitResult {
+    let Some((source, from)) = input_source(text) else {
+        return CommitResult::Empty;
+    };
+    if from == Format::Latex {
+        return match mt_tex::parse(source) {
+            Ok(math) => {
+                editor.insert_node(math.body);
+                text.clear();
+                CommitResult::Inserted(from)
+            }
+            Err(error) => CommitResult::LatexError(ParseFailure {
+                message: error.message.clone(),
+                offset: error.offset,
+            }),
+        };
+    }
+    match read_math(source.as_bytes(), from) {
+        Ok(math) => {
+            editor.insert_node(math.body);
+            text.clear();
+            CommitResult::Inserted(from)
+        }
+        Err(message) => CommitResult::MarkupError(message),
     }
 }
 
@@ -799,8 +981,8 @@ struct App {
     zoom: f32,
     /// Ink colour of the equation, on the canvas and in raster exports.
     ink: Color32,
-    /// Text typed into the input box and not yet committed: characters go into the equation as
-    /// they are typed, a line opening with `\` waits for Enter. Never the equation's source.
+    /// Text typed into the input box and not yet committed: a LaTeX or markup line that Enter
+    /// or the insert button turns into the equation at the caret. Never the equation's source.
     tex_input: String,
     status: String,
     /// LaTeX parse failure to point at inside the input box: message and byte offset.
@@ -937,7 +1119,7 @@ impl App {
             zoom: 1.0,
             ink: cc.egui_ctx.global_style().visuals.text_color(),
             tex_input: String::new(),
-            status: "输入字符或点选面板插入模板；左右方向键在槽位间移动".to_owned(),
+            status: "在输入框键入 LaTeX 后回车插入；也可点选面板插入模板".to_owned(),
             path: None,
             dirty: false,
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -1203,63 +1385,33 @@ impl App {
         }
     }
 
-    /// Take what was typed into the input box.
-    ///
-    /// The box has one way in: a plain character goes into the equation at the caret as it is
-    /// typed, so the canvas is showing the result while the key is still going down. A line that
-    /// starts with `\` is source and is left in the box until it is committed: LaTeX commands
-    /// start with `\`, and `\<` says the rest of the line is markup.
-    fn absorb_typing(&mut self) {
-        if self.tex_input.starts_with('\\') {
-            return;
-        }
-        for ch in std::mem::take(&mut self.tex_input).chars() {
-            self.dirty |= self.editor.insert_char(ch);
-        }
-    }
-
     /// Commit the line the input box holds, at the caret.
     ///
-    /// The line is inserted where the caret is rather than replacing the equation, which is what
-    /// typing a character does; the format is still recognised from the text itself, so a line of
-    /// MathML or OMML pasted behind `\<` goes in the same way. A LaTeX command keeps its leading
-    /// backslash, which is part of the source. Failures keep their byte offset so the input area
-    /// can point at the offending spot.
+    /// The line is inserted where the caret is rather than replacing the equation. The format
+    /// is recognised from the text itself, so a line of MathML or OMML pasted behind `\<` goes
+    /// in the same way. A LaTeX command keeps its leading backslash, which is part of the
+    /// source. Failures keep their byte offset so the input area can point at the offending
+    /// spot, and leave the line in the box for fixing.
     fn commit_input(&mut self) {
-        let Some((source, from)) = input_source(&self.tex_input) else {
-            return;
-        };
-        if from == Format::Latex {
-            match mt_tex::parse(source) {
-                Ok(math) => {
-                    self.editor.insert_node(math.body);
-                    self.dirty = true;
-                    self.parse_error = None;
-                    self.tex_input.clear();
-                    self.status = "已插入公式".to_owned();
-                }
-                Err(error) => {
-                    self.parse_error = Some(ParseFailure {
-                        message: error.message.clone(),
-                        offset: error.offset,
-                    });
-                    self.status = format!(
-                        "LaTeX 解析失败：{}（第 {} 字节处）",
-                        error.message, error.offset
-                    );
-                }
-            }
-            return;
-        }
-        match read_math(source.as_bytes(), from) {
-            Ok(math) => {
-                self.editor.insert_node(math.body);
+        match commit_source(&mut self.tex_input, &mut self.editor) {
+            CommitResult::Empty => {}
+            CommitResult::Inserted(from) => {
                 self.dirty = true;
                 self.parse_error = None;
-                self.tex_input.clear();
-                self.status = format!("已插入公式（按 {} 解析）", from.name());
+                self.status = if from == Format::Latex {
+                    "已插入公式".to_owned()
+                } else {
+                    format!("已插入公式（按 {} 解析）", from.name())
+                };
             }
-            Err(message) => {
+            CommitResult::LatexError(failure) => {
+                self.status = format!(
+                    "LaTeX 解析失败：{}（第 {} 字节处）",
+                    failure.message, failure.offset
+                );
+                self.parse_error = Some(failure);
+            }
+            CommitResult::MarkupError(message) => {
                 self.parse_error = None;
                 self.status = format!("插入失败：{message}");
             }
@@ -1344,53 +1496,23 @@ impl App {
         }
     }
 
+    /// Apply events to the equation.
+    fn apply_events(&mut self, events: &[egui::Event]) {
+        self.dirty |= apply_editor_keys(&mut self.editor, events);
+    }
+
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        // A focused text field (the LaTeX box) owns the keyboard while it is active.
-        if ctx.egui_wants_keyboard_input() {
+        let route = route_keyboard(ctx);
+        if route.save {
+            self.save();
+        }
+        // A focused text field owns the rest while it has text to edit. An empty source box
+        // hands its shortcuts to the canvas through `take_canvas_keys` before it is drawn.
+        if !route.equation {
             return;
         }
         let events = ctx.input(|input| input.events.clone());
-        for event in events {
-            match event {
-                egui::Event::Text(text) => {
-                    for ch in text.chars() {
-                        if self.editor.insert_char(ch) {
-                            self.dirty = true;
-                        }
-                    }
-                }
-                egui::Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } => match key {
-                    egui::Key::Backspace => {
-                        self.dirty |= self.editor.backspace();
-                    }
-                    egui::Key::Delete => {
-                        self.dirty |= self.editor.delete();
-                    }
-                    egui::Key::S if modifiers.command => self.save(),
-                    egui::Key::ArrowLeft => self.editor.move_left(),
-                    egui::Key::ArrowRight => self.editor.move_right(),
-                    egui::Key::ArrowUp => self.editor.move_vertical(true),
-                    egui::Key::ArrowDown => self.editor.move_vertical(false),
-                    egui::Key::Tab => self.editor.tab(!modifiers.shift),
-                    egui::Key::Home => self.editor.move_line_start(),
-                    egui::Key::End => self.editor.move_line_end(),
-                    egui::Key::Z if modifiers.command => {
-                        if modifiers.shift {
-                            self.dirty |= self.editor.redo();
-                        } else {
-                            self.dirty |= self.editor.undo();
-                        }
-                    }
-                    _ => {}
-                },
-                _ => {}
-            }
-        }
+        self.apply_events(&events);
     }
 
     /// Lay the current equation out once per frame; drawing and hit testing share the result.
@@ -2003,30 +2125,15 @@ impl eframe::App for App {
                             .family(egui::FontFamily::Monospace),
                     );
                 }
-                // One input, one behaviour: characters typed here land in the equation at the
-                // caret and are drawn straight away; a line starting with `\` waits in the box
-                // until Enter puts the parsed equation where the caret is. That backslash is part
-                // of the LaTeX source; `\<` instead marks a line of MathML or OMML.
-                ui.horizontal(|ui| {
-                    ui.label("输入");
-                    let input = egui::TextEdit::singleline(&mut self.tex_input)
-                        .desired_width(520.0)
-                        .hint_text(
-                            "直接输入字符；\\ 开头的行回车按 LaTeX 插入，\\< 开头按标记语言插入",
-                        );
-                    let input_response = ui.add(input);
-                    let commit = ui.button("插入公式").clicked();
-                    let submitted = input_response.lost_focus()
-                        && ui.input(|state| state.key_pressed(egui::Key::Enter));
-                    if commit || submitted {
-                        self.commit_input();
-                    } else if input_response.changed() {
-                        self.absorb_typing();
-                    }
-                });
-                if self.tex_input.starts_with('\\') {
-                    self.draw_preview(ui);
+                // The box holds its line until it is committed, so what is typed stays visible
+                // and editable. While it is empty it has nothing to edit: its shortcuts go to
+                // the equation before the widget sees them.
+                let keys = take_canvas_keys(ui.ctx(), &self.tex_input);
+                self.apply_events(&keys);
+                if draw_source_input(ui, &mut self.tex_input) {
+                    self.commit_input();
                 }
+                self.draw_preview(ui);
                 ui.separator();
 
                 let (rect, response) =
@@ -3127,6 +3234,261 @@ mod tests {
     #[test]
     fn a_blank_input_holds_no_source() {
         assert!(input_source("   ").is_none());
+    }
+
+    /// Run the source box for one frame with the given events, reporting whether it submitted.
+    fn run_source_box(
+        context: &egui::Context,
+        text: &mut String,
+        events: Vec<egui::Event>,
+    ) -> bool {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut submitted = false;
+        let output = context.run_ui(input, |ui| {
+            submitted = draw_source_input(ui, text);
+        });
+        output.drop_without_applying_deltas();
+        submitted
+    }
+
+    fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn typed_characters_stay_in_the_source_box() {
+        let context = egui::Context::default();
+        context.memory_mut(|memory| memory.request_focus(source_input_id()));
+        let mut text = String::new();
+        assert!(!run_source_box(
+            &context,
+            &mut text,
+            vec![egui::Event::Text("abc".to_owned())]
+        ));
+        assert_eq!(text, "abc", "the line is still in the box");
+    }
+
+    #[test]
+    fn the_source_box_edits_its_own_text() {
+        let context = egui::Context::default();
+        context.memory_mut(|memory| memory.request_focus(source_input_id()));
+        let mut text = "abc".to_owned();
+        run_source_box(&context, &mut text, Vec::new());
+        run_source_box(
+            &context,
+            &mut text,
+            vec![key_event(egui::Key::Backspace, egui::Modifiers::NONE)],
+        );
+        assert_eq!(text, "ab", "backspace edits the line, not the equation");
+        run_source_box(
+            &context,
+            &mut text,
+            vec![key_event(egui::Key::Z, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(text, "abc", "undo restores the line");
+    }
+
+    #[test]
+    fn enter_submits_and_the_box_keeps_focus() {
+        let context = egui::Context::default();
+        context.memory_mut(|memory| memory.request_focus(source_input_id()));
+        let mut text = "x+1".to_owned();
+        run_source_box(&context, &mut text, Vec::new());
+        assert!(run_source_box(
+            &context,
+            &mut text,
+            vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)]
+        ));
+        let mut editor = Editor::new();
+        commit_source(&mut text, &mut editor);
+        assert!(text.is_empty(), "a committed line leaves the box");
+        assert_eq!(mt_tex::to_latex(editor.math()), "x+1");
+        run_source_box(&context, &mut text, Vec::new());
+        assert!(
+            context.memory(|memory| memory.has_focus(source_input_id())),
+            "the box keeps the keyboard for the next line"
+        );
+        run_source_box(&context, &mut text, vec![egui::Event::Text("y".to_owned())]);
+        assert_eq!(text, "y", "the next line lands in the box");
+    }
+
+    #[test]
+    fn an_empty_box_leaves_canvas_keys_to_the_equation() {
+        let context = egui::Context::default();
+        context.memory_mut(|memory| memory.request_focus(source_input_id()));
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events: vec![
+                key_event(egui::Key::Backspace, egui::Modifiers::NONE),
+                key_event(egui::Key::ArrowRight, egui::Modifiers::NONE),
+                key_event(egui::Key::Z, egui::Modifiers::COMMAND),
+                egui::Event::Text("x".to_owned()),
+            ],
+            ..Default::default()
+        };
+        let mut taken = Vec::new();
+        let mut left = 0;
+        let output = context.run_ui(input, |ui| {
+            taken = take_canvas_keys(ui.ctx(), "");
+            left = ui.ctx().input(|state| state.events.len());
+        });
+        output.drop_without_applying_deltas();
+        assert_eq!(
+            taken.len(),
+            3,
+            "backspace, the arrows and undo are the canvas's"
+        );
+        assert_eq!(left, 1, "typed text stays with the box");
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        editor.insert_char('b');
+        apply_editor_keys(&mut editor, &taken);
+        assert_eq!(
+            mt_tex::to_latex(editor.math()),
+            "ab",
+            "backspace deletes b, the arrow does nothing at the end, undo puts b back"
+        );
+    }
+
+    #[test]
+    fn a_box_holding_text_keeps_its_shortcuts() {
+        let context = egui::Context::default();
+        context.memory_mut(|memory| memory.request_focus(source_input_id()));
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events: vec![key_event(egui::Key::Backspace, egui::Modifiers::NONE)],
+            ..Default::default()
+        };
+        let mut taken = Vec::new();
+        let output = context.run_ui(input, |ui| {
+            taken = take_canvas_keys(ui.ctx(), "abc");
+        });
+        output.drop_without_applying_deltas();
+        assert!(
+            taken.is_empty(),
+            "the line owns backspace while it has text"
+        );
+    }
+
+    #[test]
+    fn save_is_answered_before_a_focused_box_keeps_the_keys() {
+        let context = egui::Context::default();
+        context.memory_mut(|memory| memory.request_focus(source_input_id()));
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events: vec![key_event(egui::Key::S, egui::Modifiers::COMMAND)],
+            ..Default::default()
+        };
+        let mut route = None;
+        let output = context.run_ui(input, |ui| {
+            let mut text = String::new();
+            draw_source_input(ui, &mut text);
+            route = Some(route_keyboard(ui.ctx()));
+        });
+        output.drop_without_applying_deltas();
+        assert_eq!(
+            route,
+            Some(KeyboardRoute {
+                save: true,
+                equation: false
+            }),
+            "the save shortcut wins over the focused box"
+        );
+        assert_eq!(
+            context.input(|state| state.events.len()),
+            0,
+            "the text field never sees Ctrl+S"
+        );
+    }
+
+    #[test]
+    fn the_equation_takes_keys_only_without_a_focused_text_field() {
+        let context = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let mut route = None;
+        let output = context.run_ui(input, |ui| {
+            route = Some(route_keyboard(ui.ctx()));
+        });
+        output.drop_without_applying_deltas();
+        assert_eq!(
+            route,
+            Some(KeyboardRoute {
+                save: false,
+                equation: true
+            })
+        );
+    }
+
+    #[test]
+    fn a_failed_commit_keeps_the_line_and_its_offset() {
+        let expected = mt_tex::parse(r"\frac{").expect_err("an open group does not parse");
+        let mut text = r"\frac{".to_owned();
+        let mut editor = Editor::new();
+        match commit_source(&mut text, &mut editor) {
+            CommitResult::LatexError(failure) => assert_eq!(failure.offset, expected.offset),
+            _ => panic!("a broken fraction is a LaTeX error"),
+        }
+        assert_eq!(text, r"\frac{", "the line stays in the box for fixing");
+        assert_eq!(mt_tex::to_latex(editor.math()), "", "nothing was inserted");
+
+        let mut blank = "   ".to_owned();
+        assert!(matches!(
+            commit_source(&mut blank, &mut editor),
+            CommitResult::Empty
+        ));
+
+        let mut markup = r"\<math><mfrac>".to_owned();
+        assert!(matches!(
+            commit_source(&mut markup, &mut editor),
+            CommitResult::MarkupError(_)
+        ));
+        assert_eq!(
+            markup, r"\<math><mfrac>",
+            "a rejected markup line stays in the box too"
+        );
+    }
+
+    #[test]
+    fn canvas_events_type_backspace_and_undo_the_equation() {
+        let mut editor = Editor::new();
+        assert!(apply_editor_keys(
+            &mut editor,
+            &[egui::Event::Text("ab".to_owned())]
+        ));
+        assert_eq!(mt_tex::to_latex(editor.math()), "ab");
+        assert!(apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::Backspace, egui::Modifiers::NONE)]
+        ));
+        assert_eq!(mt_tex::to_latex(editor.math()), "a");
+        assert!(apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::Z, egui::Modifiers::COMMAND)]
+        ));
+        assert_eq!(mt_tex::to_latex(editor.math()), "ab");
+        apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::ArrowLeft, egui::Modifiers::NONE)],
+        );
+        apply_editor_keys(&mut editor, &[egui::Event::Text("c".to_owned())]);
+        assert_eq!(
+            mt_tex::to_latex(editor.math()),
+            "acb",
+            "the arrow moved the caret before the last character"
+        );
     }
 
     #[test]
