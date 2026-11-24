@@ -139,8 +139,18 @@ pub(crate) fn face_of(ch: char) -> PieceFace {
 /// spans exactly that height: each piece sits at most one extension segment below the previous
 /// one, which is how far the face's hooks reach past the segment they cap, and no more than that,
 /// so the pieces overlap instead of leaving a gap. The top piece starts at the assembly's ink top
-/// and the stack grows downwards. A target shorter than the fewest pieces reach is met at their
-/// smallest height.
+/// and the stack grows downwards.
+///
+/// A joint may close to no less than [`MIN_JOINT_FACTOR`] of its natural step when it joins the
+/// two hooks directly. A hook's straight stem is about a quarter of its piece, so a tighter joint
+/// slides the upper hook past the lower one's stem and the two no longer meet: the assembly looks
+/// like two detached strokes. A joint that has an extension segment or a cusp on one side stays
+/// connected at any overlap, because that piece is a straight stem through its whole cell.
+///
+/// A target short enough to need a tighter hook-to-hook joint is not a shorter assembly but a
+/// different shape, and the caller draws the stretched base glyph instead. Adding an extension
+/// segment cannot help there: the hooks still sit at the two ends of the same span, so their stems
+/// stay just as far apart.
 ///
 /// A part the table names but the face lacks is a failure, not an absent part: an assembly without
 /// its hook looks like a broken glyph, and a face that ships partial coverage would otherwise be
@@ -204,8 +214,14 @@ pub(crate) fn assemble(
         if middle.is_some() && segments % 2 != 0 {
             continue;
         }
+        // The two hooks are neighbours only when nothing separates them. That is the one joint
+        // whose closure can pull the hooks apart.
+        let hooks_meet = segments == 0 && middle.is_none() && top.is_some() && bottom.is_some();
         let fitted = stack(&order, step, need)?;
         if fitted.natural >= need {
+            if hooks_meet && fitted.factor < MIN_JOINT_FACTOR {
+                return None;
+            }
             let ink_left = fitted
                 .pieces
                 .iter()
@@ -225,6 +241,14 @@ pub(crate) fn assemble(
 /// How many extension segments an assembly may grow to before it gives up.
 const MAX_SEGMENTS: usize = 64;
 
+/// How far a fitted joint may close, as a fraction of the step at which its pieces meet.
+///
+/// A hook's straight stem covers roughly the end quarter of its piece. Two hooks at the natural
+/// step meet stem to stem; closing the joint by half still overlaps their stems, while closing it
+/// further leaves the hooks facing each other with nothing between them. Half the natural step is
+/// the tightest hook-to-hook joint that keeps the stroke connected.
+const MIN_JOINT_FACTOR: f64 = 0.5;
+
 /// How far each piece is drawn into the one below it, in em.
 ///
 /// The pieces are solid where they join, so a hair of overlap is invisible yet keeps the raster
@@ -238,6 +262,8 @@ struct Stack {
     height: f64,
     /// Ink height the stack takes with every joint at its natural step, the tallest it reaches.
     natural: f64,
+    /// The fraction of their natural step the joints were closed to, from 0 to 1.
+    factor: f64,
 }
 
 /// Place `order` top to bottom so that its ink spans `target` em, and report both heights.
@@ -288,5 +314,6 @@ fn stack(order: &[(char, GlyphVariant)], step: f64, target: f64) -> Option<Stack
         pieces,
         height: baseline + last.depth,
         natural,
+        factor,
     })
 }

@@ -298,7 +298,7 @@ fn pieces(node: &LBox) -> Vec<(char, PieceFace)> {
 
 #[test]
 fn an_assembled_delimiter_previews_each_piece_in_the_symbol_face() {
-    let boxes = fenced(Delim::Paren, Delim::None, 3);
+    let boxes = fenced(Delim::Paren, Delim::None, 4);
     let svg = to_svg(&boxes, &style());
     let pieces = pieces(&boxes);
 

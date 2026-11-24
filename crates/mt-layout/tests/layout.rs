@@ -1670,8 +1670,8 @@ fn the_extension_segments_repeat_without_changing_the_other_pieces() {
     let opening = |rows: usize| -> Vec<Piece> {
         opening_pieces(&lay_with(fenced_body(Delim::Bracket, rows), &Pieces))
     };
-    let two = opening(3);
-    let five = opening(6);
+    let two = opening(5);
+    let five = opening(8);
     assert!(
         five.len() > two.len(),
         "a taller body needs more segments: {two:?} then {five:?}"
@@ -2108,8 +2108,10 @@ fn matrix_columns_are_separated_and_rows_use_the_math_leading() {
 #[test]
 fn a_matrix_delimiter_is_assembled_from_symbol_pieces() {
     // `\begin{bmatrix}` keeps its delimiters on `Matrix.delims`, which must take the same path as
-    // a fence's rather than stretching the base glyph.
-    let mut matrix = Matrix::empty(3, 1);
+    // a fence's rather than stretching the base glyph. Four rows reach past the base glyph by more
+    // than half a piece, so the delimiters assemble; three rows are short enough to take the
+    // stretched base glyph and are covered by the fence regression test.
+    let mut matrix = Matrix::empty(4, 1);
     for row in &mut matrix.rows {
         row[0] = Node::variable('a');
     }
@@ -3039,7 +3041,9 @@ fn an_assembled_delimiter_is_fitted_to_the_height_it_covers() {
 
 #[test]
 fn every_assembled_delimiter_is_fitted_to_the_height_it_covers() {
-    let body = table_body(3);
+    // Four rows are tall enough for pieces and still short of the next count, so the fit has to
+    // close the joints and the resulting ink height is what the test reads.
+    let body = table_body(4);
     let laid_body = lay_with(body.clone(), &Pieces);
     let need = laid_body.height() + laid_body.depth();
     for (delim, face) in [
@@ -3317,4 +3321,38 @@ fn a_paren_accent_keeps_its_natural_width() {
         boxes.width() > 10.0,
         "the base is still wider than the mark"
     );
+}
+
+#[test]
+fn a_short_grown_fence_draws_its_base_glyph_stretched() {
+    // The reported formula: the fence's material is a little taller than the base parenthesis
+    // (1.02 em here, 1.10 em with the real Symbol face), far short of the two hook pieces' 2.01
+    // em. Assembling it would close the joint almost completely and leave the hooks detached.
+    let math =
+        mt_tex::parse(r"\left(gh_{p}+v_{0}^{2}+\sqrt{\Delta}\right)").expect("the formula parses");
+    let fence = match &math.body {
+        Node::Fence(fence) => fence,
+        Node::Row(row) => match row.as_slice() {
+            [Node::Fence(fence)] => fence,
+            other => panic!("expected one fence, got {other:?}"),
+        },
+        other => panic!("expected a fence, got {other:?}"),
+    };
+    let body = lay_with(fence.body.clone(), &Pieces);
+    let laid = lay_with(math.body.clone(), &Pieces);
+    assert!(
+        opening_pieces(&laid).is_empty(),
+        "a {:.2} pt fence is drawn as one glyph, not pieces: {:?}",
+        body.height() + body.depth(),
+        opening_pieces(&laid)
+    );
+    let open = glyph(&laid, '(');
+    close(open.size, 10.0);
+    assert!(
+        open.yscale > 1.0,
+        "the base glyph stretches to the material"
+    );
+    close(open.x, 0.0);
+    // The stretched glyph covers exactly the material, like an assembled one does.
+    close(laid.height() + laid.depth(), body.height() + body.depth());
 }
