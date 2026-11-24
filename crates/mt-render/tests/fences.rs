@@ -271,6 +271,81 @@ fn a_tall_parenthesis_is_assembled_from_symbol_pieces() {
 }
 
 #[test]
+fn a_short_grown_parenthesis_is_one_continuous_stroke() {
+    let Some(metrics) = fence_metrics() else {
+        return;
+    };
+    // The reported formula. Its fence is 1.10 em tall with the real Symbol face, between the base
+    // glyph's 0.91 em and the two hook pieces' 2.01 em, so a fitted assembly would leave the
+    // hooks detached.
+    let math =
+        mt_tex::parse(r"\left(gh_{p}+v_{0}^{2}+\sqrt{\Delta}\right)").expect("the formula parses");
+    let fence = match &math.body {
+        Node::Fence(fence) => fence,
+        Node::Row(row) => match row.as_slice() {
+            [Node::Fence(fence)] => fence,
+            other => panic!("expected one fence, got {other:?}"),
+        },
+        other => panic!("expected a fence, got {other:?}"),
+    };
+    let style = style(12.0);
+    let tree = layout(&math, &metrics, &style);
+    let mut pieces = 0;
+    let mut open = None;
+    tree.visit(&mut |node| match node {
+        LBox::FenceGlyph { .. } => pieces += 1,
+        LBox::Glyph {
+            ch,
+            x,
+            y,
+            size,
+            yscale,
+            ..
+        } if *ch == '(' => open = Some((*x, *y, *size, *yscale)),
+        _ => {}
+    });
+    assert_eq!(pieces, 0, "a short fence draws no pieces: {pieces} found");
+    let (x, y, size, yscale) = open.expect("the fence draws an opening parenthesis");
+
+    // The stretched glyph covers the material it encloses, like an assembled one would.
+    let body = layout(&Math::new(fence.body.clone()), &metrics, &style);
+    let extent =
+        (metrics.height('(', Font::Upright) + metrics.depth('(', Font::Upright)) * size * yscale;
+    let ratio = extent / (body.height() + body.depth());
+    assert!(
+        (0.9..=1.1).contains(&ratio),
+        "the parenthesis covers {ratio:.3} of its material"
+    );
+
+    let options = RenderOptions {
+        scale: 8.0,
+        ..RenderOptions::default()
+    };
+    let image = render(&tree, &style, metrics.faces(), &options);
+    // The stem runs the middle of the parenthesis. A gap there leaves the strip blank, which is
+    // what the two hook pieces did when the joint closed too far.
+    let (bx0, by0, _, _) = image_bounds(&tree, &style, metrics.faces(), &options);
+    let scale = options.scale;
+    let up = metrics.height('(', Font::Upright) * size * yscale;
+    let down = metrics.depth('(', Font::Upright) * size * yscale;
+    let top = ((y - up - by0) * scale) as i64;
+    let bottom = ((y + down - by0) * scale) as i64;
+    let left = ((x + 0.02 * size - bx0) * scale).max(0.0) as u32;
+    let right = (((x + 0.12 * size - bx0) * scale).ceil() as u32).min(image.width);
+    assert!(left < right, "the stem strip is inside the picture");
+    for row in (top + (bottom - top) / 3).max(0) as u32..=(bottom - (bottom - top) / 3) as u32 {
+        assert!(row < image.height, "the stem row is inside the picture");
+        let inked = (left..right).any(|col| {
+            image.rgba[((row as usize * image.width as usize + col as usize) * 4 + 3) as usize] > 0
+        });
+        assert!(inked, "the parenthesis stem has no ink at row {row}");
+    }
+    // A row where either side of the fence is missing shows up as a sideways jump.
+    stroke_does_not_step(&image, false);
+    stroke_does_not_step(&image, true);
+}
+
+#[test]
 fn a_tall_radical_is_one_stretched_symbol_glyph() {
     let Some(metrics) = fence_metrics() else {
         return;
@@ -424,7 +499,8 @@ fn a_tall_bracket_is_assembled_from_symbol_pieces() {
         ..RenderOptions::default()
     };
     let mut widths = Vec::new();
-    for rows in 2..=5 {
+    // Two rows are short enough for the stretched base glyph; three rows already assemble.
+    for rows in 3..=6 {
         let tree = layout(&fenced(Delim::Bracket, rows), &metrics, &style(12.0));
         let mut pieces = Vec::new();
         tree.visit(&mut |node| {

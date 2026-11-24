@@ -12,3 +12,6 @@ mt-core = { workspace = true }
 mt-layout = { workspace = true }
 ttf-parser = "0.25"
 png = "0.18"
+
+[dev-dependencies]
+mt-tex = { workspace = true }

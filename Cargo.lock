@@ -1360,6 +1360,7 @@ version = "0.3.0"
 dependencies = [
  "mt-core",
  "mt-layout",
+ "mt-tex",
  "png",
  "ttf-parser",
 ]
