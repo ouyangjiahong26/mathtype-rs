@@ -2,6 +2,20 @@
 
 本项目的显著变更记录在此文件中。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。发布说明取对应版本小节的正文，末尾由发布作业追加两个平台的解压与放入 PATH 的步骤。
 
+## v0.3.2
+
+修正 0.3.1 的公开接口变化。`mt-render` 的 `RenderOptions` 恢复 `padding_em` 一个字段，0.3.0 的下游代码可以原样编译。行内预览需要的按轴边距改为新增的 `Padding` 入口，渲染结果不变。0.3.1 在 crates.io 上标为 yank，新解析请用 0.3.2。
+
+### 渲染
+
+- `RenderOptions` 恢复 `padding_em`，新增按轴边距的 `Padding` 与 `image_bounds_with_padding`、`image_metrics_with_padding`、`render_with_padding`、`render_png_with_padding`（#145）
+
+### 升级须知
+
+- 0.3.1 删除 `RenderOptions::padding_em` 的变化已撤回。按 0.3.0 写法构造 `RenderOptions` 的代码在 0.3.2 上无需修改。
+- 按 0.3.1 的 `vertical_padding_em` 与 `horizontal_padding_em` 写的代码需要改回 `padding_em`，或改用新的 `Padding` 入口。
+- 从 crates.io 安装的 14 个库 crate 升到 0.3.2，0.3.1 已 yank。
+
 ## v0.3.1
 
 工作区 14 个库 crate 与 3 个应用 crate 升到 0.3.1。本轮集中修 WPS 加载项的编辑会话与命令链路，补齐编号复位命令，并修正预览里的高根号、短长高定界符与行内边距。mt-render 的 `RenderOptions` 与 mt-numbering 的 `BOOKMARK_PREFIX` 有对外可见的变化，见升级须知。
@@ -36,6 +50,7 @@
 - mt-render 删除 `RenderOptions` 的 `padding_em` 字段，拆成 `vertical_padding_em` 与 `horizontal_padding_em`。按字段全写构造或读取该字段的代码需要改。
 - mt-numbering 的 `BOOKMARK_PREFIX` 从 `_RefMTEq` 改为 `ZEqnNum`，新写的书签名随之变化。旧文档包在域外的书签仍可识别。
 - 从 crates.io 安装的 14 个库 crate 升到 0.3.1。
+- 以上 `RenderOptions` 的字段变化已在 v0.3.2 撤回，见 v0.3.2 小节。
 
 ## v0.3.0
 

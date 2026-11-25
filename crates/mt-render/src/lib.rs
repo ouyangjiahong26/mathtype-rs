@@ -39,11 +39,8 @@ use raster::Mask;
 pub struct RenderOptions {
     /// Device pixels per point, e.g. `3.0` for a 216 dpi export.
     pub scale: f64,
-    /// Padding above and below the ink box, in em of the full size.
-    pub vertical_padding_em: f64,
-    /// Padding left and right of the ink box, in em of the full size. Zero lets the ink reach
-    /// both edges, which a picture placed inline needs so its width is the equation's own box.
-    pub horizontal_padding_em: f64,
+    /// Padding around the ink box, in em of the full size.
+    pub padding_em: f64,
     /// Ink colour, RGBA.
     pub foreground: [u8; 4],
     /// Background colour, RGBA; `None` leaves the background transparent.
@@ -54,10 +51,39 @@ impl Default for RenderOptions {
     fn default() -> Self {
         Self {
             scale: 1.0,
-            vertical_padding_em: 0.3,
-            horizontal_padding_em: 0.3,
+            padding_em: 0.3,
             foreground: [0, 0, 0, 255],
             background: None,
+        }
+    }
+}
+
+impl RenderOptions {
+    /// The padding this value stands for, the same on both axes.
+    pub fn padding(&self) -> Padding {
+        Padding::uniform(self.padding_em)
+    }
+}
+
+/// Padding around the ink box, in em of the full size, per axis.
+///
+/// [`RenderOptions`] carries one value for both axes. A picture placed inline needs no side
+/// padding while keeping the vertical air that places its baseline, so the functions that take a
+/// [`Padding`] let the caller set the two axes apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Padding {
+    /// Padding left and right of the ink box.
+    pub horizontal_em: f64,
+    /// Padding above and below the ink box.
+    pub vertical_em: f64,
+}
+
+impl Padding {
+    /// The same padding on both axes.
+    pub fn uniform(em: f64) -> Self {
+        Self {
+            horizontal_em: em,
+            vertical_em: em,
         }
     }
 }
@@ -223,28 +249,37 @@ fn ink_bounds(items: &[Item], tree: &LBox, pad: f64) -> (f64, f64, f64, f64) {
 /// The rectangle the image covers, `(x0, y0, x1, y1)`, in points.
 ///
 /// It is the root box's own extent, grown by every glyph outline and rule that sticks out of it,
-/// then padded by [`RenderOptions::horizontal_padding_em`] on each side and
-/// [`RenderOptions::vertical_padding_em`] above and below.
+/// then padded by [`RenderOptions::padding_em`] on all four sides.
 pub fn image_bounds(
     tree: &LBox,
     style: &LayoutStyle,
     faces: &Faces,
     options: &RenderOptions,
 ) -> (f64, f64, f64, f64) {
-    let items = collect(tree, faces);
-    padded_bounds(&items, tree, style, options)
+    image_bounds_with_padding(tree, style, faces, options.padding())
 }
 
-/// The ink rectangle of `items` grown by the two paddings of `options`, in points.
+/// The rectangle the image covers, `(x0, y0, x1, y1)`, in points, with `padding` around the ink.
+pub fn image_bounds_with_padding(
+    tree: &LBox,
+    style: &LayoutStyle,
+    faces: &Faces,
+    padding: Padding,
+) -> (f64, f64, f64, f64) {
+    let items = collect(tree, faces);
+    padded_bounds(&items, tree, style, padding)
+}
+
+/// The ink rectangle of `items` grown by `padding`, in points.
 fn padded_bounds(
     items: &[Item],
     tree: &LBox,
     style: &LayoutStyle,
-    options: &RenderOptions,
+    padding: Padding,
 ) -> (f64, f64, f64, f64) {
     let (x0, y0, x1, y1) = ink_bounds(items, tree, 0.0);
-    let pad_x = options.horizontal_padding_em * style.size;
-    let pad_y = options.vertical_padding_em * style.size;
+    let pad_x = padding.horizontal_em * style.size;
+    let pad_y = padding.vertical_em * style.size;
     (x0 - pad_x, y0 - pad_y, x1 + pad_x, y1 + pad_y)
 }
 
@@ -268,7 +303,18 @@ pub fn image_metrics(
     faces: &Faces,
     options: &RenderOptions,
 ) -> ImageMetrics {
-    let (x0, y0, x1, y1) = image_bounds(tree, style, faces, options);
+    image_metrics_with_padding(tree, style, faces, options, options.padding())
+}
+
+/// The size and baseline of the picture `options` produce with `padding`, without rendering.
+pub fn image_metrics_with_padding(
+    tree: &LBox,
+    style: &LayoutStyle,
+    faces: &Faces,
+    options: &RenderOptions,
+    padding: Padding,
+) -> ImageMetrics {
+    let (x0, y0, x1, y1) = image_bounds_with_padding(tree, style, faces, padding);
     let scale = options.scale.max(0.0);
     ImageMetrics {
         width: ((x1 - x0) * scale).ceil().max(1.0) as u32,
@@ -290,8 +336,19 @@ pub fn image_size(
 
 /// Rasterize `tree` into an RGBA image.
 pub fn render(tree: &LBox, style: &LayoutStyle, faces: &Faces, options: &RenderOptions) -> Image {
+    render_with_padding(tree, style, faces, options, options.padding())
+}
+
+/// Rasterize `tree` into an RGBA image with `padding` around the ink.
+pub fn render_with_padding(
+    tree: &LBox,
+    style: &LayoutStyle,
+    faces: &Faces,
+    options: &RenderOptions,
+    padding: Padding,
+) -> Image {
     let items = collect(tree, faces);
-    let bounds = padded_bounds(&items, tree, style, options);
+    let bounds = padded_bounds(&items, tree, style, padding);
     let (bx0, by0, _, _) = bounds;
     let scale = options.scale.max(0.0);
     let (width, height) = (
@@ -333,7 +390,18 @@ pub fn render_png(
     faces: &Faces,
     options: &RenderOptions,
 ) -> Result<Vec<u8>, RenderError> {
-    let image = render(tree, style, faces, options);
+    render_png_with_padding(tree, style, faces, options, options.padding())
+}
+
+/// Encode `tree` as a PNG with `padding` around the ink.
+pub fn render_png_with_padding(
+    tree: &LBox,
+    style: &LayoutStyle,
+    faces: &Faces,
+    options: &RenderOptions,
+    padding: Padding,
+) -> Result<Vec<u8>, RenderError> {
+    let image = render_with_padding(tree, style, faces, options, padding);
     let mut buffer = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut buffer, image.width, image.height);
@@ -351,7 +419,7 @@ pub fn render_png(
 
 /// Serialise `tree` as an EPS document.
 ///
-/// Coordinates are points and independent of [`RenderOptions::scale`]; the two paddings and the
+/// Coordinates are points and independent of [`RenderOptions::scale`]; the padding and the
 /// foreground colour are honoured, the background is not (EPS has no page colour).
 pub fn render_eps(
     tree: &LBox,
@@ -360,7 +428,7 @@ pub fn render_eps(
     options: &RenderOptions,
 ) -> String {
     let items = collect(tree, faces);
-    let bounds = padded_bounds(&items, tree, style, options);
+    let bounds = padded_bounds(&items, tree, style, options.padding());
     eps::render(&items, bounds, options.foreground)
 }
 
@@ -368,7 +436,7 @@ pub fn render_eps(
 ///
 /// Glyphs are written as filled outline paths, not as text, so the picture carries the MathType
 /// letter shapes without the fonts being installed on the viewing machine. `scale` is ignored:
-/// the document uses points and scales in the viewer. The two paddings and the colours are
+/// the document uses points and scales in the viewer. The padding and the colours are
 /// honoured.
 pub fn render_svg(
     tree: &LBox,
@@ -377,7 +445,7 @@ pub fn render_svg(
     options: &RenderOptions,
 ) -> String {
     let items = collect(tree, faces);
-    let bounds = padded_bounds(&items, tree, style, options);
+    let bounds = padded_bounds(&items, tree, style, options.padding());
     svg::render(&items, bounds, options.foreground, options.background)
 }
 
@@ -385,7 +453,7 @@ pub fn render_svg(
 ///
 /// The picture carries the same vector shapes as the EPS: glyph outlines as Bézier paths and
 /// rules as polygons, filled with the foreground colour. Device units are points, so the picture
-/// size matches [`image_size`] at `scale` 1; the two paddings and the foreground colour are
+/// size matches [`image_size`] at `scale` 1; the padding and the foreground colour are
 /// honoured, the background is not.
 pub fn render_emf(
     tree: &LBox,
@@ -394,7 +462,7 @@ pub fn render_emf(
     options: &RenderOptions,
 ) -> Vec<u8> {
     let items = collect(tree, faces);
-    let bounds = padded_bounds(&items, tree, style, options);
+    let bounds = padded_bounds(&items, tree, style, options.padding());
     emf::render(&items, bounds, options.foreground)
 }
 
