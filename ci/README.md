@@ -35,6 +35,45 @@ docker image inspect registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffi
 
 `release` 用 `node:22-bookworm`，发布脚本只需要 bash、curl 与 node。
 
+## crates.io 发布
+
+标签流水线只构建两个平台的包并创建 GitLab Release，14 个库 crate 的 crates.io 发布仍在流水线之外手工执行。每轮发布在标签流水线全绿之后进行。执行机器需要一份 cargo 令牌，令牌所属账号是这些 crate 的所有者。
+
+发布源取标签提交，不要直接从默认分支发布。流水线之外合入 `main` 的提交不在标签里，从它发布会让 crates.io 上的产物与 GitLab Release 指向不同提交。发布前检出标签并确认工作树干净，例如：
+
+```sh
+git switch --detach vX.Y.Z
+test "$(git rev-parse HEAD)" = "$(git rev-parse 'vX.Y.Z^{commit}')"
+test -z "$(git status --porcelain)"
+```
+
+`^{commit}` 把附注标签还原成它指向的提交，轻量标签则原样取到提交。两步校验都通过后再发布。
+
+按依赖顺序逐个发布：
+
+mt-core、mt-tex、mt-mtef、mt-omml、mt-docx、mt-layout、mt-mathml、mt-render、mt-style-preset、mt-batch、mt-numbering、mt-docx-layout、mt-edit、mt-html。
+
+这个顺序里普通依赖与开发依赖都排在前面，后一个 crate 打包验证时前一个的版本已经可以从 crates.io 解析。每个 crate 先做 dry-run，通过后再发布：
+
+```sh
+cargo publish --dry-run -p <crate>
+cargo publish -p <crate>
+```
+
+发布后核对 `https://crates.io/api/v1/crates/<crate>` 的 `max_version`。稀疏索引的记录在按名字分片的路径下，路径由 crate 名的前两个字符与第 3、4 个字符拼出，例如 `mt-core` 的地址是 `https://index.crates.io/mt/-c/mt-core`。确认下一个 crate 打包时能解析到新版本再继续。三个应用 crate（`mathtype-rs`、`mathtype-ole-server`、`mathtype-word-addin`）不发 crates.io。
+
+上传超时先查 crates.io 上该版本是否已经落库。已落库就不重发，未落库再重试。重试前不跳过这个 crate，重试后仍失败就停下，报告失败命令与输出。
+
+## crates.io yank
+
+补丁版本携带了破坏性接口变化，或某个版本无法正常编译时，对该版本执行 yank：
+
+```sh
+cargo yank --version <版本> <crate>
+```
+
+yank 只影响新的解析，已有锁文件里的版本不变。执行后用 `https://crates.io/api/v1/crates/<crate>` 的 `versions[].yanked` 核对结果。0.3.1 到 0.3.2 就是这样处理的，0.3.1 的 14 个 crate 全部 yank，0.3.2 恢复源码兼容。
+
 ## Runner
 
 Linux 作业带 `mathtype-ci` 标签，只由本机注册的项目 runner 承接。配置在 `~/.config/gitlab-runner/mathtype-ci.toml`，由 systemd 用户单元 `gitlab-runner-mathtype.service` 拉起。
