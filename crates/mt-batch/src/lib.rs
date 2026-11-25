@@ -908,14 +908,23 @@ fn render_png(
     // MathType's typesetting of the same object agree. The faces stay the preview's own.
     let style = mt_style_preset::layout_style_from_sizes(preferences);
     let boxes = layout(math, &metrics, &style);
-    let mut render = RenderOptions {
+    let render = RenderOptions {
         scale: options.dpi / 72.0,
         ..RenderOptions::default()
     };
-    if inline {
-        render.horizontal_padding_em = 0.0;
-    }
-    let picture = mt_render::image_metrics(&boxes, &style, metrics.faces(), &render);
+    // An inline preview is part of the text line, so its width must be the equation's own width
+    // and the side padding is dropped. The vertical padding stays, because the baseline offset
+    // the host is told depends on it.
+    let padding = if inline {
+        mt_render::Padding {
+            horizontal_em: 0.0,
+            vertical_em: render.padding_em,
+        }
+    } else {
+        render.padding()
+    };
+    let picture =
+        mt_render::image_metrics_with_padding(&boxes, &style, metrics.faces(), &render, padding);
     let (width, height) = (picture.width, picture.height);
     let pixels = u64::from(width) * u64::from(height);
     if pixels > MAX_RENDER_PIXELS {
@@ -923,8 +932,9 @@ fn render_png(
             "图片会渲染为 {width}×{height} 像素（{pixels} 总量），超过 {MAX_RENDER_PIXELS} 像素上限；降低 --dpi 或缩短公式"
         ));
     }
-    let bytes = mt_render::render_png(&boxes, &style, metrics.faces(), &render)
-        .map_err(|error| format!("cannot rasterise: {error}"))?;
+    let bytes =
+        mt_render::render_png_with_padding(&boxes, &style, metrics.faces(), &render, padding)
+            .map_err(|error| format!("cannot rasterise: {error}"))?;
     // The picture's bottom edge is where the host puts the text baseline, so the distance from
     // that edge up to the equation's baseline is what the host must be told to lower it by. The
     // bounds' lower edge already includes the padding, and points map to EMUs at any resolution.

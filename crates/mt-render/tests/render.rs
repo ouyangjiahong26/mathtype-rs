@@ -4,8 +4,8 @@ use mt_core::{Accent, AccentKind, Class, Delim, Font, Math, Matrix, Node, Script
 use mt_layout::{ApproxMetrics, Box as LBox, FontMetrics, LayoutStyle, constants as c, layout};
 use mt_render::metrics::{FaceMetrics, Faces, MATH_FONT};
 use mt_render::{
-    Image, RenderError, RenderOptions, image_bounds, image_metrics, image_size, render, render_eps,
-    render_png,
+    Image, Padding, RenderError, RenderOptions, image_bounds, image_bounds_with_padding,
+    image_metrics_with_padding, image_size, render, render_eps, render_png, render_with_padding,
 };
 
 fn faces() -> Faces {
@@ -435,8 +435,21 @@ fn a_glyph_at_ten_points_starts_near_that_column() {
     );
 }
 
-/// The two paddings are independent settings: a render can drop the side band while keeping the
-/// vertical air that places the baseline, which is what a picture placed inline needs.
+/// `RenderOptions` keeps the single `padding_em` field, so code written against 0.3.0 compiles
+/// unchanged.
+#[test]
+fn options_keep_the_single_padding_field() {
+    let options = RenderOptions {
+        scale: 2.0,
+        padding_em: 0.5,
+        foreground: [0, 0, 0, 255],
+        background: None,
+    };
+    assert_eq!(options.padding(), Padding::uniform(0.5));
+}
+
+/// The two axes are independent: a render can drop the side band while keeping the vertical air
+/// that places the baseline, which is what a picture placed inline needs.
 #[test]
 fn horizontal_padding_is_separate_from_vertical_padding() {
     let faces = faces();
@@ -445,14 +458,15 @@ fn horizontal_padding_is_separate_from_vertical_padding() {
         scale: 3.0,
         ..RenderOptions::default()
     };
-    let tight = RenderOptions {
-        horizontal_padding_em: 0.0,
-        ..padded
+    let full = padded.padding();
+    let tight = Padding {
+        horizontal_em: 0.0,
+        vertical_em: full.vertical_em,
     };
-    let pad = RenderOptions::default().horizontal_padding_em * style().size;
+    let pad = padded.padding_em * style().size;
 
-    let (x0, y0, x1, y1) = image_bounds(&tree, &style(), &faces, &padded);
-    let (tx0, ty0, tx1, ty1) = image_bounds(&tree, &style(), &faces, &tight);
+    let (x0, y0, x1, y1) = image_bounds_with_padding(&tree, &style(), &faces, full);
+    let (tx0, ty0, tx1, ty1) = image_bounds_with_padding(&tree, &style(), &faces, tight);
     assert_eq!((ty0, ty1), (y0, y1), "the vertical padding changed");
     assert!(
         (tx0 - x0 - pad).abs() < 1e-9,
@@ -463,8 +477,8 @@ fn horizontal_padding_is_separate_from_vertical_padding() {
         "right edge {tx1}, padded {x1}"
     );
 
-    let padded_metrics = image_metrics(&tree, &style(), &faces, &padded);
-    let tight_metrics = image_metrics(&tree, &style(), &faces, &tight);
+    let padded_metrics = image_metrics_with_padding(&tree, &style(), &faces, &padded, full);
+    let tight_metrics = image_metrics_with_padding(&tree, &style(), &faces, &padded, tight);
     assert_eq!(
         (tight_metrics.height, tight_metrics.baseline),
         (padded_metrics.height, padded_metrics.baseline),
@@ -477,7 +491,7 @@ fn horizontal_padding_is_separate_from_vertical_padding() {
         "trimmed {trimmed} points per side, expected {pad}"
     );
 
-    let tight_image = render(&tree, &style(), &faces, &tight);
+    let tight_image = render_with_padding(&tree, &style(), &faces, &padded, tight);
     assert_eq!(tight_image.height, padded_metrics.height);
     assert_eq!(first_inked_column(&tight_image), Some(0));
 }
@@ -503,7 +517,7 @@ fn glyph_ink_beyond_the_advance_grows_the_image() {
         depth: 1.0,
     };
     let options = RenderOptions::default();
-    let pad = options.horizontal_padding_em * style().size;
+    let pad = options.padding_em * style().size;
 
     let (_, _, x1, _) = image_bounds(&tree, &style(), &faces, &options);
     assert!(
