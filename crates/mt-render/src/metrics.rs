@@ -1399,7 +1399,6 @@ fn matches_face(face: &Face<'_>, family: &str, style: Option<(bool, bool)>) -> b
 pub struct FaceMetrics {
     faces: Arc<Faces>,
     axis_height: f64,
-    math_leading: f64,
 }
 
 impl FaceMetrics {
@@ -1430,14 +1429,7 @@ impl FaceMetrics {
         let axis_height = constants
             .map(|constants| f64::from(constants.axis_height().value) / units_per_em)
             .unwrap_or(0.25);
-        let math_leading = constants
-            .map(|constants| f64::from(constants.math_leading().value) / units_per_em)
-            .unwrap_or(0.05);
-        Self {
-            faces,
-            axis_height,
-            math_leading,
-        }
+        Self { faces, axis_height }
     }
 
     /// The face set every measurement and drawing goes through.
@@ -1539,10 +1531,6 @@ impl FontMetrics for FaceMetrics {
 
     fn axis_height(&self) -> f64 {
         self.axis_height
-    }
-
-    fn math_leading(&self) -> f64 {
-        self.math_leading
     }
 
     fn variant_count(&self, ch: char, font: Font) -> u16 {
