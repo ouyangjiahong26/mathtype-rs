@@ -471,11 +471,19 @@ fn demote_binary_operators(classes: &mut [Class]) {
 /// with the ordinary-atom value, since [`demote_binary_operators`] has already rewritten them
 /// away. The table stores which kern of the spacing table each pair takes, so a style preset
 /// retunes all of them at once.
+///
+/// A typed delimiter keeps [`DELIMITER_SPACE`] from the material inside its pair, unlike the
+/// classic table, which sets that side solid. MathType's own preview leaves that gap beside a
+/// letter it encloses, while the faces' bearings alone leave almost none, and a preview meant to
+/// look like the embedded object follows it. The space goes inside the pair only, so a letter
+/// before the opening delimiter and the material after the closing one still meet the delimiter's
+/// cell.
 fn class_space(left: Class, right: Class, spacing: &Spacing) -> f64 {
     match CLASS_SPACING[class_index(left)][class_index(right)] {
         1 => spacing.thin_kern,
         2 => spacing.medium_kern,
         3 => spacing.thick_kern,
+        4 => spacing.delimiter_space,
         _ => 0.0,
     }
 }
@@ -494,18 +502,18 @@ fn class_index(class: Class) -> usize {
 }
 
 /// Rows are the left atom, columns the right one, both in [`class_index`] order; `0` is no kern,
-/// `1` thin, `2` medium, `3` thick.
+/// `1` thin, `2` medium, `3` thick, `4` the space a typed delimiter keeps from its contents.
 #[rustfmt::skip]
 const CLASS_SPACING: [[u8; 8]; 8] = [
     //          Ord    Op     Bin    Rel    Open   Close  Punct  Inner
-    /* Ord   */ [0,     1,     2,     3,     0,     0,     0,     0],
-    /* Op    */ [1,     1,     2,     3,     1,     0,     0,     1],
-    /* Bin   */ [2,     2,     2,     3,     2,     0,     0,     2],
-    /* Rel   */ [3,     3,     2,     0,     3,     0,     0,     3],
-    /* Open  */ [0,     0,     2,     0,     0,     0,     0,     0],
+    /* Ord   */ [0,     1,     2,     3,     0,     4,     0,     0],
+    /* Op    */ [1,     1,     2,     3,     1,     4,     0,     1],
+    /* Bin   */ [2,     2,     2,     3,     2,     4,     0,     2],
+    /* Rel   */ [3,     3,     2,     0,     3,     4,     0,     3],
+    /* Open  */ [4,     4,     4,     4,     0,     0,     0,     4],
     /* Close */ [0,     1,     2,     3,     0,     0,     0,     1],
-    /* Punct */ [1,     1,     2,     3,     1,     0,     1,     1],
-    /* Inner */ [1,     1,     2,     3,     1,     0,     1,     1],
+    /* Punct */ [1,     1,     2,     3,     1,     4,     1,     1],
+    /* Inner */ [1,     1,     2,     3,     1,     4,     1,     1],
 ];
 
 /// The space a CJK character and a Latin letter, digit or ordinary math variable get between them.
