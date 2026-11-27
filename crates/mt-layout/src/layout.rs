@@ -1687,13 +1687,14 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 
 /// A table: per-column widths, per-row baselines, alignment from the matrix.
 ///
-/// Columns are separated by at least [`MATRIX_COL_SEPARATION`] em, rows by the font's math leading,
-/// and the whole table is centred on the math axis before its delimiters are fitted around it.
+/// Columns are separated by at least [`MATRIX_COL_SEPARATION`] em and the whole table is centred
+/// on the math axis before its delimiters are fitted around it. Rows follow MathType's 150% matrix
+/// row spacing: baselines keep at least [`LINE_STACK_SPACING`] apart, and a row tall enough to
+/// close that gap pushes its neighbours until the ink of the two keeps [`LINE_STACK_GAP`] between
+/// them.
 ///
-/// A line stack ([`MatrixKind::Aligned`], [`MatrixKind::Pile`]) follows MathType instead: its
-/// baselines keep at least [`LINE_STACK_SPACING`] apart, a tall line pushes its neighbours until
-/// the ink of the two lines keeps [`LINE_STACK_GAP`] between them, and a line splits into
-/// alignment columns at each [`Node::Align`] it carries.
+/// A line stack ([`MatrixKind::Aligned`], [`MatrixKind::Pile`]) splits a row into alignment
+/// columns at each [`Node::Align`] it carries and spaces its lines by the same rule.
 fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let size = ctx.size();
     let rows = matrix.row_count();
@@ -1772,33 +1773,18 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         .iter()
         .any(|line| line.segments.iter().any(|segment| segment.split));
     let mut row_y = vec![0.0_f64; rows];
-    let (stack_h, stack_d) = if line_stack {
-        let step = ctx.em(LINE_STACK_SPACING);
-        let gap = ctx.em(LINE_STACK_GAP);
-        for r in 1..rows {
-            // A line taller than a full typesize pushes the next baseline down, so the ink of the
-            // two lines keeps `gap` between them; otherwise the fixed 150% step stands.
-            let advance = (row_d[r - 1] + row_h[r] + gap).max(step);
-            row_y[r] = row_y[r - 1] + advance;
-        }
-        // The extents come from every line, not from the first and the last alone.
-        let top = (0..rows)
-            .map(|r| row_y[r] - row_h[r])
-            .fold(0.0_f64, f64::min);
-        let bottom = (0..rows)
-            .map(|r| row_y[r] + row_d[r])
-            .fold(0.0_f64, f64::max);
-        (-top, bottom)
-    } else {
-        let leading = ctx.metrics.math_leading() * size;
-        let mut y = 0.0;
-        for r in 0..rows {
-            row_y[r] = y;
-            y += row_h[r] + leading + row_d[r];
-        }
-        // Depth below the baseline of the last row, not below the leading that follows it.
-        (row_h[0], row_y[rows - 1] + row_d[rows - 1])
-    };
+    let step = ctx.em(LINE_STACK_SPACING);
+    let gap = ctx.em(LINE_STACK_GAP);
+    for r in 1..rows {
+        // A row taller than a full typesize pushes the next baseline down, so the ink of the two
+        // rows keeps `gap` between them; otherwise the fixed 150% step stands.
+        let advance = (row_d[r - 1] + row_h[r] + gap).max(step);
+        row_y[r] = row_y[r - 1] + advance;
+    }
+    // With this advance a tall row pushes the next baseline down instead of reaching past the
+    // table: the first row's baseline keeps the largest height and the last row's the largest
+    // depth, so the table's extents need only those two rows.
+    let (stack_h, stack_d) = (row_h[0], row_y[rows - 1] + row_d[rows - 1]);
     let axis = ctx.metrics.axis_height() * size;
     let shift = -axis - (stack_d - stack_h) / 2.0;
     let table_h = stack_h - shift;

@@ -87,11 +87,6 @@ pub trait FontMetrics {
         None
     }
 
-    /// Extra leading this font wants between stacked material, in em units.
-    fn math_leading(&self) -> f64 {
-        0.05
-    }
-
     /// Distance from the baseline to the axis of a fraction rule, in em units.
     fn axis_height(&self) -> f64 {
         0.25

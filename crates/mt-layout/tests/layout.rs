@@ -1358,10 +1358,11 @@ fn a_growing_delimiter_uses_the_first_variant_that_covers_the_body() {
         )
     };
 
-    let two_rows = glyph(&fenced(2, 'g'), '(');
-    close(two_rows.size, 10.0);
-    assert_eq!(two_rows.variant, 1);
-    close(two_rows.yscale, 1.0);
+    // Two dot rows stay taller than the base glyph and inside the first prepared variant.
+    let two_short_rows = glyph(&fenced(2, '.'), '(');
+    close(two_short_rows.size, 10.0);
+    assert_eq!(two_short_rows.variant, 1);
+    close(two_short_rows.yscale, 1.0);
 
     let six_rows = glyph(&fenced(6, 'a'), '(');
     close(six_rows.size, 10.0);
@@ -2129,7 +2130,7 @@ fn matrix_column_alignment_moves_cells_inside_the_column() {
 }
 
 #[test]
-fn matrix_columns_are_separated_and_rows_use_the_math_leading() {
+fn matrix_columns_are_separated_and_rows_follow_the_line_spacing() {
     let mut matrix = Matrix::empty(1, 2);
     matrix.rows[0][0] = Node::variable('x');
     matrix.rows[0][1] = Node::variable('n');
@@ -2142,10 +2143,67 @@ fn matrix_columns_are_separated_and_rows_use_the_math_leading() {
         vec![Node::variable('x'), Node::variable('n')],
         Side::Center,
     ));
-    let leading = ApproxMetrics.math_leading() * 10.0;
     close(
         glyph(&stacked, 'n').y - glyph(&stacked, 'x').y,
-        float(0.45) + leading,
+        c::LINE_STACK_SPACING * 10.0,
+    );
+}
+
+#[test]
+fn a_tall_matrix_row_is_kept_clear_of_the_next_row() {
+    // A nested table makes the first row far taller than a line, so the fixed 150% step alone
+    // would put the next row's baseline inside that row's ink.
+    let inner = table(
+        vec![
+            Node::variable('x'),
+            Node::variable('n'),
+            Node::variable('m'),
+        ],
+        Side::Center,
+    );
+    let inner_laid = lay(inner.clone());
+    let outer = lay(table(
+        vec![Node::row([Node::variable('z'), inner]), Node::variable('a')],
+        Side::Center,
+    ));
+    let tall = inner_laid.depth() + float(0.45) + c::LINE_STACK_GAP * 10.0;
+    let expected = tall.max(c::LINE_STACK_SPACING * 10.0);
+    assert!(tall > c::LINE_STACK_SPACING * 10.0);
+    close(glyph(&outer, 'a').y - glyph(&outer, 'z').y, expected);
+}
+
+#[test]
+fn a_tall_middle_matrix_row_stays_inside_the_table_extents() {
+    // A fixed 150% step would let this middle row overrun the first row's height. The adaptive
+    // advance keeps the row clear of the one above, so the first row's height and the last row's
+    // depth still bound the table.
+    let inner = table(
+        vec![
+            Node::variable('x'),
+            Node::variable('n'),
+            Node::variable('m'),
+            Node::variable('o'),
+        ],
+        Side::Center,
+    );
+    let outer = lay(table(
+        vec![Node::variable('q'), inner, Node::variable('y')],
+        Side::Center,
+    ));
+    let top = glyph(&outer, 'x').y - float(0.45);
+    let bottom = glyph(&outer, 'o').y;
+    // The middle row keeps the clear gap below the first row's ink.
+    close(
+        top,
+        glyph(&outer, 'q').y + float(0.2) + c::LINE_STACK_GAP * 10.0,
+    );
+    assert!(
+        outer.height() >= -top,
+        "the table covers the middle row's ink above its first row"
+    );
+    assert!(
+        outer.depth() >= bottom,
+        "the table covers the middle row's ink below its last row"
     );
 }
 
@@ -3056,7 +3114,7 @@ fn stack_ink(pieces: &[Piece], metrics: &dyn FontMetrics, face: PieceFace) -> (f
 
 #[test]
 fn an_assembled_delimiter_is_fitted_to_the_height_it_covers() {
-    // Five rows reach a little past what two pieces span and well short of three, so both the
+    // Five rows reach a little past what six pieces span and well short of seven, so both the
     // fewest-pieces choice and the joint fit decide the height.
     let body = table_body(5);
     let laid_body = lay_with(body.clone(), &Pieces);
@@ -3072,8 +3130,8 @@ fn an_assembled_delimiter_is_fitted_to_the_height_it_covers() {
     let pieces = opening_pieces(&laid);
     assert_eq!(
         pieces.len(),
-        3,
-        "a hook, one segment and a foot span the rows: {pieces:?}"
+        7,
+        "a hook, five segments and a foot span the rows: {pieces:?}"
     );
     let (top, bottom) = stack_ink(&pieces, &Pieces, PieceFace::Symbol);
     close(bottom - top, need);

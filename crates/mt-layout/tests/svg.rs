@@ -168,7 +168,7 @@ fn stretched_glyphs_carry_a_vertical_scale() {
         body: Node::Matrix(Box::new(matrix)),
     })));
     assert!(
-        svg.contains("scale(1 4.95"),
+        svg.contains("scale(1 6.3"),
         "the stretched delimiter is scaled: {svg}"
     );
     assert!(svg.contains("font-size=\"10\""));
@@ -208,9 +208,10 @@ impl FontMetrics for VariantParens {
 
 #[test]
 fn a_variant_grown_glyph_keeps_its_base_size_in_the_text_svg() {
+    // Two dot rows keep the body taller than the base glyph and inside the prepared variant.
     let mut matrix = Matrix::empty(2, 1);
     for row in &mut matrix.rows {
-        row[0] = Node::variable('g');
+        row[0] = Node::variable('.');
     }
     let math = Math::new(Node::Fence(Box::new(Fence {
         open: Delim::Paren,

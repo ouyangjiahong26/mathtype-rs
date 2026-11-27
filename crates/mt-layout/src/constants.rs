@@ -169,20 +169,20 @@ pub const MATRIX_COL_SEPARATION: f64 = 0.5;
 /// Thickness of the rules drawn when a matrix requests them.
 pub const MATRIX_RULE_THICKNESS: f64 = 0.04;
 
-/// Minimum baseline-to-baseline distance between the lines of a pile or aligned table, in em.
+/// Minimum baseline-to-baseline distance between the rows of a table or line stack, in em.
 ///
-/// MathType measures line spacing from the baseline of one line to the baseline of the next and
-/// writes a factory setting of 150% of the full typesize, which this keeps as a distance in em.
-/// A tall line pushes its neighbours past this distance so that their ink stays apart by
-/// [`LINE_STACK_GAP`].
+/// MathType measures line spacing from the baseline of one row to the baseline of the next and
+/// writes a factory setting of 150% of the full typesize for both line spacing and matrix row
+/// spacing, which this keeps as a distance in em. A tall row pushes its neighbours past this
+/// distance so that their ink stays apart by [`LINE_STACK_GAP`].
 pub const LINE_STACK_SPACING: f64 = 1.5;
 
-/// Clear space kept between the ink of two lines of a pile or aligned table, in em.
+/// Clear space kept between the ink of two rows of a table or line stack, in em.
 ///
-/// MathType spaces the lines of a stack 150% of the full typesize apart, which leaves half a
-/// typesize of clear space under a line whose ink is a full typesize tall. A line taller than
-/// that pushes its neighbours apart, so the clear space stays this wide and the fixed 150%
-/// distance becomes the minimum baseline-to-baseline distance instead of the only one.
+/// MathType spaces the rows 150% of the full typesize apart, which leaves half a typesize of
+/// clear space under a row whose ink is a full typesize tall. A row taller than that pushes its
+/// neighbours apart, so the clear space stays this wide and the fixed 150% distance becomes the
+/// minimum baseline-to-baseline distance instead of the only one.
 pub const LINE_STACK_GAP: f64 = 0.5;
 
 // ---------------------------------------------------------------------------------------------

@@ -658,7 +658,7 @@ fn a_superscript_clears_the_drawn_glyphs_italic_correction() {
 }
 
 #[test]
-fn a_growing_radical_takes_a_size_variant_instead_of_stretching_its_strokes() {
+fn a_growing_radical_prefers_size_variants_and_stretches_past_them() {
     let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled math font parses");
     let style = LayoutStyle::display(12.0);
     let mut shapes = Vec::new();
@@ -676,14 +676,21 @@ fn a_growing_radical_takes_a_size_variant_instead_of_stretching_its_strokes() {
         );
         shapes.push(glyph_shape(&tree, '\u{221A}').expect("the radical sign"));
     }
-    for (size, yscale, _) in &shapes {
+    for (size, yscale, _) in &shapes[..2] {
         assert_eq!(*size, 12.0, "the sign keeps the surrounding size");
         assert_eq!(*yscale, 1.0, "a prepared height covers the radicand");
     }
     assert_eq!(shapes[0].2, 0, "a single row uses the base sign");
     assert!(
-        shapes[1..].iter().all(|(_, _, variant)| *variant > 0),
-        "taller radicands pick prepared signs: {shapes:?}"
+        shapes[1].2 > 0,
+        "a two-row radicand picks a prepared sign: {shapes:?}"
+    );
+    // The bundled face's prepared radicals stop below three rows, so the sign grows to the
+    // surrounding size and stretches its strokes instead of taking a variant.
+    assert_eq!(shapes[2].0, 12.0, "the sign keeps the surrounding size");
+    assert!(
+        shapes[2].1 > 1.0,
+        "a three-row radicand stretches the sign: {shapes:?}"
     );
 }
 
