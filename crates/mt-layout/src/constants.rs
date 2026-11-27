@@ -21,6 +21,13 @@ pub const THICK_KERN: f64 = 5.0 / 18.0;
 /// math variable: Word's automatic Asian/Latin spacing, which MathType follows, of 1/4 em.
 pub const CJK_LATIN_KERN: f64 = 0.25;
 
+/// Space between a typed delimiter and the material inside its pair.
+///
+/// MathType's spacing table sets the gap a delimiter keeps from the material it encloses at 5% of
+/// an em, and its preview of `f(x)` leaves that gap beside the letter, where the faces' own
+/// bearings leave almost none.
+pub const DELIMITER_SPACE: f64 = 0.05;
+
 // ---------------------------------------------------------------------------------------------
 // Fractions
 // ---------------------------------------------------------------------------------------------

@@ -874,10 +874,14 @@ fn punctuation_after_inner_and_close_atoms() {
         &ApproxMetrics,
         &style(),
     );
-    assert!(
-        kerns(&close_atom).is_empty(),
-        "a close atom hugs following punctuation"
+    // The pair keeps its two inside spaces, and the comma still hugs the closing delimiter.
+    close_all(
+        &kerns(&close_atom),
+        &[c::DELIMITER_SPACE * 10.0, c::DELIMITER_SPACE * 10.0],
     );
+    let paren = glyph(&close_atom, ')');
+    let comma = glyph(&close_atom, ',');
+    close(comma.x, paren.x + float(0.389));
 }
 
 #[test]
@@ -1128,6 +1132,46 @@ fn styled_edges_keep_their_own_classes() {
         quarter_em_kerns(&lay(Node::row([overridden, cjk("为")]))),
         1
     );
+}
+
+#[test]
+fn a_typed_parenthesis_keeps_a_space_from_the_material_inside() {
+    // MathType's preview of `(x)` leaves a gap between the delimiter and the letter, so the
+    // material starts that gap after the opening glyph's advance and the closing glyph follows
+    // the material by the same amount.
+    let laid = lay(Node::row([
+        Node::symbol('(', Class::Open),
+        Node::variable('x'),
+        Node::symbol(')', Class::Close),
+    ]));
+    let open = glyph(&laid, '(');
+    let x = glyph(&laid, 'x');
+    let close_glyph = glyph(&laid, ')');
+    let inside = c::DELIMITER_SPACE * 10.0;
+    close(x.x, open.x + float(0.389) + inside);
+    close(close_glyph.x, x.x + float(0.5) + inside);
+}
+
+#[test]
+fn a_typed_parenthesis_keeps_its_outside_bearing() {
+    // The space goes inside the pair: a letter before `(` and after `)` still meets the
+    // delimiter at the face's own advance.
+    let opened = lay(Node::row([
+        Node::variable('f'),
+        Node::symbol('(', Class::Open),
+        Node::variable('x'),
+    ]));
+    let f = glyph(&opened, 'f');
+    close(glyph(&opened, '(').x, f.x + float(0.5));
+
+    let closed = lay(Node::row([
+        Node::variable('x'),
+        Node::symbol(')', Class::Close),
+        Node::variable('f'),
+    ]));
+    let close_glyph = glyph(&closed, ')');
+    let f = glyph(&closed, 'f');
+    close(f.x, close_glyph.x + float(0.389));
 }
 
 #[test]
