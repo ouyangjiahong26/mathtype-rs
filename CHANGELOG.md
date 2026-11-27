@@ -2,6 +2,30 @@
 
 本项目的显著变更记录在此文件中。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。发布说明取对应版本小节的正文，末尾由发布作业追加两个平台的解压与放入 PATH 的步骤。
 
+## v0.4.0
+
+工作区 14 个库 crate 与 3 个应用 crate 升到 0.4.0。本轮修三处预览与 MathType 不一致的地方：定界符内侧间距、矩阵行距与 EMF 预览的坐标精度。mt-layout 的 `FontMetrics` 与 `Spacing` 有破坏性变更，见升级须知。
+
+### 排版与预览
+
+- 字符形式的圆括号、方括号与大括号在括号内侧留 MathType 的 0.05 em，新增公开常量 `DELIMITER_SPACE` 与样式预设键 `delimiter-space`（#148、!170）
+- 矩阵行距按 MathType 的 150% 行间隔排版，与 aligned、pile 共用同一规则，高行不再与相邻行叠压（#149、!168）
+- EMF 预览的设备单位从 1 点改为 1/20 点，保住小字号根号的细笔画，宿主看到的物理尺寸不变（#147、!169）
+
+### 工程
+
+- `ci/README.md` 写明 crates.io 发布与 yank 的步骤（#146、!167）
+
+### 升级须知
+
+- mt-layout 的 `FontMetrics` 删除带默认实现的 `math_leading`。覆盖了这个方法的 trait 实现需要删掉它，调用它的代码需要另取这个量。
+- mt-layout 的 `Spacing` 新增公开字段 `delimiter_space`。按字段全写构造 `Spacing` 字面量的代码需要补上该字段，或改用 `Spacing::default()`。
+- `Spacing::KEYS` 在 `fence-kern` 之后多出 `delimiter-space`，其后各项依次后移一位，按位置取值的代码需要重新核对。
+- 样式预设的 `[spaces]` 一节新增 `delimiter-space` 键，默认 0.05 em，`compact` 预设取 0.04 em。没有这个键的旧预设文件按默认值排。
+- 含字符括号的公式变宽，每对括号约 0.1 em。矩阵行距变大，含矩阵的公式高度与定界符尺寸随之变化，文档里已有的嵌入对象预览图需要重新生成。
+- EMF 路径坐标的单位变为 1/20 点，宽度或高度超过 1638 点的图片按更低密度写出。按整点解析 EMF 坐标的代码需要按参考设备换算。
+- 从 crates.io 安装的 14 个库 crate 升到 0.4.0，依赖声明里的 `mt-*` 版本从 0.3 改为 0.4。
+
 ## v0.3.2
 
 修正 0.3.1 的公开接口变化。`mt-render` 的 `RenderOptions` 恢复 `padding_em` 一个字段，0.3.0 的下游代码可以原样编译。行内预览需要的按轴边距改为新增的 `Padding` 入口，渲染结果不变。0.3.1 在 crates.io 上标为 yank，新解析请用 0.3.2。
