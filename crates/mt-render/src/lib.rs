@@ -452,9 +452,10 @@ pub fn render_svg(
 /// Serialise `tree` as an Enhanced Metafile.
 ///
 /// The picture carries the same vector shapes as the EPS: glyph outlines as Bézier paths and
-/// rules as polygons, filled with the foreground colour. Device units are points, so the picture
-/// size matches [`image_size`] at `scale` 1; the padding and the foreground colour are
-/// honoured, the background is not.
+/// rules as polygons, filled with the foreground colour. Device units carry a fraction of a
+/// point, so narrow strokes survive a picture laid out at a small size, while the frame and the
+/// declared physical size still match [`image_size`] at `scale` 1. The padding and the foreground
+/// colour are honoured, the background is not.
 pub fn render_emf(
     tree: &LBox,
     style: &LayoutStyle,

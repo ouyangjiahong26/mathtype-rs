@@ -6,9 +6,9 @@
 //!
 //! Layout coordinates are already top-down (`y` grows downwards, the baseline at the glyph's
 //! `y`), and EMF device coordinates are top-down too, so only the shift to the image box's
-//! top-left corner is applied. Device units are points (a 72 dpi reference device), and
-//! `rclFrame` carries the physical size in 0.01 mm so hosts can scale the picture to the extent
-//! they set with `SetExtent`.
+//! top-left corner is applied. Device units carry a fraction of a point, so a 12 point glyph keeps
+//! its thin strokes; `rclFrame` carries the physical size in 0.01 mm so hosts can scale the
+//! picture to the extent they set with `SetExtent`.
 
 use crate::Item;
 use crate::outline::{Path, Seg};
@@ -31,18 +31,34 @@ const EMR_POLYPOLYGON16: u32 = 91;
 /// Handle of the one brush the file creates; handle 0 is reserved.
 const BRUSH_HANDLE: u32 = 1;
 
+/// Device units per layout point.
+///
+/// A point is too coarse for glyph outlines: at 12 points the whole radical sign spans about ten
+/// units, so rounding every outline point to a whole point collapsed its thin strokes and left a
+/// break where the tick meets the diagonal. The device declared in the header is the same physical
+/// size at this many times the resolution, so hosts scale the picture exactly as before.
+///
+/// Path records store their coordinates as 16-bit integers, so a picture whose scaled extent would
+/// overflow one steps down to a density that fits.
+const UNITS_PER_POINT: f64 = 20.0;
+
 /// Emit a complete EMF picture for the collected items.
 ///
 /// `bounds` is `(x0, y0, x1, y1)` in layout points, as [`crate::image_bounds`] returns it.
 pub(crate) fn render(items: &[Item], bounds: (f64, f64, f64, f64), fg: [u8; 4]) -> Vec<u8> {
     let (bx0, by0, bx1, by1) = bounds;
-    let width = (bx1 - bx0).ceil().max(1.0) as i32;
-    let height = (by1 - by0).ceil().max(1.0) as i32;
+    // The declared extent stays the same physical size whichever density the picture takes.
+    let width_pt = (bx1 - bx0).ceil().max(1.0);
+    let height_pt = (by1 - by0).ceil().max(1.0);
+    let units = UNITS_PER_POINT.min(f64::from(i16::MAX) / width_pt.max(height_pt));
+    let width = (width_pt * units) as i32;
+    let height = (height_pt * units) as i32;
     let origin = (bx0, by0);
     let clip = (0, 0, width - 1, height - 1);
 
     let mut out = Vec::new();
-    header(&mut out, width, height); // nBytes/nRecords patched once the rest is written
+    // nBytes/nRecords patched once the rest is written.
+    header(&mut out, width, height, width_pt as i32, height_pt as i32);
     let mut rec = Rec::new(EMR_SETPOLYFILLMODE);
     rec.u32(2); // WINDING, so the holes in glyph outlines fill correctly
     rec.finish(&mut out);
@@ -52,7 +68,7 @@ pub(crate) fn render(items: &[Item], bounds: (f64, f64, f64, f64), fg: [u8; 4]) 
     rec.finish(&mut out);
     for item in items {
         match item {
-            Item::Glyph { path } => emit_glyph(&mut out, path, origin, clip),
+            Item::Glyph { path } => emit_glyph(&mut out, path, origin, units, clip),
             Item::Rule {
                 x,
                 y,
@@ -71,6 +87,7 @@ pub(crate) fn render(items: &[Item], bounds: (f64, f64, f64, f64), fg: [u8; 4]) 
                     dashed: *dashed,
                 },
                 origin,
+                units,
                 clip,
             ),
         }
@@ -81,21 +98,25 @@ pub(crate) fn render(items: &[Item], bounds: (f64, f64, f64, f64), fg: [u8; 4]) 
     out
 }
 
-/// Map a layout point to EMF device units (points, top-down), relative to the image box.
-fn dev(p: [f64; 2], origin: (f64, f64)) -> (i32, i32) {
+/// Map a layout point to EMF device units, relative to the image box.
+fn dev(p: [f64; 2], origin: (f64, f64), units: f64) -> (i32, i32) {
     (
-        (p[0] - origin.0).round() as i32,
-        (p[1] - origin.1).round() as i32,
+        ((p[0] - origin.0) * units).round() as i32,
+        ((p[1] - origin.1) * units).round() as i32,
     )
 }
 
 /// Write `EMR_HEADER`, the 88-byte fixed part: bounds in device units, frame in 0.01 mm.
-fn header(out: &mut Vec<u8>, width: i32, height: i32) {
+///
+/// `width` and `height` are the picture's bounds in device units, `width_points` and
+/// `height_points` its size in points. The frame and the millimetre fields keep the point size,
+/// so hosts scale the picture to the same physical extent whatever density the device declares.
+fn header(out: &mut Vec<u8>, width: i32, height: i32, width_points: i32, height_points: i32) {
     let himetric = |points: i32| ((f64::from(points) * 2540.0 / 72.0).round() as i32).max(1);
     // `Rec::finish` stamps the record's own `nSize`, so the payload starts at `rclBounds`.
     let mut rec = Rec::new(EMR_HEADER);
     rec.rect_from((0, 0, width - 1, height - 1)); // rclBounds, inclusive, device units
-    rec.rect_from((0, 0, himetric(width), himetric(height))); // rclFrame, 0.01 mm
+    rec.rect_from((0, 0, himetric(width_points), himetric(height_points))); // rclFrame, 0.01 mm
     rec.u32(0x464D4520); // " EMF"
     rec.u32(0x00010000); // version
     rec.u32(0); // nBytes, patched after the file is complete
@@ -104,11 +125,11 @@ fn header(out: &mut Vec<u8>, width: i32, height: i32) {
     rec.u32(0); // nDescription
     rec.u32(0); // offDescription
     rec.u32(0); // nPalEntries
-    rec.u32(width as u32); // szlDevice.cx, with szlMillimeters below: a 72 dpi device
+    rec.u32(width as u32); // szlDevice.cx, with szlMillimeters below: a finer reference device
     rec.u32(height as u32); // szlDevice.cy
     let millimetres = |points: i32| ((himetric(points) as f64 / 100.0).ceil() as u32).max(1);
-    rec.u32(millimetres(width)); // szlMillimeters.cx
-    rec.u32(millimetres(height)); // szlMillimeters.cy
+    rec.u32(millimetres(width_points)); // szlMillimeters.cx
+    rec.u32(millimetres(height_points)); // szlMillimeters.cy
     rec.finish(out);
 }
 
@@ -133,7 +154,13 @@ fn brush(out: &mut Vec<u8>, fg: [u8; 4]) {
 }
 
 /// Emit one glyph as a filled Bézier path.
-fn emit_glyph(out: &mut Vec<u8>, path: &Path, origin: (f64, f64), clip: (i32, i32, i32, i32)) {
+fn emit_glyph(
+    out: &mut Vec<u8>,
+    path: &Path,
+    origin: (f64, f64),
+    units: f64,
+    clip: (i32, i32, i32, i32),
+) {
     if path.contours.is_empty() {
         return;
     }
@@ -143,7 +170,7 @@ fn emit_glyph(out: &mut Vec<u8>, path: &Path, origin: (f64, f64), clip: (i32, i3
         if contour.segs.is_empty() {
             continue;
         }
-        let start = dev(contour.start, origin);
+        let start = dev(contour.start, origin, units);
         track(&mut ink, start);
         point_record(out, EMR_MOVETOEX, start);
 
@@ -155,7 +182,7 @@ fn emit_glyph(out: &mut Vec<u8>, path: &Path, origin: (f64, f64), clip: (i32, i3
             match *seg {
                 Seg::Line(end) => {
                     flush_beziers(out, &mut beziers, &mut ink, clip);
-                    let p = dev(end, origin);
+                    let p = dev(end, origin, units);
                     track(&mut ink, p);
                     point_record(out, EMR_LINETO, p);
                 }
@@ -164,12 +191,12 @@ fn emit_glyph(out: &mut Vec<u8>, path: &Path, origin: (f64, f64), clip: (i32, i3
                     let c1 = lerp(cur, ctrl, 2.0 / 3.0);
                     let c2 = lerp(end, ctrl, 2.0 / 3.0);
                     for p in [c1, c2, end] {
-                        beziers.push(dev(p, origin));
+                        beziers.push(dev(p, origin, units));
                     }
                 }
                 Seg::Cubic(a, b, end) => {
                     for p in [a, b, end] {
-                        beziers.push(dev(p, origin));
+                        beziers.push(dev(p, origin, units));
                     }
                 }
             }
@@ -193,7 +220,13 @@ struct Rule {
 }
 
 /// Emit one rule: a filled rectangle, or the dashes of the empty-slot placeholder.
-fn emit_rule(out: &mut Vec<u8>, rule: Rule, origin: (f64, f64), clip: (i32, i32, i32, i32)) {
+fn emit_rule(
+    out: &mut Vec<u8>,
+    rule: Rule,
+    origin: (f64, f64),
+    units: f64,
+    clip: (i32, i32, i32, i32),
+) {
     let polys = crate::rule_polygons(
         rule.x,
         rule.y,
@@ -205,7 +238,7 @@ fn emit_rule(out: &mut Vec<u8>, rule: Rule, origin: (f64, f64), clip: (i32, i32,
     let mut points = Vec::with_capacity(polys.len());
     let mut ink = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
     for poly in &polys {
-        let mapped: Vec<(i32, i32)> = poly.iter().map(|p| dev(*p, origin)).collect();
+        let mapped: Vec<(i32, i32)> = poly.iter().map(|p| dev(*p, origin, units)).collect();
         for p in &mapped {
             track(&mut ink, *p);
         }
@@ -446,9 +479,15 @@ mod tests {
         let (tree, style, faces) = tree();
         let (width, height) = image_size(&tree, &style, &faces, &RenderOptions::default());
         let field = |off: usize| i32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+        // The bounds and the reference device are in the finer units, the frame stays in points.
+        let units = super::UNITS_PER_POINT as i32;
         assert_eq!(
             (field(8), field(12), field(16), field(20)),
-            (0, 0, width as i32 - 1, height as i32 - 1)
+            (0, 0, width as i32 * units - 1, height as i32 * units - 1)
+        );
+        assert_eq!(
+            (field(72), field(76)),
+            (width as i32 * units, height as i32 * units)
         );
         // rclFrame is the same rectangle in 0.01 mm, i.e. points * 2540 / 72.
         let expect = (width as f64 * 2540.0 / 72.0).round() as i32;
@@ -473,6 +512,148 @@ mod tests {
             (png_w / png_h - emf_ratio).abs() / emf_ratio < 0.05,
             "aspect drifted: png {png_w}x{png_h}, emf {width}x{height}"
         );
+    }
+
+    #[test]
+    fn a_small_radical_keeps_sub_point_outline_coordinates() {
+        let faces = Faces::latin_modern().expect("the bundled font parses");
+        let math = mt_tex::parse(r"\sqrt{(x+\mu)^2+y^2+z^2}").expect("the formula parses");
+        for size in [12.0, 24.0] {
+            check_radical_precision(&math, &faces, size);
+        }
+    }
+
+    /// The first glyph's EMF coordinates stay within one device unit of the SVG outline.
+    fn check_radical_precision(math: &mt_core::Math, faces: &Faces, size: f64) {
+        let style = LayoutStyle::display(size);
+        let tree = layout(math, &ApproxMetrics, &style);
+        let items = crate::collect(&tree, faces);
+        let bounds = crate::ink_bounds(&items, &tree, 0.3 * style.size);
+        let bytes = emf_bytes(&items, bounds, [0, 0, 0, 255]);
+
+        // The SVG backend writes the same outlines in points, without a device grid.
+        let svg = crate::render_svg(&tree, &style, faces, &RenderOptions::default());
+        let data = svg
+            .split("<path d=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("the first item is an outlined glyph");
+        let authored = svg_points(data);
+        let encoded = first_path_points(&bytes);
+        assert_eq!(
+            encoded.len(),
+            authored.len(),
+            "vertex count changed at {size} pt"
+        );
+
+        // The encoded coordinates may round to the nearest 1/20 point, but nothing coarser:
+        // whole-point rounding would put the radical's thin strokes up to half a point off.
+        let units = super::UNITS_PER_POINT;
+        let origin = (bounds.0, bounds.1);
+        let tolerance = 0.5 / units + 1e-6;
+        for (index, (raw, exact)) in encoded.iter().zip(&authored).enumerate() {
+            let back = [
+                f64::from(raw.0) / units + origin.0,
+                f64::from(raw.1) / units + origin.1,
+            ];
+            assert!(
+                (back[0] - exact[0]).abs() <= tolerance && (back[1] - exact[1]).abs() <= tolerance,
+                "vertex {index} at {size} pt landed at {back:?} instead of {exact:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_too_wide_for_16_bit_records_steps_down_its_density() {
+        // At 1/20 point a 4000 point picture would reach 80000 in device units, past what a
+        // `POLYBEZIERTO16` or `POLYPOLYGON16` coordinate can hold.
+        let path = crate::outline::Path {
+            contours: vec![crate::outline::Contour {
+                start: [0.0, 0.0],
+                segs: vec![
+                    crate::outline::Seg::Line([4000.0, 0.0]),
+                    crate::outline::Seg::Line([4000.0, 1.0]),
+                    crate::outline::Seg::Line([0.0, 1.0]),
+                ],
+            }],
+            bbox: None,
+        };
+        let items = vec![crate::Item::Glyph { path }];
+        let bounds = (0.0, 0.0, 4000.0, 1.0);
+        let bytes = emf_bytes(&items, bounds, [0, 0, 0, 255]);
+
+        let field = |off: usize| i32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+        let device_width = field(16) - field(8) + 1;
+        assert!(
+            device_width <= i32::from(i16::MAX),
+            "the picture declares {device_width} device units across"
+        );
+        // The outline spans the picture, so its far edge lands on the last device unit instead
+        // of wrapping to a negative coordinate.
+        let points = first_path_points(&bytes);
+        let far = points
+            .iter()
+            .map(|p| p.0)
+            .max()
+            .expect("the path has points");
+        assert!(
+            far > device_width * 9 / 10,
+            "the far edge landed at {far} in {device_width} units"
+        );
+    }
+
+    /// The points of the first `M`/`L`/`Q`/`C` path in an SVG.
+    fn svg_points(data: &str) -> Vec<[f64; 2]> {
+        let mut points = Vec::new();
+        let mut numbers = Vec::new();
+        for token in data.split([' ', 'M', 'L', 'Q', 'C', 'Z']) {
+            if token.is_empty() {
+                continue;
+            }
+            numbers.push(token.parse::<f64>().expect("an SVG coordinate"));
+        }
+        for pair in numbers.chunks_exact(2) {
+            points.push([pair[0], pair[1]]);
+        }
+        points
+    }
+
+    /// The points of the first filled path in an EMF, in device units.
+    fn first_path_points(bytes: &[u8]) -> Vec<(i32, i32)> {
+        let mut points = Vec::new();
+        let mut offset = 0usize;
+        let mut in_path = false;
+        while offset + 8 <= bytes.len() {
+            let kind = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+            let size =
+                u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+            if kind == super::EMR_BEGINPATH {
+                in_path = true;
+            } else if kind == super::EMR_FILLPATH {
+                return points;
+            } else if in_path {
+                match kind {
+                    super::EMR_MOVETOEX | super::EMR_LINETO => points.push((
+                        i32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap()),
+                        i32::from_le_bytes(bytes[offset + 12..offset + 16].try_into().unwrap()),
+                    )),
+                    super::EMR_POLYBEZIERTO16 => {
+                        let count =
+                            u32::from_le_bytes(bytes[offset + 24..offset + 28].try_into().unwrap())
+                                as usize;
+                        for index in 0..count {
+                            let at = offset + 28 + index * 4;
+                            let x = i16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+                            let y = i16::from_le_bytes(bytes[at + 2..at + 4].try_into().unwrap());
+                            points.push((i32::from(x), i32::from(y)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            offset += size;
+        }
+        panic!("the picture has no filled path");
     }
 
     #[test]
