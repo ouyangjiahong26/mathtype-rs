@@ -709,13 +709,26 @@ fn every_backend_draws_the_same_assembly() {
     assert!((values[3] - height).abs() < 0.01, "view box: {view_box}");
 
     // EMR_HEADER: iType, nSize, then the inclusive device-unit bounds as four i32 values. The
-    // metafile counts in points, so its extent is the same picture at `scale` 1.
+    // device carries a fraction of a point so narrow strokes survive; the frame keeps the
+    // picture's size in points, and the two bounds agree on the same ratio.
     let emf = render_emf(&tree, &style(12.0), metrics.faces(), &options);
     let record =
         |offset: usize| i32::from_le_bytes(emf[offset..offset + 4].try_into().expect("four bytes"));
     assert_eq!(record(0), 1, "the metafile starts with its header");
-    assert_eq!(record(16) - record(8) + 1, width.ceil() as i32);
-    assert_eq!(record(20) - record(12) + 1, height.ceil() as i32);
+    let points = width.ceil() as i32;
+    let units = (record(16) - record(8) + 1) / points;
+    assert!(
+        units >= 4,
+        "the device carries only {units} units per point"
+    );
+    assert_eq!(record(16) - record(8) + 1, points * units);
+    assert_eq!(record(20) - record(12) + 1, height.ceil() as i32 * units);
+    let himetric = (f64::from(points) * 2540.0 / 72.0).round() as i32;
+    assert!(
+        (record(32) - himetric).abs() <= 1,
+        "frame right was {}",
+        record(32)
+    );
 }
 
 #[test]
