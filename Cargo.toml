@@ -1,8 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "apps/*"]
-# Plain add-in asset trees (ribbon.xml + JS), not Rust packages.
-exclude = ["apps/wps-addin"]
+# Plain add-in asset trees (ribbon.xml + JS, or the LibreOffice extension),
+# not Rust packages.
+exclude = ["apps/wps-addin", "apps/libreoffice-addin"]
 
 [workspace.package]
 version = "0.4.0"

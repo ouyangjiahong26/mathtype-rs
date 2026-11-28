@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<d:description xmlns:d="http://openoffice.org/extensions/description/2006"
+    xmlns:xlink="http://www.w3.org/1999/xlink">
+  <d:identifier value="org.cislunarspace.mathtyper.addin"/>
+  <d:version value="__MATHTYPE_RS_VERSION__"/>
+  <d:platform value="all"/>
+  <d:display-name>
+    <name lang="zh-CN">mathtype-rs 公式</name>
+    <name lang="en">mathtype-rs equations</name>
+  </d:display-name>
+  <d:publisher>
+    <name xlink:href="https://jihulab.com/cislunarspace/mathtype-rs">cislunarspace</name>
+  </d:publisher>
+</d:description>
