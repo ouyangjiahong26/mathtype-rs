@@ -29,6 +29,16 @@ docker image inspect registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffi
 
 把输出的 `sha256:` 写入 `.gitlab-ci.yml` 的 `.linux` 模板 `image`。重建镜像后更新摘要与上节版本，上游版本变化时再改标签。
 
+## 待补的镜像包
+
+`apps/libreoffice-addin` 的 UNO 测试（`python3 -m unittest discover -s apps/libreoffice-addin/tests`）需要 `python3-uno`（UNO 桥）与 `libreoffice-script-provider-python`（Python 脚本提供器），镜像现在只有 LibreOffice 三件套，缺这两个包，UNO 测试在流水线里显式跳过。下次重建镜像时在 `ci/Dockerfile` 的 apt 层补装：
+
+```sh
+python3-uno=4:25.2.3-2+deb13u12 libreoffice-script-provider-python=4:25.2.3-2+deb13u12
+```
+
+装好后按上节重建、推送、更新摘要，UNO 测试即在流水线里生效。
+
 ## 发布构建镜像
 
 `build-linux` 不用上面的 CI 镜像。CI 镜像基于 Debian 13，构建出的二进制要求 glibc 2.41，Ubuntu 24.04 与 Debian 12 都启动不了。发布构建改用 `rust:1-bookworm` 的摘要，Rust 版本同为 1.99.1，产物的 glibc 下限为 2.35。摘要与版本写在 `.gitlab-ci.yml` 的 `build-linux.image`。
