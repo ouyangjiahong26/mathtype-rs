@@ -1,0 +1,226 @@
+"""Dialogs built from UNO toolkit windows (ADR 0006).
+
+Two dialogs serve the numbering commands: the insert dialog asks whether the
+equation is numbered and, when it is, which numbering style and start value
+the document uses; the reference dialog lists the numbered equations for the
+user to pick one. Both are built from `com.sun.star.awt` windows so they run
+inside any LibreOffice, and both return plain values so the command flows
+stay testable with fakes. What a confirmed dialog stands for is parsed in
+`dialogs`, which is pure Python; this module needs UNO.
+
+Every window was verified by probe against LibreOffice 26.2: a `dialog` is
+a TOP-class window that answers `XDialog.execute()`; `checkbox`, `pushbutton`,
+`fixedtext`, `edit` and `listbox` are SIMPLE-class windows created with the
+dialog as parent; the list box's items are added with `addItem` (not
+`addEntry`) and read back with `getSelectedItemPos`. Headless LibreOffice
+cannot run the modal loop, so the tests build and dispose the dialogs and
+replace `execute`.
+"""
+
+import uno
+import unohelper
+from com.sun.star.awt import XActionListener, XItemListener, XWindowListener
+
+from mathtyper import dialogs, numbering
+
+_OK, _CANCEL = dialogs._OK, dialogs._CANCEL
+
+
+def ask_numbering(ctx, document):
+    """Ask how the next equation is inserted.
+
+    Returns `(numbered, style, start)`, or None when the user cancels. With the
+    box unticked `numbered` is False and the style and start are still the
+    document's; with it ticked they come from the controls, which are shown only
+    then. The dialog opens with the document's stored settings.
+    """
+    style, start = numbering.read_settings(document)
+    dialog = _Dialog(ctx, document, "插入公式", 300, 150)
+    try:
+        box = dialog.control("checkbox", 10, 10, 280, 24, label="编号（显示公式，编号在右侧）")
+        style_label = dialog.label("编号样式", 10, 44)
+        styles = dialog.control("listbox", 80, 40, 200, 64)
+        for name in numbering.STYLES:
+            styles.addItem(name, styles.getItemCount())
+        styles.selectItemPos(numbering.STYLES.index(style), True)
+        start_label = dialog.label("起始值", 10, 112)
+        start_edit = dialog.control("edit", 80, 108, 60, 24, text=str(start))
+        ok = dialog.control("pushbutton", 140, 118, 70, 24, label="确定")
+        cancel = dialog.control("pushbutton", 220, 118, 70, 24, label="取消")
+        dialog.on_command(ok, _OK)
+        dialog.on_command(cancel, _CANCEL)
+
+        def show_numbering(shown):
+            for control in (style_label, styles, start_label, start_edit):
+                control.setVisible(shown)
+
+        box.addItemListener(_listener(lambda: show_numbering(box.getState() != 0)))
+        show_numbering(False)
+        if dialog.execute() != _OK:
+            return None
+        return dialogs.numbering_result(box.getState() != 0, styles.getSelectedItemPos(),
+                                        start_edit.getText(), style, start)
+    finally:
+        dialog.dispose()
+
+
+def choose_equation(ctx, document, entries):
+    """Let the user pick one of `entries` (`commands.NumberedEquation`).
+
+    Returns the picked entry or None on cancel. The list shows the number and
+    the LaTeX preview on one line, in the order the caller sorted them.
+    """
+    dialog = _Dialog(ctx, document, "插入引用", 420, 260)
+    try:
+        list_box = dialog.control("listbox", 10, 10, 400, 180)
+        for entry in entries:
+            list_box.addItem(dialogs.entry_text(entry), list_box.getItemCount())
+        if entries:
+            list_box.selectItemPos(0, True)
+        ok = dialog.control("pushbutton", 260, 220, 70, 24, label="插入")
+        cancel = dialog.control("pushbutton", 340, 220, 70, 24, label="取消")
+        dialog.on_command(ok, _OK)
+        dialog.on_command(cancel, _CANCEL)
+        if dialog.execute() != _OK:
+            return None
+        return dialogs.picked_entry(list_box.getSelectedItemPos(), entries)
+    finally:
+        dialog.dispose()
+
+
+class _Dialog:
+    """One modal dialog window with its controls, disposed by the caller."""
+
+    def __init__(self, ctx, document, title, width, height):
+        toolkit = ctx.ServiceManager.createInstanceWithContext("com.sun.star.awt.Toolkit", ctx)
+        parent = _parent_window(document)
+        attributes = (uno.getConstantByName("com.sun.star.awt.WindowAttribute.BORDER")
+                      | uno.getConstantByName("com.sun.star.awt.WindowAttribute.MOVEABLE")
+                      | uno.getConstantByName("com.sun.star.awt.WindowAttribute.CLOSEABLE"))
+        self.window = toolkit.createWindow(_descriptor("dialog", parent, 10, 10, width, height,
+                                                       top=True, attributes=attributes))
+        self.window.setTitle(title)
+        self.toolkit = toolkit
+        self._result = _CANCEL
+        self._clicked = False
+        self.window.addWindowListener(_close_listener(self))
+
+    def control(self, service, x, y, width, height, label=None, text=None):
+        window = self.toolkit.createWindow(_descriptor(service, self.window, x, y, width, height))
+        if service == "fixedtext":
+            window.setText(label if label is not None else text)
+        else:
+            if label is not None:
+                window.setLabel(label)
+            if text is not None:
+                window.setText(text)
+        window.setVisible(True)
+        return window
+
+    def label(self, text, x, y):
+        return self.control("fixedtext", x, y, 70, 24, label=text)
+
+    def on_command(self, button, result):
+        button.addActionListener(_button_listener(self, result))
+
+    def execute(self):
+        """Run modally; the result is what the clicked button was bound to. Headless
+        LibreOffice cannot run the modal loop, so the tests replace this method."""
+        self.window.setVisible(True)
+        self.window.execute()
+        return self._result
+
+    def set_result(self, result):
+        self._result = result
+        self._clicked = True
+
+    def dispose(self):
+        try:
+            self.window.dispose()
+        except Exception:  # noqa: BLE001 (already gone with the frame)
+            pass
+
+
+def _parent_window(document):
+    controller = document.getCurrentController()
+    return controller.getFrame().getContainerWindow() if controller is not None else None
+
+
+def _descriptor(service, parent, x, y, width, height, top=False, attributes=0):
+    from com.sun.star.awt import Rectangle, WindowDescriptor
+
+    descriptor = WindowDescriptor()
+    descriptor.Type = uno.Enum("com.sun.star.awt.WindowClass", "TOP" if top else "SIMPLE")
+    descriptor.WindowServiceName = service
+    descriptor.Parent = parent
+    descriptor.Bounds = Rectangle(x, y, width, height)
+    descriptor.WindowAttributes = attributes
+    return descriptor
+
+
+class _button_listener(unohelper.Base, XActionListener):
+    """Binds a push button click to a dialog result and ends the dialog."""
+
+    def __init__(self, dialog, result):
+        super().__init__()
+        self.dialog = dialog
+        self.result = result
+
+    def disposing(self, event):
+        pass
+
+    def actionPerformed(self, event):
+        self.dialog.set_result(self.result)
+        self.dialog.window.endDialog(self.result)
+
+
+class _close_listener(unohelper.Base, XWindowListener):
+    """Treats the window's close button as cancel."""
+
+    def __init__(self, dialog):
+        super().__init__()
+        self.dialog = dialog
+
+    def disposing(self, event):
+        pass
+
+    def windowClosing(self, event):
+        # A button click ends the dialog through endDialog, which also fires this
+        # event; the result it set stands. Only the window's own close button
+        # (nothing clicked yet) is a cancel.
+        if self.dialog._clicked:
+            return
+        self.dialog.set_result(_CANCEL)
+        self.dialog.window.endDialog(_CANCEL)
+
+    def windowOpened(self, event):
+        pass
+
+    def windowClosed(self, event):
+        pass
+
+    def windowMinimized(self, event):
+        pass
+
+    def windowNormalized(self, event):
+        pass
+
+    def windowActivated(self, event):
+        pass
+
+    def windowDeactivated(self, event):
+        pass
+
+
+class _listener(unohelper.Base, XItemListener):
+    """Calls a function on a checkbox state change."""
+
+    def __init__(self, action):
+        super().__init__()
+        self.action = action
+
+    def disposing(self, event):
+        pass
+
+    def itemStateChanged(self, event):
+        self.action()

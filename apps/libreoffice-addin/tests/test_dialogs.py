@@ -1,0 +1,83 @@
+"""Tests for the numbering dialogs.
+
+The result parsing is pure Python and tested without LibreOffice. The dialogs
+themselves are UNO windows; the headless smoke test proves every control can
+be built and the dialog disposed, which is as far as headless goes: driving a
+modal `execute()` needs the GUI event loop (the toolkit answers neither
+`createTimer` nor `requestCallback` headless), so clicking through them is a
+manual step.
+"""
+
+import unittest
+
+from mathtyper import dialogs
+from mathtyper.commands import NumberedEquation
+from uno_harness import SofficeCase, skip_unless_uno
+
+
+class NumberingResultTests(unittest.TestCase):
+    def test_an_unticked_box_keeps_the_document_settings(self):
+        self.assertEqual(dialogs.numbering_result(False, 2, "7", "section", 1),
+                         (False, "section", 7))
+
+    def test_a_selected_style_and_a_typed_start_win(self):
+        self.assertEqual(dialogs.numbering_result(True, 1, "3", "plain", 1),
+                         (True, "chapter", 3))
+
+    def test_an_empty_or_non_numeric_start_falls_back_to_the_document(self):
+        self.assertEqual(dialogs.numbering_result(True, 0, "", "plain", 4),
+                         (True, "plain", 4))
+        self.assertEqual(dialogs.numbering_result(True, 0, "abc", "plain", 4),
+                         (True, "plain", 4))
+
+    def test_an_unselected_style_falls_back_to_the_document(self):
+        self.assertEqual(dialogs.numbering_result(True, -1, "1", "section", 1),
+                         (True, "section", 1))
+
+
+class PickedEntryTests(unittest.TestCase):
+    def test_the_selected_position_picks_its_entry(self):
+        entries = [NumberedEquation("1", "a", "ZEqnNum000001"), NumberedEquation("2", "b", "ZEqnNum000002")]
+        self.assertEqual(dialogs.picked_entry(1, entries), entries[1])
+
+    def test_nothing_selected_picks_nothing(self):
+        self.assertIsNone(dialogs.picked_entry(-1, [NumberedEquation("1", "a", "ZEqnNum000001")]))
+        self.assertIsNone(dialogs.picked_entry(0, []))
+
+
+class EntryTextTests(unittest.TestCase):
+    def test_the_list_line_shows_number_and_latex(self):
+        self.assertEqual(dialogs.entry_text(NumberedEquation("2.1", "x^2", "ZEqnNum000002")),
+                         "(2.1)  x^2")
+
+    def test_an_unsaved_equation_says_so_instead_of_showing_nothing(self):
+        self.assertIn("保存", dialogs.entry_text(NumberedEquation("1", "", "ZEqnNum000001")))
+
+
+class DialogBuildTests(SofficeCase):
+    """Headless, `execute()` is the one thing that cannot run: the modal loop
+    needs the GUI event loop. It is replaced with an immediate cancel so the
+    test exercises every control's construction and the disposal. The window
+    module needs UNO, so it is imported after the check, as the other UNO
+    tests import theirs."""
+
+    def setUp(self):
+        super().setUp()
+        from mathtyper import dialog_windows
+
+        self.windows = dialog_windows
+        self.doc = self.new_writer_document()
+        original = dialog_windows._Dialog.execute
+        self.addCleanup(setattr, dialog_windows._Dialog, "execute", original)
+        dialog_windows._Dialog.execute = lambda self: dialogs._CANCEL
+
+    def test_the_insert_dialog_builds_and_disposes(self):
+        self.assertIsNone(self.windows.ask_numbering(self.ctx, self.doc))
+
+    def test_the_reference_dialog_builds_and_disposes(self):
+        entries = [NumberedEquation("1", "x^2", "ZEqnNum000001"), NumberedEquation("2", "", "ZEqnNum000002")]
+        self.assertIsNone(self.windows.choose_equation(self.ctx, self.doc, entries))
+
+
+if __name__ == "__main__":
+    unittest.main()

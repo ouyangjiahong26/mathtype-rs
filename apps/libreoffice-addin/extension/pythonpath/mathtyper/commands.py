@@ -9,10 +9,32 @@ object the bridge builds, editing reads the object's compound file back
 through the bridge, opens the editor on its LaTeX, and replaces the object
 with the edited one. The compound file is read from the saved document, so an
 edit on a document that has never been saved asks for a save first.
+
+Numbering (ADR 0006) rides on the insert flow: a numbered insert places a
+display equation whose number is a Writer number range field of the `MTEqn`
+sequence, wrapped in a `ZEqnNum` bookmark; the reference flow lists the
+numbered equations and inserts a reference field to the picked bookmark. The
+names are shared with the Word side (`mt-numbering`) so a docx Writer exports
+still reads as MathType numbering.
 """
 
 
+import typing
+
 from mathtyper.bridge import BridgeFailure, BridgeUnreachable
+
+
+SEQUENCE_NAME = "MTEqn"
+BOOKMARK_PREFIX = "ZEqnNum"
+
+
+class NumberedEquation(typing.NamedTuple):
+    """One numbered equation as the reference picker lists it: the number the
+    document shows, the LaTeX preview, and the bookmark a reference points at."""
+
+    number: str
+    latex: str
+    bookmark: str
 
 
 class CommandError(Exception):
@@ -42,15 +64,43 @@ class ConvertReport:
         return "\n".join(lines)
 
 
-def insert_flow(doc, bridge, writer):
+def insert_flow(doc, bridge, writer, numbered=False, settings=None):
     """Open one editing session and insert the result as a MathType object.
 
-    A cancelled session leaves the document untouched.
+    With `numbered`, the equation is a display equation with a number range
+    field at the right tab stop and a `ZEqnNum` bookmark (ADR 0006); otherwise
+    it lands inline where the user is typing. `settings`, when given, is the
+    `(style, start)` the insert dialog collected; it is stored in the document
+    right before the equation is placed, so the equation is numbered by it and
+    a cancelled session leaves the document untouched.
     """
     latex = bridge.compose("")
     if latex is None:
         return
-    writer.insert_native_equation(doc, bridge, latex, at=writer.insertion_point(doc))
+    if settings is not None:
+        writer.write_numbering_settings(doc, settings[0], settings[1])
+    at = writer.insertion_point(doc)
+    if numbered:
+        writer.insert_numbered_equation(doc, bridge, latex, at=at)
+        return
+    writer.insert_native_equation(doc, bridge, latex, at=at)
+
+
+def insert_reference_flow(doc, bridge, writer, choose):
+    """Let the user pick a numbered equation and insert a reference to it.
+
+    `choose` receives the numbered equations (sorted by number, each with its
+    LaTeX preview) and returns the picked one, or None on cancel. A document
+    without numbered equations is refused with a hint rather than opening an
+    empty dialog.
+    """
+    entries = writer.numbered_equations(doc, bridge)
+    if not entries:
+        raise CommandError("文档里没有带编号的公式，请先插入带编号的公式。")
+    picked = choose(entries)
+    if picked is None:
+        return
+    writer.insert_reference(doc, picked.bookmark, at=writer.insertion_point(doc))
 
 
 def edit_flow(doc, bridge, writer):

@@ -14,6 +14,10 @@ from pathlib import Path
 
 import uno
 
+from mathtyper import numbering
+from mathtyper.bridge import BridgeFailure
+from mathtyper.commands import NumberedEquation
+
 PARAGRAPH_BREAK = uno.getConstantByName("com.sun.star.text.ControlCharacter.PARAGRAPH_BREAK")
 
 
@@ -204,6 +208,188 @@ class WriterGlue:
         doc.getText().removeTextContent(obj)
         return new
 
+    def insert_numbered_equation(self, doc, bridge, latex, at=None):
+        """Insert `latex` as a display equation with a number, returning `(obj, bookmark)`.
+
+        The object lands the way `insert_native_equation` places it; its paragraph
+        then becomes a display paragraph (equation at a centred tab stop, number at
+        a right tab stop, ADR 0006). The number is one `MTEqn` number range field
+        between parentheses, wrapped in a `ZEqnNum` bookmark a reference field can
+        point at. The document's first numbered equation is what applies a
+        start value other than 1: its field sets the sequence to that value
+        instead of counting, so no hidden reset field is left in the document.
+        """
+        text = doc.getText()
+        at = at if at is not None else text.getEnd()
+        style, start = numbering.read_settings(doc)
+        master = numbering.sequence_master(doc, numbering.CHAPTER_LEVELS[style])
+        first = not numbering.has_numbered_equation(doc)
+        # A display equation owns its paragraph. The native insertion splits at
+        # `at` and then joins the object's paragraph back onto the one before it
+        # (that is what an inline equation wants); opening an empty paragraph in
+        # front first makes that join a no-op, since the paragraph before the
+        # object's is then empty and dropped instead.
+        at = self._fresh_paragraph(text, at)
+        obj = self.insert_native_equation(doc, bridge, latex, at=at)
+        anchor = obj.getAnchor()
+        bookmark = doc.createInstance("com.sun.star.text.Bookmark")
+        bookmark.Name = numbering.next_bookmark_name(doc)
+        # One tab in front takes the equation to the centred tab stop; the one
+        # after it takes the number to the right tab stop. The object's anchor
+        # is zero-width and its position compares unreliably (see
+        # `_tidy_imported_paragraph`), so the two insertion points come from the
+        # paragraph's own portions: the start of the frame portion for the tab
+        # in front, its end for the number.
+        frame_start, frame_end = self._frame_bounds(text, anchor)
+        text.insertString(frame_start, numbering.NUMBER_PREFIX, False)
+        tail = text.createTextCursorByRange(frame_end)
+        text.insertString(tail, numbering.NUMBER_SUFFIX_LEFT, False)
+        expression = numbering.SEQUENCE_NAME + "+1"
+        if first and start != 1:
+            expression = numbering.SEQUENCE_NAME + " = " + str(start)
+        field = numbering.number_field(doc, master, expression)
+        text.insertTextContent(tail, field, False)
+        text.insertString(tail, numbering.NUMBER_SUFFIX_RIGHT, False)
+        text.insertTextContent(field.getAnchor(), bookmark, True)
+        self._layout_display_paragraph(doc, text, anchor)
+        return obj, bookmark.Name
+
+    @staticmethod
+    def _paragraph_start(text, anchor):
+        """The start of the paragraph `anchor` lies in."""
+        cursor = text.createTextCursorByRange(anchor)
+        cursor.gotoStartOfParagraph(False)
+        return cursor
+
+    @staticmethod
+    def _frame_bounds(text, anchor):
+        """The `(start, end)` ranges of the frame portion in the paragraph
+        `anchor` lies in."""
+        # The anchor sits inside the frame portion, and a range's own enumeration
+        # skips the portion it is in, so the paragraph is found through the text's
+        # paragraph enumeration by its start, then its portions are walked.
+        home = WriterGlue._paragraph_start(text, anchor)
+        paragraphs = text.createEnumeration()
+        while paragraphs.hasMoreElements():
+            paragraph = paragraphs.nextElement()
+            if text.compareRegionStarts(paragraph.getStart(), home.getStart()) != 0:
+                continue
+            portions = paragraph.createEnumeration()
+            while portions.hasMoreElements():
+                portion = portions.nextElement()
+                if portion.TextPortionType == "Frame":
+                    return portion.getStart(), portion.getEnd()
+        raise InsertError("编号公式所在段落里没有公式对象，插入失败")
+
+    @staticmethod
+    def _fresh_paragraph(text, at):
+        """Split `at`'s paragraph at `at` and return the start of the part after it,
+        so what is inserted next lands in a paragraph of its own. A paragraph
+        that is empty already (an empty document, a fresh line) is kept as is:
+        splitting it would only leave an empty paragraph in front."""
+        home = text.createTextCursorByRange(at)
+        home.gotoStartOfParagraph(False)
+        home.gotoEndOfParagraph(True)
+        if home.getString() == "":
+            return home.getStart()
+        cursor = text.createTextCursorByRange(at)
+        text.insertControlCharacter(cursor, PARAGRAPH_BREAK, False)
+        return cursor.getStart()
+
+    @staticmethod
+    def _layout_display_paragraph(doc, text, anchor):
+        """Make the paragraph around `anchor` a display paragraph: tab stops at the
+        text area's centre and right edge, the paragraph left-aligned so the
+        tab stops (not the alignment) place the equation and the number."""
+        cursor = text.createTextCursorByRange(WriterGlue._paragraph_start(text, anchor))
+        cursor.gotoEndOfParagraph(True)
+        page = doc.StyleFamilies.getByName("PageStyles").getByName(cursor.PageStyleName)
+        width = page.Width - page.LeftMargin - page.RightMargin
+        tab = uno.createUnoStruct("com.sun.star.style.TabStop")
+        tab.Position = width // 2
+        tab.Alignment = uno.Enum("com.sun.star.style.TabAlign", "CENTER")
+        right = uno.createUnoStruct("com.sun.star.style.TabStop")
+        right.Position = width
+        right.Alignment = uno.Enum("com.sun.star.style.TabAlign", "RIGHT")
+        cursor.ParaTabStops = (tab, right)
+        cursor.ParaAdjust = 0  # com.sun.star.style.ParagraphAdjust.LEFT
+
+    def write_numbering_settings(self, doc, style, start):
+        """Store the numbering style and start value in the document (ADR 0006)."""
+        numbering.write_settings(doc, style, start)
+
+    def numbered_equations(self, doc, bridge):
+        """The numbered equations in number order: number as the document shows it,
+        LaTeX preview, and bookmark name (`commands.NumberedEquation`).
+
+        The LaTeX preview comes from the object's compound file through the bridge,
+        and that file is only in the saved document; an equation inserted since
+        the last save previews as the empty string rather than failing the list.
+        """
+        text = doc.getText()
+        out = []
+        doc.getTextFields().refresh()
+        for name in doc.Bookmarks.ElementNames:
+            if not name.startswith(numbering.BOOKMARK_PREFIX):
+                continue
+            anchor = doc.Bookmarks.getByName(name).getAnchor()
+            obj = self._object_in_paragraph(doc, anchor)
+            number = self._sequence_presentation(anchor)
+            latex = self._latex_of(doc, bridge, obj) if obj is not None else ""
+            out.append(NumberedEquation(number, latex, name))
+        out.sort(key=lambda entry: numbering.numeric_key(entry.number))
+        return out
+
+    def insert_reference(self, doc, bookmark, at=None):
+        """Insert a reference field to `bookmark` at `at` (the text end when None).
+        It shows the number inside the bookmark and jumps there on click."""
+        text = doc.getText()
+        target = at if at is not None else text.getEnd()
+        text.insertTextContent(target, numbering.reference_field(doc, bookmark), False)
+        doc.getTextFields().refresh()
+
+    @staticmethod
+    def _object_in_paragraph(doc, anchor):
+        """The embedded object anchored in the paragraph `anchor` lies in, or None.
+        The paragraph is spanned by a cursor from its start to its end, and an
+        object counts when its anchor falls inside that span."""
+        text = doc.getText()
+        span = text.createTextCursorByRange(WriterGlue._paragraph_start(text, anchor))
+        span.gotoEndOfParagraph(True)
+        objects = doc.getEmbeddedObjects()
+        for index in range(objects.Count):
+            obj = objects.getByIndex(index)
+            if _anchor_in_range(text, span, obj.getAnchor()):
+                return obj
+        return None
+
+    @staticmethod
+    def _sequence_presentation(anchor):
+        """The number the `MTEqn` sequence field inside `anchor` shows, or the
+        empty string when the bookmark holds no such field."""
+        enumeration = anchor.createEnumeration()
+        while enumeration.hasMoreElements():
+            paragraph = enumeration.nextElement()
+            portions = paragraph.createEnumeration()
+            while portions.hasMoreElements():
+                portion = portions.nextElement()
+                if portion.TextPortionType != "TextField":
+                    continue
+                field = portion.TextField
+                if (field.supportsService(numbering.SET_EXPRESSION)
+                        and field.VariableName == numbering.SEQUENCE_NAME):
+                    return field.getPresentation(False)
+        return ""
+
+    def _latex_of(self, doc, bridge, obj):
+        compound = self.native_equation_bytes(doc, obj)
+        if compound is None:
+            return ""
+        try:
+            return bridge.equation_of(compound)
+        except BridgeFailure:
+            return ""
+
     def is_equation(self, doc, obj):
         """Whether `obj` holds a MathType equation: its stored compound file carries
         an `Equation Native` stream. False when the bytes cannot be read (the object
@@ -266,8 +452,6 @@ class WriterGlue:
         except KeyError:
             # The object was inserted after the last save, so it is not on disk yet.
             return None
-
-
 
 
 def _filter_name(name):

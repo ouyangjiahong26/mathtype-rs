@@ -14,6 +14,7 @@
 - LibreOffice 加载项的落盘格式改为 MathType 原生对象（`Equation.DSMT4`，OLE 复合文件加 PNG 替换图），不再是 LibreOffice Math 对象。Word 与 MathType 打开同一文档可直接编辑这些公式。双击公式进入 mathtype-rs 编辑器（ADR 0005）
 - 桥新增三个端点：`/snippet`（LaTeX 到单段落 docx）、`/object`（LaTeX 到复合文件与替换图）、`/equation-of`（复合文件到 LaTeX）
 - LibreOffice 加载项新增「转换本文档公式」命令：把文档里所有 LibreOffice Math 公式就地换成 MathType 对象，转换前确认数量，转换不了的留在原处并汇总原因（#155）
+- LibreOffice 加载项支持公式编号与交叉引用：「插入公式」对话框加「编号」选项，勾选后插入显示公式，编号是 Writer 的编号范围字段，放在右制表位上，带与 Word 侧同名的 `ZEqnNum` 书签；编号样式（`plain`、`chapter`、`section`）与起始值存进文档；新增「插入引用」命令，列出带编号的公式并插入引用字段；公式删掉后用「更新」或 F9 重排编号（ADR 0006，#156）
 
 ### 升级须知
 

@@ -37,6 +37,15 @@
               <value>vnd.sun.star.script:mathtyper_addin.py$convert_document_equations?language=Python&amp;location=user</value>
             </prop>
           </node>
+          <node oor:name="M4" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">插入引用</value>
+              <value xml:lang="en">Insert Reference</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$insert_reference?language=Python&amp;location=user</value>
+            </prop>
+          </node>
         </node>
       </node>
     </node>
