@@ -3,7 +3,7 @@
 //! The output is a self-contained document: one `<text>` per glyph, one `<rect>` per rule and one
 //! `<line>` per stroked segment, with no external references, so it can be shown in a browser,
 //! embedded in a report or diffed in a test. Two elements do name a face a reader may not have:
-//! a piece of an assembled delimiter or a tall radical is set in the Symbol face, a system font
+//! a piece of an assembled delimiter or a radical is set in the Symbol face, a system font
 //! most Linux installs lack, a bar or corner piece is set in the Fences face, which is MathType's
 //! own, and a stroked angle bracket is drawn as lines instead of a glyph. A viewer without the
 //! named face shows a missing-glyph box for a Symbol piece, which is a private-use codepoint, or

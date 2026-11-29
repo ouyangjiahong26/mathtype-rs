@@ -369,6 +369,38 @@ fn a_tall_radical_previews_as_one_stretched_symbol_glyph() {
 }
 
 #[test]
+fn a_short_radical_previews_as_the_unstretched_symbol_glyph_with_a_bar_over_the_radicand() {
+    let body = Node::Sqrt(Box::new(Sqrt::square(Node::variable('x'))));
+    let boxes = layout(&Math::new(body.clone()), &Pieces, &style());
+    let svg = to_svg(&boxes, &style());
+    assert!(
+        svg.contains("font-family=\"Symbol\"") && svg.contains(">\u{F0D6}</text>"),
+        "a radicand that fits the base glyph still takes the Symbol radical: {svg}"
+    );
+    assert!(
+        !svg.contains(" scale(1 ") && !svg.contains(">\u{221A}</text>"),
+        "the glyph is neither stretched nor the upright face's radical: {svg}"
+    );
+    // The bar starts a rule thickness before the sign's advance, 0.549 em, and ends at the
+    // radicand's right edge.
+    let (_, _, width, _) = parse_view_box(&svg);
+    let content = width - 2.0 * 0.3 * 10.0;
+    assert!(
+        svg.contains("<rect x=\"5.09\""),
+        "the bar starts a thickness into the sign: {svg}"
+    );
+    let start = svg.find("<rect x=\"5.09\"").expect("the overbar") + "<rect x=\"5.09\"".len();
+    let rest = &svg[start..];
+    let bar_start = rest.find("width=\"").expect("a width") + "width=\"".len();
+    let bar_end = bar_start + rest[bar_start..].find('"').expect("a closing quote");
+    let bar: f64 = rest[bar_start..bar_end].parse().expect("a number");
+    assert!(
+        (5.09 + bar - content).abs() < 0.01,
+        "the bar ends at the radicand's right edge {content}: {svg}"
+    );
+}
+
+#[test]
 fn a_stroked_delimiter_previews_square_capped_lines() {
     let boxes = fenced(Delim::Angle, Delim::None, 3);
     let svg = to_svg(&boxes, &style());
