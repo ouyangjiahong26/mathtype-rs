@@ -65,6 +65,8 @@ fn space_em(space: Space) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
     pub name: &'static str,
+    /// Compact label for the palette bar's button; `name` stays in the tooltip.
+    pub short: &'static str,
     pub columns: &'static [&'static [PaletteItem]],
 }
 
@@ -77,6 +79,7 @@ static PALETTES: [Palette; 11] = [
     // 1. operators, relations and set theory
     Palette {
         name: "运算符与关系符",
+        short: "运算符",
         columns: &[
             &[
                 PaletteItem::symbol('\u{00D7}', Class::Bin),
@@ -131,6 +134,7 @@ static PALETTES: [Palette; 11] = [
     // 2. Greek letters
     Palette {
         name: "希腊字母",
+        short: "希腊",
         columns: &[
             &[
                 PaletteItem::greek('\u{03B1}'),
@@ -185,6 +189,7 @@ static PALETTES: [Palette; 11] = [
     // 3. arrows and miscellaneous symbols
     Palette {
         name: "箭头与其它符号",
+        short: "箭头",
         columns: &[
             &[
                 PaletteItem::symbol('\u{2192}', Class::Rel),
@@ -239,6 +244,7 @@ static PALETTES: [Palette; 11] = [
     // 4. fractions and radicals
     Palette {
         name: "分式与根式",
+        short: "分式",
         columns: &[
             &[
                 PaletteItem::Template(Template::Fraction),
@@ -254,6 +260,7 @@ static PALETTES: [Palette; 11] = [
     // 5. scripts and limits
     Palette {
         name: "上下标与极限",
+        short: "上下标",
         columns: &[
             &[
                 PaletteItem::Template(Template::SubSuperscript),
@@ -269,6 +276,7 @@ static PALETTES: [Palette; 11] = [
     // 6. large operators
     Palette {
         name: "求和与积分",
+        short: "求和积分",
         columns: &[
             &[
                 PaletteItem::Template(Template::Sum),
@@ -289,6 +297,7 @@ static PALETTES: [Palette; 11] = [
     // 7. bars, braces and accents
     Palette {
         name: "上下划线、括号与重音",
+        short: "线与重音",
         columns: &[
             &[
                 PaletteItem::Template(Template::OverBar),
@@ -319,6 +328,7 @@ static PALETTES: [Palette; 11] = [
     // 8. fences
     Palette {
         name: "括号",
+        short: "括号",
         columns: &[
             &[
                 PaletteItem::Template(Template::Fence(Delim::Paren, Delim::Paren)),
@@ -343,6 +353,7 @@ static PALETTES: [Palette; 11] = [
     // 9. matrices and cases
     Palette {
         name: "矩阵与分段函数",
+        short: "矩阵模板",
         columns: &[
             &[
                 PaletteItem::Template(Template::Matrix {
@@ -400,6 +411,7 @@ static PALETTES: [Palette; 11] = [
     // 10. function names
     Palette {
         name: "函数",
+        short: "函数",
         columns: &[
             &[
                 PaletteItem::Template(Template::Function("sin")),
@@ -431,6 +443,7 @@ static PALETTES: [Palette; 11] = [
     // 11. explicit spacing
     Palette {
         name: "间距",
+        short: "间距",
         columns: &[
             &[
                 PaletteItem::Space(Space::Thin),
@@ -446,8 +459,8 @@ static PALETTES: [Palette; 11] = [
     },
 ];
 
-/// The tabbed panels MathType keeps beside the always-visible ones: each tab swaps one extra
-/// row of entries for another family of templates and symbols.
+/// The seven category palettes (Algebra through Geometry): further families of templates
+/// and symbols, each behind its own toolbar button beside the symbol and template ones.
 pub fn category_palettes() -> &'static [Palette] {
     &CATEGORY_PALETTES
 }
@@ -456,6 +469,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     // Algebra: roots, powers and the rearrangements that go with them.
     Palette {
         name: "代数",
+        short: "代数",
         columns: &[
             &[
                 PaletteItem::Template(Template::Fraction),
@@ -480,6 +494,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     // Derivatives: the d, the partial, the primes, and the operators they sit next to.
     Palette {
         name: "导数",
+        short: "导数",
         columns: &[
             &[
                 PaletteItem::variable('d'),
@@ -503,6 +518,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     // Statistics: the large operators and the marks distributions are written with.
     Palette {
         name: "统计",
+        short: "统计",
         columns: &[
             &[
                 PaletteItem::Template(Template::Sum),
@@ -528,6 +544,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     // Matrices: the usual shapes, plus the determinant and piecewise forms.
     Palette {
         name: "矩阵",
+        short: "矩阵",
         columns: &[
             &[
                 PaletteItem::Template(Template::Matrix {
@@ -588,6 +605,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     // Sets: membership, containment and the operations between sets.
     Palette {
         name: "集合",
+        short: "集合",
         columns: &[
             &[
                 PaletteItem::symbol('\u{2208}', Class::Rel),
@@ -613,6 +631,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     // Trigonometry: the function names and the angles they take.
     Palette {
         name: "三角",
+        short: "三角",
         columns: &[
             &[
                 PaletteItem::Template(Template::Function("sin")),
@@ -639,6 +658,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     // Geometry: relations between figures and the marks drawn on them.
     Palette {
         name: "几何",
+        short: "几何",
         columns: &[
             &[
                 PaletteItem::symbol('\u{2220}', Class::Ord),
@@ -679,7 +699,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn category_palettes_are_the_seven_tabbed_panels() {
+    fn every_palette_has_a_distinct_short_label() {
+        let mut shorts: Vec<&str> = palettes()
+            .iter()
+            .chain(category_palettes().iter())
+            .map(|palette| palette.short)
+            .collect();
+        let count = shorts.len();
+        shorts.sort_unstable();
+        shorts.dedup();
+        assert_eq!(shorts.len(), count, "短标签互不相同");
+        assert!(shorts.iter().all(|short| !short.is_empty()), "短标签非空");
+    }
+
+    #[test]
+    fn category_palettes_are_the_seven_categories() {
         let names: Vec<&str> = category_palettes().iter().map(|p| p.name).collect();
         assert_eq!(
             names,
@@ -690,7 +724,7 @@ mod tests {
                 !palettes()
                     .iter()
                     .any(|constant| constant.name == palette.name),
-                "{} 与常显面板重名",
+                "{} 与面板按钮行重名",
                 palette.name
             );
         }

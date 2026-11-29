@@ -27,7 +27,7 @@ MathType 的功能面与文档互通能力。
 | 字号表 (typesize table) | 公式的字号来源：全尺寸、一级脚本、二级脚本、符号，MathType 默认 12/7/5/18 pt。表里另有符号下标一项，预览不用。预览的脚本比例与大运算符字形比例取这张表，MTEF 的 `EQN_PREFS` 声明同一张表，两侧不各自维护比例 | `mt_layout::LayoutStyle`、`mt_mtef::Preferences` |
 | 光标 (cursor) | 所在行 + 行内插入位置 | `mt_edit::Cursor` |
 | 面板 (palette) | 工具栏里成组的符号与模板条目 | `mt_edit::Palette` |
-| 分类面板 (category palette) | 标签页切换的附加面板，与 11 个常显面板并列 | `mt_edit::category_palettes` |
+| 分类面板 (category palette) | 代数、导数、统计、矩阵、集合、三角、几何七个面板，与符号、模板面板同在工具条上各占一个按钮 | `mt_edit::category_palettes` |
 | 转换器 (translator) | 公式树与某外部格式之间的双向映射 | `mt-tex` / `mt-mathml` / `mt-omml` / `mt-mtef` |
 | 嵌入对象 (embedded object) | Word/WPS/LibreOffice 文档中以对象形式存的公式，带可重新编辑的数据流。Linux 宿主上落成 MathType 对象（`Equation.DSMT4`，数据为 OLE 复合文件），双击由加载项接管 | `mt-mtef` |
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS、LibreOffice）|

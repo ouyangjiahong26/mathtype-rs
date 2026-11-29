@@ -1,35 +1,35 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<oor:items xmlns:oor="http://openoffice.org/2001/registry"
+<oor:component-data xmlns:oor="http://openoffice.org/2001/registry"
     xmlns:xs="http://www.w3.org/2001/XMLSchema"
-    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <oor:node oor:name="Addons" oor:op="fuse">
-    <oor:node oor:name="OfficeMenuBar" oor:op="fuse">
-      <oor:node oor:name="org.cislunarspace.mathtyper.addin" oor:op="fuse">
-        <oor:prop oor:name="Title" oor:op="fuse">
+    oor:name="Addons" oor:package="org.openoffice.Office">
+  <node oor:name="AddonUI">
+    <node oor:name="OfficeMenuBar">
+      <node oor:name="org.cislunarspace.mathtyper.addin" oor:op="fuse">
+        <prop oor:name="Title" oor:op="fuse">
           <value xml:lang="zh-CN">mathtype-rs</value>
           <value xml:lang="en">mathtype-rs</value>
-        </oor:prop>
-        <oor:node oor:name="Submenu" oor:op="replace">
-          <oor:node oor:name="M1" oor:op="replace">
-            <oor:prop oor:name="Title" oor:op="replace">
+        </prop>
+        <node oor:name="Submenu">
+          <node oor:name="M1" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
               <value xml:lang="zh-CN">插入公式</value>
               <value xml:lang="en">Insert Equation</value>
-            </oor:prop>
-            <oor:prop oor:name="URL" oor:op="fuse">
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
               <value>vnd.sun.star.script:mathtyper_addin.py$insert_equation?language=Python&amp;location=user</value>
-            </oor:prop>
-          </oor:node>
-          <oor:node oor:name="M2" oor:op="replace">
-            <oor:prop oor:name="Title" oor:op="replace">
+            </prop>
+          </node>
+          <node oor:name="M2" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
               <value xml:lang="zh-CN">编辑公式</value>
               <value xml:lang="en">Edit Equation</value>
-            </oor:prop>
-            <oor:prop oor:name="URL" oor:op="fuse">
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
               <value>vnd.sun.star.script:mathtyper_addin.py$edit_equation?language=Python&amp;location=user</value>
-            </oor:prop>
-          </oor:node>
-        </oor:node>
-      </oor:node>
-    </oor:node>
-  </oor:node>
-</oor:items>
+            </prop>
+          </node>
+        </node>
+      </node>
+    </node>
+  </node>
+</oor:component-data>

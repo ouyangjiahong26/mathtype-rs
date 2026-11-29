@@ -28,7 +28,7 @@ def build(out_path):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(EXTENSION.rglob("*")):
-            if not path.is_file():
+            if not path.is_file() or "__pycache__" in path.parts:
                 continue
             name = path.relative_to(EXTENSION).as_posix()
             data = path.read_bytes()

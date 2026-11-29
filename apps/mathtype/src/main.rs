@@ -4,7 +4,8 @@
 //! - no arguments: the graphical editor (palettes, canvas, caret, LaTeX/MathML/OMML import);
 //! - `--to <format> [--from <format>] [--in file] [--out file] <text>`: one conversion, for
 //!   scripts and for host add-ins that can launch a process;
-//! - `--serve [port]`: the same conversions over loopback HTTP, for host add-ins that cannot
+//! - `--serve [port] [--idle SECONDS]`: the same conversions over loopback HTTP, for host
+//!   add-ins that cannot
 //!   (WPS loads its add-ins as web pages).
 
 mod batch;
@@ -17,6 +18,7 @@ mod serve;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use eframe::egui::{
     self, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Sense,
@@ -142,11 +144,32 @@ pub(crate) fn validate_scale(scale: f64) -> Result<f64, String> {
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--serve") {
+        // `--serve [port] [--idle SECONDS]`: a port beyond `--serve` is the usual form; with
+        // `--idle`, the bridge exits by itself after that many seconds without requests, so an
+        // add-in can start it on demand and leave nothing resident.
         let port = args
             .get(1)
             .and_then(|value| value.parse().ok())
             .unwrap_or(8760);
-        if let Err(error) = serve::serve(port) {
+        // `--idle SECONDS` must parse; a malformed value is a usage error, not "no idle",
+        // because a bridge that silently stays resident is the opposite of what the flag asks.
+        let idle = match args.iter().position(|value| value == "--idle") {
+            None => None,
+            Some(position) => match args
+                .get(position + 1)
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                Some(seconds) => Some(Duration::from_secs(seconds)),
+                None => {
+                    eprintln!(
+                        "--idle needs a whole number of seconds, got {:?}",
+                        args.get(position + 1)
+                    );
+                    std::process::exit(2);
+                }
+            },
+        };
+        if let Err(error) = serve::serve(port, idle) {
             eprintln!("{error}");
             std::process::exit(1);
         }
@@ -401,7 +424,8 @@ fn usage() {
          mathtype-rs export-html doc.docx web/  # --script=mathjax|katex|none, --math=mathml|image\n\
          mathtype-rs number doc.docx --style chapter --side right   # 公式编号（--at 只编第 N 个）\n\
          mathtype-rs crossref doc.docx --to 2   # 交叉引用（--to latest 为最近一个）\n\
-         mathtype-rs --serve 8760   # POST /convert?from=latex&to=omml for host add-ins"
+         mathtype-rs --serve 8760 --idle 900   # loopback HTTP for host add-ins; exits
+                                               # by itself after 900s without requests"
     );
 }
 
@@ -975,8 +999,6 @@ struct App {
     preset_path: String,
     /// Path the library import/export buttons act on.
     library_path: String,
-    /// Which tabbed category panel is showing.
-    category: usize,
     /// Display zoom of the canvas; exports keep the preset size.
     zoom: f32,
     /// Ink colour of the equation, on the canvas and in raster exports.
@@ -1089,6 +1111,9 @@ fn apply_style_choice(editor: &mut Editor, style: MathStyle) -> bool {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
+        // The editor is a light-surface tool by design: a paper canvas with dark ink, like
+        // MathType's own window, whatever the desktop theme says.
+        cc.egui_ctx.set_visuals(egui::Visuals::light());
         // The canvas paints with egui's Latin Modern stack, so it keeps Latin Modern metrics even
         // though exports and host previews use the MathType letter faces.
         let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("bundled math font must parse");
@@ -1115,7 +1140,6 @@ impl App {
             library_query: String::new(),
             preset_path: "preset.ini".to_owned(),
             library_path,
-            category: 0,
             zoom: 1.0,
             ink: cc.egui_ctx.global_style().visuals.text_color(),
             tex_input: String::new(),
@@ -1997,64 +2021,30 @@ impl eframe::App for App {
                 }
             });
             ui.separator();
-            // Every palette keeps its entries on the toolbar: one row per palette, its name at
-            // the left and its entries in reading order to the right, so a symbol is one click
-            // away and never something to identify from a name. The block gets a fixed height of
-            // its own and scrolls, so a short window costs the palette area rather than the
-            // canvas. The cap comes from the window height, not from the space left in this
-            // panel: asking the panel would feed its own height back into the next frame.
-            let width = ui.available_width();
-            let rows = palette_rows(palettes(), Pos2::ZERO, width, PALETTE_ROW_GAP);
-            let needed = palette_rows_height(&rows);
-            let height_cap = ui
-                .ctx()
-                .input(|state| state.viewport().inner_rect)
-                .map_or(560.0, |rect| rect.height() * 0.4)
-                .clamp(64.0, 360.0);
-            let area_height = needed.min(height_cap);
+            // One compact bar replaces the wall: every palette, constant or category, is a
+            // small button that opens its grid in a popup, the way MathType keeps all its
+            // palettes one click away without devoting half the window to them. The grid
+            // stays one click deep; clicking outside the popup closes it.
             let mut chosen = None;
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, area_height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    egui::ScrollArea::both()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for palette in palettes().iter().chain(category_palettes().iter()) {
+                    let response = ui.button(palette.short).on_hover_text(palette.name);
+                    let popup = egui::Popup::from_toggle_button_response(&response).gap(4.0);
+                    // Laying a grid out is real work; only the open popup needs it done.
+                    if popup.is_open() {
+                        let rows = palette_rows(
+                            std::slice::from_ref(palette),
+                            Pos2::ZERO,
+                            PALETTE_POPUP_WIDTH,
+                            PALETTE_ROW_GAP,
+                        );
+                        popup.show(|ui| {
                             chosen = draw_palette_rows(ui, &rows, &self.metrics);
                         });
-                },
-            );
-            if let Some(item) = chosen {
-                self.apply_palette_item(item);
-            }
-            ui.separator();
-            // The tabbed panels sit under the constant ones the way MathType keeps its category
-            // tabs: the strip picks the family, the row below it shows that family's entries.
-            ui.horizontal_wrapped(|ui| {
-                for (index, palette) in category_palettes().iter().enumerate() {
-                    if ui
-                        .selectable_label(self.category == index, palette.name)
-                        .on_hover_text("切换分类面板")
-                        .clicked()
-                    {
-                        self.category = index;
                     }
                 }
             });
-            let categories = category_palettes();
-            let category = &categories[self.category.min(categories.len().saturating_sub(1))];
-            let category_rows =
-                palette_rows(std::slice::from_ref(category), Pos2::ZERO, width, PALETTE_ROW_GAP);
-            let category_height = palette_rows_height(&category_rows);
-            let mut chosen_category = None;
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, category_height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    chosen_category = draw_palette_rows(ui, &category_rows, &self.metrics);
-                },
-            );
-            if let Some(item) = chosen_category {
+            if let Some(item) = chosen {
                 self.apply_palette_item(item);
             }
         });
@@ -2306,6 +2296,8 @@ fn draw_palette_item(
     }
 }
 
+/// Room one popup grid wraps at; wide palettes flow onto extra lines inside it.
+const PALETTE_POPUP_WIDTH: f32 = 600.0;
 /// Size of one entry cell in the always-visible palette rows.
 const PALETTE_CELL: egui::Vec2 = egui::Vec2::new(36.0, 30.0);
 /// Space entries carry a name instead of a glyph, so their cell is wider.
@@ -2316,12 +2308,9 @@ const PALETTE_GAP: f32 = 3.0;
 const PALETTE_GROUP_GAP: f32 = 14.0;
 /// Gap between one palette row and the next.
 const PALETTE_ROW_GAP: f32 = 4.0;
-/// Room the palette's name takes at the left of its row.
-const PALETTE_NAME_WIDTH: f32 = 126.0;
 
-/// One always-visible palette row: the palette's name, its entry cells, and the height it takes.
+/// One palette's grid laid out for a popup: the entry cells and the height they take.
 struct PaletteRow {
-    name: &'static str,
     top: f32,
     height: f32,
     cells: Vec<(PaletteItem, egui::Rect)>,
@@ -2348,7 +2337,7 @@ fn palette_rows_height(rows: &[PaletteRow]) -> f32 {
 /// at the left and flows its entries, column by column, to the right of the name, wrapping at
 /// the available width. Wrapping happens between entries, so a row can be several lines tall.
 fn palette_rows(palettes: &[Palette], origin: Pos2, width: f32, row_gap: f32) -> Vec<PaletteRow> {
-    let left = origin.x + PALETTE_NAME_WIDTH;
+    let left = origin.x;
     let right = origin.x + width;
     let mut top = origin.y;
     let mut rows = Vec::new();
@@ -2382,12 +2371,7 @@ fn palette_rows(palettes: &[Palette], origin: Pos2, width: f32, row_gap: f32) ->
             }
         }
         let height = (y + line_height - top).max(PALETTE_CELL.y);
-        rows.push(PaletteRow {
-            name: palette.name,
-            top,
-            height,
-            cells,
-        });
+        rows.push(PaletteRow { top, height, cells });
         top += height + row_gap;
     }
     rows
@@ -2402,13 +2386,18 @@ fn draw_palette_rows(
 ) -> Option<PaletteItem> {
     let origin = ui.cursor().min;
     let offset = origin.to_vec2();
+    // The popup hugs its content: the grid's own cells decide the width, so a
+    // narrow palette opens a narrow popup instead of a stretched one.
     let content_width = rows
         .iter()
         .flat_map(|row| row.cells.iter())
         .map(|(_, rect)| rect.right())
-        .fold(ui.available_width(), f32::max);
+        .fold(0.0f32, f32::max);
     let content_height = palette_rows_height(rows);
-    ui.allocate_exact_size(egui::vec2(content_width, content_height), Sense::hover());
+    ui.allocate_exact_size(
+        egui::vec2(content_width.max(PALETTE_CELL.x), content_height),
+        Sense::hover(),
+    );
     let theme = ui.visuals().clone();
     let mut chosen = None;
     for (row_index, row) in rows.iter().enumerate() {
@@ -2417,13 +2406,6 @@ fn draw_palette_rows(
             egui::vec2(content_width, row.height),
         );
         ui.painter().rect_filled(band, 3.0, theme.faint_bg_color);
-        ui.painter().text(
-            Pos2::new(band.left() + 6.0, band.top() + 6.0),
-            Align2::LEFT_TOP,
-            row.name,
-            FontId::new(11.0, FontFamily::Proportional),
-            theme.text_color(),
-        );
         for (cell_index, (item, rect)) in row.cells.iter().enumerate() {
             let rect = rect.translate(offset);
             let response = ui.interact(
@@ -3693,7 +3675,6 @@ mod tests {
         let rows = palette_rows(category_palettes(), Pos2::ZERO, 900.0, PALETTE_ROW_GAP);
         assert_eq!(rows.len(), category_palettes().len());
         for (row, palette) in rows.iter().zip(category_palettes()) {
-            assert_eq!(row.name, palette.name);
             assert_eq!(row_items(row), palette_items(palette));
             assert!(row.height >= PALETTE_CELL.y);
         }
@@ -3794,61 +3775,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn clicking_a_palette_name_reports_nothing() {
-        let rows = palette_rows(palettes(), Pos2::ZERO, 900.0, PALETTE_ROW_GAP);
-        let name = Pos2::new(4.0, rows[0].cells[0].1.center().y);
-        assert_eq!(click_palette_block(&rows, name), None);
-    }
-
-    #[test]
-    fn the_palette_block_scrolls_when_it_is_taller_than_its_area() {
-        let context = egui::Context::default();
-        install_fonts(&context);
-        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("font parses");
-        let width = 900.0;
-        let area = 200.0;
-        let rows = palette_rows(palettes(), Pos2::ZERO, width, PALETTE_ROW_GAP);
-        let mut content = 0.0;
-        let mut offset = 0.0;
-        for frame in 0..3 {
-            let mut input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 600.0))),
-                ..Default::default()
-            };
-            if frame >= 1 {
-                input
-                    .events
-                    .push(egui::Event::PointerMoved(egui::pos2(400.0, 100.0)));
-                input.events.push(egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: egui::vec2(0.0, -120.0),
-                    phase: egui::TouchPhase::Move,
-                    modifiers: Default::default(),
-                });
-            }
-            let output = context.run_ui(input, |ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(width, area),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        let out =
-                            egui::ScrollArea::both()
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    draw_palette_rows(ui, &rows, &metrics);
-                                });
-                        content = out.content_size.y;
-                        offset = out.state.offset.y;
-                    },
-                );
-            });
-            output.drop_without_applying_deltas();
-        }
-        assert!(content > area, "内容比面板区高才谈得上滚动：{content}");
-        assert!(offset > 0.0, "滚轮没有移动面板区：{offset}");
-    }
-
     /// The entries of one row, in the order it lays them out.
     fn row_items(row: &PaletteRow) -> Vec<PaletteItem> {
         row.cells.iter().map(|(item, _)| *item).collect()
@@ -3869,7 +3795,6 @@ mod tests {
         let rows = palette_rows(palettes(), origin, 1600.0, PALETTE_ROW_GAP);
         assert_eq!(rows.len(), palettes().len());
         for (row, palette) in rows.iter().zip(palettes()) {
-            assert_eq!(row.name, palette.name);
             assert_eq!(
                 row_items(row),
                 palette_items(palette),
@@ -3881,9 +3806,7 @@ mod tests {
         for pair in rows.windows(2) {
             assert!(
                 pair[1].top >= pair[0].top + pair[0].height,
-                "行与行不得重叠：{} 与 {}",
-                pair[0].name,
-                pair[1].name
+                "行与行不得重叠"
             );
         }
     }
@@ -3891,11 +3814,11 @@ mod tests {
     #[test]
     fn a_wide_row_keeps_its_entries_on_one_line() {
         let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, PALETTE_ROW_GAP);
-        for row in &rows {
+        for (index, row) in rows.iter().enumerate() {
             assert!(
                 row.cells.iter().all(|(_, rect)| rect.top() == row.top),
-                "{} 在宽窗口里折了行",
-                row.name
+                "面板 {} 在宽窗口里折了行",
+                index
             );
             assert_eq!(row.height, PALETTE_CELL.y);
         }
@@ -3904,15 +3827,12 @@ mod tests {
     #[test]
     fn a_narrow_row_wraps_inside_the_available_width() {
         let origin = Pos2::new(4.0, 6.0);
-        let width = PALETTE_NAME_WIDTH + 180.0;
+        let width = 180.0;
         let rows = palette_rows(palettes(), origin, width, PALETTE_ROW_GAP);
         let row = rows.first().expect("a row");
         assert!(row.height > PALETTE_CELL.y, "宽度不足时应折行");
         for (item, rect) in &row.cells {
-            assert!(
-                rect.left() >= origin.x + PALETTE_NAME_WIDTH,
-                "{item:?} 压到面板名上"
-            );
+            assert!(rect.left() >= origin.x, "{item:?} 跑到起点左侧");
             assert!(
                 rect.right() <= origin.x + width,
                 "{item:?} 超出可用宽度：{} > {}",
@@ -3968,15 +3888,11 @@ mod tests {
     }
 
     #[test]
-    fn row_entries_start_to_the_right_of_the_palette_name() {
-        let rows = palette_rows(palettes(), Pos2::ZERO, 1200.0, PALETTE_ROW_GAP);
+    fn row_entries_start_at_the_row_origin() {
+        let rows = palette_rows(palettes(), Pos2::new(4.0, 6.0), 900.0, PALETTE_ROW_GAP);
         for row in &rows {
             for (_, rect) in &row.cells {
-                assert!(
-                    rect.left() >= PALETTE_NAME_WIDTH,
-                    "{} 的条目压到面板名上",
-                    row.name
-                );
+                assert!(rect.left() >= 4.0, "条目压到行起点左侧");
             }
         }
     }
