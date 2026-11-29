@@ -839,9 +839,8 @@ struct App {
     /// Which category tab is showing, as an index into `category_palettes` (Algebra through
     /// Geometry); the default is Trig, a middle tab, so both neighbours are visible.
     category: usize,
-    /// Display zoom of the canvas; exports keep the preset size. This MR leaves the field
-    /// at 1.0: the slider that drove it was part of the removed bottom bar, and the canvas
-    /// multiplier returns with the follow-up that re-adds the control to the Size menu.
+    /// Display zoom of the canvas, driven by the "公式放大" slider in the Size menu; exports
+    /// keep the preset size.
     zoom: f32,
     /// Ink colour of the equation, on the canvas and in raster exports.
     ink: Color32,
@@ -1116,7 +1115,7 @@ impl App {
             Ok(()) => {
                 self.dirty = true;
             }
-            Err(message) => self.fail(format!("插入「{}」失败：{message}", entry.name)),
+            Err(message) => self.fail(format!("插入“{}”失败：{message}", entry.name)),
         }
     }
 
@@ -1695,10 +1694,25 @@ impl eframe::App for App {
                     ui.separator();
                     ui.add(
                         egui::Slider::new(&mut self.style.size, 8.0..=48.0)
-                            .text("显示字号")
+                            .text("公式字号")
                             .fixed_decimals(0),
                     )
-                    .on_hover_text("编辑区里公式按多少磅排版（也决定导出的字号）");
+                    .on_hover_text("公式按多少磅排版，导出时也是这个字号");
+                    ui.separator();
+                    ui.label("公式放大");
+                    ui.add(
+                        egui::Slider::new(&mut self.zoom, 0.5..=3.0)
+                            .text("画布倍率")
+                            .fixed_decimals(2),
+                    )
+                    .on_hover_text("只放大画布上的显示，不改公式字号与导出结果；1.00 为原大");
+                    if ui
+                        .button("恢复 1.00")
+                        .on_hover_text("画布倍率回到原大")
+                        .clicked()
+                    {
+                        self.zoom = 1.0;
+                    }
                 });
                 ui.menu_button("预置", |ui| {
                     let shown = self.presets[self.preset_index].name.clone();
@@ -1852,16 +1866,7 @@ impl eframe::App for App {
                 draw_ruler(&painter, rect, ui.visuals());
                 let color = self.ink;
                 let (boxes, anchors) = self.geometry();
-                let origin = match self.presets[self.preset_index].alignment {
-                    Side::Left => Pos2::new(plot.left() + 24.0, plot.center().y),
-                    Side::Center => Pos2::new(
-                        plot.center().x - boxes.width() as f32 / 2.0,
-                        plot.center().y,
-                    ),
-                    Side::Right => {
-                        Pos2::new(plot.right() - 24.0 - boxes.width() as f32, plot.center().y)
-                    }
-                };
+                let origin = canvas_origin(plot, boxes.height() as f32);
                 let font_id =
                     |size: f64| FontId::new(size as f32, FontFamily::Name(MATH_FAMILY.into()));
                 self.draw_selection(&painter, origin, &anchors, ui.visuals().selection.bg_fill);
@@ -2010,6 +2015,23 @@ fn paint_bevel(
 }
 
 const RULER_HEIGHT: f32 = 18.0;
+/// Margin between the canvas edge and where the equation starts, like MathType's own
+/// inset. The top margin is measured below the ruler.
+const CANVAS_MARGIN: f32 = 12.0;
+
+/// Where the equation's baseline starts on the canvas: top-left. The equation grows to the
+/// right and downwards from a fixed point, so what is already typed stays put as more is
+/// added, and a short formula sits at the eye's starting point instead of floating in the
+/// middle. `ascent` is the laid-out height above the baseline, which puts the equation's
+/// top edge (not its baseline) at the margin: a tall formula keeps its top in place rather
+/// than pushing the baseline down. The preset's `alignment` is only shown in the side
+/// panel's summary (no export reads it today) and plays no part here.
+fn canvas_origin(plot: Rect, ascent: f32) -> Pos2 {
+    Pos2::new(
+        plot.left() + CANVAS_MARGIN,
+        plot.top() + CANVAS_MARGIN + ascent,
+    )
+}
 /// Spaces between two minor ruler ticks, in points.
 const RULER_MINOR: f32 = 10.0;
 /// Minor ticks between two labelled ticks.
@@ -2041,8 +2063,11 @@ fn draw_ruler(painter: &egui::Painter, rect: Rect, visuals: &egui::Visuals) {
     painter.rect_filled(band, 0.0, visuals.faint_bg_color);
     let ink = visuals.weak_text_color();
     let stroke = Stroke::new(1.0, ink);
-    for (offset, major) in ruler_ticks(rect.width() - 8.0) {
-        let x = rect.left() + 4.0 + offset;
+    // The ruler's zero sits where the equation starts (CANVAS_MARGIN), so a tick reads as
+    // the distance from the formula's left edge.
+    let origin_x = rect.left() + CANVAS_MARGIN;
+    for (offset, major) in ruler_ticks(rect.width() - CANVAS_MARGIN - 4.0) {
+        let x = origin_x + offset;
         let length = if major { 8.0 } else { 4.0 };
         painter.line_segment(
             [
@@ -2747,6 +2772,44 @@ fn dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_equation_starts_at_the_top_left_of_the_plot() {
+        let plot = egui::Rect::from_min_max(egui::pos2(100.0, 50.0), egui::pos2(900.0, 650.0));
+        // A 20 pt ascent puts the baseline 20 pt below the top margin; the left edge is the
+        // margin, whatever the plot's width.
+        let origin = super::canvas_origin(plot, 20.0);
+        assert_eq!(origin.x, 100.0 + super::CANVAS_MARGIN);
+        assert_eq!(origin.y, 50.0 + super::CANVAS_MARGIN + 20.0);
+    }
+
+    #[test]
+    fn the_origin_does_not_move_when_the_plot_grows() {
+        let small = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(400.0, 300.0));
+        let large = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1400.0, 900.0));
+        assert_eq!(
+            super::canvas_origin(small, 12.0),
+            super::canvas_origin(large, 12.0)
+        );
+    }
+
+    #[test]
+    fn a_taller_formula_keeps_its_top_edge_and_lowers_its_baseline() {
+        let plot = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(800.0, 600.0));
+        let short = super::canvas_origin(plot, 10.0);
+        let tall = super::canvas_origin(plot, 40.0);
+        assert_eq!(short.x, tall.x);
+        assert_eq!(
+            tall.y - short.y,
+            30.0,
+            "the baseline moves down by the extra ascent"
+        );
+        assert_eq!(
+            tall.y - super::CANVAS_MARGIN - 40.0,
+            0.0,
+            "top edge stays at the margin"
+        );
+    }
+
     use super::*;
     use mt_core::{Math, Node};
 
