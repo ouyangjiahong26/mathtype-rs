@@ -5,9 +5,9 @@ python3-uno, and CI images without those packages must show *why* they skip,
 not silently pass. See ci/README.md for the image packages still missing.
 """
 
-import glob
 import shutil
 import socket
+import os
 import subprocess
 import tempfile
 import time
@@ -15,6 +15,15 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+# Every bridge the tests start, directly through BridgeProcess or lazily through the add-in's
+# own launcher (which inherits this environment), uses a fake editor: an editing session
+# writes its seed back unchanged and exits, so no window ever opens on the desktop. The
+# Rust tests use the same MATHTYPE_RS_EDITOR mechanism.
+_FAKE_EDITOR = Path(tempfile.mkdtemp(prefix="mt-addin-fake-editor-")) / "editor.sh"
+_FAKE_EDITOR.write_text('#!/bin/sh\ncat "$1" > "$1.tmp" && mv "$1.tmp" "$1"\n')
+_FAKE_EDITOR.chmod(0o755)
+os.environ.setdefault("MATHTYPE_RS_EDITOR", str(_FAKE_EDITOR))
 
 
 def skip_without(reason, *missing):
@@ -36,15 +45,16 @@ def soffice_available():
 
 def bridge_binary():
     """Locate a built bridge binary, building it once if cargo is available."""
-    for candidate in sorted(
-        glob.glob(str(REPO_ROOT / "target" / "*" / "mathtype-rs")), reverse=True
-    ):
-        if Path(candidate).is_file():
-            return Path(candidate)
+    # Prefer the debug build: it is what `cargo build` refreshes, and the release one
+    # is often stale during development.
+    for profile in ("debug", "release"):
+        candidate = REPO_ROOT / "target" / profile / "mathtype-rs"
+        if candidate.is_file():
+            return candidate
     if shutil.which("cargo") is None:
         return None
     build = subprocess.run(
-        ["cargo", "build", "-p", "mathtype", "--bin", "mathtype-rs"],
+        ["cargo", "build", "-p", "mathtype-rs", "--bin", "mathtype-rs"],
         cwd=REPO_ROOT, capture_output=True, text=True,
     )
     if build.returncode != 0:
@@ -154,7 +164,12 @@ class SofficeCase(unittest.TestCase):
 
 
 class BridgeProcess:
-    """One `mathtype-rs --serve` subprocess for the real conversion endpoints."""
+    """One `mathtype-rs --serve` subprocess for the real conversion endpoints.
+
+    The bridge is started with `MATHTYPE_RS_EDITOR` pointing at a fake editor, so an
+    editing session (`/compose`, `/activate`) in a test returns the seed unchanged and
+    never opens a window on the desktop. The Rust tests use the same mechanism.
+    """
 
     def __init__(self, binary, port):
         self.binary = str(binary)
@@ -162,9 +177,15 @@ class BridgeProcess:
         self.process = None
 
     def __enter__(self):
+        env = dict(os.environ)
+        fake = Path(tempfile.mkdtemp(prefix="mt-addin-fake-editor-")) / "editor.sh"
+        # Writes the seed back unchanged and exits 0: a "saved without changes" session.
+        fake.write_text('#!/bin/sh\ncat "$1" > "$1.tmp" && mv "$1.tmp" "$1"\n')
+        fake.chmod(0o755)
+        env["MATHTYPE_RS_EDITOR"] = str(fake)
         self.process = subprocess.Popen(
-            [self.binary, "--serve", str(self.port)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            [self.binary, "--serve", str(self.port), "--idle", "600"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
         )
         deadline = time.monotonic() + 30
         import urllib.request

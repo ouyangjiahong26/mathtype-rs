@@ -46,11 +46,13 @@ class OxtPackageTests(unittest.TestCase):
             "description.xml",
             "META-INF/manifest.xml",
             "Addons.xcu",
+            "Events.xcu",
             ENTRY_MODULE,
             "pythonpath/mathtyper/bridge.py",
             "pythonpath/mathtyper/commands.py",
             "pythonpath/mathtyper/writer.py",
-            "pythonpath/mathtyper/mmlutil.py",
+            "pythonpath/mathtyper/takeover.py",
+            "pythonpath/mathtyper/oleio.py",
         ):
             self.assertIn(required, self.names, required)
 
@@ -71,16 +73,14 @@ class OxtPackageTests(unittest.TestCase):
     def test_manifest_declares_the_script_and_configuration(self):
         ns = {"m": "http://openoffice.org/2001/manifest"}
         root = ET.fromstring(self.files["META-INF/manifest.xml"])
-        media = {
-            item.get("{%s}media-type" % ns["m"]): item.get("{%s}full-path" % ns["m"])
+        entries = [
+            (item.get("{%s}media-type" % ns["m"]), item.get("{%s}full-path" % ns["m"]))
             for item in root.findall("m:file-entry", ns)
-        }
-        self.assertEqual(
-            media.get("application/vnd.sun.star.framework-script"), ENTRY_MODULE
-        )
-        self.assertEqual(
-            media.get("application/vnd.sun.star.configuration-data"), "Addons.xcu"
-        )
+        ]
+        scripts = [path for kind, path in entries if kind == "application/vnd.sun.star.framework-script"]
+        configuration = {path for kind, path in entries if kind == "application/vnd.sun.star.configuration-data"}
+        self.assertEqual(scripts, [ENTRY_MODULE])
+        self.assertEqual(configuration, {"Addons.xcu", "Events.xcu"})
 
     def test_menu_wiring_points_at_the_exported_entry_functions(self):
         root = ET.fromstring(self.files["Addons.xcu"])
@@ -97,6 +97,13 @@ class OxtPackageTests(unittest.TestCase):
                 % (ENTRY_MODULE, command), urls
             )
             self.assertIn("def %s(" % command, module)
+
+    def test_events_bind_focus_and_load_to_the_takeover_installer(self):
+        root = ET.fromstring(self.files["Events.xcu"])
+        urls = [node.text for node in root.iter() if node.text and "vnd.sun.star.script:" in node.text]
+        self.assertEqual(len(urls), 2, urls)
+        for url in urls:
+            self.assertIn("mathtyper_addin.py$install_double_click_takeover", url)
 
     def test_the_entry_module_imports_nothing_outside_the_package(self):
         module = self.files[ENTRY_MODULE].decode("utf-8")

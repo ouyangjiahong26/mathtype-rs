@@ -12,7 +12,7 @@ import shutil
 import unittest
 from pathlib import Path
 
-from uno_harness import SofficeCase, skip_unless_uno
+from uno_harness import SofficeCase, skip_unless_uno, start_bridge
 
 ADDIN_ROOT = Path(__file__).resolve().parents[1]
 EXTENSION = ADDIN_ROOT / "extension"
@@ -65,3 +65,85 @@ class EntryScriptTests(SofficeCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TakeoverInstallerTests(SofficeCase):
+    """The installer bound to OnFocus/OnLoadFinished. Headless LibreOffice does
+    not fire the binding itself, so the test invokes the script the way the event
+    binder does (with a DocumentEvent); the installed handler is then driven with
+    real MouseEvents and the edit counter is read back through the script provider
+    (the module lives inside LibreOffice, so its stdout is not the test's)."""
+
+    def setUp(self):
+        super().setUp()
+        skip_unless_uno(self)
+        scripts = self.soffice.profile / "user" / "Scripts" / "python"
+        scripts.mkdir(parents=True, exist_ok=True)
+        shutil.copy(EXTENSION / "mathtyper_addin.py", scripts / "mathtyper_addin.py")
+        if not (scripts / "pythonpath").exists():
+            shutil.copytree(EXTENSION / "pythonpath", scripts / "pythonpath")
+        factory = self.smgr.createInstanceWithContext(
+            "com.sun.star.script.provider.MasterScriptProviderFactory", self.ctx)
+        self.provider = factory.createScriptProvider("")
+        self.doc = self.new_writer_document()
+        self.process, self.bridge = start_bridge()
+        self.addCleanup(self.process.stop)
+        from mathtyper.writer import WriterGlue
+
+        self.writer = WriterGlue(self.ctx)
+        self.obj = self.writer.insert_native_equation(self.doc, self.bridge, "x^2")
+        # The takeover claims a click only for an object proven to be an equation, and
+        # that proof is the compound file on disk; save so the object is there.
+        import uno
+
+        saved = self.soffice.directory / "takeover.odt"
+        hidden = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
+        hidden.Name, hidden.Value = "Hidden", True
+        self.doc.storeAsURL(saved.as_uri(), (hidden,))
+        self.doc.getCurrentController().select(self.doc.DrawPage.getByIndex(0))
+
+    def _script(self, function):
+        return self.provider.getScript(
+            "vnd.sun.star.script:mathtyper_addin.py$%s?language=Python&location=user" % function
+        )
+
+    def _event(self, document, name="OnLoadFinished"):
+        import uno
+
+        event = uno.createUnoStruct("com.sun.star.document.DocumentEvent")
+        event.Source = document
+        event.EventName = name
+        return event
+
+    def _double_click(self):
+        """Drive the controller's handlers the way a double-click on the selected
+        object would reach them: the first click has already selected the object."""
+        import uno
+
+        self.doc.getCurrentController().select(self.doc.DrawPage.getByIndex(0))
+        pressed = uno.createUnoStruct("com.sun.star.awt.MouseEvent")
+        pressed.ClickCount, pressed.X, pressed.Y, pressed.Buttons = 2, 10, 20, 1
+        # The handlers run inside LibreOffice; a dispatch through the awt is not
+        # available headless, so the installed handler is fetched via the module's
+        # diagnostic accessor and invoked with the real event struct.
+        takeover = self._script("probe_takeover").invoke((), (), ())[0]
+        takeover.mousePressed(pressed)
+
+    def _runs(self):
+        return self._script("edit_runs").invoke((), (), ())[0]
+
+    def test_the_bound_installer_claims_a_double_click_on_the_equation(self):
+        before = self._runs()
+        self._script("install_double_click_takeover").invoke((self._event(self.doc),), (), ())
+        self._double_click()
+        self.assertEqual(self._runs(), before + 1, "the takeover ran the edit")
+
+    def test_an_event_without_a_document_is_tolerated(self):
+        self._script("install_double_click_takeover").invoke((None,), (), ())
+
+    def test_the_same_controller_is_not_handled_twice(self):
+        before = self._runs()
+        self._script("install_double_click_takeover").invoke((self._event(self.doc),), (), ())
+        self._script("install_double_click_takeover").invoke((self._event(self.doc, "OnFocus"),), (), ())
+        self._double_click()
+        self.assertEqual(self._runs(), before + 1, "two handlers would have run it twice")
