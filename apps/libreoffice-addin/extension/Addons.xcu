@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Add-on UI of the mathtype-rs LibreOffice add-in: a toolbar and a Tools submenu
+     with the command surface every add-in shares (ADR 0007), each item dispatching
+     the like-named function of mathtyper_addin.py, then the commands only this host
+     offers at the end of the menu. Item nodes are numbered because LibreOffice sorts
+     them by name; a `private:separator` item stands between two groups. Icons come
+     from the Images node below, bound to each item by its URL and addressed inside
+     the package through the %origin% placeholder. The toolbar's title is not part of
+     this schema: Office/UI/WriterWindowState.xcu gives the resource
+     `private:resource/toolbar/addon_<toolbar node>` its UIName. -->
 <oor:component-data xmlns:oor="http://openoffice.org/2001/registry"
     xmlns:xs="http://www.w3.org/2001/XMLSchema"
     oor:name="Addons" oor:package="org.openoffice.Office">
@@ -6,20 +15,83 @@
     <node oor:name="OfficeMenuBar">
       <node oor:name="org.cislunarspace.mathtyper.addin" oor:op="fuse">
         <prop oor:name="Title" oor:op="fuse">
-          <value xml:lang="zh-CN">mathtype-rs</value>
-          <value xml:lang="en">mathtype-rs</value>
+          <value xml:lang="zh-CN">MathType-rs</value>
+          <value xml:lang="en">MathType-rs</value>
         </prop>
         <node oor:name="Submenu">
-          <node oor:name="M1" oor:op="fuse">
+          <node oor:name="m01" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
-              <value xml:lang="zh-CN">插入公式</value>
-              <value xml:lang="en">Insert Equation</value>
+              <value xml:lang="zh-CN">内联公式</value>
+              <value xml:lang="en">Inline Equation</value>
             </prop>
             <prop oor:name="URL" oor:op="fuse">
-              <value>vnd.sun.star.script:mathtyper_addin.py$insert_equation?language=Python&amp;location=user</value>
+              <value>vnd.sun.star.script:mathtyper_addin.py$insert_inline_equation?language=Python&amp;location=user</value>
             </prop>
           </node>
-          <node oor:name="M2" oor:op="fuse">
+          <node oor:name="m02" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">显示公式</value>
+              <value xml:lang="en">Display Equation</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$insert_display_equation?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m03" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">右编号公式</value>
+              <value xml:lang="en">Right-numbered Equation</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$insert_numbered_right?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m04" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">左编号公式</value>
+              <value xml:lang="en">Left-numbered Equation</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$insert_numbered_left?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m05" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">下一章</value>
+              <value xml:lang="en">Next Chapter</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$insert_chapter_break?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m06" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">下一节</value>
+              <value xml:lang="en">Next Section</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$insert_section_break?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m07" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">交叉引用</value>
+              <value xml:lang="en">Cross-reference</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$insert_cross_reference?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m08" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">公式编号设置</value>
+              <value xml:lang="en">Equation Numbering Settings</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$numbering_settings?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m09" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
               <value xml:lang="zh-CN">编辑公式</value>
               <value xml:lang="en">Edit Equation</value>
@@ -28,16 +100,93 @@
               <value>vnd.sun.star.script:mathtyper_addin.py$edit_equation?language=Python&amp;location=user</value>
             </prop>
           </node>
-          <node oor:name="M3" oor:op="fuse">
+          <node oor:name="m10" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">复制公式</value>
+              <value xml:lang="en">Copy Equation</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$copy_equation?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m11" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">转为公式</value>
+              <value xml:lang="en">Convert to Equation</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$latex_to_equation?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m12" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">转为 LaTeX</value>
+              <value xml:lang="en">Convert to LaTeX</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$equation_to_latex?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m13" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">智能切换</value>
+              <value xml:lang="en">Toggle TeX</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$toggle_tex?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m14" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">导出 PNG</value>
+              <value xml:lang="en">Export PNG</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$export_png?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m15" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">批量转换…</value>
+              <value xml:lang="en">Batch Convert…</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$batch_convert?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m16" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">导出网页</value>
+              <value xml:lang="en">Export Web Page</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$export_html?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m17" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">检查转换服务</value>
+              <value xml:lang="en">Check Conversion Service</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$check_service?language=Python&amp;location=user</value>
+            </prop>
+          </node>
+          <node oor:name="m18" oor:op="replace">
+            <prop oor:name="URL">
+              <value>private:separator</value>
+            </prop>
+          </node>
+          <node oor:name="m19" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
               <value xml:lang="zh-CN">转换本文档公式</value>
-              <value xml:lang="en">Convert Document Formulas</value>
+              <value xml:lang="en">Convert This Document's Equations</value>
             </prop>
             <prop oor:name="URL" oor:op="fuse">
               <value>vnd.sun.star.script:mathtyper_addin.py$convert_document_equations?language=Python&amp;location=user</value>
             </prop>
           </node>
-          <node oor:name="M4" oor:op="fuse">
+          <node oor:name="m20" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
               <value xml:lang="zh-CN">插入引用</value>
               <value xml:lang="en">Insert Reference</value>
@@ -46,6 +195,508 @@
               <value>vnd.sun.star.script:mathtyper_addin.py$insert_reference?language=Python&amp;location=user</value>
             </prop>
           </node>
+        </node>
+      </node>
+    </node>
+    <node oor:name="OfficeToolBar">
+      <node oor:name="org.cislunarspace.mathtyper.addin.OfficeToolBar" oor:op="replace">
+        <node oor:name="m01" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$insert_inline_equation?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">内联公式</value>
+            <value xml:lang="en">Inline Equation</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m02" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$insert_display_equation?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">显示公式</value>
+            <value xml:lang="en">Display Equation</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m03" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$insert_numbered_right?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">右编号公式</value>
+            <value xml:lang="en">Right-numbered Equation</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m04" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$insert_numbered_left?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">左编号公式</value>
+            <value xml:lang="en">Left-numbered Equation</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m05" oor:op="replace">
+          <prop oor:name="URL">
+            <value>private:separator</value>
+          </prop>
+        </node>
+        <node oor:name="m06" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$insert_chapter_break?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">下一章</value>
+            <value xml:lang="en">Next Chapter</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m07" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$insert_section_break?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">下一节</value>
+            <value xml:lang="en">Next Section</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m08" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$insert_cross_reference?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">交叉引用</value>
+            <value xml:lang="en">Cross-reference</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m09" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$numbering_settings?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">公式编号设置</value>
+            <value xml:lang="en">Equation Numbering Settings</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m10" oor:op="replace">
+          <prop oor:name="URL">
+            <value>private:separator</value>
+          </prop>
+        </node>
+        <node oor:name="m11" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$edit_equation?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">编辑公式</value>
+            <value xml:lang="en">Edit Equation</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m12" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$copy_equation?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">复制公式</value>
+            <value xml:lang="en">Copy Equation</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m13" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$latex_to_equation?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">转为公式</value>
+            <value xml:lang="en">Convert to Equation</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m14" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$equation_to_latex?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">转为 LaTeX</value>
+            <value xml:lang="en">Convert to LaTeX</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m15" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$toggle_tex?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">智能切换</value>
+            <value xml:lang="en">Toggle TeX</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m16" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$export_png?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">导出 PNG</value>
+            <value xml:lang="en">Export PNG</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m17" oor:op="replace">
+          <prop oor:name="URL">
+            <value>private:separator</value>
+          </prop>
+        </node>
+        <node oor:name="m18" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$batch_convert?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">批量转换…</value>
+            <value xml:lang="en">Batch Convert…</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m19" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$export_html?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">导出网页</value>
+            <value xml:lang="en">Export Web Page</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m20" oor:op="replace">
+          <prop oor:name="URL">
+            <value>private:separator</value>
+          </prop>
+        </node>
+        <node oor:name="m21" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtyper_addin.py$check_service?language=Python&amp;location=user</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">检查转换服务</value>
+            <value xml:lang="en">Check Conversion Service</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+      </node>
+    </node>
+    <node oor:name="Images">
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.insert_inline_equation" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$insert_inline_equation?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/insert_inline.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/insert_inline.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.insert_display_equation" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$insert_display_equation?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/insert_display.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/insert_display.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.insert_numbered_right" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$insert_numbered_right?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/insert_numbered_right.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/insert_numbered_right.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.insert_numbered_left" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$insert_numbered_left?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/insert_numbered_left.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/insert_numbered_left.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.insert_chapter_break" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$insert_chapter_break?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/chapter_break.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/chapter_break.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.insert_section_break" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$insert_section_break?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/section_break.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/section_break.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.insert_cross_reference" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$insert_cross_reference?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/cross_reference.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/cross_reference.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.numbering_settings" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$numbering_settings?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/numbering_settings.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/numbering_settings.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.edit_equation" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$edit_equation?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/edit_equation.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/edit_equation.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.copy_equation" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$copy_equation?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/copy_equation.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/copy_equation.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.latex_to_equation" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$latex_to_equation?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/to_equation.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/to_equation.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.equation_to_latex" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$equation_to_latex?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/to_latex.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/to_latex.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.toggle_tex" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$toggle_tex?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/toggle.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/toggle.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.export_png" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$export_png?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/export_png.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/export_png.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.batch_convert" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$batch_convert?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/batch_convert.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/batch_convert.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.export_html" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$export_html?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/export_html.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/export_html.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.check_service" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtyper_addin.py$check_service?language=Python&amp;location=user</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/check_bridge.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/check_bridge.png</value>
+          </prop>
         </node>
       </node>
     </node>

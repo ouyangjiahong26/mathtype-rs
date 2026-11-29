@@ -1,16 +1,16 @@
 """Dialogs built from UNO toolkit windows (ADR 0006).
 
-Two dialogs serve the numbering commands: the insert dialog asks whether the
-equation is numbered and, when it is, which numbering style and start value
-the document uses; the reference dialog lists the numbered equations for the
-user to pick one. Both are built from `com.sun.star.awt` windows so they run
-inside any LibreOffice, and both return plain values so the command flows
-stay testable with fakes. What a confirmed dialog stands for is parsed in
-`dialogs`, which is pure Python; this module needs UNO.
+Two dialogs serve the numbering commands: the settings dialog asks which
+numbering style and start value the document uses, and the reference dialog
+lists the numbered equations for the user to pick one. Both are built from
+`com.sun.star.awt` windows so they run inside any LibreOffice, and both return
+plain values so the command flows stay testable with fakes. What a confirmed
+dialog stands for is parsed in `dialogs`, which is pure Python; this module
+needs UNO.
 
 Every window was verified by probe against LibreOffice 26.2: a `dialog` is
-a TOP-class window that answers `XDialog.execute()`; `checkbox`, `pushbutton`,
-`fixedtext`, `edit` and `listbox` are SIMPLE-class windows created with the
+a TOP-class window that answers `XDialog.execute()`; `pushbutton`, `fixedtext`,
+`edit` and `listbox` are SIMPLE-class windows created with the
 dialog as parent; the list box's items are added with `addItem` (not
 `addEntry`) and read back with `getSelectedItemPos`. Headless LibreOffice
 cannot run the modal loop, so the tests build and dispose the dialogs and
@@ -19,47 +19,33 @@ replace `execute`.
 
 import uno
 import unohelper
-from com.sun.star.awt import XActionListener, XItemListener, XWindowListener
+from com.sun.star.awt import XActionListener, XWindowListener
 
 from mathtyper import dialogs, numbering
 
 _OK, _CANCEL = dialogs._OK, dialogs._CANCEL
 
 
-def ask_numbering(ctx, document):
-    """Ask how the next equation is inserted.
-
-    Returns `(numbered, style, start)`, or None when the user cancels. With the
-    box unticked `numbered` is False and the style and start are still the
-    document's; with it ticked they come from the controls, which are shown only
-    then. The dialog opens with the document's stored settings.
-    """
-    style, start = numbering.read_settings(document)
-    dialog = _Dialog(ctx, document, "插入公式", 300, 150)
+def ask_numbering_settings(ctx, document, style, start):
+    """Ask for the document's numbering style and start value (the shared
+    「公式编号设置」 command). Returns `(style, start)`, or None on cancel; the
+    dialog opens with the document's stored settings."""
+    dialog = _Dialog(ctx, document, "公式编号设置", 300, 110)
     try:
-        box = dialog.control("checkbox", 10, 10, 280, 24, label="编号（显示公式，编号在右侧）")
-        style_label = dialog.label("编号样式", 10, 44)
-        styles = dialog.control("listbox", 80, 40, 200, 64)
+        dialog.label("编号样式", 10, 14)
+        styles = dialog.control("listbox", 80, 10, 200, 64)
         for name in numbering.STYLES:
             styles.addItem(name, styles.getItemCount())
         styles.selectItemPos(numbering.STYLES.index(style), True)
-        start_label = dialog.label("起始值", 10, 112)
-        start_edit = dialog.control("edit", 80, 108, 60, 24, text=str(start))
-        ok = dialog.control("pushbutton", 140, 118, 70, 24, label="确定")
-        cancel = dialog.control("pushbutton", 220, 118, 70, 24, label="取消")
+        dialog.label("起始值", 10, 82)
+        start_edit = dialog.control("edit", 80, 78, 60, 24, text=str(start))
+        ok = dialog.control("pushbutton", 150, 78, 70, 24, label="确定")
+        cancel = dialog.control("pushbutton", 230, 78, 60, 24, label="取消")
         dialog.on_command(ok, _OK)
         dialog.on_command(cancel, _CANCEL)
-
-        def show_numbering(shown):
-            for control in (style_label, styles, start_label, start_edit):
-                control.setVisible(shown)
-
-        box.addItemListener(_listener(lambda: show_numbering(box.getState() != 0)))
-        show_numbering(False)
         if dialog.execute() != _OK:
             return None
-        return dialogs.numbering_result(box.getState() != 0, styles.getSelectedItemPos(),
-                                        start_edit.getText(), style, start)
+        return dialogs.settings_result(styles.getSelectedItemPos(), start_edit.getText(), style, start)
     finally:
         dialog.dispose()
 
@@ -210,17 +196,3 @@ class _close_listener(unohelper.Base, XWindowListener):
 
     def windowDeactivated(self, event):
         pass
-
-
-class _listener(unohelper.Base, XItemListener):
-    """Calls a function on a checkbox state change."""
-
-    def __init__(self, action):
-        super().__init__()
-        self.action = action
-
-    def disposing(self, event):
-        pass
-
-    def itemStateChanged(self, event):
-        self.action()

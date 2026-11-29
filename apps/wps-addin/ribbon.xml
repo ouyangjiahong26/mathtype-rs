@@ -54,10 +54,18 @@
                   onAction="OnCopyEquation" getImage="GetImage"
                   screentip="复制选中的公式对象"
                   supertip="把选中的公式写入系统剪贴板，可直接粘贴到其它程序。"/>
+          <button id="btnLatexToEquation" label="转为公式"
+                  onAction="OnLatexToEquation" getImage="GetImage"
+                  screentip="把选中的 LaTeX 转换为公式"
+                  supertip="读取选区中的 LaTeX 源码，用公式核心排版后以 Office 原生公式替换选区。"/>
           <button id="btnEquationToLatex" label="转为 LaTeX"
                   onAction="OnEquationToLatex" getImage="GetImage"
                   screentip="把选中的公式转换为 LaTeX"
                   supertip="读取选区中的公式，写出等价的 LaTeX 源码替换选区。"/>
+          <button id="btnToggleTex" label="智能切换"
+                  onAction="OnToggleTex" getImage="GetImage"
+                  screentip="按选区内容双向转换"
+                  supertip="选区里是公式就转成 LaTeX，是 LaTeX 就转成公式。"/>
           <button id="btnExportPng" label="导出 PNG"
                   onAction="OnExportPng" getImage="GetImage"
                   screentip="把选中的公式渲染成图片"

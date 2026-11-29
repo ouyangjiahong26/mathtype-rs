@@ -371,25 +371,52 @@ fn missing_object_server() -> String {
     )
 }
 
-/// Inserts the selected LaTeX as an embedded equation object.
+/// Inserts the selected LaTeX as an inline equation object (ADR 0007's 内联公式).
+///
+/// With LaTeX selected, the object takes the selection's place. With nothing selected, an empty
+/// object is inserted and activated, so the editor opens on it right away.
+pub fn insert_inline_equation(application: &Object) -> Outcome {
+    let selection =
+        word::selection(application).map_err(failed("the selection could not be read"))?;
+    match selected_latex(&selection) {
+        Ok(latex) => insert_object_with(&selection, &latex)
+            .map(|_| format!("equation object inserted: {latex}")),
+        Err(_) => {
+            let shape = insert_object_with(&selection, "")?;
+            activate(&shape)?;
+            Ok("empty equation object inserted and opened in its editor".to_string())
+        }
+    }
+}
+
+/// Inserts the selected LaTeX as a display equation object (ADR 0007's 显示公式): the object
+/// alone in its paragraph, the paragraph centred, the text that shared the paragraph moved into
+/// paragraphs of its own above and below.
+pub fn insert_display_equation(application: &Object) -> Outcome {
+    let selection =
+        word::selection(application).map_err(failed("the selection could not be read"))?;
+    let latex = selected_latex(&selection)?;
+    let shape = insert_object_with(&selection, &latex)?;
+    isolate_paragraph(&shape)?;
+    Ok(format!("display equation object inserted: {latex}"))
+}
+
+/// Inserts `latex` as an embedded equation object at the selection, returning the shape.
 ///
 /// The document then holds a real OLE object rather than a picture of an equation: double-clicking
 /// it opens the editor that owns it, and saving there writes the edited equation back into the
 /// object, and so into the document.
-pub fn insert_object(application: &Object) -> Outcome {
+fn insert_object_with(selection: &Object, latex: &str) -> Result<Object, String> {
     // A host asked for an object class that is not registered may show a dialog and wait, so the
     // class is looked up before the host is asked to create anything.
     if !object_server_registered() {
         return Err(missing_object_server());
     }
-    let selection =
-        word::selection(application).map_err(failed("the selection could not be read"))?;
-    let latex = selected_latex(&selection)?;
     // The object is created before anything can be handed to it, so the source is left on the
     // clipboard for its server to pick up as it starts; it is given the source properly below. It
     // is also what puts the source back when a step below fails, so it is filled before the source
     // can be cleared.
-    clipboard::put_latex(&latex).map_err(failed("the clipboard could not be filled"))?;
+    clipboard::put_latex(latex).map_err(failed("the clipboard could not be filled"))?;
     // The object takes the place of the source text.
     selection
         .call("Delete", Vec::new())
@@ -412,18 +439,80 @@ pub fn insert_object(application: &Object) -> Outcome {
             // before the error is reported.
             return Err(format!(
                 "the {OBJECT_SERVER} object server could not be started: {error}; run install.ps1 in apps/ole-server{}",
-                restore_source(&selection)
+                restore_source(selection)
             ));
         }
     };
     // Only an object that took and stored the equation counts as inserted; otherwise the object is
     // removed and the source put back, so the document is not left with an empty object in place of
     // the equation.
-    if let Err(error) = hand_over(&shape, &latex) {
+    if let Err(error) = hand_over(&shape, latex) {
         let _ = shape.call("Delete", Vec::new());
-        return Err(format!("{error}{}", restore_source(&selection)));
+        return Err(format!("{error}{}", restore_source(selection)));
     }
-    Ok(format!("equation object inserted: {latex}"))
+    Ok(shape)
+}
+
+/// Opens the equation object in the editor that owns it: the same activation a double-click
+/// performs, through the object server registered for the class.
+fn activate(shape: &Object) -> Result<(), String> {
+    shape
+        .get_object("OLEFormat")
+        .and_then(|format| format.call("Activate", Vec::new()))
+        .map(|_| ())
+        .map_err(|error| {
+            format!(
+                "the equation could not be opened in its editor: {error}; run install.ps1 in apps/ole-server"
+            )
+        })
+}
+
+/// Puts `shape` alone in a centred paragraph.
+///
+/// A paragraph break before the shape's range moves the text in front of it into a paragraph of
+/// its own; one after the range moves the text behind it likewise. Each is typed only when there
+/// is such text: the paragraph's range ends with its mark, so a shape ending one character before
+/// that is the paragraph's last content.
+fn isolate_paragraph(shape: &Object) -> Result<(), String> {
+    let range = shape
+        .get_object("Range")
+        .map_err(failed("the equation could not be read"))?;
+    let positions = |name: &str| {
+        range
+            .get(name)
+            .and_then(|value| value.number())
+            .map_err(failed("the equation could not be read"))
+    };
+    let (start, end) = (positions("Start")?, positions("End")?);
+    let paragraph = range
+        .get_object("Paragraphs")
+        .and_then(|paragraphs| word::item(&paragraphs, 1))
+        .map_err(failed("the paragraph could not be read"))?;
+    let paragraph_range = paragraph
+        .get_object("Range")
+        .map_err(failed("the paragraph could not be read"))?;
+    let bounds = |name: &str| {
+        paragraph_range
+            .get(name)
+            .and_then(|value| value.number())
+            .map_err(failed("the paragraph could not be read"))
+    };
+    let (paragraph_start, paragraph_end) = (bounds("Start")?, bounds("End")?);
+    if start > paragraph_start {
+        range
+            .call("InsertParagraphBefore", Vec::new())
+            .map_err(failed("the paragraph could not be split"))?;
+    }
+    if end < paragraph_end - 1.0 {
+        range
+            .call("InsertParagraphAfter", Vec::new())
+            .map_err(failed("the paragraph could not be split"))?;
+    }
+    // wdAlignParagraphCenter
+    paragraph
+        .get_object("Format")
+        .and_then(|format| format.put("Alignment", Variant::i32(1)))
+        .map_err(failed("the paragraph could not be centred"))
 }
 
 /// Puts the source text back from the clipboard after a failure, and says what happened.
@@ -575,22 +664,34 @@ fn insert_label(
     Ok(())
 }
 
+/// Inserts the selected LaTeX as a numbered equation on the right (ADR 0007's 右编号公式).
+pub fn insert_numbered_right_equation(application: &Object) -> Outcome {
+    insert_numbered_equation_on(application, None)
+}
+
+/// Inserts the selected LaTeX as a numbered equation on the left (ADR 0007's 左编号公式).
+pub fn insert_numbered_left_equation(application: &Object) -> Outcome {
+    insert_numbered_equation_on(application, Some(mt_numbering::Side::Left))
+}
+
 /// Inserts the selected LaTeX as a numbered equation: the equation, a tab, and the number as a
 /// Word field, wrapped in the bookmark a cross-reference points at (#11).
 ///
-/// The style and side come from the document's numbering settings (the hidden `MTNumberSettings`
-/// marker), so a document numbered in one shape keeps that shape. Nothing here goes through
-/// `Range.InsertXML`: hosts reject block markup there ("XML markup cannot be inserted at the
-/// specified location", at every position tried), so the equation is pasted the way every other
-/// conversion puts one in the document, and the number is built from real fields.
-pub fn insert_numbered_equation(application: &Object) -> Outcome {
+/// The style comes from the document's numbering settings (the hidden `MTNumberSettings` marker),
+/// so a document numbered in one shape keeps that shape; the side is `side` when given, the
+/// document's otherwise. Nothing here goes through `Range.InsertXML`: hosts reject block markup
+/// there ("XML markup cannot be inserted at the specified location", at every position tried), so
+/// the equation is pasted the way every other conversion puts one in the document, and the number
+/// is built from real fields.
+fn insert_numbered_equation_on(application: &Object, side: Option<mt_numbering::Side>) -> Outcome {
     let selection =
         word::selection(application).map_err(failed("the selection could not be read"))?;
     let latex = selected_latex(&selection)?;
     let math = mt_tex::parse(&latex).map_err(|error| format!("not LaTeX: {error}"))?;
     let markup = mt_omml::write(&math);
     let xml = document_xml(application)?;
-    let (style, side) = mt_numbering::parse_settings(&xml);
+    let (style, document_side) = mt_numbering::parse_settings(&xml);
+    let side = side.unwrap_or(document_side);
     let (bookmark, _id) = mt_numbering::unique_bookmark_in_xml(&xml);
     let codes = mt_numbering::label_field_codes(style);
     let document =
@@ -727,14 +828,210 @@ pub fn insert_cross_reference(application: &Object) -> Outcome {
     ))
 }
 
+/// Opens the selected equation object in the editor that owns it (ADR 0007's 编辑公式): the
+/// activation a double-click performs, offered as a button for when the double-click does not.
+///
+/// The object may be ours or MathType's (`Equation.DSMT4`); whichever server is registered for
+/// its class is the editor that opens.
+pub fn edit_equation(application: &Object) -> Outcome {
+    let shape = selected_equation_shape(application)?;
+    activate(&shape)?;
+    Ok("equation opened in its editor".to_string())
+}
+
+/// Puts the selected equation object on the clipboard in every format (ADR 0007's 复制公式):
+/// Office Math, MathML, LaTeX and the rendered image.
+pub fn copy_equation(application: &Object) -> Outcome {
+    let shape = selected_equation_shape(application)?;
+    let latex = object_latex(&shape)?;
+    let math = mt_tex::parse(&latex).map_err(|error| format!("not LaTeX: {error}"))?;
+    let markup = mt_omml::write(&math);
+    clipboard::put_equation(&markup, &latex)
+        .map_err(failed("the clipboard could not be filled"))?;
+    Ok(format!("equation copied: {latex}"))
+}
+
+/// Numbers every equation of the document (ADR 0007's 公式编号设置) through the command line
+/// (`mathtype-rs number`), writing `<名>-numbered.docx` beside the saved document and opening it.
+///
+/// The style comes from the ribbon menu (`NumberingSettingsPlain` and its siblings): Word's object
+/// model has no input box to ask for it with, so the four styles are menu entries. The
+/// document-level numbering is the command line's, run on the saved file: the document stays
+/// open and untouched, as on the WPS side, where the same request goes to the bridge.
+pub fn numbering_settings(application: &Object, style: mt_numbering::NumberStyle) -> Outcome {
+    let document =
+        word::active_document(application).map_err(failed("the document could not be read"))?;
+    let path = document
+        .get_string("FullName")
+        .map_err(failed("the document could not be read"))?;
+    if !path.contains(['/', '\\']) {
+        return Err("save the document before numbering it".to_string());
+    }
+    let input = PathBuf::from(&path);
+    let out = input.with_file_name(format!(
+        "{}-numbered.docx",
+        input
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("document")
+    ));
+    let status = std::process::Command::new("mathtype-rs")
+        .arg("number")
+        .arg(&input)
+        .arg("--style")
+        .arg(style.as_str())
+        .arg("--out")
+        .arg(&out)
+        .status()
+        .map_err(|error| format!("mathtype-rs could not be run (is it on PATH?): {error}"))?;
+    if !status.success() {
+        return Err(format!(
+            "mathtype-rs number failed with {}: {}",
+            status.code().unwrap_or(-1),
+            out.display()
+        ));
+    }
+    application
+        .get_object("Documents")
+        .and_then(|documents| {
+            documents.call_object("Open", vec![Variant::bstr(&out.to_string_lossy())])
+        })
+        .map_err(failed("the numbered copy could not be opened"))?;
+    Ok(format!(
+        "document numbered as {}: {}",
+        style.as_str(),
+        out.display()
+    ))
+}
+
+/// Reports the two services the Word commands rest on (ADR 0007's 检查转换服务): the object
+/// server that opens equations on double-click, and the local conversion bridge the other
+/// add-ins use.
+pub fn check_service(application: &Object) -> Outcome {
+    let _ = application;
+    let server = if object_server_registered() {
+        "registered".to_string()
+    } else {
+        "not registered (run install.ps1 in apps/ole-server)".to_string()
+    };
+    let bridge = if bridge_answering() {
+        "answering on 127.0.0.1:8760".to_string()
+    } else {
+        "not answering on 127.0.0.1:8760".to_string()
+    };
+    Ok(format!(
+        "object server {server}; conversion service {bridge}"
+    ))
+}
+
+/// Whether the local conversion bridge answers `/health` on its port.
+fn bridge_answering() -> bool {
+    use std::io::{Read, Write};
+    use std::net::{TcpStream, ToSocketAddrs};
+    use std::time::Duration;
+
+    let Ok(address) = ("127.0.0.1", 8760).to_socket_addrs() else {
+        return false;
+    };
+    let Some(address) = address.into_iter().next() else {
+        return false;
+    };
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_secs(2)) else {
+        return false;
+    };
+    let request = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    if stream.write_all(request).is_err() {
+        return false;
+    }
+    let mut response = String::new();
+    stream.read_to_string(&mut response).is_ok() && response.starts_with("HTTP/1.1 200")
+}
+
+/// The equation object the selection reaches: the first inline shape of the selection, or of the
+/// selection's paragraph when the selection holds none (a caret next to the object, as for a
+/// click on it). Only an equation class counts: ours or MathType's.
+fn selected_equation_shape(application: &Object) -> Result<Object, String> {
+    let selection =
+        word::selection(application).map_err(failed("the selection could not be read"))?;
+    let shapes = selection
+        .get_object("InlineShapes")
+        .map_err(failed("the selection could not be read"))?;
+    let candidate = if word::count(&shapes).unwrap_or(0) > 0 {
+        word::item(&shapes, 1).map_err(failed("the selection could not be read"))?
+    } else {
+        let nearby = selection
+            .get_object("Paragraphs")
+            .and_then(|paragraphs| word::item(&paragraphs, 1))
+            .and_then(|paragraph| paragraph.get_object("Range"))
+            .and_then(|range| range.get_object("InlineShapes"))
+            .map_err(failed("the selection could not be read"))?;
+        if word::count(&nearby).unwrap_or(0) == 0 {
+            return Err("select an equation object first".to_string());
+        }
+        word::item(&nearby, 1).map_err(failed("the selection could not be read"))?
+    };
+    let class = candidate
+        .get_object("OLEFormat")
+        .and_then(|format| format.get_string("ProgID"))
+        .map_err(failed("the object could not be read"))?;
+    if class == OBJECT_SERVER || class == "Equation.DSMT4" {
+        Ok(candidate)
+    } else {
+        Err(format!("{class} is not an equation object"))
+    }
+}
+
+/// The LaTeX stored in an equation object, read from its server.
+fn object_latex(shape: &Object) -> Result<String, String> {
+    shape
+        .get_object("OLEFormat")
+        .and_then(|format| format.get_object("Object"))
+        .map_err(failed("the equation object has no server"))?
+        .call("GetLatex", Vec::new())
+        .map_err(|error| {
+            if absent_member(&error) {
+                "the object's server does not offer its LaTeX (not a mathtype-rs object)"
+                    .to_string()
+            } else {
+                failed("the equation could not be read")(error)
+            }
+        })?
+        .string()
+        .map_err(|_| "the object's LaTeX could not be read".to_string())
+}
+
 /// A command the ribbon can invoke.
 ///
 /// The name is the member Office finds with `GetIDsOfNames`; the id is what the object answers to
 /// through `Invoke`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
-    /// `InsertEquationObject`: the selected LaTeX becomes an embedded equation object.
-    InsertObject,
+    /// `InsertInlineEquation`: the selected LaTeX (or nothing) becomes an inline equation object.
+    InsertInlineEquation,
+    /// `InsertDisplayEquation`: the selected LaTeX becomes an equation object alone in a centred paragraph.
+    InsertDisplayEquation,
+    /// `InsertNumberedRightEquation`: the selected LaTeX becomes an equation with a number on the right.
+    InsertNumberedRightEquation,
+    /// `InsertNumberedLeftEquation`: the selected LaTeX becomes an equation with a number on the left.
+    InsertNumberedLeftEquation,
+    /// `InsertChapterBreak`: the reset fields that start a new numbering chapter.
+    InsertChapterBreak,
+    /// `InsertSectionBreak`: the reset fields that start a new numbering section.
+    InsertSectionBreak,
+    /// `InsertCrossReference`: a REF field on the most recent number.
+    InsertCrossReference,
+    /// `NumberingSettingsPlain`: the whole document numbered `(n)` through the command line.
+    NumberingSettingsPlain,
+    /// `NumberingSettingsChapter`: the same, with the number `(c.n)` restarting per chapter.
+    NumberingSettingsChapter,
+    /// `NumberingSettingsSection`: the same, with the number `(c.s.n)` under chapter and section.
+    NumberingSettingsSection,
+    /// `NumberingSettingsParagraph`: the same, with the number restarted at every Heading 1.
+    NumberingSettingsParagraph,
+    /// `EditEquation`: the selected equation object opened in its editor.
+    EditEquation,
+    /// `CopyEquation`: the selected equation object on the clipboard.
+    CopyEquation,
     /// `ConvertSelectionToEquation`: the selected LaTeX becomes a Word equation.
     ToEquation,
     /// `ConvertSelectionToLatex`: the selected equation becomes LaTeX text.
@@ -743,67 +1040,90 @@ pub enum Command {
     Toggle,
     /// `ExportSelectionPng`: the selected LaTeX is rendered next to the document.
     ExportPng,
-    /// `ExportDocumentHtml`: the document becomes a web page directory next to itself.
-    ExportHtml,
     /// `BatchConvertDocument`: every formula of the document (or selection) becomes Office Math.
     BatchConvert,
-    /// `InsertNumberedEquation`: the selected LaTeX becomes an equation with a field number.
-    InsertNumberedEquation,
-    /// `InsertChapterBreak`: the reset fields that start a new numbering chapter.
-    InsertChapterBreak,
-    /// `InsertSectionBreak`: the reset fields that start a new numbering section.
-    InsertSectionBreak,
-    /// `InsertCrossReference`: a REF field on the most recent number.
-    InsertCrossReference,
+    /// `ExportDocumentHtml`: the document becomes a web page directory next to itself.
+    ExportHtml,
+    /// `CheckService`: whether the object server and the bridge are there.
+    CheckService,
 }
 
 impl Command {
-    /// Every command, for the name and member id lookups.
-    const ALL: [Self; 11] = [
-        Self::InsertObject,
+    /// Every command, in the ribbon's order, for the name and member id lookups. The four
+    /// numbering styles are the children of one settings menu, so the surface stays the seventeen
+    /// commands of ADR 0007.
+    const ALL: [Self; 20] = [
+        Self::InsertInlineEquation,
+        Self::InsertDisplayEquation,
+        Self::InsertNumberedRightEquation,
+        Self::InsertNumberedLeftEquation,
+        Self::InsertChapterBreak,
+        Self::InsertSectionBreak,
+        Self::InsertCrossReference,
+        Self::NumberingSettingsPlain,
+        Self::NumberingSettingsChapter,
+        Self::NumberingSettingsSection,
+        Self::NumberingSettingsParagraph,
+        Self::EditEquation,
+        Self::CopyEquation,
         Self::ToEquation,
         Self::ToLatex,
         Self::Toggle,
         Self::ExportPng,
-        Self::ExportHtml,
         Self::BatchConvert,
-        Self::InsertNumberedEquation,
-        Self::InsertChapterBreak,
-        Self::InsertSectionBreak,
-        Self::InsertCrossReference,
+        Self::ExportHtml,
+        Self::CheckService,
     ];
 
     /// The member name Office finds the command under.
     pub const fn name(self) -> &'static str {
         match self {
-            Self::InsertObject => "InsertEquationObject",
+            Self::InsertInlineEquation => "InsertInlineEquation",
+            Self::InsertDisplayEquation => "InsertDisplayEquation",
+            Self::InsertNumberedRightEquation => "InsertNumberedRightEquation",
+            Self::InsertNumberedLeftEquation => "InsertNumberedLeftEquation",
+            Self::InsertChapterBreak => "InsertChapterBreak",
+            Self::InsertSectionBreak => "InsertSectionBreak",
+            Self::InsertCrossReference => "InsertCrossReference",
+            Self::NumberingSettingsPlain => "NumberingSettingsPlain",
+            Self::NumberingSettingsChapter => "NumberingSettingsChapter",
+            Self::NumberingSettingsSection => "NumberingSettingsSection",
+            Self::NumberingSettingsParagraph => "NumberingSettingsParagraph",
+            Self::EditEquation => "EditEquation",
+            Self::CopyEquation => "CopyEquation",
             Self::ToEquation => "ConvertSelectionToEquation",
             Self::ToLatex => "ConvertSelectionToLatex",
             Self::Toggle => "TeXToggle",
             Self::ExportPng => "ExportSelectionPng",
             Self::ExportHtml => "ExportDocumentHtml",
             Self::BatchConvert => "BatchConvertDocument",
-            Self::InsertNumberedEquation => "InsertNumberedEquation",
-            Self::InsertChapterBreak => "InsertChapterBreak",
-            Self::InsertSectionBreak => "InsertSectionBreak",
-            Self::InsertCrossReference => "InsertCrossReference",
+            Self::CheckService => "CheckService",
         }
     }
 
     /// The member id the command answers to.
     pub const fn dispid(self) -> i32 {
         match self {
-            Self::InsertObject => 100,
+            Self::InsertInlineEquation => 100,
+            Self::InsertDisplayEquation => 111,
+            Self::InsertNumberedRightEquation => 107,
+            Self::InsertNumberedLeftEquation => 112,
+            Self::InsertChapterBreak => 108,
+            Self::InsertSectionBreak => 109,
+            Self::InsertCrossReference => 110,
+            Self::NumberingSettingsPlain => 117,
+            Self::NumberingSettingsChapter => 118,
+            Self::NumberingSettingsSection => 119,
+            Self::NumberingSettingsParagraph => 120,
+            Self::EditEquation => 114,
+            Self::CopyEquation => 115,
             Self::ToEquation => 101,
             Self::ToLatex => 102,
             Self::Toggle => 103,
             Self::ExportPng => 104,
             Self::ExportHtml => 105,
             Self::BatchConvert => 106,
-            Self::InsertNumberedEquation => 107,
-            Self::InsertChapterBreak => 108,
-            Self::InsertSectionBreak => 109,
-            Self::InsertCrossReference => 110,
+            Self::CheckService => 116,
         }
     }
 
@@ -824,17 +1144,34 @@ impl Command {
     /// Runs the command against the host application.
     pub fn run(self, application: &Object) -> Outcome {
         match self {
-            Self::InsertObject => insert_object(application),
+            Self::InsertInlineEquation => insert_inline_equation(application),
+            Self::InsertDisplayEquation => insert_display_equation(application),
+            Self::InsertNumberedRightEquation => insert_numbered_right_equation(application),
+            Self::InsertNumberedLeftEquation => insert_numbered_left_equation(application),
+            Self::InsertChapterBreak => insert_chapter_break(application),
+            Self::InsertSectionBreak => insert_section_break(application),
+            Self::InsertCrossReference => insert_cross_reference(application),
+            Self::NumberingSettingsPlain => {
+                numbering_settings(application, mt_numbering::NumberStyle::Plain)
+            }
+            Self::NumberingSettingsChapter => {
+                numbering_settings(application, mt_numbering::NumberStyle::Chapter)
+            }
+            Self::NumberingSettingsSection => {
+                numbering_settings(application, mt_numbering::NumberStyle::Section)
+            }
+            Self::NumberingSettingsParagraph => {
+                numbering_settings(application, mt_numbering::NumberStyle::Paragraph)
+            }
+            Self::EditEquation => edit_equation(application),
+            Self::CopyEquation => copy_equation(application),
             Self::ToEquation => to_equation(application),
             Self::ToLatex => to_latex(application),
             Self::Toggle => toggle(application),
             Self::ExportPng => export_png(application),
             Self::ExportHtml => export_html(application),
             Self::BatchConvert => batch_convert(application),
-            Self::InsertNumberedEquation => insert_numbered_equation(application),
-            Self::InsertChapterBreak => insert_chapter_break(application),
-            Self::InsertSectionBreak => insert_section_break(application),
-            Self::InsertCrossReference => insert_cross_reference(application),
+            Self::CheckService => check_service(application),
         }
     }
 }
@@ -872,7 +1209,27 @@ fn image_path(directory: &str, name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_SIZE, image_path, render_size};
+    use super::{Command, DEFAULT_SIZE, image_path, render_size};
+
+    #[test]
+    fn the_member_ids_are_unique() {
+        // A duplicated id would answer two buttons with the same command, silently.
+        let mut ids: Vec<i32> = Command::ALL
+            .iter()
+            .map(|command| command.dispid())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), Command::ALL.len());
+    }
+
+    #[test]
+    fn names_and_member_ids_agree_in_both_directions() {
+        for command in Command::ALL {
+            assert_eq!(Command::from_name(command.name()), Some(command));
+            assert_eq!(Command::from_dispid(command.dispid()), Some(command));
+        }
+    }
 
     #[test]
     fn the_image_sits_next_to_the_document() {

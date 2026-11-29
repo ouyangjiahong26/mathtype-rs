@@ -3,59 +3,102 @@
 /// The ribbon markup returned from `GetCustomUI`.
 ///
 /// The `onAction` values are member names of the add-in object, which Office looks up with
-/// `GetIDsOfNames` and calls through `Invoke`.
+/// `GetIDsOfNames` and calls through `Invoke`; `getImage` names the one callback that answers
+/// every button's icon (see [`crate::icons`]). The command surface is the one every add-in shares
+/// (ADR 0007): five groups, seventeen commands, in this order. The 公式编号设置 command is a menu
+/// here, with the four numbering styles as its entries: Word's object model has no input box to
+/// ask the style with.
 pub const CUSTOM_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui">
   <ribbon>
     <tabs>
       <tab id="MathTypeRsTab" label="MathType-rs">
-        <group id="MathTypeRsGroup" label="公式">
-          <button id="MathTypeRsInsertObject" label="插入公式对象" size="large"
-                  onAction="InsertEquationObject"
-                  screentip="把选中的 LaTeX 插入为可编辑的公式对象"
-                  supertip="以嵌入对象形式插入公式；双击对象打开公式编辑器，保存时把编辑结果写回文档。"/>
-          <button id="MathTypeRsToEquation" label="转为公式"
-                  onAction="ConvertSelectionToEquation"
-                  screentip="把选中的 LaTeX 转换为公式"
-                  supertip="读取选区中的 LaTeX 源码，用公式核心排版后作为 Word 原生公式插入。"/>
-          <button id="MathTypeRsToLatex" label="转为 LaTeX"
-                  onAction="ConvertSelectionToLatex"
-                  screentip="把选中的公式转换为 LaTeX"
-                  supertip="读取选区中的 Word 公式，写出等价的 LaTeX 源码替换选区。"/>
-          <button id="MathTypeRsToggle" label="智能切换"
-                  onAction="TeXToggle"
-                  screentip="按选区内容双向转换"
-                  supertip="选区里是公式就转成 LaTeX，是 LaTeX 就转成公式。"/>
-          <button id="MathTypeRsExportPng" label="导出 PNG"
-                  onAction="ExportSelectionPng"
-                  screentip="把选中的 LaTeX 渲染成图片"
-                  supertip="把选区中的 LaTeX 排版渲染为 PNG，写到文档所在目录。"/>
-          <button id="MathTypeRsExportHtml" label="导出网页"
-                  onAction="ExportDocumentHtml"
-                  screentip="把文档导出为网页"
-                  supertip="把整个文档导出为网页目录：公式转为 MathML，图片写入 media/ 子目录，浏览器直接打开。"/>
-          <button id="MathTypeRsBatchConvert" label="批量转换…" size="large"
-                  onAction="BatchConvertDocument"
-                  screentip="整篇文档的公式批量转换"
-                  supertip="读取整篇文档，把每个公式转换为 Office 原生公式（读取失败的公式对象跳过并记录），结果另存为 &lt;名&gt;-converted.docx；有选区时只转换选区内的公式（在选区两侧加书签定位）。"/>
+        <group id="MathTypeRsInsertGroup" label="插入公式">
+          <button id="btnInsertInline" label="内联公式" size="large"
+                  onAction="InsertInlineEquation" getImage="GetImage"
+                  screentip="在光标处插入行内公式"
+                  supertip="选区里有 LaTeX 时以它为内容插入公式对象；没有选区时插入空对象并打开编辑器。双击对象可再次编辑。"/>
+          <button id="btnInsertDisplay" label="显示公式" size="large"
+                  onAction="InsertDisplayEquation" getImage="GetImage"
+                  screentip="插入独立成段的公式"
+                  supertip="以选区里的 LaTeX 插入公式对象，公式独占一段并居中。"/>
+          <button id="btnInsertNumberedRight" label="右编号公式" size="large"
+                  onAction="InsertNumberedRightEquation" getImage="GetImage"
+                  screentip="插入右侧带编号的公式"
+                  supertip="以选区里的 LaTeX 插入公式对象，右侧编号由 SEQ 域生成，按本文档的编号样式显示。"/>
+          <button id="btnInsertNumberedLeft" label="左编号公式" size="large"
+                  onAction="InsertNumberedLeftEquation" getImage="GetImage"
+                  screentip="插入左侧带编号的公式"
+                  supertip="以选区里的 LaTeX 插入公式对象，左侧编号由 SEQ 域生成，按本文档的编号样式显示。"/>
         </group>
         <group id="MathTypeRsNumberingGroup" label="编号">
-          <button id="MathTypeRsInsertNumbered" label="插入编号公式" size="large"
-                  onAction="InsertNumberedEquation"
-                  screentip="把选中的 LaTeX 插入为带编号的公式"
-                  supertip="插入公式与制表位，编号由 Word 域生成（MACROBUTTON + SEQ），更新域后自动重排；编号格式沿用本文档的编号设置。"/>
-          <button id="MathTypeRsChapterBreak" label="下一章"
-                  onAction="InsertChapterBreak"
+          <button id="btnInsertChapterBreak" label="下一章"
+                  onAction="InsertChapterBreak" getImage="GetImage"
                   screentip="插入章复位域"
                   supertip="在光标处插入复位域：章计数加一，公式计数清零，之后更新域时编号按新章重排。"/>
-          <button id="MathTypeRsSectionBreak" label="下一节"
-                  onAction="InsertSectionBreak"
+          <button id="btnInsertSectionBreak" label="下一节"
+                  onAction="InsertSectionBreak" getImage="GetImage"
                   screentip="插入节复位域"
                   supertip="在光标处插入复位域：节计数加一，公式计数清零，之后更新域时编号按新节重排。"/>
-          <button id="MathTypeRsCrossRef" label="交叉引用" size="large"
-                  onAction="InsertCrossReference"
+          <button id="btnCrossReference" label="交叉引用"
+                  onAction="InsertCrossReference" getImage="GetImage"
                   screentip="引用最近一个编号"
-                  supertip="在光标处插入指向最近一个公式编号的 REF 域（超链接）；编号变化后更新域即同步。"/>
+                  supertip="在光标处插入指向最近一个公式编号的 REF 域（超链接）。编号变化后更新域即同步。"/>
+          <menu id="btnNumberEquations" label="公式编号设置"
+                  getImage="GetImage"
+                  screentip="为整篇文档的公式编号"
+                  supertip="选择编号格式为纯序号、章.序号、章.节.序号或按标题重排，结果另存为 &lt;名&gt;-numbered.docx，原文档不变。">
+            <button id="btnNumberPlain" label="纯序号（plain）"
+                    onAction="NumberingSettingsPlain"/>
+            <button id="btnNumberChapter" label="章.序号（chapter）"
+                    onAction="NumberingSettingsChapter"/>
+            <button id="btnNumberSection" label="章.节.序号（section）"
+                    onAction="NumberingSettingsSection"/>
+            <button id="btnNumberParagraph" label="按标题重排（paragraph）"
+                    onAction="NumberingSettingsParagraph"/>
+          </menu>
+        </group>
+        <group id="MathTypeRsEditGroup" label="编辑与转换">
+          <button id="btnEditEquation" label="编辑公式"
+                  onAction="EditEquation" getImage="GetImage"
+                  screentip="编辑选中的公式对象"
+                  supertip="把选中的公式对象交给公式编辑器，保存后写回文档。双击对象效果相同。"/>
+          <button id="btnCopyEquation" label="复制公式"
+                  onAction="CopyEquation" getImage="GetImage"
+                  screentip="复制选中的公式对象"
+                  supertip="把选中的公式写入系统剪贴板，可直接粘贴到其它程序。"/>
+          <button id="btnLatexToEquation" label="转为公式"
+                  onAction="ConvertSelectionToEquation" getImage="GetImage"
+                  screentip="把选中的 LaTeX 转换为公式"
+                  supertip="读取选区中的 LaTeX 源码，用公式核心排版后作为 Word 原生公式插入。"/>
+          <button id="btnEquationToLatex" label="转为 LaTeX"
+                  onAction="ConvertSelectionToLatex" getImage="GetImage"
+                  screentip="把选中的公式转换为 LaTeX"
+                  supertip="读取选区中的 Word 公式，写出等价的 LaTeX 源码替换选区。"/>
+          <button id="btnToggleTex" label="智能切换"
+                  onAction="TeXToggle" getImage="GetImage"
+                  screentip="按选区内容双向转换"
+                  supertip="选区里是公式就转成 LaTeX，是 LaTeX 就转成公式。"/>
+          <button id="btnExportPng" label="导出 PNG"
+                  onAction="ExportSelectionPng" getImage="GetImage"
+                  screentip="把选中的 LaTeX 渲染成图片"
+                  supertip="把选区中的 LaTeX 排版渲染为 PNG，写到文档所在目录。"/>
+        </group>
+        <group id="MathTypeRsDocumentGroup" label="文档">
+          <button id="btnBatchConvert" label="批量转换…" size="large"
+                  onAction="BatchConvertDocument" getImage="GetImage"
+                  screentip="整篇文档的公式批量转换"
+                  supertip="读取整篇文档，把每个公式转换为 Office 原生公式（读取失败的公式对象跳过并记录），结果另存为 &lt;名&gt;-converted.docx；有选区时只转换选区内的公式（在选区两侧加书签定位）。"/>
+          <button id="btnExportHtml" label="导出网页"
+                  onAction="ExportDocumentHtml" getImage="GetImage"
+                  screentip="把文档导出为网页"
+                  supertip="把整个文档导出为网页目录：公式转为 MathML，图片写入 media/ 子目录，浏览器直接打开。"/>
+        </group>
+        <group id="MathTypeRsServiceGroup" label="服务">
+          <button id="btnCheckBridge" label="检查转换服务"
+                  onAction="CheckService" getImage="GetImage"
+                  screentip="检查公式服务"
+                  supertip="报告公式对象服务器是否已注册，以及本地转换服务（mathtype-rs --serve）是否在响应。"/>
         </group>
       </tab>
     </tabs>
@@ -85,6 +128,9 @@ pub mod dispid {
     /// `GetCustomUI`.
     pub const GET_CUSTOM_UI: i32 = 6;
 
+    /// `GetImage`, the one callback behind every button's `getImage`.
+    pub const GET_IMAGE: i32 = 7;
+
     /// The member id of the ribbon or connection member `name`, if it is one.
     pub fn fixed(name: &str) -> Option<i32> {
         let (name, dispid) = FIXED
@@ -95,7 +141,7 @@ pub mod dispid {
     }
 
     /// The fixed members of the object, by name.
-    const FIXED: [(&str, i32); 7] = [
+    const FIXED: [(&str, i32); 8] = [
         ("Object", DEFAULT),
         ("OnConnection", ON_CONNECTION),
         ("OnDisconnection", ON_DISCONNECTION),
@@ -103,6 +149,7 @@ pub mod dispid {
         ("OnStartupComplete", ON_STARTUP_COMPLETE),
         ("OnBeginShutdown", ON_BEGIN_SHUTDOWN),
         ("GetCustomUI", GET_CUSTOM_UI),
+        ("GetImage", GET_IMAGE),
     ];
 }
 
@@ -119,29 +166,200 @@ mod tests {
             .collect()
     }
 
+    /// The label of one element's own open tag (`<menu ... >` or `<button ... /`), the part
+    /// before its first `>`, so a menu's children do not leak into the lookup.
+    fn label_of(element: &str) -> &str {
+        let open = element.split('>').next().expect("an element tag opens");
+        open.split("label=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("the element is labelled")
+    }
+
+    /// The labels of one group's commands, in markup order. A `<menu>` is one command: its
+    /// children are the styles of that one command, counted once under the menu's label.
+    fn commands(body: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut rest = body;
+        while let Some(at) = rest.find("<menu") {
+            out.extend(rest[..at].split("<button").skip(1).map(label_of));
+            let end = rest[at..]
+                .find("</menu>")
+                .map(|at| at + "</menu>".len())
+                .expect("a menu closes");
+            out.push(label_of(&rest[at..at + end]));
+            rest = &rest[at + end..];
+        }
+        out.extend(rest.split("<button").skip(1).map(label_of));
+        out
+    }
+
+    /// The labels of each group's commands, in markup order.
+    fn groups() -> Vec<(&'static str, Vec<&'static str>)> {
+        let mut out = Vec::new();
+        let mut rest = CUSTOM_UI;
+        while let Some(at) = rest.find("<group") {
+            rest = &rest[at..];
+            let open_end = rest.find('>').expect("a group tag ends");
+            let attributes = &rest[..open_end];
+            let group = attributes
+                .split("label=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .expect("a group is labelled");
+            let close = rest.find("</group>").expect("a group closes");
+            let body = &rest[open_end..close];
+            out.push((group, commands(body)));
+            rest = &rest[close..];
+        }
+        out
+    }
+
     #[test]
-    fn every_button_names_a_callback() {
+    fn the_ribbon_lists_the_command_surface_in_order() {
+        // ADR 0007: the surface every add-in shares.
         assert_eq!(
-            actions(),
+            groups(),
             [
-                "InsertEquationObject",
-                "ConvertSelectionToEquation",
-                "ConvertSelectionToLatex",
-                "TeXToggle",
-                "ExportSelectionPng",
-                "ExportDocumentHtml",
-                "BatchConvertDocument",
-                "InsertNumberedEquation",
-                "InsertChapterBreak",
-                "InsertSectionBreak",
-                "InsertCrossReference",
+                (
+                    "插入公式",
+                    vec!["内联公式", "显示公式", "右编号公式", "左编号公式"]
+                ),
+                ("编号", vec!["下一章", "下一节", "交叉引用", "公式编号设置"]),
+                (
+                    "编辑与转换",
+                    vec![
+                        "编辑公式",
+                        "复制公式",
+                        "转为公式",
+                        "转为 LaTeX",
+                        "智能切换",
+                        "导出 PNG"
+                    ]
+                ),
+                ("文档", vec!["批量转换…", "导出网页"]),
+                ("服务", vec!["检查转换服务"]),
             ]
         );
     }
 
     #[test]
-    fn the_tab_is_labelled_in_chinese() {
-        assert!(CUSTOM_UI.contains("label=\"公式\""));
+    fn every_button_names_a_callback_the_object_answers() {
+        assert_eq!(
+            actions(),
+            [
+                "InsertInlineEquation",
+                "InsertDisplayEquation",
+                "InsertNumberedRightEquation",
+                "InsertNumberedLeftEquation",
+                "InsertChapterBreak",
+                "InsertSectionBreak",
+                "InsertCrossReference",
+                "NumberingSettingsPlain",
+                "NumberingSettingsChapter",
+                "NumberingSettingsSection",
+                "NumberingSettingsParagraph",
+                "EditEquation",
+                "CopyEquation",
+                "ConvertSelectionToEquation",
+                "ConvertSelectionToLatex",
+                "TeXToggle",
+                "ExportSelectionPng",
+                "BatchConvertDocument",
+                "ExportDocumentHtml",
+                "CheckService",
+            ]
+        );
+        for action in actions() {
+            assert!(
+                crate::commands::Command::from_name(action).is_some(),
+                "{action} is not a command"
+            );
+        }
+    }
+
+    #[test]
+    fn the_numbering_styles_are_the_menu_of_the_settings_command() {
+        // Word's object model has no input box to ask the style with, so the four styles are
+        // the menu's entries, each naming its own command.
+        let menu = CUSTOM_UI.split("<menu").nth(1).expect("the settings menu");
+        let entries: Vec<(&str, &str)> = menu
+            .split("<button")
+            .skip(1)
+            .map(|entry| {
+                let label = label_of(entry);
+                let action = entry
+                    .split("onAction=\"")
+                    .nth(1)
+                    .and_then(|rest| rest.split('"').next())
+                    .expect("a menu entry names a command");
+                (label, action)
+            })
+            .collect();
+        assert_eq!(
+            entries.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
+            [
+                "纯序号（plain）",
+                "章.序号（chapter）",
+                "章.节.序号（section）",
+                "按标题重排（paragraph）"
+            ]
+        );
+        for (_, action) in &entries {
+            assert!(
+                crate::commands::Command::from_name(action).is_some(),
+                "{action} is not a command"
+            );
+        }
+    }
+
+    #[test]
+    fn every_icon_bearing_element_gets_its_image_from_the_shared_callback() {
+        // The buttons outside menus and the settings menu itself share the one callback; the
+        // menu's entries are plain text lines and draw no icon, so the menu bodies are cut
+        // away before the buttons are counted.
+        let mut outside_menus = String::new();
+        let mut rest = CUSTOM_UI;
+        while let Some(at) = rest.find("<menu") {
+            outside_menus.push_str(&rest[..at]);
+            let end = rest[at..]
+                .find("</menu>")
+                .map(|at| at + "</menu>".len())
+                .expect("a menu closes");
+            rest = &rest[at + end..];
+        }
+        outside_menus.push_str(rest);
+        let buttons: Vec<&str> = outside_menus.split("<button").skip(1).collect();
+        assert_eq!(buttons.len(), 16);
+        for button in buttons {
+            assert!(button.contains("getImage=\"GetImage\""), "{button}");
+            let id = button
+                .split("id=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .expect("a button has an id");
+            assert!(
+                crate::icons::ICONS.iter().any(|(name, _)| *name == id),
+                "{id} has no icon"
+            );
+        }
+        let menu = CUSTOM_UI.split("<menu").nth(1).expect("the settings menu");
+        let open_tag = menu.split('>').next().expect("the menu tag opens");
+        assert!(open_tag.contains("getImage=\"GetImage\""), "{open_tag}");
+        let id = open_tag
+            .split("id=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("the menu has an id");
+        assert!(
+            crate::icons::ICONS.iter().any(|(name, _)| *name == id),
+            "{id} has no icon"
+        );
+    }
+
+    #[test]
+    fn the_tab_is_labelled_like_the_other_add_ins() {
+        assert!(CUSTOM_UI.contains("label=\"MathType-rs\""));
         assert!(
             CUSTOM_UI.contains(r#"xmlns="http://schemas.microsoft.com/office/2006/01/customui""#)
         );

@@ -1,0 +1,92 @@
+"""The three add-ins expose one command surface (ADR 0007).
+
+Each add-in carries its own markup: the WPS ribbon is `ribbon.xml`, the LibreOffice
+toolbar is `Addons.xcu`, the Word ribbon is the `CUSTOM_UI` string in the add-in's
+source. This test reads all three and compares the groups and labels, in order, with
+`mathtyper.commands`, the authority the LibreOffice add-in is built from. It runs
+anywhere python3 runs; the Word add-in's own tests only run on Windows, so this is
+where its markup is checked in CI.
+"""
+
+import re
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from mathtyper.commands import GROUPED_COMMANDS
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+WPS_RIBBON = REPO_ROOT / "apps" / "wps-addin" / "ribbon.xml"
+LIBREOFFICE_ADDONS = REPO_ROOT / "apps" / "libreoffice-addin" / "extension" / "Addons.xcu"
+WORD_RIBBON = REPO_ROOT / "apps" / "word-addin" / "src" / "ribbon.rs"
+
+OOR = "{http://openoffice.org/2001/registry}name"
+LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+
+
+def attributes(markup):
+    return dict(re.findall(r'([\w:-]+)="([^"]*)"', markup))
+
+
+def ribbon_groups(text):
+    """`(group label, [button labels])` of a ribbon markup, in order.
+
+    A `<menu>` is one command of the surface: its children are that command's own
+    choices (the four numbering styles on Word), so the menu is counted once, by
+    its own label.
+    """
+    text = re.sub(r"<menu\b([^>]*)>[\s\S]*?</menu>",
+                  lambda found: "<button%s/>" % found.group(1), text)
+    groups = []
+    for head, body in re.findall(r"<group\b([^>]*)>([\s\S]*?)</group>", text):
+        labels = [attributes(button)["label"] for button in re.findall(r"<button\b([^>]*?)/>", body)]
+        groups.append((attributes(head)["label"], labels))
+    return groups
+
+
+def wps_groups():
+    return ribbon_groups(WPS_RIBBON.read_text(encoding="utf-8"))
+
+
+def word_groups():
+    # The markup is a raw string literal in the source; only that literal is read, so the
+    # tests in the same file (which also mention `<group`) do not count.
+    source = WORD_RIBBON.read_text(encoding="utf-8")
+    markup = re.search(r'r#"(.*?)"#', source, re.S).group(1)
+    return ribbon_groups(markup)
+
+
+def libreoffice_groups():
+    """`[None, [item titles]]` per toolbar group: the toolbar markup has no group
+    titles, only a separator between two groups."""
+    root = ET.fromstring(LIBREOFFICE_ADDONS.read_text(encoding="utf-8"))
+    toolbar = next(node for node in root.iter() if node.get(OOR) == "OfficeToolBar")[0]
+    groups, labels = [], []
+    for item in toolbar:
+        props = {prop.get(OOR): prop for prop in item}
+        if props["URL"][0].text == "private:separator":
+            groups.append(labels)
+            labels = []
+            continue
+        labels.append({value.get(LANG): value.text for value in props["Title"]}["zh-CN"])
+    groups.append(labels)
+    return [(None, labels) for labels in groups]
+
+
+class CommandSurfaceParityTests(unittest.TestCase):
+    def setUp(self):
+        self.expected = [(group, [command.label for command in items]) for group, items in GROUPED_COMMANDS]
+
+    def test_the_wps_ribbon_is_the_command_surface(self):
+        self.assertEqual(wps_groups(), self.expected)
+
+    def test_the_word_ribbon_is_the_command_surface(self):
+        self.assertEqual(word_groups(), self.expected)
+
+    def test_the_libreoffice_toolbar_is_the_command_surface(self):
+        toolbar = libreoffice_groups()
+        self.assertEqual([labels for _, labels in toolbar], [labels for _, labels in self.expected])
+
+
+if __name__ == "__main__":
+    unittest.main()

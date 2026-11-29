@@ -4,6 +4,8 @@
       m:media-type="application/vnd.sun.star.configuration-data"/>
   <m:file-entry m:full-path="Events.xcu"
       m:media-type="application/vnd.sun.star.configuration-data"/>
+  <m:file-entry m:full-path="Office/UI/WriterWindowState.xcu"
+      m:media-type="application/vnd.sun.star.configuration-data"/>
   <m:file-entry m:full-path="mathtyper_addin.py"
       m:media-type="application/vnd.sun.star.framework-script"/>
 </m:manifest>

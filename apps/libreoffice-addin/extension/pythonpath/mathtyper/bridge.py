@@ -31,6 +31,10 @@ BRIDGE_POLL_INTERVAL = 0.25
 BRIDGE_HEALTH_TIMEOUT = 2.0
 
 CONVERT_TIMEOUT = 30
+# The clipboard write renders a PNG; a whole document converts in seconds, but
+# a thesis with hundreds of equations may take longer.
+CLIPBOARD_TIMEOUT = 60
+DOCUMENT_TIMEOUT = 10 * 60
 # A compose request blocks for the whole editing session, which lasts as long
 # as the user keeps the editor open. Only a dead bridge process should fail it,
 # not a timeout.
@@ -105,6 +109,21 @@ class Bridge:
         )
         return self._read_text(request, CONVERT_TIMEOUT)
 
+    def render_png(self, latex):
+        """The LaTeX rendered as a PNG image, as bytes.
+
+        `/convert` answers binary for `to=png`, so this reads the response raw
+        instead of going through the text `convert`.
+        """
+        self.ensure_running()
+        query = urllib.parse.urlencode({"from": "latex", "to": "png"})
+        request = urllib.request.Request(
+            self.base_url + "/convert?" + query,
+            data=latex.encode("utf-8"),
+            method="POST",
+        )
+        return self._read_bytes(request, CONVERT_TIMEOUT)
+
     def compose(self, seed):
         """Open one editing session, returning the edited LaTeX or None on cancel."""
         self.ensure_running()
@@ -163,6 +182,49 @@ class Bridge:
         )
         return self._read_text(request, CONVERT_TIMEOUT)
 
+    def clipboard_write(self, latex):
+        """Put `latex` on the system clipboard in every format the bridge writes
+        (MTEF, HTML with MathML and OMML, LaTeX text, PNG)."""
+        self.ensure_running()
+        request = urllib.request.Request(
+            self.base_url + "/clipboard/write",
+            data=latex.encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "text/plain; charset=utf-8"},
+        )
+        self._read_bytes(request, CLIPBOARD_TIMEOUT)
+
+    def batch(self, docx_bytes, to="omath", mode="replace"):
+        """POST /batch with a .docx, returning `{report, docx}` with the report
+        as a dict and the converted docx as bytes (replace mode)."""
+        self.ensure_running()
+        query = urllib.parse.urlencode({"to": to, "mode": mode})
+        request = urllib.request.Request(
+            self.base_url + "/batch?" + query,
+            data=docx_bytes,
+            method="POST",
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        answer = json.loads(self._read_text(request, DOCUMENT_TIMEOUT))
+        if "docx" in answer:
+            answer["docx"] = base64.b64decode(answer["docx"])
+        return answer
+
+    def export_html(self, docx_bytes):
+        """POST /export-html with a .docx, returning the self-contained page."""
+        self.ensure_running()
+        request = urllib.request.Request(
+            self.base_url + "/export-html",
+            data=docx_bytes,
+            method="POST",
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        return self._read_bytes(request, DOCUMENT_TIMEOUT)
+
+    def health(self):
+        """Whether a bridge answers /health. Never launches one: the check
+        reports what is running, it does not start anything."""
+        return self._health_ok()
     def latex_of_mathml(self, mathml):
         """The LaTeX for Presentation MathML, as LibreOffice's Math model exports it.
 

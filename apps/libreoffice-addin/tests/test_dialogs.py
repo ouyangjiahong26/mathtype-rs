@@ -15,24 +15,16 @@ from mathtyper.commands import NumberedEquation
 from uno_harness import SofficeCase, skip_unless_uno
 
 
-class NumberingResultTests(unittest.TestCase):
-    def test_an_unticked_box_keeps_the_document_settings(self):
-        self.assertEqual(dialogs.numbering_result(False, 2, "7", "section", 1),
-                         (False, "section", 7))
-
+class SettingsResultTests(unittest.TestCase):
     def test_a_selected_style_and_a_typed_start_win(self):
-        self.assertEqual(dialogs.numbering_result(True, 1, "3", "plain", 1),
-                         (True, "chapter", 3))
+        self.assertEqual(dialogs.settings_result(1, "3", "plain", 1), ("chapter", 3))
 
     def test_an_empty_or_non_numeric_start_falls_back_to_the_document(self):
-        self.assertEqual(dialogs.numbering_result(True, 0, "", "plain", 4),
-                         (True, "plain", 4))
-        self.assertEqual(dialogs.numbering_result(True, 0, "abc", "plain", 4),
-                         (True, "plain", 4))
+        self.assertEqual(dialogs.settings_result(0, "", "plain", 4), ("plain", 4))
+        self.assertEqual(dialogs.settings_result(0, "abc", "plain", 4), ("plain", 4))
 
     def test_an_unselected_style_falls_back_to_the_document(self):
-        self.assertEqual(dialogs.numbering_result(True, -1, "1", "section", 1),
-                         (True, "section", 1))
+        self.assertEqual(dialogs.settings_result(-1, "1", "section", 1), ("section", 1))
 
 
 class PickedEntryTests(unittest.TestCase):
@@ -71,8 +63,8 @@ class DialogBuildTests(SofficeCase):
         self.addCleanup(setattr, dialog_windows._Dialog, "execute", original)
         dialog_windows._Dialog.execute = lambda self: dialogs._CANCEL
 
-    def test_the_insert_dialog_builds_and_disposes(self):
-        self.assertIsNone(self.windows.ask_numbering(self.ctx, self.doc))
+    def test_the_settings_dialog_builds_and_disposes(self):
+        self.assertIsNone(self.windows.ask_numbering_settings(self.ctx, self.doc, "plain", 1))
 
     def test_the_reference_dialog_builds_and_disposes(self):
         entries = [NumberedEquation("1", "x^2", "ZEqnNum000001"), NumberedEquation("2", "", "ZEqnNum000002")]

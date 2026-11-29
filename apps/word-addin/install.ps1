@@ -69,5 +69,33 @@ if (Test-Path -LiteralPath $resiliency) {
     }
 }
 
+# The ribbon icons. Office's `getImage` hands out an IPictureDisp, whose loader reads BMP but
+# not PNG and knows no alpha channel, so each icon of the shared set (apps/wps-addin/images, the
+# same PNGs the WPS and LibreOffice add-ins use) becomes a 24-bit BMP next to the DLL with the
+# transparent pixels painted magenta, the colour key Office treats as transparent. The add-in
+# loads them from there (src/icons.rs).
+Add-Type -AssemblyName System.Drawing
+$sourceDirectory = Join-Path $root 'apps\wps-addin\images'
+$images = Join-Path (Split-Path -Parent $library) 'images'
+New-Item -Path $images -Force | Out-Null
+foreach ($png in Get-ChildItem -LiteralPath $sourceDirectory -Filter '*.png' -File) {
+    $source = New-Object System.Drawing.Bitmap $png.FullName
+    try {
+        $bitmap = New-Object System.Drawing.Bitmap $source.Width, $source.Height
+        try {
+            $magenta = [System.Drawing.Color]::Magenta
+            for ($y = 0; $y -lt $source.Height; $y++) {
+                for ($x = 0; $x -lt $source.Width; $x++) {
+                    $pixel = $source.GetPixel($x, $y)
+                    if ($pixel.A -lt 128) { $bitmap.SetPixel($x, $y, $magenta) }
+                    else { $bitmap.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(255, $pixel.R, $pixel.G, $pixel.B)) }
+                }
+            }
+            $bitmap.Save((Join-Path $images ($png.BaseName + '.bmp')), [System.Drawing.Imaging.ImageFormat]::Bmp)
+        } finally { $bitmap.Dispose() }
+    } finally { $source.Dispose() }
+}
+
 Write-Host "registered $progId -> $classId"
 Write-Host "server: $library"
+Write-Host "icons: $images"

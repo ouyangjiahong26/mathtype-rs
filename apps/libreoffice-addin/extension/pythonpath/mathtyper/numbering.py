@@ -34,6 +34,8 @@ START_PROPERTY = "MTNumberingStart"
 
 PLAIN, CHAPTER, SECTION = "plain", "chapter", "section"
 STYLES = (PLAIN, CHAPTER, SECTION)
+# The styles as the settings dialog offers them, with their labels.
+STYLE_LABELS = ((PLAIN, "纯序号"), (CHAPTER, "章.序号"), (SECTION, "章.节.序号"))
 # The outline level each style restarts under, as Writer counts it (1 is Heading 1);
 # -1 restarts never.
 CHAPTER_LEVELS = {PLAIN: -1, CHAPTER: 1, SECTION: 2}
@@ -186,3 +188,21 @@ def next_bookmark_name(doc):
     while bookmarks.hasByName(BOOKMARK_PREFIX + "%06d" % index):
         index += 1
     return BOOKMARK_PREFIX + "%06d" % index
+
+
+def latest_bookmark_name(doc):
+    """The `ZEqnNum` bookmark of the numbered equation that comes last in the
+    document, or None when there is none. Document order is what counts, not
+    the number in the name: a name is reused after its equation is deleted, so
+    a later equation can carry a smaller number."""
+    text = doc.getText()
+    latest, latest_anchor = None, None
+    for name in doc.Bookmarks.ElementNames:
+        if not name.startswith(BOOKMARK_PREFIX):
+            continue
+        anchor = doc.Bookmarks.getByName(name).getAnchor()
+        # compareRegionStarts answers 1 when its first range starts before its
+        # second (the sign LibreOffice implements, opposite to the IDL text).
+        if latest is None or text.compareRegionStarts(anchor.getStart(), latest_anchor) < 0:
+            latest, latest_anchor = name, anchor.getStart()
+    return latest

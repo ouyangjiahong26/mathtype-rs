@@ -1,6 +1,6 @@
 # LibreOffice 加载项
 
-LibreOffice Writer 里插入与编辑 mathtype-rs 公式的扩展。加载项只是薄适配层：取文档上下文、提供菜单入口、把结果写回文档；转换、渲染、编辑全部由核心完成（ADR 0002）。公式以 LibreOffice Math 原生嵌入对象落盘，内容经 Presentation MathML 进出：插入方向 MathML 经 LibreOffice 自己的导入过滤器进入 Math 对象，编辑方向对象经导出过滤器交回桥（ADR 0003 确定 Linux 上不做进程内对象激活）。
+LibreOffice Writer 里插入、编辑与转换 mathtype-rs 公式的扩展。加载项只是薄适配层：取文档上下文、提供工具条与菜单入口、把结果写回文档，转换、渲染、编辑全部由核心完成（ADR 0002）。命令面与 Word、WPS 加载项一致（ADR 0007）。公式以 MathType 原生对象落盘（`Equation.DSMT4`，OLE 复合文件加 PNG 替换图），双击由加载项接管并打开 mathtype-rs 编辑器（ADR 0005）。
 
 ## 依赖
 
@@ -32,20 +32,40 @@ LibreOffice Writer 里插入与编辑 mathtype-rs 公式的扩展。加载项只
 
 ## 使用
 
-Writer 的「工具」菜单里有 mathtype-rs 子菜单：
+加载项在 Writer 里有两个入口，命令相同（ADR 0007 定义的命令面，与 Word、WPS 加载项一致）。工具条「MathType-rs」有 17 个带图标的按钮，分组之间有分隔线。「工具」菜单的「MathType-rs」子菜单同样 17 项，作兜底。
 
-- 插入公式：先弹对话框。不勾「编号」时打开 mathtype-rs 编辑器，保存后在光标处插入行内公式对象；勾选「编号」时插入显示公式，公式在段落居中，编号在右侧（见下一节）。取消则不插入。
-- 编辑公式：选中一个公式对象（或把光标停在其旁边）后执行，编辑器带回原公式，保存后对象更新；取消则对象不变。
+| 分组 | 命令 | 行为 |
+| --- | --- | --- |
+| 插入公式 | 内联公式 | 打开编辑器，保存后在光标处插入公式对象 |
+| | 显示公式 | 公式独占一段、居中，光标后的文字移到下一段 |
+| | 右编号公式、左编号公式 | 显示公式加编号，编号在公式右侧或左侧 |
+| 编号 | 下一章、下一节 | 在光标处插入一个空的一级、二级标题，标题就是 Writer 的章节列表，按章、按节复位编号靠它 |
+| | 交叉引用 | 在光标处插入指向文档里最后一个编号公式的引用字段，显示编号，点击可跳转 |
+| | 公式编号设置 | 对话框选编号样式（纯序号、章.序号、章.节.序号）与起始值，存进文档的用户定义属性，之后的编号公式按它显示 |
+| 编辑与转换 | 编辑公式 | 选中的公式对象交给编辑器，保存后写回，双击效果相同 |
+| | 复制公式 | 把选中公式的 MTEF、MathML、OMML、LaTeX、PNG 写进系统剪贴板 |
+| | 转为公式 | 选中的 LaTeX 文本替换为公式对象，LaTeX 不合法时提示并保留选区 |
+| | 转为 LaTeX | 选中的公式对象替换为其 LaTeX 源码，选中的是 LaTeX 文本时经桥规范化 |
+| | 智能切换 | 选区是公式就转为 LaTeX，是 LaTeX 就转为公式 |
+| | 导出 PNG | 把选中公式渲染成 PNG，写到文档所在目录 |
+| 文档 | 批量转换… | 文档的 docx 副本交给桥，把每个公式转成 Office 原生公式，结果另存为 `<名>-converted.docx` 并在新窗口打开，原文档不变 |
+| | 导出网页 | 文档的 docx 副本交给桥，导出单个 `<名>.html` |
+| 服务 | 检查转换服务 | 报告本地转换服务是否已启动 |
+
+只有本宿主有的两条命令放在菜单末尾、分隔线之后，不在工具条上，也不进 Word 与 WPS 的命令面：
+
 - 转换本文档公式：把文档里所有 LibreOffice Math 公式就地换成 MathType 对象，内容不变。作为字符与定到字符的对象转换后仍在原位置、作为字符锚定；定到段落的对象转换后作为字符锚定在该段开头。执行前弹确认框写明数量；已是 MathType 的对象与图表等其它对象跳过。StarMath 里没有 LaTeX 对应的构造留在原处，结束时汇总转换与跳过的数量及原因，不需要重开文档。
 - 插入引用：列出本文档所有带编号的公式（按编号排序，每行是编号与公式的 LaTeX），选中后插入引用字段，正文里显示为编号，点击可跳到公式。文档里没有带编号的公式时给出提示。
 
-桥无法启动时命令会给出明确提示（检查 PATH 或设置 `MATHTYPE_RS_BRIDGE`）。
+编号是 Writer 自己的字段（`MTEqn` 编号范围字段），删掉或插入编号公式后按 F9 更新字段即重排。引用是 `ZEqnNum` 书签上的引用字段，随之更新。章号与节号取自 Writer 的章节编号，`chapter`、`section` 样式会把大纲级别 1、2 的章节编号设成阿拉伯数字。
+
+读取公式对象的命令（编辑、复制、转为 LaTeX、导出 PNG）从已保存的文件读对象，文档有未保存改动时先保存。文档级命令（批量转换、导出网页、导出 PNG）的结果写在文档旁边，文档从未保存时先保存。桥无法启动时命令会给出明确提示（检查 PATH 或设置 `MATHTYPE_RS_BRIDGE`）。
 
 ## 编号与引用
 
 编号用 Writer 自己的字段，不用 Word 的 `SEQ` 域文本：每个编号是一个「编号范围」字段（范围名 `MTEqn`），引用是指向书签的「引用字段」。公式对象带 `ZEqnNum` 书签（与 Word 侧同名），书签包住编号。删掉公式所在段落后，编号在字段更新时自动重排：用「工具」菜单的「更新」、「更新全部」，或按 F9 刷新。加载项不做额外处理。
 
-「插入公式」对话框勾选「编号」后可以选编号样式与起始值，两者存进文档（用户定义属性 `MTNumberingStyle`、`MTNumberingStart`），之后插入的编号公式沿用：
+「公式编号设置」命令弹对话框选编号样式与起始值，两者存进文档（用户定义属性 `MTNumberingStyle`、`MTNumberingStart`），之后插入的编号公式沿用：
 
 - `plain`：全文连续编号 `(1)`、`(2)`。
 - `chapter`：按一级标题（Heading 1）复位，编号形如 `(1.1)`、`(1.2)`、`(2.1)`。
@@ -58,21 +78,13 @@ Writer 的「工具」菜单里有 mathtype-rs 子菜单：
 ## 测试
 
 ```bash
-python3 -m unittest discover -s apps/libreoffice-addin/tests -p "test_*.py"
+PYTHONPATH=apps/libreoffice-addin/extension/pythonpath \
+  python3 -m unittest discover -s apps/libreoffice-addin/tests -p "test_*.py"
 ```
 
-纯逻辑测试只要 python3；UNO 测试需要 `soffice` 与 `python3-uno`，缺哪个会显式跳过哪一类。运行时把扩展的 `pythonpath` 加进 `PYTHONPATH`：
-
-```bash
-PYTHONPATH=apps/libreoffice-addin/extension/pythonpath python3 -m unittest discover -s apps/libreoffice-addin/tests -p "test_*.py"
-```
-
-详见 `docs/testing.md`。
+纯逻辑测试只要 python3，UNO 测试需要 `soffice` 与 `python3-uno`，缺哪个会显式跳过哪一类。详见 `docs/testing.md`。
 
 ## 已知限制
 
-- `unopkg add` 在部分环境注册 Python 脚本包会失败（报「启用时出错」）。扩展管理器的图形界面安装不受影响；命令行安装失败时改用图形界面。
-- 只面向 Writer 的插入、编辑、编号、引用与 Math 对象到 MathType 的转换。
-- 编号样式为 `chapter` 时，Heading 2 及更深的标题若没有章节编号，Writer 会在这些标题之后丢掉章号（只显示序号）。给这些标题编号，或改用 `plain`。
-- 「插入引用」列表里的 LaTeX 预览从已保存的文件读取，保存前插入的公式显示占位文字。
-- 对话框的点击路径只能在图形界面里验证，自动化测试覆盖到控件的构建与结果解析。
+- `unopkg add` 在部分环境注册 Python 脚本包会失败（报「启用时出错」）。扩展管理器的图形界面安装不受影响，命令行安装失败时改用图形界面。
+- 工具条首次出现时是浮动窗口，拖到工具栏区域即可停靠，位置由 LibreOffice 记住。

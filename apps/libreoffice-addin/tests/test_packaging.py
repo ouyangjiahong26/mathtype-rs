@@ -15,6 +15,47 @@ from pathlib import Path
 ADDIN_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ADDIN_ROOT.parents[1]
 
+OOR_NAME = "{http://openoffice.org/2001/registry}name"
+XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+
+
+def named(node, name):
+    return [child for child in node if child.get(OOR_NAME) == name]
+
+
+def prop_of(node, name):
+    """The `prop` child called `name`, as `{lang or None: text}`."""
+    return {value.get(XML_LANG): value.text for value in named(node, name)[0]}
+
+
+def text_of(prop):
+    return prop[None]
+
+
+def title_of(item):
+    return prop_of(item, "Title")["zh-CN"]
+
+
+def is_separator(item):
+    return text_of(prop_of(item, "URL")) == "private:separator"
+
+
+def url_entry_of(item):
+    """The function name of a `vnd.sun.star.script:` item URL."""
+    return text_of(prop_of(item, "URL")).split("$", 1)[1].split("?", 1)[0]
+
+
+def item_nodes(root, branch, inner=None):
+    """The item nodes of an Addons.xcu branch, in file order: the toolbar's
+    items directly, or the menu's through its `inner` submenu node."""
+    container = named(root, "AddonUI")[0]
+    container = named(container, branch)[0]
+    container = container[0]
+    if inner is not None:
+        container = named(container, inner)[0]
+    return [child for child in container if child.tag.endswith("node")]
+
+
 ENTRY_MODULE = "mathtyper_addin.py"
 
 
@@ -47,6 +88,7 @@ class OxtPackageTests(unittest.TestCase):
             "META-INF/manifest.xml",
             "Addons.xcu",
             "Events.xcu",
+            "Office/UI/WriterWindowState.xcu",
             ENTRY_MODULE,
             "pythonpath/mathtyper/bridge.py",
             "pythonpath/mathtyper/commands.py",
@@ -80,38 +122,79 @@ class OxtPackageTests(unittest.TestCase):
         scripts = [path for kind, path in entries if kind == "application/vnd.sun.star.framework-script"]
         configuration = {path for kind, path in entries if kind == "application/vnd.sun.star.configuration-data"}
         self.assertEqual(scripts, [ENTRY_MODULE])
-        self.assertEqual(configuration, {"Addons.xcu", "Events.xcu"})
+        self.assertEqual(configuration, {"Addons.xcu", "Events.xcu", "Office/UI/WriterWindowState.xcu"})
 
-    def test_menu_wiring_points_at_the_exported_entry_functions(self):
+    def test_the_surface_is_the_seventeen_commands_in_order(self):
+        """Menu and toolbar list the command surface (ADR 0007) in order, every
+        item dispatches an entry the script module exports, and that entry runs
+        the like-named flow. The menu ends with the commands only this host
+        offers, behind a separator; the toolbar is the shared surface alone."""
+        from mathtyper.commands import COMMANDS, GROUPED_COMMANDS, HOST_COMMANDS
+
         root = ET.fromstring(self.files["Addons.xcu"])
-        urls = {
-            node.text
-            for node in root.iter()
-            if node.tag.endswith("value") and node.text
-            and "vnd.sun.star.script:" in node.text
-        }
         module = self.files[ENTRY_MODULE].decode("utf-8")
-        for command in ("insert_equation", "edit_equation", "convert_document_equations", "insert_reference"):
-            self.assertIn(
-                "vnd.sun.star.script:%s$%s?language=Python&location=user"
-                % (ENTRY_MODULE, command), urls
-            )
-            self.assertIn("def %s(" % command, module)
+        flows = self.files["pythonpath/mathtyper/commands.py"].decode("utf-8")
 
-    def test_the_menu_lists_the_commands_in_order(self):
-        # Menu order is the order of the Submenu's child nodes; the conversion command
-        # follows the edit command, both titled for the Chinese and English UI.
+        shared = [command.label for command in COMMANDS]
+        host_only = [command.label for command in HOST_COMMANDS]
+        menu = item_nodes(root, "OfficeMenuBar", "Submenu")
+        toolbar = item_nodes(root, "OfficeToolBar")
+        self.assertEqual(
+            [None if is_separator(item) else title_of(item) for item in menu],
+            shared + [None] + host_only, "submenu order")
+        self.assertEqual([title_of(item) for item in toolbar if not is_separator(item)], shared,
+                         "toolbar order")
+        self.assertEqual(sum(1 for item in toolbar if is_separator(item)), len(GROUPED_COMMANDS) - 1,
+                         "one separator between two groups")
+
+        dispatched = [url_entry_of(item) for item in menu + toolbar if not is_separator(item)]
+        for command in COMMANDS:
+            self.assertEqual(dispatched.count(command.entry), 2,
+                             "%s is on the menu and the toolbar" % command.entry)
+        for command in COMMANDS + HOST_COMMANDS:
+            self.assertIn("def %s(" % command.entry, module, command.entry)
+            self.assertIn("def %s(" % command.flow.__name__, flows, command.entry)
+
+    def test_the_exported_entries_are_the_surface_in_order(self):
+        from mathtyper.commands import COMMANDS
+
+        module = self.files[ENTRY_MODULE].decode("utf-8")
+        start = module.index("COMMAND_ENTRIES = (") + len("COMMAND_ENTRIES = (")
+        exported = [name.strip() for name in module[start:module.index(")", start)].split(",") if name.strip()]
+        self.assertEqual(exported, [command.entry for command in COMMANDS])
+
+    def test_menu_and_toolbar_are_titled_mathtype_rs(self):
         root = ET.fromstring(self.files["Addons.xcu"])
-        oor = "{http://openoffice.org/2001/registry}"
-        xml_lang = "{http://www.w3.org/XML/1998/namespace}lang"
-        submenu = next(node for node in root.iter() if node.get(oor + "name") == "Submenu")
-        titles = [
-            {value.get(xml_lang): value.text for value in node.iter("value") if value.get(xml_lang)}
-            for node in submenu.findall("node")
-        ]
-        self.assertEqual([t["zh-CN"] for t in titles], ["插入公式", "编辑公式", "转换本文档公式", "插入引用"])
-        self.assertEqual([t["en"] for t in titles],
-                         ["Insert Equation", "Edit Equation", "Convert Document Formulas", "Insert Reference"])
+        addon_ui = named(root, "AddonUI")[0]
+        menu = named(addon_ui, "OfficeMenuBar")[0][0]
+        self.assertEqual(prop_of(menu, "Title"), {"zh-CN": "MathType-rs", "en": "MathType-rs"})
+
+        # The toolbar's title lives in WriterWindowState.xcu, under the resource
+        # URL the layout manager derives from the toolbar node's name.
+        toolbar_node = named(addon_ui, "OfficeToolBar")[0][0].get(OOR_NAME)
+        state = ET.fromstring(self.files["Office/UI/WriterWindowState.xcu"])
+        states = named(named(state, "UIElements")[0], "States")[0]
+        self.assertEqual([node.get(OOR_NAME) for node in states],
+                         ["private:resource/toolbar/addon_" + toolbar_node])
+        self.assertEqual(prop_of(states[0], "UIName"), {"zh-CN": "MathType-rs", "en": "MathType-rs"})
+
+    def test_every_command_has_its_icon_in_the_package(self):
+        from mathtyper.commands import COMMANDS, ICONS
+
+        root = ET.fromstring(self.files["Addons.xcu"])
+        images = {}
+        for node in named(named(root, "AddonUI")[0], "Images")[0]:
+            url = text_of(prop_of(node, "URL"))
+            user_defined = named(node, "UserDefinedImages")[0]
+            images[url] = {name: text_of(prop_of(user_defined, name)) for name in ("ImageSmallURL", "ImageBigURL")}
+        for command in COMMANDS:
+            url = "vnd.sun.star.script:%s$%s?language=Python&location=user" % (ENTRY_MODULE, command.entry)
+            self.assertIn(url, images, command.entry)
+            icon = "%%origin%%/images/%s" % ICONS[command.entry]
+            self.assertEqual(images[url], {"ImageSmallURL": icon, "ImageBigURL": icon}, command.entry)
+            png = self.files["images/%s" % ICONS[command.entry]]
+            self.assertEqual(png[:4], b"\x89PNG", ICONS[command.entry])
+        self.assertEqual(len([name for name in self.names if name.startswith("images/")]), len(COMMANDS))
 
     def test_events_bind_focus_and_load_to_the_takeover_installer(self):
         root = ET.fromstring(self.files["Events.xcu"])
@@ -160,6 +243,75 @@ class UnopkgSmokeTests(unittest.TestCase):
                         "脚本注册改由 test_entry_script.py 在 soffice 进程内验证"
                     )
                 self.fail("unopkg add 失败: %s" % output)
+
+
+ADDON = "org.cislunarspace.mathtyper.addin"
+
+
+def ui_only_oxt(path):
+    """The package without its Python script and package directory: what the
+    UI configuration alone looks like to unopkg. This machine's unopkg cannot
+    register any Python script package (see UnopkgSmokeTests), and the UI part
+    is what the registration test below is about."""
+    with zipfile.ZipFile(build_oxt()) as source:
+        files = {name: source.read(name) for name in source.namelist()
+                 if not name.endswith(".py") and not name.startswith("pythonpath/")}
+    script_entry = ('<m:file-entry m:full-path="%s"\n      m:media-type="application/vnd.sun.star.framework-script"/>' % ENTRY_MODULE).encode()
+    files["META-INF/manifest.xml"] = files["META-INF/manifest.xml"].replace(script_entry, b"")
+    with zipfile.ZipFile(path, "w") as target:
+        for name, data in files.items():
+            target.writestr(name, data)
+    return path
+
+
+class UiRegistrationTests(unittest.TestCase):
+    """The UI configuration registers with unopkg and LibreOffice reads it back:
+    the toolbar with its items and separators, and its title. Demands unopkg,
+    soffice and python3-uno; elsewhere it skips with a reason."""
+
+    def test_the_toolbar_registers_with_its_items_and_title(self):
+        import shutil
+        import subprocess
+
+        from uno_harness import Soffice, skip_unless_uno
+
+        skip_unless_uno(self)
+        if shutil.which("unopkg") is None:
+            self.skipTest("unopkg 不可用")
+        soffice = Soffice()
+        self.addCleanup(soffice.stop)
+        package = ui_only_oxt(soffice.directory / "ui-only.oxt")
+        install = subprocess.run(
+            ["unopkg", "add", "-f", "-env:UserInstallation=" + soffice.profile.as_uri(), str(package)],
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
+        ctx, smgr, _desktop = soffice.start()
+        import uno
+
+        def config(path):
+            provider = smgr.createInstanceWithContext(
+                "com.sun.star.configuration.ConfigurationProvider", ctx)
+            node = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
+            node.Name, node.Value = "NodePath", path
+            return provider.createInstanceWithArguments(
+                "com.sun.star.configuration.ConfigurationAccess", (node,))
+
+        from mathtyper.commands import GROUPED_COMMANDS
+
+        toolbars = config("/org.openoffice.Office.Addons/AddonUI/OfficeToolBar")
+        toolbar = toolbars.getByName(ADDON + ".OfficeToolBar")
+        items = [name for name in toolbar.ElementNames if name.startswith("m")]
+        urls = [toolbar.getByName(name).getByName("URL") for name in items]
+        commands = [url for url in urls if url != "private:separator"]
+        self.assertEqual(len(commands), 17)
+        self.assertEqual(urls.count("private:separator"), len(GROUPED_COMMANDS) - 1)
+        self.assertTrue(all(url.startswith("vnd.sun.star.script:" + ENTRY_MODULE + "$") for url in commands))
+
+        titles = config("/org.openoffice.Office.UI.WriterWindowState/UIElements/States")
+        state = titles.getByName("private:resource/toolbar/addon_" + ADDON + ".OfficeToolBar")
+        # A configuration access resolves a localized value to the running locale's.
+        self.assertEqual(state.getByName("UIName"), "MathType-rs")
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@
 mod clipboard;
 mod com;
 mod commands;
+mod icons;
 mod ribbon;
 mod word;
 
@@ -273,6 +274,9 @@ impl Addin_Impl {
         if let Some(command) = Command::from_dispid(dispid) {
             return Ok(Variant::bstr(&self.callback(command)));
         }
+        if dispid == ribbon::dispid::GET_IMAGE {
+            return self.get_image(parameters);
+        }
         match dispid {
             ribbon::dispid::ON_CONNECTION => {
                 let application =
@@ -294,6 +298,23 @@ impl Addin_Impl {
             | ribbon::dispid::ON_BEGIN_SHUTDOWN => Ok(Variant::empty()),
             _ => Err(Error::from(DISP_E_MEMBERNOTFOUND)),
         }
+    }
+}
+
+impl Addin_Impl {
+    /// Answers `getImage="GetImage"`: the host passes the control and expects its picture.
+    ///
+    /// The control is an `IRibbonControl` whose `Id` is the button id of the markup; the picture
+    /// is the BMP the install script put next to the DLL (see [`icons`]). A failure is returned
+    /// as a dispatch error, which the host answers by drawing the button without a picture.
+    fn get_image(&self, parameters: *const DISPPARAMS) -> Result<Variant> {
+        let control = argument_object(parameters, 0).ok_or_else(|| Error::from(E_POINTER))?;
+        let control = Object::from_dispatch(control);
+        let id = control
+            .get_string("Id")
+            .map_err(|error| Error::new(E_FAIL, format!("ribbon control has no Id: {error}")))?;
+        let picture = icons::picture(&id)?;
+        Ok(Variant::dispatch(&picture))
     }
 }
 
