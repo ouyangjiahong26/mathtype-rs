@@ -91,6 +91,23 @@ class BridgeConvertTests(unittest.TestCase):
         self.assertEqual(seen["path"].query, "from=mathml&to=latex")
         self.assertEqual(seen["body"], b"<mml/>")
 
+    def test_render_png_returns_the_image_bytes(self):
+        seen = {}
+
+        def case(handler):
+            seen["path"] = urlparse(handler.path)
+            seen["body"] = read_body(handler)
+            reply(handler, 200, b"\x89PNG...", "image/png")
+
+        with BridgeServer(case) as server:
+            bridge = Bridge(f"http://127.0.0.1:{server.port}")
+            png = bridge.render_png("x^2")
+
+        self.assertEqual(seen["path"].path, "/convert")
+        self.assertEqual(seen["path"].query, "from=latex&to=png")
+        self.assertEqual(seen["body"], b"x^2")
+        self.assertEqual(png, b"\x89PNG...")
+
     def test_convert_failure_carries_the_status_and_body(self):
         def case(handler):
             payload = "无法识别的 MathML".encode("utf-8")
@@ -336,3 +353,96 @@ class BridgeComposeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def reply(handler, status, payload, content_type="text/plain"):
+    handler.send_response(status)
+    handler.send_header("Content-Type", content_type)
+    handler.send_header("Content-Length", str(len(payload)))
+    handler.end_headers()
+    handler.wfile.write(payload)
+
+
+class BridgeDocumentTests(unittest.TestCase):
+    """The endpoints the document-level and clipboard commands use."""
+
+    def test_clipboard_write_posts_the_latex_body(self):
+        seen = {}
+
+        def case(handler):
+            seen["path"] = urlparse(handler.path)
+            seen["body"] = read_body(handler)
+            reply(handler, 200, b'{"ok":true,"latex":"x"}', "application/json")
+
+        with BridgeServer(case) as server:
+            bridge = Bridge(f"http://127.0.0.1:{server.port}")
+            bridge.clipboard_write("\\frac{a}{b}")
+
+        self.assertEqual(seen["path"].path, "/clipboard/write")
+        self.assertEqual(seen["path"].query, "")
+        self.assertEqual(seen["body"], b"\\frac{a}{b}")
+
+    def test_batch_posts_the_docx_and_decodes_the_answer(self):
+        seen = {}
+
+        def case(handler):
+            seen["path"] = urlparse(handler.path)
+            seen["body"] = read_body(handler)
+            payload = json.dumps({
+                "report": {"total": 2, "succeeded": 2, "failures": []},
+                "docx": "Q09OVkVSVEVE",
+            }).encode()
+            reply(handler, 200, payload, "application/json")
+
+        with BridgeServer(case) as server:
+            bridge = Bridge(f"http://127.0.0.1:{server.port}")
+            answer = bridge.batch(b"<docx>")
+
+        self.assertEqual(seen["path"].path, "/batch")
+        self.assertEqual(seen["path"].query, "to=omath&mode=replace")
+        self.assertEqual(seen["body"], b"<docx>")
+        self.assertEqual(answer["report"]["succeeded"], 2)
+        self.assertEqual(answer["docx"], b"CONVERTED")
+
+    def test_export_html_returns_the_page_bytes(self):
+        seen = {}
+
+        def case(handler):
+            seen["path"] = urlparse(handler.path)
+            seen["body"] = read_body(handler)
+            reply(handler, 200, "<html/>".encode(), "text/html")
+
+        with BridgeServer(case) as server:
+            bridge = Bridge(f"http://127.0.0.1:{server.port}")
+            html = bridge.export_html(b"<docx>")
+
+        self.assertEqual(seen["path"].path, "/export-html")
+        self.assertEqual(seen["body"], b"<docx>")
+        self.assertEqual(html, b"<html/>")
+
+
+class BridgeHealthTests(unittest.TestCase):
+    def test_health_is_true_on_200_and_false_on_an_error_status(self):
+        def ok(handler):
+            reply(handler, 200, b"ok")
+
+        def down(handler):
+            reply(handler, 503, b"busy")
+
+        with BridgeServer(ok) as server:
+            self.assertTrue(Bridge(f"http://127.0.0.1:{server.port}").health())
+        with BridgeServer(down) as server:
+            self.assertFalse(Bridge(f"http://127.0.0.1:{server.port}").health())
+
+    def test_health_never_launches_a_bridge(self):
+        launched = []
+
+        def launcher(port):
+            launched.append(port)
+
+        with BridgeServer(lambda handler: reply(handler, 200, b"ok")) as server:
+            # A port nothing listens on: the server above is only used to pick a
+            # free port, and the request goes to the port after it.
+            bridge = Bridge(f"http://127.0.0.1:{server.port + 1}", launcher=launcher)
+            self.assertFalse(bridge.health())
+        self.assertEqual(launched, [])

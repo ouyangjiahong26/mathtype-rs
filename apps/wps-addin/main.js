@@ -203,6 +203,8 @@ var RIBBON_ICONS = {
   btnEditEquation: 'images/edit_equation.png',
   btnCopyEquation: 'images/copy_equation.png',
   btnEquationToLatex: 'images/to_latex.png',
+  btnLatexToEquation: 'images/to_equation.png',
+  btnToggleTex: 'images/toggle.png',
   btnExportPng: 'images/export_png.png',
   btnBatchConvert: 'images/batch_convert.png',
   btnExportHtml: 'images/export_html.png',
@@ -1214,29 +1216,92 @@ function busyWithDocument(action) {
 }
 
 // Ribbon entry: replace the selection with the LaTeX of the selected equation.
-function OnEquationToLatex(control) {
-  if (busyWithDocument('转换公式')) return;
-  var app = hostApp();
+// The selection's LaTeX, normalised by the bridge, replaces the selection: an
+// equation object becomes its LaTeX source. `done` runs afterwards.
+function equationToLatex(app, done) {
   // Keep the selection's Range: the bridge round trips take time, and the user
   // may move the caret before the answer arrives.
   var target = null;
   try { target = app.Selection.Range; } catch (e) { target = null; }
   selectionLatexSource(app, function (err, latex) {
-    if (err) { if (!err.cancelled) alert(bridgeOrLocalMessage(err)); return; }
+    if (err) { if (!err.cancelled) alert(bridgeOrLocalMessage(err)); done(false); return; }
     if (isBlank(latex)) {
       alert('请先选中一个公式对象或 LaTeX 文本，再执行“转为 LaTeX”。');
+      done(false);
       return;
     }
     bridgePostText('from=latex&to=latex', latex, function (err2, canonical) {
-      if (err2) { alert(bridgeFailureMessage(err2)); return; }
+      if (err2) { alert(bridgeFailureMessage(err2)); done(false); return; }
       try {
         if (target && typeof target.Text === 'string') target.Text = canonical;
         else app.Selection.Text = canonical;
+        done(true);
       } catch (e) {
         alert('替换文本失败：' + (e && e.message ? e.message : e));
+        done(false);
       }
     });
   });
+}
+
+function OnEquationToLatex(control) {
+  if (busyWithDocument('转换公式')) return;
+  equationToLatex(hostApp(), function () {});
+}
+
+// The selected LaTeX text becomes an Office native equation: the bridge puts
+// the equation on the system clipboard in every format (OMML first), and the
+// host's own paste replaces the selection with it. That is the same route the
+// Word add-in takes, so the two hosts paste the same bytes. A selection that
+// already holds an equation is refused, as on the Word side.
+function latexToEquation(app, done) {
+  if (selectedEquationForConversion(app) !== 0) {
+    alert('选区已经是公式，不需要转换。');
+    done(false);
+    return;
+  }
+  var latex = selectionLatex();
+  if (isBlank(latex)) {
+    alert('请先选中 LaTeX 文本，再执行“转为公式”。');
+    done(false);
+    return;
+  }
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', BRIDGE_BASE + '/clipboard/write', true);
+  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
+  xhr.timeout = 30000;
+  bridgeArm(xhr, function (err) {
+    if (err) { alert(bridgeFailureMessage(err)); done(false); return; }
+    try {
+      app.Selection.Paste();
+      done(true);
+    } catch (e) {
+      alert('粘贴公式失败：' + (e && e.message ? e.message : e));
+      done(false);
+    }
+  });
+  xhr.send(latex);
+}
+
+function OnLatexToEquation(control) {
+  if (busyWithDocument('转换公式')) return;
+  latexToEquation(hostApp(), function () {});
+}
+
+// Ribbon entry: TeX toggle. An equation becomes LaTeX, LaTeX becomes an
+// equation; anything else is reported.
+function OnToggleTex(control) {
+  if (busyWithDocument('切换公式')) return;
+  var app = hostApp();
+  if (selectedEquationForConversion(app) !== 0) {
+    equationToLatex(app, function () {});
+    return;
+  }
+  if (isBlank(selectionLatex())) {
+    alert('请先选中一个公式对象或 LaTeX 文本，再执行“智能切换”。');
+    return;
+  }
+  latexToEquation(app, function () {});
 }
 
 // Ribbon entry: render the selected equation and save the PNG next to the document.

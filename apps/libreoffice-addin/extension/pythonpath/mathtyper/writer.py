@@ -1,5 +1,10 @@
 """UNO glue between the add-in and LibreOffice's embedded objects.
 
+Beyond the embedded-object placement, this is the document port of the whole
+command surface (ADR 0007): display and numbered paragraphs, heading breaks,
+references, selection replacement in both directions, and the docx copy the
+document-level commands hand the bridge.
+
 Equations are MathType native objects (ADR 0005), placed the one way that works
 on this host: LibreOffice refuses unknown-CLSID objects through the UNO
 creator, but its own docx importer places them, so an equation arrives as a
@@ -19,6 +24,8 @@ from mathtyper.bridge import BridgeFailure
 from mathtyper.commands import NumberedEquation
 
 PARAGRAPH_BREAK = uno.getConstantByName("com.sun.star.text.ControlCharacter.PARAGRAPH_BREAK")
+DOCX_FILTER = "MS Word 2007 XML"
+HEADING_STYLE = "Heading %d"
 
 
 class InsertError(Exception):
@@ -33,6 +40,7 @@ class WriterGlue:
         self.smgr = ctx.ServiceManager
         self.desktop = self.smgr.createInstanceWithContext(
             "com.sun.star.frame.Desktop", ctx)
+        self.toolkit = self.smgr.createInstanceWithContext("com.sun.star.awt.Toolkit", ctx)
 
     def selected_equation(self, doc, touching=True):
         """The equation object under the selection or caret, or None.
@@ -208,101 +216,224 @@ class WriterGlue:
         doc.getText().removeTextContent(obj)
         return new
 
-    def insert_numbered_equation(self, doc, bridge, latex, at=None):
-        """Insert `latex` as a display equation with a number, returning `(obj, bookmark)`.
+    # -- Reading the selection -------------------------------------------------
 
-        The object lands the way `insert_native_equation` places it; its paragraph
-        then becomes a display paragraph (equation at a centred tab stop, number at
-        a right tab stop, ADR 0006). The number is one `MTEqn` number range field
-        between parentheses, wrapped in a `ZEqnNum` bookmark a reference field can
-        point at. The document's first numbered equation is what applies a
-        start value other than 1: its field sets the sequence to that value
-        instead of counting, so no hidden reset field is left in the document.
+    def selected_text(self, doc):
+        """The selection's text when it is text; an embedded object (or no
+        controller) reads as the empty string. The view cursor spans the
+        selection, which is the one reader that works for every selection
+        shape (the controller's selection itself may be a range collection)."""
+        controller = doc.getCurrentController()
+        if controller is None:
+            return ""
+        selection = controller.getSelection()
+        if selection is not None and selection.supportsService("com.sun.star.text.TextEmbeddedObject"):
+            return ""
+        try:
+            return controller.getViewCursor().getString() or ""
+        except Exception:  # noqa: BLE001 (no view cursor in a hidden frame)
+            return ""
+
+    # -- Display and numbered equations ------------------------------------------
+
+    def insert_display_equation(self, doc, bridge, latex, at=None):
+        """Insert `latex` as a display equation: a paragraph of its own, the
+        equation centred, the text after `at` pushed into the next paragraph.
         """
         text = doc.getText()
-        at = at if at is not None else text.getEnd()
+        at = at if at is not None else self._insertion_point_or_end(doc)
+        target, style = self._fresh_paragraph(text, at)
+        obj = self.insert_native_equation(doc, bridge, latex, at=target)
+        anchor = obj.getAnchor()
+        # First close the paragraph behind the equation, so whatever followed the
+        # caret moves to the next one; then the tab in front, which jumps to the
+        # centred tab stop. (The order matters: the anchor sits in front of the
+        # object and never moves past it, so the break must be placed while
+        # nothing but the object's paragraph tail lies after it.)
+        self._close_behind_object(text, anchor)
+        text.insertString(text.createTextCursorByRange(anchor.getStart()), numbering.NUMBER_PREFIX, False)
+        self._layout_display_paragraph(doc, text, anchor, style)
+        self._caret_below(doc, text, anchor)
+        return obj
+
+    def insert_numbered_equation(self, doc, bridge, latex, at=None, side="right"):
+        """Insert `latex` as a display equation with a number on `side`, returning
+        `(obj, bookmark)`.
+
+        The number is one `MTEqn` number range field between parentheses,
+        wrapped in a `ZEqnNum` bookmark a reference field can point at. The
+        document's first numbered equation is what applies a start value other
+        than 1: its field sets the sequence to that value instead of counting,
+        so no hidden reset field is left in the document.
+        """
+        text = doc.getText()
+        at = at if at is not None else self._insertion_point_or_end(doc)
         style, start = numbering.read_settings(doc)
         master = numbering.sequence_master(doc, numbering.CHAPTER_LEVELS[style])
-        first = not numbering.has_numbered_equation(doc)
-        # A display equation owns its paragraph. The native insertion splits at
-        # `at` and then joins the object's paragraph back onto the one before it
-        # (that is what an inline equation wants); opening an empty paragraph in
-        # front first makes that join a no-op, since the paragraph before the
-        # object's is then empty and dropped instead.
-        at = self._fresh_paragraph(text, at)
-        obj = self.insert_native_equation(doc, bridge, latex, at=at)
+        first = numbering.latest_bookmark_name(doc) is None
+        target, style = self._fresh_paragraph(text, at)
+        obj = self.insert_native_equation(doc, bridge, latex, at=target)
         anchor = obj.getAnchor()
-        bookmark = doc.createInstance("com.sun.star.text.Bookmark")
-        bookmark.Name = numbering.next_bookmark_name(doc)
-        # One tab in front takes the equation to the centred tab stop; the one
-        # after it takes the number to the right tab stop. The object's anchor
-        # is zero-width and its position compares unreliably (see
-        # `_tidy_imported_paragraph`), so the two insertion points come from the
-        # paragraph's own portions: the start of the frame portion for the tab
-        # in front, its end for the number.
-        frame_start, frame_end = self._frame_bounds(text, anchor)
-        text.insertString(frame_start, numbering.NUMBER_PREFIX, False)
-        tail = text.createTextCursorByRange(frame_end)
-        text.insertString(tail, numbering.NUMBER_SUFFIX_LEFT, False)
         expression = numbering.SEQUENCE_NAME + "+1"
         if first and start != 1:
-            expression = numbering.SEQUENCE_NAME + " = " + str(start)
+            expression = "%s = %d" % (numbering.SEQUENCE_NAME, start)
         field = numbering.number_field(doc, master, expression)
-        text.insertTextContent(tail, field, False)
-        text.insertString(tail, numbering.NUMBER_SUFFIX_RIGHT, False)
+        bookmark = doc.createInstance("com.sun.star.text.Bookmark")
+        bookmark.Name = numbering.next_bookmark_name(doc)
+        self._close_behind_object(text, anchor)
+        if side == "left":
+            # The anchor sits in front of the object: text inserted through one
+            # cursor there stacks up in order, before the equation.
+            number = text.createTextCursorByRange(anchor.getStart())
+            text.insertString(number, "(", False)
+            text.insertTextContent(number, field, False)
+            text.insertString(number, ")\t", False)
+        else:
+            text.insertString(text.createTextCursorByRange(anchor.getStart()), numbering.NUMBER_PREFIX, False)
+            # With the paragraph closed behind the equation, its end is right
+            # after the object (the anchor itself never moves past it).
+            number = self._paragraph_start(text, anchor)
+            number.gotoEndOfParagraph(False)
+            text.insertString(number, numbering.NUMBER_SUFFIX_LEFT, False)
+            text.insertTextContent(number, field, False)
+            text.insertString(number, numbering.NUMBER_SUFFIX_RIGHT, False)
         text.insertTextContent(field.getAnchor(), bookmark, True)
-        self._layout_display_paragraph(doc, text, anchor)
+        self._layout_display_paragraph(doc, text, anchor, style)
+        self._caret_below(doc, text, anchor)
         return obj, bookmark.Name
+
+    def _insertion_point_or_end(self, doc):
+        """The insertion point, or the text end when the document has no controller."""
+        point = self.insertion_point(doc)
+        return point if point is not None else doc.getText().getEnd()
+
+    def latest_numbered_equation(self, doc):
+        """The bookmark name of the numbered equation that comes last in the
+        document, or None."""
+        return numbering.latest_bookmark_name(doc)
+
+    def ask_numbering_settings(self, doc, style, start):
+        """The numbering settings dialog (`dialog_windows.ask_numbering_settings`):
+        the `(style, start)` chosen, or None when it is dismissed."""
+        from mathtyper.dialog_windows import ask_numbering_settings
+
+        return ask_numbering_settings(self.ctx, doc, style, start)
+
+    def insert_heading(self, doc, at=None, level=1):
+        """Open an empty heading of `level` at `at` and put the caret in it.
+
+        Writer's chapter list is what the `chapter` and `section` numbering
+        styles restart under, so this is the Writer counterpart of MathType's
+        chapter and section breaks. Text after `at` moves below the heading."""
+        text = doc.getText()
+        at = at if at is not None else self._insertion_point_or_end(doc)
+        home = text.createTextCursorByRange(at)
+        home.gotoStartOfParagraph(False)
+        home.gotoEndOfParagraph(True)
+        heading = home
+        if home.getString() == "" and home.OutlineLevel != 0:
+            # An empty heading stays a heading; the new one opens below it.
+            rest = text.createTextCursorByRange(at)
+            text.insertControlCharacter(rest, PARAGRAPH_BREAK, False)
+            home = text.createTextCursorByRange(rest.getStart())
+            home.gotoEndOfParagraph(True)
+        heading = home
+        if home.getString() != "":
+            # Split at the caret; when text follows the caret, split once more so the
+            # heading is the empty paragraph between the two parts.
+            rest = text.createTextCursorByRange(at)
+            text.insertControlCharacter(rest, PARAGRAPH_BREAK, False)
+            heading = rest
+            rest_text = text.createTextCursorByRange(rest.getStart())
+            rest_text.gotoEndOfParagraph(True)
+            if rest_text.getString() != "":
+                text.insertControlCharacter(rest, PARAGRAPH_BREAK, False)
+        heading.ParaStyleName = HEADING_STYLE % level
+        heading.OutlineLevel = level
+        controller = doc.getCurrentController()
+        if controller is not None:
+            controller.getViewCursor().gotoRange(heading.getStart(), False)
+        return heading.getStart()
+
+    @staticmethod
+    def _fresh_paragraph(text, at):
+        """Make room for an equation that owns its paragraph at `at`, returning
+        `(start, style)`: where the equation goes, and the paragraph style to
+        give its paragraph afterwards.
+
+        An empty body paragraph (an empty document, a fresh line) is used as
+        it is: splitting it would only leave an empty paragraph in front. Any
+        other paragraph is split at `at`, so the equation lands in the part
+        after it. The style is the source paragraph's when that is a body
+        paragraph (the docx import styles the equation's paragraph as default
+        text, which would quietly turn a "Text Body" paragraph into one) and
+        None when it is a heading: the equation then gets the default style,
+        and the heading stays above it."""
+        home = text.createTextCursorByRange(at)
+        home.gotoStartOfParagraph(False)
+        home.gotoEndOfParagraph(True)
+        body = home.OutlineLevel == 0
+        style = home.ParaStyleName if body else None
+        if home.getString() == "" and body:
+            return home.getStart(), style
+        cursor = text.createTextCursorByRange(at)
+        text.insertControlCharacter(cursor, PARAGRAPH_BREAK, False)
+        return cursor.getStart(), style
 
     @staticmethod
     def _paragraph_start(text, anchor):
-        """The start of the paragraph `anchor` lies in."""
         cursor = text.createTextCursorByRange(anchor)
         cursor.gotoStartOfParagraph(False)
         return cursor
 
     @staticmethod
-    def _frame_bounds(text, anchor):
-        """The `(start, end)` ranges of the frame portion in the paragraph
-        `anchor` lies in."""
-        # The anchor sits inside the frame portion, and a range's own enumeration
-        # skips the portion it is in, so the paragraph is found through the text's
-        # paragraph enumeration by its start, then its portions are walked.
-        home = WriterGlue._paragraph_start(text, anchor)
-        paragraphs = text.createEnumeration()
-        while paragraphs.hasMoreElements():
-            paragraph = paragraphs.nextElement()
-            if text.compareRegionStarts(paragraph.getStart(), home.getStart()) != 0:
+    def _close_behind_object(text, anchor):
+        """End the paragraph right behind the object at `anchor`, so the text
+        that followed it starts the next paragraph.
+
+        The object's anchor never moves past it, so the position behind the
+        object comes from the paragraph's frame portion, whose range ends
+        there. Nothing happens when no text follows the object."""
+        span = text.createTextCursorByRange(WriterGlue._paragraph_start(text, anchor))
+        span.gotoEndOfParagraph(True)
+        # A range's enumeration yields the paragraphs it lies in; a paragraph's
+        # enumeration yields its portions.
+        portions = span.createEnumeration().nextElement().createEnumeration()
+        while portions.hasMoreElements():
+            portion = portions.nextElement()
+            if portion.TextPortionType != "Frame":
                 continue
-            portions = paragraph.createEnumeration()
-            while portions.hasMoreElements():
-                portion = portions.nextElement()
-                if portion.TextPortionType == "Frame":
-                    return portion.getStart(), portion.getEnd()
-        raise InsertError("编号公式所在段落里没有公式对象，插入失败")
+            rest = text.createTextCursorByRange(portion.getEnd())
+            rest.gotoEndOfParagraph(True)
+            if rest.getString() == "":
+                return
+            end = text.createTextCursorByRange(portion.getEnd())
+            text.insertControlCharacter(end, PARAGRAPH_BREAK, False)
+            return
 
     @staticmethod
-    def _fresh_paragraph(text, at):
-        """Split `at`'s paragraph at `at` and return the start of the part after it,
-        so what is inserted next lands in a paragraph of its own. A paragraph
-        that is empty already (an empty document, a fresh line) is kept as is:
-        splitting it would only leave an empty paragraph in front."""
-        home = text.createTextCursorByRange(at)
-        home.gotoStartOfParagraph(False)
-        home.gotoEndOfParagraph(True)
-        if home.getString() == "":
-            return home.getStart()
-        cursor = text.createTextCursorByRange(at)
-        text.insertControlCharacter(cursor, PARAGRAPH_BREAK, False)
-        return cursor.getStart()
+    def _caret_below(doc, text, anchor):
+        """Leave the caret at the start of the paragraph below the object's, when
+        there is one, so the user keeps typing under the display equation rather
+        than inside its paragraph. An equation that ends the document keeps the
+        caret where it is: no empty paragraph is opened for it (ADR 0006)."""
+        below = text.createTextCursorByRange(WriterGlue._paragraph_start(text, anchor))
+        if not below.gotoNextParagraph(False):
+            return
+        controller = doc.getCurrentController()
+        if controller is not None:
+            controller.getViewCursor().gotoRange(below.getStart(), False)
 
     @staticmethod
-    def _layout_display_paragraph(doc, text, anchor):
-        """Make the paragraph around `anchor` a display paragraph: tab stops at the
-        text area's centre and right edge, the paragraph left-aligned so the
-        tab stops (not the alignment) place the equation and the number."""
+    def _layout_display_paragraph(doc, text, anchor, style=None):
+        """Make the paragraph around `anchor` a display paragraph: tab stops at
+        the text area's centre and right edge, the paragraph left-aligned so the
+        tab stops (not the alignment) place the equation and the number, and
+        the given paragraph style (see `_fresh_paragraph`)."""
         cursor = text.createTextCursorByRange(WriterGlue._paragraph_start(text, anchor))
         cursor.gotoEndOfParagraph(True)
+        if style is not None:
+            cursor.ParaStyleName = style
         page = doc.StyleFamilies.getByName("PageStyles").getByName(cursor.PageStyleName)
         width = page.Width - page.LeftMargin - page.RightMargin
         tab = uno.createUnoStruct("com.sun.star.style.TabStop")
@@ -313,6 +444,86 @@ class WriterGlue:
         right.Alignment = uno.Enum("com.sun.star.style.TabAlign", "RIGHT")
         cursor.ParaTabStops = (tab, right)
         cursor.ParaAdjust = 0  # com.sun.star.style.ParagraphAdjust.LEFT
+
+    # -- Replacing selection content ---------------------------------------------
+
+    def replace_object_with_text(self, doc, obj, text):
+        """Swap `obj` for `text` where it sits."""
+        content = doc.getText()
+        cursor = content.createTextCursorByRange(obj.getAnchor().getStart())
+        content.removeTextContent(obj)
+        cursor.setString(text)
+
+    def replace_selection_with_text(self, doc, text):
+        """Replace the selected text with `text`."""
+        self._selection_cursor(doc).setString(text)
+
+    def replace_selection_with_equation(self, doc, bridge, latex):
+        """Delete the selected text and insert `latex` in its place."""
+        cursor = self._selection_cursor(doc)
+        cursor.setString("")
+        return self.insert_native_equation(doc, bridge, latex, at=cursor.getStart())
+
+    @staticmethod
+    def _selection_cursor(doc):
+        """A text cursor spanning the selection. The controller's selection is a
+        range collection for some selection shapes and a range for others; the
+        first range of the collection is the selection for a text selection."""
+        controller = doc.getCurrentController()
+        selection = controller.getSelection()
+        if hasattr(selection, "getCount") and selection.getCount() > 0:
+            selection = selection.getByIndex(0)
+        return doc.getText().createTextCursorByRange(selection)
+
+    # -- Whole-document operations ------------------------------------------------
+
+    def docx_bytes(self, doc):
+        """The open document as a .docx, written to a temporary file from the
+        in-memory document (so equations inserted since the last save are in
+        it) without changing the document's own location."""
+        from com.sun.star.beans import PropertyValue
+
+        with tempfile.TemporaryDirectory(prefix="mt-addin-docx-") as directory:
+            path = Path(directory) / "document.docx"
+            fltr = PropertyValue()
+            fltr.Name = "FilterName"
+            fltr.Value = DOCX_FILTER
+            doc.storeToURL(path.as_uri(), (fltr,))
+            return path.read_bytes()
+
+    @staticmethod
+    def output_path(doc, suffix):
+        """Where a result for `doc` goes: beside it, `<stem><suffix>`. None for a
+        document that has never been saved and so has no directory."""
+        location = doc.getLocation()
+        if not location:
+            return None
+        path = Path(uno.fileUrlToSystemPath(location))
+        return str(path.with_name(path.stem + suffix))
+
+    @staticmethod
+    def write_file(path, data):
+        Path(path).write_bytes(data)
+
+    def open_document(self, path):
+        """Open `path` in a new window and return the document."""
+        return self.desktop.loadComponentFromURL(Path(path).as_uri(), "_blank", 0, ())
+
+    def show_message(self, doc, text):
+        """An information box over the document's window."""
+        window = None
+        controller = doc.getCurrentController()
+        if controller is not None:
+            window = controller.getFrame().getContainerWindow()
+        box = self.toolkit.createMessageBox(
+            window, uno.Enum("com.sun.star.awt.MessageBoxType", "INFOBOX"),
+            0, "mathtype-rs", text)
+        box.execute()
+        box.dispose()
+
+    def read_numbering_settings(self, doc):
+        """The `(style, start)` stored in the document (ADR 0006)."""
+        return numbering.read_settings(doc)
 
     def write_numbering_settings(self, doc, style, start):
         """Store the numbering style and start value in the document (ADR 0006)."""
@@ -362,6 +573,12 @@ class WriterGlue:
             if _anchor_in_range(text, span, obj.getAnchor()):
                 return obj
         return None
+
+    def sequence_presentation(self, anchor):
+        """The number the `MTEqn` field inside `anchor` shows (see
+        `_sequence_presentation`); the reader the tests and the reference
+        picker share."""
+        return WriterGlue._sequence_presentation(anchor)
 
     @staticmethod
     def _sequence_presentation(anchor):

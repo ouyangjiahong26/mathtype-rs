@@ -1,5 +1,11 @@
 """Script entry points for the mathtype-rs LibreOffice add-in.
 
+One entry per command of the command surface (ADR 0007): the toolbar and the
+Tools submenu of Addons.xcu dispatch each to the like-named function here, and
+each function runs the like-named flow of mathtyper.commands on the script
+context's document. The order of COMMAND_ENTRIES is the order of the toolbar.
+Two entries serve commands only this host offers (see `commands.HOST_COMMANDS`).
+
 The Python script provider injects XSCRIPTCONTEXT as a module global, so
 nothing in this module is importable outside LibreOffice; all logic lives in
 the mathtyper package and is tested directly.
@@ -8,11 +14,11 @@ The mathtyper imports stay inside the functions: registration (unopkg) runs
 this module before the extension's pythonpath/ directory is on sys.path, and
 a top-level import would fail the install.
 
-Menu commands: insert asks whether the equation is numbered (see below) and
-opens one editing session; edit reopens the selected equation; convert replaces
-every LibreOffice Math object in the document with a MathType object after a
-confirmation that names the count, and reports the outcome (#155); insert
-reference picks a numbered equation and inserts a reference field to it.
+Menu commands: insert opens one editing session; edit reopens the selected
+equation; convert replaces every LibreOffice Math object in the document with a
+MathType object after a confirmation that names the count, and reports the
+outcome (#155); insert reference picks a numbered equation and inserts a
+reference field to it.
 
 Double-click takeover (ADR 0005): a double-click on an embedded object does
 not go through the frame's dispatch chain, and LibreOffice answers the
@@ -21,36 +27,97 @@ activation of an unknown CLSID with a "cannot activate" dialog. The controller's
 selection by then spans an equation object, the takeover consumes the click and
 runs the edit command. Everything else passes through. Handlers are installed
 when a document gains focus or finishes loading (OnFocus, OnLoadFinished).
-
-Numbering (ADR 0006): the insert dialog's number box, style and start value
-decide whether the equation lands as a display equation with a Writer number
-range field at the right tab stop, and the settings are stored in the document.
 """
 
 
-def insert_equation(*args):
+def _run_command(name, *args):
+    """Run the flow named `name` in mathtyper.commands (`<name>_flow`) on the
+    script context's document. Every entry point below goes through here, so
+    each is a one-liner and the list stays the same length as the command
+    surface (ADR 0007)."""
     from mathtyper import commands
+
+    _run(getattr(commands, name + "_flow"))
+
+
+def _run(flow):
     from mathtyper.bridge import Bridge
-    from mathtyper.dialog_windows import ask_numbering
     from mathtyper.writer import WriterGlue
 
     context = XSCRIPTCONTEXT.getComponentContext()
     document = XSCRIPTCONTEXT.getDocument()
     try:
-        answer = ask_numbering(context, document)
-        if answer is None:
-            return
-        numbered, style, start = answer
-        commands.insert_flow(document, Bridge(), WriterGlue(context),
-                             numbered=numbered, settings=(style, start))
+        flow(document, Bridge(), WriterGlue(context))
     except Exception as error:  # noqa: BLE001 (surfaced to the user)
         _show_error(context, document, _message_of(error))
 
 
-def edit_equation(*args):
-    from mathtyper import commands
+def insert_inline_equation(*args):
+    _run_command("insert_inline_equation")
 
-    _run(commands.edit_flow)
+
+def insert_display_equation(*args):
+    _run_command("insert_display_equation")
+
+
+def insert_numbered_right(*args):
+    _run_command("insert_numbered_right")
+
+
+def insert_numbered_left(*args):
+    _run_command("insert_numbered_left")
+
+
+def insert_chapter_break(*args):
+    _run_command("insert_chapter_break")
+
+
+def insert_section_break(*args):
+    _run_command("insert_section_break")
+
+
+def insert_cross_reference(*args):
+    _run_command("insert_cross_reference")
+
+
+def numbering_settings(*args):
+    _run_command("numbering_settings")
+
+
+def edit_equation(*args):
+    _run_command("edit_equation")
+
+
+def copy_equation(*args):
+    _run_command("copy_equation")
+
+
+def latex_to_equation(*args):
+    _run_command("latex_to_equation")
+
+
+def equation_to_latex(*args):
+    _run_command("equation_to_latex")
+
+
+def toggle_tex(*args):
+    _run_command("toggle_tex")
+
+
+def export_png(*args):
+    _run_command("export_png")
+
+
+def batch_convert(*args):
+    _run_command("batch_convert")
+
+
+def export_html(*args):
+    _run_command("export_html")
+
+
+def check_service(*args):
+    _run_command("check_service")
 
 
 def convert_document_equations(*args):
@@ -84,18 +151,6 @@ def insert_reference(*args):
     try:
         commands.insert_reference_flow(document, Bridge(), WriterGlue(context),
                                        lambda entries: choose_equation(context, document, entries))
-    except Exception as error:  # noqa: BLE001 (surfaced to the user)
-        _show_error(context, document, _message_of(error))
-
-
-def _run(flow):
-    from mathtyper.bridge import Bridge
-    from mathtyper.writer import WriterGlue
-
-    context = XSCRIPTCONTEXT.getComponentContext()
-    document = XSCRIPTCONTEXT.getDocument()
-    try:
-        flow(document, Bridge(), WriterGlue(context))
     except Exception as error:  # noqa: BLE001 (surfaced to the user)
         _show_error(context, document, _message_of(error))
 
@@ -160,7 +215,7 @@ def _run_edit_for(document):
             from mathtyper.bridge import Bridge
             from mathtyper.writer import WriterGlue
 
-            commands.edit_flow(document, Bridge(), WriterGlue(XSCRIPTCONTEXT.getComponentContext()))
+            commands.edit_equation_flow(document, Bridge(), WriterGlue(XSCRIPTCONTEXT.getComponentContext()))
         except Exception as error:  # noqa: BLE001 (surfaced to the user)
             _show_error(XSCRIPTCONTEXT.getComponentContext(), document, _message_of(error))
     return run
@@ -231,8 +286,17 @@ def _message_box(context, document, kind, message, buttons="BUTTONS_OK"):
         return "NO" if "YES_NO" in buttons else "OK"
 
 
-# Script provider convention: the tuple of functions callable from documents.
-g_exportedScripts = (
-    insert_equation, edit_equation, convert_document_equations, insert_reference,
+# Script provider convention: the tuple of functions callable from documents. The
+# command entries come first, in the order of the toolbar and menu (ADR 0007),
+# then the host-only commands and the takeover helpers.
+COMMAND_ENTRIES = (
+    insert_inline_equation, insert_display_equation, insert_numbered_right, insert_numbered_left,
+    insert_chapter_break, insert_section_break, insert_cross_reference, numbering_settings,
+    edit_equation, copy_equation, latex_to_equation, equation_to_latex, toggle_tex, export_png,
+    batch_convert, export_html, check_service,
+)
+
+g_exportedScripts = COMMAND_ENTRIES + (
+    convert_document_equations, insert_reference,
     install_double_click_takeover, edit_runs, probe_takeover,
 )

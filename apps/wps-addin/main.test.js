@@ -1665,6 +1665,117 @@ test('asks for an equation or LaTeX text when the selection is empty', async () 
   assert.match(host.state.alerts[0], /选中/);
 });
 
+// A host whose selection is LaTeX text (no equation object in it) and which
+// records pastes: the "转为公式" command lands the equation through the
+// clipboard, so the paste is what the test observes.
+function textHost() {
+  const host = makeHost();
+  host.app.Selection.InlineShapes = {
+    Count: 1,
+    Item() { return { Range: { Start: 5 } }; },
+  };
+  host.app.Selection.Text = 'a+b';
+  host.app.Selection.Range.Text = 'a+b';
+  host.state.pastes = 0;
+  host.app.Selection.Paste = () => {
+    host.state.pastes += 1;
+  };
+  return host;
+}
+
+test('turns the selected LaTeX text into an Office equation through the clipboard', async () => {
+  const host = textHost();
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: '{"latex":"a+b"}' };
+  });
+  context.OnLatexToEquation({});
+  await flush();
+
+  assert.strictEqual(host.state.requests.length, 1);
+  assert.match(host.state.requests[0], /\/clipboard\/write$/);
+  assert.strictEqual(host.state.bodies[0], 'a+b');
+  assert.strictEqual(host.state.pastes, 1);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('refuses to turn a selection that already holds an equation', async () => {
+  const host = makeHost();
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{}' };
+  });
+  context.OnLatexToEquation({});
+  await flush();
+
+  assert.strictEqual(requests, 0);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /已经是公式/);
+});
+
+test('asks for LaTeX text when the selection is empty', async () => {
+  const host = textHost();
+  host.app.Selection.Text = '  ';
+  host.app.Selection.Range.Text = '  ';
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{}' };
+  });
+  context.OnLatexToEquation({});
+  await flush();
+
+  assert.strictEqual(requests, 0);
+  assert.strictEqual(host.state.pastes, 0);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /选中/);
+});
+
+test('the smart toggle turns a selected equation into LaTeX', async () => {
+  const host = makeHost();
+  const context = load(host, conversionResponder(host, '\\frac{a+b}{c}'));
+  context.OnToggleTex({});
+  await flush();
+
+  assert.match(host.state.requests[0], /\/equation\?index=1$/);
+  assert.strictEqual(host.app.Selection.Range.Text, '\\frac{a+b}{c}');
+  assert.strictEqual(host.state.pastes || 0, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('the smart toggle turns selected LaTeX text into an equation', async () => {
+  const host = textHost();
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: '{"latex":"a+b"}' };
+  });
+  context.OnToggleTex({});
+  await flush();
+
+  assert.strictEqual(host.state.requests.length, 1);
+  assert.match(host.state.requests[0], /\/clipboard\/write$/);
+  assert.strictEqual(host.state.pastes, 1);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('the smart toggle asks for an equation or LaTeX text when the selection is empty', async () => {
+  const host = textHost();
+  host.app.Selection.Text = '';
+  host.app.Selection.Range.Text = '';
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{}' };
+  });
+  context.OnToggleTex({});
+  await flush();
+
+  assert.strictEqual(requests, 0);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /智能切换/);
+});
+
 test('exports the selected equation object as a PNG next to the document', async () => {
   const host = makeHost();
   const context = load(host, conversionResponder(host, 'x+1'));
@@ -1986,7 +2097,7 @@ test('the ribbon lays out five task groups in MathType order', () => {
   assert.deepStrictEqual(layout, [
     ['插入公式', 4],
     ['编号', 4],
-    ['编辑与转换', 4],
+    ['编辑与转换', 6],
     ['文档', 2],
     ['服务', 1],
   ]);
@@ -2047,6 +2158,8 @@ const iconNames = [
   'edit_equation.png',
   'copy_equation.png',
   'to_latex.png',
+  'to_equation.png',
+  'toggle.png',
   'export_png.png',
   'batch_convert.png',
   'export_html.png',

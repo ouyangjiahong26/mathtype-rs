@@ -159,6 +159,11 @@ impl Variant {
         unsafe { object_of(variant_payload(&self.0)) }.ok_or_else(|| Error::from(E_FAIL))
     }
 
+    /// The raw variant, for the system calls that take one by reference.
+    pub fn raw(&self) -> &VARIANT {
+        &self.0
+    }
+
     /// Moves the raw variant out without clearing it.
     pub(crate) fn into_inner(self) -> VARIANT {
         // SAFETY: the value is moved out and the original is forgotten, so the `Drop` that would

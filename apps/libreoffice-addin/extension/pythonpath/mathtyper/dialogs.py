@@ -10,11 +10,11 @@ from mathtyper import numbering
 _OK, _CANCEL = 1, 0
 
 
-def numbering_result(numbered, style_position, start_text, current_style, current_start):
-    """The `(numbered, style, start)` a confirmed insert dialog stands for: the
-    style is the one at `style_position` in the style list, or the document's
-    when nothing valid is selected; the start is the typed integer, or the
-    document's when the text is empty or not a number."""
+def settings_result(style_position, start_text, current_style, current_start):
+    """The `(style, start)` a confirmed settings dialog stands for: the style at
+    `style_position` in the style list, or the document's when nothing valid is
+    selected; the start the typed integer, or the document's when the text is
+    empty or not a number."""
     if 0 <= style_position < len(numbering.STYLES):
         style = numbering.STYLES[style_position]
     else:
@@ -23,7 +23,7 @@ def numbering_result(numbered, style_position, start_text, current_style, curren
         start = int(start_text.strip() or current_start)
     except ValueError:
         start = current_start
-    return numbered, style, start
+    return style, start
 
 
 def picked_entry(position, entries):

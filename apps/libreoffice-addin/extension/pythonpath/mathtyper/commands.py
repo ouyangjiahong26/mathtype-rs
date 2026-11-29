@@ -1,4 +1,4 @@
-"""Insert and edit command flows.
+"""Command flows, one per command of the add-in's command surface (ADR 0007).
 
 Commands orchestrate the bridge and the UNO document port. Both are injected,
 so this module stays importable without LibreOffice and the unit tests can
@@ -10,18 +10,22 @@ through the bridge, opens the editor on its LaTeX, and replaces the object
 with the edited one. The compound file is read from the saved document, so an
 edit on a document that has never been saved asks for a save first.
 
-Numbering (ADR 0006) rides on the insert flow: a numbered insert places a
-display equation whose number is a Writer number range field of the `MTEqn`
-sequence, wrapped in a `ZEqnNum` bookmark; the reference flow lists the
-numbered equations and inserts a reference field to the picked bookmark. The
-names are shared with the Word side (`mt-numbering`) so a docx Writer exports
-still reads as MathType numbering.
+Numbering (ADR 0006) rides on Writer's own field mechanism: a numbered insert
+places a display equation whose number is a number range field of the `MTEqn`
+sequence, wrapped in a `ZEqnNum` bookmark; a reference is a reference field to
+that bookmark. The numbering style and start value live in the document's
+user-defined properties. The names are shared with the Word side
+(`mt-numbering`) so a docx Writer exports still reads as MathType numbering.
+
+Document-level commands (batch convert, export HTML) hand the bridge a docx
+copy of the open document: the bridge reads and writes docx, and LibreOffice's
+own save keeps MathType objects intact (ADR 0005), unlike WPS (ADR 0003).
 """
 
-
 import typing
+from collections import namedtuple
 
-from mathtyper.bridge import BridgeFailure, BridgeUnreachable
+from mathtyper.bridge import BridgeFailure, BridgeUnreachable, BRIDGE_BASE
 
 
 SEQUENCE_NAME = "MTEqn"
@@ -35,6 +39,9 @@ class NumberedEquation(typing.NamedTuple):
     number: str
     latex: str
     bookmark: str
+
+
+Command = namedtuple("Command", "entry label flow")
 
 
 class CommandError(Exception):
@@ -64,26 +71,65 @@ class ConvertReport:
         return "\n".join(lines)
 
 
-def insert_flow(doc, bridge, writer, numbered=False, settings=None):
-    """Open one editing session and insert the result as a MathType object.
+def _compose(bridge):
+    """One editing session's result, or None when it was cancelled."""
+    return bridge.compose("")
 
-    With `numbered`, the equation is a display equation with a number range
-    field at the right tab stop and a `ZEqnNum` bookmark (ADR 0006); otherwise
-    it lands inline where the user is typing. `settings`, when given, is the
-    `(style, start)` the insert dialog collected; it is stored in the document
-    right before the equation is placed, so the equation is numbered by it and
-    a cancelled session leaves the document untouched.
-    """
-    latex = bridge.compose("")
+
+def insert_inline_equation_flow(doc, bridge, writer):
+    """Open one editing session and insert the result as a MathType object at
+    the caret. A cancelled session leaves the document untouched."""
+    latex = _compose(bridge)
     if latex is None:
         return
-    if settings is not None:
-        writer.write_numbering_settings(doc, settings[0], settings[1])
-    at = writer.insertion_point(doc)
-    if numbered:
-        writer.insert_numbered_equation(doc, bridge, latex, at=at)
+    writer.insert_native_equation(doc, bridge, latex, at=writer.insertion_point(doc))
+
+
+def insert_display_equation_flow(doc, bridge, writer):
+    """Insert the session's result as a display equation: a paragraph of its own,
+    the equation centred. A cancelled session leaves the document untouched."""
+    latex = _compose(bridge)
+    if latex is None:
         return
-    writer.insert_native_equation(doc, bridge, latex, at=at)
+    writer.insert_display_equation(doc, bridge, latex, at=writer.insertion_point(doc))
+
+
+def insert_numbered_flow(doc, bridge, writer, side="right"):
+    """Insert the session's result as a display equation with a number, on the
+    given side. A cancelled session leaves the document untouched."""
+    latex = _compose(bridge)
+    if latex is None:
+        return
+    writer.insert_numbered_equation(doc, bridge, latex, at=writer.insertion_point(doc), side=side)
+
+
+def insert_numbered_right_flow(doc, bridge, writer):
+    """Insert a display equation with its number on the right."""
+    insert_numbered_flow(doc, bridge, writer, side="right")
+
+
+def insert_numbered_left_flow(doc, bridge, writer):
+    """Insert a display equation with its number on the left."""
+    insert_numbered_flow(doc, bridge, writer, side="left")
+
+
+def insert_chapter_break_flow(doc, bridge, writer):
+    """Open a first-level heading at the caret: Writer's chapter list is what
+    the `chapter` and `section` numbering styles restart under."""
+    writer.insert_heading(doc, at=writer.insertion_point(doc), level=1)
+
+
+def insert_section_break_flow(doc, bridge, writer):
+    """Open a second-level heading at the caret (see `insert_chapter_break_flow`)."""
+    writer.insert_heading(doc, at=writer.insertion_point(doc), level=2)
+
+
+def insert_cross_reference_flow(doc, bridge, writer):
+    """Insert a reference to the latest numbered equation at the caret."""
+    bookmark = writer.latest_numbered_equation(doc)
+    if bookmark is None:
+        raise CommandError("文档里还没有带编号的公式，先插入一个右编号或左编号公式，再执行“交叉引用”。")
+    writer.insert_reference(doc, bookmark, at=writer.insertion_point(doc))
 
 
 def insert_reference_flow(doc, bridge, writer, choose):
@@ -103,7 +149,20 @@ def insert_reference_flow(doc, bridge, writer, choose):
     writer.insert_reference(doc, picked.bookmark, at=writer.insertion_point(doc))
 
 
-def edit_flow(doc, bridge, writer):
+def numbering_settings_flow(doc, bridge, writer):
+    """Ask for the numbering style and start value and store them in the document.
+
+    A dismissed dialog changes nothing. The settings apply to equations
+    numbered from now on; existing numbers follow on the next field update.
+    """
+    style, start = writer.read_numbering_settings(doc)
+    chosen = writer.ask_numbering_settings(doc, style, start)
+    if chosen is None:
+        return
+    writer.write_numbering_settings(doc, *chosen)
+
+
+def edit_equation_flow(doc, bridge, writer):
     """Read the selected equation object, reopen the editor, write the result back.
 
     A cancelled session leaves the object untouched. The object's bytes live in
@@ -165,3 +224,210 @@ def _text_of(failure):
     `message`; anything else is its str()."""
     message = getattr(failure, "message", None)
     return message if isinstance(message, str) and message else str(failure)
+
+
+def _selected_latex(doc, bridge, writer, purpose):
+    """The LaTeX of the selected equation object, read through the bridge from
+    the saved document. `purpose` names the command in the messages."""
+    obj = writer.selected_equation(doc)
+    compound = writer.native_equation_bytes(doc, obj)
+    if compound is None:
+        raise CommandError("公式对象要从未保存的文档中读取，请先保存文档再执行“%s”。" % purpose)
+    try:
+        return bridge.equation_of(compound)
+    except BridgeFailure:
+        raise CommandError(
+            "选中的对象不是 mathtype 公式对象，无法执行“%s”。" % purpose) from None
+
+
+def selection_latex(doc, bridge, writer, purpose="转为 LaTeX"):
+    """The LaTeX behind the selection: the selected equation object's stream
+    when one is selected, the selected text otherwise. Blank selections are
+    refused with a message naming `purpose`."""
+    if writer.selected_equation(doc) is not None:
+        return _selected_latex(doc, bridge, writer, purpose)
+    text = writer.selected_text(doc)
+    if text is None or text.strip() == "":
+        raise CommandError("请先选中一个公式对象或 LaTeX 文本，再执行“%s”。" % purpose)
+    return text.strip()
+
+
+def copy_equation_flow(doc, bridge, writer):
+    """Put the selected equation on the system clipboard in every format the
+    bridge writes (MTEF, HTML with MathML and OMML, LaTeX, PNG)."""
+    bridge.clipboard_write(selection_latex(doc, bridge, writer, "复制公式"))
+
+
+def equation_to_latex_flow(doc, bridge, writer):
+    """Replace the selected equation object with its LaTeX source.
+
+    When the selection is LaTeX text already, it is normalised through the
+    bridge instead (the same reading the WPS and Word commands give it)."""
+    obj = writer.selected_equation(doc)
+    if obj is None:
+        latex = selection_latex(doc, bridge, writer, "转为 LaTeX")
+        writer.replace_selection_with_text(doc, bridge.convert(latex.encode("utf-8"), "latex", "latex"))
+        return
+    writer.replace_object_with_text(doc, obj, _selected_latex(doc, bridge, writer, "转为 LaTeX"))
+
+
+def latex_to_equation_flow(doc, bridge, writer):
+    """Replace the selected LaTeX text with a MathType equation object.
+
+    The bridge checks the LaTeX first (a LaTeX-to-LaTeX conversion is the
+    cheapest parse), so an invalid selection stays as it is. A selection that
+    already holds an equation is refused, as on the Word side."""
+    if writer.selected_equation(doc) is not None:
+        raise CommandError("选区已经是公式，不需要转换。")
+    latex = selection_latex(doc, bridge, writer, "转为公式")
+    try:
+        canonical = bridge.convert(latex.encode("utf-8"), "latex", "latex")
+    except BridgeFailure as error:
+        raise CommandError("选中的文本不是合法的 LaTeX，无法转为公式：" + error.message) from None
+    writer.replace_selection_with_equation(doc, bridge, canonical)
+
+
+def toggle_tex_flow(doc, bridge, writer):
+    """TeX toggle: an equation becomes LaTeX, LaTeX becomes an equation."""
+    if writer.selected_equation(doc) is not None:
+        equation_to_latex_flow(doc, bridge, writer)
+        return
+    if (writer.selected_text(doc) or "").strip() == "":
+        raise CommandError("请先选中一个公式对象或 LaTeX 文本，再执行“智能切换”。")
+    latex_to_equation_flow(doc, bridge, writer)
+
+
+def export_png_flow(doc, bridge, writer):
+    """Render the selected equation (object or LaTeX text) and write the PNG
+    next to the document."""
+    latex = selection_latex(doc, bridge, writer, "导出 PNG")
+    png = bridge.render_png(latex)
+    path = _output_path(doc, writer, ".png", "导出 PNG")
+    writer.write_file(path, png)
+    writer.show_message(doc, "已导出 PNG：" + path)
+
+
+def _output_path(doc, writer, suffix, purpose):
+    """Where a result file goes: beside the document. A document that was never
+    saved has no directory for the result, so the user is asked to save first."""
+    path = writer.output_path(doc, suffix)
+    if path is None:
+        raise CommandError("请先保存文档，再执行“%s”。" % purpose)
+    return path
+
+
+def batch_convert_flow(doc, bridge, writer):
+    """Convert every equation in the document to Office native equations.
+
+    The bridge works on a docx copy of the open document and answers with the
+    converted docx, which is written next to the original as `<名>-converted`
+    and opened in a new window; the original stays as it is."""
+    path = _output_path(doc, writer, "-converted.docx", "批量转换")
+    answer = bridge.batch(writer.docx_bytes(doc))
+    if "docx" not in answer:
+        raise CommandError("转换服务没有返回转换后的文档。")
+    report = answer.get("report", {})
+    writer.write_file(path, answer["docx"])
+    writer.open_document(path)
+    writer.show_message(doc, "已转换 %d 个公式，跳过 %d 个，结果：%s"
+                        % (report.get("succeeded", 0), len(report.get("failures", [])), path))
+
+
+def export_html_flow(doc, bridge, writer):
+    """Write the open document as one self-contained HTML page next to it."""
+    path = _output_path(doc, writer, ".html", "导出网页")
+    writer.write_file(path, bridge.export_html(writer.docx_bytes(doc)))
+    writer.show_message(doc, "已导出网页：" + path)
+
+
+def check_service_flow(doc, bridge, writer):
+    """Report whether the local conversion bridge answers."""
+    if not bridge.health():
+        raise CommandError("本地转换服务没有应答（%s）。" % BRIDGE_BASE)
+    writer.show_message(doc, "本地转换服务已启动（%s）。" % BRIDGE_BASE)
+
+
+# The command surface: every command's script entry name, its label in the
+# toolbar and menu, and its flow. The entry module exports the flows under the
+# entry names, and Addons.xcu binds the same names, so this list is what the
+# tests check the other two against. `entry` is the flow's name without `_flow`.
+COMMANDS = [
+    Command("insert_inline_equation", "内联公式", insert_inline_equation_flow),
+    Command("insert_display_equation", "显示公式", insert_display_equation_flow),
+    Command("insert_numbered_right", "右编号公式", insert_numbered_right_flow),
+    Command("insert_numbered_left", "左编号公式", insert_numbered_left_flow),
+    Command("insert_chapter_break", "下一章", insert_chapter_break_flow),
+    Command("insert_section_break", "下一节", insert_section_break_flow),
+    Command("insert_cross_reference", "交叉引用", insert_cross_reference_flow),
+    Command("numbering_settings", "公式编号设置", numbering_settings_flow),
+    Command("edit_equation", "编辑公式", edit_equation_flow),
+    Command("copy_equation", "复制公式", copy_equation_flow),
+    Command("latex_to_equation", "转为公式", latex_to_equation_flow),
+    Command("equation_to_latex", "转为 LaTeX", equation_to_latex_flow),
+    Command("toggle_tex", "智能切换", toggle_tex_flow),
+    Command("export_png", "导出 PNG", export_png_flow),
+    Command("batch_convert", "批量转换…", batch_convert_flow),
+    Command("export_html", "导出网页", export_html_flow),
+    Command("check_service", "检查转换服务", check_service_flow),
+]
+
+# The same commands in their toolbar and menu groups, in order.
+GROUPED_COMMANDS = [
+    ("插入公式", [c for c in COMMANDS[0:4]]),
+    ("编号", [c for c in COMMANDS[4:8]]),
+    ("编辑与转换", [c for c in COMMANDS[8:14]]),
+    ("文档", [c for c in COMMANDS[14:16]]),
+    ("服务", [c for c in COMMANDS[16:17]]),
+]
+
+# Commands only this host offers, after the shared surface in the menu: a Math
+# object has no counterpart in Word or WPS, and the reference picker is a
+# richer alternative to the shared cross-reference.
+HOST_COMMANDS = [
+    Command("convert_document_equations", "转换本文档公式", convert_document_flow),
+    Command("insert_reference", "插入引用", insert_reference_flow),
+]
+
+# English labels for the menu and toolbar, by Chinese label.
+ENGLISH = {
+    "内联公式": "Inline Equation",
+    "显示公式": "Display Equation",
+    "右编号公式": "Right-numbered Equation",
+    "左编号公式": "Left-numbered Equation",
+    "下一章": "Next Chapter",
+    "下一节": "Next Section",
+    "交叉引用": "Cross-reference",
+    "公式编号设置": "Equation Numbering Settings",
+    "编辑公式": "Edit Equation",
+    "复制公式": "Copy Equation",
+    "转为公式": "Convert to Equation",
+    "转为 LaTeX": "Convert to LaTeX",
+    "智能切换": "Toggle TeX",
+    "导出 PNG": "Export PNG",
+    "批量转换…": "Batch Convert…",
+    "导出网页": "Export Web Page",
+    "检查转换服务": "Check Conversion Service",
+    "转换本文档公式": "Convert This Document's Equations",
+    "插入引用": "Insert Reference",
+}
+
+# The icon of each shared entry, the same file the WPS ribbon uses.
+ICONS = {
+    "insert_inline_equation": "insert_inline.png",
+    "insert_display_equation": "insert_display.png",
+    "insert_numbered_right": "insert_numbered_right.png",
+    "insert_numbered_left": "insert_numbered_left.png",
+    "insert_chapter_break": "chapter_break.png",
+    "insert_section_break": "section_break.png",
+    "insert_cross_reference": "cross_reference.png",
+    "numbering_settings": "numbering_settings.png",
+    "edit_equation": "edit_equation.png",
+    "copy_equation": "copy_equation.png",
+    "latex_to_equation": "to_equation.png",
+    "equation_to_latex": "to_latex.png",
+    "toggle_tex": "toggle.png",
+    "export_png": "export_png.png",
+    "batch_convert": "batch_convert.png",
+    "export_html": "export_html.png",
+    "check_service": "check_bridge.png",
+}

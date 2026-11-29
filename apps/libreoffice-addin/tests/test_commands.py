@@ -1,22 +1,43 @@
-"""Unit tests for the insert/edit command orchestration.
+"""Unit tests for the command orchestration.
 
 The UNO document is replaced by a recording fake, so these pin the flow
 logic: cancellation must not touch the document, a non-equation selection
 must fail with a usable message, an unsaved document is saved before its
 object can be read, and the formula must flow bridge -> document in both
-directions. Real UNO behaviour is covered in test_native_equation.py.
+directions. Real UNO behaviour is covered in test_native_equation.py and
+test_command_surface_uno.py.
 """
 
+import base64
 import unittest
 
 from mathtyper.bridge import BridgeFailure, BridgeUnreachable
 from mathtyper.commands import (
+    COMMANDS,
+    ENGLISH,
+    GROUPED_COMMANDS,
+    HOST_COMMANDS,
     CommandError,
     NumberedEquation,
+    batch_convert_flow,
+    check_service_flow,
     convert_document_flow,
-    edit_flow,
-    insert_flow,
+    copy_equation_flow,
+    edit_equation_flow,
+    equation_to_latex_flow,
+    export_html_flow,
+    export_png_flow,
+    insert_chapter_break_flow,
+    insert_cross_reference_flow,
+    insert_display_equation_flow,
+    insert_inline_equation_flow,
+    insert_numbered_flow,
     insert_reference_flow,
+    insert_section_break_flow,
+    latex_to_equation_flow,
+    numbering_settings_flow,
+    selection_latex,
+    toggle_tex_flow,
 )
 
 
@@ -24,7 +45,7 @@ class FakeBridge:
     """Scripted bridge: answers in order, plus a call log."""
 
     def __init__(self, compose_answers=None, equation_answers=None, snippets=None,
-                 equation_errors=None, mathml_answers=None, mathml_errors=None):
+                 equation_errors=None, mathml_answers=None, mathml_errors=None, **overrides):
         self.compose_answers = list(compose_answers or [])
         self.equation_answers = list(equation_answers or [])
         self.equation_errors = list(equation_errors or [])
@@ -35,6 +56,48 @@ class FakeBridge:
         self.equation_calls = []
         self.mathml_calls = []
         self.snippet_calls = []
+        self.png_calls = []
+        self.png_answers = []
+        self.conversions = []
+        self.convert_answers = []
+        self.conversion_error = None
+        self.clipboard_calls = []
+        self.batch_calls = []
+        self.batch_answers = []
+        self.html_calls = []
+        self.html_answers = []
+        self.health_checks = 0
+        self.health_answers = []
+        for name, value in overrides.items():
+            setattr(self, name, value)
+
+    def convert(self, body, from_format, to_format):
+        self.conversions.append((body, from_format, to_format))
+        if self.conversion_error is not None:
+            raise self.conversion_error
+        return self.convert_answers.pop(0)
+
+    def render_png(self, latex):
+        self.png_calls.append(latex)
+        return self.png_answers.pop(0)
+
+    def clipboard_write(self, latex):
+        self.clipboard_calls.append(latex)
+
+    def batch(self, docx_bytes, to="omath", mode="replace"):
+        self.batch_calls.append((docx_bytes, to, mode))
+        answer = self.batch_answers.pop(0)
+        if "docx" in answer:
+            answer = dict(answer, docx=base64.b64decode(answer["docx"]))
+        return answer
+
+    def export_html(self, docx_bytes):
+        self.html_calls.append(docx_bytes)
+        return self.html_answers.pop(0)
+
+    def health(self):
+        self.health_checks += 1
+        return self.health_answers.pop(0) if self.health_answers else True
 
     def compose(self, seed):
         self.compose_calls.append(seed)
@@ -61,13 +124,14 @@ class FakeWriter:
     """Scripted document port with a call log."""
 
     def __init__(self, selected=None, compound=None, location="file:///tmp/doc.odt",
-                 point="cursor", maths=(), mathmls=None):
+                 point="cursor", maths=(), mathmls=None, **overrides):
         self.selected = selected
         self.compound = compound
         self.location = location
         self.point = point
         self.inserted = []
         self.numbered = []
+        self.numbered_sides = []
         self.settings = []
         self.replaced = []
         self.reads = []
@@ -75,6 +139,20 @@ class FakeWriter:
         self.maths = list(maths)
         self.mathmls = dict(mathmls or {})
         self.mathml_reads = []
+        self.headings = []
+        self.texts_replaced = []
+        self.selections_replaced = []
+        self.files = {}
+        self.opened = []
+        self.messages = []
+        self.text = ""
+        self.numbered_list = []
+        self.latest = None
+        self.asked = ("plain", 1)
+        self.stored = None
+        self.docx = b"<docx>"
+        for name, value in overrides.items():
+            setattr(self, name, value)
 
     def selected_equation(self, doc):
         return self.selected
@@ -95,9 +173,54 @@ class FakeWriter:
     def write_numbering_settings(self, doc, style, start):
         self.settings.append((style, start))
 
-    def insert_numbered_equation(self, doc, bridge, latex, at=None):
+    def insert_numbered_equation(self, doc, bridge, latex, at=None, side="right"):
         self.numbered.append((latex, at))
+        self.numbered_sides.append(side)
         return ("new-object", "ZEqnNum000001")
+
+    def selected_text(self, doc):
+        return self.text
+
+    def insert_display_equation(self, doc, bridge, latex, at=None):
+        self.inserted.append(("display", latex, at))
+        return ("new-object", latex)
+
+    def insert_heading(self, doc, at=None, level=1):
+        self.headings.append(level)
+
+    def latest_numbered_equation(self, doc):
+        return self.latest
+
+    def read_numbering_settings(self, doc):
+        return self.stored or ("plain", 1)
+
+    def ask_numbering_settings(self, doc, style, start):
+        return self.asked
+
+    def replace_object_with_text(self, doc, obj, text):
+        self.texts_replaced.append((obj, text))
+
+    def replace_selection_with_text(self, doc, text):
+        self.texts_replaced.append((None, text))
+
+    def replace_selection_with_equation(self, doc, bridge, latex):
+        self.selections_replaced.append(latex)
+        return ("new-object", latex)
+
+    def docx_bytes(self, doc):
+        return self.docx
+
+    def output_path(self, doc, suffix):
+        return "/tmp/doc" + suffix
+
+    def write_file(self, path, data):
+        self.files[path] = data
+
+    def open_document(self, path):
+        self.opened.append(path)
+
+    def show_message(self, doc, text):
+        self.messages.append(text)
 
     def replace_native_equation(self, doc, obj, bridge, latex):
         self.replaced.append((obj, latex))
@@ -120,71 +243,6 @@ class FakeWriter:
 DOC = object()
 OBJ = object()
 COMPOUND = b"\xd0\xcf\x11\xe0" + b"\x00" * 32
-
-
-class InsertFlowTests(unittest.TestCase):
-    def test_a_saved_session_inserts_the_equation_at_the_caret(self):
-        bridge = FakeBridge(compose_answers=["x^2"])
-        writer = FakeWriter(point="caret-range")
-
-        insert_flow(DOC, bridge, writer)
-
-        self.assertEqual(bridge.compose_calls, [""])
-        self.assertEqual(writer.inserted, [("x^2", "caret-range")], "lands where the user is typing")
-
-    def test_a_cancelled_session_inserts_nothing(self):
-        bridge = FakeBridge(compose_answers=[None])
-        writer = FakeWriter()
-
-        insert_flow(DOC, bridge, writer)
-
-        self.assertEqual(bridge.snippet_calls, [])
-        self.assertEqual(writer.inserted, [])
-
-    def test_an_unreachable_bridge_propagates(self):
-        class DeadBridge:
-            def compose(self, seed):
-                raise BridgeUnreachable("本地转换服务未能启动")
-
-        writer = FakeWriter()
-        with self.assertRaises(BridgeUnreachable):
-            insert_flow(DOC, DeadBridge(), writer)
-        self.assertEqual(writer.inserted, [])
-
-    def test_a_numbered_insert_places_a_numbered_equation_instead(self):
-        bridge = FakeBridge(compose_answers=["x^2"])
-        writer = FakeWriter(point="caret-range")
-
-        insert_flow(DOC, bridge, writer, numbered=True)
-
-        self.assertEqual(writer.inserted, [])
-        self.assertEqual(writer.numbered, [("x^2", "caret-range")])
-
-    def test_the_dialog_settings_are_stored_before_the_equation_is_inserted(self):
-        bridge = FakeBridge(compose_answers=["x^2"])
-        writer = FakeWriter(point="caret-range")
-
-        insert_flow(DOC, bridge, writer, numbered=True, settings=("chapter", 1))
-
-        self.assertEqual(writer.settings, [("chapter", 1)])
-        self.assertEqual(writer.numbered, [("x^2", "caret-range")])
-
-    def test_a_cancelled_session_stores_no_settings(self):
-        bridge = FakeBridge(compose_answers=[None])
-        writer = FakeWriter()
-
-        insert_flow(DOC, bridge, writer, numbered=True, settings=("chapter", 1))
-
-        self.assertEqual(writer.settings, [], "the document is untouched when the editor is cancelled")
-        self.assertEqual(writer.numbered, [])
-
-    def test_settings_are_not_touched_when_the_dialog_gives_none(self):
-        bridge = FakeBridge(compose_answers=["x^2"])
-        writer = FakeWriter()
-
-        insert_flow(DOC, bridge, writer)
-
-        self.assertEqual(writer.settings, [])
 
 
 class ReferenceFlowTests(unittest.TestCase):
@@ -232,7 +290,7 @@ class EditFlowTests(unittest.TestCase):
         )
         writer = FakeWriter(selected=OBJ, compound=COMPOUND)
 
-        edit_flow(DOC, bridge, writer)
+        edit_equation_flow(DOC, bridge, writer)
 
         self.assertEqual(writer.reads, [OBJ])
         self.assertEqual(bridge.equation_calls, [COMPOUND])
@@ -244,7 +302,7 @@ class EditFlowTests(unittest.TestCase):
         bridge = FakeBridge(compose_answers=[None], equation_answers=["<mml-old/>"])
         writer = FakeWriter(selected=OBJ, compound=COMPOUND)
 
-        edit_flow(DOC, bridge, writer)
+        edit_equation_flow(DOC, bridge, writer)
 
         self.assertEqual(writer.replaced, [])
 
@@ -253,7 +311,7 @@ class EditFlowTests(unittest.TestCase):
         writer = FakeWriter(selected=OBJ, compound=COMPOUND, location=None)
 
         with self.assertRaises(CommandError) as caught:
-            edit_flow(DOC, bridge, writer)
+            edit_equation_flow(DOC, bridge, writer)
 
         self.assertIn("保存", caught.exception.message)
         self.assertEqual(writer.replaced, [])
@@ -263,7 +321,7 @@ class EditFlowTests(unittest.TestCase):
         writer = FakeWriter(selected=OBJ, compound=b"not-an-equation")
 
         with self.assertRaises(CommandError) as caught:
-            edit_flow(DOC, bridge, writer)
+            edit_equation_flow(DOC, bridge, writer)
 
         self.assertIn("不是 mathtype 公式", caught.exception.message)
         self.assertEqual(writer.replaced, [])
@@ -273,7 +331,7 @@ class EditFlowTests(unittest.TestCase):
         writer = FakeWriter(selected=None)
 
         with self.assertRaises(CommandError) as caught:
-            edit_flow(DOC, bridge, writer)
+            edit_equation_flow(DOC, bridge, writer)
 
         self.assertIn("公式", caught.exception.message)
         self.assertEqual(bridge.equation_calls, [])
@@ -401,6 +459,301 @@ class ConvertReportTests(unittest.TestCase):
         self.assertIn("2", mixed.summary())
         self.assertIn("跳过 1", mixed.summary())
         self.assertIn("公式 2：不支持的构造", mixed.summary())
+
+
+class CommandSurfaceTests(unittest.TestCase):
+    """The 17 commands of ADR 0007, in order, each wired to a flow."""
+
+    def test_the_surface_is_the_seventeen_commands_in_five_groups(self):
+        layout = [(group, [label for _, label, _ in items]) for group, items in GROUPED_COMMANDS]
+        self.assertEqual(layout, [
+            ("插入公式", ["内联公式", "显示公式", "右编号公式", "左编号公式"]),
+            ("编号", ["下一章", "下一节", "交叉引用", "公式编号设置"]),
+            ("编辑与转换", ["编辑公式", "复制公式", "转为公式", "转为 LaTeX", "智能切换", "导出 PNG"]),
+            ("文档", ["批量转换…", "导出网页"]),
+            ("服务", ["检查转换服务"]),
+        ])
+
+    def test_every_command_names_a_flow_and_an_english_label(self):
+        for entry, label, flow in COMMANDS + HOST_COMMANDS:
+            self.assertTrue(callable(flow), entry)
+            self.assertIn(label, ENGLISH, label)
+        for entry, label, flow in COMMANDS:
+            self.assertEqual(entry, flow.__name__.removesuffix("_flow"), label)
+
+    def test_the_host_only_commands_are_not_on_the_shared_surface(self):
+        shared = {command.entry for command in COMMANDS}
+        for command in HOST_COMMANDS:
+            self.assertNotIn(command.entry, shared)
+
+
+class DisplayInsertFlowTests(unittest.TestCase):
+    def test_a_display_equation_owns_a_paragraph_at_the_caret(self):
+        bridge = FakeBridge(compose_answers=["x^2"])
+        writer = FakeWriter(point="caret-range")
+
+        insert_display_equation_flow(DOC, bridge, writer)
+
+        self.assertEqual(writer.inserted, [("display", "x^2", "caret-range")])
+
+    def test_a_cancelled_session_inserts_no_display_equation(self):
+        writer = FakeWriter()
+
+        insert_display_equation_flow(DOC, FakeBridge(compose_answers=[None]), writer)
+
+        self.assertEqual(writer.inserted, [])
+
+    def test_a_numbered_equation_carries_its_side(self):
+        for side in ("right", "left"):
+            with self.subTest(side=side):
+                writer = FakeWriter(point="caret-range")
+
+                insert_numbered_flow(DOC, FakeBridge(compose_answers=["a+b"]), writer, side=side)
+
+                self.assertEqual(writer.numbered, [("a+b", "caret-range")])
+                self.assertEqual(writer.numbered_sides, [side])
+
+    def test_numbering_defaults_to_the_right_side(self):
+        writer = FakeWriter()
+
+        insert_numbered_flow(DOC, FakeBridge(compose_answers=["a+b"]), writer)
+
+        self.assertEqual(writer.numbered, [("a+b", "cursor")])
+        self.assertEqual(writer.numbered_sides, ["right"])
+
+
+class BreakAndReferenceFlowTests(unittest.TestCase):
+    def test_a_chapter_break_opens_a_first_level_heading(self):
+        writer = FakeWriter(point="caret-range")
+
+        insert_chapter_break_flow(DOC, FakeBridge(), writer)
+
+        self.assertEqual(writer.headings, [1])
+
+    def test_a_section_break_opens_a_second_level_heading(self):
+        writer = FakeWriter()
+
+        insert_section_break_flow(DOC, FakeBridge(), writer)
+
+        self.assertEqual(writer.headings, [2])
+
+    def test_a_cross_reference_points_at_the_latest_numbered_equation(self):
+        writer = FakeWriter(latest="ZEqnNum000002", point="caret-range")
+
+        insert_cross_reference_flow(DOC, FakeBridge(), writer)
+
+        self.assertEqual(writer.references, [("ZEqnNum000002", "caret-range")])
+
+    def test_without_a_numbered_equation_the_reference_is_refused(self):
+        writer = FakeWriter(latest=None)
+
+        with self.assertRaises(CommandError) as caught:
+            insert_cross_reference_flow(DOC, FakeBridge(), writer)
+
+        self.assertIn("编号", caught.exception.message)
+        self.assertEqual(writer.references, [])
+
+
+class NumberingSettingsFlowTests(unittest.TestCase):
+    def test_the_chosen_style_and_start_are_stored_in_the_document(self):
+        writer = FakeWriter(stored=("plain", 1), asked=("chapter", 1))
+
+        numbering_settings_flow(DOC, FakeBridge(), writer)
+
+        self.assertEqual(writer.settings, [("chapter", 1)])
+
+    def test_a_dismissed_dialog_changes_nothing(self):
+        writer = FakeWriter(asked=None)
+
+        numbering_settings_flow(DOC, FakeBridge(), writer)
+
+        self.assertEqual(writer.settings, [])
+
+
+class SelectionLatexTests(unittest.TestCase):
+    """The flows that read an equation or LaTeX out of the selection share one
+    source: the selected object's compound file through the bridge, else the
+    selected text."""
+
+    def test_a_selected_object_is_read_through_the_bridge(self):
+        bridge = FakeBridge(equation_answers=["x_1"])
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND, text="ignored")
+
+        self.assertEqual(selection_latex(DOC, bridge, writer), "x_1")
+        self.assertEqual(bridge.equation_calls, [COMPOUND])
+
+    def test_selected_text_is_the_latex_when_no_object_is_selected(self):
+        bridge = FakeBridge()
+        writer = FakeWriter(selected=None, text=" a+b ")
+
+        self.assertEqual(selection_latex(DOC, bridge, writer), "a+b")
+        self.assertEqual(bridge.equation_calls, [])
+
+    def test_an_unsaved_document_is_asked_to_save_first(self):
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND, location=None)
+
+        with self.assertRaises(CommandError) as caught:
+            selection_latex(DOC, FakeBridge(), writer)
+
+        self.assertIn("保存", caught.exception.message)
+
+    def test_an_object_that_is_not_an_equation_is_refused(self):
+        bridge = FakeBridge(equation_errors=[BridgeFailure(400, "nope")])
+        writer = FakeWriter(selected=OBJ, compound=b"chart")
+
+        with self.assertRaises(CommandError) as caught:
+            selection_latex(DOC, bridge, writer)
+
+        self.assertIn("不是 mathtype 公式", caught.exception.message)
+
+    def test_an_empty_selection_is_refused(self):
+        writer = FakeWriter(selected=None, text="  ")
+
+        with self.assertRaises(CommandError) as caught:
+            selection_latex(DOC, FakeBridge(), writer, purpose="复制公式")
+
+        self.assertIn("复制公式", caught.exception.message)
+
+
+class ConversionFlowTests(unittest.TestCase):
+    def test_copy_puts_the_selected_equation_on_the_clipboard(self):
+        bridge = FakeBridge(equation_answers=["\\frac{a}{b}"])
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND)
+
+        copy_equation_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.clipboard_calls, ["\\frac{a}{b}"])
+
+    def test_to_latex_replaces_the_object_with_its_source(self):
+        bridge = FakeBridge(equation_answers=["x^2"])
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND)
+
+        equation_to_latex_flow(DOC, bridge, writer)
+
+        self.assertEqual(writer.texts_replaced, [(OBJ, "x^2")])
+
+    def test_to_equation_checks_the_latex_and_replaces_the_selection(self):
+        bridge = FakeBridge(convert_answers=["a + b"])
+        writer = FakeWriter(selected=None, text="a+b")
+
+        latex_to_equation_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.conversions, [(b"a+b", "latex", "latex")])
+        self.assertEqual(writer.selections_replaced, ["a + b"])
+
+    def test_to_equation_keeps_the_selection_when_the_latex_does_not_parse(self):
+        bridge = FakeBridge()
+        bridge.conversion_error = BridgeFailure(400, "unexpected end of input")
+        writer = FakeWriter(selected=None, text="a+")
+
+        with self.assertRaises(CommandError) as caught:
+            latex_to_equation_flow(DOC, bridge, writer)
+
+        self.assertIn("LaTeX", caught.exception.message)
+        self.assertEqual(writer.selections_replaced, [])
+
+    def test_to_equation_refuses_a_selection_that_already_holds_an_equation(self):
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND)
+
+        with self.assertRaises(CommandError) as caught:
+            latex_to_equation_flow(DOC, FakeBridge(), writer)
+
+        self.assertIn("已经是公式", caught.exception.message)
+
+    def test_toggle_turns_an_equation_into_latex(self):
+        bridge = FakeBridge(equation_answers=["x^2"])
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND)
+
+        toggle_tex_flow(DOC, bridge, writer)
+
+        self.assertEqual(writer.texts_replaced, [(OBJ, "x^2")])
+        self.assertEqual(writer.selections_replaced, [])
+
+    def test_toggle_turns_latex_into_an_equation(self):
+        bridge = FakeBridge(convert_answers=["a + b"])
+        writer = FakeWriter(selected=None, text="a+b")
+
+        toggle_tex_flow(DOC, bridge, writer)
+
+        self.assertEqual(writer.selections_replaced, ["a + b"])
+        self.assertEqual(writer.texts_replaced, [])
+
+    def test_toggle_refuses_an_empty_selection(self):
+        with self.assertRaises(CommandError) as caught:
+            toggle_tex_flow(DOC, FakeBridge(), FakeWriter(selected=None, text=""))
+
+        self.assertIn("智能切换", caught.exception.message)
+
+    def test_export_png_writes_the_rendered_equation_next_to_the_document(self):
+        bridge = FakeBridge(equation_answers=["x^2"], png_answers=[b"PNG"])
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND)
+
+        export_png_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.png_calls, ["x^2"])
+        self.assertEqual(writer.files, {"/tmp/doc.png": b"PNG"})
+        self.assertEqual(writer.messages, ["已导出 PNG：/tmp/doc.png"])
+
+
+class DocumentFlowTests(unittest.TestCase):
+    def test_batch_convert_sends_a_docx_copy_opens_the_result_and_reports(self):
+        bridge = FakeBridge(batch_answers=[{
+            "report": {"total": 3, "succeeded": 2, "failures": [{"index": 2}]},
+            "docx": base64.b64encode(b"CONVERTED").decode(),
+        }])
+        writer = FakeWriter()
+
+        batch_convert_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.batch_calls, [(b"<docx>", "omath", "replace")])
+        self.assertEqual(writer.files, {"/tmp/doc-converted.docx": b"CONVERTED"})
+        self.assertEqual(writer.opened, ["/tmp/doc-converted.docx"])
+        self.assertEqual(writer.messages, ["已转换 2 个公式，跳过 1 个，结果：/tmp/doc-converted.docx"])
+
+    def test_batch_convert_without_a_converted_document_is_refused(self):
+        bridge = FakeBridge(batch_answers=[{"report": {"total": 0, "succeeded": 0, "failures": []}}])
+
+        with self.assertRaises(CommandError):
+            batch_convert_flow(DOC, bridge, FakeWriter())
+
+    def test_export_html_writes_the_page_next_to_the_document(self):
+        bridge = FakeBridge(html_answers=[b"<html/>"])
+        writer = FakeWriter()
+
+        export_html_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.html_calls, [b"<docx>"])
+        self.assertEqual(writer.files, {"/tmp/doc.html": b"<html/>"})
+        self.assertEqual(writer.messages, ["已导出网页：/tmp/doc.html"])
+
+    def test_an_unsaved_document_is_asked_to_save_before_a_document_command(self):
+        writer = FakeWriter()
+        writer.output_path = lambda doc, suffix: None
+
+        with self.assertRaises(CommandError) as caught:
+            export_html_flow(DOC, FakeBridge(html_answers=[b"<html/>"]), writer)
+
+        self.assertIn("保存", caught.exception.message)
+
+
+class ServiceCheckFlowTests(unittest.TestCase):
+    def test_a_running_bridge_is_reported(self):
+        bridge = FakeBridge(health_answers=[True])
+        writer = FakeWriter()
+
+        check_service_flow(DOC, bridge, writer)
+
+        self.assertEqual(writer.messages, ["本地转换服务已启动（http://127.0.0.1:8760）。"])
+
+    def test_a_down_bridge_is_refused_with_a_message_naming_the_address(self):
+        bridge = FakeBridge(health_answers=[False])
+        writer = FakeWriter()
+
+        with self.assertRaises(CommandError) as caught:
+            check_service_flow(DOC, bridge, writer)
+
+        self.assertIn("没有应答", caught.exception.message)
+        self.assertEqual(writer.messages, [])
 
 
 if __name__ == "__main__":

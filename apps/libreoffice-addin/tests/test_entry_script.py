@@ -18,7 +18,7 @@ ADDIN_ROOT = Path(__file__).resolve().parents[1]
 EXTENSION = ADDIN_ROOT / "extension"
 
 INSERT_URL = (
-    "vnd.sun.star.script:mathtyper_addin.py$insert_equation"
+    "vnd.sun.star.script:mathtyper_addin.py$insert_inline_equation"
     "?language=Python&location=user"
 )
 EDIT_URL = (
@@ -70,18 +70,20 @@ class EntryScriptTests(SofficeCase):
         script = self._script(REFERENCE_URL)
         script.invoke((None,), (), ())
 
-    def test_the_urls_name_the_exported_functions(self):
-        # The entry module must export the commands the menu invokes.
-        expected = {"insert_equation", "edit_equation", "convert_document_equations", "insert_reference"}
+    def test_every_command_entry_resolves_through_the_script_provider(self):
+        # The entry module must export, and the provider must resolve, exactly
+        # the commands the toolbar and the menu invoke (ADR 0007): the shared
+        # surface, then the host-only commands.
+        from mathtyper.commands import COMMANDS, HOST_COMMANDS
+
         module = (EXTENSION / "mathtyper_addin.py").read_text(encoding="utf-8")
-        exported = module.split("g_exportedScripts = ", 1)[1]
-        for name in expected:
-            self.assertIn("def %s(" % name, module)
-            self.assertIn(name, exported)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        exported = module.split("COMMAND_ENTRIES = (", 1)[1]
+        for command in COMMANDS + HOST_COMMANDS:
+            url = ("vnd.sun.star.script:mathtyper_addin.py$%s?language=Python&location=user"
+                   % command.entry)
+            self.assertIn("def %s(" % command.entry, module)
+            self.assertIn(command.entry, exported)
+            self.assertIsNotNone(self._script(url), command.entry)
 
 
 class TakeoverInstallerTests(SofficeCase):
@@ -164,3 +166,7 @@ class TakeoverInstallerTests(SofficeCase):
         self._script("install_double_click_takeover").invoke((self._event(self.doc, "OnFocus"),), (), ())
         self._double_click()
         self.assertEqual(self._runs(), before + 1, "two handlers would have run it twice")
+
+
+if __name__ == "__main__":
+    unittest.main()

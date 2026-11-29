@@ -111,7 +111,7 @@ sequenceDiagram
 
 桌面编辑器的工具条是 18 个面板按钮（11 个符号与模板面板、7 个分类面板），每个按钮按下弹出该面板的网格。画布直接编辑并带标尺，画布下方有 LaTeX 输入行与状态栏，另附公式库。桌面编辑器、Word 加载项与 WPS 加载项共用同一份核心。
 
-Word 一侧是原生 COM Ribbon 加载项，只编译于 Windows，提供插入与转换公式的命令。WPS 加载项的命令面是 Word 的子集，含插入、编辑、转 LaTeX、导出 PNG、批量转换、导出网页、编号与交叉引用，纯 JS 资源树，完整加载需要用户在 WPS 界面里做一次性授权。
+Word 一侧是原生 COM Ribbon 加载项，只编译于 Windows。三个加载项共用一套 17 条的命令面（分组、措辞与顺序见 [ADR 0007](adr/0007-addin-command-surface.md)），入口形态随宿主：Word 与 WPS 是功能区标签页，LibreOffice 是工具条加菜单。公式界面只有 `apps/mathtype` 一份实现，加载项经桥拉起同一个可执行文件，不自己造界面。
 
 ## 对象里存了什么
 
@@ -150,6 +150,6 @@ flowchart TB
 | `apps/mathtype` | 桌面编辑器，同一份二进制还提供转换命令行与回环 HTTP 转换接口 |
 | `apps/ole-server` | 嵌入对象服务器：宿主双击激活与保存写回 |
 | `apps/word-addin` | Word 加载项：在文档里插入与转换公式 |
-| `apps/wps-addin` | WPS 加载项：命令面为 Word 的子集，纯 JS 资源树，不是 Rust 包 |
+| `apps/wps-addin` | WPS 加载项：纯 JS 资源树，不是 Rust 包 |
 
 `apps/word-addin` 与 `apps/ole-server` 只在 Windows 编译，Linux 工作区构建时它们是空 crate。
