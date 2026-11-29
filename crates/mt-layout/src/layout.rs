@@ -17,7 +17,7 @@
 
 use std::cell::RefCell;
 
-use mt_core::faces::SYMBOL_RADICAL;
+use mt_core::faces::{SYMBOL_RADICAL, is_integral_sign};
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
     MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Sqrt, Styled, TextRun, is_cjk,
@@ -1359,8 +1359,12 @@ fn layout_scripts(scripts: &Scripts, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         .sup
         .as_ref()
         .map(|node| layout_node(node, &ctx.slot(2).at_level(level).cramped(), 0.0, 0.0));
-    let anchor_sup = base.script_top > ctx.em(TALL_BASE_HEIGHT);
-    attach_scripts(base, sub, sup, anchor_sup, ctx, ox, oy)
+    let anchor = if base.script_top > ctx.em(TALL_BASE_HEIGHT) {
+        Anchor::TallBase
+    } else {
+        Anchor::Scripts
+    };
+    attach_scripts(base, sub, sup, anchor, ctx, ox, oy)
 }
 
 fn layout_limits(limits: &Limits, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
@@ -1424,25 +1428,59 @@ fn layout_big(big: &BigOp, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         )
     } else {
         // The operator is a single glyph drawn larger, not a template, so its scripts stay beside
-        // it where they were.
-        attach_scripts(base, sub, sup, false, ctx, ox, oy)
+        // it. MathType's integral template sets an integral's limits against the ends of the
+        // sign; any other operator keeps its scripts at the script positions.
+        let anchor = match operator_glyph(&big.base) {
+            Some(ch) if is_integral_sign(ch) => Anchor::Edges,
+            _ => Anchor::Scripts,
+        };
+        attach_scripts(base, sub, sup, anchor, ctx, ox, oy)
     }
+}
+
+/// The operator glyph of a large operator's base: the character itself, or the one character of
+/// the row the editor's templates wrap it in.
+fn operator_glyph(base: &Node) -> Option<char> {
+    match base {
+        Node::Char(ch) => Some(ch.ch),
+        Node::Row(row) => match row.as_slice() {
+            [Node::Char(ch)] => Some(ch.ch),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Where a superscript and a subscript sit against their base.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Anchor {
+    /// The superscript is raised by a fixed distance from the baseline and the subscript is
+    /// lowered below the base depth.
+    Scripts,
+    /// As [`Anchor::Scripts`], but a superscript on a base that has grown into a template is
+    /// raised further to clear the base's top.
+    TallBase,
+    /// The superscript's top is level with the base's top and the subscript's bottom with the
+    /// base's bottom, the way MathType's integral template sets an integral's limits against the
+    /// ends of the sign.
+    Edges,
 }
 
 /// Attach a subscript and a superscript beside their base.
 ///
 /// The superscript is raised by a fixed distance from the baseline, half [`SCRIPT_REFERENCE_HEIGHT`]
-/// plus [`SCRIPT_OFFSET`], whatever the base's own extents. With `anchor_sup`, a superscript on a
-/// base that has grown into a template is raised further to clear the base's top by
-/// [`SCRIPT_MIN_GAP`]. The subscript is lowered below the base depth by [`SUBSCRIPT_OFFSET`]. When
-/// both exist the superscript is raised further if it would otherwise collide with the subscript.
+/// plus [`SCRIPT_OFFSET`], whatever the base's own extents. With [`Anchor::TallBase`], a
+/// superscript on a base that has grown into a template is raised further to clear the base's top
+/// by [`SCRIPT_MIN_GAP`]. The subscript is lowered below the base depth by [`SUBSCRIPT_OFFSET`].
+/// When both exist the superscript is raised further if it would otherwise collide with the
+/// subscript. With [`Anchor::Edges`] both limits are placed by the base's own edges instead.
 /// Scripts are laid out one level deeper and start [`SCRIPT_KERN`] after the base; a superscript
 /// starts one more italic correction further, so it clears ink that overhangs the base's advance.
 fn attach_scripts(
     base: Laid,
     sub: Option<Laid>,
     sup: Option<Laid>,
-    anchor_sup: bool,
+    anchor: Anchor,
     ctx: &Ctx,
     ox: f64,
     oy: f64,
@@ -1454,17 +1492,28 @@ fn attach_scripts(
     } else {
         ctx.em(spacing.script_offset)
     };
-    let mut raise = ctx.em(SCRIPT_REFERENCE_HEIGHT) / 2.0 + offset;
-    if anchor_sup {
+    let (mut raise, drop) = if anchor == Anchor::Edges {
+        (
+            sup.as_ref().map_or(0.0, |sup| base.h - sup.h),
+            sub.as_ref().map_or(0.0, |sub| base.d - sub.d),
+        )
+    } else {
+        (
+            ctx.em(SCRIPT_REFERENCE_HEIGHT) / 2.0 + offset,
+            base.d + ctx.em(spacing.subscript_offset),
+        )
+    };
+    if anchor == Anchor::TallBase {
         if let Some(sup) = &sup {
             raise = raise.max(base.script_top + sup.d + ctx.em(spacing.script_min_gap));
         }
     }
-    let drop = base.d + ctx.em(spacing.subscript_offset);
     if let (Some(sub), Some(sup)) = (&sub, &sup) {
-        let needed = sup.d + sub.h + ctx.em(spacing.script_min_gap) - drop;
-        if raise < needed {
-            raise = needed;
+        if anchor != Anchor::Edges {
+            let needed = sup.d + sub.h + ctx.em(spacing.script_min_gap) - drop;
+            if raise < needed {
+                raise = needed;
+            }
         }
     }
 
