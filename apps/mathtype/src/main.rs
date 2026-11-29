@@ -507,100 +507,6 @@ fn detect_format(text: &str) -> Format {
     }
 }
 
-/// The text the input box is holding, and the format to read it as.
-///
-/// A LaTeX command starts with `\` itself, so that backslash is part of the source and is
-/// parsed with it. Markup has no such head, so `\<` marks it: there the `\` says the rest of
-/// the line is MathML or OMML and is the only backslash dropped.
-fn input_source(line: &str) -> Option<(&str, Format)> {
-    let line = line.trim();
-    if line.is_empty() {
-        return None;
-    }
-    match line.strip_prefix('\\') {
-        Some(rest) if rest.starts_with('<') => Some((rest, detect_format(rest))),
-        _ => Some((line, detect_format(line))),
-    }
-}
-
-/// Id of the LaTeX source box. The canvas keys ask it whether the box holds the keyboard.
-fn source_input_id() -> egui::Id {
-    egui::Id::new("latex-source-input")
-}
-
-/// Draw the LaTeX source box; report whether Enter or the button submitted its line.
-///
-/// Characters stay in the box. A submit asks for focus back, so the box is ready for the next
-/// line; the caller clears the text once the commit succeeds.
-fn draw_source_input(ui: &mut egui::Ui, text: &mut String) -> bool {
-    let mut submitted = false;
-    ui.horizontal(|ui| {
-        ui.label("输入");
-        let response = ui.add(
-            egui::TextEdit::singleline(text)
-                .id(source_input_id())
-                .desired_width(520.0)
-                .hint_text("输入 LaTeX；回车或“插入公式”插入到画布"),
-        );
-        let commit = ui.button("插入公式").clicked();
-        let enter = response.lost_focus() && ui.input(|state| state.key_pressed(egui::Key::Enter));
-        if commit || enter {
-            response.request_focus();
-            submitted = true;
-        }
-    });
-    submitted
-}
-
-/// Whether a key event is one the canvas handles and an empty source box has no use for.
-fn is_canvas_key(event: &egui::Event) -> bool {
-    let egui::Event::Key {
-        key,
-        pressed: true,
-        modifiers,
-        ..
-    } = event
-    else {
-        return false;
-    };
-    match key {
-        egui::Key::Backspace
-        | egui::Key::Delete
-        | egui::Key::ArrowLeft
-        | egui::Key::ArrowRight
-        | egui::Key::ArrowUp
-        | egui::Key::ArrowDown
-        | egui::Key::Home
-        | egui::Key::End => true,
-        egui::Key::Z => modifiers.command,
-        _ => false,
-    }
-}
-
-/// Take the key events an empty source box must leave to the canvas.
-///
-/// A focused text edit owns the keyboard, but an empty one has nothing to edit: backspace,
-/// the arrows, Home/End and undo do nothing there. Taking those events before the box sees
-/// them keeps its undo history from restoring a committed line and lets the equation react.
-/// Typed text stays with the box.
-fn take_canvas_keys(ctx: &egui::Context, text: &str) -> Vec<egui::Event> {
-    if !text.is_empty() || !ctx.memory(|memory| memory.has_focus(source_input_id())) {
-        return Vec::new();
-    }
-    ctx.input_mut(|input| {
-        let mut taken = Vec::new();
-        input.events.retain(|event| {
-            if is_canvas_key(event) {
-                taken.push(event.clone());
-                false
-            } else {
-                true
-            }
-        });
-        taken
-    })
-}
-
 /// Take Ctrl+S from the input, wherever the keyboard focus is; saving is the app's shortcut.
 fn take_save_shortcut(ctx: &egui::Context) -> bool {
     ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S))
@@ -664,46 +570,6 @@ fn apply_editor_keys(editor: &mut Editor, events: &[egui::Event]) -> bool {
         }
     }
     changed
-}
-
-/// What committing the held line did.
-enum CommitResult {
-    /// The box was blank.
-    Empty,
-    /// The line went into the equation as this format.
-    Inserted(Format),
-    /// LaTeX did not parse; the line stays in the box.
-    LatexError(ParseFailure),
-    /// Markup did not read; the line stays in the box.
-    MarkupError(String),
-}
-
-/// Commit the held line to the equation at the caret, clearing it only when it inserted.
-fn commit_source(text: &mut String, editor: &mut Editor) -> CommitResult {
-    let Some((source, from)) = input_source(text) else {
-        return CommitResult::Empty;
-    };
-    if from == Format::Latex {
-        return match mt_tex::parse(source) {
-            Ok(math) => {
-                editor.insert_node(math.body);
-                text.clear();
-                CommitResult::Inserted(from)
-            }
-            Err(error) => CommitResult::LatexError(ParseFailure {
-                message: error.message.clone(),
-                offset: error.offset,
-            }),
-        };
-    }
-    match read_math(source.as_bytes(), from) {
-        Ok(math) => {
-            editor.insert_node(math.body);
-            text.clear();
-            CommitResult::Inserted(from)
-        }
-        Err(message) => CommitResult::MarkupError(message),
-    }
 }
 
 /// Read an equation from bytes, reporting parse errors with enough context to fix them.
@@ -923,38 +789,6 @@ fn save_shape_of(bytes: &[u8], format: Format) -> SaveShape {
     }
 }
 
-/// The save format's name, for the status line.
-fn save_shape_name(shape: &SaveShape) -> &'static str {
-    match shape {
-        SaveShape::New => "MathType 公式对象",
-        SaveShape::File {
-            format: Format::Mtef,
-            compound: true,
-            ..
-        } => "MathType 公式对象",
-        SaveShape::File {
-            format: Format::Mtef,
-            ..
-        } => "MathType 公式流",
-        SaveShape::File {
-            format: Format::Latex,
-            ..
-        } => "LaTeX",
-        SaveShape::File {
-            format: Format::MathMl,
-            ..
-        } => "MathML",
-        SaveShape::File {
-            format: Format::Omml,
-            ..
-        } => "OMML",
-        SaveShape::File {
-            format: Format::Svg | Format::Png | Format::Eps,
-            ..
-        } => "图片",
-    }
-}
-
 fn execute(job: Job) -> Result<(), String> {
     let bytes = match (&job.input, &job.input_file) {
         (Some(text), _) => text.clone().into_bytes(),
@@ -979,6 +813,9 @@ fn execute(job: Job) -> Result<(), String> {
     }
 }
 
+/// The category tab the editor opens on: Trig, a middle tab with neighbours on both sides.
+const DEFAULT_CATEGORY: usize = 5;
+
 struct App {
     editor: Editor,
     metrics: FaceMetrics,
@@ -999,16 +836,18 @@ struct App {
     preset_path: String,
     /// Path the library import/export buttons act on.
     library_path: String,
-    /// Display zoom of the canvas; exports keep the preset size.
+    /// Which category tab is showing, as an index into `category_palettes` (Algebra through
+    /// Geometry); the default is Trig, a middle tab, so both neighbours are visible.
+    category: usize,
+    /// Display zoom of the canvas; exports keep the preset size. This MR leaves the field
+    /// at 1.0: the slider that drove it was part of the removed bottom bar, and the canvas
+    /// multiplier returns with the follow-up that re-adds the control to the Size menu.
     zoom: f32,
     /// Ink colour of the equation, on the canvas and in raster exports.
     ink: Color32,
-    /// Text typed into the input box and not yet committed: a LaTeX or markup line that Enter
-    /// or the insert button turns into the equation at the caret. Never the equation's source.
-    tex_input: String,
-    status: String,
-    /// LaTeX parse failure to point at inside the input box: message and byte offset.
-    parse_error: Option<ParseFailure>,
+    /// The last failure, shown once as a message box and then cleared. Successes are
+    /// silent: with no status bar there is nowhere for them to go, and none is needed.
+    error: Option<String>,
     /// True while the exit-confirmation prompt is up.
     exit_prompt: bool,
     /// File the equation is read from and written back to, when opened from a document object.
@@ -1049,14 +888,6 @@ enum SaveShape {
     },
 }
 
-/// A parse failure worth showing where it happened: the message and the byte offset.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ParseFailure {
-    message: String,
-    /// Byte offset into the input the failure came from.
-    offset: usize,
-}
-
 /// One phase of a canvas pointer gesture, as the editor model understands it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PointerPhase {
@@ -1086,14 +917,6 @@ const STYLE_CHOICES: [(MathStyle, &str); 4] = [
     (MathStyle::ScriptScript, "二级小"),
 ];
 
-fn math_style_name(style: MathStyle) -> &'static str {
-    STYLE_CHOICES
-        .iter()
-        .find(|(s, _)| *s == style)
-        .map(|(_, name)| *name)
-        .unwrap_or("?")
-}
-
 /// Apply a font to the selection (or record it for the next keystroke), reporting a math change.
 fn apply_font_choice(editor: &mut Editor, font: Font) -> bool {
     let selected = editor.selection().is_some();
@@ -1111,9 +934,14 @@ fn apply_style_choice(editor: &mut Editor, style: MathStyle) -> bool {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
-        // The editor is a light-surface tool by design: a paper canvas with dark ink, like
-        // MathType's own window, whatever the desktop theme says.
-        cc.egui_ctx.set_visuals(egui::Visuals::light());
+        // The editor takes MathType's own look (manual 6.9, toolbar figure): grey panels,
+        // raised buttons, navy for the one selected thing, white canvas. Fixed to the light
+        // theme whatever the desktop says.
+        cc.egui_ctx.set_theme(egui::ThemePreference::Light);
+        cc.egui_ctx
+            .set_visuals_of(egui::Theme::Light, mathtype_visuals());
+        cc.egui_ctx
+            .style_mut_of(egui::Theme::Light, mathtype_spacing);
         // The canvas paints with egui's Latin Modern stack, so it keeps Latin Modern metrics even
         // though exports and host previews use the MathType letter faces.
         let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("bundled math font must parse");
@@ -1140,14 +968,14 @@ impl App {
             library_query: String::new(),
             preset_path: "preset.ini".to_owned(),
             library_path,
+            // Trig first: a middle tab leaves its neighbours visible.
+            category: DEFAULT_CATEGORY,
             zoom: 1.0,
             ink: cc.egui_ctx.global_style().visuals.text_color(),
-            tex_input: String::new(),
-            status: "在输入框键入 LaTeX 后回车插入；也可点选面板插入模板".to_owned(),
+            error: None,
             path: None,
             dirty: false,
             cancelled: Arc::new(AtomicBool::new(false)),
-            parse_error: None,
             exit_prompt: false,
             web_dialog: false,
             web_docx: String::new(),
@@ -1167,7 +995,9 @@ impl App {
     ) -> Self {
         let mut app = Self::new(cc);
         app.cancelled = cancelled;
-        app.status = match std::fs::read(&path) {
+        // A file that cannot be read or parsed is reported by the message box on the
+        // first frame; the editor still opens, empty.
+        match std::fs::read(&path) {
             Ok(bytes) => {
                 let format = detect_format(&String::from_utf8_lossy(&bytes));
                 match read_math(&bytes, format) {
@@ -1177,13 +1007,12 @@ impl App {
                             app.original_object = Some(bytes);
                         }
                         app.editor.set_math(math);
-                        format!("已打开 {}", path.display())
                     }
-                    Err(message) => format!("{} 无法解析：{message}", path.display()),
+                    Err(message) => app.fail(format!("{} 无法解析：{message}", path.display())),
                 }
             }
-            Err(error) => format!("无法读取 {}：{error}", path.display()),
-        };
+            Err(error) => app.fail(format!("无法读取 {}：{error}", path.display())),
+        }
         app.path = Some(path);
         app
     }
@@ -1206,18 +1035,13 @@ impl App {
         match std::fs::write(&path, &bytes) {
             Ok(()) => {
                 self.dirty = false;
-                self.status = format!(
-                    "已保存到 {}（{}）",
-                    path.display(),
-                    save_shape_name(&self.save_shape)
-                );
                 if matches!(self.save_shape, SaveShape::File { compound: true, .. })
                     && self.original_object.is_none()
                 {
                     self.original_object = Some(bytes);
                 }
             }
-            Err(error) => self.status = format!("保存失败：{error}"),
+            Err(error) => self.fail(format!("保存失败：{error}")),
         }
     }
 
@@ -1230,12 +1054,6 @@ impl App {
         self.preset_index = index;
         self.style = preset.layout_style();
         self.editor.set_typing_font(preset.styles.variable);
-        self.status = format!(
-            "已切换预设「{}」：全号 {}pt，变量 {}，公式将按新字体与字号重新排版",
-            preset.name,
-            preset.sizes.full,
-            font_name(preset.styles.variable)
-        );
     }
 
     /// Read a preset file into the list and switch to it.
@@ -1246,11 +1064,10 @@ impl App {
             .and_then(|text| mt_style_preset::parse(&text).map_err(|error| error.to_string()));
         match read {
             Ok(preset) => {
-                self.status = format!("已导入预设「{}」（{}）", preset.name, path);
                 self.presets.push(preset);
                 self.apply_preset(self.presets.len() - 1);
             }
-            Err(message) => self.status = format!("导入预设失败：{message}"),
+            Err(message) => self.fail(format!("导入预设失败：{message}")),
         }
     }
 
@@ -1259,8 +1076,8 @@ impl App {
         let preset = &self.presets[self.preset_index];
         let path = std::path::PathBuf::from(self.preset_path.trim());
         match std::fs::write(&path, preset.to_text()) {
-            Ok(()) => self.status = format!("已导出预设「{}」到 {}", preset.name, path.display()),
-            Err(error) => self.status = format!("导出预设失败：{error}"),
+            Ok(()) => {}
+            Err(error) => self.fail(format!("导出预设失败：{error}")),
         }
     }
 
@@ -1269,18 +1086,8 @@ impl App {
         let latex = mt_tex::to_latex(self.editor.math());
         self.library.add(&self.library_name, &latex);
         match self.library.save() {
-            Ok(()) => {
-                let name = self
-                    .library
-                    .entries
-                    .last()
-                    .expect("just added")
-                    .name
-                    .clone();
-                self.status = format!("已保存到公式库：{name}");
-                self.library_name.clear();
-            }
-            Err(message) => self.status = format!("公式库保存失败：{message}"),
+            Ok(()) => self.library_name.clear(),
+            Err(message) => self.fail(format!("公式库保存失败：{message}")),
         }
     }
 
@@ -1288,14 +1095,9 @@ impl App {
     fn import_library(&mut self) {
         match library::Library::load(self.library_path.trim()) {
             Ok(loaded) => {
-                self.status = format!(
-                    "已导入公式库（{} 条）：{}",
-                    loaded.entries.len(),
-                    loaded.path.display()
-                );
                 self.library = loaded;
             }
-            Err(error) => self.status = format!("导入公式库失败：{error}"),
+            Err(error) => self.fail(format!("导入公式库失败：{error}")),
         }
     }
 
@@ -1303,8 +1105,8 @@ impl App {
     fn export_library(&mut self) {
         let path = std::path::PathBuf::from(self.library_path.trim());
         match self.library.save_to(&path) {
-            Ok(()) => self.status = format!("公式库已另存到 {}", path.display()),
-            Err(message) => self.status = format!("公式库另存失败：{message}"),
+            Ok(()) => {}
+            Err(message) => self.fail(format!("公式库另存失败：{message}")),
         }
     }
 
@@ -1313,9 +1115,8 @@ impl App {
         match library::insert_entry(&mut self.editor, entry) {
             Ok(()) => {
                 self.dirty = true;
-                self.status = format!("已插入「{}」", entry.name);
             }
-            Err(message) => self.status = format!("插入「{}」失败：{message}", entry.name),
+            Err(message) => self.fail(format!("插入「{}」失败：{message}", entry.name)),
         }
     }
 
@@ -1409,39 +1210,6 @@ impl App {
         }
     }
 
-    /// Commit the line the input box holds, at the caret.
-    ///
-    /// The line is inserted where the caret is rather than replacing the equation. The format
-    /// is recognised from the text itself, so a line of MathML or OMML pasted behind `\<` goes
-    /// in the same way. A LaTeX command keeps its leading backslash, which is part of the
-    /// source. Failures keep their byte offset so the input area can point at the offending
-    /// spot, and leave the line in the box for fixing.
-    fn commit_input(&mut self) {
-        match commit_source(&mut self.tex_input, &mut self.editor) {
-            CommitResult::Empty => {}
-            CommitResult::Inserted(from) => {
-                self.dirty = true;
-                self.parse_error = None;
-                self.status = if from == Format::Latex {
-                    "已插入公式".to_owned()
-                } else {
-                    format!("已插入公式（按 {} 解析）", from.name())
-                };
-            }
-            CommitResult::LatexError(failure) => {
-                self.status = format!(
-                    "LaTeX 解析失败：{}（第 {} 字节处）",
-                    failure.message, failure.offset
-                );
-                self.parse_error = Some(failure);
-            }
-            CommitResult::MarkupError(message) => {
-                self.parse_error = None;
-                self.status = format!("插入失败：{message}");
-            }
-        }
-    }
-
     /// The equation's bytes in `format`, following the active preset.
     ///
     /// A stream export declares the preset as its equation preferences, so a MathType reader
@@ -1468,42 +1236,9 @@ impl App {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes).into_owned();
                 ctx.copy_text(text.clone());
-                self.status = format!("已复制 {}（{} 字节）", format.name(), text.len());
             }
-            Err(message) => self.status = format!("复制失败：{message}"),
+            Err(message) => self.fail(format!("复制失败：{message}")),
         }
-    }
-
-    /// Show what the input box currently holds, before it is committed to the canvas.
-    ///
-    /// The preview reads the same source the commit does, so the two never disagree. LaTeX that
-    /// does not parse yet simply shows nothing; the status line carries the error.
-    fn draw_preview(&self, ui: &mut egui::Ui) {
-        let Some((source, from)) = input_source(&self.tex_input) else {
-            return;
-        };
-        if from != Format::Latex {
-            return;
-        }
-        let Ok(math) = mt_tex::parse(source) else {
-            return;
-        };
-        let mut style = self.style;
-        style.size = style.size.min(16.0);
-        let boxes = layout(&math, &self.metrics, &style);
-        let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), Sense::hover());
-        let painter = ui.painter_at(rect);
-        let origin = Pos2::new(rect.left() + 8.0, rect.center().y);
-        let font_id = |size: f64| FontId::new(size as f32, FontFamily::Name(MATH_FAMILY.into()));
-        draw_boxes(
-            &painter,
-            &boxes,
-            origin,
-            &self.metrics,
-            ui.visuals().weak_text_color(),
-            &font_id,
-        );
     }
 
     /// Write the equation to a file in the requested image format.
@@ -1512,11 +1247,11 @@ impl App {
             Ok(bytes) => {
                 let path = format!("equation.{}", format.name());
                 match std::fs::write(&path, &bytes) {
-                    Ok(()) => self.status = format!("已写出 {path}（{} 字节）", bytes.len()),
-                    Err(error) => self.status = format!("写出 {path} 失败：{error}"),
+                    Ok(()) => {}
+                    Err(error) => self.fail(format!("写出 {path} 失败：{error}")),
                 }
             }
-            Err(message) => self.status = format!("导出失败：{message}"),
+            Err(message) => self.fail(format!("导出失败：{message}")),
         }
     }
 
@@ -1530,8 +1265,6 @@ impl App {
         if route.save {
             self.save();
         }
-        // A focused text field owns the rest while it has text to edit. An empty source box
-        // hands its shortcuts to the canvas through `take_canvas_keys` before it is drawn.
         if !route.equation {
             return;
         }
@@ -1547,6 +1280,60 @@ impl App {
     /// The layout style the canvas draws with, zoom included.
     fn canvas_style(&self) -> LayoutStyle {
         zoomed_style(&self.style, self.zoom)
+    }
+
+    /// Record a failure for the message box. Successes never come through here.
+    fn fail(&mut self, message: String) {
+        self.error = Some(message);
+    }
+
+    /// The last failure as a message box, in the manner of a Win32 error dialog: one block of
+    /// text and an OK button. egui windows are not modal, so the rest of the window stays
+    /// alive behind it; the box simply stays until dismissed.
+    fn show_error(&mut self, ctx: &egui::Context) {
+        let Some(message) = self.error.clone() else {
+            return;
+        };
+        egui::Window::new("mathtype-rs")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_width(300.0);
+                ui.add_space(6.0);
+                ui.label(&message);
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    if ui.button("确定").clicked() {
+                        self.error = None;
+                    }
+                });
+            });
+    }
+
+    /// One palette button with its popup grid; answers the entry chosen in it, if any.
+    fn palette_popup(
+        &self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        chosen: Option<PaletteItem>,
+    ) -> Option<PaletteItem> {
+        let mut chosen = chosen;
+        let response = palette_button(ui, palette, &self.metrics);
+        let popup = egui::Popup::from_toggle_button_response(&response).gap(4.0);
+        // Laying a grid out is real work; only the open popup needs it done.
+        if popup.is_open() {
+            let rows = palette_rows(
+                std::slice::from_ref(palette),
+                Pos2::ZERO,
+                PALETTE_POPUP_WIDTH,
+                PALETTE_ROW_GAP,
+            );
+            popup.show(|ui| {
+                chosen = draw_palette_rows(ui, &rows, &self.metrics);
+            });
+        }
+        chosen
     }
 
     /// Draw the insertion point where the caret currently sits.
@@ -1629,7 +1416,7 @@ impl App {
             });
     }
 
-    /// Runs the export named in the dialog; the status line carries the outcome.
+    /// Runs the export named in the dialog; the outcome is reported in a message box.
     fn run_web_export(&mut self) {
         let input = std::path::PathBuf::from(self.web_docx.trim());
         let outdir = self.web_out.trim().to_owned();
@@ -1650,11 +1437,10 @@ impl App {
             mt_html::export_files(&document, &mt_html::Options::default(), &outdir)
         })();
         match result {
-            Ok(page) => {
-                self.status = format!("已导出 {}", page.display());
+            Ok(_) => {
                 self.web_dialog = false;
             }
-            Err(message) => self.status = format!("导出网页失败：{message}"),
+            Err(message) => self.fail(format!("导出网页失败：{message}")),
         }
     }
 
@@ -1696,7 +1482,7 @@ impl App {
                 self.exit_prompt = false;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
-            // A failed save keeps the prompt up; the status bar says why.
+            // A failed save keeps the prompt up; the message box says why.
         } else if discard {
             self.discard_changes(ctx);
         }
@@ -1742,7 +1528,7 @@ impl App {
             close = true;
             self.save();
         } else if do_save {
-            self.status = "请填写保存路径。".to_owned();
+            self.fail("请填写保存路径。".to_owned());
         }
         if close {
             self.save_prompt = false;
@@ -1752,6 +1538,7 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show_error(ui.ctx());
         // Closing asks before unsaved work is lost, in a standalone session and in a hand-off one
         // alike. The prompt is the only way out while it is up, so another close request cannot
         // skip it.
@@ -1774,11 +1561,15 @@ impl eframe::App for App {
         }
         egui::Panel::top("toolbar").show(ui, |ui| {
             // Commands are filed the way MathType files them, so a command's place says what it
-            // does: the toolbar keeps only the few that are reached for constantly, each with its
-            // explanation on hover, and the status bar at the bottom says what is being typed.
+            // does: the toolbar keeps only the few that are reached for constantly, each with
+            // its explanation on hover.
             ui.horizontal_wrapped(|ui| {
                 ui.menu_button("文件", |ui| {
-                    if ui.button("保存").on_hover_text("写入公式文件（Ctrl+S）").clicked() {
+                    if ui
+                        .button("保存")
+                        .on_hover_text("写入公式文件（Ctrl+S）")
+                        .clicked()
+                    {
                         self.save();
                         ui.close();
                     }
@@ -1822,11 +1613,11 @@ impl eframe::App for App {
                         .clicked()
                     {
                         match clipboard::payload(self.editor.math()) {
-                            Ok(payload) => match clipboard::copy(self.editor.math()) {
-                                Ok(()) => self.status = format!("已复制（LaTeX：{}）", payload.latex),
-                                Err(message) => self.status = format!("复制失败：{message}"),
+                            Ok(_) => match clipboard::copy(self.editor.math()) {
+                                Ok(()) => {}
+                                Err(message) => self.fail(format!("复制失败：{message}")),
                             },
-                            Err(message) => self.status = format!("复制失败：{message}"),
+                            Err(message) => self.fail(format!("复制失败：{message}")),
                         }
                         ui.close();
                     }
@@ -1840,9 +1631,8 @@ impl eframe::App for App {
                                 self.editor.set_math(math);
                                 self.dirty = true;
                                 self.save_shape = SaveShape::New;
-                                self.status = "已从剪贴板粘贴".to_owned();
                             }
-                            Err(message) => self.status = format!("粘贴失败：{message}"),
+                            Err(message) => self.fail(format!("粘贴失败：{message}")),
                         }
                         ui.close();
                     }
@@ -1883,6 +1673,12 @@ impl eframe::App for App {
                             ui.close();
                         }
                     }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("颜色");
+                        ui.color_edit_button_srgba(&mut self.ink)
+                            .on_hover_text("公式的颜色；画布与 PNG、EPS 导出跟着变");
+                    });
                 });
                 ui.menu_button("大小", |ui| {
                     let shown = self.editor.typing_style();
@@ -1906,8 +1702,11 @@ impl eframe::App for App {
                 });
                 ui.menu_button("预置", |ui| {
                     let shown = self.presets[self.preset_index].name.clone();
-                    let names: Vec<String> =
-                        self.presets.iter().map(|preset| preset.name.clone()).collect();
+                    let names: Vec<String> = self
+                        .presets
+                        .iter()
+                        .map(|preset| preset.name.clone())
+                        .collect();
                     for (index, name) in names.into_iter().enumerate() {
                         if ui
                             .selectable_label(shown == name, name)
@@ -1942,9 +1741,6 @@ impl eframe::App for App {
                         .on_hover_text("直接敲字符即入公式；\\ 开头写 LaTeX，回车插入")
                         .clicked()
                     {
-                        self.status =
-                            "直接敲字符即入公式；\\ 开头为 LaTeX，回车或「插入公式」插到光标处"
-                                .to_owned();
                         ui.close();
                     }
                     if ui
@@ -1952,9 +1748,6 @@ impl eframe::App for App {
                         .on_hover_text("在槽位（分母、指数、括号内…）之间移动")
                         .clicked()
                     {
-                        self.status =
-                            "左右键在项间移动并进出槽位，上下键在同一构造的上下槽之间移动，Tab 跳到下一个槽位"
-                                .to_owned();
                         ui.close();
                     }
                     if ui
@@ -1962,9 +1755,6 @@ impl eframe::App for App {
                         .on_hover_text("点面板按钮展开同类条目")
                         .clicked()
                     {
-                        self.status =
-                            "工具栏每个按钮是一个面板，点开就是该类的全部符号与模板，点条目即插到光标处"
-                                .to_owned();
                         ui.close();
                     }
                 });
@@ -1983,67 +1773,54 @@ impl eframe::App for App {
                 {
                     self.editor.redo();
                 }
-                ui.separator();
-                let shown_font = current_font(&self.editor);
-                for (font, name) in FONT_CHOICES {
-                    if ui
-                        .selectable_label(shown_font == font, name)
-                        .on_hover_text("字体：选中则改选区，否则用于下一个字符")
-                        .clicked()
-                    {
-                        self.dirty |= apply_font_choice(&mut self.editor, font);
-                    }
+                // Font and colour live in the Style menu, size in the Size menu; save is
+                // File > Save or Ctrl+S. The top bar keeps only the commands.
+            });
+            ui.separator();
+            // The toolbar is MathType's (manual 6.9, 8.6.1): two rows of palette buttons, each
+            // button showing a few of the glyphs its palette holds; under them a strip of tabs
+            // naming the categories; under the selected tab, that category's entries as one
+            // large bar. A palette button opens its grid in a popup.
+            let mut chosen = None;
+            let (symbol_palettes, template_palettes) = split_palettes(palettes());
+            ui.horizontal_wrapped(|ui| {
+                for palette in symbol_palettes {
+                    chosen = self.palette_popup(ui, palette, chosen);
                 }
-                ui.separator();
-                let shown_style = self.editor.typing_style();
-                for (style, name) in STYLE_CHOICES {
-                    if ui
-                        .selectable_label(shown_style == Some(style), name)
-                        .on_hover_text("尺寸档：标准 / 文本 / 一级脚本 / 二级脚本")
-                        .clicked()
-                    {
-                        self.dirty |= apply_style_choice(&mut self.editor, style);
-                    }
-                }
-                ui.separator();
-                ui.add(
-                    egui::Slider::new(&mut self.style.size, 8.0..=48.0)
-                        .text("显示字号")
-                        .fixed_decimals(0),
-                )
-                .on_hover_text("编辑区与导出使用的字号（磅）");
-                if ui
-                    .button("保存")
-                    .on_hover_text("写入公式文件（Ctrl+S）")
-                    .clicked()
-                {
-                    self.save();
+            });
+            ui.horizontal_wrapped(|ui| {
+                for palette in template_palettes {
+                    chosen = self.palette_popup(ui, palette, chosen);
                 }
             });
             ui.separator();
-            // One compact bar replaces the wall: every palette, constant or category, is a
-            // small button that opens its grid in a popup, the way MathType keeps all its
-            // palettes one click away without devoting half the window to them. The grid
-            // stays one click deep; clicking outside the popup closes it.
-            let mut chosen = None;
+            // Tabs: Algebra, Derivs, Statistics, Matrices, Sets, Trig, Geometry, the seven
+            // category palettes. The selected one is navy with white text.
             ui.horizontal_wrapped(|ui| {
-                for palette in palettes().iter().chain(category_palettes().iter()) {
-                    let response = ui.button(palette.short).on_hover_text(palette.name);
-                    let popup = egui::Popup::from_toggle_button_response(&response).gap(4.0);
-                    // Laying a grid out is real work; only the open popup needs it done.
-                    if popup.is_open() {
-                        let rows = palette_rows(
-                            std::slice::from_ref(palette),
-                            Pos2::ZERO,
-                            PALETTE_POPUP_WIDTH,
-                            PALETTE_ROW_GAP,
-                        );
-                        popup.show(|ui| {
-                            chosen = draw_palette_rows(ui, &rows, &self.metrics);
-                        });
+                for (index, palette) in category_palettes().iter().enumerate() {
+                    if mathtype_tab(ui, palette.name, self.category == index).clicked() {
+                        self.category = index;
                     }
                 }
             });
+            let categories = category_palettes();
+            let category = &categories[self.category.min(categories.len() - 1)];
+            let category_rows = palette_rows(
+                std::slice::from_ref(category),
+                Pos2::ZERO,
+                ui.available_width(),
+                PALETTE_ROW_GAP,
+            );
+            let category_height = palette_rows_height(&category_rows);
+            let mut chosen_category = None;
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), category_height + 4.0),
+                egui::Layout::left_to_right(egui::Align::Min),
+                |ui| {
+                    chosen_category = draw_palette_rows(ui, &category_rows, &self.metrics);
+                },
+            );
+            chosen = chosen.or(chosen_category);
             if let Some(item) = chosen {
                 self.apply_palette_item(item);
             }
@@ -2057,84 +1834,17 @@ impl eframe::App for App {
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
-            // Bottom-up: the footer claims its natural height first, the canvas then takes whatever
-            // is left, so neither depends on a hand-computed height.
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                // The status bar sits at the very bottom, the way MathType's does: what the next
-                // keystroke will be set in, the display size, and the last thing the editor did.
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label(style_status(&self.editor));
-                    ui.separator();
-                    ui.label(format!("显示字号 {:.0} pt", self.style.size));
-                    ui.separator();
-                    ui.label(&self.status);
-                });
-                // The bottom bar keeps the three display settings MathType keeps under the
-                // canvas: the preset, the zoom, and the ink colour.
-                ui.horizontal(|ui| {
-                    ui.label("样式");
-                    let names: Vec<String> = self
-                        .presets
-                        .iter()
-                        .map(|preset| preset.name.clone())
-                        .collect();
-                    let mut pick = None;
-                    egui::ComboBox::from_id_salt("bottom-preset")
-                        .selected_text(names.get(self.preset_index).cloned().unwrap_or_default())
-                        .show_ui(ui, |ui| {
-                            for (index, name) in names.iter().enumerate() {
-                                if ui
-                                    .selectable_label(self.preset_index == index, name)
-                                    .clicked()
-                                {
-                                    pick = Some(index);
-                                }
-                            }
-                        });
-                    if let Some(index) = pick {
-                        self.apply_preset(index);
-                    }
-                    ui.separator();
-                    ui.add(
-                        egui::Slider::new(&mut self.zoom, 0.5..=3.0)
-                            .text("缩放")
-                            .fixed_decimals(2),
-                    )
-                    .on_hover_text("画布的显示倍率；导出的字号仍取显示字号");
-                    ui.separator();
-                    ui.label("颜色");
-                    ui.color_edit_button_srgba(&mut self.ink)
-                        .on_hover_text("公式的颜色；画布与 PNG、EPS 导出跟着变");
-                });
-                if let Some(failure) = &self.parse_error {
-                    let marker = error_marker(&self.tex_input, failure.offset);
-                    ui.monospace(
-                        egui::RichText::new(marker)
-                            .color(ui.visuals().error_fg_color)
-                            .family(egui::FontFamily::Monospace),
-                    );
-                }
-                // The box holds its line until it is committed, so what is typed stays visible
-                // and editable. While it is empty it has nothing to edit: its shortcuts go to
-                // the equation before the widget sees them.
-                let keys = take_canvas_keys(ui.ctx(), &self.tex_input);
-                self.apply_events(&keys);
-                if draw_source_input(ui, &mut self.tex_input) {
-                    self.commit_input();
-                }
-                self.draw_preview(ui);
-                ui.separator();
-
+            // The canvas is all this panel holds: the settings are in the Style and Size
+            // menus, the LaTeX input is the file hand-off (the add-in) or the clipboard, and
+            // failures speak in a message box.
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 let (rect, response) =
                     ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
                 let painter = ui.painter_at(rect);
-                painter.rect_stroke(
-                    rect,
-                    0.0,
-                    Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-                    egui::StrokeKind::Inside,
-                );
+                // The equation area is a white sheet set into the grey frame, with a sunken
+                // edge: grey everywhere except where the ink goes.
+                painter.rect_filled(rect, 0.0, MT_PAPER);
+                paint_bevel(&painter, rect, MT_SHADOW, MT_LIGHT);
                 // The ruler takes the top edge of the canvas; the equation is drawn in what is
                 // left, so the two never sit on top of one another.
                 let plot =
@@ -2193,6 +1903,112 @@ impl eframe::App for App {
 const MAX_HIT_COST: f32 = 600.0;
 
 /// Height of the ruler the canvas wears along its top edge.
+/// The classic Windows control colour: the grey every MathType panel, button and bar is
+/// painted in. Measured from the MathType 6.9 manual's toolbar figure.
+const MT_FACE: egui::Color32 = egui::Color32::from_rgb(192, 192, 192);
+/// The lit edge of a raised button (top and left).
+const MT_LIGHT: egui::Color32 = egui::Color32::from_rgb(255, 255, 255);
+/// The dark edge (bottom and right) and the sunken rule between bars.
+const MT_SHADOW: egui::Color32 = egui::Color32::from_rgb(128, 128, 128);
+/// The one accent: classic navy, for the selected tab and the selection.
+const MT_NAVY: egui::Color32 = egui::Color32::from_rgb(0, 0, 128);
+/// The equation canvas: a white sheet set into the grey frame.
+const MT_PAPER: egui::Color32 = egui::Color32::WHITE;
+
+/// The MathType look, taken from the toolbar figure in MathType 6.9 for Windows (manual
+/// p. 241): every bar sits on the same #C0C0C0, buttons are lit top-left and shadowed
+/// bottom-right, the active tab is navy with white text, and nothing else is coloured.
+fn mathtype_visuals() -> egui::Visuals {
+    let mut visuals = egui::Visuals::light();
+    visuals.override_text_color = Some(egui::Color32::BLACK);
+    visuals.panel_fill = MT_FACE;
+    visuals.window_fill = MT_FACE;
+    visuals.window_stroke = egui::Stroke::new(1.0, MT_SHADOW);
+    visuals.extreme_bg_color = MT_PAPER;
+    visuals.faint_bg_color = MT_FACE;
+    visuals.selection.bg_fill = egui::Color32::from_black_alpha(40);
+    visuals.selection.stroke.color = MT_NAVY;
+    visuals.hyperlink_color = MT_NAVY;
+    visuals.error_fg_color = egui::Color32::from_rgb(128, 0, 0);
+    visuals.warn_fg_color = egui::Color32::from_rgb(128, 0, 0);
+
+    let template = visuals.widgets.inactive;
+    let raised = |fill, edge| {
+        let mut widget = template;
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke = egui::Stroke::new(1.0, edge);
+        widget.fg_stroke = egui::Stroke::new(1.0, egui::Color32::BLACK);
+        widget
+    };
+    // Frames and separators: flat grey with a sunken rule.
+    let mut flat = template;
+    flat.bg_fill = MT_FACE;
+    flat.weak_bg_fill = MT_FACE;
+    flat.bg_stroke = egui::Stroke::new(1.0, MT_SHADOW);
+    flat.fg_stroke = egui::Stroke::new(1.0, egui::Color32::BLACK);
+    visuals.widgets.noninteractive = flat;
+    // A button at rest is raised (lit edge); pressed is sunken (shadow edge), the whole
+    // feedback a classic button gives; hovered is a touch lighter.
+    visuals.widgets.inactive = raised(MT_FACE, MT_LIGHT);
+    visuals.widgets.hovered = raised(egui::Color32::from_rgb(208, 208, 208), MT_LIGHT);
+    visuals.widgets.active = raised(MT_FACE, MT_SHADOW);
+    visuals
+}
+
+/// Spacing and shapes to go with the look: square corners, tight spacing, so the bars read
+/// as rows of fixed-size buttons the way MathType's do.
+fn mathtype_spacing(style: &mut egui::Style) {
+    style.spacing.item_spacing = egui::vec2(3.0, 3.0);
+    style.spacing.button_padding = egui::vec2(4.0, 2.0);
+    style.spacing.menu_margin = egui::Margin::same(2);
+    style.spacing.indent = 12.0;
+    for radius in [
+        &mut style.visuals.window_corner_radius,
+        &mut style.visuals.menu_corner_radius,
+        &mut style.visuals.widgets.noninteractive.corner_radius,
+        &mut style.visuals.widgets.inactive.corner_radius,
+        &mut style.visuals.widgets.hovered.corner_radius,
+        &mut style.visuals.widgets.active.corner_radius,
+        &mut style.visuals.widgets.open.corner_radius,
+    ] {
+        *radius = egui::CornerRadius::ZERO;
+    }
+    style.visuals.widgets.open.weak_bg_fill = MT_FACE;
+}
+
+/// A tab of the category strip, as MathType draws it: the selected one navy with white text,
+/// the rest flat grey with a shadow edge.
+fn mathtype_tab(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
+    let (fill, text, edge) = if selected {
+        (MT_NAVY, egui::Color32::WHITE, MT_NAVY)
+    } else {
+        (MT_FACE, egui::Color32::BLACK, MT_SHADOW)
+    };
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).color(text))
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, edge)),
+    )
+}
+
+/// A two-tone 1 px bevel: `edge` along the top and left, `opposite` along bottom and right.
+fn paint_bevel(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    edge: egui::Color32,
+    opposite: egui::Color32,
+) {
+    let tl = rect.min;
+    let tr = Pos2::new(rect.right(), rect.top());
+    let bl = Pos2::new(rect.left(), rect.bottom());
+    let br = rect.max;
+    painter.line_segment([tl, tr], Stroke::new(1.0, edge));
+    painter.line_segment([tl, bl], Stroke::new(1.0, edge));
+    painter.line_segment([tr, br], Stroke::new(1.0, opposite));
+    painter.line_segment([bl, br], Stroke::new(1.0, opposite));
+}
+
 const RULER_HEIGHT: f32 = 18.0;
 /// Spaces between two minor ruler ticks, in points.
 const RULER_MINOR: f32 = 10.0;
@@ -2247,8 +2063,77 @@ fn draw_ruler(painter: &egui::Painter, rect: Rect, visuals: &egui::Visuals) {
     }
 }
 
-/// One palette entry drawn inside `cell`: a symbol draws its own glyph, a template is laid out
-/// with its empty slots and scaled down to fit, and an explicit space keeps its name.
+/// Split the palettes the way MathType's two rows do: the first row holds symbols (single
+/// characters a click inserts), the second holds templates (structures with slots). A palette
+/// is a template palette when any of its entries is a template.
+fn split_palettes(all: &[Palette]) -> (Vec<&Palette>, Vec<&Palette>) {
+    let is_template = |palette: &Palette| {
+        palette.columns.iter().any(|column| {
+            column
+                .iter()
+                .any(|item| matches!(item, PaletteItem::Template(_)))
+        })
+    };
+    let mut symbols = Vec::new();
+    let mut templates = Vec::new();
+    for palette in all {
+        if is_template(palette) {
+            templates.push(palette);
+        } else {
+            symbols.push(palette);
+        }
+    }
+    (symbols, templates)
+}
+
+/// A palette button the way MathType draws one: a raised square showing two of the palette's
+/// entries side by side in the math font. Hovering names the palette; pressing opens the grid.
+fn palette_button(ui: &mut egui::Ui, palette: &Palette, metrics: &FaceMetrics) -> egui::Response {
+    // Two glyphs side by side is what reads at this size; three would crowd.
+    const SHOWN: usize = 2;
+    const CELL: f32 = 26.0;
+    let shown: Vec<PaletteItem> = palette
+        .columns
+        .iter()
+        .flat_map(|column| column.iter().copied())
+        .take(SHOWN)
+        .collect();
+    let width = shown.len() as f32 * CELL + 8.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact(&response);
+        let pressed = response.is_pointer_button_down_on();
+        ui.painter().rect_filled(rect, 0.0, MT_FACE);
+        // Raised at rest, sunken while pressed: the classic button's only feedback.
+        if pressed {
+            paint_bevel(ui.painter(), rect, MT_SHADOW, MT_LIGHT);
+        } else {
+            paint_bevel(ui.painter(), rect, MT_LIGHT, MT_SHADOW);
+        }
+        let cell_width = (rect.width() - 8.0) / shown.len().max(1) as f32;
+        for (index, item) in shown.iter().enumerate() {
+            let cell = egui::Rect::from_min_max(
+                Pos2::new(
+                    rect.left() + 4.0 + index as f32 * cell_width,
+                    rect.top() + 3.0,
+                ),
+                Pos2::new(
+                    rect.left() + 4.0 + (index + 1) as f32 * cell_width,
+                    rect.bottom() - 3.0,
+                ),
+            );
+            draw_palette_item(
+                &ui.painter().with_clip_rect(rect),
+                cell,
+                *item,
+                metrics,
+                visuals.text_color(),
+            );
+        }
+    }
+    response.on_hover_text(palette.name)
+}
+
 fn draw_palette_item(
     painter: &egui::Painter,
     cell: egui::Rect,
@@ -2495,20 +2380,6 @@ fn apply_pointer(
     }
 }
 
-/// The failing line of `text` with a caret under byte `offset`, for the status area.
-fn error_marker(text: &str, offset: usize) -> String {
-    let mut consumed = 0;
-    for line in text.lines() {
-        let end = consumed + line.len();
-        if offset <= end {
-            let column = text[consumed..offset.min(end)].chars().count();
-            return format!("{line}\n{:<width$}^", "", width = column);
-        }
-        consumed = end + 1;
-    }
-    text.to_owned()
-}
-
 /// Explicit font of a node, when it carries one.
 fn node_font(node: &mt_core::Node) -> Option<Font> {
     match node {
@@ -2537,20 +2408,6 @@ fn font_name(font: Font) -> &'static str {
         .find(|(f, _)| *f == font)
         .map(|(_, name)| *name)
         .unwrap_or("其他字体")
-}
-
-/// One-line style state for the status area: what a style command will act on.
-fn style_status(editor: &Editor) -> String {
-    let scope = if editor.selection().is_some() {
-        "选区"
-    } else {
-        "输入"
-    };
-    let style = editor.typing_style().map(math_style_name).unwrap_or("继承");
-    format!(
-        "{scope}样式：字体 {}，字号 {style}",
-        font_name(current_font(editor))
-    )
 }
 
 /// One-line preset summary for the side panel.
@@ -3146,97 +3003,6 @@ mod tests {
         assert!(latex.contains("scriptstyle"), "{latex}");
     }
 
-    #[test]
-    fn style_status_names_the_font_and_scope() {
-        let editor = Editor::new();
-        assert!(
-            style_status(&editor).contains("输入"),
-            "{}",
-            style_status(&editor)
-        );
-        assert!(
-            style_status(&editor).contains("变量体"),
-            "{}",
-            style_status(&editor)
-        );
-    }
-
-    #[test]
-    fn error_marker_points_at_the_offending_byte() {
-        let marker = error_marker("a + \\bad{", 8);
-        let mut lines = marker.lines();
-        assert_eq!(lines.next(), Some("a + \\bad{"));
-        assert_eq!(lines.next(), Some("        ^"), "caret sits under byte 8");
-        // Offsets on later lines indent the caret accordingly.
-        let marker = error_marker("x + y\n\\sqrt{", 8);
-        assert_eq!(
-            marker.lines().nth(1),
-            Some("  ^"),
-            "byte 8 is column 2 of line 2"
-        );
-    }
-
-    #[test]
-    fn a_command_at_the_head_of_the_input_keeps_its_backslash() {
-        let (source, format) = input_source(r"\frac{a}{b}").expect("a held line has a source");
-        assert_eq!(source, r"\frac{a}{b}");
-        assert_eq!(format, Format::Latex);
-        let math = mt_tex::parse(source).expect("parses");
-        assert!(
-            matches!(&math.body, Node::Row(row) if row.iter().any(|node| matches!(node, Node::Frac(_)))),
-            "a fraction, not six letters: {:?}",
-            math.body
-        );
-    }
-
-    #[test]
-    fn commands_other_than_frac_keep_their_backslash_too() {
-        for line in [r"\sqrt{x}", r"\alpha", r"\sum x"] {
-            let (source, format) = input_source(line).expect("a held line has a source");
-            assert_eq!(source, line);
-            assert_eq!(format, Format::Latex);
-            assert!(mt_tex::parse(source).is_ok(), "{line} parses");
-        }
-    }
-
-    #[test]
-    fn a_backslash_before_the_angle_bracket_only_marks_markup() {
-        let (source, format) = input_source(r"\<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>")
-            .expect("a held line has a source");
-        assert_eq!(source, "<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>");
-        assert_eq!(format, Format::MathMl);
-        assert!(read_math(source.as_bytes(), format).is_ok(), "MathML reads");
-        let (source, format) = input_source(r"\<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>")
-            .expect("a held line has a source");
-        assert_eq!(source, "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>");
-        assert_eq!(format, Format::Omml);
-        assert!(read_math(source.as_bytes(), format).is_ok(), "OMML reads");
-    }
-
-    #[test]
-    fn a_blank_input_holds_no_source() {
-        assert!(input_source("   ").is_none());
-    }
-
-    /// Run the source box for one frame with the given events, reporting whether it submitted.
-    fn run_source_box(
-        context: &egui::Context,
-        text: &mut String,
-        events: Vec<egui::Event>,
-    ) -> bool {
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
-            events,
-            ..Default::default()
-        };
-        let mut submitted = false;
-        let output = context.run_ui(input, |ui| {
-            submitted = draw_source_input(ui, text);
-        });
-        output.drop_without_applying_deltas();
-        submitted
-    }
-
     fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
         egui::Event::Key {
             key,
@@ -3245,152 +3011,6 @@ mod tests {
             repeat: false,
             modifiers,
         }
-    }
-
-    #[test]
-    fn typed_characters_stay_in_the_source_box() {
-        let context = egui::Context::default();
-        context.memory_mut(|memory| memory.request_focus(source_input_id()));
-        let mut text = String::new();
-        assert!(!run_source_box(
-            &context,
-            &mut text,
-            vec![egui::Event::Text("abc".to_owned())]
-        ));
-        assert_eq!(text, "abc", "the line is still in the box");
-    }
-
-    #[test]
-    fn the_source_box_edits_its_own_text() {
-        let context = egui::Context::default();
-        context.memory_mut(|memory| memory.request_focus(source_input_id()));
-        let mut text = "abc".to_owned();
-        run_source_box(&context, &mut text, Vec::new());
-        run_source_box(
-            &context,
-            &mut text,
-            vec![key_event(egui::Key::Backspace, egui::Modifiers::NONE)],
-        );
-        assert_eq!(text, "ab", "backspace edits the line, not the equation");
-        run_source_box(
-            &context,
-            &mut text,
-            vec![key_event(egui::Key::Z, egui::Modifiers::COMMAND)],
-        );
-        assert_eq!(text, "abc", "undo restores the line");
-    }
-
-    #[test]
-    fn enter_submits_and_the_box_keeps_focus() {
-        let context = egui::Context::default();
-        context.memory_mut(|memory| memory.request_focus(source_input_id()));
-        let mut text = "x+1".to_owned();
-        run_source_box(&context, &mut text, Vec::new());
-        assert!(run_source_box(
-            &context,
-            &mut text,
-            vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)]
-        ));
-        let mut editor = Editor::new();
-        commit_source(&mut text, &mut editor);
-        assert!(text.is_empty(), "a committed line leaves the box");
-        assert_eq!(mt_tex::to_latex(editor.math()), "x+1");
-        run_source_box(&context, &mut text, Vec::new());
-        assert!(
-            context.memory(|memory| memory.has_focus(source_input_id())),
-            "the box keeps the keyboard for the next line"
-        );
-        run_source_box(&context, &mut text, vec![egui::Event::Text("y".to_owned())]);
-        assert_eq!(text, "y", "the next line lands in the box");
-    }
-
-    #[test]
-    fn an_empty_box_leaves_canvas_keys_to_the_equation() {
-        let context = egui::Context::default();
-        context.memory_mut(|memory| memory.request_focus(source_input_id()));
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
-            events: vec![
-                key_event(egui::Key::Backspace, egui::Modifiers::NONE),
-                key_event(egui::Key::ArrowRight, egui::Modifiers::NONE),
-                key_event(egui::Key::Z, egui::Modifiers::COMMAND),
-                egui::Event::Text("x".to_owned()),
-            ],
-            ..Default::default()
-        };
-        let mut taken = Vec::new();
-        let mut left = 0;
-        let output = context.run_ui(input, |ui| {
-            taken = take_canvas_keys(ui.ctx(), "");
-            left = ui.ctx().input(|state| state.events.len());
-        });
-        output.drop_without_applying_deltas();
-        assert_eq!(
-            taken.len(),
-            3,
-            "backspace, the arrows and undo are the canvas's"
-        );
-        assert_eq!(left, 1, "typed text stays with the box");
-        let mut editor = Editor::new();
-        editor.insert_char('a');
-        editor.insert_char('b');
-        apply_editor_keys(&mut editor, &taken);
-        assert_eq!(
-            mt_tex::to_latex(editor.math()),
-            "ab",
-            "backspace deletes b, the arrow does nothing at the end, undo puts b back"
-        );
-    }
-
-    #[test]
-    fn a_box_holding_text_keeps_its_shortcuts() {
-        let context = egui::Context::default();
-        context.memory_mut(|memory| memory.request_focus(source_input_id()));
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
-            events: vec![key_event(egui::Key::Backspace, egui::Modifiers::NONE)],
-            ..Default::default()
-        };
-        let mut taken = Vec::new();
-        let output = context.run_ui(input, |ui| {
-            taken = take_canvas_keys(ui.ctx(), "abc");
-        });
-        output.drop_without_applying_deltas();
-        assert!(
-            taken.is_empty(),
-            "the line owns backspace while it has text"
-        );
-    }
-
-    #[test]
-    fn save_is_answered_before_a_focused_box_keeps_the_keys() {
-        let context = egui::Context::default();
-        context.memory_mut(|memory| memory.request_focus(source_input_id()));
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
-            events: vec![key_event(egui::Key::S, egui::Modifiers::COMMAND)],
-            ..Default::default()
-        };
-        let mut route = None;
-        let output = context.run_ui(input, |ui| {
-            let mut text = String::new();
-            draw_source_input(ui, &mut text);
-            route = Some(route_keyboard(ui.ctx()));
-        });
-        output.drop_without_applying_deltas();
-        assert_eq!(
-            route,
-            Some(KeyboardRoute {
-                save: true,
-                equation: false
-            }),
-            "the save shortcut wins over the focused box"
-        );
-        assert_eq!(
-            context.input(|state| state.events.len()),
-            0,
-            "the text field never sees Ctrl+S"
-        );
     }
 
     #[test]
@@ -3411,35 +3031,6 @@ mod tests {
                 save: false,
                 equation: true
             })
-        );
-    }
-
-    #[test]
-    fn a_failed_commit_keeps_the_line_and_its_offset() {
-        let expected = mt_tex::parse(r"\frac{").expect_err("an open group does not parse");
-        let mut text = r"\frac{".to_owned();
-        let mut editor = Editor::new();
-        match commit_source(&mut text, &mut editor) {
-            CommitResult::LatexError(failure) => assert_eq!(failure.offset, expected.offset),
-            _ => panic!("a broken fraction is a LaTeX error"),
-        }
-        assert_eq!(text, r"\frac{", "the line stays in the box for fixing");
-        assert_eq!(mt_tex::to_latex(editor.math()), "", "nothing was inserted");
-
-        let mut blank = "   ".to_owned();
-        assert!(matches!(
-            commit_source(&mut blank, &mut editor),
-            CommitResult::Empty
-        ));
-
-        let mut markup = r"\<math><mfrac>".to_owned();
-        assert!(matches!(
-            commit_source(&mut markup, &mut editor),
-            CommitResult::MarkupError(_)
-        ));
-        assert_eq!(
-            markup, r"\<math><mfrac>",
-            "a rejected markup line stays in the box too"
         );
     }
 
@@ -3875,19 +3466,6 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_marker_has_nothing_to_preview() {
-        // The preview draws the line `input_source` hands back, and skips LaTeX that does not
-        // parse. A lone `\` is exactly that: the box holds it, but no formula comes of it, so the
-        // preview box must not appear while the command is still being written.
-        let (source, format) = input_source("\\").expect("the marker is a held line");
-        assert_eq!(format, Format::Latex);
-        assert!(
-            mt_tex::parse(source).is_err(),
-            "a lone marker parses to nothing"
-        );
-    }
-
-    #[test]
     fn row_entries_start_at_the_row_origin() {
         let rows = palette_rows(palettes(), Pos2::new(4.0, 6.0), 900.0, PALETTE_ROW_GAP);
         for row in &rows {
@@ -3896,4 +3474,44 @@ mod tests {
             }
         }
     }
+}
+
+#[test]
+fn template_palettes_go_to_the_template_row_by_any_template_entry() {
+    // A palette lands in the template row when any entry is a template, even if its
+    // first entries are symbols; the row is decided by content, not by order.
+    let all = palettes();
+    let (symbols, templates) = split_palettes(all);
+    assert!(
+        symbols.iter().all(|p| !p.columns.iter().any(|c| {
+            c.iter()
+                .any(|item| matches!(item, PaletteItem::Template(_)))
+        })),
+        "symbol row holds no template palette"
+    );
+    assert!(
+        templates.iter().all(|p| p.columns.iter().any(|c| {
+            c.iter()
+                .any(|item| matches!(item, PaletteItem::Template(_)))
+        })),
+        "template row holds only template palettes"
+    );
+    assert_eq!(
+        symbols.len() + templates.len(),
+        all.len(),
+        "every palette is placed"
+    );
+}
+
+#[test]
+fn the_default_category_is_a_middle_tab() {
+    let categories = category_palettes();
+    assert!(
+        categories.len() > 2,
+        "neighbours should exist around the default"
+    );
+    // The default (crate::DEFAULT_CATEGORY) names Trig; its neighbours are Sets and Geometry.
+    assert_eq!(categories[crate::DEFAULT_CATEGORY].name, "三角");
+    assert_eq!(categories[crate::DEFAULT_CATEGORY - 1].name, "集合");
+    assert_eq!(categories[crate::DEFAULT_CATEGORY + 1].name, "几何");
 }
