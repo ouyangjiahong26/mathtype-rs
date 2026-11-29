@@ -11,14 +11,15 @@ import http.server
 import json
 import socketserver
 import threading
+import time
 import unittest
 from urllib.parse import urlparse
 
 from mathtyper.bridge import (
-    BRIDGE_BASE,
     Bridge,
     BridgeFailure,
     BridgeUnreachable,
+    unreachable_message,
 )
 
 
@@ -108,15 +109,149 @@ class BridgeConvertTests(unittest.TestCase):
         self.assertIn("无法识别的 MathML", caught.exception.message)
 
     def test_unreachable_bridge_names_the_port_and_the_command(self):
-        # Port 1 on loopback stays closed in normal environments; if it ever
-        # opens the assertion below fails on the message, not silently passes.
-        bridge = Bridge("http://127.0.0.1:1")
+        launched = []
+        bridge = Bridge(
+            "http://127.0.0.1:1",
+            launcher=lambda port: launched.append(port),
+            start_timeout=0.4,
+        )
         with self.assertRaises(BridgeUnreachable) as caught:
             bridge.convert(b"x", "latex", "mathml")
 
         message = caught.exception.message
-        self.assertIn(BRIDGE_BASE, message)
+        self.assertIn("http://127.0.0.1:1", message)
         self.assertIn("mathtype-rs --serve 8760", message)
+        self.assertEqual(launched, [1])
+
+
+class EnsureRunningTests(unittest.TestCase):
+    """The lazy start: convert/compose check the bridge, spawn it if it is down,
+    and wait for health before proceeding."""
+
+    HEALTHY = "<converted/>"
+
+    def _healthy_server(self, port, delay=0.0):
+        def run():
+            if delay:
+                time.sleep(delay)
+
+            class Reusable(socketserver.TCPServer):
+                allow_reuse_address = True
+
+            httpd = Reusable(("127.0.0.1", port), FakeBridge)
+
+            def case(handler):
+                payload = self.HEALTHY.encode()
+                handler.send_response(200)
+                handler.send_header("Content-Length", str(len(payload)))
+                handler.end_headers()
+                handler.wfile.write(payload)
+
+            httpd.case = case
+            httpd.serve_forever()
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread
+
+    def test_convert_skips_the_launcher_when_the_bridge_answers(self):
+        launched = []
+        health_hits = []
+
+        def case(handler):
+            from urllib.parse import urlparse
+
+            path = urlparse(handler.path).path
+            if path == "/health":
+                health_hits.append(path)
+                payload = b"ok"
+            else:
+                read_body(handler)
+                payload = self.HEALTHY.encode()
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(len(payload)))
+            handler.end_headers()
+            handler.wfile.write(payload)
+
+        with BridgeServer(case) as server:
+            bridge = Bridge(
+                f"http://127.0.0.1:{server.port}",
+                launcher=lambda port: launched.append(port),
+            )
+            out = bridge.convert(b"x", "latex", "mathml")
+
+        self.assertEqual(out, self.HEALTHY)
+        self.assertEqual(launched, [], "a healthy bridge must not be spawned again")
+        self.assertGreaterEqual(len(health_hits), 1)
+
+    @staticmethod
+    def _free_port():
+        import socket
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
+
+    def test_convert_starts_the_bridge_when_it_is_down(self):
+        port = self._free_port()
+        launched = []
+
+        def launcher(bridge_port):
+            launched.append(bridge_port)
+            self._healthy_server(bridge_port, delay=0.6)
+
+        bridge = Bridge(f"http://127.0.0.1:{port}", launcher=launcher, start_timeout=10)
+        out = bridge.convert(b"x", "latex", "mathml")
+
+        self.assertEqual(launched, [port])
+        self.assertEqual(out, self.HEALTHY)
+
+    def test_a_healthy_bridge_is_not_probed_again_until_a_request_fails(self):
+        health_hits = []
+
+        def case(handler):
+            from urllib.parse import urlparse
+
+            if urlparse(handler.path).path == "/health":
+                health_hits.append(1)
+                payload = b"ok"
+            else:
+                read_body(handler)
+                payload = self.HEALTHY.encode()
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(len(payload)))
+            handler.end_headers()
+            handler.wfile.write(payload)
+
+        with BridgeServer(case) as server:
+            bridge = Bridge(f"http://127.0.0.1:{server.port}", launcher=lambda port: None)
+            for _ in range(3):
+                bridge.convert(b"x", "latex", "mathml")
+
+        # One probe on the first request, then the cached answer: three requests,
+        # one health check.
+        self.assertEqual(len(health_hits), 1)
+
+    def test_a_failed_launch_surfaces_the_install_hint(self):
+        def launcher(port):
+            raise BridgeUnreachable(unreachable_message("PATH 里没有找到 mathtype-rs"))
+
+        bridge = Bridge("http://127.0.0.1:18794", launcher=launcher)
+        with self.assertRaises(BridgeUnreachable) as caught:
+            bridge.convert(b"x", "latex", "mathml")
+
+        self.assertIn("PATH", caught.exception.message)
+
+    def test_a_launch_that_never_comes_up_times_out(self):
+        bridge = Bridge(
+            "http://127.0.0.1:18795",
+            launcher=lambda port: None,
+            start_timeout=0.4,
+        )
+        with self.assertRaises(BridgeUnreachable) as caught:
+            bridge.convert(b"x", "latex", "mathml")
+
+        self.assertIn("PATH", caught.exception.message)
 
 
 class BridgeComposeTests(unittest.TestCase):

@@ -2,17 +2,32 @@
 
 Pure Python on purpose: the module must import in any interpreter, so the unit
 tests run without LibreOffice. All UNO contact lives in mathtyper.writer.
+
+The bridge is started on demand: every request first checks `/health`, and when
+the bridge is down the client launches one with `--idle`, so nothing stays
+resident after the add-in stops using it.
 """
 
 import json
+import os
+import shutil
+import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from urllib.parse import urlparse
 
-# Single source of truth for the bridge address and the command that starts it,
-# matching the WPS add-in's convention.
+# Single source of truth for the bridge address, matching the WPS add-in.
 BRIDGE_BASE = "http://127.0.0.1:8760"
 BRIDGE_COMMAND = "mathtype-rs --serve 8760"
+
+# The launched bridge exits by itself after this many seconds without requests.
+BRIDGE_IDLE_SECONDS = 900
+# How long a fresh launch may take before the first /health answer.
+BRIDGE_START_TIMEOUT = 20.0
+BRIDGE_POLL_INTERVAL = 0.25
+BRIDGE_HEALTH_TIMEOUT = 2.0
 
 CONVERT_TIMEOUT = 30
 # A compose request blocks for the whole editing session, which lasts as long
@@ -30,7 +45,7 @@ class BridgeError(Exception):
 
 
 class BridgeUnreachable(BridgeError):
-    """The bridge process is not listening on its port."""
+    """The bridge is not listening and could not be started."""
 
 
 class BridgeFailure(BridgeError):
@@ -41,22 +56,46 @@ class BridgeFailure(BridgeError):
         self.status = status
 
 
-def unreachable_message(detail):
+def unreachable_message(detail, base_url=BRIDGE_BASE):
     return (
-        "无法连接本地转换服务 " + BRIDGE_BASE + "。\n"
-        "请先运行：" + BRIDGE_COMMAND + "\n\n"
+        "本地转换服务（" + base_url + "）未能启动。\n"
+        "请确认 mathtype-rs 已安装且在 PATH 中（终端执行 command -v mathtype-rs 应有输出），\n"
+        "或设置环境变量 MATHTYPE_RS_BRIDGE 指向可执行文件；也可手动运行 "
+        + BRIDGE_COMMAND + "。\n\n"
         "详细信息：" + detail
     )
 
 
-class Bridge:
-    """One bridge process. Methods raise BridgeError subclasses on failure."""
+def launch_bridge(port):
+    """Start one bridge process for `port`; raise BridgeUnreachable when the
+    executable is missing. The process detaches and exits by itself after the
+    idle window."""
+    command = os.environ.get("MATHTYPE_RS_BRIDGE", "mathtype-rs")
+    if shutil.which(command) is None:
+        raise BridgeUnreachable(unreachable_message(
+            "PATH 里没有找到 " + command))
+    subprocess.Popen(
+        [command, "--serve", str(port), "--idle", str(BRIDGE_IDLE_SECONDS)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
 
-    def __init__(self, base_url=BRIDGE_BASE):
+
+class Bridge:
+    """One bridge endpoint. Launches the bridge on demand and keeps using it
+    while it answers; raises BridgeError subclasses on failure."""
+
+    def __init__(self, base_url=BRIDGE_BASE, launcher=launch_bridge,
+                 start_timeout=BRIDGE_START_TIMEOUT):
         self.base_url = base_url
+        self._launcher = launcher
+        self._start_timeout = start_timeout
+        self._running = False
 
     def convert(self, body, from_format, to_format):
         """POST /convert with the formula bytes, returning the converted text."""
+        self.ensure_running()
         query = urllib.parse.urlencode({"from": from_format, "to": to_format})
         request = urllib.request.Request(
             self.base_url + "/convert?" + query,
@@ -67,6 +106,7 @@ class Bridge:
 
     def compose(self, seed):
         """Open one editing session, returning the edited LaTeX or None on cancel."""
+        self.ensure_running()
         query = urllib.parse.urlencode({"seed": seed})
         request = urllib.request.Request(
             self.base_url + "/compose?" + query,
@@ -78,12 +118,65 @@ class Bridge:
             return None
         return answer.get("latex", "")
 
+    def ensure_running(self):
+        """Make sure a bridge answers on our port, launching one if needed.
+
+        A bridge that answered the previous request is trusted until a request
+        fails at connection level (that failure clears the flag), so the healthy
+        path costs no extra round trip. A refusal at connection level means the
+        bridge is down and gets started; anything that answers HTTP (even an
+        error) is a service on our port, so the request goes through and reports
+        its own failure. A fresh launch must answer /health within the start
+        timeout.
+        """
+        if self._running:
+            return
+        if self._health_ok() or self._service_present():
+            self._running = True
+            return
+        self._launcher(urlparse(self.base_url).port or 8760)
+        deadline = time.monotonic() + self._start_timeout
+        while time.monotonic() < deadline:
+            if self._health_ok():
+                self._running = True
+                return
+            time.sleep(BRIDGE_POLL_INTERVAL)
+        raise BridgeUnreachable(unreachable_message(
+            "启动后 " + str(self._start_timeout) + " 秒内没有等到健康应答",
+            self.base_url,
+        ))
+
+    def _health_ok(self):
+        try:
+            with urllib.request.urlopen(
+                self.base_url + "/health", timeout=BRIDGE_HEALTH_TIMEOUT
+            ) as response:
+                return response.status == 200
+        except urllib.error.HTTPError:
+            return False
+        except (urllib.error.URLError, OSError):
+            return False
+
+    def _service_present(self):
+        try:
+            with urllib.request.urlopen(
+                self.base_url + "/health", timeout=BRIDGE_HEALTH_TIMEOUT
+            ) as response:
+                response.read()
+            return True
+        except urllib.error.HTTPError:
+            return True
+        except (urllib.error.URLError, OSError):
+            return False
+
     def _read_text(self, request, timeout):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
+                self._running = True
                 return response.read().decode("utf-8")
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")
             raise BridgeFailure(error.code, detail) from None
         except (urllib.error.URLError, OSError) as error:
-            raise BridgeUnreachable(unreachable_message(str(error))) from None
+            self._running = False
+            raise BridgeUnreachable(unreachable_message(str(error), self.base_url)) from None

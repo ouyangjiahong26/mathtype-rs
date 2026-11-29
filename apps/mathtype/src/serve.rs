@@ -40,11 +40,11 @@
 //! Only the loopback interface is bound, and the server stops when its process does.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Largest request body accepted, in bytes.
 const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -57,6 +57,8 @@ const MAX_HEADERS: usize = 100;
 
 /// How long a single connection may stall on a read or a write before it is dropped.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often the accept loop wakes to check the idle deadline.
+const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// How often a live editing session looks for a save of the equation file.
 const SAVE_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -160,31 +162,72 @@ fn finish_session(session: &Arc<Mutex<SessionState>>, cancelled: bool, error: Op
 }
 
 /// Serve until the process is stopped.
-pub fn serve(port: u16) -> Result<(), String> {
+pub fn serve(port: u16, idle: Option<Duration>) -> Result<(), String> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|error| format!("cannot listen on 127.0.0.1:{port}: {error}"))?;
     println!("mathtype-rs conversion API listening on http://127.0.0.1:{port}");
-    serve_listener(listener)
+    match idle {
+        Some(idle) => println!(
+            "exiting automatically after {}s without requests",
+            idle.as_secs()
+        ),
+        None => println!("staying up until the process is stopped"),
+    }
+    serve_listener(listener, idle)
 }
 
-/// Accept connections until the listener fails or the process stops.
+/// Accept connections until the listener fails, the process stops, or an idle
+/// deadline passes with no connection in flight and no requests coming in.
 ///
 /// Every connection is handled on its own thread, so a client that connects and then stalls
-/// cannot delay the requests behind it.
-fn serve_listener(listener: TcpListener) -> Result<(), String> {
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
+/// cannot delay the requests behind it, and a long request (an editing session, for instance)
+/// keeps the process alive: the idle clock only runs while no connection is open.
+fn serve_listener(listener: TcpListener, idle: Option<Duration>) -> Result<(), String> {
+    let active = Arc::new(AtomicUsize::new(0));
+    let last_activity = Arc::new(Mutex::new(Instant::now()));
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| error.to_string())?;
+    loop {
+        if let Some(idle) = idle {
+            let busy = active.load(Ordering::Relaxed) > 0;
+            let quiet = last_activity.lock().expect("last activity lock").elapsed();
+            if !busy && quiet >= idle {
+                println!(
+                    "no requests for {}s, exiting",
+                    quiet.as_secs().max(idle.as_secs())
+                );
+                return Ok(());
+            }
+        }
+        match listener.accept() {
+            Ok((stream, _)) => {
+                // Linux's accept does not inherit O_NONBLOCK, but Windows and BSD hand it to
+                // the accepted socket, where the first read would answer WouldBlock and every
+                // request would come back 400. Put the stream back in blocking mode before it
+                // reaches the per-request timeouts.
+                if let Err(error) = stream.set_nonblocking(false) {
+                    eprintln!("accept failed: cannot make the connection blocking: {error}");
+                    continue;
+                }
+                *last_activity.lock().expect("last activity lock") = Instant::now();
+                let active = Arc::clone(&active);
+                let last_activity = Arc::clone(&last_activity);
+                active.fetch_add(1, Ordering::Relaxed);
                 std::thread::spawn(move || {
                     if let Err(error) = handle(stream) {
                         eprintln!("request failed: {error}");
                     }
+                    active.fetch_sub(1, Ordering::Relaxed);
+                    *last_activity.lock().expect("last activity lock") = Instant::now();
                 });
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                std::thread::sleep(ACCEPT_POLL_INTERVAL);
             }
             Err(error) => eprintln!("accept failed: {error}"),
         }
     }
-    Ok(())
 }
 
 struct Request {
@@ -1651,13 +1694,30 @@ fn run_configured_editor(
 }
 
 /// Start this same binary in editor mode on the equation file.
+///
+/// The bridge can outlive its own binary: a rebuild or an upgrade deletes the
+/// file `/proc/self/exe` points at while the process keeps running. When that
+/// path no longer spawns, fall back to the PATH so the user's click still
+/// opens the editor with the freshly built binary.
 fn run_builtin_editor(equation: &std::path::PathBuf) -> Result<std::process::Child, String> {
-    let program = std::env::current_exe().unwrap_or_else(|_| "mathtype-rs".into());
-    std::process::Command::new(program)
-        .arg("--edit")
-        .arg(equation)
-        .spawn()
-        .map_err(|error| error.to_string())
+    let mut programs: Vec<std::path::PathBuf> = vec![std::path::PathBuf::from("mathtype-rs")];
+    if let Ok(exe) = std::env::current_exe() {
+        programs.insert(0, exe);
+    }
+    let mut last = String::new();
+    for program in &programs {
+        match std::process::Command::new(program)
+            .arg("--edit")
+            .arg(equation)
+            .spawn()
+        {
+            Ok(editor) => return Ok(editor),
+            Err(error) => {
+                last = format!("{}: {}", program.display(), error);
+            }
+        }
+    }
+    Err(last)
 }
 
 /// Standard base64 of the bytes, for the docx the bridge hands back.
@@ -1824,7 +1884,7 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind test server");
         let port = listener.local_addr().expect("test address").port();
         std::thread::spawn(move || {
-            let _ = serve_listener(listener);
+            let _ = serve_listener(listener, None);
         });
         port
     });
