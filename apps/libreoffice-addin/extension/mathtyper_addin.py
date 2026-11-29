@@ -8,6 +8,10 @@ The mathtyper imports stay inside the functions: registration (unopkg) runs
 this module before the extension's pythonpath/ directory is on sys.path, and
 a top-level import would fail the install.
 
+Three menu commands: insert and edit open one editing session each; convert
+replaces every LibreOffice Math object in the document with a MathType object
+after a confirmation that names the count, and reports the outcome (#155).
+
 Double-click takeover (ADR 0005): a double-click on an embedded object does
 not go through the frame's dispatch chain, and LibreOffice answers the
 activation of an unknown CLSID with a "cannot activate" dialog. The controller's
@@ -28,6 +32,24 @@ def edit_equation(*args):
     from mathtyper import commands
 
     _run(commands.edit_flow)
+
+
+def convert_document_equations(*args):
+    from mathtyper import commands
+
+    context = XSCRIPTCONTEXT.getComponentContext()
+    document = XSCRIPTCONTEXT.getDocument()
+    try:
+        from mathtyper.bridge import Bridge
+        from mathtyper.writer import WriterGlue
+
+        commands.convert_document_flow(
+            document, Bridge(), WriterGlue(context),
+            ask=lambda message: _ask(context, document, message),
+            tell=lambda message: _show_info(context, document, message),
+        )
+    except Exception as error:  # noqa: BLE001 (surfaced to the user)
+        _show_error(context, document, _message_of(error))
 
 
 def _run(flow):
@@ -129,20 +151,52 @@ def _message_of(error):
 
 
 def _show_error(context, document, message):
+    _message_box(context, document, "ERRORBOX", message)
+
+
+def _show_info(context, document, message):
+    _message_box(context, document, "INFOBOX", message)
+
+
+def _ask(context, document, message):
+    """A yes/no question, No being the default; True when the user answers Yes."""
+    result = _message_box(context, document, "QUERYBOX", message,
+                          "BUTTONS_YES_NO | DEFAULT_BUTTON_NO")
+    return result == "YES"
+
+
+def _message_box(context, document, kind, message, buttons="BUTTONS_OK"):
+    """Show a message box over the document window and return the name of the button
+    the user pressed ("OK", "YES", "NO", "CANCEL"), read from the type library's
+    `MessageBoxResults` rather than a table of numbers kept here. Without a window
+    (headless runs) the message goes to stdout and the answer is the dialog's
+    default: OK for a plain notice, NO for a question, so nothing is ever confirmed
+    by a missing window."""
     try:
         import uno
 
         window = document.getCurrentController().getFrame().getContainerWindow()
         toolkit = context.ServiceManager.createInstanceWithContext(
             "com.sun.star.awt.Toolkit", context)
+        flags = 0
+        for name in buttons.split("|"):
+            flags |= uno.getConstantByName("com.sun.star.awt.MessageBoxButtons." + name.strip())
+        results = {
+            uno.getConstantByName("com.sun.star.awt.MessageBoxResults." + name): name
+            for name in ("CANCEL", "OK", "YES", "NO")
+        }
         box = toolkit.createMessageBox(
-            window, uno.Enum("com.sun.star.awt.MessageBoxType", "ERRORBOX"),
-            0, "mathtype-rs", message,
+            window, uno.Enum("com.sun.star.awt.MessageBoxType", kind),
+            flags, "mathtype-rs", message,
         )
-        box.execute()
+        return results.get(box.execute(), "CANCEL")
     except Exception:  # noqa: BLE001 (no window in headless runs; never swallow)
         print("mathtype-rs: " + message)
+        return "NO" if "YES_NO" in buttons else "OK"
 
 
 # Script provider convention: the tuple of functions callable from documents.
-g_exportedScripts = (insert_equation, edit_equation, install_double_click_takeover, edit_runs, probe_takeover)
+g_exportedScripts = (
+    insert_equation, edit_equation, convert_document_equations,
+    install_double_click_takeover, edit_runs, probe_takeover,
+)

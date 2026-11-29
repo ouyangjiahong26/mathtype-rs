@@ -12,6 +12,8 @@ import unittest
 
 from uno_harness import SofficeCase, skip_unless_uno, start_bridge
 
+AS_CHARACTER = "AS_CHARACTER"  # com.sun.star.text.TextContentAnchorType
+
 
 def first_object(doc):
     return doc.EmbeddedObjects.getByIndex(0)
@@ -19,7 +21,10 @@ def first_object(doc):
 
 def _portion_kinds(text):
     """The first paragraph's portions as `Type:text` strings, in document order."""
-    paragraph = text.createEnumeration().nextElement()
+    return _portion_kinds_of(text.createEnumeration().nextElement())
+
+
+def _portion_kinds_of(paragraph):
     portions = paragraph.createEnumeration()
     out = []
     while portions.hasMoreElements():
@@ -307,6 +312,183 @@ class NativeRoundTripTests(SofficeCase):
         value = PropertyValue()
         value.Name = "Hidden"
         value.Value = True
+        return (value,)
+
+
+class DocumentConversionTests(SofficeCase):
+    """The document-wide conversion (#155): every LibreOffice Math object becomes a
+    MathType object at its place; a MathType object already there is left alone."""
+
+    MATH_CLSID = "078B7ABA-54FC-457F-8551-6147E776A997"
+
+    def setUp(self):
+        super().setUp()
+        skip_unless_uno(self)
+        from mathtyper.writer import WriterGlue
+
+        self.process, self.bridge = start_bridge()
+        self.addCleanup(self.process.stop)
+        self.writer = WriterGlue(self.ctx)
+        self.doc = self.new_writer_document()
+
+    def _insert_math(self, starmath, anchor=AS_CHARACTER):
+        """A LibreOffice Math object holding `starmath`, anchored as a character by
+        default, the way formulas inserted through Writer's own Insert > Object >
+        Formula are. The anchor type has to be the enum: an int is accepted but
+        leaves the object anchored to the paragraph, at its start."""
+        import uno
+
+        obj = self.doc.createInstance("com.sun.star.text.TextEmbeddedObject")
+        obj.CLSID = self.MATH_CLSID
+        obj.AnchorType = uno.Enum("com.sun.star.text.TextContentAnchorType", anchor)
+        self.doc.getText().insertTextContent(self.doc.getText().getEnd(), obj, False)
+        obj.getEmbeddedObject().Formula = starmath
+        return obj
+
+    def _objects(self):
+        collection = self.doc.getEmbeddedObjects()
+        return [collection.getByIndex(i) for i in range(collection.Count)]
+
+    def _is_math(self, obj):
+        model = obj.getPropertyValue("Model")
+        return model is not None and "com.sun.star.formula.FormulaProperties" in model.SupportedServiceNames
+
+    def _convert(self, answer=True):
+        from mathtyper.commands import convert_document_flow
+
+        asked = []
+        report = convert_document_flow(
+            self.doc, self.bridge, self.writer,
+            ask=lambda message: asked.append(message) or answer,
+        )
+        return report, asked
+
+    @staticmethod
+    def _anchor_kind(obj):
+        anchor = obj.AnchorType
+        return getattr(anchor, "value", anchor)
+
+    def test_math_objects_are_told_from_mathtype_objects(self):
+        self._insert_math("a over b")
+        self.writer.insert_native_equation(self.doc, self.bridge, "x^2")
+
+        found = self.writer.math_objects(self.doc)
+
+        self.assertEqual(len(found), 1, "only the Math object, not the MathType one")
+        self.assertEqual(found[0].CLSID.upper(), self.MATH_CLSID)
+
+    def test_three_math_objects_and_one_mathtype_object(self):
+        text = self.doc.getText()
+        maths = [
+            self._insert_math("a over b"),
+            self._insert_math("x^2 + sqrt{y}"),
+        ]
+        self.writer.insert_native_equation(self.doc, self.bridge, "c+d")
+        maths.append(self._insert_math("sum from {i=1} to {n} i"))
+        before = self._objects()
+        native_entry = next(o.getPropertyValue("StreamName") for o in before if not self._is_math(o))
+
+        report, asked = self._convert()
+
+        self.assertEqual(len(asked), 1, "one confirmation")
+        self.assertIn("3", asked[0], "the count of Math objects is in the question")
+        self.assertEqual((report.converted, report.skipped), (3, 0), report.reasons)
+        after = self._objects()
+        self.assertEqual(len(after), len(before), "the object count is unchanged")
+        self.assertEqual(sum(1 for o in after if self._is_math(o)), 0, "no Math object is left")
+        kept = [o for o in after if o.getPropertyValue("StreamName") == native_entry]
+        self.assertEqual(len(kept), 1, "the existing MathType object is still there")
+        # Converted means Equation.DSMT4: after a save, every object that is not the kept
+        # one holds an `Equation Native` stream.
+        self.doc.storeAsURL(self.file_url("converted.odt"), self._filter("writer8"))
+        for obj in after:
+            self.assertTrue(self.writer.is_equation(self.doc, obj), obj.getPropertyValue("StreamName"))
+
+    def test_a_converted_object_holds_the_formula_and_stays_anchored_as_a_character(self):
+        self._insert_math("a over b")
+
+        self._convert()
+
+        converted = self._objects()[0]
+        self.assertEqual(self._anchor_kind(converted), "AS_CHARACTER")
+        self.doc.storeAsURL(self.file_url("converted.odt"), self._filter("writer8"))
+        latex = self.bridge.equation_of(self.writer.native_equation_bytes(self.doc, converted))
+        self.assertIn("\\frac{a}{b}", latex)
+
+    def test_a_converted_object_keeps_its_place_between_the_words(self):
+        text = self.doc.getText()
+        text.insertString(text.getEnd(), "head ", False)
+        self._insert_math("a over b")
+        text.insertString(text.getEnd(), " tail", False)
+
+        self._convert()
+
+        self.assertEqual(_portion_kinds(text), ["Text:head ", "Frame:", "Text: tail"])
+
+    def test_a_paragraph_anchored_object_converts_to_a_character_anchor_at_its_paragraph_start(self):
+        # The importer only produces as-character objects, so a paragraph-anchored
+        # formula comes back anchored to its paragraph's start. Two paragraphs, the
+        # formula in the second: it must stay in the second, not move to the first.
+        import uno
+
+        text = self.doc.getText()
+        text.insertString(text.getEnd(), "first", False)
+        text.insertControlCharacter(
+            text.getEnd(),
+            uno.getConstantByName("com.sun.star.text.ControlCharacter.PARAGRAPH_BREAK"), False)
+        text.insertString(text.getEnd(), "second", False)
+        self._insert_math("a over b", anchor="AT_PARAGRAPH")
+
+        self._convert()
+
+        converted = self._objects()[0]
+        self.assertEqual(self._anchor_kind(converted), "AS_CHARACTER")
+        frames_per_paragraph = []
+        enumeration = text.createEnumeration()
+        while enumeration.hasMoreElements():
+            frames_per_paragraph.append("Frame:" in _portion_kinds_of(enumeration.nextElement()))
+        self.assertEqual(frames_per_paragraph, [False, True], "the formula stays in its paragraph")
+
+    def test_a_refused_conversion_leaves_the_math_objects_alone(self):
+        self._insert_math("a over b")
+
+        self._convert(answer=False)
+
+        self.assertEqual(sum(1 for o in self._objects() if self._is_math(o)), 1)
+        self.assertEqual(len(self._objects()), 1)
+
+    def test_an_empty_document_does_not_ask(self):
+        report, asked = self._convert()
+
+        self.assertEqual(asked, [])
+        self.assertEqual((report.converted, report.skipped), (0, 0))
+
+    def test_an_unconvertible_formula_is_skipped_with_a_reason_and_the_rest_convert(self):
+        self._insert_math("a over b")
+        self._insert_math("color red {x}")
+        self._insert_math("sqrt{y}")
+
+        report, asked = self._convert()
+
+        self.assertEqual(sum(1 for o in self._objects() if self._is_math(o)), report.skipped)
+        self.assertEqual(report.converted + report.skipped, 3)
+        self.assertEqual(len(report.reasons), report.skipped)
+
+    def test_mathml_of_exports_the_model_as_mathml(self):
+        obj = self._insert_math("a over b")
+
+        mathml = self.writer.mathml_of(self.doc, obj)
+
+        self.assertIn("<mfrac>", mathml)
+        self.assertIn("<mi>a</mi>", mathml)
+
+    @staticmethod
+    def _filter(name):
+        from com.sun.star.beans import PropertyValue
+
+        value = PropertyValue()
+        value.Name = "FilterName"
+        value.Value = name
         return (value,)
 
 

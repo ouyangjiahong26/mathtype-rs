@@ -218,6 +218,31 @@ class WriterGlue:
         except Exception:  # noqa: BLE001 (not a compound file at all)
             return False
 
+    def math_objects(self, doc):
+        """The document's LibreOffice Math objects.
+
+        Told by the model behind the object: a Math object's model supports
+        `com.sun.star.formula.FormulaProperties`, while a MathType (or any other
+        OLE) object has no model or none with that service. Charts and embedded
+        spreadsheets therefore stay out, as does everything the add-in itself
+        inserted.
+        """
+        objects = doc.getEmbeddedObjects()
+        return [obj for obj in _each(objects) if _is_math_object(obj)]
+
+    def mathml_of(self, doc, obj):
+        """`obj`'s formula as the Presentation MathML its Math model exports.
+
+        The model writes through LibreOffice's `MathML XML (Math)` filter to a
+        scratch file; the file carries the `<semantics>/<annotation>` wrapper,
+        which the bridge client strips.
+        """
+        model = obj.getPropertyValue("Model")
+        with tempfile.TemporaryDirectory(prefix="mt-addin-mathml-") as directory:
+            path = Path(directory) / "formula.mml"
+            model.storeToURL(path.as_uri(), _filter_name("MathML XML (Math)"))
+            return path.read_text(encoding="utf-8")
+
     def native_equation_bytes(self, doc, obj):
         """The compound file bytes of `obj` as stored in the document package.
 
@@ -243,6 +268,33 @@ class WriterGlue:
             return None
 
 
+
+
+def _filter_name(name):
+    """A one-element property sequence naming an export filter, the shape the
+    store calls take."""
+    from com.sun.star.beans import PropertyValue
+
+    value = PropertyValue()
+    value.Name = "FilterName"
+    value.Value = name
+    return (value,)
+
+
+def _each(collection):
+    """Iterate a UNO index collection (`EmbeddedObjects`) as a list."""
+    return [collection.getByIndex(i) for i in range(collection.Count)]
+
+
+def _is_math_object(obj):
+    """Whether `obj` is a LibreOffice Math object: its model supports the formula
+    service. Read defensively, since an object without a model answers anything
+    but a service list."""
+    try:
+        model = obj.getPropertyValue("Model")
+        return model is not None and "com.sun.star.formula.FormulaProperties" in model.SupportedServiceNames
+    except Exception:  # noqa: BLE001 (no model at all)
+        return False
 
 
 def _anchor_in_range(text, chosen, anchor):

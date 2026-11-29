@@ -13,6 +13,7 @@
 - 桥拉起编辑器时依次尝试自身路径与 PATH 里的 `mathtype-rs`，重新构建或升级删除了旧二进制的桥仍能打开新编辑器
 - LibreOffice 加载项的落盘格式改为 MathType 原生对象（`Equation.DSMT4`，OLE 复合文件加 PNG 替换图），不再是 LibreOffice Math 对象。Word 与 MathType 打开同一文档可直接编辑这些公式。双击公式进入 mathtype-rs 编辑器（ADR 0005）
 - 桥新增三个端点：`/snippet`（LaTeX 到单段落 docx）、`/object`（LaTeX 到复合文件与替换图）、`/equation-of`（复合文件到 LaTeX）
+- LibreOffice 加载项新增「转换本文档公式」命令：把文档里所有 LibreOffice Math 公式就地换成 MathType 对象，转换前确认数量，转换不了的留在原处并汇总原因（#155）
 
 ### 升级须知
 

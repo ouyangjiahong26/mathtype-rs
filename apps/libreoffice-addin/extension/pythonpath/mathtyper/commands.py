@@ -12,7 +12,7 @@ edit on a document that has never been saved asks for a save first.
 """
 
 
-from mathtyper.bridge import BridgeFailure
+from mathtyper.bridge import BridgeFailure, BridgeUnreachable
 
 
 class CommandError(Exception):
@@ -21,6 +21,25 @@ class CommandError(Exception):
     def __init__(self, message):
         super().__init__(message)
         self.message = message
+
+
+class ConvertReport:
+    """What a document conversion did: how many Math objects became MathType
+    objects, how many stayed, and why each of those stayed."""
+
+    def __init__(self, converted=0, skipped=0, reasons=()):
+        self.converted = converted
+        self.skipped = skipped
+        self.reasons = list(reasons)
+
+    def summary(self):
+        """The text shown after the run. Reasons are listed only when there are any."""
+        text = "已转换 %d 个公式。" % self.converted
+        if not self.skipped:
+            return text
+        lines = [text, "跳过 %d 个：" % self.skipped]
+        lines.extend("  " + reason for reason in self.reasons)
+        return "\n".join(lines)
 
 
 def insert_flow(doc, bridge, writer):
@@ -55,3 +74,44 @@ def edit_flow(doc, bridge, writer):
     if edited is None:
         return
     writer.replace_native_equation(doc, obj, bridge, edited)
+
+
+def convert_document_flow(doc, bridge, writer, ask, tell=lambda message: None):
+    """Replace every LibreOffice Math object in `doc` with a MathType object.
+
+    The user confirms once, with the count of Math objects in the question; a
+    refusal leaves the document untouched. Each object's content goes MathML ->
+    LaTeX -> fresh MathType object at the old anchor, and the old object is then
+    removed. Whatever fails on one object (its MathML export, the bridge refusing
+    its content, the import placing no object) leaves that object where it is and
+    the run goes on to the next, with the failure's text in the report; the summary
+    is passed to `tell`. Only a bridge that cannot be reached aborts the run, since
+    every remaining object would fail the same way.
+    """
+    maths = writer.math_objects(doc)
+    if not maths:
+        tell("文档里没有需要转换的 Math 公式。")
+        return ConvertReport()
+    if not ask("文档里有 %d 个 Math 公式，转换后可在 MathType 与 Word 里编辑，是否继续？" % len(maths)):
+        return ConvertReport()
+    report = ConvertReport()
+    for index, obj in enumerate(maths, start=1):
+        try:
+            latex = bridge.latex_of_mathml(writer.mathml_of(doc, obj))
+            writer.replace_native_equation(doc, obj, bridge, latex)
+        except BridgeUnreachable:
+            raise
+        except Exception as failure:  # noqa: BLE001 (one object's failure, reported per object)
+            report.skipped += 1
+            report.reasons.append("公式 %d：%s" % (index, _text_of(failure)))
+            continue
+        report.converted += 1
+    tell(report.summary())
+    return report
+
+
+def _text_of(failure):
+    """A failure's user-facing text: BridgeError and CommandError carry one in
+    `message`; anything else is its str()."""
+    message = getattr(failure, "message", None)
+    return message if isinstance(message, str) and message else str(failure)
