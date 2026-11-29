@@ -1068,37 +1068,37 @@ fn angle_stroke(
 
 /// The radical sign, tall enough to reach the overbar `top` points above the radical's baseline.
 ///
-/// A sign that outgrows the base glyph takes the Symbol face's whole radical glyph and is
-/// stretched vertically to cover the radicand. Its ink top meets the overbar's top edge, and its
-/// advance is where the long diagonal ends, so the overbar starts there. Without the Symbol face
-/// the upright face's base glyph takes a size variant or is stretched instead, and the overbar
-/// covers its whole width.
+/// MathType draws every radical from the Symbol face, whatever the surrounding text font, so a
+/// sign takes the Symbol face's whole radical glyph whenever that face is at hand, and the glyph
+/// is stretched vertically to cover the radicand when it outgrows it. Its ink top meets the
+/// overbar's top edge, and its advance is where the long diagonal ends, so [`layout_sqrt`]
+/// starts the overbar a rule thickness before that advance to cover the diagonal's flat top.
+/// Without the Symbol face the upright face's base glyph takes a size variant or is stretched
+/// instead, and the overbar covers its whole width.
 fn radical_sign(ctx: &Ctx, font: Font, need: f64, top: f64, x: f64, y: f64) -> Delimiter {
     let size = ctx.size();
-    if need > base_extent(ctx, '\u{221A}', font) {
-        if let Some(piece) = ctx.metrics.fence_piece(PieceFace::Symbol, SYMBOL_RADICAL) {
-            let extent = (piece.height + piece.depth) * size;
-            if extent > 0.0 {
-                let yscale = if extent < need { need / extent } else { 1.0 };
-                let height = piece.height * size * yscale;
-                let depth = piece.depth * size * yscale;
-                return Delimiter {
-                    advance: piece.advance * size,
-                    items: vec![Box::Glyph {
-                        ch: SYMBOL_RADICAL,
-                        font: Font::Symbol,
-                        x,
-                        y: y + height - top,
-                        size,
-                        yscale,
-                        xscale: 1.0,
-                        variant: 0,
-                    }],
-                    height: top,
-                    depth: height + depth - top,
-                    assembled: true,
-                };
-            }
+    if let Some(piece) = ctx.metrics.fence_piece(PieceFace::Symbol, SYMBOL_RADICAL) {
+        let extent = (piece.height + piece.depth) * size;
+        if extent > 0.0 {
+            let yscale = if extent < need { need / extent } else { 1.0 };
+            let height = piece.height * size * yscale;
+            let depth = piece.depth * size * yscale;
+            return Delimiter {
+                advance: piece.advance * size,
+                items: vec![Box::Glyph {
+                    ch: SYMBOL_RADICAL,
+                    font: Font::Symbol,
+                    x,
+                    y: y + height - top,
+                    size,
+                    yscale,
+                    xscale: 1.0,
+                    variant: 0,
+                }],
+                height: top,
+                depth: height + depth - top,
+                assembled: true,
+            };
         }
     }
     let fitted = fit_glyph(ctx, '\u{221A}', font, need);
@@ -1303,23 +1303,27 @@ fn layout_sqrt(sqrt: &Sqrt, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         items.push(node);
     }
     items.extend(sign.items);
-    // The Symbol radical's diagonal ends at its advance, and an assembled delimiter's top piece
-    // ends there too, so the bar starts at the advance. A single fallback glyph needs the bar over
-    // its whole width.
-    let bar_x = if sign.assembled {
-        sign_x + sign.advance
+    // The Symbol radical's diagonal ends at its advance with a flat top about a rule thick, so
+    // the bar begins that much before the advance: the flat top lies under the bar and the two
+    // close at the corner. A single fallback glyph needs the bar over its whole width as well:
+    // its diagonal may end anywhere inside its advance.
+    let (bar_x, bar_width) = if sign.assembled {
+        (
+            sign_x + sign.advance - thickness,
+            radicand.w + kern + thickness,
+        )
     } else {
-        sign_x
+        (sign_x, sign.advance + radicand.w + kern)
     };
     let overbar = Box::Rule {
         x: bar_x,
         y: oy - (top - thickness / 2.0),
-        width: radicand.w + kern,
+        width: bar_width,
         height: thickness / 2.0,
         depth: thickness / 2.0,
         dashed: false,
     };
-    items.push(leaf(overbar, radicand.w + kern, thickness / 2.0, thickness / 2.0).node);
+    items.push(leaf(overbar, bar_width, thickness / 2.0, thickness / 2.0).node);
     let mut radicand_node = radicand.node;
     place(&mut radicand_node, &radicand_ctx, radicand_x, oy);
     items.push(radicand_node);

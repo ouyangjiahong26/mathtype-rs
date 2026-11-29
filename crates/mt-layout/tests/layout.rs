@@ -2029,25 +2029,81 @@ fn a_double_bar_taller_than_its_floor_still_fits_its_body() {
 }
 
 #[test]
-fn a_small_radical_keeps_the_base_glyph() {
+fn a_small_radical_is_the_symbol_glyph_unstretched() {
     let laid = lay_with(
         Node::Sqrt(Box::new(Sqrt::square(Node::variable('x')))),
         &Pieces,
     );
-    assert!(
-        glyphs(&laid).iter().all(|glyph| glyph.ch != '\u{F0D6}'),
-        "content within the base glyph never takes the Symbol radical"
-    );
-    let sign = glyph(&laid, '\u{221A}');
+    // MathType draws every radical from the Symbol face, so a radicand that fits the base
+    // glyph takes the Symbol glyph too, at its own height.
+    let roots: Vec<Glyph> = glyphs(&laid)
+        .into_iter()
+        .filter(|glyph| glyph.ch == '\u{F0D6}')
+        .collect();
+    assert_eq!(roots.len(), 1, "the radical is the Symbol glyph: {roots:?}");
+    let sign = roots[0];
     close(sign.size, 10.0);
     close(sign.yscale, 1.0);
-    close(sign.xscale, 1.0);
-    // The overbar covers the whole base glyph.
+    assert!(
+        glyphs(&laid).iter().all(|glyph| glyph.ch != '\u{221A}'),
+        "the upright face's radical is not drawn beside it"
+    );
+    // The overbar begins a rule thickness before the sign's advance, so the diagonal's flat top
+    // lies under it, and reaches the radicand's right edge.
+    let bar = rules(&laid)
+        .into_iter()
+        .find(|rule| !rule.dashed)
+        .expect("the radical draws an overbar");
+    close(bar.x, (0.549 - c::RADICAL_RULE_THICKNESS) * sign.size);
+    close(bar.x + bar.width, laid.width());
+}
+
+#[test]
+fn a_fallback_radical_bar_covers_sign_and_radicand() {
+    let radicand = quadratic_radicand();
+    // Without the Symbol face the radical keeps the upright face's base glyph. Its bar starts
+    // at the sign's left edge and must still reach the radicand's right edge.
+    let laid = lay_with(Node::Sqrt(Box::new(Sqrt::square(radicand))), &ApproxMetrics);
+    let sign = glyph(&laid, '\u{221A}');
     let bar = rules(&laid)
         .into_iter()
         .find(|rule| !rule.dashed)
         .expect("the radical draws an overbar");
     close(bar.x, sign.x);
+    close(bar.x + bar.width, laid.width());
+}
+
+#[test]
+fn a_radicand_that_fits_the_base_glyph_bar_starts_at_the_symbol_advance() {
+    // `b^2-4ac` rises less than the upright face's radical under the real faces. That used to keep
+    // the base glyph and a bar a sign's width short of the radicand.
+    let laid = lay_with(
+        Node::Sqrt(Box::new(Sqrt::square(quadratic_radicand()))),
+        &Pieces,
+    );
+    let sign = glyph(&laid, '\u{F0D6}');
+    assert!(glyphs(&laid).iter().all(|glyph| glyph.ch != '\u{221A}'));
+    let bar = rules(&laid)
+        .into_iter()
+        .find(|rule| !rule.dashed)
+        .expect("the radical draws an overbar");
+    close(bar.x, (0.549 - c::RADICAL_RULE_THICKNESS) * sign.size);
+    close(bar.x + bar.width, laid.width());
+}
+
+/// `b^2 - 4ac`, a radicand that fits the upright face's radical glyph.
+fn quadratic_radicand() -> Node {
+    Node::row(vec![
+        Node::Scripts(Box::new(Scripts {
+            base: Node::variable('b'),
+            sub: None,
+            sup: Some(Node::symbol('2', Class::Ord)),
+        })),
+        Node::symbol('-', Class::Bin),
+        Node::symbol('4', Class::Ord),
+        Node::variable('a'),
+        Node::variable('c'),
+    ])
 }
 
 #[test]
@@ -2082,9 +2138,9 @@ fn a_tall_radical_is_one_symbol_glyph() {
         sign.y - 0.913 * sign.size * sign.yscale,
         overbar.y - overbar.height,
     );
-    // The bar starts at the sign's advance, where its long diagonal ends, and reaches the
-    // radicand's right edge.
-    close(overbar.x, 0.549 * sign.size);
+    // The bar starts a rule thickness before the sign's advance, so the diagonal's flat top lies
+    // under it, and reaches the radicand's right edge.
+    close(overbar.x, (0.549 - c::RADICAL_RULE_THICKNESS) * sign.size);
     close(overbar.x + overbar.width, laid.width());
 
     // Without the Symbol face the radical keeps the upright face's base glyph, whose bar starts
@@ -2573,7 +2629,7 @@ fn radicals_stretch_to_their_radicand() {
         .into_iter()
         .find(|rule| !rule.dashed)
         .expect("an overbar");
-    close(bar.width, 5.0 + c::RADICAL_KERN * 10.0);
+    close(bar.width, float(0.8) + 5.0 + c::RADICAL_KERN * 10.0);
     close(bar.height + bar.depth, c::RADICAL_RULE_THICKNESS * 10.0);
     // The bar clears the radicand by the radical gap, and the sign reaches the bar's top.
     close(
