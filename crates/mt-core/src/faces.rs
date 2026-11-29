@@ -27,7 +27,11 @@
 use crate::{Class, Font};
 
 /// Characters that take limits when they carry scripts.
-const LARGE_OPS: &str = "\u{2211}\u{220F}\u{2210}\u{22C0}\u{22C1}\u{22C2}\u{22C3}\u{2A00}\u{2A01}\u{2A02}\u{2A03}\u{2A04}\u{2A05}\u{2A06}\u{222B}\u{222C}\u{222D}\u{222E}\u{222F}\u{2230}";
+const LARGE_OPS: &str = "\u{2211}\u{220F}\u{2210}\u{22C0}\u{22C1}\u{22C2}\u{22C3}\u{2A00}\u{2A01}\u{2A02}\u{2A03}\u{2A04}\u{2A05}\u{2A06}";
+
+/// The integral signs, the large operators whose limits MathType sets against the ends of the
+/// sign instead of at the script positions.
+const INTEGRALS: &str = "\u{222B}\u{222C}\u{222D}\u{222E}\u{222F}\u{2230}";
 
 const BINARY: &str = "+-*\u{2212}\u{00B1}\u{2213}\u{00D7}\u{00F7}\u{22C5}\u{2217}\u{00B7}\u{2218}\u{2216}\u{2227}\u{2228}\u{2229}\u{222A}\u{2295}\u{2296}\u{2297}\u{2299}\u{2216}";
 
@@ -63,7 +67,12 @@ pub enum Convention {
 
 /// Whether the character is a large operator in the MathType convention.
 fn is_large_op(ch: char) -> bool {
-    LARGE_OPS.contains(ch)
+    LARGE_OPS.contains(ch) || INTEGRALS.contains(ch)
+}
+
+/// Whether the character is an integral sign.
+pub fn is_integral_sign(ch: char) -> bool {
+    INTEGRALS.contains(ch)
 }
 
 /// The atom class the bare character carries in the MathType convention.
@@ -531,7 +540,8 @@ pub fn is_extra_face(ch: char) -> bool {
 mod tests {
     use super::{
         Convention, SYMBOL_RADICAL, class_of_char, class_of_char_with, extra_code, is_cjk,
-        is_large_op_with, is_symbol_face, symbol_code, symbol_position, symbol_private_use_code,
+        is_integral_sign, is_large_op_with, is_symbol_face, symbol_code, symbol_position,
+        symbol_private_use_code,
     };
     use crate::{Class, Font};
 
@@ -624,6 +634,15 @@ mod tests {
         assert_eq!(symbol_code('\u{222B}'), Some(0xF2));
         assert_eq!(symbol_code('\u{2264}'), Some(0xA3));
         assert_eq!(symbol_code('\u{1D465}'), None);
+    }
+
+    #[test]
+    fn integral_signs_are_told_apart_from_other_large_operators() {
+        for ch in "\u{222B}\u{222C}\u{222D}\u{222E}\u{222F}\u{2230}".chars() {
+            assert!(is_integral_sign(ch) && is_large_op_with(ch, Convention::MathType));
+        }
+        assert!(!is_integral_sign('\u{2211}'));
+        assert!(is_large_op_with('\u{2211}', Convention::MathType));
     }
 
     #[test]

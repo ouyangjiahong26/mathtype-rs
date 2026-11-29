@@ -3056,6 +3056,65 @@ fn an_integral_with_its_limits_beside_it_keeps_the_symbol_size() {
 }
 
 #[test]
+fn an_integrals_side_limits_hang_on_its_top_and_bottom_edges() {
+    let boxes = layout(
+        &mt_tex::parse("\\int_0^1\\,dx").expect("the source parses"),
+        &ApproxMetrics,
+        &style(),
+    );
+    let base = glyph(&boxes, '\u{222B}');
+    let upper = glyph(&boxes, '1');
+    let lower = glyph(&boxes, '0');
+    let metrics = ApproxMetrics;
+    let top = |part: Glyph| part.y - metrics.height(part.ch, part.font) * part.size;
+    let bottom = |part: Glyph| part.y + metrics.depth(part.ch, part.font) * part.size;
+    // MathType's integral template sets the upper limit against the top of the sign and the lower
+    // limit against its bottom, not at the baseline's script positions.
+    close(top(upper), top(base));
+    close(bottom(lower), bottom(base));
+    assert!(
+        top(upper) < -0.5 * (metrics.height('\u{222B}', Font::Upright) * base.size),
+        "the upper limit reaches above the sign's middle: {}",
+        top(upper)
+    );
+    // The construct's extent is the sign's own: the limits no longer stick out below it.
+    close(
+        boxes.height(),
+        metrics.height('\u{222B}', Font::Upright) * base.size,
+    );
+    close(
+        boxes.depth(),
+        metrics.depth('\u{222B}', Font::Upright) * base.size,
+    );
+    // The limits still start after the sign's advance and the script kern, at the script size.
+    close(
+        upper.x,
+        metrics.advance('\u{222B}', Font::Upright) * base.size + c::SCRIPT_KERN * 10.0,
+    );
+    close(upper.size, script_size());
+    close(lower.size, script_size());
+}
+
+#[test]
+fn an_integral_template_hangs_its_empty_limits_on_the_signs_edges() {
+    // The editor's templates wrap the operator glyph in a one-item row; the limits still hang on
+    // the sign's edges.
+    let boxes = lay(Node::Big(Box::new(BigOp {
+        base: Node::row([Node::symbol('\u{222B}', Class::Op)]),
+        sub: Some(Node::variable('a')),
+        sup: Some(Node::variable('b')),
+        limits: false,
+    })));
+    let base = glyph(&boxes, '\u{222B}');
+    let upper = glyph(&boxes, 'b');
+    let metrics = ApproxMetrics;
+    close(
+        upper.y - metrics.height('b', Font::Italic) * upper.size,
+        base.y - metrics.height('\u{222B}', Font::Upright) * base.size,
+    );
+}
+
+#[test]
 fn limits_nodes_do_not_enlarge_their_base() {
     // `\lim` is an operator without a display glyph of its own (the model marks it `Op`), and
     // `\overset` is ordinary material: neither grows.
