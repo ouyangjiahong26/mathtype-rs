@@ -91,12 +91,26 @@ class OxtPackageTests(unittest.TestCase):
             and "vnd.sun.star.script:" in node.text
         }
         module = self.files[ENTRY_MODULE].decode("utf-8")
-        for command in ("insert_equation", "edit_equation"):
+        for command in ("insert_equation", "edit_equation", "convert_document_equations"):
             self.assertIn(
                 "vnd.sun.star.script:%s$%s?language=Python&location=user"
                 % (ENTRY_MODULE, command), urls
             )
             self.assertIn("def %s(" % command, module)
+
+    def test_the_menu_lists_conversion_after_edit(self):
+        # Menu order is the order of the Submenu's child nodes; the conversion command
+        # follows the edit command, both titled for the Chinese and English UI.
+        root = ET.fromstring(self.files["Addons.xcu"])
+        oor = "{http://openoffice.org/2001/registry}"
+        xml_lang = "{http://www.w3.org/XML/1998/namespace}lang"
+        submenu = next(node for node in root.iter() if node.get(oor + "name") == "Submenu")
+        titles = [
+            {value.get(xml_lang): value.text for value in node.iter("value") if value.get(xml_lang)}
+            for node in submenu.findall("node")
+        ]
+        self.assertEqual([t["zh-CN"] for t in titles], ["插入公式", "编辑公式", "转换本文档公式"])
+        self.assertEqual(titles[-1]["en"], "Convert Document Formulas")
 
     def test_events_bind_focus_and_load_to_the_takeover_installer(self):
         root = ET.fromstring(self.files["Events.xcu"])

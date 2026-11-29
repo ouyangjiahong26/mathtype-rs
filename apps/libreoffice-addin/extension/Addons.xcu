@@ -28,6 +28,15 @@
               <value>vnd.sun.star.script:mathtyper_addin.py$edit_equation?language=Python&amp;location=user</value>
             </prop>
           </node>
+          <node oor:name="M3" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">转换本文档公式</value>
+              <value xml:lang="en">Convert Document Formulas</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtyper_addin.py$convert_document_equations?language=Python&amp;location=user</value>
+            </prop>
+          </node>
         </node>
       </node>
     </node>

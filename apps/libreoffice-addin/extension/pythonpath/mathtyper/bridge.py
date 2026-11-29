@@ -163,6 +163,20 @@ class Bridge:
         )
         return self._read_text(request, CONVERT_TIMEOUT)
 
+    def latex_of_mathml(self, mathml):
+        """The LaTeX for Presentation MathML, as LibreOffice's Math model exports it.
+
+        The export wraps the body in `<semantics>` with the StarMath source in an
+        `<annotation>`, which the bridge rejects, so the wrapper comes off first
+        (`mmlutil`). Prefixed elements are rewritten before that: the wrapper
+        patterns match the unprefixed names. The conversion itself is the bridge's
+        `/convert`, no new endpoint.
+        """
+        from mathtyper.mmlutil import strip_semantics, to_default_namespace
+
+        cleaned = strip_semantics(to_default_namespace(mathml))
+        return self.convert(cleaned.encode("utf-8"), "mathml", "latex")
+
     def ensure_running(self):
         """Make sure a bridge answers on our port, launching one if needed.
 

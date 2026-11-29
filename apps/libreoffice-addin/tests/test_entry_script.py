@@ -25,6 +25,10 @@ EDIT_URL = (
     "vnd.sun.star.script:mathtyper_addin.py$edit_equation"
     "?language=Python&location=user"
 )
+CONVERT_URL = (
+    "vnd.sun.star.script:mathtyper_addin.py$convert_document_equations"
+    "?language=Python&location=user"
+)
 
 
 class EntryScriptTests(SofficeCase):
@@ -42,9 +46,10 @@ class EntryScriptTests(SofficeCase):
     def _script(self, url):
         return self.provider.getScript(url)
 
-    def test_both_entry_points_resolve(self):
+    def test_the_entry_points_resolve(self):
         self.assertIsNotNone(self._script(INSERT_URL))
         self.assertIsNotNone(self._script(EDIT_URL))
+        self.assertIsNotNone(self._script(CONVERT_URL))
 
     def test_the_entry_module_executes_and_imports_the_package(self):
         # With no document, edit_equation fails to find a selection and the
@@ -56,7 +61,7 @@ class EntryScriptTests(SofficeCase):
 
     def test_insert_and_edit_urls_name_the_exported_functions(self):
         # The entry module must export exactly the commands the menu invokes.
-        expected = {"insert_equation", "edit_equation"}
+        expected = {"insert_equation", "edit_equation", "convert_document_equations"}
         module = (EXTENSION / "mathtyper_addin.py").read_text(encoding="utf-8")
         for name in expected:
             self.assertIn("def %s(" % name, module)

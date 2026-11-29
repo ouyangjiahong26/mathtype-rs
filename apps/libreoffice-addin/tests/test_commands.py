@@ -10,20 +10,28 @@ directions. Real UNO behaviour is covered in test_native_equation.py.
 import unittest
 
 from mathtyper.bridge import BridgeFailure, BridgeUnreachable
-from mathtyper.commands import CommandError, edit_flow, insert_flow
+from mathtyper.commands import (
+    CommandError,
+    convert_document_flow,
+    edit_flow,
+    insert_flow,
+)
 
 
 class FakeBridge:
     """Scripted bridge: answers in order, plus a call log."""
 
     def __init__(self, compose_answers=None, equation_answers=None, snippets=None,
-                 equation_errors=None):
+                 equation_errors=None, mathml_answers=None, mathml_errors=None):
         self.compose_answers = list(compose_answers or [])
         self.equation_answers = list(equation_answers or [])
         self.equation_errors = list(equation_errors or [])
+        self.mathml_answers = list(mathml_answers or [])
+        self.mathml_errors = dict(mathml_errors or {})
         self.snippets = list(snippets or [])
         self.compose_calls = []
         self.equation_calls = []
+        self.mathml_calls = []
         self.snippet_calls = []
 
     def compose(self, seed):
@@ -36,6 +44,12 @@ class FakeBridge:
             raise self.equation_errors.pop(0)
         return self.equation_answers.pop(0)
 
+    def latex_of_mathml(self, mathml):
+        self.mathml_calls.append(mathml)
+        if mathml in self.mathml_errors:
+            raise self.mathml_errors[mathml]
+        return self.mathml_answers.pop(0)
+
     def snippet(self, latex):
         self.snippet_calls.append(latex)
         return self.snippets.pop(0) if self.snippets else (b"<docx:" + latex.encode() + b">")
@@ -45,7 +59,7 @@ class FakeWriter:
     """Scripted document port with a call log."""
 
     def __init__(self, selected=None, compound=None, location="file:///tmp/doc.odt",
-                 point="cursor"):
+                 point="cursor", maths=(), mathmls=None):
         self.selected = selected
         self.compound = compound
         self.location = location
@@ -53,6 +67,9 @@ class FakeWriter:
         self.inserted = []
         self.replaced = []
         self.reads = []
+        self.maths = list(maths)
+        self.mathmls = dict(mathmls or {})
+        self.mathml_reads = []
 
     def selected_equation(self, doc):
         return self.selected
@@ -73,6 +90,13 @@ class FakeWriter:
     def replace_native_equation(self, doc, obj, bridge, latex):
         self.replaced.append((obj, latex))
         return ("new-object", latex)
+
+    def math_objects(self, doc):
+        return self.maths
+
+    def mathml_of(self, doc, obj):
+        self.mathml_reads.append(obj)
+        return self.mathmls[obj]
 
 
 DOC = object()
@@ -163,6 +187,130 @@ class EditFlowTests(unittest.TestCase):
 
         self.assertIn("公式", caught.exception.message)
         self.assertEqual(bridge.equation_calls, [])
+
+
+class ConvertDocumentFlowTests(unittest.TestCase):
+    """The document-wide conversion: every Math object becomes a MathType object
+    at the same anchor, and a failure on one object does not stop the rest."""
+
+    MATHS = [("math-1", "<mml:a/>"), ("math-2", "<mml:b/>"), ("math-3", "<mml:c/>")]
+
+    def _writer(self, maths=MATHS):
+        return FakeWriter(
+            maths=[obj for obj, _ in maths],
+            mathmls=dict(maths),
+        )
+
+    def test_every_math_object_is_replaced_by_its_latex_at_its_own_anchor(self):
+        writer = self._writer()
+        bridge = FakeBridge(mathml_answers=["a", "b", "c"])
+
+        report = convert_document_flow(DOC, bridge, writer, ask=lambda message: True)
+
+        self.assertEqual(bridge.mathml_calls, ["<mml:a/>", "<mml:b/>", "<mml:c/>"])
+        self.assertEqual(writer.replaced, [("math-1", "a"), ("math-2", "b"), ("math-3", "c")])
+        self.assertEqual((report.converted, report.skipped), (3, 0))
+        self.assertEqual(report.reasons, [])
+
+    def test_a_declining_answer_leaves_the_document_untouched(self):
+        writer = self._writer()
+        asked = []
+        bridge = FakeBridge(mathml_answers=[])
+
+        report = convert_document_flow(DOC, bridge, writer,
+                                       ask=lambda message: asked.append(message) or False)
+
+        self.assertEqual(len(asked), 1, "one confirmation before anything changes")
+        self.assertIn("3", asked[0], "the count of Math objects is in the question")
+        self.assertEqual(writer.replaced, [])
+        self.assertEqual(bridge.mathml_calls, [])
+        self.assertEqual((report.converted, report.skipped), (0, 0))
+
+    def test_a_document_without_math_objects_does_not_ask_but_says_so(self):
+        writer = self._writer(maths=[])
+        asked, shown = [], []
+
+        report = convert_document_flow(DOC, FakeBridge(), writer,
+                                       ask=lambda message: asked.append(message) or True,
+                                       tell=shown.append)
+
+        self.assertEqual(asked, [], "nothing to confirm")
+        self.assertEqual(len(shown), 1)
+        self.assertIn("没有", shown[0])
+        self.assertEqual((report.converted, report.skipped), (0, 0))
+
+    def test_one_unconvertible_formula_does_not_stop_the_others(self):
+        writer = self._writer()
+        bridge = FakeBridge(mathml_answers=["a", "c"],
+                            mathml_errors={"<mml:b/>": BridgeFailure(400, "unsupported")})
+
+        report = convert_document_flow(DOC, bridge, writer, ask=lambda message: True)
+
+        self.assertEqual(writer.replaced, [("math-1", "a"), ("math-3", "c")])
+        self.assertEqual((report.converted, report.skipped), (2, 1))
+        self.assertEqual(len(report.reasons), 1)
+        self.assertIn("unsupported", report.reasons[0])
+
+    def test_a_writer_failure_on_one_object_skips_it_and_goes_on(self):
+        # The export or the import can fail on one object (the import placing no
+        # object, say); that object stays and the rest convert, the failure text in
+        # the report.
+        writer = self._writer()
+        bridge = FakeBridge(mathml_answers=["a", "b", "c"])
+
+        def flaky_replace(doc, obj, bridge_, latex):
+            if obj == "math-2":
+                raise RuntimeError("导入没有产生公式对象，插入失败")
+            return FakeWriter.replace_native_equation(writer, doc, obj, bridge_, latex)
+
+        writer.replace_native_equation = flaky_replace
+        report = convert_document_flow(DOC, bridge, writer, ask=lambda message: True)
+
+        self.assertEqual([obj for obj, _ in writer.replaced], ["math-1", "math-3"])
+        self.assertEqual((report.converted, report.skipped), (2, 1))
+        self.assertEqual(report.reasons, ["公式 2：导入没有产生公式对象，插入失败"])
+
+    def test_a_dead_bridge_aborts_the_run_without_a_summary(self):
+        # BridgeUnreachable carries the install hint and every remaining object would
+        # fail the same way, so it propagates to the error dialog instead of being
+        # counted per object.
+        writer = self._writer()
+        bridge = FakeBridge()
+
+        def dead(mathml):
+            raise BridgeUnreachable("本地转换服务未能启动")
+
+        bridge.latex_of_mathml = dead
+        shown = []
+        with self.assertRaises(BridgeUnreachable):
+            convert_document_flow(DOC, bridge, writer, ask=lambda message: True, tell=shown.append)
+        self.assertEqual(shown, [])
+        self.assertEqual(writer.replaced, [])
+
+    def test_the_summary_is_shown_after_the_run(self):
+        writer = self._writer()
+        bridge = FakeBridge(mathml_answers=["a", "b", "c"])
+        shown = []
+
+        report = convert_document_flow(DOC, bridge, writer, ask=lambda message: True,
+                                       tell=shown.append)
+
+        self.assertEqual(shown, [report.summary()])
+        self.assertIn("3", report.summary())
+
+
+class ConvertReportTests(unittest.TestCase):
+    def test_the_summary_names_the_counts_and_the_reasons(self):
+        from mathtyper.commands import ConvertReport
+
+        clean = ConvertReport(converted=2, skipped=0, reasons=[])
+        self.assertIn("2", clean.summary())
+        self.assertNotIn("跳过", clean.summary())
+
+        mixed = ConvertReport(converted=2, skipped=1, reasons=["公式 2：不支持的构造"])
+        self.assertIn("2", mixed.summary())
+        self.assertIn("跳过 1", mixed.summary())
+        self.assertIn("公式 2：不支持的构造", mixed.summary())
 
 
 if __name__ == "__main__":

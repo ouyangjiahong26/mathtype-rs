@@ -108,6 +108,37 @@ class BridgeConvertTests(unittest.TestCase):
         self.assertEqual(caught.exception.status, 400)
         self.assertIn("无法识别的 MathML", caught.exception.message)
 
+    def test_latex_of_mathml_sends_the_cleaned_mathml_in_the_default_namespace(self):
+        seen = {}
+
+        def case(handler):
+            seen["path"] = urlparse(handler.path)
+            seen["body"] = read_body(handler).decode("utf-8")
+            payload = b"\\frac{a}{b}"
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/plain; charset=utf-8")
+            handler.send_header("Content-Length", str(len(payload)))
+            handler.end_headers()
+            handler.wfile.write(payload)
+
+        # What LibreOffice's Math model exports: prefixed elements under <semantics>, with
+        # the StarMath source in an <annotation> the bridge would reject.
+        exported = (
+            '<m:math xmlns:m="http://www.w3.org/1998/Math/MathML">'
+            '<m:semantics><m:mfrac><m:mi>a</m:mi><m:mi>b</m:mi></m:mfrac>'
+            '<m:annotation encoding="StarMath 5.0">a over b</m:annotation></m:semantics></m:math>'
+        )
+        with BridgeServer(case) as server:
+            latex = Bridge(f"http://127.0.0.1:{server.port}").latex_of_mathml(exported)
+
+        self.assertEqual(latex, "\\frac{a}{b}")
+        self.assertEqual(seen["path"].path, "/convert")
+        self.assertEqual(seen["path"].query, "from=mathml&to=latex")
+        self.assertNotIn("semantics", seen["body"])
+        self.assertNotIn("annotation", seen["body"])
+        self.assertNotIn("<m:", seen["body"])
+        self.assertIn('<math xmlns="http://www.w3.org/1998/Math/MathML">', seen["body"])
+
     def test_unreachable_bridge_names_the_port_and_the_command(self):
         launched = []
         bridge = Bridge(
