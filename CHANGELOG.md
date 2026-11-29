@@ -11,6 +11,8 @@
 - “大小”菜单新增“公式放大”滑块（只影响画布显示，不改公式字号与导出结果）与恢复按钮
 - 桥支持 `--serve [port] --idle SECONDS`：空闲到期自动退出，活跃连接（长编辑会话）期间不计时。LibreOffice 加载项按需拉起桥，空闲 15 分钟自动下线，不再要求手动常驻
 - 桥拉起编辑器时依次尝试自身路径与 PATH 里的 `mathtype-rs`，重新构建或升级删除了旧二进制的桥仍能打开新编辑器
+- LibreOffice 加载项的落盘格式改为 MathType 原生对象（`Equation.DSMT4`，OLE 复合文件加 PNG 替换图），不再是 LibreOffice Math 对象。Word 与 MathType 打开同一文档可直接编辑这些公式。双击公式进入 mathtype-rs 编辑器（ADR 0005）
+- 桥新增三个端点：`/snippet`（LaTeX 到单段落 docx）、`/object`（LaTeX 到复合文件与替换图）、`/equation-of`（复合文件到 LaTeX）
 
 ### 升级须知
 

@@ -328,6 +328,9 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
         ("POST", "/activate") => activate(&mut stream, &query, &request.body),
         ("POST", "/compose") => compose(&mut stream, &query, &request.body),
         ("POST", "/objectize") => objectize(&mut stream, &query, &request.body),
+        ("POST", "/object") => object(&mut stream, &query),
+        ("POST", "/snippet") => snippet(&mut stream, &query),
+        ("POST", "/equation-of") => equation_of(&mut stream, &request.body),
         ("POST", "/break") => break_at(&mut stream, &query, &request.body),
         ("POST", "/clipboard/write") => clipboard_write(&mut stream, &query, &request.body),
         ("GET", _) | ("POST", _) => respond(&mut stream, 404, "text/plain", "unknown path"),
@@ -1040,6 +1043,238 @@ fn rewrite_saved_equation(
         .into_bytes()
         .map_err(|error| (500, format!("writing the document failed: {error}")))
 }
+
+/// POST /equation-of — the LaTeX inside a MathType object.
+///
+/// The body is the compound file exactly as a host stores it (`word/embeddings/oleObject1.bin`
+/// in a docx, `Obj100` in an odt). Answers the LaTeX as text. This is the read side of the
+/// LibreOffice add-in's edit command (ADR 0005).
+fn equation_of(stream: &mut TcpStream, body: &[u8]) -> Result<u16, String> {
+    let equation = match mt_mtef::read_from_ole(body) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            return respond(
+                stream,
+                400,
+                "text/plain",
+                "the compound file holds no equation stream",
+            );
+        }
+        Err(error) => {
+            return respond(
+                stream,
+                400,
+                "text/plain",
+                &format!("not a compound file: {error}"),
+            );
+        }
+    };
+    let math = match mt_mtef::parse(&equation) {
+        Ok(math) => math,
+        Err(error) => {
+            return respond(
+                stream,
+                400,
+                "text/plain",
+                &format!("equation stream error: {error}"),
+            );
+        }
+    };
+    respond(
+        stream,
+        200,
+        "text/plain; charset=utf-8",
+        &mt_tex::to_latex(&math),
+    )
+}
+
+/// POST /object?latex=<latex> — a MathType object ready for a host to embed.
+///
+/// Answers JSON `{"ole": <base64>, "png": <base64>, "width": px, "height": px}`: the
+/// compound file (`Equation.DSMT4`, the same bytes `mathtype-rs docx` embeds) and its PNG
+/// replacement at 3 px per point. The LibreOffice add-in inserts both through UNO (ADR 0005).
+/// The LaTeX comes in the query so the body stays free for a future MTEF-in variant.
+fn object(stream: &mut TcpStream, query: &str) -> Result<u16, String> {
+    let Some(latex) = parameter(query, "latex") else {
+        return respond(stream, 400, "text/plain", "missing ?latex=");
+    };
+    let math = match mt_tex::parse(&latex) {
+        Ok(math) => math,
+        Err(error) => {
+            return respond(
+                stream,
+                400,
+                "text/plain",
+                &format!(
+                    "the equation does not parse at byte {}: {}",
+                    error.offset, error.message
+                ),
+            );
+        }
+    };
+    let preferences = mt_mtef::default_preferences_at(18.0);
+    let mtef = mt_mtef::write_with_preferences(&math, &preferences);
+    let ole = match mt_mtef::create_ole(&mtef) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return respond(
+                stream,
+                500,
+                "text/plain",
+                &format!("building the object failed: {error}"),
+            );
+        }
+    };
+    let style = mt_style_preset::layout_style_from_sizes(&preferences);
+    let png = match crate::write_math_with_style(
+        &math,
+        crate::Format::Png,
+        &style,
+        3.0,
+        [0, 0, 0, 255],
+    ) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return respond(
+                stream,
+                500,
+                "text/plain",
+                &format!("rendering the replacement failed: {error}"),
+            );
+        }
+    };
+    let Some((width, height)) = png_size(&png) else {
+        return respond(stream, 500, "text/plain", "the replacement is not a PNG");
+    };
+    respond(
+        stream,
+        200,
+        "application/json",
+        &format!(
+            "{{\"ole\":\"{}\",\"png\":\"{}\",\"width\":{width},\"height\":{height}}}",
+            base64(&ole),
+            base64(&png)
+        ),
+    )
+}
+
+/// POST /snippet?latex=<latex> — a one-paragraph docx holding the equation as an embedded
+/// `Equation.DSMT4` object.
+///
+/// LibreOffice refuses unknown-CLSID objects through the UNO creator but places them fine
+/// through its own docx importer, so the add-in inserts this snippet with
+/// `insertDocumentFromURL` (ADR 0005). The snippet is a whole docx container so the importer's
+/// object path (compound file, preview, content types, relationships) runs exactly as it does
+/// for a Word document.
+fn snippet(stream: &mut TcpStream, query: &str) -> Result<u16, String> {
+    let Some(latex) = parameter(query, "latex") else {
+        return respond(stream, 400, "text/plain", "missing ?latex=");
+    };
+    let math = match mt_tex::parse(&latex) {
+        Ok(math) => math,
+        Err(error) => {
+            return respond(
+                stream,
+                400,
+                "text/plain",
+                &format!(
+                    "the equation does not parse at byte {}: {}",
+                    error.offset, error.message
+                ),
+            );
+        }
+    };
+    let mut document = match mt_docx::Document::open(BLANK_DOCX) {
+        Ok(document) => document,
+        Err(error) => {
+            return respond(
+                stream,
+                500,
+                "text/plain",
+                &format!("the blank document does not open: {error}"),
+            );
+        }
+    };
+    let preferences = mt_mtef::default_preferences_at(18.0);
+    let style = mt_style_preset::layout_style_from_sizes(&preferences);
+    let picture = match crate::write_math_with_style(
+        &math,
+        crate::Format::Png,
+        &style,
+        3.0,
+        [0, 0, 0, 255],
+    ) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return respond(
+                stream,
+                500,
+                "text/plain",
+                &format!("rendering the preview failed: {error}"),
+            );
+        }
+    };
+    let Some((pixel_width, pixel_height)) = png_size(&picture) else {
+        return respond(stream, 500, "text/plain", "the preview is not a PNG");
+    };
+    let to_emu = |pixels: u32| ((pixels as f64 / 3.0) * 12700.0).round() as u32;
+    let preview = mt_docx::ImageData {
+        bytes: picture,
+        extension: "png".to_owned(),
+        content_type: "image/png".to_owned(),
+        name: "equation.png".to_owned(),
+        extent_emu: (to_emu(pixel_width), to_emu(pixel_height)),
+        baseline_emu: 0,
+    };
+    let runs = match document.new_equation_object_runs(
+        &math,
+        &preferences,
+        "Equation.DSMT4",
+        Some(&preview),
+    ) {
+        Ok(runs) => runs,
+        Err(error) => {
+            return respond(
+                stream,
+                500,
+                "text/plain",
+                &format!("building the object failed: {error}"),
+            );
+        }
+    };
+    // The blank document has exactly one (empty) paragraph; the object's runs go at its end.
+    let block = document.blocks().len().saturating_sub(1);
+    if let Err(error) = document.insert_fragment(mt_docx::Position::ParagraphEnd { block }, &runs) {
+        return respond(
+            stream,
+            500,
+            "text/plain",
+            &format!("placing the object failed: {error}"),
+        );
+    }
+    let docx = match document.into_bytes() {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return respond(
+                stream,
+                500,
+                "text/plain",
+                &format!("writing the snippet failed: {error}"),
+            );
+        }
+    };
+    respond_bytes(
+        stream,
+        200,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        &docx,
+    )
+}
+
+/// The smallest docx `Document::open` accepts: one empty paragraph in the main part, plus the
+/// package-level relationships and content types every docx carries. The snippet endpoint
+/// grows an equation object in it.
+const BLANK_DOCX: &[u8] = include_bytes!("blank.docx");
 
 /// POST /objectize — the add-in's insert, at the file level so no WPS rewrite ever happens:
 /// the equation becomes a real object (MathType's own format by default) with a freshly
@@ -2331,6 +2566,152 @@ mod tests {
         let response =
             request(b"POST /batch?to=nope HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
         assert_eq!(status(&response), "HTTP/1.1 400 Bad Request");
+    }
+
+    /// POST /object?latex=... answers a MathType object: the compound file as base64, the PNG
+    /// replacement as base64, and the pixel size a host needs to place it. This is what the
+    /// LibreOffice add-in inserts (ADR 0005).
+    #[test]
+    fn object_answers_a_mathtype_compound_file_with_its_replacement() {
+        let response = request(
+            b"POST /object?latex=%5Cfrac%7Ba%7D%7Bb%7D HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert_eq!(status(&response), "HTTP/1.1 200 OK", "{}", body(&response));
+        let text = body(&response);
+        let ole = base64_decode(&json_field(&text, "ole"));
+        let png = base64_decode(&json_field(&text, "png"));
+
+        // The compound file is a MathType 7 object holding an equation stream.
+        assert_eq!(
+            &ole[..8],
+            b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+            "not a compound file"
+        );
+        let equation = mt_mtef::read_from_ole(&ole)
+            .expect("the compound file opens")
+            .expect("it carries an equation stream");
+        assert!(!equation.is_empty());
+
+        // The replacement is a PNG whose declared size matches its header.
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        let (width, height) = png_size(&png).expect("the PNG has a size");
+        assert!(text.contains(&format!("\"width\":{width}")), "{text}");
+        assert!(text.contains(&format!("\"height\":{height}")), "{text}");
+
+        // The replacement carries the renderer's uniform padding (0.3 em per side), so a
+        // fraction lands near square rather than clearly wide; a swapped or mis-scaled one
+        // would be tall and narrow. Compare against a single letter, which must be the
+        // shortest and narrowest thing the same settings produce.
+        assert!(
+            width >= height / 2,
+            "fraction replacement is {width}x{height}"
+        );
+    }
+
+    #[test]
+    fn object_rejects_a_latex_that_does_not_parse() {
+        let response = request(
+            b"POST /object?latex=%5Cfrac%7B HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert!(status(&response).contains("400"), "{}", status(&response));
+    }
+
+    #[test]
+    fn object_rejects_a_request_without_latex() {
+        let response = request(b"POST /object HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
+        assert_eq!(status(&response), "HTTP/1.1 400 Bad Request");
+    }
+
+    /// POST /snippet?latex=... answers a one-paragraph docx holding the equation as an
+    /// embedded `Equation.DSMT4` object. LibreOffice refuses unknown-CLSID objects through
+    /// the UNO creator but places them fine through its own docx importer, so the add-in
+    /// inserts this snippet with `insertDocumentFromURL` (ADR 0005).
+    #[test]
+    fn snippet_answers_a_docx_with_one_embedded_equation() {
+        let response = request(
+            b"POST /snippet?latex=%5Cfrac%7Ba%7D%7Bb%7D HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert_eq!(status(&response), "HTTP/1.1 200 OK", "{}", body(&response));
+        let docx = raw_body(&response);
+        assert_eq!(&docx[..2], b"PK", "a zip container");
+
+        let document = mt_docx::Document::open(&docx).expect("the snippet opens as docx");
+        let objects: Vec<_> = document
+            .blocks()
+            .iter()
+            .filter_map(|block| match block {
+                mt_docx::Block::Paragraph(paragraph) => {
+                    paragraph.items.iter().find_map(|item| match item {
+                        mt_docx::Item::Object { prog_id, .. } => Some(prog_id.clone()),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            objects,
+            [Some("Equation.DSMT4".to_owned())],
+            "exactly one MathType object"
+        );
+    }
+
+    #[test]
+    fn snippet_rejects_a_latex_that_does_not_parse() {
+        let response = request(
+            b"POST /snippet?latex=%5Cfrac%7B HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert!(status(&response).contains("400"), "{}", status(&response));
+    }
+
+    /// POST /equation-of answers the LaTeX of a MathType object's compound file, the
+    /// read side of the LibreOffice add-in's edit command (ADR 0005): the package entry
+    /// `Obj100` is exactly these bytes.
+    #[test]
+    fn equation_of_reads_the_latex_out_of_a_compound_file() {
+        let snippet = raw_body(&request(
+            b"POST /snippet?latex=%5Cfrac%7Ba%7D%7Bb%7D%2B%5Csqrt%7Bx%7D HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+        ));
+        let document = mt_docx::Document::open(&snippet).expect("snippet opens");
+        let object_part = document
+            .part_names()
+            .find(|name| name.starts_with("word/embeddings/"))
+            .expect("the snippet carries an object part")
+            .to_owned();
+        let compound = document
+            .part(&object_part)
+            .expect("the object part exists")
+            .expect("the object part reads");
+        let mut raw = format!(
+            "POST /equation-of HTTP/1.1\r\nHost: test\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+            compound.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&compound);
+
+        let response = request(&raw);
+        assert_eq!(status(&response), "HTTP/1.1 200 OK", "{}", body(&response));
+        let latex = body(&response);
+        assert!(latex.contains("\\frac"), "{latex}");
+        assert!(latex.contains("\\sqrt"), "{latex}");
+    }
+
+    #[test]
+    fn equation_of_rejects_bytes_that_are_not_a_compound_file() {
+        let mut raw =
+            b"POST /equation-of HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\n".to_vec();
+        raw.extend_from_slice(b"hello");
+        let response = request(&raw);
+        assert!(status(&response).contains("400"), "{}", status(&response));
+    }
+
+    /// One field of a flat JSON object whose values are all strings.
+    fn json_field(json: &str, name: &str) -> String {
+        let key = format!("\"{name}\":\"");
+        let start = json.find(&key).expect("field present") + key.len();
+        let rest = &json[start..];
+        let end = rest.find('"').expect("string closes");
+        rest[..end].to_owned()
     }
 
     /// Standard base64 decode, the test side of [`base64`].

@@ -8,6 +8,7 @@ the bridge is down the client launches one with `--idle`, so nothing stays
 resident after the add-in stops using it.
 """
 
+import base64
 import json
 import os
 import shutil
@@ -118,6 +119,50 @@ class Bridge:
             return None
         return answer.get("latex", "")
 
+    def object(self, latex):
+        """Build a MathType object for `latex`: `{ole, png, width, height}` with the
+        compound file and the PNG replacement as bytes."""
+        self.ensure_running()
+        query = urllib.parse.urlencode({"latex": latex})
+        request = urllib.request.Request(
+            self.base_url + "/object?" + query,
+            data=b"",
+            method="POST",
+        )
+        answer = json.loads(self._read_text(request, CONVERT_TIMEOUT))
+        return {
+            "ole": base64.b64decode(answer["ole"]),
+            "png": base64.b64decode(answer["png"]),
+            "width": answer["width"],
+            "height": answer["height"],
+        }
+
+    def snippet(self, latex):
+        """A one-paragraph docx holding `latex` as an embedded MathType object, as bytes.
+
+        The add-in inserts it with `insertDocumentFromURL`: LibreOffice's own importer
+        places unknown-CLSID objects where the UNO creator refuses them (ADR 0005).
+        """
+        self.ensure_running()
+        query = urllib.parse.urlencode({"latex": latex})
+        request = urllib.request.Request(
+            self.base_url + "/snippet?" + query,
+            data=b"",
+            method="POST",
+        )
+        return self._read_bytes(request, CONVERT_TIMEOUT)
+
+    def equation_of(self, compound_file):
+        """The LaTeX inside a MathType object's compound file bytes."""
+        self.ensure_running()
+        request = urllib.request.Request(
+            self.base_url + "/equation-of",
+            data=compound_file,
+            method="POST",
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        return self._read_text(request, CONVERT_TIMEOUT)
+
     def ensure_running(self):
         """Make sure a bridge answers on our port, launching one if needed.
 
@@ -170,10 +215,13 @@ class Bridge:
             return False
 
     def _read_text(self, request, timeout):
+        return self._read_bytes(request, timeout).decode("utf-8")
+
+    def _read_bytes(self, request, timeout):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 self._running = True
-                return response.read().decode("utf-8")
+                return response.read()
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")
             raise BridgeFailure(error.code, detail) from None
