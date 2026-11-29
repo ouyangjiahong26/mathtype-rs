@@ -29,6 +29,10 @@ CONVERT_URL = (
     "vnd.sun.star.script:mathtyper_addin.py$convert_document_equations"
     "?language=Python&location=user"
 )
+REFERENCE_URL = (
+    "vnd.sun.star.script:mathtyper_addin.py$insert_reference"
+    "?language=Python&location=user"
+)
 
 
 class EntryScriptTests(SofficeCase):
@@ -46,10 +50,9 @@ class EntryScriptTests(SofficeCase):
     def _script(self, url):
         return self.provider.getScript(url)
 
-    def test_the_entry_points_resolve(self):
-        self.assertIsNotNone(self._script(INSERT_URL))
-        self.assertIsNotNone(self._script(EDIT_URL))
-        self.assertIsNotNone(self._script(CONVERT_URL))
+    def test_every_entry_point_resolves(self):
+        for url in (INSERT_URL, EDIT_URL, CONVERT_URL, REFERENCE_URL):
+            self.assertIsNotNone(self._script(url))
 
     def test_the_entry_module_executes_and_imports_the_package(self):
         # With no document, edit_equation fails to find a selection and the
@@ -59,13 +62,22 @@ class EntryScriptTests(SofficeCase):
         script = self._script(EDIT_URL)
         script.invoke((None,), (), ())
 
-    def test_insert_and_edit_urls_name_the_exported_functions(self):
-        # The entry module must export exactly the commands the menu invokes.
-        expected = {"insert_equation", "edit_equation", "convert_document_equations"}
+    def test_the_reference_entry_executes_with_no_document(self):
+        # The reference command needs a document to list equations from; with
+        # none, the failure is handled inside the script the same way. The
+        # dialogs module (which imports UNO awt types) must load in the
+        # script provider's interpreter for this to get as far as failing.
+        script = self._script(REFERENCE_URL)
+        script.invoke((None,), (), ())
+
+    def test_the_urls_name_the_exported_functions(self):
+        # The entry module must export the commands the menu invokes.
+        expected = {"insert_equation", "edit_equation", "convert_document_equations", "insert_reference"}
         module = (EXTENSION / "mathtyper_addin.py").read_text(encoding="utf-8")
+        exported = module.split("g_exportedScripts = ", 1)[1]
         for name in expected:
             self.assertIn("def %s(" % name, module)
-            self.assertIn("g_exportedScripts", module)
+            self.assertIn(name, exported)
 
 
 if __name__ == "__main__":

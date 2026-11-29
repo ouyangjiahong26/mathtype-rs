@@ -8,9 +8,11 @@ The mathtyper imports stay inside the functions: registration (unopkg) runs
 this module before the extension's pythonpath/ directory is on sys.path, and
 a top-level import would fail the install.
 
-Three menu commands: insert and edit open one editing session each; convert
-replaces every LibreOffice Math object in the document with a MathType object
-after a confirmation that names the count, and reports the outcome (#155).
+Menu commands: insert asks whether the equation is numbered (see below) and
+opens one editing session; edit reopens the selected equation; convert replaces
+every LibreOffice Math object in the document with a MathType object after a
+confirmation that names the count, and reports the outcome (#155); insert
+reference picks a numbered equation and inserts a reference field to it.
 
 Double-click takeover (ADR 0005): a double-click on an embedded object does
 not go through the frame's dispatch chain, and LibreOffice answers the
@@ -19,13 +21,30 @@ activation of an unknown CLSID with a "cannot activate" dialog. The controller's
 selection by then spans an equation object, the takeover consumes the click and
 runs the edit command. Everything else passes through. Handlers are installed
 when a document gains focus or finishes loading (OnFocus, OnLoadFinished).
+
+Numbering (ADR 0006): the insert dialog's number box, style and start value
+decide whether the equation lands as a display equation with a Writer number
+range field at the right tab stop, and the settings are stored in the document.
 """
 
 
 def insert_equation(*args):
     from mathtyper import commands
+    from mathtyper.bridge import Bridge
+    from mathtyper.dialog_windows import ask_numbering
+    from mathtyper.writer import WriterGlue
 
-    _run(commands.insert_flow)
+    context = XSCRIPTCONTEXT.getComponentContext()
+    document = XSCRIPTCONTEXT.getDocument()
+    try:
+        answer = ask_numbering(context, document)
+        if answer is None:
+            return
+        numbered, style, start = answer
+        commands.insert_flow(document, Bridge(), WriterGlue(context),
+                             numbered=numbered, settings=(style, start))
+    except Exception as error:  # noqa: BLE001 (surfaced to the user)
+        _show_error(context, document, _message_of(error))
 
 
 def edit_equation(*args):
@@ -48,6 +67,23 @@ def convert_document_equations(*args):
             ask=lambda message: _ask(context, document, message),
             tell=lambda message: _show_info(context, document, message),
         )
+    except Exception as error:  # noqa: BLE001 (surfaced to the user)
+        _show_error(context, document, _message_of(error))
+
+
+def insert_reference(*args):
+    """The insert-reference command: list the numbered equations, insert a
+    reference to the one the user picks (ADR 0006)."""
+    from mathtyper import commands
+    from mathtyper.bridge import Bridge
+    from mathtyper.dialog_windows import choose_equation
+    from mathtyper.writer import WriterGlue
+
+    context = XSCRIPTCONTEXT.getComponentContext()
+    document = XSCRIPTCONTEXT.getDocument()
+    try:
+        commands.insert_reference_flow(document, Bridge(), WriterGlue(context),
+                                       lambda entries: choose_equation(context, document, entries))
     except Exception as error:  # noqa: BLE001 (surfaced to the user)
         _show_error(context, document, _message_of(error))
 
@@ -197,6 +233,6 @@ def _message_box(context, document, kind, message, buttons="BUTTONS_OK"):
 
 # Script provider convention: the tuple of functions callable from documents.
 g_exportedScripts = (
-    insert_equation, edit_equation, convert_document_equations,
+    insert_equation, edit_equation, convert_document_equations, insert_reference,
     install_double_click_takeover, edit_runs, probe_takeover,
 )

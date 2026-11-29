@@ -12,9 +12,11 @@ import unittest
 from mathtyper.bridge import BridgeFailure, BridgeUnreachable
 from mathtyper.commands import (
     CommandError,
+    NumberedEquation,
     convert_document_flow,
     edit_flow,
     insert_flow,
+    insert_reference_flow,
 )
 
 
@@ -65,8 +67,11 @@ class FakeWriter:
         self.location = location
         self.point = point
         self.inserted = []
+        self.numbered = []
+        self.settings = []
         self.replaced = []
         self.reads = []
+        self.references = []
         self.maths = list(maths)
         self.mathmls = dict(mathmls or {})
         self.mathml_reads = []
@@ -87,9 +92,22 @@ class FakeWriter:
         self.inserted.append((latex, at))
         return ("new-object", latex)
 
+    def write_numbering_settings(self, doc, style, start):
+        self.settings.append((style, start))
+
+    def insert_numbered_equation(self, doc, bridge, latex, at=None):
+        self.numbered.append((latex, at))
+        return ("new-object", "ZEqnNum000001")
+
     def replace_native_equation(self, doc, obj, bridge, latex):
         self.replaced.append((obj, latex))
         return ("new-object", latex)
+
+    def numbered_equations(self, doc, bridge):
+        return self.numbered_list
+
+    def insert_reference(self, doc, bookmark, at=None):
+        self.references.append((bookmark, at))
 
     def math_objects(self, doc):
         return self.maths
@@ -132,6 +150,78 @@ class InsertFlowTests(unittest.TestCase):
         with self.assertRaises(BridgeUnreachable):
             insert_flow(DOC, DeadBridge(), writer)
         self.assertEqual(writer.inserted, [])
+
+    def test_a_numbered_insert_places_a_numbered_equation_instead(self):
+        bridge = FakeBridge(compose_answers=["x^2"])
+        writer = FakeWriter(point="caret-range")
+
+        insert_flow(DOC, bridge, writer, numbered=True)
+
+        self.assertEqual(writer.inserted, [])
+        self.assertEqual(writer.numbered, [("x^2", "caret-range")])
+
+    def test_the_dialog_settings_are_stored_before_the_equation_is_inserted(self):
+        bridge = FakeBridge(compose_answers=["x^2"])
+        writer = FakeWriter(point="caret-range")
+
+        insert_flow(DOC, bridge, writer, numbered=True, settings=("chapter", 1))
+
+        self.assertEqual(writer.settings, [("chapter", 1)])
+        self.assertEqual(writer.numbered, [("x^2", "caret-range")])
+
+    def test_a_cancelled_session_stores_no_settings(self):
+        bridge = FakeBridge(compose_answers=[None])
+        writer = FakeWriter()
+
+        insert_flow(DOC, bridge, writer, numbered=True, settings=("chapter", 1))
+
+        self.assertEqual(writer.settings, [], "the document is untouched when the editor is cancelled")
+        self.assertEqual(writer.numbered, [])
+
+    def test_settings_are_not_touched_when_the_dialog_gives_none(self):
+        bridge = FakeBridge(compose_answers=["x^2"])
+        writer = FakeWriter()
+
+        insert_flow(DOC, bridge, writer)
+
+        self.assertEqual(writer.settings, [])
+
+
+class ReferenceFlowTests(unittest.TestCase):
+    def test_a_picked_equation_gets_a_reference_at_the_caret(self):
+        writer = FakeWriter(point="caret-range")
+        writer.numbered_list = [
+            NumberedEquation("1", "x^2", "ZEqnNum000001"),
+            NumberedEquation("2", "y^2", "ZEqnNum000002"),
+        ]
+        picked = []
+
+        def choose(entries):
+            picked.append(list(entries))
+            return entries[1]
+
+        insert_reference_flow(DOC, FakeBridge(), writer, choose)
+
+        self.assertEqual([e.bookmark for e in picked[0]], ["ZEqnNum000001", "ZEqnNum000002"])
+        self.assertEqual(writer.references, [("ZEqnNum000002", "caret-range")])
+
+    def test_a_cancelled_pick_inserts_nothing(self):
+        writer = FakeWriter()
+        writer.numbered_list = [NumberedEquation("1", "x^2", "ZEqnNum000001")]
+
+        insert_reference_flow(DOC, FakeBridge(), writer, lambda entries: None)
+
+        self.assertEqual(writer.references, [])
+
+    def test_a_document_without_numbered_equations_fails_with_a_hint(self):
+        writer = FakeWriter()
+        writer.numbered_list = []
+
+        with self.assertRaises(CommandError) as caught:
+            insert_reference_flow(DOC, FakeBridge(), writer, lambda entries: None)
+
+        self.assertIn("编号", caught.exception.message)
+        self.assertEqual(writer.references, [])
 
 
 class EditFlowTests(unittest.TestCase):

@@ -91,14 +91,14 @@ class OxtPackageTests(unittest.TestCase):
             and "vnd.sun.star.script:" in node.text
         }
         module = self.files[ENTRY_MODULE].decode("utf-8")
-        for command in ("insert_equation", "edit_equation", "convert_document_equations"):
+        for command in ("insert_equation", "edit_equation", "convert_document_equations", "insert_reference"):
             self.assertIn(
                 "vnd.sun.star.script:%s$%s?language=Python&location=user"
                 % (ENTRY_MODULE, command), urls
             )
             self.assertIn("def %s(" % command, module)
 
-    def test_the_menu_lists_conversion_after_edit(self):
+    def test_the_menu_lists_the_commands_in_order(self):
         # Menu order is the order of the Submenu's child nodes; the conversion command
         # follows the edit command, both titled for the Chinese and English UI.
         root = ET.fromstring(self.files["Addons.xcu"])
@@ -109,8 +109,9 @@ class OxtPackageTests(unittest.TestCase):
             {value.get(xml_lang): value.text for value in node.iter("value") if value.get(xml_lang)}
             for node in submenu.findall("node")
         ]
-        self.assertEqual([t["zh-CN"] for t in titles], ["插入公式", "编辑公式", "转换本文档公式"])
-        self.assertEqual(titles[-1]["en"], "Convert Document Formulas")
+        self.assertEqual([t["zh-CN"] for t in titles], ["插入公式", "编辑公式", "转换本文档公式", "插入引用"])
+        self.assertEqual([t["en"] for t in titles],
+                         ["Insert Equation", "Edit Equation", "Convert Document Formulas", "Insert Reference"])
 
     def test_events_bind_focus_and_load_to_the_takeover_installer(self):
         root = ET.fromstring(self.files["Events.xcu"])
