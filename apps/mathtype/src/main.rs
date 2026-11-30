@@ -672,6 +672,15 @@ fn render_image_with_style(
 /// The ink of exports that have no colour setting of their own.
 const BLACK_INK: [u8; 4] = [0, 0, 0, 255];
 
+/// The equation preferences an inserted equation is written and previewed with: MathType's
+/// default typesize table, whose full size is 12 points.
+///
+/// The bridge's insert endpoints and the clipboard fallback bitmap all take the size from here,
+/// so an inserted equation is typeset at the size of the text it lands in.
+pub(crate) fn insert_preferences() -> mt_mtef::Preferences {
+    mt_mtef::default_preferences()
+}
+
 /// Write an equation out in the requested format.
 fn write_math(math: &mt_core::Math, to: Format, size: f64, scale: f64) -> Result<Vec<u8>, String> {
     write_math_with_style(math, to, &LayoutStyle::display(size), scale, BLACK_INK)
@@ -3871,6 +3880,21 @@ mod tests {
         );
         let parsed = mt_mtef::read(&payload.mtef).expect("the own format re-parses");
         assert_eq!(mt_tex::to_latex(&parsed.math), "a+\\frac{b}{c}");
+
+        // The bitmap fallback is laid out at the same 12 point typesize table the stream
+        // declares, so pasting it lands the equation at the size the other formats carry.
+        assert_eq!(
+            parsed.header.preferences.sizes[0].value, "12",
+            "the clipboard stream's full size"
+        );
+        let twelve = mt_style_preset::layout_style_from_sizes(&mt_mtef::default_preferences());
+        let expected =
+            write_math_with_style(&math, Format::Png, &twelve, 3.0, BLACK_INK).expect("renders");
+        assert_eq!(
+            &payload.png[16..24],
+            &expected[16..24],
+            "the bitmap fallback is laid out at 12 points"
+        );
     }
 
     #[test]

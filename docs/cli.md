@@ -135,3 +135,5 @@ mathtype-rs --serve 8760
 ```
 
 只绑定回环地址，随进程退出而结束，供不能启动进程的宿主加载项调用，与命令行共用同一套转换实现。宿主侧怎么接见 [architecture.md](architecture.md) 的宿主集成一节。
+
+插入端点 `POST /object`、`POST /snippet`、`POST /objectize` 把公式写成 MathType 嵌入对象，默认按 12 磅（小四）排版：对象流声明的字号表 full 为 12，预览图按同一张表渲染，插入小四正文的文档时公式与正文同级。剪贴板的位图回退也取这个字号，与同一份负载里的 MTEF 一致。

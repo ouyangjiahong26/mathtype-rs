@@ -730,7 +730,7 @@ pub(crate) fn object(request: Request) -> Reply {
             );
         }
     };
-    let preferences = mt_mtef::default_preferences_at(18.0);
+    let preferences = crate::insert_preferences();
     let mtef = mt_mtef::write_with_preferences(&math, &preferences);
     let ole = match mt_mtef::create_ole(&mtef) {
         Ok(bytes) => bytes,
@@ -794,7 +794,7 @@ pub(crate) fn snippet(request: Request) -> Reply {
             return Reply::text(500, &format!("the blank document does not open: {error}"));
         }
     };
-    let preferences = mt_mtef::default_preferences_at(18.0);
+    let preferences = crate::insert_preferences();
     let style = mt_style_preset::layout_style_from_sizes(&preferences);
     let picture = match crate::write_math_with_style(
         &math,
@@ -907,7 +907,7 @@ pub(crate) fn objectize(request: Request) -> Reply {
 
     // A freshly rendered preview, sized in points at the render scale (3 px per point). The
     // object's stream declares the same typesize table, so MathType typesets it the same way.
-    let preferences = mt_mtef::default_preferences_at(18.0);
+    let preferences = crate::insert_preferences();
     let style = mt_style_preset::layout_style_from_sizes(&preferences);
     let picture = match crate::write_math_with_style(
         &math,
@@ -1612,6 +1612,94 @@ mod tests {
             width >= height / 2,
             "fraction replacement is {width}x{height}"
         );
+    }
+
+    /// The preview a host inserts is the equation typeset at the body size, 12 points: a
+    /// fraction comes out at the pixel size a 12 point layout gives, not the 18 point one.
+    #[test]
+    fn object_preview_is_typeset_at_twelve_points() {
+        let twelve = mt_style_preset::layout_style_from_sizes(&mt_mtef::default_preferences());
+        let math = mt_tex::parse("\\frac{a}{b}").expect("parses");
+        let expected =
+            crate::write_math_with_style(&math, crate::Format::Png, &twelve, 3.0, [0, 0, 0, 255])
+                .expect("renders");
+        let expected_size = png_size(&expected).expect("a PNG size");
+
+        let reply = call("POST", "/object?latex=%5Cfrac%7Ba%7D%7Bb%7D", b"");
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let json = text(&reply);
+        let ole = base64_decode(&json_field(&json, "ole"));
+        let stream = mt_mtef::read_from_ole(&ole)
+            .expect("the compound file opens")
+            .expect("the compound file carries a stream");
+        let parsed = mt_mtef::read(&stream).expect("the stream reads");
+        assert_eq!(
+            parsed.header.preferences.sizes[0].value, "12",
+            "the object's stream declares the size the preview is drawn at"
+        );
+        let png = base64_decode(&json_field(&json, "png"));
+        assert_eq!(
+            png_size(&png),
+            Some(expected_size),
+            "the preview is laid out at 12 points, not 18"
+        );
+    }
+
+    /// Every object the bridge embeds declares the 12 point typesize table in its stream, so
+    /// MathType reopening it typesets the equation at the size the preview shows.
+    #[test]
+    fn embedded_objects_declare_twelve_point_streams() {
+        fn full_size(document: &mt_docx::Document) -> String {
+            let equations = document.equations();
+            let [equation, ..] = equations.as_slice() else {
+                panic!("the document holds one equation")
+            };
+            let mt_docx::EquationKind::Ole {
+                part: Some(part), ..
+            } = &equation.kind
+            else {
+                panic!("the equation is an object")
+            };
+            let compound = document
+                .part(part)
+                .expect("the data part is in the package")
+                .expect("the data part reads");
+            let stream = mt_mtef::read_from_ole(&compound)
+                .expect("the compound file opens")
+                .expect("the compound file carries a stream");
+            let parsed = mt_mtef::read(&stream).expect("the stream reads");
+            parsed
+                .header
+                .preferences
+                .sizes
+                .first()
+                .expect("the stream declares a full size")
+                .value
+                .clone()
+        }
+
+        let snippet = call("POST", "/snippet?latex=%5Cfrac%7Ba%7D%7Bb%7D", b"");
+        assert_eq!(snippet.status, 200, "{}", text(&snippet));
+        let document = mt_docx::Document::open(&snippet.body).expect("the snippet opens");
+        assert_eq!(full_size(&document), "12", "the snippet's object");
+
+        let reply = call(
+            "POST",
+            "/objectize?para=1&form=inline&latex=x%2B1",
+            &marker_docx("plain text"),
+        );
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let json = text(&reply);
+        let encoded = json
+            .rsplit_once("\"docx\":\"")
+            .expect("a docx field")
+            .1
+            .split('"')
+            .next()
+            .expect("the value ends");
+        let document =
+            mt_docx::Document::open(&base64_decode(encoded)).expect("the document opens");
+        assert_eq!(full_size(&document), "12", "the objectize object");
     }
 
     #[test]
