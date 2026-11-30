@@ -2,9 +2,9 @@
 
 These run anywhere python3 runs: they check the package layout, XML
 well-formedness, the version injected from the workspace, and that the menu
-wiring points at the entry functions the script module exports. They cannot
-check that LibreOffice registers the extension on install; the unopkg smoke
-test and a manual install cover that.
+wiring points at the entry functions the script module exports. The unopkg
+smoke test and the registration test cover what a real install does where
+unopkg and soffice exist.
 """
 
 import unittest
@@ -57,13 +57,25 @@ def item_nodes(root, branch, inner=None):
 
 
 ENTRY_MODULE = "mathtyper_addin.py"
+SCRIPT_DIR = "python"
+PACKAGE_ENTRY = SCRIPT_DIR + "/" + ENTRY_MODULE
+PACKAGE_NAME = "mathtype-rs-libreoffice-addin.oxt"
+
+
+def script_url(entry):
+    """The binding URL Addons.xcu and Events.xcu dispatch `entry` through: the
+    package file name and its script directory, resolved in the user package
+    cache."""
+    return ("vnd.sun.star.script:%s|%s|%s$%s"
+            "?language=Python&location=user:uno_packages"
+            % (PACKAGE_NAME, SCRIPT_DIR, ENTRY_MODULE, entry))
 
 
 def build_oxt():
     import subprocess
     import sys
 
-    out = ADDIN_ROOT / "dist" / "mathtype-rs-libreoffice-addin.oxt"
+    out = ADDIN_ROOT / "dist" / PACKAGE_NAME
     subprocess.run(
         [sys.executable, str(ADDIN_ROOT / "build_oxt.py"), "-o", str(out)],
         check=True, capture_output=True,
@@ -82,6 +94,28 @@ class OxtPackageTests(unittest.TestCase):
     def test_the_package_is_a_zip_archive(self):
         self.assertTrue(zipfile.is_zipfile(self.oxt))
 
+    def test_the_build_refuses_another_package_name(self):
+        """The bindings address the script through the package file name, so a package built
+        under any other name installs but resolves none of its commands. The build refuses it,
+        and this file's name is the one the build enforces."""
+        import re
+        import subprocess
+        import sys
+        import tempfile
+
+        source = (ADDIN_ROOT / "build_oxt.py").read_text(encoding="utf-8")
+        enforced = re.search(r'^PACKAGE_NAME = "([^"]+)"', source, re.M).group(1)
+        self.assertEqual(enforced, PACKAGE_NAME)
+        with tempfile.TemporaryDirectory() as directory:
+            other = Path(directory) / "renamed.oxt"
+            result = subprocess.run(
+                [sys.executable, str(ADDIN_ROOT / "build_oxt.py"), "-o", str(other)],
+                capture_output=True, text=True, timeout=60,
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(PACKAGE_NAME, result.stderr + result.stdout)
+        self.assertFalse(other.exists())
+
     def test_the_layout_carries_everything_the_runtime_needs(self):
         for required in (
             "description.xml",
@@ -89,12 +123,12 @@ class OxtPackageTests(unittest.TestCase):
             "Addons.xcu",
             "Events.xcu",
             "Office/UI/WriterWindowState.xcu",
-            ENTRY_MODULE,
-            "pythonpath/mathtyper/bridge.py",
-            "pythonpath/mathtyper/commands.py",
-            "pythonpath/mathtyper/writer.py",
-            "pythonpath/mathtyper/takeover.py",
-            "pythonpath/mathtyper/oleio.py",
+            PACKAGE_ENTRY,
+            "python/pythonpath/mathtyper/bridge.py",
+            "python/pythonpath/mathtyper/commands.py",
+            "python/pythonpath/mathtyper/writer.py",
+            "python/pythonpath/mathtyper/takeover.py",
+            "python/pythonpath/mathtyper/oleio.py",
         ):
             self.assertIn(required, self.names, required)
 
@@ -121,7 +155,7 @@ class OxtPackageTests(unittest.TestCase):
         ]
         scripts = [path for kind, path in entries if kind == "application/vnd.sun.star.framework-script"]
         configuration = {path for kind, path in entries if kind == "application/vnd.sun.star.configuration-data"}
-        self.assertEqual(scripts, [ENTRY_MODULE])
+        self.assertEqual(scripts, [SCRIPT_DIR])
         self.assertEqual(configuration, {"Addons.xcu", "Events.xcu", "Office/UI/WriterWindowState.xcu"})
 
     def test_the_surface_is_the_seventeen_commands_in_order(self):
@@ -132,8 +166,8 @@ class OxtPackageTests(unittest.TestCase):
         from mathtyper.commands import COMMANDS, GROUPED_COMMANDS, HOST_COMMANDS
 
         root = ET.fromstring(self.files["Addons.xcu"])
-        module = self.files[ENTRY_MODULE].decode("utf-8")
-        flows = self.files["pythonpath/mathtyper/commands.py"].decode("utf-8")
+        module = self.files[PACKAGE_ENTRY].decode("utf-8")
+        flows = self.files["python/pythonpath/mathtyper/commands.py"].decode("utf-8")
 
         shared = [command.label for command in COMMANDS]
         host_only = [command.label for command in HOST_COMMANDS]
@@ -158,7 +192,7 @@ class OxtPackageTests(unittest.TestCase):
     def test_the_exported_entries_are_the_surface_in_order(self):
         from mathtyper.commands import COMMANDS
 
-        module = self.files[ENTRY_MODULE].decode("utf-8")
+        module = self.files[PACKAGE_ENTRY].decode("utf-8")
         start = module.index("COMMAND_ENTRIES = (") + len("COMMAND_ENTRIES = (")
         exported = [name.strip() for name in module[start:module.index(")", start)].split(",") if name.strip()]
         self.assertEqual(exported, [command.entry for command in COMMANDS])
@@ -188,7 +222,7 @@ class OxtPackageTests(unittest.TestCase):
             user_defined = named(node, "UserDefinedImages")[0]
             images[url] = {name: text_of(prop_of(user_defined, name)) for name in ("ImageSmallURL", "ImageBigURL")}
         for command in COMMANDS:
-            url = "vnd.sun.star.script:%s$%s?language=Python&location=user" % (ENTRY_MODULE, command.entry)
+            url = script_url(command.entry)
             self.assertIn(url, images, command.entry)
             icon = "%%origin%%/images/%s" % ICONS[command.entry]
             self.assertEqual(images[url], {"ImageSmallURL": icon, "ImageBigURL": icon}, command.entry)
@@ -202,22 +236,18 @@ class OxtPackageTests(unittest.TestCase):
         self.assertEqual(len(urls), 2, urls)
         for url in urls:
             self.assertIn("mathtyper_addin.py$install_double_click_takeover", url)
+            self.assertIn("location=user:uno_packages", url)
 
     def test_the_entry_module_imports_nothing_outside_the_package(self):
-        module = self.files[ENTRY_MODULE].decode("utf-8")
+        module = self.files[PACKAGE_ENTRY].decode("utf-8")
         for forbidden in ("import requests", "import pip", "import unoextensions"):
             self.assertNotIn(forbidden, module)
 
 
 class UnopkgSmokeTests(unittest.TestCase):
-    """Optional: registering the package must succeed where unopkg works.
-
-    Some environments cannot register any Python script package through
-    unopkg (this machine's LibreOffice 26.2 fails the same way on a minimal
-    official-layout package), so the known registration failure skips the
-    case instead of failing the suite; a working environment passes it and a
-    real install error still fails.
-    """
+    """Registering the package must succeed wherever unopkg runs: the package's
+    script directory is a layout LibreOffice's deployment accepts (a root-level
+    script file fails on LibreOffice 26.2)."""
 
     def test_unopkg_add_succeeds_headlessly(self):
         import shutil
@@ -235,41 +265,19 @@ class UnopkgSmokeTests(unittest.TestCase):
                 ],
                 capture_output=True, text=True, timeout=120,
             )
-            if result.returncode != 0:
-                output = result.stdout + result.stderr
-                if "启用时出错" in output and ENTRY_MODULE in output:
-                    self.skipTest(
-                        "本机 unopkg 无法注册任何 Python 脚本包（官方布局最小包同样失败）；"
-                        "脚本注册改由 test_entry_script.py 在 soffice 进程内验证"
-                    )
-                self.fail("unopkg add 失败: %s" % output)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 ADDON = "org.cislunarspace.mathtyper.addin"
 
 
-def ui_only_oxt(path):
-    """The package without its Python script and package directory: what the
-    UI configuration alone looks like to unopkg. This machine's unopkg cannot
-    register any Python script package (see UnopkgSmokeTests), and the UI part
-    is what the registration test below is about."""
-    with zipfile.ZipFile(build_oxt()) as source:
-        files = {name: source.read(name) for name in source.namelist()
-                 if not name.endswith(".py") and not name.startswith("pythonpath/")}
-    script_entry = ('<m:file-entry m:full-path="%s"\n      m:media-type="application/vnd.sun.star.framework-script"/>' % ENTRY_MODULE).encode()
-    files["META-INF/manifest.xml"] = files["META-INF/manifest.xml"].replace(script_entry, b"")
-    with zipfile.ZipFile(path, "w") as target:
-        for name, data in files.items():
-            target.writestr(name, data)
-    return path
-
-
 class UiRegistrationTests(unittest.TestCase):
-    """The UI configuration registers with unopkg and LibreOffice reads it back:
-    the toolbar with its items and separators, and its title. Demands unopkg,
-    soffice and python3-uno; elsewhere it skips with a reason."""
+    """The real package registers with unopkg, LibreOffice reads its toolbar
+    back with items, separators and title, and a binding URL resolves to the
+    packaged script and runs. Demands unopkg, soffice and python3-uno;
+    elsewhere it skips with a reason."""
 
-    def test_the_toolbar_registers_with_its_items_and_title(self):
+    def test_the_toolbar_registers_and_a_binding_runs(self):
         import shutil
         import subprocess
 
@@ -280,9 +288,8 @@ class UiRegistrationTests(unittest.TestCase):
             self.skipTest("unopkg 不可用")
         soffice = Soffice()
         self.addCleanup(soffice.stop)
-        package = ui_only_oxt(soffice.directory / "ui-only.oxt")
         install = subprocess.run(
-            ["unopkg", "add", "-f", "-env:UserInstallation=" + soffice.profile.as_uri(), str(package)],
+            ["unopkg", "add", "-f", "-env:UserInstallation=" + soffice.profile.as_uri(), str(build_oxt())],
             capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
@@ -306,12 +313,21 @@ class UiRegistrationTests(unittest.TestCase):
         commands = [url for url in urls if url != "private:separator"]
         self.assertEqual(len(commands), 17)
         self.assertEqual(urls.count("private:separator"), len(GROUPED_COMMANDS) - 1)
-        self.assertTrue(all(url.startswith("vnd.sun.star.script:" + ENTRY_MODULE + "$") for url in commands))
+        self.assertTrue(all(url.startswith(script_url("").split("$", 1)[0]) for url in commands))
 
         titles = config("/org.openoffice.Office.UI.WriterWindowState/UIElements/States")
         state = titles.getByName("private:resource/toolbar/addon_" + ADDON + ".OfficeToolBar")
         # A configuration access resolves a localized value to the running locale's.
         self.assertEqual(state.getByName("UIName"), "MathType-rs")
+
+        # The whole chain: a binding URL resolves through the package cache and
+        # runs the entry (edit_runs reads a module counter, it touches nothing;
+        # each getScript reloads the module, so the count is not cumulative).
+        factory = smgr.createInstanceWithContext(
+            "com.sun.star.script.provider.MasterScriptProviderFactory", ctx)
+        provider = factory.createScriptProvider("")
+        script = provider.getScript(script_url("edit_runs"))
+        self.assertIsInstance(script.invoke((), (), ())[0], int)
 
 
 if __name__ == "__main__":

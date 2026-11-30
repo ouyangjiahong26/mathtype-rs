@@ -6,12 +6,12 @@
     <node oor:name="Bindings">
       <node oor:name="OnFocus" oor:op="fuse">
         <prop oor:name="BindingURL" oor:op="fuse">
-          <value>vnd.sun.star.script:mathtyper_addin.py$install_double_click_takeover?language=Python&amp;location=user</value>
+          <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$install_double_click_takeover?language=Python&amp;location=user:uno_packages</value>
         </prop>
       </node>
       <node oor:name="OnLoadFinished" oor:op="fuse">
         <prop oor:name="BindingURL" oor:op="fuse">
-          <value>vnd.sun.star.script:mathtyper_addin.py$install_double_click_takeover?language=Python&amp;location=user</value>
+          <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$install_double_click_takeover?language=Python&amp;location=user:uno_packages</value>
         </prop>
       </node>
     </node>
