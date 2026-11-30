@@ -1393,10 +1393,11 @@ impl App {
         // frame: one that never reaches `show` can never open. The closure runs only while
         // the grid is open, so laying the grid out stays an open-only cost.
         popup.show(|ui| {
+            let width = palette_popup_width(ui.ctx().content_rect().width());
             let rows = palette_rows(
                 std::slice::from_ref(palette),
                 Pos2::ZERO,
-                PALETTE_POPUP_WIDTH,
+                width,
                 PALETTE_ROW_GAP,
             );
             chosen = draw_palette_rows(ui, &rows, &self.metrics, &self.textures);
@@ -2143,7 +2144,7 @@ fn palette_button(
 ) -> egui::Response {
     // Two glyphs side by side is what reads at this size; three would crowd.
     const SHOWN: usize = 2;
-    const CELL: f32 = 26.0;
+    const CELL: f32 = PALETTE_BUTTON_CELL;
     let shown: Vec<PaletteItem> = palette
         .columns
         .iter()
@@ -2151,7 +2152,7 @@ fn palette_button(
         .take(SHOWN)
         .collect();
     let width = shown.len() as f32 * CELL + 8.0;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, CELL), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&response);
         let pressed = response.is_pointer_button_down_on();
@@ -2235,18 +2236,33 @@ fn draw_palette_item(
     }
 }
 
-/// Room one popup grid wraps at; wide palettes flow onto extra lines inside it.
-const PALETTE_POPUP_WIDTH: f32 = 600.0;
-/// Size of one entry cell in the always-visible palette rows.
-const PALETTE_CELL: egui::Vec2 = egui::Vec2::new(36.0, 30.0);
+/// Room one popup grid wraps at; wide palettes flow onto extra lines inside it. Kept wide
+/// enough that the long palettes wrap into as few lines as they did at smaller cells.
+const PALETTE_POPUP_WIDTH: f32 = 800.0;
+/// Size of one entry cell in the always-visible palette rows. Thin strokes are easy to miss,
+/// so the cell is the click target and carries slack in both directions.
+const PALETTE_CELL: egui::Vec2 = egui::Vec2::new(48.0, 40.0);
 /// Space entries carry a name instead of a glyph, so their cell is wider.
-const PALETTE_SPACE_CELL: egui::Vec2 = egui::Vec2::new(72.0, 30.0);
+const PALETTE_SPACE_CELL: egui::Vec2 = egui::Vec2::new(96.0, 40.0);
+/// Side of one preview cell inside a palette button; the button is as tall as one cell and
+/// two cells wide, so its outline keeps the previews in proportion.
+const PALETTE_BUTTON_CELL: f32 = 34.0;
 /// Gap between neighbouring entries of one palette.
 const PALETTE_GAP: f32 = 3.0;
 /// Extra gap that keeps the groups of a palette apart from one another.
 const PALETTE_GROUP_GAP: f32 = 14.0;
 /// Gap between one palette row and the next.
 const PALETTE_ROW_GAP: f32 = 4.0;
+/// Margin a popup leaves on both sides of the window.
+const PALETTE_POPUP_MARGIN: f32 = 16.0;
+
+/// Room a popup grid gets: its own width, capped to the window so a narrow window wraps the
+/// grid onto more lines instead of clipping it, and never below one entry.
+fn palette_popup_width(screen_width: f32) -> f32 {
+    PALETTE_POPUP_WIDTH
+        .min(screen_width - PALETTE_POPUP_MARGIN)
+        .max(PALETTE_SPACE_CELL.x)
+}
 
 /// One palette's grid laid out for a popup: the entry cells and the height they take.
 struct PaletteRow {
@@ -4129,6 +4145,66 @@ mod tests {
     }
 
     #[test]
+    fn palette_cells_offer_a_large_click_target() {
+        // Thin strokes are easy to miss; both dimensions need slack.
+        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, PALETTE_ROW_GAP);
+        for row in &rows {
+            for (item, rect) in &row.cells {
+                assert!(
+                    rect.width() >= 44.0 && rect.height() >= 36.0,
+                    "{item:?} 的格子只有 {}×{}",
+                    rect.width(),
+                    rect.height()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_near_a_cell_edge_still_selects_it() {
+        // The click target is the cell itself, so a corner of the cell picks the entry.
+        let rows = palette_rows(palettes(), Pos2::ZERO, 900.0, PALETTE_ROW_GAP);
+        let (wanted, cell) = rows[0].cells[0];
+        let near_edge = cell.min + egui::vec2(2.0, 2.0);
+        assert_eq!(click_palette_block(&rows, near_edge), Some(wanted));
+    }
+
+    #[test]
+    fn the_popup_grid_keeps_its_dense_palettes_to_three_lines() {
+        // The popup width and the cell width belong together: widening the cells without
+        // widening the popup pushes the longest palettes onto more lines.
+        for palette in palettes() {
+            let rows = palette_rows(
+                std::slice::from_ref(palette),
+                Pos2::ZERO,
+                PALETTE_POPUP_WIDTH,
+                PALETTE_ROW_GAP,
+            );
+            let mut tops: Vec<i32> = rows[0]
+                .cells
+                .iter()
+                .map(|(_, rect)| rect.top().round() as i32)
+                .collect();
+            tops.sort_unstable();
+            tops.dedup();
+            assert!(
+                tops.len() <= 3,
+                "{} 在弹窗里折成 {} 行",
+                palette.name,
+                tops.len()
+            );
+        }
+    }
+
+    #[test]
+    fn a_narrow_window_shrinks_the_popup_instead_of_clipping_it() {
+        assert_eq!(palette_popup_width(1200.0), PALETTE_POPUP_WIDTH);
+        assert_eq!(palette_popup_width(900.0), PALETTE_POPUP_WIDTH);
+        assert_eq!(palette_popup_width(600.0), 600.0 - PALETTE_POPUP_MARGIN);
+        assert_eq!(palette_popup_width(40.0), PALETTE_SPACE_CELL.x);
+    }
+
+    #[test]
     fn a_wide_row_keeps_its_entries_on_one_line() {
         let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, PALETTE_ROW_GAP);
         for (index, row) in rows.iter().enumerate() {
@@ -4388,9 +4464,13 @@ mod toolbar_tests {
         let mut app = headless_app();
         settle(&ctx, &mut app);
         assert!(!egui::Popup::is_any_open(&ctx));
-        // A palette button shows two 26 px glyph cells, padded by 4 px on each side.
-        let button = widget_rect(&ctx, egui::vec2(60.0, 26.0), egui::Order::Background)
-            .expect("the symbol row's palette buttons");
+        // A palette button shows two glyph cells, padded by 4 px on each side.
+        let button = widget_rect(
+            &ctx,
+            egui::vec2(2.0 * PALETTE_BUTTON_CELL + 8.0, PALETTE_BUTTON_CELL),
+            egui::Order::Background,
+        )
+        .expect("the symbol row's palette buttons");
         click(&ctx, &mut app, button.center());
         assert!(
             egui::Popup::is_any_open(&ctx),
