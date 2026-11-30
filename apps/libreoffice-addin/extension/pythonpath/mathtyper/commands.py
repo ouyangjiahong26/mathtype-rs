@@ -353,7 +353,7 @@ def check_service_flow(doc, bridge, writer):
 # tests check the other two against. `entry` is the flow's name without `_flow`.
 COMMANDS = [
     Command("insert_inline_equation", "内联公式", insert_inline_equation_flow),
-    Command("insert_display_equation", "显示公式", insert_display_equation_flow),
+    Command("insert_display_equation", "行间公式", insert_display_equation_flow),
     Command("insert_numbered_right", "右编号公式", insert_numbered_right_flow),
     Command("insert_numbered_left", "左编号公式", insert_numbered_left_flow),
     Command("insert_chapter_break", "下一章", insert_chapter_break_flow),
@@ -391,7 +391,7 @@ HOST_COMMANDS = [
 # English labels for the menu and toolbar, by Chinese label.
 ENGLISH = {
     "内联公式": "Inline Equation",
-    "显示公式": "Display Equation",
+    "行间公式": "Display Equation",
     "右编号公式": "Right-numbered Equation",
     "左编号公式": "Left-numbered Equation",
     "下一章": "Next Chapter",
