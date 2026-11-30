@@ -28,6 +28,11 @@ LibreOffice Writer 里插入、编辑与转换 mathtype-rs 公式的扩展。加
 
 3. 桥无需手动启动：第一次插入或编辑公式时，扩展会自动拉起它。
 
+安装注意：
+
+- 选「为当前用户安装」。绑定指向用户扩展缓存，共享安装（为所有用户）解析不到脚本。
+- 不要重命名 `.oxt` 文件：绑定地址里带有包文件名 `mathtype-rs-libreoffice-addin.oxt`。
+
 卸载用扩展管理器或 `unopkg remove org.cislunarspace.mathtyper.addin`。
 
 ## 使用
@@ -86,5 +91,5 @@ PYTHONPATH=apps/libreoffice-addin/extension/pythonpath \
 
 ## 已知限制
 
-- `unopkg add` 在部分环境注册 Python 脚本包会失败（报「启用时出错」）。扩展管理器的图形界面安装不受影响，命令行安装失败时改用图形界面。
+- 扩展的界面绑定指向用户扩展缓存（`user:uno_packages`），只能按用户安装，不能为所有用户安装。
 - 工具条首次出现时是浮动窗口，拖到工具栏区域即可停靠，位置由 LibreOffice 记住。
