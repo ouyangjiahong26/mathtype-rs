@@ -32,6 +32,14 @@ pub struct GlyphVariant {
     /// left edge, which is what a left delimiter keeps on the bearing of the base glyph it
     /// replaces. A vertical size variant has no inset and reports its outline's own left edge.
     pub ink_left: f64,
+    /// Left edge of the glyph's top stroke, in em units at full size, in the frame of
+    /// the outline's own coordinates: the left end of the flat top the radical's diagonal
+    /// ends in.
+    ///
+    /// A radical's overbar starts here, so its left end is the flat top's left end and the
+    /// corner is square. `None` when the face does not say, and the overbar then covers the
+    /// whole sign.
+    pub top_left: Option<f64>,
 }
 
 /// The face a tall piece is drawn from.

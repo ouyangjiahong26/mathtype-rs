@@ -202,6 +202,7 @@ impl FontMetrics for VariantParens {
             depth: 0.4,
             inset: 0.0,
             ink_left: 0.0,
+            top_left: None,
         })
     }
 }
@@ -249,10 +250,12 @@ impl FontMetrics for Pieces {
     }
 
     fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
-        let (advance, height, depth) = match (face, ch) {
-            (PieceFace::Symbol, '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}') => (0.384, 0.926, 0.081),
-            (PieceFace::Symbol, '\u{F0D6}') => (0.549, 0.913, 0.038),
-            (PieceFace::Fences, '|') => (0.247, 0.468, 0.040),
+        let (advance, height, depth, top_left) = match (face, ch) {
+            (PieceFace::Symbol, '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}') => {
+                (0.384, 0.926, 0.081, None)
+            }
+            (PieceFace::Symbol, '\u{F0D6}') => (0.549, 0.913, 0.038, Some(0.472)),
+            (PieceFace::Fences, '|') => (0.247, 0.468, 0.040, None),
             _ => return None,
         };
         Some(GlyphVariant {
@@ -261,6 +264,7 @@ impl FontMetrics for Pieces {
             depth,
             inset: 0.0,
             ink_left: 0.0,
+            top_left,
         })
     }
 }
@@ -381,21 +385,22 @@ fn a_short_radical_previews_as_the_unstretched_symbol_glyph_with_a_bar_over_the_
         !svg.contains(" scale(1 ") && !svg.contains(">\u{221A}</text>"),
         "the glyph is neither stretched nor the upright face's radical: {svg}"
     );
-    // The bar starts a rule thickness before the sign's advance, 0.549 em, and ends at the
-    // radicand's right edge.
+    // The bar starts at the left end of the diagonal's flat top, 0.472 em into the sign, and
+    // ends at the radicand's right edge.
     let (_, _, width, _) = parse_view_box(&svg);
     let content = width - 2.0 * 0.3 * 10.0;
+    let start_x = format!("<rect x=\"{:.2}\"", 0.472 * 10.0);
     assert!(
-        svg.contains("<rect x=\"5.09\""),
-        "the bar starts a thickness into the sign: {svg}"
+        svg.contains(&start_x),
+        "the bar starts at the flat top's left end: {svg}"
     );
-    let start = svg.find("<rect x=\"5.09\"").expect("the overbar") + "<rect x=\"5.09\"".len();
+    let start = svg.find(&start_x).expect("the overbar") + start_x.len();
     let rest = &svg[start..];
     let bar_start = rest.find("width=\"").expect("a width") + "width=\"".len();
     let bar_end = bar_start + rest[bar_start..].find('"').expect("a closing quote");
     let bar: f64 = rest[bar_start..bar_end].parse().expect("a number");
     assert!(
-        (5.09 + bar - content).abs() < 0.01,
+        (0.472 * 10.0 + bar - content).abs() < 0.01,
         "the bar ends at the radicand's right edge {content}: {svg}"
     );
 }
