@@ -2142,17 +2142,21 @@ fn palette_button(
     metrics: &FaceMetrics,
     textures: &std::cell::RefCell<GlyphTextureRegistry>,
 ) -> egui::Response {
-    // Two glyphs side by side is what reads at this size; three would crowd.
+    // Two entries side by side is what reads at this size; three would crowd.
     const SHOWN: usize = 2;
-    const CELL: f32 = PALETTE_BUTTON_CELL;
     let shown: Vec<PaletteItem> = palette
         .columns
         .iter()
         .flat_map(|column| column.iter().copied())
         .take(SHOWN)
         .collect();
-    let width = shown.len() as f32 * CELL + 8.0;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, CELL), egui::Sense::click());
+    let cell_widths: Vec<f32> = shown
+        .iter()
+        .map(|item| palette_button_cell_width(ui, *item))
+        .collect();
+    let width = cell_widths.iter().sum::<f32>() + 8.0;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, PALETTE_BUTTON_CELL), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&response);
         let pressed = response.is_pointer_button_down_on();
@@ -2163,18 +2167,13 @@ fn palette_button(
         } else {
             paint_bevel(ui.painter(), rect, MT_LIGHT, MT_SHADOW);
         }
-        let cell_width = (rect.width() - 8.0) / shown.len().max(1) as f32;
-        for (index, item) in shown.iter().enumerate() {
+        let mut left = rect.left() + 4.0;
+        for (item, cell_width) in shown.iter().zip(&cell_widths) {
             let cell = egui::Rect::from_min_max(
-                Pos2::new(
-                    rect.left() + 4.0 + index as f32 * cell_width,
-                    rect.top() + 3.0,
-                ),
-                Pos2::new(
-                    rect.left() + 4.0 + (index + 1) as f32 * cell_width,
-                    rect.bottom() - 3.0,
-                ),
+                Pos2::new(left, rect.top() + 3.0),
+                Pos2::new(left + cell_width, rect.bottom() - 3.0),
             );
+            left += cell_width;
             draw_palette_item(
                 &ui.painter().with_clip_rect(rect),
                 cell,
@@ -2186,6 +2185,30 @@ fn palette_button(
         }
     }
     response.on_hover_text(palette.name)
+}
+
+/// Width a palette entry needs in a button preview. Glyphs and templates read at a fixed cell;
+/// a space entry is drawn as its text label, so its cell takes the label's width instead and
+/// neighbouring labels stay apart.
+fn palette_button_cell_width(ui: &egui::Ui, item: PaletteItem) -> f32 {
+    const LABEL_MARGIN: f32 = 8.0;
+    match item {
+        PaletteItem::Space(_) => {
+            let galley = ui.painter().layout_no_wrap(
+                item.label(),
+                space_label_font(),
+                egui::Color32::PLACEHOLDER,
+            );
+            galley.size().x + LABEL_MARGIN
+        }
+        _ => PALETTE_BUTTON_CELL,
+    }
+}
+
+/// The face and size a space entry's label is drawn and measured with, so its preview cell and
+/// the text inside it use the same metrics.
+fn space_label_font() -> FontId {
+    FontId::new(11.0, FontFamily::Proportional)
 }
 
 fn draw_palette_item(
@@ -2229,7 +2252,7 @@ fn draw_palette_item(
                 center,
                 Align2::CENTER_CENTER,
                 item.label(),
-                FontId::new(11.0, FontFamily::Proportional),
+                space_label_font(),
                 color,
             );
         }
@@ -4446,16 +4469,53 @@ mod toolbar_tests {
     /// The centre of the label `text` as `shapes` painted it. Tabs carry no fixed size, so their
     /// labels locate them without guessing at the layout.
     fn label_center(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<Pos2> {
-        fn find(shape: &egui::epaint::Shape, text: &str) -> Option<Pos2> {
+        text_rects(shapes, |painted| painted == text)
+            .first()
+            .map(|(_, rect)| rect.center())
+    }
+
+    /// The toolbar palette button under `pos`: the narrowest Background widget one preview
+    /// cell tall that contains the point. The row around the buttons is the same height.
+    fn palette_button_rect(ctx: &egui::Context, pos: Pos2) -> Option<Rect> {
+        ctx.viewport(|v| {
+            v.this_pass
+                .widgets
+                .layers()
+                .filter(|(layer, _)| layer.order == egui::Order::Background)
+                .flat_map(|(_, widgets)| widgets)
+                .map(|widget| widget.rect)
+                .filter(|rect| rect.height() == PALETTE_BUTTON_CELL && rect.contains(pos))
+                .min_by(|a, b| a.width().total_cmp(&b.width()))
+        })
+    }
+
+    /// The rectangles of every text shape whose content matches `keep`, wherever they were
+    /// painted in the frame.
+    fn text_rects(
+        shapes: &[egui::epaint::ClippedShape],
+        keep: impl Fn(&str) -> bool,
+    ) -> Vec<(String, Rect)> {
+        fn collect(
+            shape: &egui::epaint::Shape,
+            keep: &dyn Fn(&str) -> bool,
+            out: &mut Vec<(String, Rect)>,
+        ) {
             match shape {
-                egui::epaint::Shape::Text(shape) if shape.galley.text() == text => {
-                    Some(shape.galley.rect.translate(shape.pos.to_vec2()).center())
+                egui::epaint::Shape::Text(text) if keep(text.galley.text()) => out.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                )),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| collect(shape, keep, out))
                 }
-                egui::epaint::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, text)),
-                _ => None,
+                _ => {}
             }
         }
-        shapes.iter().find_map(|clipped| find(&clipped.shape, text))
+        let mut out = Vec::new();
+        for clipped in shapes {
+            collect(&clipped.shape, &keep, &mut out);
+        }
+        out
     }
 
     #[test]
@@ -4499,5 +4559,60 @@ mod toolbar_tests {
         let tab = label_center(&shapes, "代数").expect("the tab strip paints its labels");
         click(&ctx, &mut app, tab);
         assert_eq!(app.category, 0, "the Algebra tab is the first category");
+    }
+
+    #[test]
+    fn the_space_palette_preview_keeps_its_labels_apart() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        // The preview shows the first two entries of the spacing palette, whose labels are the
+        // only ones ending in " space".
+        let labels = text_rects(&shapes, |text| text.ends_with(" space"));
+        assert_eq!(
+            labels.len(),
+            2,
+            "the spacing palette button previews two space entries: {labels:?}"
+        );
+        let (first, second) = (&labels[0], &labels[1]);
+        assert!(
+            !first.1.intersects(second.1),
+            "the two preview labels overlap: {:?} at {:?} and {:?} at {:?}",
+            first.0,
+            first.1,
+            second.0,
+            second.1
+        );
+    }
+
+    #[test]
+    fn the_whole_space_palette_button_opens_its_grid() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        let labels = text_rects(&shapes, |text| text.ends_with(" space"));
+        let first = labels
+            .first()
+            .expect("the preview labels its space entries");
+        let button = palette_button_rect(&ctx, first.1.center())
+            .expect("the preview labels sit inside their button");
+        // The button's own left padding, left of the first cell's content.
+        let inside_left_edge = Pos2::new(button.left() + 2.0, button.center().y);
+        assert!(!egui::Popup::is_any_open(&ctx));
+        click(&ctx, &mut app, inside_left_edge);
+        assert!(
+            egui::Popup::is_any_open(&ctx),
+            "a click left of the label must open the spacing palette"
+        );
+        // The popup lays its grid out on the frame after it opens. The spacing palette is the
+        // only one with 96 px cells, so finding one proves the click opened this palette and
+        // not a neighbour.
+        frame(&ctx, &mut app, vec![]);
+        assert!(
+            widget_rect(&ctx, PALETTE_SPACE_CELL, egui::Order::Foreground).is_some(),
+            "the opened grid must be the spacing palette's"
+        );
     }
 }
