@@ -1328,6 +1328,57 @@ impl App {
             });
     }
 
+    /// The palette toolbar inside the top panel, MathType's own (manual 6.9, 8.6.1): two rows
+    /// of palette buttons, each button showing a few of the glyphs its palette holds; under them
+    /// a strip of tabs naming the categories; under the selected tab, that category's entries as
+    /// one large bar. A palette button opens its grid in a popup.
+    fn draw_toolbar(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
+        let (symbol_palettes, template_palettes) = split_palettes(palettes());
+        ui.horizontal_wrapped(|ui| {
+            for palette in symbol_palettes {
+                chosen = self.palette_popup(ui, palette, chosen);
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for palette in template_palettes {
+                chosen = self.palette_popup(ui, palette, chosen);
+            }
+        });
+        ui.separator();
+        // Tabs: Algebra, Derivs, Statistics, Matrices, Sets, Trig, Geometry, the seven
+        // category palettes. The selected one is navy with white text.
+        ui.horizontal_wrapped(|ui| {
+            for (index, palette) in category_palettes().iter().enumerate() {
+                if mathtype_tab(ui, palette.name, self.category == index).clicked() {
+                    self.category = index;
+                }
+            }
+        });
+        let categories = category_palettes();
+        let category = &categories[self.category.min(categories.len() - 1)];
+        let category_rows = palette_rows(
+            std::slice::from_ref(category),
+            Pos2::ZERO,
+            ui.available_width(),
+            PALETTE_ROW_GAP,
+        );
+        let category_height = palette_rows_height(&category_rows);
+        let mut chosen_category = None;
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), category_height + 4.0),
+            egui::Layout::left_to_right(egui::Align::Min),
+            |ui| {
+                chosen_category =
+                    draw_palette_rows(ui, &category_rows, &self.metrics, &self.textures);
+            },
+        );
+        chosen = chosen.or(chosen_category);
+        if let Some(item) = chosen {
+            self.apply_palette_item(item);
+        }
+    }
+
     /// One palette button with its popup grid; answers the entry chosen in it, if any.
     fn palette_popup(
         &self,
@@ -1338,18 +1389,18 @@ impl App {
         let mut chosen = chosen;
         let response = palette_button(ui, palette, &self.metrics, &self.textures);
         let popup = egui::Popup::from_toggle_button_response(&response).gap(4.0);
-        // Laying a grid out is real work; only the open popup needs it done.
-        if popup.is_open() {
+        // The click's toggle is applied inside `show`, so the popup must be shown every
+        // frame: one that never reaches `show` can never open. The closure runs only while
+        // the grid is open, so laying the grid out stays an open-only cost.
+        popup.show(|ui| {
             let rows = palette_rows(
                 std::slice::from_ref(palette),
                 Pos2::ZERO,
                 PALETTE_POPUP_WIDTH,
                 PALETTE_ROW_GAP,
             );
-            popup.show(|ui| {
-                chosen = draw_palette_rows(ui, &rows, &self.metrics, &self.textures);
-            });
-        }
+            chosen = draw_palette_rows(ui, &rows, &self.metrics, &self.textures);
+        });
         chosen
     }
 
@@ -1803,54 +1854,7 @@ impl eframe::App for App {
                 // File > Save or Ctrl+S. The top bar keeps only the commands.
             });
             ui.separator();
-            // The toolbar is MathType's (manual 6.9, 8.6.1): two rows of palette buttons, each
-            // button showing a few of the glyphs its palette holds; under them a strip of tabs
-            // naming the categories; under the selected tab, that category's entries as one
-            // large bar. A palette button opens its grid in a popup.
-            let mut chosen = None;
-            let (symbol_palettes, template_palettes) = split_palettes(palettes());
-            ui.horizontal_wrapped(|ui| {
-                for palette in symbol_palettes {
-                    chosen = self.palette_popup(ui, palette, chosen);
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                for palette in template_palettes {
-                    chosen = self.palette_popup(ui, palette, chosen);
-                }
-            });
-            ui.separator();
-            // Tabs: Algebra, Derivs, Statistics, Matrices, Sets, Trig, Geometry, the seven
-            // category palettes. The selected one is navy with white text.
-            ui.horizontal_wrapped(|ui| {
-                for (index, palette) in category_palettes().iter().enumerate() {
-                    if mathtype_tab(ui, palette.name, self.category == index).clicked() {
-                        self.category = index;
-                    }
-                }
-            });
-            let categories = category_palettes();
-            let category = &categories[self.category.min(categories.len() - 1)];
-            let category_rows = palette_rows(
-                std::slice::from_ref(category),
-                Pos2::ZERO,
-                ui.available_width(),
-                PALETTE_ROW_GAP,
-            );
-            let category_height = palette_rows_height(&category_rows);
-            let mut chosen_category = None;
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), category_height + 4.0),
-                egui::Layout::left_to_right(egui::Align::Min),
-                |ui| {
-                    chosen_category =
-                        draw_palette_rows(ui, &category_rows, &self.metrics, &self.textures);
-                },
-            );
-            chosen = chosen.or(chosen_category);
-            if let Some(item) = chosen {
-                self.apply_palette_item(item);
-            }
+            self.draw_toolbar(ui);
         });
         if self.show_side_panel {
             egui::Panel::right("presets")
@@ -4236,4 +4240,184 @@ fn the_default_category_is_a_middle_tab() {
     assert_eq!(categories[crate::DEFAULT_CATEGORY].name, "三角");
     assert_eq!(categories[crate::DEFAULT_CATEGORY - 1].name, "集合");
     assert_eq!(categories[crate::DEFAULT_CATEGORY + 1].name, "几何");
+}
+
+/// The toolbar as a user drives it: the panel laid out frame by frame on a headless context,
+/// the pointer fed synthetic presses and releases.
+#[cfg(test)]
+mod toolbar_tests {
+    use super::*;
+
+    /// The fonts and theme the editor opens with, on a headless context.
+    fn headless_context() -> egui::Context {
+        let context = egui::Context::default();
+        install_fonts(&context);
+        context.set_theme(egui::ThemePreference::Light);
+        context.set_visuals_of(egui::Theme::Light, mathtype_visuals());
+        context.style_mut_of(egui::Theme::Light, mathtype_spacing);
+        context
+    }
+
+    /// An editor on the presets the real one opens with.
+    fn headless_app() -> App {
+        let presets = mt_style_preset::builtins().to_vec();
+        let style = presets[0].layout_style();
+        App {
+            editor: Editor::new(),
+            metrics: FaceMetrics::load(),
+            style,
+            presets,
+            preset_index: 0,
+            show_side_panel: false,
+            library: library::Library {
+                path: library::default_path(),
+                ..Default::default()
+            },
+            library_name: String::new(),
+            library_query: String::new(),
+            preset_path: "preset.ini".to_owned(),
+            library_path: library::default_path().display().to_string(),
+            category: DEFAULT_CATEGORY,
+            zoom: 1.0,
+            ink: Color32::BLACK,
+            textures: std::cell::RefCell::default(),
+            error: None,
+            path: None,
+            dirty: false,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            exit_prompt: false,
+            web_dialog: false,
+            web_docx: String::new(),
+            web_out: String::new(),
+            save_shape: SaveShape::New,
+            original_object: None,
+            save_prompt: false,
+            save_path_input: String::new(),
+        }
+    }
+
+    /// Run one frame of the toolbar with `events` fed to the pointer, answering the shapes it
+    /// painted.
+    fn frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            egui::Panel::top("toolbar").show(ui, |ui| app.draw_toolbar(ui));
+        });
+        let shapes = output.shapes.clone();
+        // The texture uploads of a headless frame have no backend to apply them.
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    /// Run frames until the toolbar has settled. A top panel clips its contents to the height
+    /// it had on the previous frame, so the first frame's rows below the fold are neither
+    /// painted nor clickable; the real editor passes through this in a single frame.
+    fn settle(ctx: &egui::Context, app: &mut App) {
+        for _ in 0..4 {
+            frame(ctx, app, vec![]);
+        }
+    }
+
+    /// Press and release the primary button at `pos`, one frame each.
+    fn click(ctx: &egui::Context, app: &mut App, pos: Pos2) {
+        frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
+    }
+
+    /// The rect of the one widget whose rect is exactly `size`, read from the last frame,
+    /// looking only at the layers of `order`.
+    fn widget_rect(ctx: &egui::Context, size: egui::Vec2, order: egui::Order) -> Option<Rect> {
+        ctx.viewport(|v| {
+            v.this_pass
+                .widgets
+                .layers()
+                .filter(|(layer, _)| layer.order == order)
+                .flat_map(|(_, widgets)| widgets)
+                .map(|w| w.rect)
+                .find(|rect| rect.size() == size)
+        })
+    }
+
+    /// The centre of the label `text` as `shapes` painted it. Tabs carry no fixed size, so their
+    /// labels locate them without guessing at the layout.
+    fn label_center(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<Pos2> {
+        fn find(shape: &egui::epaint::Shape, text: &str) -> Option<Pos2> {
+            match shape {
+                egui::epaint::Shape::Text(shape) if shape.galley.text() == text => {
+                    Some(shape.galley.rect.translate(shape.pos.to_vec2()).center())
+                }
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|clipped| find(&clipped.shape, text))
+    }
+
+    #[test]
+    fn a_palette_button_opens_its_grid_and_an_entry_inserts() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        assert!(!egui::Popup::is_any_open(&ctx));
+        // A palette button shows two 26 px glyph cells, padded by 4 px on each side.
+        let button = widget_rect(&ctx, egui::vec2(60.0, 26.0), egui::Order::Background)
+            .expect("the symbol row's palette buttons");
+        click(&ctx, &mut app, button.center());
+        assert!(
+            egui::Popup::is_any_open(&ctx),
+            "clicking a palette button must open its grid"
+        );
+        // The popup measures itself on its first frame; the frame after lays the grid out.
+        // Its cells are the same size as the category bar's, so the layer tells them apart.
+        frame(&ctx, &mut app, vec![]);
+        let cell = widget_rect(&ctx, PALETTE_CELL, egui::Order::Foreground)
+            .expect("the open grid registers its cells");
+        click(&ctx, &mut app, cell.center());
+        let body = &app.editor.math().body;
+        assert!(
+            matches!(body, mt_core::Node::Row(row)
+                if matches!(row.as_slice(), [mt_core::Node::Char(c)] if c.ch == '×')),
+            "the grid's first entry is the first palette's ×, and it lands in the equation: {body:?}"
+        );
+    }
+
+    #[test]
+    fn a_category_tab_switches_the_bar() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        let tab = label_center(&shapes, "代数").expect("the tab strip paints its labels");
+        click(&ctx, &mut app, tab);
+        assert_eq!(app.category, 0, "the Algebra tab is the first category");
+    }
 }
