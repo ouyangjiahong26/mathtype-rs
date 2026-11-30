@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# Install the MathTypeRs WPS 文字 add-in on Linux.
+#
+# Linux WPS 12.1 ignores the local directory form and jsplugins.xml, so the
+# add-in is registered the only way that build accepts: publish.xml with a
+# jspluginonline entry pointing at a local HTTP server, plus the add-in files
+# served from that server. Both processes (the conversion bridge on 8760 and
+# the static server on 3890) are installed as systemd user units so they come
+# back after a reboot.
+#
+# Usage: apps/wps-addin/install-linux.sh [--binary PATH] [--version VERSION]
+set -euo pipefail
+
+ADDIN_NAME=MathTypeRs
+ADDIN_TYPE=wps
+BRIDGE_PORT=8760
+ADDIN_PORT=3890
+
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+REPO_ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
+JSADDONS_DIR="$HOME/.local/share/Kingsoft/wps/jsaddons"
+UNIT_DIR="$HOME/.config/systemd/user"
+
+# shellcheck source=version.sh
+. "$SCRIPT_DIR/version.sh"
+
+usage() {
+  awk 'NR==1 {next} /^#/ {sub(/^# ?/, ""); print; next} {exit}' "$0"
+}
+
+BINARY=""
+VERSION=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --binary)  BINARY=${2:?--binary needs a path}; shift 2 ;;
+    --version) VERSION=${2:?--version needs a value}; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+VERSION=$(get_addin_version "$VERSION" "$SCRIPT_DIR") || exit 1
+REAL_NAME="${ADDIN_NAME}_$VERSION"
+LINK_NAME="${ADDIN_NAME}_"
+
+# A release package puts the executable next to the apps/ directory; a repository
+# checkout has it under target/release. Try the package layout first, then the
+# checkout, so the same script works in both.
+if [ -z "$BINARY" ]; then
+  for candidate in "$REPO_ROOT/mathtype-rs" "$REPO_ROOT/target/release/mathtype-rs"; do
+    if [ -x "$candidate" ]; then BINARY=$candidate; break; fi
+  done
+  [ -n "$BINARY" ] || { echo "mathtype-rs binary not found: looked for $REPO_ROOT/mathtype-rs and $REPO_ROOT/target/release/mathtype-rs. Pass --binary PATH." >&2; exit 1; }
+fi
+[ -x "$BINARY" ] || { echo "mathtype-rs binary not found or not executable: $BINARY" >&2
+                       echo "build it first with: cargo build -p mathtype-rs --release" >&2; exit 1; }
+BINARY=$(cd -- "$(dirname -- "$BINARY")" && pwd)/$(basename -- "$BINARY")
+
+for f in ribbon.xml main.js; do
+  [ -f "$SCRIPT_DIR/$f" ] || { echo "missing add-in file: $SCRIPT_DIR/$f" >&2; exit 1; }
+done
+[ -d "$SCRIPT_DIR/images" ] || { echo "missing add-in directory: $SCRIPT_DIR/images" >&2; exit 1; }
+
+# The index.html WPS loads. It must carry src= pointing at the script; a malformed
+# tag leaves the ribbon working but every button dead, because no function gets
+# registered.
+write_index_html() {
+  cat > "$1" <<'HTML'
+<!DOCTYPE html>
+<html>
+<meta charset='utf-8'>
+<script type='text/javascript' src='js/main.js'></script>
+</html>
+HTML
+}
+
+# install.ps1 replaces this placeholder with the resolved version. The installed
+# copy cannot read the repository, so the version travels inside the code.
+stamp_version() {
+  local path=$1
+  grep -q '__MATHTYPE_RS_VERSION__' "$path" || { echo "no version placeholder in $path" >&2; exit 1; }
+  python3 - "$path" "$VERSION" <<'PY'
+import sys
+path, version = sys.argv[1], sys.argv[2]
+text = open(path, encoding='utf-8').read()
+open(path, 'w', encoding='utf-8').write(text.replace('__MATHTYPE_RS_VERSION__', version))
+PY
+}
+
+# --- 1. copy the add-in files ---
+mkdir -p "$JSADDONS_DIR"
+for dir_name in "$REAL_NAME" "$LINK_NAME"; do
+  dir="$JSADDONS_DIR/$dir_name"
+  rm -rf "$dir"
+  mkdir -p "$dir/js"
+  cp "$SCRIPT_DIR/ribbon.xml" "$SCRIPT_DIR/main.js" "$dir/"
+  cp "$SCRIPT_DIR/main.js" "$dir/js/main.js"
+  cp -r "$SCRIPT_DIR/images" "$dir/images"
+  write_index_html "$dir/index.html"
+  stamp_version "$dir/main.js" "$VERSION"
+  stamp_version "$dir/js/main.js" "$VERSION"
+  echo "[install] copied add-in into $dir"
+done
+
+# --- 2. register in publish.xml, preserving other add-ins ---
+python3 - "$JSADDONS_DIR/publish.xml" "$ADDIN_NAME" "$ADDIN_TYPE" "$VERSION" "$ADDIN_PORT" <<'PY'
+import sys, os, xml.etree.ElementTree as ET
+
+path, name, addin_type, version, port = sys.argv[1:6]
+url = f"http://127.0.0.1:{port}/"
+
+if os.path.exists(path):
+    try:
+        tree = ET.parse(path)
+    except ET.ParseError as exc:
+        sys.exit(f"refusing to overwrite {path}: not valid XML ({exc}). "
+                 "Fix or move the file, then run this script again.")
+    root = tree.getroot()
+    if root.tag != 'jsplugins':
+        sys.exit(f"refusing to overwrite {path}: root element is '{root.tag}', not 'jsplugins'.")
+else:
+    root = ET.Element('jsplugins')
+    tree = ET.ElementTree(root)
+
+for node in root.findall(f"jspluginonline[@name='{name}']"):
+    root.remove(node)
+
+el = ET.SubElement(root, 'jspluginonline')
+el.set('name', name)
+el.set('type', addin_type)
+el.set('url', url)
+el.set('debug', '')
+el.set('enable', 'enable_dev')
+el.set('install', 'null')
+
+if not os.path.exists(path) and hasattr(ET, 'indent'):
+    ET.indent(tree, space='  ')
+tree.write(path, encoding='utf-8', xml_declaration=True)
+print(f"[install] registered '{name}' in {path} -> {url}")
+PY
+
+# --- 3. systemd user units for the bridge and the static server ---
+mkdir -p "$UNIT_DIR"
+
+cat > "$UNIT_DIR/mathtype-rs-bridge.service" <<UNIT
+[Unit]
+Description=MathType-rs conversion bridge (127.0.0.1:$BRIDGE_PORT)
+
+[Service]
+# Quote the paths: systemd splits ExecStart on whitespace, so a home directory or
+# --binary path containing a space would otherwise break the unit.
+ExecStart="$BINARY" --serve $BRIDGE_PORT
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+UNIT
+
+cat > "$UNIT_DIR/mathtype-rs-wps-addin.service" <<UNIT
+[Unit]
+Description=MathType-rs WPS add-in static server (127.0.0.1:$ADDIN_PORT)
+
+[Service]
+ExecStart="$(command -v python3)" -m http.server $ADDIN_PORT --bind 127.0.0.1 --directory "$JSADDONS_DIR/$REAL_NAME"
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+UNIT
+
+systemctl --user daemon-reload
+systemctl --user enable mathtype-rs-bridge.service mathtype-rs-wps-addin.service
+# restart, not enable --now: re-running the script after a version change has to
+# replace the running processes, otherwise they keep the old binary and directory.
+systemctl --user restart mathtype-rs-bridge.service mathtype-rs-wps-addin.service
+
+echo
+echo "[install] done. Version $VERSION."
+echo "[install] Start or restart WPS 文字, open a document, and approve the add-in"
+echo "[install] once in the WPS UI. Then the MathType-rs tab becomes active."

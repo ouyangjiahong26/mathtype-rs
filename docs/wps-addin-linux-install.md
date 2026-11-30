@@ -1,0 +1,111 @@
+# Linux 上安装、验证、卸载 WPS 加载项
+
+本文面向在 Linux 上使用 WPS 文字的用户，说明如何用脚本安装 `apps/wps-addin` 提供的加载项。实测环境为 Ubuntu 26.04，WPS 文字 12.1.2.29183（x64）。Windows 的安装方式见 [wps-addin-install.md](wps-addin-install.md)。
+
+## 与 Windows 的区别
+
+Linux 版 WPS 的加载项部署方式和 Windows 有两处硬性差异，脚本已按这两点处理：
+
+- 加载项必须通过 `publish.xml` 里的 `jspluginonline` 条目注册，指向一个本地 HTTP 地址。本机 12.1.2 不读本地目录形式和 `jsplugins.xml`，只认这种形态。安装脚本用 `127.0.0.1:3890` 提供加载项文件。
+- 加载项脚本由 `index.html` 里带 `src` 的 `script` 标签引入，WPS 加载 `index.html` 后执行脚本并注册功能区按钮的处理函数。`index.html` 缺少 `src` 时功能区仍然显示，但所有按钮点击无反应，因为没有任何函数被注册。
+
+除这两点外，加载项本身跨平台一致，全部公式能力来自转换桥。
+
+## 前提
+
+- Linux 上的 WPS 文字。本文按 12.1.2.29183 验证。
+- 已构建 `mathtype-rs` 可执行文件，默认取 `target/release/mathtype-rs`：
+
+  ```bash
+  cargo build -p mathtype-rs --release
+  ```
+
+- 需要 `python3`（用于读写 `publish.xml` 与 `authaddin.json`）与 systemd 用户实例，二者在桌面发行版上默认具备。
+
+## 安装
+
+在仓库根目录执行：
+
+```bash
+apps/wps-addin/install-linux.sh
+```
+
+脚本完成四件事：
+
+1. 把 `ribbon.xml`、`main.js`、`images/`、`index.html` 写入 `~/.local/share/Kingsoft/wps/jsaddons/` 下的两个目录：`MathTypeRs_<版本>/` 与 `MathTypeRs_/`。前者是带版本号的目录，后者是 WPS 按加载项名解析的目录。`<版本>` 取仓库根 `Cargo.toml` 的 `[workspace.package] version`。
+2. 把版本号写进两份 `main.js`，让加载项的“检查转换服务”弹窗能报出版本。
+3. 在 `publish.xml` 里增加本加载项的 `jspluginonline` 条目，指向 `http://127.0.0.1:3890/`。其它加载项的条目原样保留。清单已存在但无法解析时脚本停止，不覆盖。
+4. 写入并启用两个 systemd 用户单元，开机登录后自动运行：
+   - `mathtype-rs-bridge.service`：转换桥，监听 `127.0.0.1:8760`。
+   - `mathtype-rs-wps-addin.service`：提供加载项文件的静态服务，监听 `127.0.0.1:3890`。
+
+可选参数：
+
+- `--binary PATH`：指定 `mathtype-rs` 可执行文件，不在默认位置时使用。默认先找发布包布局下的 `mathtype-rs`（与 `apps/` 同级），再找仓库检出的 `target/release/mathtype-rs`。
+- `--version VERSION`：覆盖从 `Cargo.toml` 读到的版本。三个来源的优先顺序与 Windows 侧的 `version.ps1` 一致：显式参数、仓库根 `Cargo.toml` 的 `[workspace.package] version`、同目录的 `VERSION` 标记。发布包不带 `Cargo.toml`，打包脚本写入的 `VERSION` 与同包可执行文件版本一致，所以从发布包安装时不必传此参数。
+
+## 一次性授权
+
+脚本装好后，第一次启动 WPS 时加载项需要用户确认一次。这一步无法由脚本完成，`authaddin.json` 里的授权令牌由 WPS 在界面确认后自己写入，无法伪造。
+
+1. 完全退出 WPS，再重新打开，打开任意文档。
+2. 功能区出现 `MathType-rs` 选项卡。若 WPS 弹出加载项信任提示，点确定。
+3. 需要时在 WPS 界面里依次打开“工具”、“宏安全性”、“可靠发行商”，勾选“信任对于 wpsjs 项目的访问”。
+4. 确认后，`~/.local/share/Kingsoft/wps/jsaddons/authaddin.json` 中 `wps` 下出现 `name` 为 `MathTypeRs` 的条目，`isload` 为 `true`。此后每次启动自动加载。
+
+## 验证
+
+1. 点选项卡“服务”组的“检查转换服务”，弹窗第一行显示 `转换服务正常（http://127.0.0.1:8760）：ok`，第二行给出加载项版本。
+2. 转换桥日志出现加载项启动时发出的探活请求，这是脚本执行成功的直接证据：
+
+   ```bash
+   journalctl --user -u mathtype-rs-bridge | grep 'src=wps-addin'
+   ```
+
+   有 `GET /health?src=wps-addin -> 200` 说明加载项脚本已执行并注册了函数。
+
+## 卸载
+
+```bash
+apps/wps-addin/uninstall-linux.sh
+```
+
+脚本停止并删除两个 systemd 用户单元，删除两个安装目录，删除 `publish.xml` 中本加载项的条目，并从 `authaddin.json` 移除本加载项的记录。其它加载项的目录、清单条目和授权记录保持不变。用自定义 `--version` 安装时，卸载要传相同的值。
+
+卸载后重启 WPS，选项卡不再出现。
+
+## 常见问题
+
+### 功能区选项卡出现，但点击任何按钮都没有反应
+
+加载项脚本没有执行。先确认两处：
+
+1. 静态服务可达：
+
+   ```bash
+   curl -s http://127.0.0.1:3890/index.html
+   ```
+
+   应返回含 `<script type='text/javascript' src='js/main.js'></script>` 的 HTML。若 `src` 缺失或写成别的属性，功能区的纯 XML 仍会渲染，但脚本不会被加载，所有按钮点击无反应。重新运行安装脚本即可修正。
+
+2. 加载项脚本执行过。
+
+   ```bash
+   journalctl --user -u mathtype-rs-bridge | grep 'src=wps-addin'
+   ```
+
+   有 `GET /health?src=wps-addin -> 200` 说明脚本已执行并注册了函数，没有记录说明脚本未执行。此时确认 `authaddin.json` 里本加载项条目的 `isload` 为 `true`，并注意彻底退出 WPS 再启动：前台窗口关闭后 WPS 可能仍有预启动后台进程，它会让旧的脚本和缓存继续生效。实测中功能区和按钮能正常工作的条件只有 `index.html` 带 `src` 这一条，不需要修改 `Office.conf` 里的任何信任设置。
+
+### 提示“无法连接本地转换服务”
+
+桥没有监听 `127.0.0.1:8760`。检查 `systemctl --user status mathtype-rs-bridge`。若桥被另一个进程占用端口而启动失败（日志里是 `Address already in use`），先结束占用进程再启动服务。LibreOffice 加载项也会按需拉起桥，它启动前先探活 `/health`，桥已存在就直接复用，两者可以共用同一个桥。
+
+### 双击公式提示“不能启动此对象的源应用程序”
+
+这是 Linux 上的平台限制，不是安装问题。Linux 没有 COM 与 SCM 激活基础设施，`ole-server` 是 Windows 二进制，WPS Linux 对第三方 ProgID 的嵌入对象既不激活也不报错。双击进入编辑器只在 Windows 上成立，实测见 [wps-activation-report.md](wps-activation-report.md) 第 5.2 节。
+
+Linux 上的编辑入口是“编辑与转换”组的“编辑公式”按钮，它经转换桥在桌面编辑器里打开公式，不依赖对象激活。
+
+### 版本升级后选项卡消失或按钮仍指向旧版本
+
+重新运行安装脚本。脚本按当前工作区版本新建目录、重写 `publish.xml` 条目，并把静态服务的目录指到新版本目录。旧版本目录需要手工删除，或用旧版本号运行一次卸载脚本。
