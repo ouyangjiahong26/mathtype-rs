@@ -1328,6 +1328,7 @@ impl FontMetrics for GrowingDelimiters {
                 depth: 0.4,
                 inset: 0.0,
                 ink_left: 0.0,
+                top_left: None,
             },
             2 => GlyphVariant {
                 advance: 0.6,
@@ -1335,6 +1336,7 @@ impl FontMetrics for GrowingDelimiters {
                 depth: 0.5,
                 inset: 0.0,
                 ink_left: 0.0,
+                top_left: None,
             },
             _ => return None,
         })
@@ -1414,30 +1416,30 @@ impl FontMetrics for Pieces {
     }
 
     fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
-        let (advance, height, depth, inset, ink_left) = match (face, ch) {
+        let (advance, height, depth, inset, ink_left, top_left) = match (face, ch) {
             (PieceFace::Symbol, '\u{F0E6}' | '\u{F0E7}' | '\u{F0E8}') => {
-                (0.384, 0.926, 0.081, 0.0, 0.041)
+                (0.384, 0.926, 0.081, 0.0, 0.041, None)
             }
             (PieceFace::Symbol, '\u{F0F6}' | '\u{F0F7}' | '\u{F0F8}') => {
-                (0.384, 0.926, 0.081, -0.107, -0.053)
+                (0.384, 0.926, 0.081, -0.107, -0.053, None)
             }
             (PieceFace::Symbol, '\u{F0E9}' | '\u{F0EA}' | '\u{F0EB}') => {
-                (0.384, 0.926, 0.081, 0.0, 0.0)
+                (0.384, 0.926, 0.081, 0.0, 0.0, None)
             }
-            (PieceFace::Symbol, '\u{F0F9}' | '\u{F0FB}') => (0.384, 0.926, 0.081, 0.0, 0.017),
-            (PieceFace::Symbol, '\u{F0FA}') => (0.384, 0.926, 0.081, 0.313, 0.313),
-            (PieceFace::Symbol, '\u{F0EC}') => (0.494, 0.926, 0.082, 0.205, 0.205),
-            (PieceFace::Symbol, '\u{F0EF}') => (0.494, 0.926, 0.082, 0.205, 0.205),
-            (PieceFace::Symbol, '\u{F0ED}' | '\u{F0EE}') => (0.494, 0.926, 0.082, 0.0, 0.014),
+            (PieceFace::Symbol, '\u{F0F9}' | '\u{F0FB}') => (0.384, 0.926, 0.081, 0.0, 0.017, None),
+            (PieceFace::Symbol, '\u{F0FA}') => (0.384, 0.926, 0.081, 0.313, 0.313, None),
+            (PieceFace::Symbol, '\u{F0EC}') => (0.494, 0.926, 0.082, 0.205, 0.205, None),
+            (PieceFace::Symbol, '\u{F0EF}') => (0.494, 0.926, 0.082, 0.205, 0.205, None),
+            (PieceFace::Symbol, '\u{F0ED}' | '\u{F0EE}') => (0.494, 0.926, 0.082, 0.0, 0.014, None),
             (PieceFace::Symbol, '\u{F0FC}' | '\u{F0FD}' | '\u{F0FE}') => {
-                (0.494, 0.926, 0.082, 0.0, 0.014)
+                (0.494, 0.926, 0.082, 0.0, 0.014, None)
             }
             (PieceFace::Fences, 'L' | 'M' | 'N' | 'O' | 'P' | 'Q') => {
-                (0.192, 0.463, 0.040, 0.0, 0.0)
+                (0.192, 0.463, 0.040, 0.0, 0.0, None)
             }
-            (PieceFace::Fences, '|') => (0.247, 0.468, 0.040, 0.0, 0.0),
+            (PieceFace::Fences, '|') => (0.247, 0.468, 0.040, 0.0, 0.0, None),
             // The Symbol face's radical, a whole glyph: U+F0D6 is its legacy position D6.
-            (PieceFace::Symbol, '\u{F0D6}') => (0.549, 0.913, 0.038, 0.0, 0.041),
+            (PieceFace::Symbol, '\u{F0D6}') => (0.549, 0.913, 0.038, 0.0, 0.041, Some(0.472)),
             _ => return None,
         };
         Some(GlyphVariant {
@@ -1446,6 +1448,7 @@ impl FontMetrics for Pieces {
             depth,
             inset,
             ink_left,
+            top_left,
         })
     }
 }
@@ -1497,6 +1500,7 @@ impl FontMetrics for SegmentOnlySymbol {
             depth: 0.082,
             inset: 0.205,
             ink_left: 0.205,
+            top_left: None,
         })
     }
 }
@@ -2048,13 +2052,15 @@ fn a_small_radical_is_the_symbol_glyph_unstretched() {
         glyphs(&laid).iter().all(|glyph| glyph.ch != '\u{221A}'),
         "the upright face's radical is not drawn beside it"
     );
-    // The overbar begins a rule thickness before the sign's advance, so the diagonal's flat top
-    // lies under it, and reaches the radicand's right edge.
+    // The overbar begins at the left end of the diagonal's flat top (0.472 em into the Symbol
+    // glyph, read from its outline), so the corner is square: a bar from the advance would
+    // leave a gap past the diagonal, one a rule thickness before the ink right edge would stick
+    // out past the flat top. It reaches the radicand's right edge.
     let bar = rules(&laid)
         .into_iter()
         .find(|rule| !rule.dashed)
         .expect("the radical draws an overbar");
-    close(bar.x, (0.549 - c::RADICAL_RULE_THICKNESS) * sign.size);
+    close(bar.x, 0.472 * sign.size);
     close(bar.x + bar.width, laid.width());
 }
 
@@ -2074,7 +2080,7 @@ fn a_fallback_radical_bar_covers_sign_and_radicand() {
 }
 
 #[test]
-fn a_radicand_that_fits_the_base_glyph_bar_starts_at_the_symbol_advance() {
+fn a_radicand_that_fits_the_base_glyph_bar_starts_at_the_flat_top() {
     // `b^2-4ac` rises less than the upright face's radical under the real faces. That used to keep
     // the base glyph and a bar a sign's width short of the radicand.
     let laid = lay_with(
@@ -2087,7 +2093,7 @@ fn a_radicand_that_fits_the_base_glyph_bar_starts_at_the_symbol_advance() {
         .into_iter()
         .find(|rule| !rule.dashed)
         .expect("the radical draws an overbar");
-    close(bar.x, (0.549 - c::RADICAL_RULE_THICKNESS) * sign.size);
+    close(bar.x, 0.472 * sign.size);
     close(bar.x + bar.width, laid.width());
 }
 
@@ -2138,9 +2144,9 @@ fn a_tall_radical_is_one_symbol_glyph() {
         sign.y - 0.913 * sign.size * sign.yscale,
         overbar.y - overbar.height,
     );
-    // The bar starts a rule thickness before the sign's advance, so the diagonal's flat top lies
-    // under it, and reaches the radicand's right edge.
-    close(overbar.x, (0.549 - c::RADICAL_RULE_THICKNESS) * sign.size);
+    // The bar starts at the diagonal's flat top, so the corner is square, and reaches the
+    // radicand's right edge.
+    close(overbar.x, 0.472 * sign.size);
     close(overbar.x + overbar.width, laid.width());
 
     // Without the Symbol face the radical keeps the upright face's base glyph, whose bar starts
@@ -3395,6 +3401,7 @@ impl FontMetrics for BraceFace {
             depth: 0.353,
             inset: 0.0,
             ink_left: 0.0,
+            top_left: None,
         })
     }
 }

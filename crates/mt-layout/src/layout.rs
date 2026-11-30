@@ -895,12 +895,14 @@ struct Delimiter {
     items: Vec<Box>,
     height: f64,
     depth: f64,
-    /// Whether the shape's ink reaches its advance where the overbar joins.
+    /// Where the overbar is to start, as an absolute x, for a sign whose diagonal ends in a
+    /// flat top the bar is to continue.
     ///
-    /// A radical's overbar starts at the right edge of its sign. An assembled delimiter and the
-    /// Symbol face's radical both end their top stroke at their advance, while a single fallback
-    /// glyph needs the overbar over its whole width.
-    assembled: bool,
+    /// The Symbol face's radical reports the left end of that flat top, read from the glyph's
+    /// outline, so the bar's left end is the flat top's left end and the corner is square. A
+    /// single fallback glyph reports `None`: its diagonal may end anywhere inside its advance,
+    /// so the overbar covers the whole sign.
+    overbar_start: Option<f64>,
 }
 
 /// Where a delimiter's cell sits, what it has to cover, and which side of the fence it draws.
@@ -977,7 +979,7 @@ fn delimiter(ctx: &Ctx, delim: Delim, ch: char, font: Font, fit: DelimiterFit) -
         items: vec![fitted_leaf(ch, font, &fitted, fit.x, fit.y + offset)],
         height,
         depth,
-        assembled: false,
+        overbar_start: None,
     }
 }
 
@@ -1013,7 +1015,7 @@ fn assembled(
         items,
         height: -ink_top,
         depth: ink_top + height,
-        assembled: true,
+        overbar_start: None,
     }
 }
 
@@ -1062,7 +1064,7 @@ fn angle_stroke(
         }],
         height: -top,
         depth: top + need,
-        assembled: false,
+        overbar_start: None,
     })
 }
 
@@ -1071,10 +1073,10 @@ fn angle_stroke(
 /// MathType draws every radical from the Symbol face, whatever the surrounding text font, so a
 /// sign takes the Symbol face's whole radical glyph whenever that face is at hand, and the glyph
 /// is stretched vertically to cover the radicand when it outgrows it. Its ink top meets the
-/// overbar's top edge, and its advance is where the long diagonal ends, so [`layout_sqrt`]
-/// starts the overbar a rule thickness before that advance to cover the diagonal's flat top.
-/// Without the Symbol face the upright face's base glyph takes a size variant or is stretched
-/// instead, and the overbar covers its whole width.
+/// overbar's top edge, and its long diagonal ends in a flat top whose left end the face's
+/// outline names, so [`layout_sqrt`] starts the overbar there and the corner is square. Without
+/// the Symbol face the upright face's base glyph takes a size variant or is stretched instead,
+/// and the overbar covers its whole width.
 fn radical_sign(ctx: &Ctx, font: Font, need: f64, top: f64, x: f64, y: f64) -> Delimiter {
     let size = ctx.size();
     if let Some(piece) = ctx.metrics.fence_piece(PieceFace::Symbol, SYMBOL_RADICAL) {
@@ -1097,7 +1099,7 @@ fn radical_sign(ctx: &Ctx, font: Font, need: f64, top: f64, x: f64, y: f64) -> D
                 }],
                 height: top,
                 depth: height + depth - top,
-                assembled: true,
+                overbar_start: piece.top_left.map(|left| x + left * size),
             };
         }
     }
@@ -1109,7 +1111,7 @@ fn radical_sign(ctx: &Ctx, font: Font, need: f64, top: f64, x: f64, y: f64) -> D
         items: vec![fitted_leaf('\u{221A}', font, &fitted, x, y + offset)],
         height,
         depth,
-        assembled: false,
+        overbar_start: None,
     }
 }
 
@@ -1303,17 +1305,14 @@ fn layout_sqrt(sqrt: &Sqrt, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         items.push(node);
     }
     items.extend(sign.items);
-    // The Symbol radical's diagonal ends at its advance with a flat top about a rule thick, so
-    // the bar begins that much before the advance: the flat top lies under the bar and the two
-    // close at the corner. A single fallback glyph needs the bar over its whole width as well:
-    // its diagonal may end anywhere inside its advance.
-    let (bar_x, bar_width) = if sign.assembled {
-        (
-            sign_x + sign.advance - thickness,
-            radicand.w + kern + thickness,
-        )
-    } else {
-        (sign_x, sign.advance + radicand.w + kern)
+    // The Symbol radical's diagonal ends in a flat top; the bar begins at that flat top's left
+    // end, so the corner is square and the bar carries straight on over the radicand. A single
+    // fallback glyph needs the bar over its whole width as well: its diagonal may end anywhere
+    // inside its advance.
+    let bar_end = sign_x + sign.advance + kern + radicand.w;
+    let (bar_x, bar_width) = match sign.overbar_start {
+        Some(start) => (start, bar_end - start),
+        None => (sign_x, bar_end - sign_x),
     };
     let overbar = Box::Rule {
         x: bar_x,

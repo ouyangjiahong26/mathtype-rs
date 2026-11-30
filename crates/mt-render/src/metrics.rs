@@ -1581,8 +1581,8 @@ impl FontMetrics for FaceMetrics {
         ))
     }
 
-    fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
-        let (face, glyph) = self.faces.piece_glyph(face, ch)?;
+    fn fence_piece(&self, kind: PieceFace, ch: char) -> Option<GlyphVariant> {
+        let (face, glyph) = self.faces.piece_glyph(kind, ch)?;
         let mut piece = variant_metrics(face, glyph)?;
         // The standard Symbol face stores the right-hand pieces with their outline at the left of
         // their cell, and relies on the side bearing to put the ink on the hook's stem. Moving the
@@ -1598,6 +1598,9 @@ impl FontMetrics for FaceMetrics {
                 piece.ink_left = f64::from(bearing) / units;
             }
             _ => piece.inset = 0.0,
+        }
+        if matches!(kind, PieceFace::Symbol) && ch == mt_core::faces::SYMBOL_RADICAL {
+            piece.top_left = top_left_ink(face, glyph, RADICAL_TOP_BAND);
         }
         Some(piece)
     }
@@ -1645,7 +1648,49 @@ fn variant_metrics(face: &Face<'static>, glyph: GlyphId) -> Option<GlyphVariant>
         depth: (-f64::from(bounds.y_min) / units).max(0.0),
         inset: 0.0,
         ink_left: f64::from(bounds.x_min) / units,
+        top_left: None,
     })
+}
+
+/// How far below a radical glyph's top edge its flat top is measured, in em. The standard
+/// Symbol face draws the flat top about a rule thick.
+const RADICAL_TOP_BAND: f64 = 0.04;
+
+/// The leftmost ink of `glyph` within `band` em below its top edge, in em units.
+///
+/// The radical's diagonal ends in a flat top, and the overbar is to start at that flat top's
+/// left end. The outline's own on-curve points say where it is: the smallest x among them
+/// within the band. Control points are not ink, so they are not collected.
+fn top_left_ink(face: &Face<'static>, glyph: GlyphId, band: f64) -> Option<f64> {
+    #[derive(Default)]
+    struct Points(Vec<(i16, i16)>);
+    impl ttf_parser::OutlineBuilder for Points {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.0.push((x as i16, y as i16));
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.0.push((x as i16, y as i16));
+        }
+        fn quad_to(&mut self, _: f32, _: f32, x: f32, y: f32) {
+            self.0.push((x as i16, y as i16));
+        }
+        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, x: f32, y: f32) {
+            self.0.push((x as i16, y as i16));
+        }
+        fn close(&mut self) {}
+    }
+    let units = f64::from(face.units_per_em());
+    let top = face.glyph_bounding_box(glyph)?.y_max;
+    let mut points = Points::default();
+    face.outline_glyph(glyph, &mut points)?;
+    let band = (band * units).round() as i16;
+    let left = points
+        .0
+        .iter()
+        .filter(|(_, y)| *y >= top - band)
+        .map(|(x, _)| *x)
+        .min()?;
+    (units > 0.0).then(|| f64::from(left) / units)
 }
 
 #[cfg(test)]
@@ -1675,6 +1720,35 @@ mod tests {
                 }
             }
         };
+    }
+
+    #[test]
+    fn the_symbol_radical_names_its_flat_top() {
+        // The Symbol face is not checked in (its licence does not allow it), so this runs where
+        // the system has one and skips elsewhere. The diagonal rises from the bottom left to
+        // the top right, so the flat top it ends in starts in the glyph's right part, a little
+        // short of the advance (the standard face: 0.472 of 0.549 em).
+        use super::PieceFace;
+        let metrics = FaceMetrics::load();
+        let Some(piece) = metrics.fence_piece(PieceFace::Symbol, '\u{F0D6}') else {
+            eprintln!("skipping: no Symbol face on this machine");
+            return;
+        };
+        let Some(top_left) = piece.top_left else {
+            panic!("the Symbol radical is a whole glyph and must name its flat top");
+        };
+        assert!(
+            (piece.advance * 0.8..=piece.advance * 0.95).contains(&top_left),
+            "flat top starts at {top_left} of advance {}: {piece:?}",
+            piece.advance
+        );
+        // A delimiter piece names no flat top.
+        if let Some(hook) = metrics.fence_piece(PieceFace::Symbol, '\u{F0E6}') {
+            assert!(
+                hook.top_left.is_none(),
+                "a parenthesis piece names a flat top"
+            );
+        }
     }
 
     #[test]
