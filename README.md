@@ -75,6 +75,7 @@ mathtype-rs --serve 8760
 - [docs/adr](docs/adr)：架构决策记录
 - [docs/wps-activation-report.md](docs/wps-activation-report.md)：WPS 对象激活能力的实测报告
 - [docs/wps-addin-install.md](docs/wps-addin-install.md)：Windows 上安装、验证、卸载 WPS 加载项，含常见问题
+- [docs/wps-addin-linux-install.md](docs/wps-addin-linux-install.md)：Linux 上安装、验证、卸载 WPS 加载项，含与 Windows 的差异
 - [GLOSSARY.md](GLOSSARY.md)：领域词汇，提到领域概念时以它为准
 - [AGENTS.md](AGENTS.md)：协作与写作约定
 

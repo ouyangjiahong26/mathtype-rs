@@ -1,6 +1,6 @@
 # WPS 加载项安装、验证、卸载
 
-本文面向在 Windows 上使用 WPS 文字的用户，说明如何安装、验证、卸载 `apps/wps-addin` 提供的加载项。实测环境为 Windows 11（版本 10.0.26200），WPS 文字 12.1.0.29670（个人版）。Linux 上的部署方式不同，见 [wps-activation-report.md](wps-activation-report.md)。
+本文面向在 Windows 上使用 WPS 文字的用户，说明如何安装、验证、卸载 `apps/wps-addin` 提供的加载项。实测环境为 Windows 11（版本 10.0.26200），WPS 文字 12.1.0.29670（个人版）。Linux 上的部署方式不同，见 [wps-addin-linux-install.md](wps-addin-linux-install.md)。
 
 加载项本身只负责取选区、调用转换桥、把结果放回文档，全部公式能力由本地的转换桥提供。因此安装分两步：先启动转换桥，再安装加载项。
 
