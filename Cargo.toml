@@ -6,27 +6,27 @@ members = ["crates/*", "apps/*"]
 exclude = ["apps/wps-addin", "apps/libreoffice-addin"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
 repository = "https://jihulab.com/cislunarspace/mathtype-rs"
 
 [workspace.dependencies]
-mt-core = { path = "crates/mt-core", version = "0.5.0" }
-mt-tex = { path = "crates/mt-tex", version = "0.5.0" }
-mt-mathml = { path = "crates/mt-mathml", version = "0.5.0" }
-mt-omml = { path = "crates/mt-omml", version = "0.5.0" }
-mt-layout = { path = "crates/mt-layout", version = "0.5.0" }
-mt-edit = { path = "crates/mt-edit", version = "0.5.0" }
-mt-render = { path = "crates/mt-render", version = "0.5.0" }
-mt-mtef = { path = "crates/mt-mtef", version = "0.5.0" }
-mt-docx = { path = "crates/mt-docx", version = "0.5.0" }
-mt-docx-layout = { path = "crates/mt-docx-layout", version = "0.5.0" }
-mt-html = { path = "crates/mt-html", version = "0.5.0" }
-mt-style-preset = { path = "crates/mt-style-preset", version = "0.5.0" }
-mt-batch = { path = "crates/mt-batch", version = "0.5.0" }
-mt-numbering = { path = "crates/mt-numbering", version = "0.5.0" }
+mt-core = { path = "crates/mt-core", version = "0.5.1" }
+mt-tex = { path = "crates/mt-tex", version = "0.5.1" }
+mt-mathml = { path = "crates/mt-mathml", version = "0.5.1" }
+mt-omml = { path = "crates/mt-omml", version = "0.5.1" }
+mt-layout = { path = "crates/mt-layout", version = "0.5.1" }
+mt-edit = { path = "crates/mt-edit", version = "0.5.1" }
+mt-render = { path = "crates/mt-render", version = "0.5.1" }
+mt-mtef = { path = "crates/mt-mtef", version = "0.5.1" }
+mt-docx = { path = "crates/mt-docx", version = "0.5.1" }
+mt-docx-layout = { path = "crates/mt-docx-layout", version = "0.5.1" }
+mt-html = { path = "crates/mt-html", version = "0.5.1" }
+mt-style-preset = { path = "crates/mt-style-preset", version = "0.5.1" }
+mt-batch = { path = "crates/mt-batch", version = "0.5.1" }
+mt-numbering = { path = "crates/mt-numbering", version = "0.5.1" }
 
 [profile.release]
 lto = "thin"
