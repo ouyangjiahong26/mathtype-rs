@@ -29,8 +29,8 @@ Writer 自己有等价机制：编号范围字段（`TextField.SetExpression`，
    `ReferenceFieldType` 不存在。
 6. 编号样式与起始值存进 `DocumentProperties.UserDefinedProperties`，随 ODT 存盘重开读回；整数属性写入要用
    `uno.Any("long", …)`，ODF 重载后读回浮点。
-7. 显示公式各占一段：对象在居中制表位，编号在右制表位。`insert_native_equation` 的段落整理会把对象段
-   接回前一段，显示公式插入前先在光标处开一个空段，使这次接回成为空操作。对象锚点零宽、位置比较不可靠，
+7. 行间公式各占一段：对象在居中制表位，编号在右制表位。`insert_native_equation` 的段落整理会把对象段
+   接回前一段，行间公式插入前先在光标处开一个空段，使这次接回成为空操作。对象锚点零宽、位置比较不可靠，
    且从锚点出发的枚举跳过它所在的 portion，段前与段后的插入位置要从文本的段落枚举里按段落起点找到该段、
    再取 Frame portion 的首尾。
 
@@ -44,7 +44,7 @@ LibreOffice 加载项的编号用 Writer 自己的字段机制，不模拟 Word 
 2. 书签：`ZEqnNum` 加六位数字，包住编号字段（与 Word 侧同名同形，便于 docx 导出后 MathType 认出）。
    序号取文档里第一个未用的。
 3. 引用：`GetReference` 字段指向书签，显示类别与编号，即编号本身。「插入引用」命令列出本文档所有
-   `ZEqnNum` 书签，按编号排序，右侧显示公式的 LaTeX（经桥从已保存的复合文件读出，未保存的公式显示
+   `ZEqnNum` 书签，按编号排序，右侧给出该公式的 LaTeX（经桥从已保存的复合文件读出，未保存的公式显示
    占位文字），选中后插入引用字段。
 4. 样式与起始值：`MTNumberingStyle`（`plain`、`chapter`、`section`）与 `MTNumberingStart` 存进文档的
    用户定义属性。「插入公式」对话框勾选「编号」时可选样式与起始值，存进文档后续公式沿用。

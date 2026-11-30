@@ -467,7 +467,7 @@ class CommandSurfaceTests(unittest.TestCase):
     def test_the_surface_is_the_seventeen_commands_in_five_groups(self):
         layout = [(group, [label for _, label, _ in items]) for group, items in GROUPED_COMMANDS]
         self.assertEqual(layout, [
-            ("插入公式", ["内联公式", "显示公式", "右编号公式", "左编号公式"]),
+            ("插入公式", ["内联公式", "行间公式", "右编号公式", "左编号公式"]),
             ("编号", ["下一章", "下一节", "交叉引用", "公式编号设置"]),
             ("编辑与转换", ["编辑公式", "复制公式", "转为公式", "转为 LaTeX", "智能切换", "导出 PNG"]),
             ("文档", ["批量转换…", "导出网页"]),

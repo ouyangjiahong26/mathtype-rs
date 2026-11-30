@@ -16,9 +16,9 @@ pub const CUSTOM_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <group id="MathTypeRsInsertGroup" label="插入公式">
           <button id="btnInsertInline" label="内联公式" size="large"
                   onAction="InsertInlineEquation" getImage="GetImage"
-                  screentip="在光标处插入行内公式"
+                  screentip="在光标处插入内联公式"
                   supertip="选区里有 LaTeX 时以它为内容插入公式对象；没有选区时插入空对象并打开编辑器。双击对象可再次编辑。"/>
-          <button id="btnInsertDisplay" label="显示公式" size="large"
+          <button id="btnInsertDisplay" label="行间公式" size="large"
                   onAction="InsertDisplayEquation" getImage="GetImage"
                   screentip="插入独立成段的公式"
                   supertip="以选区里的 LaTeX 插入公式对象，公式独占一段并居中。"/>
@@ -223,7 +223,7 @@ mod tests {
             [
                 (
                     "插入公式",
-                    vec!["内联公式", "显示公式", "右编号公式", "左编号公式"]
+                    vec!["内联公式", "行间公式", "右编号公式", "左编号公式"]
                 ),
                 ("编号", vec!["下一章", "下一节", "交叉引用", "公式编号设置"]),
                 (

@@ -30,7 +30,7 @@
           </node>
           <node oor:name="m02" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
-              <value xml:lang="zh-CN">显示公式</value>
+              <value xml:lang="zh-CN">行间公式</value>
               <value xml:lang="en">Display Equation</value>
             </prop>
             <prop oor:name="URL" oor:op="fuse">
@@ -220,7 +220,7 @@
             <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$insert_display_equation?language=Python&amp;location=user:uno_packages</value>
           </prop>
           <prop oor:name="Title">
-            <value xml:lang="zh-CN">显示公式</value>
+            <value xml:lang="zh-CN">行间公式</value>
             <value xml:lang="en">Display Equation</value>
           </prop>
           <prop oor:name="Target">

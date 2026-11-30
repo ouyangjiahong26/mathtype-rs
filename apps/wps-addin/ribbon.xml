@@ -12,9 +12,9 @@
         <group id="MathTypeRsInsertGroup" label="插入公式">
           <button id="btnInsertInline" label="内联公式" size="large"
                   onAction="OnInsertInline" getImage="GetImage"
-                  screentip="在光标处插入行内公式"
+                  screentip="在光标处插入内联公式"
                   supertip="打开公式编辑器输入公式，以内联对象插入光标所在段落。双击对象可再次编辑。"/>
-          <button id="btnInsertDisplay" label="显示公式" size="large"
+          <button id="btnInsertDisplay" label="行间公式" size="large"
                   onAction="OnInsertDisplay" getImage="GetImage"
                   screentip="插入独立成段的公式"
                   supertip="打开公式编辑器输入公式，在光标所在段落之后新建一段插入，公式独占一行。"/>

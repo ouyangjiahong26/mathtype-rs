@@ -389,7 +389,7 @@ pub fn insert_inline_equation(application: &Object) -> Outcome {
     }
 }
 
-/// Inserts the selected LaTeX as a display equation object (ADR 0007's 显示公式): the object
+/// Inserts the selected LaTeX as a display equation object (ADR 0007's 行间公式): the object
 /// alone in its paragraph, the paragraph centred, the text that shared the paragraph moved into
 /// paragraphs of its own above and below.
 pub fn insert_display_equation(application: &Object) -> Outcome {
