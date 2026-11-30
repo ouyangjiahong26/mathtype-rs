@@ -849,6 +849,9 @@ struct App {
     zoom: f32,
     /// Ink colour of the equation, on the canvas and in raster exports.
     ink: Color32,
+    /// Admission order of the canvas glyph textures. Interior-mutable because the palette
+    /// and the canvas draw from `&self`.
+    textures: std::cell::RefCell<GlyphTextureRegistry>,
     /// The last failure, shown once as a message box and then cleared. Successes are
     /// silent: with no status bar there is nowhere for them to go, and none is needed.
     error: Option<String>,
@@ -946,9 +949,9 @@ impl App {
             .set_visuals_of(egui::Theme::Light, mathtype_visuals());
         cc.egui_ctx
             .style_mut_of(egui::Theme::Light, mathtype_spacing);
-        // The canvas paints with egui's Latin Modern stack, so it keeps Latin Modern metrics even
-        // though exports and host previews use the MathType letter faces.
-        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("bundled math font must parse");
+        // Canvas and exports share one face set and one metric source, so both draw the same
+        // shapes from the same faces.
+        let metrics = FaceMetrics::load();
         let presets = mt_style_preset::builtins().to_vec();
         let style = presets[0].layout_style();
         let library = library::Library::load_default().unwrap_or_else(|error| {
@@ -976,6 +979,7 @@ impl App {
             category: DEFAULT_CATEGORY,
             zoom: 1.0,
             ink: cc.egui_ctx.global_style().visuals.text_color(),
+            textures: std::cell::RefCell::default(),
             error: None,
             path: None,
             dirty: false,
@@ -1323,7 +1327,7 @@ impl App {
         chosen: Option<PaletteItem>,
     ) -> Option<PaletteItem> {
         let mut chosen = chosen;
-        let response = palette_button(ui, palette, &self.metrics);
+        let response = palette_button(ui, palette, &self.metrics, &self.textures);
         let popup = egui::Popup::from_toggle_button_response(&response).gap(4.0);
         // Laying a grid out is real work; only the open popup needs it done.
         if popup.is_open() {
@@ -1334,13 +1338,13 @@ impl App {
                 PALETTE_ROW_GAP,
             );
             popup.show(|ui| {
-                chosen = draw_palette_rows(ui, &rows, &self.metrics);
+                chosen = draw_palette_rows(ui, &rows, &self.metrics, &self.textures);
             });
         }
         chosen
     }
 
-    /// Draw the insertion point where the caret currently sits.
+    /// Draw the insertion point where the caret currently sits, blinking on the frame clock.
     fn draw_caret(
         &self,
         painter: &egui::Painter,
@@ -1348,20 +1352,14 @@ impl App {
         anchors: &[RowAnchor],
         color: Color32,
     ) {
-        let cursor = self.editor.cursor();
-        let Some(anchor) = anchors.iter().find(|anchor| anchor.path == cursor.path) else {
-            return;
-        };
-        let last = anchor.offsets.len().saturating_sub(1);
-        let offset = anchor.offsets[cursor.index.min(last)];
-        let x = origin.x + (anchor.origin.0 + offset) as f32;
-        let baseline = origin.y + anchor.origin.1 as f32;
-        let size = self.canvas_style().size as f32;
-        let caret = Rect::from_min_max(
-            Pos2::new(x, baseline - size * 0.85),
-            Pos2::new(x + 1.5, baseline + size * 0.25),
+        paint_caret(
+            painter,
+            self.editor.cursor(),
+            origin,
+            anchors,
+            self.canvas_style().size as f32,
+            color,
         );
-        painter.rect_filled(caret, 0.0, color);
     }
 
     /// Cover the selected span of the caret's row with a translucent highlight rectangle.
@@ -1836,7 +1834,8 @@ impl eframe::App for App {
                 egui::vec2(ui.available_width(), category_height + 4.0),
                 egui::Layout::left_to_right(egui::Align::Min),
                 |ui| {
-                    chosen_category = draw_palette_rows(ui, &category_rows, &self.metrics);
+                    chosen_category =
+                        draw_palette_rows(ui, &category_rows, &self.metrics, &self.textures);
                 },
             );
             chosen = chosen.or(chosen_category);
@@ -1872,10 +1871,15 @@ impl eframe::App for App {
                 let color = self.ink;
                 let (boxes, anchors) = self.geometry();
                 let origin = canvas_origin(plot, boxes.height() as f32);
-                let font_id =
-                    |size: f64| FontId::new(size as f32, FontFamily::Name(MATH_FAMILY.into()));
                 self.draw_selection(&painter, origin, &anchors, ui.visuals().selection.bg_fill);
-                draw_boxes(&painter, &boxes, origin, &self.metrics, color, &font_id);
+                draw_boxes(
+                    &painter,
+                    &boxes,
+                    origin,
+                    &self.metrics,
+                    color,
+                    &self.textures,
+                );
                 self.draw_caret(&painter, origin, &anchors, color);
 
                 let phase = if response.drag_started() {
@@ -2118,7 +2122,12 @@ fn split_palettes(all: &[Palette]) -> (Vec<&Palette>, Vec<&Palette>) {
 
 /// A palette button the way MathType draws one: a raised square showing two of the palette's
 /// entries side by side in the math font. Hovering names the palette; pressing opens the grid.
-fn palette_button(ui: &mut egui::Ui, palette: &Palette, metrics: &FaceMetrics) -> egui::Response {
+fn palette_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    metrics: &FaceMetrics,
+    textures: &std::cell::RefCell<GlyphTextureRegistry>,
+) -> egui::Response {
     // Two glyphs side by side is what reads at this size; three would crowd.
     const SHOWN: usize = 2;
     const CELL: f32 = 26.0;
@@ -2158,6 +2167,7 @@ fn palette_button(ui: &mut egui::Ui, palette: &Palette, metrics: &FaceMetrics) -
                 *item,
                 metrics,
                 visuals.text_color(),
+                textures,
             );
         }
     }
@@ -2170,6 +2180,7 @@ fn draw_palette_item(
     item: PaletteItem,
     metrics: &FaceMetrics,
     color: egui::Color32,
+    textures: &std::cell::RefCell<GlyphTextureRegistry>,
 ) {
     let center = cell.center();
     let math_font = |size: f64| FontId::new(size as f32, FontFamily::Name(MATH_FAMILY.into()));
@@ -2197,7 +2208,7 @@ fn draw_palette_item(
                 center.x - boxes.width() as f32 / 2.0,
                 center.y + ((boxes.height() - boxes.depth()) / 2.0) as f32,
             );
-            draw_boxes(painter, &boxes, origin, metrics, color, &math_font);
+            draw_boxes(painter, &boxes, origin, metrics, color, textures);
         }
         PaletteItem::Space(_) => {
             painter.text(
@@ -2298,6 +2309,7 @@ fn draw_palette_rows(
     ui: &mut egui::Ui,
     rows: &[PaletteRow],
     metrics: &FaceMetrics,
+    textures: &std::cell::RefCell<GlyphTextureRegistry>,
 ) -> Option<PaletteItem> {
     let origin = ui.cursor().min;
     let offset = origin.to_vec2();
@@ -2337,6 +2349,7 @@ fn draw_palette_rows(
                 *item,
                 metrics,
                 visuals.text_color(),
+                textures,
             );
             if response.clicked() {
                 chosen = Some(*item);
@@ -2345,6 +2358,63 @@ fn draw_palette_rows(
         }
     }
     chosen
+}
+
+/// The insertion point blinks on a one second cycle, lit a bit over half of it.
+const CARET_BLINK_PERIOD_SECS: f64 = 1.0;
+const CARET_BLINK_DUTY: f64 = 0.54;
+
+/// Whether the insertion point is lit at `phase` seconds into its blink cycle.
+fn caret_blink_on(phase: f64) -> bool {
+    phase / CARET_BLINK_PERIOD_SECS < CARET_BLINK_DUTY
+}
+
+/// Paint the insertion point for `cursor`, blinking on the frame clock.
+fn paint_caret(
+    painter: &egui::Painter,
+    cursor: &Cursor,
+    origin: Pos2,
+    anchors: &[RowAnchor],
+    size: f32,
+    color: Color32,
+) {
+    let time = painter.ctx().input(|input| input.time);
+    // Moving the caret restarts the blink, so the insertion point stays visible while typing;
+    // an untouched cycle keeps running from where it is.
+    let phase = painter.ctx().data_mut(|data| {
+        let origin: Option<CaretBlinkOrigin> = data.get_temp(caret_blink_origin_id());
+        let (anchor_cursor, epoch) = match origin {
+            Some((last_cursor, epoch)) if *cursor == last_cursor => (last_cursor, epoch),
+            Some(_) => ((*cursor).clone(), time),
+            None => ((*cursor).clone(), 0.0),
+        };
+        data.insert_temp(caret_blink_origin_id(), (anchor_cursor, epoch));
+        (time - epoch).rem_euclid(CARET_BLINK_PERIOD_SECS)
+    });
+    // Wake up again right at the blink boundary, so the caret toggles while the user is idle.
+    let until_toggle = if caret_blink_on(phase) {
+        CARET_BLINK_PERIOD_SECS * CARET_BLINK_DUTY - phase
+    } else {
+        CARET_BLINK_PERIOD_SECS - phase
+    };
+    painter
+        .ctx()
+        .request_repaint_after(Duration::from_secs_f64(until_toggle.max(0.008)));
+    if !caret_blink_on(phase) {
+        return;
+    }
+    let Some(anchor) = anchors.iter().find(|anchor| anchor.path == cursor.path) else {
+        return;
+    };
+    let last = anchor.offsets.len().saturating_sub(1);
+    let offset = anchor.offsets[cursor.index.min(last)];
+    let x = origin.x + (anchor.origin.0 + offset) as f32;
+    let baseline = origin.y + anchor.origin.1 as f32;
+    let caret = Rect::from_min_max(
+        Pos2::new(x, baseline - size * 0.85),
+        Pos2::new(x + 1.5, baseline + size * 0.25),
+    );
+    painter.rect_filled(caret, 0.0, color);
 }
 
 /// Nearest insertion position to `point`, weighted so that staying on the caret's own line wins
@@ -2536,12 +2606,12 @@ fn draw_boxes(
     origin: Pos2,
     metrics: &FaceMetrics,
     color: Color32,
-    font_id: &dyn Fn(f64) -> FontId,
+    textures: &std::cell::RefCell<GlyphTextureRegistry>,
 ) {
     match node {
         LayoutBox::HBox { items, .. } | LayoutBox::VBox { items, .. } => {
             for item in items {
-                draw_boxes(painter, item, origin, metrics, color, font_id);
+                draw_boxes(painter, item, origin, metrics, color, textures);
             }
         }
         LayoutBox::Glyph {
@@ -2554,22 +2624,79 @@ fn draw_boxes(
             xscale,
             variant,
         } => {
-            if *yscale == 1.0 && *xscale == 1.0 && *variant == 0 {
-                let position =
-                    origin + Vec2::new(*x as f32, (*y - metrics.ascender() * *size) as f32);
-                // The canvas font stack is Latin Modern only; exports take the face from `font`.
-                let _ = font;
-                painter.text(position, Align2::LEFT_TOP, ch, font_id(*size), color);
-            } else {
-                draw_grown_glyph(
-                    painter, *ch, *font, *x, *y, *size, *yscale, *xscale, *variant, metrics, color,
-                    origin,
-                );
-            }
+            // Every formula glyph goes through `mt-render` like the exports do, so the canvas
+            // shows the same shapes from the same faces whatever face the layout picked.
+            let leaf = LayoutBox::Glyph {
+                ch: *ch,
+                font: *font,
+                x: 0.0,
+                y: 0.0,
+                size: *size,
+                yscale: *yscale,
+                xscale: *xscale,
+                variant: *variant,
+            };
+            let scale = f64::from(painter.ctx().pixels_per_point());
+            let key = egui::Id::new((
+                "canvas-glyph",
+                *ch,
+                *font as u8,
+                *variant,
+                (*size * 100.0).round() as i64,
+                (*yscale * 1000.0).round() as i64,
+                (*xscale * 1000.0).round() as i64,
+                color.to_array(),
+                (scale * 100.0).round() as i64,
+            ));
+            draw_rendered_box(
+                painter,
+                leaf,
+                *size,
+                format!("canvas-glyph-{ch:?}-{}", *variant),
+                key,
+                (*x, *y),
+                metrics,
+                color,
+                origin,
+                textures,
+            );
         }
-        // The canvas loads the main face only, so layout never assembles a delimiter from Fences
-        // pieces here. The arm stays because the box enum is shared with the export backends.
-        LayoutBox::FenceGlyph { .. } => {}
+        LayoutBox::FenceGlyph {
+            face,
+            ch,
+            x,
+            y,
+            size,
+        } => {
+            let leaf = LayoutBox::FenceGlyph {
+                face: *face,
+                ch: *ch,
+                x: 0.0,
+                y: 0.0,
+                size: *size,
+            };
+            let scale = f64::from(painter.ctx().pixels_per_point());
+            let key = egui::Id::new((
+                "canvas-fence",
+                format!("{face:?}"),
+                *ch,
+                (*size * 100.0).round() as i64,
+                color.to_array(),
+                (scale * 100.0).round() as i64,
+            ));
+            draw_rendered_box(
+                painter,
+                leaf,
+                *size,
+                format!("canvas-fence-{face:?}-{ch:?}"),
+                key,
+                (*x, *y),
+                metrics,
+                color,
+                origin,
+                textures,
+            );
+        }
         LayoutBox::Stroke { points, thickness } => {
             draw_strokes(painter, points, *thickness, color, origin);
         }
@@ -2596,65 +2723,81 @@ fn draw_boxes(
     }
 }
 
-/// Paint one glyph that grew past its base shape.
+/// One canvas glyph texture: the uploaded image and the bounds it must be blitted at.
+type GlyphTexture = (egui::TextureHandle, (f64, f64, f64, f64));
+
+/// A per-glyph texture slot. The `Option` is what lets an evicted entry be taken out of the
+/// egui data store and dropped, which schedules the GPU texture's release.
+type GlyphSlot = Option<GlyphTexture>;
+
+/// How many canvas glyph textures to keep around.
+const GLYPH_TEXTURE_CACHE_CAP: usize = 256;
+
+/// Where a canvas glyph's texture lives in the egui context data, keyed per glyph.
+fn glyph_slot_id(key: egui::Id) -> egui::Id {
+    key.with("canvas-glyph-texture")
+}
+
+/// Where the caret's blink origin lives in the egui context data: the cursor the clock is
+/// anchored to and the frame time it restarted at.
+type CaretBlinkOrigin = (Cursor, f64);
+
+/// The egui data key for the caret's blink origin.
+fn caret_blink_origin_id() -> egui::Id {
+    egui::Id::new("caret-blink-origin")
+}
+
+/// The canvas glyph admission registry, bounded so stale zoom levels get freed instead of
+/// piling up.
 ///
-/// The canvas font stack cannot ask for an OpenType MATH size variant, and drawing the base
-/// shape at a larger size would fatten its strokes. Render the one glyph through `mt-render`,
-/// which draws either the chosen variant or the vertical stretch, and keep the texture in the
-/// egui context so a frame only uploads it once.
-#[allow(clippy::too_many_arguments)]
-fn draw_grown_glyph(
-    painter: &egui::Painter,
-    ch: char,
-    font: Font,
-    x: f64,
-    y: f64,
-    size: f64,
-    yscale: f64,
-    xscale: f64,
-    variant: u16,
-    metrics: &FaceMetrics,
-    color: Color32,
-    origin: Pos2,
-) {
-    let scale = f64::from(painter.ctx().pixels_per_point());
-    let key = egui::Id::new((
-        "grown-glyph",
-        ch,
-        font as u8,
-        variant,
-        (size * 100.0).round() as i64,
-        (yscale * 1000.0).round() as i64,
-        (xscale * 1000.0).round() as i64,
-        color.to_array(),
-        (scale * 100.0).round() as i64,
-    ));
-    let leaf = LayoutBox::HBox {
-        items: vec![LayoutBox::Glyph {
-            ch,
-            font,
-            x: 0.0,
-            y: 0.0,
-            size,
-            yscale,
-            xscale,
-            variant,
-        }],
-        width: 0.0,
-        height: 0.0,
-        depth: 0.0,
-    };
-    draw_rendered_box(
-        painter,
-        leaf,
-        size,
-        format!("grown-glyph-{ch:?}-{variant}"),
-        key,
-        (x, y),
-        metrics,
-        color,
-        origin,
-    );
+/// A texture's key carries the glyph's size and the pixels-per-point, both of which change
+/// continuously while the zoom slider drags; egui's data store never evicts on its own, so
+/// without a bound every level's uploads would stay on the GPU for the whole session.
+///
+/// The registry holds only the admission order, never the textures themselves, so a cache
+/// hit costs one small value read. Admission is first-rendered-first-admitted: when the cap
+/// is exceeded, entries painted in earlier frames are freed oldest first, and a frame that
+/// paints more glyphs than the cap holds runs over it and is pruned by the frames after it.
+#[derive(Default, Clone)]
+struct GlyphTextureRegistry {
+    order: std::collections::HashMap<egui::Id, (u64, u64)>,
+    seq: u64,
+}
+
+impl GlyphTextureRegistry {
+    /// Mark `key` freshly admitted in `frame`, so the textures still on screen survive a
+    /// flood of new admissions in the same frame.
+    fn refresh(&mut self, key: egui::Id, frame: u64) {
+        if let Some(admission) = self.order.get_mut(&key) {
+            self.seq += 1;
+            *admission = (frame, self.seq);
+        }
+    }
+
+    /// Admit the freshly rendered texture for `key`, naming every entry freed to get back
+    /// under the cap. A single admission can prune many entries when a past frame left the
+    /// registry over the cap, and each of them must be released, not just the last.
+    fn register(&mut self, key: egui::Id, frame: u64) -> Vec<egui::Id> {
+        self.seq += 1;
+        self.order.insert(key, (frame, self.seq));
+        let mut evicted = Vec::new();
+        while self.order.len() > GLYPH_TEXTURE_CACHE_CAP {
+            let candidate = self
+                .order
+                .iter()
+                .filter(|&(_, (admitted_frame, _))| *admitted_frame < frame)
+                .min_by_key(|&(_, (_, seq))| seq)
+                .map(|(id, _)| *id);
+            match candidate {
+                Some(id) => {
+                    self.order.remove(&id);
+                    evicted.push(id);
+                }
+                None => break,
+            }
+        }
+        evicted
+    }
 }
 
 /// Draw the stroked polyline a tall angle bracket is drawn with, one quad per segment.
@@ -2690,6 +2833,10 @@ fn draw_strokes(
 }
 
 /// Draw one leaf box by rasterizing it with the vector renderer and caching the texture.
+///
+/// The cache key carries the glyph's size and the pixels-per-point, both of which change
+/// continuously while the zoom slider drags, so the admission registry evicts the oldest
+/// entries instead of keeping every level's upload alive for the whole session.
 #[allow(clippy::too_many_arguments)]
 fn draw_rendered_box(
     painter: &egui::Painter,
@@ -2701,13 +2848,23 @@ fn draw_rendered_box(
     metrics: &FaceMetrics,
     color: Color32,
     origin: Pos2,
+    textures: &std::cell::RefCell<GlyphTextureRegistry>,
 ) {
     let scale = f64::from(painter.ctx().pixels_per_point());
+    // Lookup, rendering and admission are three separate data passes: `load_texture` wakes
+    // the repaint clock, which takes the same data lock this lookup holds, so the render
+    // must not run inside it.
     let cached = painter
         .ctx()
-        .data_mut(|data| data.get_temp::<(egui::TextureHandle, (f64, f64, f64, f64))>(key));
+        .data_mut(|data| data.get_temp::<GlyphSlot>(glyph_slot_id(key)).flatten());
     let (texture, bounds) = match cached {
-        Some(entry) => entry,
+        Some(entry) => {
+            // A hit proves the glyph is in use: refresh its admission so a flood in this
+            // frame evicts stale zoom levels instead of it.
+            let frame = painter.ctx().cumulative_frame_nr();
+            textures.borrow_mut().refresh(key, frame);
+            entry
+        }
         None => {
             let style = LayoutStyle::display(size);
             let options = RenderOptions {
@@ -2726,10 +2883,16 @@ fn draw_rendered_box(
                 painter
                     .ctx()
                     .load_texture(name, color_image, egui::TextureOptions::LINEAR);
-            painter
-                .ctx()
-                .data_mut(|data| data.insert_temp(key, (texture.clone(), bounds)));
-            (texture, bounds)
+            let frame = painter.ctx().cumulative_frame_nr();
+            let evicted = textures.borrow_mut().register(key, frame);
+            painter.ctx().data_mut(|data| {
+                data.insert_temp(glyph_slot_id(key), Some((texture.clone(), bounds)));
+                for stale in evicted {
+                    // Dropping the stale handle schedules the GPU texture's release.
+                    data.remove_temp::<GlyphSlot>(glyph_slot_id(stale));
+                }
+                (texture.clone(), bounds)
+            })
         }
     };
     let (x0, y0, x1, y1) = bounds;
@@ -2777,6 +2940,471 @@ fn dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
 
 #[cfg(test)]
 mod tests {
+    /// Draw box trees through `draw_boxes` on a headless context and report the shapes painted.
+    fn drawn_shapes(trees: &[super::LayoutBox], metrics: &FaceMetrics) -> Vec<egui::epaint::Shape> {
+        let context = egui::Context::default();
+        install_fonts(&context);
+        let textures = std::cell::RefCell::new(super::GlyphTextureRegistry::default());
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let trees: Vec<super::LayoutBox> = trees.to_vec();
+        let mut output = context.run_ui(input, |ui| {
+            for tree in &trees {
+                draw_boxes(
+                    ui.painter(),
+                    tree,
+                    Pos2::ZERO,
+                    metrics,
+                    Color32::BLACK,
+                    &textures,
+                );
+            }
+        });
+        let shapes: Vec<egui::epaint::Shape> = output
+            .shapes
+            .drain(..)
+            .map(|clipped| clipped.shape)
+            .collect();
+        // The texture uploads of a headless frame have no backend to apply them.
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    /// The image draws among the shapes, as `(texture id, drawn rect)` pairs.
+    fn blitted_images(shapes: &[egui::epaint::Shape]) -> Vec<(egui::TextureId, egui::Rect)> {
+        shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::epaint::Shape::Mesh(mesh) => {
+                    let mut min = mesh.vertices[0].pos;
+                    let mut max = mesh.vertices[0].pos;
+                    for vertex in &mesh.vertices {
+                        min = min.min(vertex.pos);
+                        max = max.max(vertex.pos);
+                    }
+                    Some((mesh.texture_id, egui::Rect::from_min_max(min, max)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn an_italic_letter_box() -> super::LayoutBox {
+        super::LayoutBox::Glyph {
+            ch: 'x',
+            font: Font::Italic,
+            x: 5.0,
+            y: 20.0,
+            size: 20.0,
+            yscale: 1.0,
+            xscale: 1.0,
+            variant: 0,
+        }
+    }
+
+    /// Draw the caret at `time` on the blink clock; report whether ink was painted and the
+    /// context asked to wake up again.
+    fn caret_frame(time: f64) -> (bool, std::time::Duration) {
+        let context = egui::Context::default();
+        let input = egui::RawInput {
+            time: Some(time),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let anchor = mt_layout::RowAnchor {
+            path: mt_core::Path::root(),
+            origin: (0.0, 20.0),
+            offsets: vec![0.0, 10.0],
+        };
+        let output = context.run_ui(input, |ui| {
+            paint_caret(
+                ui.painter(),
+                &mt_edit::Cursor::start(),
+                Pos2::ZERO,
+                std::slice::from_ref(&anchor),
+                20.0,
+                Color32::BLACK,
+            );
+        });
+        let painted = output
+            .shapes
+            .iter()
+            .any(|clipped| matches!(clipped.shape, egui::epaint::Shape::Rect(_)));
+        let delay = output
+            .viewport_output
+            .values()
+            .next()
+            .map(|viewport| viewport.repaint_delay)
+            .unwrap_or_default();
+        output.drop_without_applying_deltas();
+        (painted, delay)
+    }
+
+    #[test]
+    fn admission_over_the_cap_names_every_old_frame_entry_it_prunes() {
+        let mut registry = super::GlyphTextureRegistry::default();
+        // An earlier frame left the registry over its cap.
+        for step in 0..(super::GLYPH_TEXTURE_CACHE_CAP + 10) as u64 {
+            registry.register(egui::Id::new(step), 0);
+        }
+        // One admission in a newer frame prunes back to the cap; every pruned entry is named
+        // for release, not just the last.
+        let before = registry.order.len();
+        let evicted = registry.register(egui::Id::new(u64::MAX), 1);
+        assert_eq!(
+            evicted.len(),
+            before + 1 - super::GLYPH_TEXTURE_CACHE_CAP,
+            "each pruned entry is named for release"
+        );
+        assert_eq!(registry.order.len(), super::GLYPH_TEXTURE_CACHE_CAP);
+    }
+
+    #[test]
+    fn a_hit_refreshes_admission_so_in_use_textures_survive_a_flood() {
+        let context = egui::Context::default();
+        install_fonts(&context);
+        let metrics = FaceMetrics::load();
+        let textures = std::cell::RefCell::new(super::GlyphTextureRegistry::default());
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let shapes_of = |mut output: egui::FullOutput| {
+            let shapes: Vec<egui::epaint::Shape> = output
+                .shapes
+                .drain(..)
+                .map(|clipped| clipped.shape)
+                .collect();
+            output.drop_without_applying_deltas();
+            shapes
+        };
+        let glyph = |size: f64| super::LayoutBox::Glyph {
+            ch: 'x',
+            font: Font::Italic,
+            x: 5.0,
+            y: 20.0,
+            size,
+            yscale: 1.0,
+            xscale: 1.0,
+            variant: 0,
+        };
+        let draw = |ui: &mut egui::Ui, size: f64| {
+            draw_boxes(
+                ui.painter(),
+                &glyph(size),
+                Pos2::ZERO,
+                &metrics,
+                Color32::BLACK,
+                &textures,
+            );
+        };
+        // The glyph is admitted first, so without a refresh it is the oldest entry.
+        let frame_one = shapes_of(context.run_ui(input(), |ui| {
+            draw(ui, 20.0);
+            for step in 0..(super::GLYPH_TEXTURE_CACHE_CAP - 1) as u64 {
+                draw(ui, 30.0 + step as f64 * 0.01);
+            }
+        }));
+        let id_first = blitted_images(&frame_one)[0].0;
+        // A new frame hits it again, then floods the registry with fresh sizes.
+        let frame_two = shapes_of(context.run_ui(input(), |ui| {
+            draw(ui, 20.0);
+            for step in 0..super::GLYPH_TEXTURE_CACHE_CAP as u64 {
+                draw(ui, 40.0 + step as f64 * 0.01);
+            }
+        }));
+        let id_hit = blitted_images(&frame_two)[0].0;
+        assert_eq!(id_first, id_hit, "the hit reused the texture");
+        // The flood must have evicted the stale fillers, not the glyph still in use.
+        let frame_three = shapes_of(context.run_ui(input(), |ui| {
+            draw(ui, 20.0);
+        }));
+        let id_again = blitted_images(&frame_three)[0].0;
+        assert_eq!(id_hit, id_again, "the in-use texture survived the flood");
+    }
+
+    #[test]
+    fn one_frame_never_evicts_the_textures_it_painted() {
+        let context = egui::Context::default();
+        install_fonts(&context);
+        let metrics = FaceMetrics::load();
+        let textures = std::cell::RefCell::new(super::GlyphTextureRegistry::default());
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let shapes_of = |mut output: egui::FullOutput| {
+            let shapes: Vec<egui::epaint::Shape> = output
+                .shapes
+                .drain(..)
+                .map(|clipped| clipped.shape)
+                .collect();
+            output.drop_without_applying_deltas();
+            shapes
+        };
+        let glyph = |size: f64| super::LayoutBox::Glyph {
+            ch: 'x',
+            font: Font::Italic,
+            x: 5.0,
+            y: 20.0,
+            size,
+            yscale: 1.0,
+            xscale: 1.0,
+            variant: 0,
+        };
+        let first_id = |shapes: &[egui::epaint::Shape]| blitted_images(shapes)[0].0;
+        // One frame drawing more distinct glyphs than the cache holds: nothing it painted
+        // may be evicted under its feet.
+        let mut flood = Vec::new();
+        for step in 0..super::GLYPH_TEXTURE_CACHE_CAP + 1 {
+            flood.push(glyph(20.0 + step as f64 * 0.01));
+        }
+        let id_before = first_id(&shapes_of(context.run_ui(input(), |ui| {
+            for box_tree in &flood {
+                draw_boxes(
+                    ui.painter(),
+                    box_tree,
+                    Pos2::ZERO,
+                    &metrics,
+                    Color32::BLACK,
+                    &textures,
+                );
+            }
+        })));
+        // The very next frame draws the first glyph again: its texture survived.
+        let id_after = first_id(&shapes_of(context.run_ui(input(), |ui| {
+            draw_boxes(
+                ui.painter(),
+                &glyph(20.0),
+                Pos2::ZERO,
+                &metrics,
+                Color32::BLACK,
+                &textures,
+            );
+        })));
+        assert_eq!(
+            id_before, id_after,
+            "the texture painted in the last frame was not evicted mid-frame"
+        );
+    }
+
+    #[test]
+    fn stale_zoom_levels_do_not_keep_their_textures() {
+        let context = egui::Context::default();
+        install_fonts(&context);
+        let metrics = FaceMetrics::load();
+        let textures = std::cell::RefCell::new(super::GlyphTextureRegistry::default());
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let glyph = |size: f64| super::LayoutBox::Glyph {
+            ch: 'x',
+            font: Font::Italic,
+            x: 5.0,
+            y: 20.0,
+            size,
+            yscale: 1.0,
+            xscale: 1.0,
+            variant: 0,
+        };
+        let shapes_of = |mut output: egui::FullOutput| {
+            let shapes: Vec<egui::epaint::Shape> = output
+                .shapes
+                .drain(..)
+                .map(|clipped| clipped.shape)
+                .collect();
+            output.drop_without_applying_deltas();
+            shapes
+        };
+        let first_id = |shapes: &[egui::epaint::Shape]| blitted_images(shapes)[0].0;
+        // The glyph at its first zoom level gets a texture.
+        let id_before = first_id(&shapes_of(context.run_ui(input(), |ui| {
+            draw_boxes(
+                ui.painter(),
+                &glyph(20.0),
+                Pos2::ZERO,
+                &metrics,
+                Color32::BLACK,
+                &textures,
+            );
+        })));
+        // Dragging the zoom slider floods the cache with distinct sizes.
+        let mut flood = Vec::new();
+        for step in 0..super::GLYPH_TEXTURE_CACHE_CAP + 10 {
+            flood.push(glyph(21.0 + step as f64 * 0.01));
+        }
+        let flooded = shapes_of(context.run_ui(input(), |ui| {
+            for box_tree in &flood {
+                draw_boxes(
+                    ui.painter(),
+                    box_tree,
+                    Pos2::ZERO,
+                    &metrics,
+                    Color32::BLACK,
+                    &textures,
+                );
+            }
+        }));
+        assert!(
+            blitted_images(&flooded).len() >= super::GLYPH_TEXTURE_CACHE_CAP,
+            "the flood drew its own textures"
+        );
+        // Back at the first zoom level: the old texture was evicted, so this is a new one.
+        let id_after = first_id(&shapes_of(context.run_ui(input(), |ui| {
+            draw_boxes(
+                ui.painter(),
+                &glyph(20.0),
+                Pos2::ZERO,
+                &metrics,
+                Color32::BLACK,
+                &textures,
+            );
+        })));
+        assert_ne!(
+            id_before, id_after,
+            "the stale zoom level's texture was evicted, not kept"
+        );
+    }
+
+    #[test]
+    fn the_caret_blinks_on_the_frame_clock() {
+        let (lit, delay_while_lit) = caret_frame(0.0);
+        assert!(lit, "the caret starts the cycle lit");
+        assert!(
+            delay_while_lit < std::time::Duration::from_secs(1),
+            "the frame clock keeps running while lit: {delay_while_lit:?}"
+        );
+        let (dark, delay_while_dark) = caret_frame(0.6);
+        assert!(!dark, "the caret dims for the rest of the cycle");
+        assert!(
+            delay_while_dark < std::time::Duration::from_secs(1),
+            "the frame clock keeps running while dark: {delay_while_dark:?}"
+        );
+    }
+
+    #[test]
+    fn moving_the_caret_restarts_its_blink_lit_phase() {
+        let context = egui::Context::default();
+        let input = |time: f64| egui::RawInput {
+            time: Some(time),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let anchor = mt_layout::RowAnchor {
+            path: mt_core::Path::root(),
+            origin: (0.0, 20.0),
+            offsets: vec![0.0, 10.0],
+        };
+        let paint = |context: &egui::Context, time: f64, index: usize| {
+            let painted = context.run_ui(input(time), |ui| {
+                paint_caret(
+                    ui.painter(),
+                    &mt_edit::Cursor {
+                        path: mt_core::Path::root(),
+                        index,
+                    },
+                    Pos2::ZERO,
+                    std::slice::from_ref(&anchor),
+                    20.0,
+                    Color32::BLACK,
+                );
+            });
+            let lit = painted
+                .shapes
+                .iter()
+                .any(|clipped| matches!(clipped.shape, egui::epaint::Shape::Rect(_)));
+            painted.drop_without_applying_deltas();
+            lit
+        };
+        // The caret starts lit, dims as the cycle moves on ...
+        assert!(paint(&context, 0.0, 0));
+        assert!(!paint(&context, 0.6, 0));
+        // ... and a cursor move brings it back, however far into the dark phase we are.
+        assert!(paint(&context, 0.65, 1));
+    }
+
+    #[test]
+    fn the_caret_is_lit_for_the_first_part_of_each_blink() {
+        // One second cycle, lit a bit over half of it, like a typical editor caret.
+        assert!(super::caret_blink_on(0.0));
+        assert!(super::caret_blink_on(0.5));
+        assert!(!super::caret_blink_on(0.54));
+        assert!(!super::caret_blink_on(0.99));
+        // The cycle wraps instead of dimming forever.
+        assert!(super::caret_blink_on(
+            1.1_f64.rem_euclid(super::CARET_BLINK_PERIOD_SECS)
+        ));
+    }
+
+    #[test]
+    fn a_canvas_glyph_is_blitted_not_set_as_text() {
+        let metrics = FaceMetrics::load();
+        let shapes = drawn_shapes(std::slice::from_ref(&an_italic_letter_box()), &metrics);
+        let text = shapes
+            .iter()
+            .filter(|shape| matches!(shape, egui::epaint::Shape::Text(_)))
+            .count();
+        assert_eq!(text, 0, "canvas glyphs must not go through the text layer");
+        let images = blitted_images(&shapes);
+        assert_eq!(images.len(), 1, "one glyph blits one image: {shapes:?}");
+        let (_, rect) = images[0];
+        assert!(
+            rect.left() > 0.0 && rect.width() > 1.0,
+            "the glyph's ink is drawn inside the box, not a blank placeholder: {rect:?}"
+        );
+    }
+
+    #[test]
+    fn the_same_canvas_glyph_uploads_one_texture() {
+        let metrics = FaceMetrics::load();
+        let mut second = an_italic_letter_box();
+        if let super::LayoutBox::Glyph { x, .. } = &mut second {
+            *x = 40.0;
+        }
+        let shapes = drawn_shapes(&[an_italic_letter_box(), second], &metrics);
+        let images = blitted_images(&shapes);
+        assert_eq!(images.len(), 2, "two glyphs blit two images: {shapes:?}");
+        assert_eq!(
+            images[0].0, images[1].0,
+            "the same glyph at two positions shares one texture"
+        );
+    }
+
+    #[test]
+    fn an_assembled_delimiter_piece_is_blitted() {
+        let metrics = FaceMetrics::load();
+        if metrics
+            .faces()
+            .piece_glyph(mt_layout::PieceFace::Symbol, '\u{F0E6}')
+            .is_none()
+        {
+            eprintln!("skipping: no Symbol face on this machine");
+            return;
+        }
+        let piece = super::LayoutBox::FenceGlyph {
+            face: mt_layout::PieceFace::Symbol,
+            ch: '\u{F0E6}',
+            x: 2.0,
+            y: 24.0,
+            size: 20.0,
+        };
+        let shapes = drawn_shapes(std::slice::from_ref(&piece), &metrics);
+        let images = blitted_images(&shapes);
+        assert_eq!(
+            images.len(),
+            1,
+            "a delimiter piece blits one image: {shapes:?}"
+        );
+        let (_, rect) = images[0];
+        assert!(
+            rect.width() > 2.0 && rect.height() > 2.0,
+            "the piece's ink is drawn, not a blank placeholder: {rect:?}"
+        );
+    }
+
     #[test]
     fn the_equation_starts_at_the_top_left_of_the_plot() {
         let plot = egui::Rect::from_min_max(egui::pos2(100.0, 50.0), egui::pos2(900.0, 650.0));
@@ -3291,6 +3919,7 @@ mod tests {
         let context = egui::Context::default();
         install_fonts(&context);
         let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("font parses");
+        let textures = std::cell::RefCell::new(super::GlyphTextureRegistry::default());
         let mut click = None;
         let mut chosen = None;
         for frame in 0..4 {
@@ -3313,7 +3942,7 @@ mod tests {
                 if click.is_none() {
                     click = Some(ui.cursor().min + at.to_vec2());
                 }
-                if let Some(item) = draw_palette_rows(ui, rows, &metrics) {
+                if let Some(item) = draw_palette_rows(ui, rows, &metrics, &textures) {
                     chosen = Some(item);
                 }
             });
@@ -3354,6 +3983,7 @@ mod tests {
         );
         let (wanted, cell) = rows[0].cells[0];
         let area = palette_rows_height(&rows);
+        let textures = std::cell::RefCell::new(super::GlyphTextureRegistry::default());
         let mut click = None;
         let mut chosen = None;
         for frame in 0..4 {
@@ -3380,7 +4010,7 @@ mod tests {
                         if click.is_none() {
                             click = Some(ui.cursor().min + cell.center().to_vec2());
                         }
-                        if let Some(item) = draw_palette_rows(ui, &rows, &metrics) {
+                        if let Some(item) = draw_palette_rows(ui, &rows, &metrics, &textures) {
                             chosen = Some(item);
                         }
                     },
