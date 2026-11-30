@@ -1,6 +1,6 @@
 //! Output fixtures: namespace declarations and escaping in what the writers emit.
 
-use mt_core::{Char, Class, Delim, Fence, Font, Frac, FracKind, Math, Node, Scripts};
+use mt_core::{Char, Class, Delim, Fence, Font, Frac, FracKind, Math, Node, Scripts, Sqrt};
 use mt_omml::{parse, write, write_paragraph};
 
 /// An expression using most of the tree.
@@ -199,4 +199,29 @@ fn control_characters_are_dropped_not_written_raw() {
     // intact (`parse` unwraps a single-run body).
     let read = parse(&document).unwrap();
     assert_eq!(read.body, Node::text("abc\td\ne\rf"));
+}
+
+#[test]
+fn a_radical_without_index_still_writes_the_degree_element() {
+    // `m:deg` is a required child of `m:rad`. LibreOffice's importer takes the children by
+    // position, so a missing degree makes it read the radicand as the degree and the equation
+    // comes in as `sqrt <?>`: an empty box under the radical.
+    let equation = Math::new(Node::Sqrt(Box::new(Sqrt::square(Node::variable('x')))));
+    let document = write(&equation);
+    assert!(
+        document.contains("<m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/>"),
+        "the hidden degree is still written as an empty element: {document}"
+    );
+    // With an index the degree carries it, as before.
+    let indexed = Math::new(Node::Sqrt(Box::new(Sqrt {
+        index: Some(Node::variable('n')),
+        radicand: Node::variable('x'),
+    })));
+    let document = write(&indexed);
+    assert!(document.contains("<m:degHide m:val=\"0\"/></m:radPr><m:deg>"));
+    assert!(!document.contains("<m:deg/>"));
+    // Both read back to what was written.
+    assert_eq!(parse(&document).unwrap().body, indexed.body);
+    let without_index = write(&equation);
+    assert_eq!(parse(&without_index).unwrap().body, equation.body);
 }

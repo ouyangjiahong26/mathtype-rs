@@ -110,9 +110,12 @@ fn item(out: &mut String, node: &Node) {
                 if radical.index.is_some() { "0" } else { "1" },
             );
             out.push_str("</m:radPr>");
-            if let Some(index) = &radical.index {
-                argument(out, "m:deg", index);
-            }
+            // `m:deg` is a required child of `m:rad` (ECMA-376 Part 4, 7.1.2.88: the element has
+            // no `minOccurs="0"`, and 7.1.2.27 says every rad has a deg, hidden or not), so the
+            // element is written empty when the degree is hidden. Readers that take the children
+            // by position (LibreOffice's importer) read `m:e` as the degree when it is missing,
+            // and the radicand is lost.
+            argument_or_empty(out, "m:deg", radical.index.as_ref());
             argument(out, "m:e", &radical.radicand);
             out.push_str("</m:rad>");
         }
