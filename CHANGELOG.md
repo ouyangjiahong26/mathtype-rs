@@ -2,12 +2,22 @@
 
 本项目的显著变更记录在此文件中。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。发布说明取对应版本小节的正文，末尾由发布作业追加两个平台的解压与放入 PATH 的步骤。
 
-## 未发布
+## v0.5.1
+
+工作区 14 个库 crate 与 3 个应用 crate 升到 0.5.1。本轮给 WPS 加载项补上 Linux 上的安装与卸载脚本，修两处编辑器与桥的问题。库 crate 的公开接口没有变化。
 
 ### 编辑器与桥
 
 - 插入公式的默认字号改为 12 磅（小四）：`/object`、`/snippet`、`/objectize` 与剪贴板的位图回退共用同一处定义，写出的 MTEF 与预览图按同一张字号表排版（#168）
 - 工具条面板按钮弹出的公式网格点开后能显示：开合指令原先只在网格已打开时才传下去，点击没有反应，网格一次都打不开（!192）
+
+### 加载项
+
+- WPS 加载项新增 Linux 安装与卸载脚本：`install-linux.sh` 把加载项写进 `~/.local/share/Kingsoft/wps/jsaddons/` 下的两个目录，在 `publish.xml` 里加 `jspluginonline` 条目，并用 systemd 用户单元托管转换桥（8760 端口）与加载项文件服务（3890 端口）。`uninstall-linux.sh` 按相反顺序清理。Linux 与 Windows 的两处硬性差异、一次性授权与卸载步骤见 `docs/wps-addin-linux-install.md`（!191）
+
+### 升级须知
+
+- 公开接口没有变化。从 crates.io 安装的 14 个库 crate 升到 0.5.1，依赖声明写 `mt-* = "0.5"` 的代码不必改。
 
 ## v0.5.0
 
