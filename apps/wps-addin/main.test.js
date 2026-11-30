@@ -2,6 +2,7 @@
 // is a scripted XMLHttpRequest. Run with `node --test apps/wps-addin/main.test.js`.
 
 const assert = require('node:assert');
+const child_process = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -33,14 +34,27 @@ function ribbonGroups() {
 }
 
 // The bridge's route table is the contract the add-in posts to: a path missing
-// there is answered 404, and the ribbon command fails at runtime.
+// there is answered 404, and the ribbon command fails at runtime. The bridge
+// prints the table itself: `--print-routes` reads the same table the server
+// dispatches on, so the test runs the built binary instead of parsing Rust source.
 function bridgeRoutePaths() {
-  const serve = fs.readFileSync(path.join(__dirname, '..', 'mathtype', 'src', 'serve.rs'), 'utf8');
-  const paths = [];
-  const pattern = /\("(?:GET|POST)", "([^"]+)"\)/g;
-  let match;
-  while ((match = pattern.exec(serve))) paths.push(match[1]);
-  return paths;
+  const root = path.join(__dirname, '..', '..');
+  const binary = path.join(
+    root,
+    'target',
+    'debug',
+    process.platform === 'win32' ? 'mathtype-rs.exe' : 'mathtype-rs'
+  );
+  if (!fs.existsSync(binary)) {
+    child_process.execFileSync('cargo', ['build', '-p', 'mathtype-rs'], {
+      cwd: root,
+      stdio: 'inherit',
+    });
+  }
+  const routes = JSON.parse(
+    child_process.execFileSync(binary, ['--print-routes'], { encoding: 'utf8' })
+  );
+  return routes.map((route) => route.path);
 }
 
 // A host whose document records whether it was closed when the bridge request

@@ -32,6 +32,7 @@ MathType 的功能面与文档互通能力。
 | 转换器 (translator) | 公式树与某外部格式之间的双向映射 | `mt-tex` / `mt-mathml` / `mt-omml` / `mt-mtef` |
 | 嵌入对象 (embedded object) | Word/WPS/LibreOffice 文档中以对象形式存的公式，带可重新编辑的数据流。Linux 宿主上落成 MathType 对象（`Equation.DSMT4`，数据为 OLE 复合文件），双击由加载项接管 | `mt-mtef` |
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS、LibreOffice）|
+| 转换桥 (bridge) | 宿主与核心之间的回环 HTTP 接口，供不能启动进程的加载项调用，与命令行共用同一套转换实现 | `apps/mathtype/src/serve/mod.rs` |
 | 命令面 (command surface) | 加载项暴露给用户的命令全集。三个加载项共用一份，命令数量、标签措辞、分组顺序一致，入口形态随宿主 | `docs/adr/0007-addin-command-surface.md` |
 | 样式预设 (style preset) | 字号、间距、字体槽与对齐默认值的一整套样式，文本格式，可导入导出 | `mt-style-preset` |
 | 样张版式 (document layout preset) | 文档级预设：页面与页边距、正文与五级标题、章节表格、页码、题注、公式编号、参考文献位置，文本格式，内置 `school-thesis` | `mt-docx-layout` |

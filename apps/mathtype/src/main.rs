@@ -6,7 +6,8 @@
 //!   scripts and for host add-ins that can launch a process;
 //! - `--serve [port] [--idle SECONDS]`: the same conversions over loopback HTTP, for host
 //!   add-ins that cannot
-//!   (WPS loads its add-ins as web pages).
+//!   (WPS loads its add-ins as web pages); `--print-routes` prints the bridge's route table
+//!   as JSON, the contract its clients post against.
 
 mod batch;
 mod clipboard;
@@ -143,6 +144,10 @@ pub(crate) fn validate_scale(scale: f64) -> Result<f64, String> {
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--print-routes") {
+        println!("{}", serve::routes_json());
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("--serve") {
         // `--serve [port] [--idle SECONDS]`: a port beyond `--serve` is the usual form; with
         // `--idle`, the bridge exits by itself after that many seconds without requests, so an
