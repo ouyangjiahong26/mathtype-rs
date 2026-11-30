@@ -24,14 +24,11 @@ pub fn payload(math: &mt_core::Math) -> Result<Payload, String> {
     let mathml = mt_mathml::write(math);
     let omml = mt_omml::write(math);
     let html = html_fragment(&mathml, &omml);
-    let mtef = mt_mtef::write(math);
-    let png = super::write_math_with_style(
-        math,
-        super::Format::Png,
-        &mt_layout::LayoutStyle::display(18.0),
-        3.0,
-        [0, 0, 0, 255],
-    )?;
+    // 字节与位图回退声明、绘制同一张字号表。
+    let preferences = super::insert_preferences();
+    let mtef = mt_mtef::write_with_preferences(math, &preferences);
+    let style = mt_style_preset::layout_style_from_sizes(&preferences);
+    let png = super::write_math_with_style(math, super::Format::Png, &style, 3.0, [0, 0, 0, 255])?;
     Ok(Payload {
         latex,
         html,
