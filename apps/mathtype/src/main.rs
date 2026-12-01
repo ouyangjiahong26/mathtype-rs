@@ -11,6 +11,7 @@
 
 mod batch;
 mod clipboard;
+mod define_spacing;
 mod docx;
 mod equation_source;
 mod format_equations;
@@ -1220,6 +1221,11 @@ struct App {
     define: Option<DefineTab>,
     /// The absolute point size the other-size page applies.
     other_size_pt: f64,
+    /// The Define Spacing dialog, when it is up.
+    define_spacing: Option<define_spacing::DefineSpacing>,
+    /// Whether the spacing dialog's "use for new equations" box is ticked. It lives here so
+    /// reopening the dialog shows the last choice instead of resetting it.
+    spacing_use_for_new: bool,
     /// True while the line spacing dialog is up.
     line_dialog: bool,
     /// The line spacing the dialog edits, in points.
@@ -1707,6 +1713,8 @@ impl App {
             hand_off: false,
             define: None,
             other_size_pt: 12.0,
+            define_spacing: None,
+            spacing_use_for_new: false,
             line_dialog: false,
             line_spacing_pt: 12.0,
             fence_dialog: false,
@@ -2101,14 +2109,14 @@ impl App {
     }
 
     /// The preferences a save or a clipboard payload declares: the loaded stream's own while
-    /// the user has not touched them, the current preset's after any change.
+    /// the user has not touched them, the stream's with the edits laid over it after a change
+    /// to a loaded equation, the current preset's after any change to a new one.
     fn current_preferences(&self) -> mt_mtef::Preferences {
-        if !self.preferences_changed {
-            if let Some(preferences) = &self.current_stream_preferences {
-                return preferences.clone();
-            }
+        match &self.current_stream_preferences {
+            Some(stream) if !self.preferences_changed => stream.clone(),
+            Some(stream) => mt_style_preset::merge_preferences(stream, &self.current),
+            None => mt_style_preset::to_preferences(&self.current),
         }
-        mt_style_preset::to_preferences(&self.current)
     }
 
     /// Apply one item of the style menu to the selection or the next keystrokes.
@@ -2839,6 +2847,14 @@ impl App {
             .clicked()
         {
             self.open_line_dialog();
+            ui.close();
+        }
+        if ui
+            .button("定义间距...")
+            .on_hover_text("改整条公式的间距定义：行距、分数、根号、上下标、括号的间距")
+            .clicked()
+        {
+            self.open_define_spacing();
             ui.close();
         }
         if ui
@@ -4518,6 +4534,9 @@ impl eframe::App for App {
         }
         if self.preset_save_dialog {
             self.show_preset_save_dialog(ui.ctx());
+        }
+        if self.define_spacing.is_some() {
+            self.show_define_spacing(ui.ctx());
         }
         if self.line_dialog {
             self.show_line_dialog(ui.ctx());
@@ -9242,6 +9261,8 @@ mod test_support {
             hand_off: false,
             define: None,
             other_size_pt: 12.0,
+            define_spacing: None,
+            spacing_use_for_new: false,
             line_dialog: false,
             line_spacing_pt: 12.0,
             fence_dialog: false,
@@ -11578,9 +11599,9 @@ mod preference_tests {
         let math = mt_tex::parse("x").expect("fixture parses");
         let compact = mt_style_preset::builtins()[2].clone();
         let mut preferences = mt_style_preset::to_preferences(&compact);
-        // A spacing the style preset does not model would be rebuilt from the preset rather
-        // than carried over, which is what this guards.
-        preferences.spaces[0].value = "0.2".to_owned();
+        // The matrix column spacing is not bridged: a save must carry the stream's value
+        // rather than rebuild the table from the preset.
+        preferences.spaces[2].value = "77".to_owned();
         std::fs::write(
             &opened,
             mt_mtef::write_with_preferences(&math, &preferences),
@@ -11606,7 +11627,7 @@ mod preference_tests {
         let math = mt_tex::parse("x").expect("fixture parses");
         let compact = mt_style_preset::builtins()[2].clone();
         let mut preferences = mt_style_preset::to_preferences(&compact);
-        preferences.spaces[0].value = "0.2".to_owned();
+        preferences.spaces[2].value = "77".to_owned();
         std::fs::write(
             &opened,
             mt_mtef::write_with_preferences(&math, &preferences),
