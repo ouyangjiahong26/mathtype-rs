@@ -124,7 +124,7 @@ mathtype-rs clip-copy '\int_0^1 x^2 dx'
 mathtype-rs clip-paste
 ```
 
-`clip-copy` 把公式以 MTEF、HTML、LaTeX、PNG 四种形式写进剪贴板，宿主按自己的能力挑一种粘贴。`clip-paste` 读回剪贴板里的公式并输出 LaTeX。
+`clip-copy` 把公式以 MTEF、HTML、LaTeX、PNG 四种形式写进剪贴板，宿主按自己的能力挑一种粘贴。`clip-paste` 读回剪贴板里的公式并输出 LaTeX。剪贴板纯文本是制表符分隔的表格时，输出矩阵的 LaTeX。
 
 ## 转换桥
 
