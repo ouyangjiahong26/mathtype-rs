@@ -1913,6 +1913,106 @@ test('batch converts the whole document into a separate copy', async () => {
   assert.match(host.state.alerts[0], /读不出公式/);
 });
 
+test('resets equation preferences in a separate copy', async () => {
+  const host = makeHost();
+  const docx = Buffer.from('FORMATTED').toString('base64');
+  const report = {
+    preset: '紧凑',
+    total: 2,
+    succeeded: 1,
+    aborted: false,
+    failures: [{ index: 2, location: '第 2 段', error: '读不出公式' }],
+    entries: [],
+  };
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: JSON.stringify({ report, docx }) };
+  });
+  context.window.prompt = () => 'compact';
+  context.OnFormatEquations({});
+  await flush();
+
+  assert.match(host.state.requests[0], /\/format-equations\?preset=compact$/);
+  assert.deepStrictEqual([...host.state.bodies[0]], [...Buffer.from('ORIGINAL')]);
+  assert.deepStrictEqual(host.state.writes, [
+    { path: 'C:\\docs\\locked-formatted.docx', data: 'FORMATTED', closed: false },
+  ]);
+  assert.strictEqual(host.state.reopened, 1, 'the copy is opened');
+  assert.strictEqual(host.state.openedPath, 'C:\\docs\\locked-formatted.docx');
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /成功 1/);
+  assert.match(host.state.alerts[0], /读不出公式/);
+});
+
+test('a document without equation objects writes nothing', async () => {
+  const host = makeHost();
+  const context = load(host, () => ({
+    status: 200,
+    body: JSON.stringify({ report: { preset: '默认', total: 0, succeeded: 0, failures: [] } }),
+  }));
+  context.window.prompt = () => 'default';
+  context.OnFormatEquations({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.writes, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /没有公式对象/);
+});
+
+test('a document whose objects all failed reports them without writing', async () => {
+  const host = makeHost();
+  const report = {
+    preset: '紧凑',
+    total: 2,
+    succeeded: 0,
+    aborted: false,
+    failures: [
+      { index: 1, location: '第 1 段', error: '读不出公式' },
+      { index: 2, location: '第 2 段', error: '公式流损坏' },
+    ],
+    entries: [],
+  };
+  const context = load(host, () => ({ status: 200, body: JSON.stringify({ report }) }));
+  context.window.prompt = () => 'compact';
+  context.OnFormatEquations({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.writes, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /全部 2 个失败/);
+  assert.match(host.state.alerts[0], /读不出公式/);
+});
+
+test('a cancelled preset prompt sends no request', async () => {
+  const host = makeHost();
+  const context = load(host, () => {
+    throw new Error('no request expected');
+  });
+  context.window.prompt = () => null;
+  context.OnFormatEquations({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.requests, []);
+  assert.deepStrictEqual(host.state.writes, []);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('lists every failed object, not just the first five', async () => {
+  const host = makeHost();
+  const failures = [];
+  for (let index = 1; index <= 7; index += 1) {
+    failures.push({ index, location: '第 ' + index + ' 段', error: '错误 ' + index });
+  }
+  const report = { preset: '紧凑', total: 7, succeeded: 0, aborted: false, failures, entries: [] };
+  const context = load(host, () => ({ status: 200, body: JSON.stringify({ report }) }));
+  context.window.prompt = () => 'compact';
+  context.OnFormatEquations({});
+  await flush();
+
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /错误 7/);
+});
+
 test('exports the document as an HTML page beside it', async () => {
   const host = makeHost();
   const context = load(host, (url) => {
@@ -2159,7 +2259,7 @@ test('the ribbon lays out five task groups in MathType order', () => {
     ['插入公式', 4],
     ['编号', 4],
     ['编辑与转换', 6],
-    ['文档', 2],
+    ['文档', 3],
     ['服务', 1],
   ]);
 });
@@ -2168,7 +2268,7 @@ test('numbering commands live in the numbering group', () => {
   const groups = ribbonGroups();
   const labels = (label) => groups.find((group) => group.attrs.label === label).buttons.map((b) => b.label);
   assert.deepStrictEqual(labels('编号'), ['下一章', '下一节', '交叉引用', '公式编号设置']);
-  assert.deepStrictEqual(labels('文档'), ['批量转换…', '导出网页']);
+  assert.deepStrictEqual(labels('文档'), ['重设公式首选项…', '批量转换…', '导出网页']);
 });
 
 test('every ribbon button names its action, icon and tooltips', () => {
@@ -2222,6 +2322,7 @@ const iconNames = [
   'to_equation.png',
   'toggle.png',
   'export_png.png',
+  'format_equations.png',
   'batch_convert.png',
   'export_html.png',
   'check_bridge.png',

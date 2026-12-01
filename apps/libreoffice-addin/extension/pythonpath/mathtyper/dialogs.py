@@ -1,4 +1,4 @@
-"""Result parsing for the numbering dialogs (ADR 0006), pure Python.
+"""Result parsing for the command dialogs (ADR 0006, ADR 0007), pure Python.
 
 The dialogs themselves are UNO windows and live in `dialog_windows`; what a
 confirmed dialog stands for is decided here, so the rules are tested without
@@ -24,6 +24,12 @@ def settings_result(style_position, start_text, current_style, current_start):
     except ValueError:
         start = current_start
     return style, start
+
+
+def preset_result(position, presets):
+    """The preset id at `position` in `presets` (`(id, label)` pairs), or None
+    when the position selects nothing."""
+    return presets[position][0] if 0 <= position < len(presets) else None
 
 
 def picked_entry(position, entries):

@@ -9,6 +9,7 @@
 //! POST /svg?latex=...&size=18             -> svg document
 //! POST /export-html?script=mathjax body=.docx -> one self-contained HTML page
 //! POST /batch?to=&mode=&dpi= body=.docx -> JSON report (+ base64 docx in replace mode)
+//! POST /format-equations?preset= body=.docx -> JSON report (+ base64 docx when rewritten)
 //! POST /number?style=&side=&at= body=.docx -> JSON {"docx": base64, "count": n}
 //! POST /crossref?to=N|latest[&at=N] body=.docx -> JSON {"docx": base64, "bookmark": name}
 //! POST /equation?index=N[&progid=...] body=.docx -> JSON {"latex": "..."} for one object
@@ -81,6 +82,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/svg", handlers::svg),
     ("POST", "/export-html", handlers::export_html),
     ("POST", "/batch", handlers::batch),
+    ("POST", "/format-equations", handlers::format_equations),
     ("POST", "/number", handlers::number),
     ("POST", "/crossref", handlers::crossref),
     ("POST", "/equation", handlers::equation),
@@ -452,7 +454,7 @@ mod tests {
 
     #[test]
     fn the_route_table_lists_every_endpoint_and_print_routes_reads_it() {
-        assert_eq!(ROUTES.len(), 18);
+        assert_eq!(ROUTES.len(), 19);
         assert_eq!(
             routes_json(),
             "[{\"method\":\"GET\",\"path\":\"/health\"},\
@@ -462,6 +464,7 @@ mod tests {
              {\"method\":\"POST\",\"path\":\"/svg\"},\
              {\"method\":\"POST\",\"path\":\"/export-html\"},\
              {\"method\":\"POST\",\"path\":\"/batch\"},\
+             {\"method\":\"POST\",\"path\":\"/format-equations\"},\
              {\"method\":\"POST\",\"path\":\"/number\"},\
              {\"method\":\"POST\",\"path\":\"/crossref\"},\
              {\"method\":\"POST\",\"path\":\"/equation\"},\

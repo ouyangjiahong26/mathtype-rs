@@ -37,6 +37,7 @@ pub const ICONS: &[(&str, &str)] = &[
     ("btnEquationToLatex", "to_latex.png"),
     ("btnToggleTex", "toggle.png"),
     ("btnExportPng", "export_png.png"),
+    ("btnFormatEquations", "format_equations.png"),
     ("btnBatchConvert", "batch_convert.png"),
     ("btnExportHtml", "export_html.png"),
     ("btnCheckBridge", "check_bridge.png"),
@@ -115,7 +116,7 @@ mod tests {
     #[test]
     fn every_icon_names_a_png_of_the_shared_set() {
         let images = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wps-addin/images");
-        assert_eq!(ICONS.len(), 17);
+        assert_eq!(ICONS.len(), 18);
         for (id, png) in ICONS {
             assert!(
                 images.join(png).is_file(),

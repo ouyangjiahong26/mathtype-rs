@@ -27,6 +27,7 @@ from mathtyper.commands import (
     equation_to_latex_flow,
     export_html_flow,
     export_png_flow,
+    format_equations_flow,
     insert_chapter_break_flow,
     insert_cross_reference_flow,
     insert_display_equation_flow,
@@ -64,6 +65,8 @@ class FakeBridge:
         self.clipboard_calls = []
         self.batch_calls = []
         self.batch_answers = []
+        self.format_calls = []
+        self.format_answers = []
         self.html_calls = []
         self.html_answers = []
         self.health_checks = 0
@@ -87,6 +90,13 @@ class FakeBridge:
     def batch(self, docx_bytes, to="omath", mode="replace"):
         self.batch_calls.append((docx_bytes, to, mode))
         answer = self.batch_answers.pop(0)
+        if "docx" in answer:
+            answer = dict(answer, docx=base64.b64decode(answer["docx"]))
+        return answer
+
+    def format_equations(self, docx_bytes, preset):
+        self.format_calls.append((docx_bytes, preset))
+        answer = self.format_answers.pop(0)
         if "docx" in answer:
             answer = dict(answer, docx=base64.b64decode(answer["docx"]))
         return answer
@@ -149,6 +159,7 @@ class FakeWriter:
         self.numbered_list = []
         self.latest = None
         self.asked = ("plain", 1)
+        self.preset = "compact"
         self.stored = None
         self.docx = b"<docx>"
         for name, value in overrides.items():
@@ -196,6 +207,9 @@ class FakeWriter:
 
     def ask_numbering_settings(self, doc, style, start):
         return self.asked
+
+    def ask_style_preset(self, doc):
+        return self.preset
 
     def replace_object_with_text(self, doc, obj, text):
         self.texts_replaced.append((obj, text))
@@ -462,15 +476,15 @@ class ConvertReportTests(unittest.TestCase):
 
 
 class CommandSurfaceTests(unittest.TestCase):
-    """The 17 commands of ADR 0007, in order, each wired to a flow."""
+    """The 18 commands of ADR 0007, in order, each wired to a flow."""
 
-    def test_the_surface_is_the_seventeen_commands_in_five_groups(self):
+    def test_the_surface_is_the_eighteen_commands_in_five_groups(self):
         layout = [(group, [label for _, label, _ in items]) for group, items in GROUPED_COMMANDS]
         self.assertEqual(layout, [
             ("插入公式", ["内联公式", "行间公式", "右编号公式", "左编号公式"]),
             ("编号", ["下一章", "下一节", "交叉引用", "公式编号设置"]),
             ("编辑与转换", ["编辑公式", "复制公式", "转为公式", "转为 LaTeX", "智能切换", "导出 PNG"]),
-            ("文档", ["批量转换…", "导出网页"]),
+            ("文档", ["重设公式首选项…", "批量转换…", "导出网页"]),
             ("服务", ["检查转换服务"]),
         ])
 
@@ -715,6 +729,73 @@ class DocumentFlowTests(unittest.TestCase):
 
         with self.assertRaises(CommandError):
             batch_convert_flow(DOC, bridge, FakeWriter())
+
+    def test_format_equations_sends_the_preset_and_opens_the_result(self):
+        bridge = FakeBridge(format_answers=[{
+            "report": {"preset": "紧凑", "total": 2, "succeeded": 1,
+                       "failures": [{"index": 2, "location": "第 2 段", "error": "读不出公式"}]},
+            "docx": base64.b64encode(b"FORMATTED").decode(),
+        }])
+        writer = FakeWriter()
+
+        format_equations_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.format_calls, [(b"<docx>", "compact")])
+        self.assertEqual(writer.files, {"/tmp/doc-formatted.docx": b"FORMATTED"})
+        self.assertEqual(writer.opened, ["/tmp/doc-formatted.docx"])
+        self.assertEqual(len(writer.messages), 1)
+        self.assertIn("已重设 1 个", writer.messages[0])
+        self.assertIn("失败 1 个", writer.messages[0])
+        self.assertIn("读不出公式", writer.messages[0])
+
+    def test_a_cancelled_preset_dialog_writes_nothing(self):
+        bridge = FakeBridge()
+        writer = FakeWriter(preset=None)
+
+        format_equations_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.format_calls, [])
+        self.assertEqual(writer.files, {})
+
+    def test_format_equations_without_objects_writes_nothing(self):
+        bridge = FakeBridge(format_answers=[{
+            "report": {"preset": "默认", "total": 0, "succeeded": 0, "failures": []},
+        }])
+        writer = FakeWriter()
+
+        format_equations_flow(DOC, bridge, writer)
+
+        self.assertEqual(writer.files, {})
+        self.assertEqual(writer.opened, [])
+        self.assertEqual(writer.messages, ["文档里没有公式对象，未写出文档。"])
+
+    def test_all_failed_objects_are_reported_without_writing(self):
+        bridge = FakeBridge(format_answers=[{
+            "report": {"preset": "紧凑", "total": 2, "succeeded": 0,
+                       "failures": [{"index": 1, "location": "第 1 段", "error": "读不出公式"},
+                                    {"index": 2, "location": "第 2 段", "error": "公式流损坏"}]},
+        }])
+        writer = FakeWriter()
+
+        format_equations_flow(DOC, bridge, writer)
+
+        self.assertEqual(writer.files, {})
+        self.assertEqual(writer.opened, [])
+        self.assertEqual(len(writer.messages), 1)
+        self.assertIn("全部 2 个失败", writer.messages[0])
+        self.assertIn("读不出公式", writer.messages[0])
+
+    def test_every_failure_reaches_the_message(self):
+        failures = [{"index": index, "location": "第 %d 段" % index, "error": "错误 %d" % index}
+                    for index in range(1, 8)]
+        bridge = FakeBridge(format_answers=[{
+            "report": {"preset": "紧凑", "total": 7, "succeeded": 0, "failures": failures},
+        }])
+        writer = FakeWriter()
+
+        format_equations_flow(DOC, bridge, writer)
+
+        self.assertIn("错误 7", writer.messages[0])
 
     def test_export_html_writes_the_page_next_to_the_document(self):
         bridge = FakeBridge(html_answers=[b"<html/>"])

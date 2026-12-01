@@ -1,9 +1,10 @@
-"""Dialogs built from UNO toolkit windows (ADR 0006).
+"""Dialogs built from UNO toolkit windows (ADR 0006, ADR 0007).
 
-Two dialogs serve the numbering commands: the settings dialog asks which
-numbering style and start value the document uses, and the reference dialog
-lists the numbered equations for the user to pick one. Both are built from
-`com.sun.star.awt` windows so they run inside any LibreOffice, and both return
+Three dialogs serve commands: the numbering settings dialog asks which style
+and start value the document uses, the reference dialog lists the numbered
+equations for the user to pick one, and the preset dialog asks which style
+preset to apply to every equation object. All are built from
+`com.sun.star.awt` windows so they run inside any LibreOffice, and all return
 plain values so the command flows stay testable with fakes. What a confirmed
 dialog stands for is parsed in `dialogs`, which is pure Python; this module
 needs UNO.
@@ -46,6 +47,29 @@ def ask_numbering_settings(ctx, document, style, start):
         if dialog.execute() != _OK:
             return None
         return dialogs.settings_result(styles.getSelectedItemPos(), start_edit.getText(), style, start)
+    finally:
+        dialog.dispose()
+
+
+def ask_style_preset(ctx, document, presets):
+    """Ask which style preset to apply (the shared 「重设公式首选项」 command).
+
+    `presets` are `(id, label)` pairs; the dialog lists the labels and returns
+    the id, or None on cancel."""
+    dialog = _Dialog(ctx, document, "重设公式首选项", 320, 110)
+    try:
+        dialog.label("样式预设", 10, 14)
+        presets_box = dialog.control("listbox", 90, 10, 210, 70)
+        for _, label in presets:
+            presets_box.addItem(label, presets_box.getItemCount())
+        presets_box.selectItemPos(0, True)
+        ok = dialog.control("pushbutton", 150, 78, 70, 24, label="确定")
+        cancel = dialog.control("pushbutton", 230, 78, 60, 24, label="取消")
+        dialog.on_command(ok, _OK)
+        dialog.on_command(cancel, _CANCEL)
+        if dialog.execute() != _OK:
+            return None
+        return dialogs.preset_result(presets_box.getSelectedItemPos(), presets)
     finally:
         dialog.dispose()
 

@@ -5,9 +5,9 @@
 /// The `onAction` values are member names of the add-in object, which Office looks up with
 /// `GetIDsOfNames` and calls through `Invoke`; `getImage` names the one callback that answers
 /// every button's icon (see [`crate::icons`]). The command surface is the one every add-in shares
-/// (ADR 0007): five groups, seventeen commands, in this order. The 公式编号设置 command is a menu
-/// here, with the four numbering styles as its entries: Word's object model has no input box to
-/// ask the style with.
+/// (ADR 0007): five groups, eighteen commands, in this order. The 公式编号设置 and 重设公式首选项
+/// commands are menus here, with the four numbering styles or the four style presets as their
+/// entries: Word's object model has no input box to ask with.
 pub const CUSTOM_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui">
   <ribbon>
@@ -85,6 +85,19 @@ pub const CUSTOM_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
                   supertip="把选区中的 LaTeX 排版渲染为 PNG，写到文档所在目录。"/>
         </group>
         <group id="MathTypeRsDocumentGroup" label="文档">
+          <menu id="btnFormatEquations" label="重设公式首选项…"
+                  getImage="GetImage"
+                  screentip="重设已有公式对象的首选项"
+                  supertip="选择样式预设，把文档里每个公式对象的字号、样式与间距换成该预设，结果另存为 &lt;名&gt;-formatted.docx，原文档不变。">
+            <button id="btnFormatDefault" label="默认"
+                    onAction="FormatEquationsDefault"/>
+            <button id="btnFormatClassic" label="经典 MathType"
+                    onAction="FormatEquationsClassic"/>
+            <button id="btnFormatCompact" label="紧凑"
+                    onAction="FormatEquationsCompact"/>
+            <button id="btnFormatLargePrint" label="大字号"
+                    onAction="FormatEquationsLargePrint"/>
+          </menu>
           <button id="btnBatchConvert" label="批量转换…" size="large"
                   onAction="BatchConvertDocument" getImage="GetImage"
                   screentip="整篇文档的公式批量转换"
@@ -237,7 +250,7 @@ mod tests {
                         "导出 PNG"
                     ]
                 ),
-                ("文档", vec!["批量转换…", "导出网页"]),
+                ("文档", vec!["重设公式首选项…", "批量转换…", "导出网页"]),
                 ("服务", vec!["检查转换服务"]),
             ]
         );
@@ -265,6 +278,10 @@ mod tests {
                 "ConvertSelectionToLatex",
                 "TeXToggle",
                 "ExportSelectionPng",
+                "FormatEquationsDefault",
+                "FormatEquationsClassic",
+                "FormatEquationsCompact",
+                "FormatEquationsLargePrint",
                 "BatchConvertDocument",
                 "ExportDocumentHtml",
                 "CheckService",
@@ -282,7 +299,11 @@ mod tests {
     fn the_numbering_styles_are_the_menu_of_the_settings_command() {
         // Word's object model has no input box to ask the style with, so the four styles are
         // the menu's entries, each naming its own command.
-        let menu = CUSTOM_UI.split("<menu").nth(1).expect("the settings menu");
+        let menu = CUSTOM_UI
+            .split("<menu id=\"btnNumberEquations\"")
+            .nth(1)
+            .expect("the settings menu");
+        let menu = &menu[..menu.find("</menu>").expect("the settings menu closes")];
         let entries: Vec<(&str, &str)> = menu
             .split("<button")
             .skip(1)
@@ -304,6 +325,40 @@ mod tests {
                 "章.节.序号（section）",
                 "按标题重排（paragraph）"
             ]
+        );
+        for (_, action) in &entries {
+            assert!(
+                crate::commands::Command::from_name(action).is_some(),
+                "{action} is not a command"
+            );
+        }
+    }
+
+    #[test]
+    fn the_style_presets_are_the_menu_of_the_format_command() {
+        // Word's object model has no input box to ask the preset with, so the four built-in
+        // presets are the menu's entries, each naming its own command.
+        let menu = CUSTOM_UI
+            .split("<menu id=\"btnFormatEquations\"")
+            .nth(1)
+            .expect("the format menu");
+        let menu = &menu[..menu.find("</menu>").expect("the format menu closes")];
+        let entries: Vec<(&str, &str)> = menu
+            .split("<button")
+            .skip(1)
+            .map(|entry| {
+                let label = label_of(entry);
+                let action = entry
+                    .split("onAction=\"")
+                    .nth(1)
+                    .and_then(|rest| rest.split('"').next())
+                    .expect("a menu entry names a command");
+                (label, action)
+            })
+            .collect();
+        assert_eq!(
+            entries.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
+            ["默认", "经典 MathType", "紧凑", "大字号"]
         );
         for (_, action) in &entries {
             assert!(
@@ -343,18 +398,20 @@ mod tests {
                 "{id} has no icon"
             );
         }
-        let menu = CUSTOM_UI.split("<menu").nth(1).expect("the settings menu");
-        let open_tag = menu.split('>').next().expect("the menu tag opens");
-        assert!(open_tag.contains("getImage=\"GetImage\""), "{open_tag}");
-        let id = open_tag
-            .split("id=\"")
-            .nth(1)
-            .and_then(|rest| rest.split('"').next())
-            .expect("the menu has an id");
-        assert!(
-            crate::icons::ICONS.iter().any(|(name, _)| *name == id),
-            "{id} has no icon"
-        );
+        // Both menus (the numbering styles and the style presets) draw one icon of their own.
+        for menu in CUSTOM_UI.split("<menu").skip(1) {
+            let open_tag = menu.split('>').next().expect("the menu tag opens");
+            assert!(open_tag.contains("getImage=\"GetImage\""), "{open_tag}");
+            let id = open_tag
+                .split("id=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .expect("the menu has an id");
+            assert!(
+                crate::icons::ICONS.iter().any(|(name, _)| *name == id),
+                "{id} has no icon"
+            );
+        }
     }
 
     #[test]

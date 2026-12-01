@@ -13,6 +13,7 @@ mod batch;
 mod clipboard;
 mod docx;
 mod equation_source;
+mod format_equations;
 mod library;
 mod numbering;
 mod palette_sheet;
@@ -200,6 +201,16 @@ fn main() -> eframe::Result<()> {
     }
     if args.first().map(String::as_str) == Some("batch-convert") {
         let code = match batch::run(&args[1..]) {
+            Ok(code) => code,
+            Err(message) => {
+                eprintln!("{message}");
+                2
+            }
+        };
+        std::process::exit(code);
+    }
+    if args.first().map(String::as_str) == Some("format-equations") {
+        let code = match format_equations::run(&args[1..]) {
             Ok(code) => code,
             Err(message) => {
                 eprintln!("{message}");
@@ -450,6 +461,7 @@ fn usage() {
          mathtype-rs '\\frac{{a}}{{b}}' --to omml\n\
          mathtype-rs --from omml --to latex --in equation.xml\n\
          mathtype-rs batch-convert doc.docx --to omath --mode replace --json   # 文档级批量转换\n\
+         mathtype-rs format-equations doc.docx --preset compact   # 重设已有公式对象的首选项\n\
          mathtype-rs docx main.tex -o out.docx --preset school-thesis --bibliography refs.bib   # LaTeX 到 docx（样张版式，公式为嵌入对象）\n\
          mathtype-rs export-html doc.docx web/  # --script=mathjax|katex|none, --math=mathml|image\n\
          mathtype-rs palette-sheet target/visual   # 面板希腊字母与键入结果的字形对照图\n\

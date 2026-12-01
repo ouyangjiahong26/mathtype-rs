@@ -1,4 +1,4 @@
-"""Headless UNO tests for the document glue behind the 17 commands (ADR 0007).
+"""Headless UNO tests for the document glue behind the 18 commands (ADR 0007).
 
 Display and numbered equations, heading breaks, references, numbering
 settings stored in the document, selection replacement in both directions,

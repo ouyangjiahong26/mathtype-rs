@@ -210,6 +210,23 @@ class Bridge:
             answer["docx"] = base64.b64decode(answer["docx"])
         return answer
 
+    def format_equations(self, docx_bytes, preset):
+        """POST /format-equations with a .docx, returning `{report, docx}` with
+        the report as a dict and the rewritten docx as bytes when at least one
+        equation object changed."""
+        self.ensure_running()
+        query = urllib.parse.urlencode({"preset": preset})
+        request = urllib.request.Request(
+            self.base_url + "/format-equations?" + query,
+            data=docx_bytes,
+            method="POST",
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        answer = json.loads(self._read_text(request, DOCUMENT_TIMEOUT))
+        if "docx" in answer:
+            answer["docx"] = base64.b64decode(answer["docx"])
+        return answer
+
     def export_html(self, docx_bytes):
         """POST /export-html with a .docx, returning the self-contained page."""
         self.ensure_running()
