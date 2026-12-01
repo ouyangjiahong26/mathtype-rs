@@ -14,6 +14,7 @@ fn variable() -> Node {
 
 fn sized(style: Option<MathStyle>, size: Option<Size>) -> Node {
     Node::Styled(Box::new(Styled {
+        nudge: None,
         body: variable(),
         style,
         font: None,
@@ -126,6 +127,7 @@ fn a_font_override_elsewhere_keeps_a_user_style() {
         style_ref: Some(StyleRef::User2),
     });
     let bold = Node::Styled(Box::new(Styled {
+        nudge: None,
         body: variable(),
         style: None,
         font: Some(Font::Bold),
@@ -153,6 +155,7 @@ fn a_size_class_wrapping_scripts_covers_the_whole_construct() {
         precedes: false,
     }));
     let node = Node::Styled(Box::new(Styled {
+        nudge: None,
         body,
         style: Some(MathStyle::Script),
         font: None,
@@ -165,6 +168,7 @@ fn a_size_class_wrapping_scripts_covers_the_whole_construct() {
 #[test]
 fn a_font_override_keeps_a_size_recorded_elsewhere() {
     let bold = Node::Styled(Box::new(Styled {
+        nudge: None,
         body: variable(),
         style: None,
         font: Some(Font::Bold),
@@ -172,6 +176,7 @@ fn a_font_override_keeps_a_size_recorded_elsewhere() {
         size: None,
     }));
     let sized = Node::Styled(Box::new(Styled {
+        nudge: None,
         body: variable(),
         style: Some(MathStyle::Script),
         font: None,
@@ -194,6 +199,7 @@ fn a_font_override_keeps_a_size_recorded_elsewhere() {
 #[test]
 fn an_offset_inside_an_outer_class_measures_from_it() {
     let inner = Node::Styled(Box::new(Styled {
+        nudge: None,
         body: variable(),
         style: None,
         font: None,
@@ -201,6 +207,7 @@ fn an_offset_inside_an_outer_class_measures_from_it() {
         size: Some(Size::delta(1.0)),
     }));
     let outer = Node::Styled(Box::new(Styled {
+        nudge: None,
         body: Node::row([inner]),
         style: Some(MathStyle::Script),
         font: None,
@@ -234,6 +241,7 @@ fn a_symbol_class_wrapping_scripts_round_trips() {
         precedes: false,
     }));
     let node = Node::Styled(Box::new(Styled {
+        nudge: None,
         body,
         style: Some(MathStyle::Symbol),
         font: None,
@@ -266,6 +274,7 @@ fn a_sub_symbol_class_wrapping_scripts_round_trips() {
         precedes: false,
     }));
     let node = Node::Styled(Box::new(Styled {
+        nudge: None,
         body,
         style: Some(MathStyle::SubSymbol),
         font: None,

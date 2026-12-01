@@ -1129,6 +1129,7 @@ fn a_western_formula_is_unaffected_by_the_cjk_rule() {
 fn styled_edges_keep_their_own_classes() {
     let styled = |body: Node, class: Option<Class>| {
         Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body,
             style: None,
@@ -1719,6 +1720,7 @@ fn a_negative_space_before_a_wrapped_fence_keeps_its_left_bearing() {
     // `\mathbf{\left[\frac{a}{b}\right]}` arrives as a styled body, and a grouped construct as a
     // row. The clamp has to reach the opening delimiter through either wrapper.
     let styled = Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body: fenced_body(Delim::Bracket, 6),
         style: None,
@@ -3507,6 +3509,7 @@ fn limits_nodes_do_not_enlarge_their_base() {
     // `\overset` is ordinary material: neither grows.
     let cases = lay(Node::Limits(Box::new(Limits {
         base: Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: Node::text("lim"),
             style: None,
@@ -3568,6 +3571,7 @@ fn limits_align_inside_the_widest_part() {
 #[test]
 fn styled_overrides_style_font_and_class() {
     let boxes = lay(Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body: Node::variable('x'),
         style: Some(MathStyle::Script),
@@ -3581,6 +3585,7 @@ fn styled_overrides_style_font_and_class() {
     let plain = lay(Node::row([inner(), Node::variable('n')]));
     let overridden = lay(Node::row([
         Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: inner(),
             style: None,
@@ -3974,6 +3979,7 @@ fn a_short_grown_fence_draws_its_base_glyph_stretched() {
 /// A character wrapped in a size class and a recorded size, as the style commands produce.
 fn sized(style: Option<MathStyle>, size: Option<Size>) -> LBox {
     lay(Node::Styled(Box::new(Styled {
+        nudge: None,
         body: Node::variable('x'),
         style,
         font: None,
@@ -4022,6 +4028,7 @@ fn a_user_style_draws_in_the_face_its_slot_names() {
 #[test]
 fn a_script_class_steps_the_slots_inside_it_down() {
     let sup = lay(Node::Styled(Box::new(Styled {
+        nudge: None,
         body: Node::Scripts(Box::new(Scripts {
             base: Node::variable('x'),
             sub: None,
@@ -4040,6 +4047,7 @@ fn a_script_class_steps_the_slots_inside_it_down() {
 #[test]
 fn a_script_class_sets_the_arguments_of_a_template_at_its_level() {
     let laid = lay(Node::Styled(Box::new(Styled {
+        nudge: None,
         body: Node::Frac(Box::new(Frac {
             num: Node::variable('a'),
             den: Node::variable('b'),
@@ -4058,6 +4066,7 @@ fn a_script_class_sets_the_arguments_of_a_template_at_its_level() {
 #[test]
 fn a_symbol_class_steps_its_scripts_to_the_subscript() {
     let laid = lay(Node::Styled(Box::new(Styled {
+        nudge: None,
         body: Node::Scripts(Box::new(Scripts {
             base: Node::variable('x'),
             sub: None,
@@ -4076,6 +4085,7 @@ fn a_symbol_class_steps_its_scripts_to_the_subscript() {
 #[test]
 fn a_sub_symbol_class_steps_its_scripts_to_the_sub_subscript() {
     let laid = lay(Node::Styled(Box::new(Styled {
+        nudge: None,
         body: Node::Scripts(Box::new(Scripts {
             base: Node::variable('x'),
             sub: None,
@@ -4253,4 +4263,41 @@ fn the_area_volume_and_loop_integrals_lay_out_as_large_operators() {
         let glyph = glyph(&boxes, ch);
         close(glyph.size, symbol_size());
     }
+}
+
+#[test]
+fn a_nudge_shifts_the_glyph_without_changing_the_row_width() {
+    let plain = lay(Node::variable('x'));
+    let nudged = lay(Node::Styled(Box::new(Styled {
+        body: Node::variable('x'),
+        style: None,
+        font: None,
+        class: None,
+        size: None,
+        nudge: Some(mt_core::Nudge { dx: 16, dy: 32 }),
+    })));
+    let before = glyph(&plain, 'x');
+    let after = glyph(&nudged, 'x');
+    close(after.x - before.x, 0.5);
+    // The stream counts a positive vertical offset upwards while box coordinates grow down.
+    close(after.y - before.y, -1.0);
+    close(nudged.width(), plain.width());
+}
+
+#[test]
+fn a_nudge_moves_the_caret_anchors_with_its_glyphs() {
+    let math = Math::new(Node::row([Node::Styled(Box::new(Styled {
+        body: Node::row([Node::variable('x')]),
+        style: None,
+        font: None,
+        class: None,
+        size: None,
+        nudge: Some(mt_core::Nudge { dx: 32, dy: 0 }),
+    }))]));
+    let (_, anchors) = mt_layout::layout_with_anchors(&math, &ApproxMetrics, &style());
+    let inner = anchors
+        .iter()
+        .find(|anchor| anchor.path == mt_core::Path::root().child(0).child(0))
+        .expect("the row inside the wrapper has an anchor");
+    close(inner.origin.0, 1.0);
 }

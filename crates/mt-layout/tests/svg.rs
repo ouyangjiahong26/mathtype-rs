@@ -110,6 +110,7 @@ fn text_is_escaped_and_faces_are_marked() {
         Node::text("<&>"),
         Node::variable('x'),
         Node::Styled(Box::new(mt_core::Styled {
+            nudge: None,
             size: None,
             body: Node::variable('n'),
             style: None,

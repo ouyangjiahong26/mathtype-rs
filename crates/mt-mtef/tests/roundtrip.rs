@@ -2,7 +2,8 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    LineStyle, Math, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, VerticalAlign,
+    LineStyle, Math, Matrix, MatrixKind, Node, Nudge, Scripts, Side, Space, Sqrt, Styled,
+    VerticalAlign,
 };
 use mt_mtef::{
     Dimension, Preferences, StyleDef, Unit, parse, parse_bare, read, write, write_bare,
@@ -928,4 +929,269 @@ fn the_set_operators_and_the_loop_integrals_round_trip() {
             );
         }
     }
+}
+
+/// A subtree carrying a position offset, the shape the tree stores a nudge in.
+fn nudged(body: Node, dx: i32, dy: i32) -> Node {
+    Node::Styled(Box::new(Styled {
+        body,
+        style: None,
+        font: None,
+        class: None,
+        size: None,
+        nudge: Some(Nudge { dx, dy }),
+    }))
+}
+
+#[test]
+fn a_nudged_character_round_trips() {
+    check(
+        nudged(ch('x', Class::Ord, Font::Italic), 12, -34),
+        "a nudged character",
+    );
+}
+
+#[test]
+fn a_nudged_template_round_trips() {
+    check(
+        nudged(
+            frac(Node::variable('a'), Node::variable('b'), FracKind::Bar),
+            5,
+            7,
+        ),
+        "a nudged fraction",
+    );
+}
+
+#[test]
+fn a_nudged_table_round_trips_in_both_record_forms() {
+    let matrix = || {
+        Node::Matrix(Box::new(Matrix {
+            rows: vec![vec![Node::variable('a'), Node::variable('b')]],
+            delims: None,
+            kind: MatrixKind::Matrix,
+            line_spacings: vec![None; 1],
+            align: Side::Center,
+            columns: Vec::new(),
+            stack_align: VerticalAlign::Center,
+            cell_align: VerticalAlign::Center,
+            row_lines: vec![LineStyle::None; 2],
+            col_lines: vec![LineStyle::None; 3],
+        }))
+    };
+    check(nudged(matrix(), 8, 9), "a nudged table record");
+
+    // A one-column undelimited table is written as a pile record instead, which reads back as a
+    // pile, so the input is a pile already.
+    let mut pile = Matrix::empty(2, 1);
+    pile.kind = MatrixKind::Pile;
+    pile.rows[0][0] = Node::variable('c');
+    pile.rows[1][0] = Node::variable('d');
+    check(
+        nudged(Node::Matrix(Box::new(pile)), -3, 4),
+        "a nudged pile record",
+    );
+}
+
+#[test]
+fn the_extended_nudge_form_round_trips() {
+    // A component outside the biased byte range takes the six-byte form.
+    check(
+        nudged(ch('y', Class::Ord, Font::Italic), -200, 300),
+        "an extended nudge",
+    );
+}
+
+#[test]
+fn a_nudged_fenced_table_round_trips() {
+    let mut matrix = Matrix::empty(1, 2);
+    matrix.rows[0][0] = Node::variable('a');
+    matrix.rows[0][1] = Node::variable('b');
+    matrix.delims = Some((Delim::Paren, Delim::Paren));
+    check(
+        nudged(Node::Matrix(Box::new(matrix)), 6, -2),
+        "a nudged fenced table",
+    );
+}
+
+#[test]
+fn a_nudged_script_template_round_trips_as_one_construct() {
+    // The offset goes on the base record and the script template together, and reads back as one
+    // wrapper around the scripts.
+    let scripts = Node::Scripts(Box::new(Scripts {
+        base: Node::variable('x'),
+        sub: None,
+        sup: Some(Node::variable('y')),
+        precedes: false,
+    }));
+    check(nudged(scripts, 4, -3), "a nudged script template");
+}
+
+#[test]
+fn an_explicit_face_and_an_offset_survive_together() {
+    // An explicit face is folded into the character records, so the offset keeps a wrapper of
+    // its own and the face still reaches the character.
+    let node = Node::Styled(Box::new(Styled {
+        body: Node::variable('x'),
+        style: None,
+        font: Some(Font::Bold),
+        class: None,
+        size: None,
+        nudge: Some(Nudge { dx: 3, dy: 2 }),
+    }));
+    let math = Math::new(Node::row([node]));
+    let parsed = parse_bare(&write_bare(&math)).expect("the stream reads");
+    let Node::Row(row) = &parsed.body else {
+        panic!("expected a row");
+    };
+    let Node::Styled(styled) = &row[0] else {
+        panic!("expected the offset wrapper, got {:?}", row[0]);
+    };
+    assert_eq!(styled.nudge, Some(Nudge { dx: 3, dy: 2 }));
+    assert!(
+        matches!(&styled.body, Node::Char(character) if character.font == Font::Bold),
+        "the explicit face reaches the character: {:?}",
+        styled.body
+    );
+}
+
+#[test]
+fn a_nudged_row_puts_the_offset_on_every_item() {
+    let math = Math::new(Node::row([nudged(
+        Node::row([Node::variable('a'), Node::variable('b')]),
+        5,
+        -2,
+    )]));
+    let parsed = parse_bare(&write_bare(&math)).expect("the stream reads");
+    let Node::Row(row) = &parsed.body else {
+        panic!("expected a row");
+    };
+    assert_eq!(row.len(), 2);
+    for (node, ch) in row.iter().zip(['a', 'b']) {
+        assert!(
+            matches!(node, Node::Styled(styled)
+                if styled.nudge == Some(Nudge { dx: 5, dy: -2 })
+                    && styled.body == Node::variable(ch)),
+            "the item {ch} carries the offset: {node:?}"
+        );
+    }
+}
+
+#[test]
+fn a_nudged_double_colon_equals_keeps_the_offset_on_both_records() {
+    let math = Math::new(Node::row([nudged(
+        Node::char_with('\u{2254}', Class::Rel, Font::Upright),
+        6,
+        1,
+    )]));
+    let parsed = parse_bare(&write_bare(&math)).expect("the stream reads");
+    let Node::Row(row) = &parsed.body else {
+        panic!("expected a row");
+    };
+    assert_eq!(row.len(), 2, "the character is written as two records");
+    for (node, ch) in row.iter().zip([':', '=']) {
+        assert!(
+            matches!(node, Node::Styled(styled)
+                if styled.nudge == Some(Nudge { dx: 6, dy: 1 })
+                    && matches!(&styled.body, Node::Char(character) if character.ch == ch)),
+            "the {ch} record carries the offset: {node:?}"
+        );
+    }
+}
+
+#[test]
+fn a_zero_offset_writes_and_reads_as_no_offset() {
+    let plain = write_bare(&Math::new(Node::row([Node::variable('x')])));
+    let zero = write_bare(&Math::new(Node::row([nudged(Node::variable('x'), 0, 0)])));
+    assert_eq!(plain, zero, "a zero offset leaves no trace in the stream");
+    let parsed = parse_bare(&zero).expect("the stream reads");
+    assert!(
+        matches!(&parsed.body, Node::Row(row) if row.as_slice() == [Node::variable('x')]),
+        "no wrapper comes back: {:?}",
+        parsed.body
+    );
+}
+
+#[test]
+fn the_biased_byte_and_extended_nudge_forms_switch_at_the_range_edges() {
+    let small = write_bare(&Math::new(Node::row([nudged(
+        Node::variable('x'),
+        -128,
+        127,
+    )])));
+    let large = write_bare(&Math::new(Node::row([nudged(
+        Node::variable('x'),
+        128,
+        -129,
+    )])));
+    assert_eq!(
+        large.len(),
+        small.len() + 4,
+        "the extended form adds four bytes"
+    );
+    check(
+        nudged(Node::variable('x'), -128, 127),
+        "the small form edge",
+    );
+    check(
+        nudged(Node::variable('x'), 128, -129),
+        "the extended form edge",
+    );
+}
+
+#[test]
+fn an_offset_beyond_the_stream_range_saturates() {
+    let math = Math::new(Node::row([nudged(Node::variable('x'), i32::MAX, i32::MIN)]));
+    let parsed = parse_bare(&write_bare(&math)).expect("the stream reads");
+    let Node::Row(row) = &parsed.body else {
+        panic!("expected a row");
+    };
+    assert!(
+        matches!(&row[0], Node::Styled(styled)
+            if styled.nudge == Some(Nudge { dx: 32767, dy: -32768 })),
+        "the offset is clamped to what a sixteen-bit field holds: {:?}",
+        row[0]
+    );
+}
+
+#[test]
+fn a_nudged_pre_script_round_trips_as_one_construct() {
+    let scripts = Node::Scripts(Box::new(Scripts::attach_preceding(
+        Node::variable('x'),
+        Some(Node::variable('i')),
+        None,
+    )));
+    check(nudged(scripts, -2, 5), "a nudged pre-script");
+}
+
+#[test]
+fn a_nudged_script_with_a_row_base_shifts_every_base_record() {
+    // `{ab}^2` parses with a row for the base. A script template attaches to the record before
+    // it, so the base is written as its items; every one of them must keep the offset.
+    let scripts = Node::Scripts(Box::new(Scripts {
+        base: Node::row([Node::variable('a'), Node::variable('b')]),
+        sub: None,
+        sup: Some(Node::variable('2')),
+        precedes: false,
+    }));
+    let math = Math::new(Node::row([nudged(scripts, 3, -4)]));
+    let parsed = parse_bare(&write_bare(&math)).expect("the stream reads");
+    let Node::Row(row) = &parsed.body else {
+        panic!("expected a row");
+    };
+    let offset = Some(Nudge { dx: 3, dy: -4 });
+    assert!(
+        matches!(&row[0], Node::Styled(styled) if styled.nudge == offset && styled.body == Node::variable('a')),
+        "the first base item keeps the offset: {:?}",
+        row[0]
+    );
+    let Node::Styled(styled) = &row[1] else {
+        panic!("the second base item keeps the offset: {:?}", row[1]);
+    };
+    assert_eq!(styled.nudge, offset);
+    let Node::Scripts(scripts) = &styled.body else {
+        panic!("expected scripts, got {:?}", styled.body);
+    };
+    assert_eq!(scripts.base, Node::variable('b'));
+    assert_eq!(scripts.sup, Some(Node::variable('2')));
 }

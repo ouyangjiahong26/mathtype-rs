@@ -8,7 +8,7 @@
 
 use mt_core::{
     Char, Class, Delim, Fence, FenceAlign, Font, FracKind, LineStyle, Math, MathStyle, Matrix,
-    MatrixKind, Node, Scripts, Side, Size, Styled, TextRun, VerticalAlign,
+    MatrixKind, Node, Nudge, Scripts, Side, Size, Styled, TextRun, VerticalAlign,
 };
 
 use crate::tables::*;
@@ -97,6 +97,7 @@ pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) 
         prefs: &preferences,
         style: math.style,
         inline: math.inline,
+        nudge: None,
     };
     writer.header();
     writer.definitions();
@@ -280,6 +281,8 @@ struct Writer<'a> {
     style: MathStyle,
     /// Whether the equation is placed inline, as the header's equation options record it.
     inline: bool,
+    /// Offset the next equation-structure record carries, set while a nudged subtree is written.
+    nudge: Option<Nudge>,
 }
 
 impl Writer<'_> {
@@ -566,21 +569,68 @@ impl Writer<'_> {
                 None => self.node(&big.base),
             },
             // A size class or a recorded size is written as the record MathType keeps for it,
-            // and the material after the body returns to the size nesting implies.
-            Node::Styled(styled) if styled.style.is_some() || styled.size.is_some() => {
+            // and the material after the body returns to the size nesting implies. A position
+            // offset rides on the record the body is written as instead.
+            Node::Styled(styled)
+                if styled.style.is_some() || styled.size.is_some() || styled.nudge.is_some() =>
+            {
                 let outer = self.style;
-                // The record names the class the material inside steps down from, so an offset
-                // inside it measures from that class rather than from the equation's.
-                self.explicit_size(styled.style, styled.size);
-                self.style = styled.style.unwrap_or(outer);
-                self.node(&styled.body);
-                self.style = outer;
-                self.size(outer);
+                let sized = styled.style.is_some() || styled.size.is_some();
+                if sized {
+                    // The record names the class the material inside steps down from, so an
+                    // offset inside it measures from that class rather than from the equation's.
+                    self.explicit_size(styled.style, styled.size);
+                    self.style = styled.style.unwrap_or(outer);
+                }
+                let outer_nudge = self.nudge.take();
+                let nudge = summed_nudge(outer_nudge, styled.nudge);
+                self.write_nudged_body(&styled.body, nudge);
+                self.nudge = outer_nudge;
+                if sized {
+                    self.style = outer;
+                    self.size(outer);
+                }
             }
             Node::Styled(styled) => self.node(&styled.body),
             // A construct this crate could not represent is written as its text.
             Node::Error(text) => self.text(text, Font::Upright),
         }
+    }
+
+    /// Write a subtree whose wrapper carries `nudge`.
+    ///
+    /// A row has no record of its own, so each item takes the offset. A scripted base and its
+    /// script template are two records, so the offset goes on both and the whole construct keeps
+    /// its position when MathType reads the stream back. A pre-script template precedes the
+    /// material it decorates, as in the plain script path.
+    fn write_nudged_body(&mut self, body: &Node, nudge: Option<Nudge>) {
+        if let Node::Row(row) = body {
+            self.row_with_nudge(row, nudge);
+            return;
+        }
+        if let Node::Scripts(scripts) = body {
+            self.nudge = nudge;
+            if self.labelled_brace(&scripts.base, scripts.sub.as_ref(), scripts.sup.as_ref()) {
+                return;
+            }
+            let stamped = scripts.sub.is_some() || scripts.sup.is_some();
+            if scripts.precedes {
+                if stamped {
+                    self.nudge = nudge;
+                    self.scripts(scripts);
+                }
+                self.write_nudged_body(&scripts.base, nudge);
+                return;
+            }
+            self.write_nudged_body(&scripts.base, nudge);
+            if stamped {
+                self.nudge = nudge;
+                self.scripts(scripts);
+            }
+            return;
+        }
+        self.nudge = nudge;
+        self.node(body);
     }
 
     /// Write a limits template. The variation names the slots that are present, which is what
@@ -679,12 +729,18 @@ impl Writer<'_> {
     }
 
     fn matrix(&mut self, matrix: &Matrix) {
-        let records = self.matrix_records(matrix, None);
+        let mut records = self.matrix_records(matrix, None);
         match matrix.delims {
             // The table is written inside its delimiters; the reader folds the pair back into
+            // the table. The fence template carries any offset, since the wrapper sits outside
             // the table.
             Some((open, close)) => self.fence(open, close, Slot::Ordered(&records)),
-            None => self.out.extend_from_slice(&records),
+            None => {
+                if let Some(nudge) = self.nudge.take() {
+                    inject_nudge(&mut records, nudge);
+                }
+                self.out.extend_from_slice(&records);
+            }
         }
     }
 
@@ -766,6 +822,7 @@ impl Writer<'_> {
             prefs: self.prefs,
             style: self.style,
             inline: self.inline,
+            nudge: None,
         }
     }
 
@@ -903,7 +960,11 @@ impl Writer<'_> {
 
     fn template_header_with_options(&mut self, selector: u8, variation: u32, options: u8) {
         self.out.push(TAG_TMPL);
-        self.out.push(0);
+        let nudge = self.nudge.take();
+        self.out.push(if nudge.is_some() { OPT_NUDGE } else { 0 });
+        if let Some(nudge) = nudge {
+            self.out.extend_from_slice(&encode_nudge(nudge));
+        }
         self.out.push(selector);
         self.push_variation(variation);
         self.out.push(options);
@@ -957,10 +1018,13 @@ impl Writer<'_> {
     /// path so the pair becomes the double-bar fence MathType saves, the same as two characters
     /// in a row.
     fn text(&mut self, text: &str, font: Font) {
+        let nudge = self.nudge.take();
         if text.chars().filter(|ch| spells_parallel(*ch)).count() < 2 {
             for ch in text.chars() {
+                self.nudge = nudge;
                 self.character(ch, class_of_char(ch), font, None);
             }
+            self.nudge = None;
             return;
         }
         let nodes: Vec<Node> = text
@@ -974,7 +1038,8 @@ impl Writer<'_> {
                 })
             })
             .collect();
-        self.row(&nodes);
+        self.row_with_nudge(&nodes, nudge);
+        self.nudge = None;
     }
 
     /// Write the script templates attached to the material just written.
@@ -1043,6 +1108,13 @@ impl Writer<'_> {
     /// closing sign that carries scripts draws the fence and then their templates, the way an
     /// exponent follows the fence in MathType's own streams.
     fn row(&mut self, items: &[Node]) {
+        self.row_with_nudge(items, None);
+    }
+
+    /// Write a row whose items each carry `nudge`.
+    ///
+    /// A row has no record of its own, so an offset on the row reaches every item.
+    fn row_with_nudge(&mut self, items: &[Node], nudge: Option<Nudge>) {
         let mut start = 0;
         let mut index = 0;
         while index < items.len() {
@@ -1053,14 +1125,17 @@ impl Writer<'_> {
                     .map(|offset| index + 1 + offset);
                 if let Some(close) = close {
                     for item in &items[start..index] {
+                        self.nudge = nudge;
                         self.node(item);
                     }
+                    self.nudge = nudge;
                     self.fence(
                         Delim::DoubleBar,
                         Delim::DoubleBar,
                         Slot::Row(&items[index + 1..close]),
                     );
                     if let Node::Scripts(scripts) = &items[close] {
+                        self.nudge = nudge;
                         self.scripts(scripts);
                     }
                     start = close + 1;
@@ -1071,6 +1146,7 @@ impl Writer<'_> {
             index += 1;
         }
         for item in &items[start..] {
+            self.nudge = nudge;
             self.node(item);
         }
     }
@@ -1121,7 +1197,10 @@ impl Writer<'_> {
         // an equals sign, which is how mathtools builds `\coloneqq`, and MathType draws both
         // glyphs. Text runs reach this path too, so the two records cover them as well.
         if ch == '\u{2254}' && typeface.is_none() {
+            // Both records stand for the one character, so both carry its offset.
+            let nudge = self.nudge;
             self.character(':', class, font, None);
+            self.nudge = nudge;
             self.character('=', class, font, None);
             return;
         }
@@ -1130,15 +1209,23 @@ impl Writer<'_> {
             Some(typeface) => (ch, typeface, None),
             None => self.encoded_character(ch, class, font),
         };
+        let nudge = self.nudge.take();
+        let options = if nudge.is_some() { OPT_NUDGE } else { 0 };
         match private {
             Some((mtcode, position)) => {
-                self.out.push(OPT_CHAR_8BIT);
+                self.out.push(options | OPT_CHAR_8BIT);
+                if let Some(nudge) = nudge {
+                    self.out.extend_from_slice(&encode_nudge(nudge));
+                }
                 self.signed(typeface);
                 self.u16(mtcode);
                 self.out.push(position);
             }
             None => {
-                self.out.push(0);
+                self.out.push(options);
+                if let Some(nudge) = nudge {
+                    self.out.extend_from_slice(&encode_nudge(nudge));
+                }
                 self.signed(typeface);
                 self.u16(u16::try_from(ch as u32).unwrap_or(0xFFFD));
             }
@@ -1150,7 +1237,9 @@ impl Writer<'_> {
     /// there is no single glyph for the accent to decorate.
     fn embellished_character(&mut self, ch: char, class: Class, font: Font, embellishments: &[u8]) {
         if ch == '\u{2254}' {
+            let nudge = self.nudge;
             self.embellished_character(':', class, font, embellishments);
+            self.nudge = nudge;
             self.character('=', class, font, None);
             return;
         }
@@ -1160,7 +1249,14 @@ impl Writer<'_> {
         if private.is_some() {
             options |= OPT_CHAR_8BIT;
         }
+        let nudge = self.nudge.take();
+        if nudge.is_some() {
+            options |= OPT_NUDGE;
+        }
         self.out.push(options);
+        if let Some(nudge) = nudge {
+            self.out.extend_from_slice(&encode_nudge(nudge));
+        }
         self.signed(typeface);
         match private {
             Some((mtcode, position)) => {
@@ -1692,10 +1788,25 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
             limits: big.limits,
         })),
         // A style override that names a font is applied by the substitution above; one that
-        // only names a style or a class has no record and keeps its wrapper.
+        // only names a style or a class has no record and keeps its wrapper. A position offset
+        // stays on a wrapper of its own when the font wrapper is folded away.
         Node::Styled(styled) => match styled.font {
-            Some(override_font) => apply_font(&styled.body, Some(override_font)),
+            Some(override_font) => {
+                let body = apply_font(&styled.body, Some(override_font));
+                match styled.nudge.filter(|nudge| !nudge.is_zero()) {
+                    Some(nudge) => Node::Styled(Box::new(Styled {
+                        body,
+                        style: None,
+                        font: None,
+                        class: None,
+                        size: None,
+                        nudge: Some(nudge),
+                    })),
+                    None => body,
+                }
+            }
             None => Node::Styled(Box::new(Styled {
+                nudge: styled.nudge,
                 size: styled.size,
                 body: apply(&styled.body),
                 style: styled.style,
@@ -1703,6 +1814,44 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
                 class: styled.class,
             })),
         },
+    }
+}
+
+/// The offset one record carries when wrappers nest, or `None` when nothing is left.
+fn summed_nudge(outer: Option<Nudge>, inner: Option<Nudge>) -> Option<Nudge> {
+    let sum = match (outer, inner) {
+        (Some(outer), Some(inner)) => Nudge {
+            dx: outer.dx.saturating_add(inner.dx),
+            dy: outer.dy.saturating_add(inner.dy),
+        },
+        (Some(nudge), None) | (None, Some(nudge)) => nudge,
+        (None, None) => return None,
+    };
+    (!sum.is_zero()).then_some(sum)
+}
+
+/// The bytes of a nudge offset: two biased bytes, or the extended form for a large component.
+fn encode_nudge(nudge: Nudge) -> Vec<u8> {
+    if (-128..128).contains(&nudge.dx) && (-128..128).contains(&nudge.dy) {
+        vec![
+            u8::try_from(nudge.dx + 128).unwrap_or(128),
+            u8::try_from(nudge.dy + 128).unwrap_or(128),
+        ]
+    } else {
+        let mut out = vec![128, 128];
+        for component in [nudge.dx, nudge.dy] {
+            let biased = component.saturating_add(32768).clamp(0, 65535);
+            out.extend_from_slice(&(biased as u16).to_le_bytes());
+        }
+        out
+    }
+}
+
+/// Put an offset on the first record of `records`, whose options byte follows its tag.
+fn inject_nudge(records: &mut Vec<u8>, nudge: Nudge) {
+    if let Some(options) = records.get_mut(1) {
+        *options |= OPT_NUDGE;
+        records.splice(2..2, encode_nudge(nudge));
     }
 }
 
@@ -1720,6 +1869,7 @@ mod tests {
             prefs: &DEFAULT_PREFERENCES,
             style: MathStyle::Full,
             inline: false,
+            nudge: None,
         }
     }
 

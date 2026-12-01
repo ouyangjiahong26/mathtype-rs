@@ -5,7 +5,8 @@
 
 use mt_core::{
     Accent, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits, LineStyle, Math,
-    MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Size, Sqrt, Styled, VerticalAlign,
+    MathStyle, Matrix, MatrixKind, Node, Nudge, Row, Scripts, Side, Size, Sqrt, Styled,
+    VerticalAlign,
 };
 
 use crate::tables::*;
@@ -94,13 +95,23 @@ impl<'a> Reader<'a> {
     }
 
     /// A nudge offset: two bytes, or a marker followed by two sixteen-bit offsets.
-    fn nudge(&mut self) -> Result<(), MtefError> {
+    ///
+    /// The unit is 1/32 point, the same as every other dimensional value in the stream, and the
+    /// vertical component points up.
+    fn nudge(&mut self) -> Result<Nudge, MtefError> {
         let dx = self.u8()?;
         let dy = self.u8()?;
         if dx == 128 && dy == 128 {
-            self.bytes(4)?;
+            Ok(Nudge {
+                dx: i32::from(self.u16()?) - 32768,
+                dy: i32::from(self.u16()?) - 32768,
+            })
+        } else {
+            Ok(Nudge {
+                dx: i32::from(dx) - 128,
+                dy: i32::from(dy) - 128,
+            })
         }
-        Ok(())
     }
 
     /// A NUL-terminated string, whose bytes are read as characters one for one. The strings in
@@ -265,6 +276,7 @@ impl<'a> Parser<'a> {
         // around the finished node, after its scripts are attached.
         let wrapped = |node: Node, wrap: Option<_>| match wrap {
             Some((style, size)) => Node::Styled(Box::new(Styled {
+                nudge: None,
                 body: node,
                 style,
                 font: None,
@@ -275,7 +287,7 @@ impl<'a> Parser<'a> {
         };
         let push = |out: &mut Vec<Node>, node: Node, pending: &mut Option<_>, wrap: Option<_>| {
             let node = match pending.take() {
-                Some((precedes, sub, sup)) => attach_with(precedes, node, sub, sup),
+                Some((precedes, sub, sup)) => attach_scripts_with(precedes, node, sub, sup),
                 None => node,
             };
             out.push(wrapped(node, wrap));
@@ -327,10 +339,10 @@ impl<'a> Parser<'a> {
                                 && styled.class.is_none()
                                 && Some((styled.style, styled.size)) == wrap =>
                         {
-                            styled.body = attach(styled.body, sub, sup);
+                            styled.body = attach_scripts(styled.body, sub, sup);
                             Node::Styled(styled)
                         }
-                        other => wrapped(attach(other, sub, sup), wrap),
+                        other => wrapped(attach_scripts(other, sub, sup), wrap),
                     };
                     out.push(node);
                 }
@@ -492,9 +504,11 @@ impl<'a> Parser<'a> {
 
     fn character(&mut self) -> Result<Item, MtefError> {
         let options = self.reader.u8()?;
-        if options & OPT_NUDGE != 0 {
-            self.reader.nudge()?;
-        }
+        let nudge = if options & OPT_NUDGE != 0 {
+            Some(self.reader.nudge()?)
+        } else {
+            None
+        };
         let typeface = self.reader.signed()?;
         let code = if options & OPT_CHAR_NO_MTCODE == 0 {
             Some(self.reader.u16()?)
@@ -570,7 +584,7 @@ impl<'a> Parser<'a> {
         if options & OPT_CHAR_EMBELL != 0 {
             node = self.embellishments(node)?;
         }
-        Ok(Item::Nodes(vec![node]))
+        Ok(Item::Nodes(vec![nudged(node, nudge)]))
     }
 
     /// Read the embellishment list of a character and dress the character in it.
@@ -729,9 +743,11 @@ impl<'a> Parser<'a> {
 
     fn template(&mut self) -> Result<Item, MtefError> {
         let options = self.reader.u8()?;
-        if options & OPT_NUDGE != 0 {
-            self.reader.nudge()?;
-        }
+        let nudge = if options & OPT_NUDGE != 0 {
+            Some(self.reader.nudge()?)
+        } else {
+            None
+        };
         let selector = self.reader.u8()?;
         let first = self.reader.u8()?;
         let variation = if first & 0x80 != 0 {
@@ -764,7 +780,7 @@ impl<'a> Parser<'a> {
                         .pop()
                         .map(|(row, _)| slot(row))
                         .unwrap_or_else(Node::empty);
-                    lines.push((vec![attach(base, sub, sup)], false));
+                    lines.push((vec![attach_scripts(base, sub, sup)], false));
                 }
                 // A size record ahead of a template's lines is the one nesting implies, so it
                 // records nothing the tree does not already know.
@@ -776,13 +792,33 @@ impl<'a> Parser<'a> {
                 } => match lines.first_mut() {
                     Some((row, _)) => {
                         let base = slot(std::mem::take(row));
-                        *row = vec![attach_with(true, base, sub, sup)];
+                        *row = vec![attach_scripts_with(true, base, sub, sup)];
                     }
-                    None => lines.push((vec![attach_with(true, Node::empty(), sub, sup)], false)),
+                    None => lines.push((
+                        vec![attach_scripts_with(true, Node::empty(), sub, sup)],
+                        false,
+                    )),
                 },
             }
         }
-        Ok(self.build_template(selector, variation, template_options, lines, glyphs))
+        let item = self.build_template(selector, variation, template_options, lines, glyphs);
+        // A script template's own offset moves its two slots, while the base is the record
+        // before it. The offset goes on the slots so a stream that carried one reads back the
+        // same shape.
+        Ok(match (item, nudge) {
+            (Item::Nodes(nodes), Some(nudge)) => Item::Nodes(
+                nodes
+                    .into_iter()
+                    .map(|node| nudged(node, Some(nudge)))
+                    .collect(),
+            ),
+            (Item::Script { sub, sup, precedes }, Some(nudge)) => Item::Script {
+                sub: sub.map(|node| nudged(node, Some(nudge))),
+                sup: sup.map(|node| nudged(node, Some(nudge))),
+                precedes,
+            },
+            (item, _) => item,
+        })
     }
 
     fn build_template(
@@ -1029,9 +1065,11 @@ impl<'a> Parser<'a> {
 
     fn pile(&mut self) -> Result<Item, MtefError> {
         let options = self.reader.u8()?;
-        if options & OPT_NUDGE != 0 {
-            self.reader.nudge()?;
-        }
+        let nudge = if options & OPT_NUDGE != 0 {
+            Some(self.reader.nudge()?)
+        } else {
+            None
+        };
         let horizontal = self.reader.u8()?;
         let vertical = self.reader.u8()?;
         if options & OPT_LP_RULER != 0 {
@@ -1043,7 +1081,7 @@ impl<'a> Parser<'a> {
         let columns = rows.iter().map(Row::len).max().unwrap_or(0);
         let row_lines = vec![LineStyle::None; rows.len() + 1];
         let col_lines = vec![LineStyle::None; columns + 1];
-        Ok(Item::Nodes(vec![Node::Matrix(Box::new(Matrix {
+        let matrix = Node::Matrix(Box::new(Matrix {
             rows,
             delims: None,
             kind: MatrixKind::Pile,
@@ -1054,7 +1092,8 @@ impl<'a> Parser<'a> {
             cell_align: VerticalAlign::Center,
             row_lines,
             col_lines,
-        }))]))
+        }));
+        Ok(Item::Nodes(vec![nudged(matrix, nudge)]))
     }
 
     /// Read one row per line until the next `END`, skipping records between the lines.
@@ -1083,7 +1122,7 @@ impl<'a> Parser<'a> {
                     }
                     Item::Nodes(_) | Item::Size(_) => self.report.skipped += 1,
                     Item::Script { sub, sup, precedes } => {
-                        rows.push(vec![attach_with(precedes, Node::empty(), sub, sup)]);
+                        rows.push(vec![attach_scripts_with(precedes, Node::empty(), sub, sup)]);
                         spacings.push(None);
                     }
                 }
@@ -1097,9 +1136,11 @@ impl<'a> Parser<'a> {
 
     fn matrix(&mut self) -> Result<Item, MtefError> {
         let options = self.reader.u8()?;
-        if options & OPT_NUDGE != 0 {
-            self.reader.nudge()?;
-        }
+        let nudge = if options & OPT_NUDGE != 0 {
+            Some(self.reader.nudge()?)
+        } else {
+            None
+        };
         let vertical = self.reader.u8()?;
         let horizontal = self.reader.u8()?;
         let cell_vertical = self.reader.u8()?;
@@ -1119,7 +1160,7 @@ impl<'a> Parser<'a> {
             MatrixKind::Matrix
         };
         let (rows, line_spacings) = self.cells(row_count, column_count)?;
-        Ok(Item::Nodes(vec![Node::Matrix(Box::new(Matrix {
+        let matrix = Node::Matrix(Box::new(Matrix {
             rows,
             delims: None,
             kind,
@@ -1130,7 +1171,8 @@ impl<'a> Parser<'a> {
             cell_align: cell_align_of(cell_vertical),
             row_lines,
             col_lines,
-        }))]))
+        }));
+        Ok(Item::Nodes(vec![nudged(matrix, nudge)]))
     }
 
     /// Partition line styles, packed two bits per boundary in the table record.
@@ -1195,7 +1237,10 @@ impl<'a> Parser<'a> {
                 Item::Size(_) => self.report.skipped += 1,
                 Item::Nodes(nodes) => return Ok((nodes, None)),
                 Item::Script { sub, sup, precedes } => {
-                    return Ok((vec![attach_with(precedes, Node::empty(), sub, sup)], None));
+                    return Ok((
+                        vec![attach_scripts_with(precedes, Node::empty(), sub, sup)],
+                        None,
+                    ));
                 }
             }
         }
@@ -1290,11 +1335,6 @@ fn optional(row: Row) -> Option<Node> {
     }
 }
 
-/// A node with scripts attached.
-fn attach(base: Node, sub: Option<Node>, sup: Option<Node>) -> Node {
-    attach_with(false, base, sub, sup)
-}
-
 /// A node with its scripts attached on the side `precedes` names.
 fn attach_with(precedes: bool, base: Node, sub: Option<Node>, sup: Option<Node>) -> Node {
     Node::Scripts(Box::new(Scripts {
@@ -1303,6 +1343,92 @@ fn attach_with(precedes: bool, base: Node, sub: Option<Node>, sup: Option<Node>)
         sup,
         precedes,
     }))
+}
+
+/// The offset a wrapper carries, when that is all it carries.
+fn only_offset(styled: &Styled) -> Option<Nudge> {
+    (styled.style.is_none()
+        && styled.font.is_none()
+        && styled.class.is_none()
+        && styled.size.is_none())
+    .then_some(styled.nudge)
+    .flatten()
+}
+
+/// The offset the stream put on a whole scripted construct.
+///
+/// The writer records such an offset on the base and the script template together, so equal
+/// offset-only wrappers on the base and its slots name one offset around the construct.
+fn whole_offset(base: &Node, sub: Option<&Node>, sup: Option<&Node>) -> Option<Nudge> {
+    let Node::Styled(styled) = base else {
+        return None;
+    };
+    let nudge = only_offset(styled)?;
+    let matches = |slot: &Option<&Node>| match slot {
+        None => true,
+        Some(Node::Styled(slot)) => only_offset(slot) == Some(nudge),
+        Some(_) => false,
+    };
+    (matches(&sub) && matches(&sup)).then_some(nudge)
+}
+
+/// A node with its offset-only wrapper removed.
+fn unwrap_offset(node: Node) -> Node {
+    match node {
+        Node::Styled(mut styled) if only_offset(&styled).is_some() => {
+            std::mem::replace(&mut styled.body, Node::empty())
+        }
+        node => node,
+    }
+}
+
+/// A node with scripts attached, folding a whole-construct offset around the result.
+fn attach_scripts(base: Node, sub: Option<Node>, sup: Option<Node>) -> Node {
+    attach_scripts_with(false, base, sub, sup)
+}
+
+/// A node with scripts attached in the given direction, folding a whole-construct offset.
+fn attach_scripts_with(precedes: bool, base: Node, sub: Option<Node>, sup: Option<Node>) -> Node {
+    let Some(nudge) = whole_offset(&base, sub.as_ref(), sup.as_ref()) else {
+        return attach_with(precedes, base, sub, sup);
+    };
+    Node::Styled(Box::new(Styled {
+        body: attach_with(
+            precedes,
+            unwrap_offset(base),
+            sub.map(unwrap_offset),
+            sup.map(unwrap_offset),
+        ),
+        style: None,
+        font: None,
+        class: None,
+        size: None,
+        nudge: Some(nudge),
+    }))
+}
+
+/// A node carrying the offset a record's nudge option held.
+///
+/// The tree stores the offset on the generic [`Styled`] wrapper, which every pass already walks.
+/// A wrapper with no offset of its own takes this one, so a styled record keeps one wrapper.
+fn nudged(node: Node, nudge: Option<Nudge>) -> Node {
+    let Some(nudge) = nudge.filter(|nudge| !nudge.is_zero()) else {
+        return node;
+    };
+    match node {
+        Node::Styled(mut styled) if styled.nudge.is_none() => {
+            styled.nudge = Some(nudge);
+            Node::Styled(styled)
+        }
+        node => Node::Styled(Box::new(Styled {
+            body: node,
+            style: None,
+            font: None,
+            class: None,
+            size: None,
+            nudge: Some(nudge),
+        })),
+    }
 }
 
 /// A fence around `body`, folded into the table when the body is exactly one and the fence uses

@@ -400,6 +400,7 @@ fn styles_round_trip_inside_a_row() {
         round_trip(&Math::new(row([
             variable('a'),
             Node::Styled(Box::new(Styled {
+                nudge: None,
                 size: None,
                 body: variable('x'),
                 style: Some(style),
@@ -418,6 +419,7 @@ fn styles_round_trip_inside_a_row() {
         round_trip(&Math::new(row([
             variable('a'),
             Node::Styled(Box::new(Styled {
+                nudge: None,
                 size: None,
                 body: variable('x'),
                 style: None,
@@ -430,6 +432,7 @@ fn styles_round_trip_inside_a_row() {
         round_trip(&Math::new(row([
             variable('a'),
             Node::Styled(Box::new(Styled {
+                nudge: None,
                 size: None,
                 body: variable('x'),
                 style: None,
@@ -445,6 +448,7 @@ fn a_bare_style_wrapper_round_trips() {
     round_trip(&Math::new(row([
         variable('a'),
         Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: variable('x'),
             style: None,

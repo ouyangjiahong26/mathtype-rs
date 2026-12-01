@@ -209,6 +209,7 @@ fn a_size_class_mathml_cannot_spell_writes_at_full_size() {
         MathStyle::User2,
     ] {
         let math = Math::new(Node::Styled(Box::new(mt_core::Styled {
+            nudge: None,
             size: None,
             body: Node::variable('x'),
             style: Some(style),

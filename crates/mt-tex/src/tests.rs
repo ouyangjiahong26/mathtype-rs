@@ -190,6 +190,7 @@ fn dfrac_is_a_display_styled_fraction() {
     check(
         "\\dfrac{a}{b}",
         ro(vec![Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: frac(v('a'), v('b'), FracKind::Bar),
             style: Some(mt_core::MathStyle::Full),
@@ -522,6 +523,7 @@ fn font_macros_style_the_body() {
     check(
         "\\mathbb{R}",
         ro(vec![Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: v('R'),
             style: None,
@@ -532,6 +534,7 @@ fn font_macros_style_the_body() {
     check(
         "\\mathbf{v}",
         ro(vec![Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: v('v'),
             style: None,
@@ -564,6 +567,7 @@ fn operatorname_is_an_op_class_styled_node() {
     check(
         "\\operatorname{foo}",
         ro(vec![Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: Node::Text(Box::new(TextRun {
                 text: "foo".to_owned(),
@@ -610,6 +614,7 @@ fn style_switch_wraps_the_row() {
     check(
         "\\displaystyle \\frac12",
         ro(vec![Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: frac(sym('1', Class::Ord), sym('2', Class::Ord), FracKind::Bar),
             style: Some(mt_core::MathStyle::Full),
@@ -973,6 +978,7 @@ fn every_face_with_a_control_word_round_trips() {
     ];
     for font in faces {
         let node = Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: v('A'),
             style: None,
@@ -1033,6 +1039,7 @@ fn written_font(node: &Node) -> Option<Font> {
 #[test]
 fn bold_script_font_round_trips() {
     let node = Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body: v('g'),
         style: None,
@@ -1448,6 +1455,7 @@ fn forced_class_characters_keep_their_class() {
     assert_eq!(
         body("\\mathrel{ab}"),
         ro(vec![Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: ro(vec![v('a'), v('b')]),
             style: None,
@@ -1461,8 +1469,10 @@ fn forced_class_characters_keep_their_class() {
 fn styled_bodies_keep_their_class() {
     // `\mathbin{\mathbf{x}}`: the class macro must scope the font wrapper, not be dropped by it.
     assert_round_trips(Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body: Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: v('x'),
             style: None,
@@ -1475,6 +1485,7 @@ fn styled_bodies_keep_their_class() {
     })));
     // `\mathbin{x^2}`: same for a template body.
     assert_round_trips(Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body: Node::Scripts(Box::new(Scripts {
             base: v('x'),
@@ -1974,6 +1985,7 @@ fn standard_samples() -> Vec<Math> {
         Font::Extra,
     ] {
         samples.push(Math::new(Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: v('A'),
             style: None,
@@ -2155,6 +2167,7 @@ fn brace_labels_write_back_as_the_brace_script() {
 #[test]
 fn a_size_class_latex_cannot_spell_writes_at_full_size() {
     let styled = mt_core::Node::Styled(Box::new(mt_core::Styled {
+        nudge: None,
         size: None,
         body: mt_core::Node::variable('x'),
         style: Some(mt_core::MathStyle::Symbol),
@@ -2169,6 +2182,7 @@ fn a_size_class_latex_cannot_spell_writes_at_full_size() {
         mt_core::MathStyle::User2,
     ] {
         let node = mt_core::Node::Styled(Box::new(mt_core::Styled {
+            nudge: None,
             size: None,
             body: mt_core::Node::variable('x'),
             style: Some(style),

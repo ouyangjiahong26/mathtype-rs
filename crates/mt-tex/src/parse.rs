@@ -251,6 +251,7 @@ impl Parser {
         if let Some(style) = pending_style {
             let body = group_node(out);
             out = vec![Node::Styled(Box::new(Styled {
+                nudge: None,
                 size: None,
                 body,
                 style: Some(style),
@@ -472,6 +473,7 @@ impl Parser {
                     })))
                 } else {
                     Ok(Node::Styled(Box::new(Styled {
+                        nudge: None,
                         size: None,
                         body,
                         style: None,
@@ -510,6 +512,7 @@ impl Parser {
                         Ok(Node::Char(ch))
                     }
                     other => Ok(Node::Styled(Box::new(Styled {
+                        nudge: None,
                         size: None,
                         body: other,
                         style: None,
@@ -1041,6 +1044,7 @@ pub(crate) fn char_class(ch: char) -> Class {
 
 fn styled_style(style: MathStyle, body: Node) -> Node {
     Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body,
         style: Some(style),
@@ -1051,6 +1055,7 @@ fn styled_style(style: MathStyle, body: Node) -> Node {
 
 fn styled_font(font: Font, body: Node) -> Node {
     Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body,
         style: None,

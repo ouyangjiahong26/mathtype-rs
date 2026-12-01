@@ -3381,5 +3381,15 @@ fn layout_styled(styled: &Styled, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     if let Some(font) = styled.font {
         child.font_override = Some(font);
     }
-    layout_node(&styled.body, &child.slot(0), ox, oy)
+    let mut laid = layout_node(&styled.body, &child.slot(0), ox, oy);
+    // A nudge moves the ink without changing the space the item takes in the row, so the
+    // surrounding material keeps its layout and only the subtree, anchors included, shifts.
+    if let Some(nudge) = styled.nudge.filter(|nudge| !nudge.is_zero()) {
+        let dx = f64::from(nudge.dx) / 32.0;
+        // The stream counts upwards while the box coordinates grow downwards.
+        let dy = -f64::from(nudge.dy) / 32.0;
+        translate(&mut laid.node, dx, dy);
+        child.slot(0).shift_rows(dx, dy);
+    }
+    laid
 }

@@ -18,8 +18,8 @@ pub mod palette;
 
 use mt_core::{
     Accent, AccentKind, ArrowKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac,
-    FracKind, LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Size,
-    Space, Sqrt, StyleRef, Styled, TextRun, VerticalAlign,
+    FracKind, LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Nudge, Path, Row, Scripts,
+    Side, Size, Space, Sqrt, StyleRef, Styled, TextRun, VerticalAlign,
 };
 
 pub use palette::{Palette, PaletteItem, PaletteKind, category_palettes, palettes};
@@ -537,6 +537,22 @@ pub struct Editor {
     /// Whether typed letters take automatic styles, as they do in the math style. An explicit
     /// style command clears it until the math style is chosen again.
     automatic_style: bool,
+    /// Whether letters typed next take their Greek counterpart, as the Greek style does.
+    typing_greek: bool,
+    /// A style the next typed character takes instead of the recorded one (manual 5.2.3).
+    one_shot: Option<OneShot>,
+}
+
+/// A one-shot style: the style of the next character only, leaving the current style alone.
+///
+/// The names follow the style menu, whose commands the one-shots reuse (manual 5.2.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OneShot {
+    /// Letters map to Greek, anything else takes the Symbol face.
+    GreekSymbol,
+    VectorMatrix,
+    User1,
+    User2,
 }
 
 /// What the fence alignment command acts on.
@@ -576,6 +592,8 @@ impl Editor {
             typing_class: None,
             recognized_functions: Vec::new(),
             automatic_style: true,
+            typing_greek: false,
+            one_shot: None,
         }
     }
 
@@ -624,6 +642,23 @@ impl Editor {
     /// Choose the font used for characters typed next.
     pub fn set_typing_font(&mut self, font: Font) {
         self.typing_font = font;
+        self.typing_greek = false;
+        self.one_shot = None;
+    }
+
+    /// Whether letters typed next take their Greek counterpart.
+    pub fn typing_greek(&self) -> bool {
+        self.typing_greek
+    }
+
+    /// The one-shot style waiting for the next typed character, if any.
+    pub fn one_shot(&self) -> Option<OneShot> {
+        self.one_shot
+    }
+
+    /// Record a one-shot style: the next character takes it, later ones keep the current style.
+    pub fn set_one_shot(&mut self, one_shot: OneShot) {
+        self.one_shot = Some(one_shot);
     }
 
     /// Size preset recorded for the next insertion, if any.
@@ -758,17 +793,39 @@ impl Editor {
     // ---- mutation ----------------------------------------------------------------------
 
     /// Insert a character, classifying it the way an author expects from a keyboard.
+    ///
+    /// A one-shot style, and the Greek style's letter mapping, decide this character alone.
+    /// The recorded face, class and user style apply to every other character.
     pub fn insert_char(&mut self, ch: char) -> bool {
-        let node = classify(ch, self.typing_font);
-        let Some(mut node) = node else {
+        let node = match self.one_shot.take() {
+            Some(OneShot::GreekSymbol) => greek_node(ch),
+            Some(OneShot::VectorMatrix) => classify(ch, Font::Bold),
+            Some(OneShot::User1) => {
+                classify(ch, self.typing_font).map(|node| with_style_ref(node, StyleRef::User1))
+            }
+            Some(OneShot::User2) => {
+                classify(ch, self.typing_font).map(|node| with_style_ref(node, StyleRef::User2))
+            }
+            None => {
+                let mut node = if self.typing_greek {
+                    greek_node(ch)
+                } else {
+                    classify(ch, self.typing_font)
+                };
+                if let (Some(class), Some(Node::Char(character))) =
+                    (self.typing_class, node.as_mut())
+                {
+                    character.class = class;
+                }
+                if let Some(Node::Char(character)) = node.as_mut() {
+                    character.style_ref = self.typing_style_ref;
+                }
+                node
+            }
+        };
+        let Some(node) = node else {
             return false;
         };
-        if let (Some(class), Node::Char(character)) = (self.typing_class, &mut node) {
-            character.class = class;
-        }
-        if let Node::Char(character) = &mut node {
-            character.style_ref = self.typing_style_ref;
-        }
         self.insert_node(node);
         if self.automatic_style && ch.is_alphabetic() {
             self.recognize_functions();
@@ -867,6 +924,7 @@ impl Editor {
     pub fn insert_node(&mut self, node: Node) {
         let node = if self.typing_style.is_some() || self.typing_size.is_some() {
             Node::Styled(Box::new(Styled {
+                nudge: None,
                 size: self.typing_size,
                 body: node,
                 style: self.typing_style,
@@ -1172,6 +1230,93 @@ impl Editor {
     /// Move one position left, entering the construct to the left or leaving the current slot.
     pub fn move_left(&mut self) {
         self.anchor = None;
+        self.step_left();
+    }
+
+    /// Move one position left, keeping the selection anchor.
+    ///
+    /// A template counts as one item: extending the selection across it selects it whole rather
+    /// than stepping into one of its slots, so the selection stays in the caret's row.
+    pub fn extend_left(&mut self) {
+        if self.cursor.index == 0 {
+            return;
+        }
+        let before = self.cursor.clone();
+        self.cursor.index -= 1;
+        self.anchor.get_or_insert(before);
+    }
+
+    /// Move one position right, keeping the selection anchor.
+    pub fn extend_right(&mut self) {
+        let len = self.row().map_or(0, Row::len);
+        if self.cursor.index >= len {
+            return;
+        }
+        let before = self.cursor.clone();
+        self.cursor.index += 1;
+        self.anchor.get_or_insert(before);
+    }
+
+    /// Skip to the start of the previous word, keeping the selection anchor.
+    ///
+    /// At the start of the caret's row there is no word left to select: the command leaves the
+    /// slot like the plain skip does, and the selection cannot follow into another row.
+    pub fn extend_word_left(&mut self) {
+        if self.cursor.index == 0 {
+            self.move_word_left();
+            return;
+        }
+        let before = self.cursor.clone();
+        self.step_word_left();
+        self.anchor.get_or_insert(before);
+    }
+
+    /// Skip to the end of the next word, keeping the selection anchor.
+    ///
+    /// At the end of the caret's row the command leaves the slot like the plain skip does.
+    pub fn extend_word_right(&mut self) {
+        let len = self.row().map_or(0, Row::len);
+        if self.cursor.index >= len {
+            self.move_word_right();
+            return;
+        }
+        let before = self.cursor.clone();
+        self.step_word_right();
+        self.anchor.get_or_insert(before);
+    }
+
+    /// Skip to the start of the previous word.
+    pub fn move_word_left(&mut self) {
+        self.anchor = None;
+        self.step_word_left();
+    }
+
+    /// Skip to the end of the next word.
+    pub fn move_word_right(&mut self) {
+        self.anchor = None;
+        self.step_word_right();
+    }
+
+    /// Select the whole slot the caret sits in, which is the row's contents.
+    ///
+    /// Returns whether there was anything to select: an empty slot stays empty.
+    pub fn select_slot(&mut self) -> bool {
+        let len = self.row().map_or(0, Row::len);
+        if len == 0 {
+            self.anchor = None;
+            return false;
+        }
+        let path = self.cursor.path.clone();
+        self.cursor = Cursor {
+            path: path.clone(),
+            index: len,
+        };
+        self.anchor = Some(Cursor { path, index: 0 });
+        true
+    }
+
+    /// Move one position left inside the caret's row, or leave the slot at its start.
+    fn step_left(&mut self) {
         if self.cursor.index > 0 {
             let previous = self.cursor.index - 1;
             if self
@@ -1203,6 +1348,65 @@ impl Editor {
     /// Move one position right, entering the construct to the right or leaving the current slot.
     pub fn move_right(&mut self) {
         self.anchor = None;
+        self.step_right();
+    }
+
+    /// Skip to the start of the previous word in the caret's row.
+    ///
+    /// The jump crosses the items between the caret and that word, so a sign between two words
+    /// is passed over rather than stepped through.
+    fn step_word_left(&mut self) {
+        if self.cursor.index == 0 {
+            self.step_left();
+            return;
+        }
+        let mut index = self.cursor.index;
+        if self.word_at(index - 1) {
+            while index > 0 && self.word_at(index - 1) {
+                index -= 1;
+            }
+        } else {
+            while index > 0 && !self.word_at(index - 1) {
+                index -= 1;
+            }
+            while index > 0 && self.word_at(index - 1) {
+                index -= 1;
+            }
+        }
+        self.cursor.index = index;
+    }
+
+    /// Skip to the end of the next word in the caret's row.
+    fn step_word_right(&mut self) {
+        let len = self.row().map_or(0, Row::len);
+        if self.cursor.index >= len {
+            self.step_right();
+            return;
+        }
+        let mut index = self.cursor.index;
+        if self.word_at(index) {
+            while index < len && self.word_at(index) {
+                index += 1;
+            }
+        } else {
+            while index < len && !self.word_at(index) {
+                index += 1;
+            }
+            while index < len && self.word_at(index) {
+                index += 1;
+            }
+        }
+        self.cursor.index = index;
+    }
+
+    /// Whether the item at `index` in the caret's row is part of a word.
+    fn word_at(&self, index: usize) -> bool {
+        self.node_at_index(index)
+            .is_some_and(|node| word_char(node).is_some())
+    }
+
+    /// Move one position right inside the caret's row, or leave the slot at its end.
+    fn step_right(&mut self) {
         let len = self.row().map_or(0, Row::len);
         if self.cursor.index < len {
             let next = self.cursor.index;
@@ -1342,6 +1546,8 @@ impl Editor {
         self.typing_style_ref = None;
         self.typing_class = None;
         self.automatic_style = false;
+        self.typing_greek = false;
+        self.one_shot = None;
         self.restyle_selection(|change| change.font(font));
     }
 
@@ -1352,6 +1558,8 @@ impl Editor {
         self.typing_class = Some(Class::Op);
         self.typing_style_ref = None;
         self.automatic_style = false;
+        self.typing_greek = false;
+        self.one_shot = None;
         self.restyle_selection(|change| change.font(Font::Upright).class(Class::Op));
     }
 
@@ -1363,6 +1571,8 @@ impl Editor {
         self.typing_style_ref = None;
         self.typing_size = None;
         self.automatic_style = true;
+        self.typing_greek = false;
+        self.one_shot = None;
         self.restyle_selection(Restyle::math);
     }
 
@@ -1371,7 +1581,23 @@ impl Editor {
         self.typing_style_ref = Some(style);
         self.typing_class = None;
         self.automatic_style = false;
+        self.typing_greek = false;
+        self.one_shot = None;
         self.restyle_selection(|change| change.style_ref(style));
+    }
+
+    /// Apply the Greek style: letters typed next take their Greek counterpart.
+    ///
+    /// The style menu's Greek item and the Ctrl+G one-shot share this mapping, so both entries
+    /// put the same letters in the equation (manual 8.3.8 and 5.2.3).
+    pub fn apply_greek_style(&mut self) {
+        self.typing_font = Font::Italic;
+        self.typing_style_ref = None;
+        self.typing_class = None;
+        self.automatic_style = false;
+        self.typing_greek = true;
+        self.one_shot = None;
+        self.restyle_selection(|change| change.font(Font::Italic));
     }
 
     /// Apply a size class to the current selection, or record it for the next insertion.
@@ -1420,6 +1646,59 @@ impl Editor {
     pub fn reset_size(&mut self) {
         self.typing_size = None;
         self.restyle_selection(Restyle::clear_size);
+    }
+
+    // ---- nudging -----------------------------------------------------------------------
+
+    /// Move the selected items by `(dx, dy)` in 32nds of a point, as one undoable step.
+    ///
+    /// Each selected item carries its own offset, so a later nudge adds to the one already
+    /// recorded. The offsets do not change the space the items take in their row.
+    pub fn nudge_selection(&mut self, dx: i32, dy: i32) -> bool {
+        if dx == 0 && dy == 0 {
+            return false;
+        }
+        let Some((start, end)) = self.selection() else {
+            return false;
+        };
+        self.push_undo();
+        let path = self.cursor.path.clone();
+        if let Some(Node::Row(row)) = self.math.node_at_mut(&path) {
+            for node in row.iter_mut().take(end).skip(start) {
+                nudge_node(node, dx, dy);
+            }
+            true
+        } else {
+            self.pop_undo();
+            false
+        }
+    }
+
+    /// Clear the offsets of the selected items, as Reset Nudge does.
+    ///
+    /// A wrapper that carried only the offset is removed, so the item reads as it did before it
+    /// was nudged. Returns whether anything changed.
+    pub fn reset_nudge(&mut self) -> bool {
+        let Some((start, end)) = self.selection() else {
+            return false;
+        };
+        let path = self.cursor.path.clone();
+        let Some(Node::Row(row)) = self.math.node_at(&path) else {
+            return false;
+        };
+        let changed = row[start.min(row.len())..end.min(row.len())]
+            .iter()
+            .any(carries_nudge);
+        if !changed {
+            return false;
+        }
+        self.push_undo();
+        if let Some(Node::Row(row)) = self.math.node_at_mut(&path) {
+            for node in row.iter_mut().take(end).skip(start) {
+                clear_nudge(node);
+            }
+        }
+        true
     }
 
     /// Apply one change to every selected node.
@@ -1812,6 +2091,21 @@ impl Editor {
             },
             FenceTarget::Matrix(_) => Some(FenceAlign::Axis),
         }
+    }
+
+    /// Cycle the fence's alignment: axis, contents, centered, then axis again.
+    ///
+    /// Returns whether a fence was in reach and took a new alignment.
+    pub fn rotate_fence_align(&mut self) -> bool {
+        let Some(current) = self.fence_align() else {
+            return false;
+        };
+        let next = match current {
+            FenceAlign::Axis => FenceAlign::Contents,
+            FenceAlign::Contents => FenceAlign::Centered,
+            FenceAlign::Centered => FenceAlign::Axis,
+        };
+        self.set_fence_align(next)
     }
 
     /// Set the alignment of the fence around the caret, or of the selected fence template, as one
@@ -2316,7 +2610,7 @@ fn clear_math(node: &mut Node) {
             clear_math(&mut styled.body);
             styled.font = None;
             styled.class = None;
-            if styled.style.is_none() && styled.size.is_none() {
+            if styled.style.is_none() && styled.size.is_none() && styled.nudge.is_none() {
                 let body = std::mem::replace(&mut styled.body, Node::empty());
                 *node = body;
             }
@@ -2352,6 +2646,7 @@ fn set_tier_size(node: &mut Node, tier: Option<MathStyle>, size: Option<Option<S
     };
     let body = std::mem::replace(node, Node::empty());
     *node = Node::Styled(Box::new(Styled {
+        nudge: None,
         size: size.unwrap_or(existing.1),
         body,
         style: tier.or(existing.0),
@@ -2377,6 +2672,7 @@ fn change_size(node: &mut Node, delta: i32) {
     }
     let body = std::mem::replace(node, Node::empty());
     *node = Node::Styled(Box::new(Styled {
+        nudge: None,
         size: Some(Size::Delta(delta)),
         body,
         style: None,
@@ -2426,6 +2722,56 @@ fn run_char_mut(node: &mut Node) -> Option<&mut Char> {
     }
 }
 
+/// Add `(dx, dy)` to a node's position offset, wrapping a bare node in the generic style wrapper.
+fn nudge_node(node: &mut Node, dx: i32, dy: i32) {
+    if let Node::Styled(styled) = node {
+        let current = styled.nudge.unwrap_or(Nudge { dx: 0, dy: 0 });
+        let sum = Nudge {
+            dx: current.dx.saturating_add(dx),
+            dy: current.dy.saturating_add(dy),
+        };
+        styled.nudge = (!sum.is_zero()).then_some(sum);
+        return;
+    }
+    let body = std::mem::replace(node, Node::empty());
+    *node = Node::Styled(Box::new(Styled {
+        body,
+        style: None,
+        font: None,
+        class: None,
+        size: None,
+        nudge: Some(Nudge { dx, dy }),
+    }));
+}
+
+/// Whether a node or any wrapper around it carries a position offset.
+///
+/// A size wrapper goes outside the offset wrapper, so the offset is not always on the outermost
+/// `Styled`.
+fn carries_nudge(node: &Node) -> bool {
+    match node {
+        Node::Styled(styled) => styled.nudge.is_some() || carries_nudge(&styled.body),
+        _ => false,
+    }
+}
+
+/// Remove a node's position offset, dropping wrappers that carried nothing else.
+fn clear_nudge(node: &mut Node) {
+    let Node::Styled(styled) = node else {
+        return;
+    };
+    styled.nudge = None;
+    clear_nudge(&mut styled.body);
+    if styled.style.is_none()
+        && styled.font.is_none()
+        && styled.class.is_none()
+        && styled.size.is_none()
+    {
+        let body = std::mem::replace(&mut styled.body, Node::empty());
+        *node = body;
+    }
+}
+
 /// Classify a typed character the way it should appear in an equation.
 pub fn classify(ch: char, current_font: Font) -> Option<Node> {
     if ch.is_whitespace() {
@@ -2454,6 +2800,120 @@ pub fn classify(ch: char, current_font: Font) -> Option<Node> {
         font,
         style_ref: None,
     }))
+}
+
+/// A typed character as the Greek style draws it.
+///
+/// A letter takes its Greek counterpart, the mapping the manual gives the Ctrl+G shortcuts
+/// (8.5.7.10 and 8.5.7.11). Anything else takes the Symbol face, which is the style the manual
+/// assigns the rest of the keyboard in the Greek style.
+fn greek_node(ch: char) -> Option<Node> {
+    if let Some(letter) = greek_letter(ch) {
+        return Some(Node::Char(Char {
+            ch: letter,
+            class: Class::Ord,
+            font: Font::Italic,
+            style_ref: None,
+        }));
+    }
+    let node = classify(ch, Font::Italic)?;
+    // The manual gives the Symbol style to anything that is not a letter. A letter outside the
+    // Latin keys, a Greek one among them, is already drawn by the style's own face.
+    if ch.is_alphabetic() {
+        return Some(node);
+    }
+    match node {
+        Node::Char(mut character) => {
+            character.font = Font::Symbol;
+            Some(Node::Char(character))
+        }
+        other => Some(other),
+    }
+}
+
+/// The Greek letter a Latin key stands for in the Greek style.
+fn greek_letter(ch: char) -> Option<char> {
+    Some(match ch {
+        'a' => 'α',
+        'b' => 'β',
+        'c' => 'χ',
+        'd' => 'δ',
+        'e' => 'ε',
+        'f' => 'ϕ',
+        'g' => 'γ',
+        'h' => 'η',
+        'i' => 'ι',
+        'j' => 'φ',
+        'k' => 'κ',
+        'l' => 'λ',
+        'm' => 'μ',
+        'n' => 'ν',
+        'o' => 'ο',
+        'p' => 'π',
+        'q' => 'θ',
+        'r' => 'ρ',
+        's' => 'σ',
+        't' => 'τ',
+        'u' => 'υ',
+        'v' => 'ϖ',
+        'w' => 'ω',
+        'x' => 'ξ',
+        'y' => 'ψ',
+        'z' => 'ζ',
+        'A' => 'Α',
+        'B' => 'Β',
+        'C' => 'Χ',
+        'D' => 'Δ',
+        'E' => 'Ε',
+        'F' => 'Φ',
+        'G' => 'Γ',
+        'H' => 'Η',
+        'I' => 'Ι',
+        'J' => 'ϑ',
+        'K' => 'Κ',
+        'L' => 'Λ',
+        'M' => 'Μ',
+        'N' => 'Ν',
+        'O' => 'Ο',
+        'P' => 'Π',
+        'Q' => 'Θ',
+        'R' => 'Ρ',
+        'S' => 'Σ',
+        'T' => 'Τ',
+        'U' => 'Υ',
+        'V' => 'ϒ',
+        'W' => 'Ω',
+        'X' => 'Ξ',
+        'Y' => 'Ψ',
+        'Z' => 'Ζ',
+        _ => return None,
+    })
+}
+
+/// A node carrying a user style, as the User 1 and User 2 one-shots assign it.
+fn with_style_ref(node: Node, style_ref: StyleRef) -> Node {
+    match node {
+        Node::Char(mut character) => {
+            character.style_ref = Some(style_ref);
+            Node::Char(character)
+        }
+        other => other,
+    }
+}
+
+/// The character a node contributes to a word, when it is part of one.
+///
+/// A word is a run of adjacent letters or digits, which is what Skip Left and Skip Right move
+/// over. Every other node, a template or a symbol, counts as one step of its own.
+fn word_char(node: &Node) -> Option<char> {
+    match node {
+        Node::Char(character) if character.ch.is_alphanumeric() => Some(character.ch),
+        Node::Text(run) if !run.text.is_empty() && run.text.chars().all(char::is_alphanumeric) => {
+            run.text.chars().next()
+        }
+        Node::Styled(styled) => word_char(&styled.body),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -3846,6 +4306,27 @@ mod tests {
         editor.insert_char('x');
         assert_eq!(editor.fence_align(), None);
         assert!(!editor.set_fence_align(FenceAlign::Centered));
+        assert!(!editor.rotate_fence_align());
+    }
+
+    #[test]
+    fn rotating_the_fence_alignment_walks_the_three_levels_and_wraps() {
+        let mut editor = Editor::from_math(Math::new(Node::Fence(Box::new(Fence {
+            open: Delim::Paren,
+            close: Delim::Paren,
+            body: Node::row([Node::variable('x')]),
+            align: FenceAlign::Axis,
+        }))));
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(0),
+            index: 0,
+        };
+        assert!(editor.rotate_fence_align());
+        assert_eq!(editor.fence_align(), Some(FenceAlign::Contents));
+        assert!(editor.rotate_fence_align());
+        assert_eq!(editor.fence_align(), Some(FenceAlign::Centered));
+        assert!(editor.rotate_fence_align());
+        assert_eq!(editor.fence_align(), Some(FenceAlign::Axis));
     }
 
     #[test]
@@ -4464,5 +4945,340 @@ mod size_tests {
             panic!("expected a styled node, got {:?}", row);
         };
         assert_eq!(styled.size, Some(Size::points(15.0)));
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+
+    fn place(editor: &mut Editor, index: usize) {
+        editor.set_cursor(Cursor {
+            path: Path::root(),
+            index,
+        });
+    }
+
+    #[test]
+    fn shift_right_and_left_grow_and_shrink_the_selection() {
+        let mut editor = Editor::new();
+        for ch in "abc".chars() {
+            editor.insert_char(ch);
+        }
+        place(&mut editor, 0);
+        editor.extend_right();
+        assert_eq!(editor.selection(), Some((0, 1)));
+        editor.extend_right();
+        assert_eq!(editor.selection(), Some((0, 2)));
+        editor.extend_left();
+        assert_eq!(editor.selection(), Some((0, 1)));
+        editor.extend_left();
+        assert_eq!(editor.selection(), None, "the selection collapses");
+        editor.extend_left();
+        assert_eq!(editor.selection(), None, "a collapsed selection stays put");
+    }
+
+    #[test]
+    fn extending_onto_a_template_selects_it_whole() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        editor.insert_template(Template::Fraction);
+        editor.insert_char('b');
+        place(&mut editor, 2);
+        editor.extend_left();
+        assert_eq!(editor.cursor().path, Path::root());
+        assert_eq!(editor.selection(), Some((1, 2)));
+        assert!(matches!(
+            editor.math().node_at(&Path::root().child(1)),
+            Some(Node::Frac(_))
+        ));
+    }
+
+    #[test]
+    fn skipping_moves_over_a_word_and_the_items_before_it() {
+        let mut editor = Editor::new();
+        for ch in "sin+1".chars() {
+            editor.insert_char(ch);
+        }
+        editor.move_word_left();
+        assert_eq!(editor.cursor().index, 4, "back over the digit");
+        editor.move_word_left();
+        assert_eq!(editor.cursor().index, 0, "past the sign to the letters");
+        editor.move_word_right();
+        assert_eq!(editor.cursor().index, 3, "past the letters");
+        editor.move_word_right();
+        assert_eq!(editor.cursor().index, 5, "past the sign and the digit");
+    }
+
+    #[test]
+    fn shift_skipping_extends_the_selection_by_a_word() {
+        let mut editor = Editor::new();
+        for ch in "sin+1".chars() {
+            editor.insert_char(ch);
+        }
+        place(&mut editor, 0);
+        editor.extend_word_right();
+        assert_eq!(editor.selection(), Some((0, 3)));
+        editor.extend_word_right();
+        assert_eq!(editor.selection(), Some((0, 5)));
+        editor.extend_word_left();
+        assert_eq!(editor.selection(), Some((0, 4)));
+    }
+
+    #[test]
+    fn word_extension_leaves_the_slot_at_its_edges() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::Fraction);
+        editor.insert_char('x');
+        let numerator = Path::root().child(0).child(0);
+        assert_eq!(editor.cursor().path, numerator);
+
+        // The row end crosses out of the slot like the plain skip; a selection cannot follow
+        // into another row.
+        let mut plain = editor.clone();
+        plain.move_word_right();
+        editor.extend_word_right();
+        assert_eq!(editor.cursor(), plain.cursor());
+        assert_eq!(editor.selection(), None);
+
+        editor.set_cursor(Cursor {
+            path: numerator,
+            index: 0,
+        });
+        let mut plain = editor.clone();
+        plain.move_word_left();
+        editor.extend_word_left();
+        assert_eq!(editor.cursor(), plain.cursor());
+        assert_eq!(editor.selection(), None);
+    }
+
+    #[test]
+    fn home_and_end_stay_at_the_edges_of_the_slot() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::Fraction);
+        editor.insert_char('x');
+        let numerator = Path::root().child(0).child(0);
+        assert_eq!(editor.cursor().path, numerator);
+        editor.move_line_end();
+        assert_eq!(editor.cursor().index, 1);
+        assert_eq!(editor.cursor().path, numerator);
+        editor.move_line_start();
+        assert_eq!(editor.cursor().index, 0);
+        assert_eq!(editor.cursor().path, numerator);
+    }
+
+    #[test]
+    fn select_slot_covers_the_whole_row_and_an_empty_slot_has_nothing() {
+        let mut editor = Editor::new();
+        for ch in "ab".chars() {
+            editor.insert_char(ch);
+        }
+        place(&mut editor, 1);
+        assert!(editor.select_slot());
+        assert_eq!(editor.selection(), Some((0, 2)));
+        let mut empty = Editor::new();
+        assert!(!empty.select_slot());
+        assert_eq!(empty.selection(), None);
+    }
+
+    // ---- nudging -----------------------------------------------------------------------
+
+    #[test]
+    fn nudging_wraps_each_selected_item_and_accumulates() {
+        let mut editor = Editor::new();
+        for ch in "ab".chars() {
+            editor.insert_char(ch);
+        }
+        editor.select_slot();
+        assert!(editor.nudge_selection(8, -4));
+        assert_eq!(nudges(&editor), vec![Some((8, -4)), Some((8, -4))]);
+        assert!(editor.nudge_selection(8, 4));
+        assert_eq!(nudges(&editor), vec![Some((16, 0)), Some((16, 0))]);
+    }
+
+    #[test]
+    fn nudging_without_a_selection_does_nothing() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        assert!(!editor.nudge_selection(8, 0));
+        assert_eq!(nudges(&editor), vec![None]);
+    }
+
+    #[test]
+    fn reset_nudge_clears_the_offsets_and_unwraps_the_items() {
+        let mut editor = Editor::new();
+        for ch in "ab".chars() {
+            editor.insert_char(ch);
+        }
+        editor.select_slot();
+        editor.nudge_selection(8, -4);
+        assert!(editor.reset_nudge());
+        assert!(!editor.reset_nudge(), "nothing is left to reset");
+        let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        assert_eq!(row, &vec![Node::variable('a'), Node::variable('b')]);
+    }
+
+    #[test]
+    fn the_math_style_keeps_a_recorded_offset() {
+        let mut editor = Editor::new();
+        editor.insert_char('x');
+        editor.select_slot();
+        editor.nudge_selection(8, 0);
+        editor.apply_math_style();
+        let Node::Row(row) = &editor.math().body else {
+            panic!("expected a row");
+        };
+        let Node::Styled(styled) = &row[0] else {
+            panic!("the offset wrapper stays, got {:?}", row[0]);
+        };
+        assert_eq!(styled.nudge, Some(Nudge { dx: 8, dy: 0 }));
+        assert_eq!(styled.body, Node::variable('x'));
+    }
+
+    #[test]
+    fn reset_nudge_reaches_an_offset_under_a_size_wrapper() {
+        let face = Node::Styled(Box::new(Styled {
+            body: Node::variable('x'),
+            style: None,
+            font: Some(Font::Bold),
+            class: None,
+            size: None,
+            nudge: None,
+        }));
+        let mut editor = Editor::from_math(Math::new(Node::row([face])));
+        editor.select_slot();
+        assert!(editor.nudge_selection(8, 0));
+        // A size class goes outside the face wrapper, leaving the offset inside it.
+        editor.apply_style(MathStyle::Script);
+        assert!(editor.reset_nudge(), "the offset is found under the size");
+        let Node::Row(row) = &editor.math().body else {
+            panic!("expected a row");
+        };
+        let Node::Styled(sized) = &row[0] else {
+            panic!("the size wrapper stays, got {:?}", row[0]);
+        };
+        assert_eq!(sized.style, Some(MathStyle::Script));
+        assert_eq!(sized.nudge, None);
+        let Node::Styled(faced) = &sized.body else {
+            panic!("the face wrapper stays, got {:?}", sized.body);
+        };
+        assert_eq!(faced.font, Some(Font::Bold));
+        assert_eq!(faced.nudge, None);
+        assert_eq!(faced.body, Node::variable('x'));
+    }
+
+    #[test]
+    fn nudging_and_resetting_are_undoable() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        editor.select_slot();
+        editor.nudge_selection(8, 0);
+        assert!(editor.undo());
+        assert_eq!(nudges(&editor), vec![None]);
+        assert!(editor.redo());
+        assert_eq!(nudges(&editor), vec![Some((8, 0))]);
+        assert!(editor.reset_nudge());
+        assert_eq!(nudges(&editor), vec![None]);
+        assert!(editor.undo());
+        assert_eq!(nudges(&editor), vec![Some((8, 0))], "the reset undoes");
+    }
+
+    /// The offset of each item of the root row.
+    fn nudges(editor: &Editor) -> Vec<Option<(i32, i32)>> {
+        let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        row.iter()
+            .map(|node| match node {
+                Node::Styled(styled) => styled.nudge.map(|nudge| (nudge.dx, nudge.dy)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // ---- one-shot styles ---------------------------------------------------------------
+
+    #[test]
+    fn the_greek_one_shot_maps_one_letter_only() {
+        let mut editor = Editor::new();
+        editor.set_one_shot(OneShot::GreekSymbol);
+        editor.insert_char('a');
+        editor.insert_char('b');
+        let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        assert_eq!(row[0], Node::variable('α'));
+        assert_eq!(row[1], Node::variable('b'));
+    }
+
+    #[test]
+    fn the_greek_one_shot_maps_capitals_and_the_symbol_keys() {
+        let greek = |editor: &mut Editor, ch: char| {
+            editor.set_one_shot(OneShot::GreekSymbol);
+            editor.insert_char(ch);
+            let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+                panic!("expected a row");
+            };
+            row.last().cloned().expect("an item was inserted")
+        };
+        assert_eq!(greek(&mut Editor::new(), 'A'), Node::variable('Α'));
+        assert_eq!(greek(&mut Editor::new(), 'J'), Node::variable('ϑ'));
+        assert_eq!(
+            greek(&mut Editor::new(), 'α'),
+            Node::variable('α'),
+            "a letter typed as itself keeps its face"
+        );
+        assert_eq!(
+            greek(&mut Editor::new(), '='),
+            Node::char_with('=', Class::Rel, Font::Symbol)
+        );
+    }
+
+    #[test]
+    fn the_greek_style_maps_every_letter_until_another_style_is_chosen() {
+        let mut editor = Editor::new();
+        editor.apply_greek_style();
+        editor.insert_char('a');
+        editor.insert_char('b');
+        editor.apply_font(Font::Upright);
+        editor.insert_char('c');
+        let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        assert_eq!(row[0], Node::variable('α'));
+        assert_eq!(row[1], Node::variable('β'));
+        assert_eq!(row[2], Node::char_with('c', Class::Ord, Font::Upright));
+    }
+
+    #[test]
+    fn the_vector_and_user_one_shots_leave_the_recorded_style_alone() {
+        let mut editor = Editor::new();
+        editor.apply_font(Font::Upright);
+        editor.set_one_shot(OneShot::VectorMatrix);
+        editor.insert_char('x');
+        editor.insert_char('y');
+        let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        assert_eq!(row[0], Node::char_with('x', Class::Ord, Font::Bold));
+        assert_eq!(row[1], Node::char_with('y', Class::Ord, Font::Upright));
+
+        let mut editor = Editor::new();
+        editor.set_one_shot(OneShot::User1);
+        editor.insert_char('x');
+        editor.insert_char('y');
+        let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        assert!(matches!(
+            &row[0],
+            Node::Char(character) if character.style_ref == Some(StyleRef::User1)
+        ));
+        assert!(matches!(
+            &row[1],
+            Node::Char(character) if character.style_ref.is_none()
+        ));
     }
 }

@@ -717,6 +717,7 @@ fn boxes_and_phantoms_wrap_their_argument() {
     assert_eq!(
         parse(&document(boxed)).unwrap(),
         math(Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: variable('x'),
             style: None,
@@ -728,6 +729,7 @@ fn boxes_and_phantoms_wrap_their_argument() {
     assert_eq!(
         parse(&document(bordered)).unwrap(),
         math(Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: variable('x'),
             style: None,
@@ -739,6 +741,7 @@ fn boxes_and_phantoms_wrap_their_argument() {
     assert_eq!(
         parse(&document(phantom)).unwrap(),
         math(Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: variable('x'),
             style: None,

@@ -39,20 +39,22 @@ fn lift_style(body: Node, inline: bool) -> Math {
                 style: inner,
                 font,
                 class,
+                nudge,
             } = *styled;
-            match (inner, font, class, size) {
-                (Some(preset), None, None, None) => Math {
+            match (inner, font, class, size, nudge) {
+                (Some(preset), None, None, None, None) => Math {
                     body,
                     style: preset,
                     inline,
                 },
-                (inner, font, class, size) => Math {
+                (inner, font, class, size, nudge) => Math {
                     body: Node::Styled(Box::new(Styled {
                         size,
                         body,
                         style: inner,
                         font,
                         class,
+                        nudge,
                     })),
                     style: MathStyle::Full,
                     inline,
@@ -177,6 +179,7 @@ fn node_of(e: &Elem) -> Result<Node, ParseError> {
         "mtable" => Ok(Node::Matrix(Box::new(table(e)?))),
         "mstyle" => style(e),
         "mphantom" | "mpadded" => Ok(Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: slot(e)?,
             style: None,
@@ -185,6 +188,7 @@ fn node_of(e: &Elem) -> Result<Node, ParseError> {
         }))),
         // An enclosure is an inner atom for spacing purposes; the drawn shape has no field.
         "menclose" => Ok(Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: slot(e)?,
             style: None,
@@ -663,6 +667,7 @@ fn style(e: &Elem) -> Result<Node, ParseError> {
         }
     };
     Ok(Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body,
         style,
