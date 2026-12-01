@@ -18,6 +18,7 @@ mod numbering;
 mod palette_sheet;
 mod recent;
 mod serve;
+mod small_bar;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1038,6 +1039,8 @@ struct App {
     display_size: DisplaySize,
     /// The formula library the side panel searches and inserts from.
     library: library::Library,
+    /// The Small bar: expressions dragged off the canvas, inserted by clicking.
+    small_bar: small_bar::SmallBar,
     /// Name the next library save will use.
     library_name: String,
     /// Substring the library list is filtered by.
@@ -1433,6 +1436,7 @@ impl App {
             empty
         });
         let library_path = library.path.display().to_string();
+        let (small_bar, small_bar_report) = small_bar::SmallBar::load_default();
         Self {
             editor: Editor::new(),
             metrics,
@@ -1446,6 +1450,7 @@ impl App {
             show_category_bar: true,
             display_size: DisplaySize::default(),
             library,
+            small_bar,
             library_name: String::new(),
             library_query: String::new(),
             preset_path: "preset.ini".to_owned(),
@@ -1460,7 +1465,10 @@ impl App {
             ruler_unit: RulerUnit::Point,
             ink: cc.egui_ctx.global_style().visuals.text_color(),
             textures: std::cell::RefCell::default(),
-            message: None,
+            message: small_bar_report.message().map(|text| StatusMessage {
+                text,
+                kind: MessageKind::Failure,
+            }),
             hover_hint: None,
             toolbar_has_focus: false,
             last_toolbar_focus: None,
@@ -2185,7 +2193,8 @@ impl App {
     }
 
     /// The manual's focus shortcuts: F2 or F5 to the symbol buttons, F6 to the template
-    /// buttons, F8 to the category bar, and Ctrl+F10 followed by a digit to a category tab.
+    /// buttons, F7 to the Small bar, F8 to the category bar, and Ctrl+F10 followed by a digit
+    /// to a category tab.
     fn toolbar_focus_shortcuts(&mut self, ctx: &egui::Context, targets: &ToolbarTargets) {
         let focus_first = |targets: &[ToolbarTarget]| {
             if let Some(target) = targets.first() {
@@ -2199,6 +2208,10 @@ impl App {
         }
         if consume_plain_key(ctx, egui::Key::F6) {
             focus_first(&targets.templates);
+            moved = true;
+        }
+        if consume_plain_key(ctx, egui::Key::F7) {
+            focus_first(&targets.small_bar);
             moved = true;
         }
         if consume_plain_key(ctx, egui::Key::F8) {
@@ -2711,7 +2724,11 @@ impl App {
             });
             button_rows = true;
         }
-        if button_rows && (self.show_category_tabs || self.show_category_bar) {
+        if button_rows {
+            ui.separator();
+        }
+        targets.small_bar = self.draw_small_bar(ui, display);
+        if self.show_category_tabs || self.show_category_bar {
             ui.separator();
         }
         // Tabs: Algebra, Derivs, Statistics, Matrices, Sets, Trig, Geometry, the seven
@@ -2772,6 +2789,42 @@ impl App {
             self.apply_palette_item(item);
         }
         self.handle_toolbar_keys(ui.ctx(), &targets);
+    }
+
+    /// The Small bar: a canvas selection dropped on it becomes an entry, and a click inserts
+    /// the entry at the caret. Answers the entry cells for the toolbar's keyboard focus.
+    fn draw_small_bar(&mut self, ui: &mut egui::Ui, display: DisplaySize) -> Vec<ToolbarTarget> {
+        let report = draw_small_bar_contents(
+            ui,
+            &self.small_bar.entries,
+            &self.metrics,
+            &self.textures,
+            display,
+        );
+        let targets = report
+            .cells
+            .iter()
+            .map(|cell| ToolbarTarget {
+                id: cell.id,
+                rect: cell.rect,
+                action: ToolbarAction::Item,
+            })
+            .collect();
+        if let Some(math) = report.dropped {
+            self.small_bar.add(&math);
+            match self.small_bar.save() {
+                Ok(()) => self.report("已把选区加入小条".to_owned()),
+                Err(message) => self.fail(format!("小条保存失败：{message}")),
+            }
+        }
+        if let Some(index) = report.clicked {
+            if let Some(entry) = self.small_bar.entries.get(index) {
+                small_bar::insert_entry(&mut self.editor, entry);
+                self.dirty = true;
+                self.report("已插入小条条目".to_owned());
+            }
+        }
+        targets
     }
 
     /// One palette button with its popup grid, reporting the entry chosen in it and the entry
@@ -2842,23 +2895,10 @@ impl App {
         anchors: &[RowAnchor],
         color: Color32,
     ) {
-        let Some((start, end)) = self.editor.selection() else {
-            return;
-        };
-        let cursor = self.editor.cursor();
-        let Some(anchor) = anchors.iter().find(|anchor| anchor.path == cursor.path) else {
-            return;
-        };
-        let last = anchor.offsets.len().saturating_sub(1);
-        let x0 = origin.x + (anchor.origin.0 + anchor.offsets[start.min(last)]) as f32;
-        let x1 = origin.x + (anchor.origin.0 + anchor.offsets[end.min(last)]) as f32;
-        let baseline = origin.y + anchor.origin.1 as f32;
         let size = self.canvas_style().size as f32;
-        let span = Rect::from_min_max(
-            Pos2::new(x0, baseline - size * 0.85),
-            Pos2::new(x1, baseline + size * 0.25),
-        );
-        painter.rect_filled(span, 2.0, color);
+        if let Some(span) = selection_span(&self.editor, anchors, origin, size) {
+            painter.rect_filled(span, 2.0, color);
+        }
     }
 
     /// Modal asking whether to discard unsaved changes; shown when a close was cancelled.
@@ -4005,76 +4045,106 @@ impl eframe::App for App {
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
-            // The canvas is all this panel holds: the settings are in the Style and Size
-            // menus, the LaTeX input is the file hand-off (the add-in) or the clipboard, and
-            // failures speak in the status bar.
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                let (rect, response) =
-                    ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-                let painter = ui.painter_at(rect);
-                // The equation area is a white sheet set into the grey frame, with a sunken
-                // edge: grey everywhere except where the ink goes.
-                painter.rect_filled(rect, 0.0, MT_PAPER);
-                paint_bevel(&painter, rect, MT_SHADOW, MT_LIGHT);
-                // The ruler takes the top edge of the canvas; the equation is drawn in what is
-                // left, so the two never sit on top of one another.
-                let plot = canvas_plot(rect, self.show_ruler);
-                if self.show_ruler {
-                    draw_ruler(&painter, rect, ui.visuals(), self.ruler_unit, self.zoom);
-                }
-                let color = self.ink;
-                let (boxes, anchors) = self.geometry();
-                let origin = canvas_origin(plot, boxes.height() as f32);
-                if self.show_nesting {
-                    draw_nesting(&painter, &anchors, origin);
-                }
-                self.draw_selection(&painter, origin, &anchors, ui.visuals().selection.bg_fill);
-                draw_boxes(
-                    &painter,
-                    &boxes,
-                    origin,
-                    &self.metrics,
-                    color,
-                    &self.textures,
-                );
-                if self.show_all {
-                    draw_show_all(
-                        &painter,
-                        self.editor.math(),
-                        &anchors,
-                        origin,
-                        self.canvas_style().size as f32,
-                    );
-                }
-                self.draw_caret(&painter, origin, &anchors, color);
+            self.draw_canvas(ui);
+        });
+    }
+}
 
-                let phase = if response.drag_started() {
-                    Some(PointerPhase::Press)
-                } else if response.dragged() {
-                    Some(PointerPhase::Drag)
-                } else if response.clicked() {
-                    Some(PointerPhase::Click)
-                } else {
-                    None
-                };
-                if let Some(phase) = phase {
+impl App {
+    /// The canvas: the equation sheet, its pointer gestures and the key handling that goes
+    /// with it.
+    fn draw_canvas(&mut self, ui: &mut egui::Ui) {
+        // The canvas is all this panel holds: the settings are in the Style and Size
+        // menus, the LaTeX input is the file hand-off (the add-in) or the clipboard, and
+        // failures speak in the status bar.
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            let (rect, response) =
+                ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+            let painter = ui.painter_at(rect);
+            // The equation area is a white sheet set into the grey frame, with a sunken
+            // edge: grey everywhere except where the ink goes.
+            painter.rect_filled(rect, 0.0, MT_PAPER);
+            paint_bevel(&painter, rect, MT_SHADOW, MT_LIGHT);
+            // The ruler takes the top edge of the canvas; the equation is drawn in what is
+            // left, so the two never sit on top of one another.
+            let plot = canvas_plot(rect, self.show_ruler);
+            if self.show_ruler {
+                draw_ruler(&painter, rect, ui.visuals(), self.ruler_unit, self.zoom);
+            }
+            let color = self.ink;
+            let (boxes, anchors) = self.geometry();
+            let origin = canvas_origin(plot, boxes.height() as f32);
+            if self.show_nesting {
+                draw_nesting(&painter, &anchors, origin);
+            }
+            self.draw_selection(&painter, origin, &anchors, ui.visuals().selection.bg_fill);
+            draw_boxes(
+                &painter,
+                &boxes,
+                origin,
+                &self.metrics,
+                color,
+                &self.textures,
+            );
+            if self.show_all {
+                draw_show_all(
+                    &painter,
+                    self.editor.math(),
+                    &anchors,
+                    origin,
+                    self.canvas_style().size as f32,
+                );
+            }
+            self.draw_caret(&painter, origin, &anchors, color);
+
+            let phase = if response.drag_started() {
+                Some(PointerPhase::Press)
+            } else if response.dragged() {
+                Some(PointerPhase::Drag)
+            } else if response.clicked() {
+                Some(PointerPhase::Click)
+            } else {
+                None
+            };
+            // A drag that starts on the current selection carries it to the Small bar
+            // instead of re-anchoring; until the button comes up, the canvas leaves the
+            // selection alone so the carried items are the ones the user saw.
+            let carrying = egui::DragAndDrop::has_payload_of_type::<DraggedSelection>(ui.ctx());
+            if let Some(phase) = phase {
+                let carried = phase == PointerPhase::Press
+                    && ui
+                        .input(|input| input.pointer.press_origin())
+                        .and_then(|press| {
+                            selection_at_press(
+                                &self.editor,
+                                &anchors,
+                                origin,
+                                self.canvas_style().size as f32,
+                                press,
+                            )
+                        })
+                        .map(|math| {
+                            egui::DragAndDrop::set_payload(ui.ctx(), DraggedSelection { math });
+                        })
+                        .is_some();
+                if !carrying && !carried {
                     if let Some(point) = response.interact_pointer_pos() {
                         apply_pointer(&mut self.editor, &anchors, origin, point, phase);
                     }
                 }
-                // A library entry dragged onto the canvas inserts where it lands.
-                if let Some(entry) = egui::DragAndDrop::payload::<library::LibraryEntry>(ui.ctx()) {
-                    if ui.input(|state| state.pointer.any_released()) {
-                        if response.hovered() {
-                            self.insert_entry(&entry);
-                        }
-                        egui::DragAndDrop::clear_payload(ui.ctx());
+            }
+            // A library entry dragged onto the canvas inserts where it lands.
+            if let Some(entry) = egui::DragAndDrop::payload::<library::LibraryEntry>(ui.ctx()) {
+                if ui.input(|state| state.pointer.any_released()) {
+                    if response.hovered() {
+                        self.insert_entry(&entry);
                     }
+                    egui::DragAndDrop::clear_payload(ui.ctx());
                 }
-            });
-
-            self.handle_keys(ui.ctx());
+            }
         });
+
+        self.handle_keys(ui.ctx());
     }
 }
 
@@ -4714,6 +4784,104 @@ fn space_label_font(display: DisplaySize) -> FontId {
     FontId::new(scaled(11.0, display), FontFamily::Proportional)
 }
 
+/// A canvas selection being carried to the Small bar.
+#[derive(Clone, Debug)]
+struct DraggedSelection {
+    math: mt_core::Math,
+}
+
+/// What one frame of the Small bar reports.
+struct SmallBarReport {
+    /// The rectangle the bar occupied this frame; only the frame-level tests read it.
+    #[cfg(test)]
+    rect: Rect,
+    /// A selection is being carried over the bar; the editor paints the highlight from the
+    /// same value, and only the frame-level tests read it back.
+    #[cfg(test)]
+    hovered: bool,
+    /// The selection released on the bar.
+    dropped: Option<mt_core::Math>,
+    /// The entry clicked, as an index into the bar's entries.
+    clicked: Option<usize>,
+    /// The entry cells, for the toolbar's keyboard focus.
+    cells: Vec<PaletteCell>,
+}
+
+/// Draw the Small bar: one row of entry cells on a sunken band, empty until a selection is
+/// dropped on it. Reports the entry clicked, the selection released on the bar, and whether a
+/// carried selection is over it.
+fn draw_small_bar_contents(
+    ui: &mut egui::Ui,
+    entries: &[small_bar::SmallBarEntry],
+    metrics: &FaceMetrics,
+    textures: &std::cell::RefCell<GlyphTextureRegistry>,
+    display: DisplaySize,
+) -> SmallBarReport {
+    let cell = PALETTE_CELL * display.scale();
+    let margin = scaled(4.0, display) as i8;
+    let mut clicked = None;
+    let mut cells = Vec::new();
+    let frame = egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(Stroke::new(1.0, MT_SHADOW))
+        .inner_margin(egui::Margin::symmetric(margin, margin))
+        .show(ui, |ui| {
+            ui.set_min_size(egui::vec2(ui.available_width(), cell.y));
+            if entries.is_empty() {
+                ui.weak("把选区拖到这里添加条目");
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (index, entry) in entries.iter().enumerate() {
+                    let (rect, response) = ui.allocate_exact_size(cell, Sense::click());
+                    let visuals = ui.style().interact(&response);
+                    ui.painter().rect_filled(rect, 2.0, visuals.weak_bg_fill);
+                    let painter = ui.painter().with_clip_rect(rect.shrink(1.0));
+                    draw_math_preview(
+                        &painter,
+                        rect.shrink(2.0),
+                        &entry.math,
+                        metrics,
+                        visuals.text_color(),
+                        textures,
+                    );
+                    if response.has_focus() {
+                        paint_focus_ring(ui.painter(), rect);
+                    }
+                    if response.clicked() {
+                        clicked = Some(index);
+                    }
+                    cells.push(PaletteCell {
+                        id: response.id,
+                        rect,
+                    });
+                }
+            });
+        });
+    let response = frame.response;
+    let hovered = response.dnd_hover_payload::<DraggedSelection>().is_some();
+    let dropped = response
+        .dnd_release_payload::<DraggedSelection>()
+        .map(|dragged| dragged.math.clone());
+    if hovered {
+        ui.painter().rect_stroke(
+            response.rect,
+            0.0,
+            Stroke::new(2.0, MT_NAVY),
+            egui::StrokeKind::Inside,
+        );
+    }
+    SmallBarReport {
+        #[cfg(test)]
+        rect: response.rect,
+        #[cfg(test)]
+        hovered,
+        dropped,
+        clicked,
+        cells,
+    }
+}
+
 fn draw_palette_item(
     painter: &egui::Painter,
     cell: egui::Rect,
@@ -4732,24 +4900,7 @@ fn draw_palette_item(
         }
         PaletteItem::Template(template) => {
             let math = mt_core::Math::new(template.build().0);
-            // A template is laid out once at a probe size and then again at the size that makes
-            // it fit the cell, so narrow cells get a smaller preview instead of a clipped one.
-            let probe_size = 12.0;
-            let probe = layout(&math, metrics, &LayoutStyle::display(probe_size));
-            let ink_width = probe.width().max(0.01);
-            let ink_height = (probe.height() + probe.depth()).max(0.01);
-            let room = egui::vec2(cell.width() - 4.0, cell.height() - 4.0);
-            let scale = f64::min(
-                f64::from(room.x) / ink_width,
-                f64::from(room.y) / ink_height,
-            );
-            let size = (probe_size * scale).clamp(3.0, 64.0);
-            let boxes = layout(&math, metrics, &LayoutStyle::display(size));
-            let origin = Pos2::new(
-                center.x - boxes.width() as f32 / 2.0,
-                center.y + ((boxes.height() - boxes.depth()) / 2.0) as f32,
-            );
-            draw_boxes(painter, &boxes, origin, metrics, color, textures);
+            draw_math_preview(painter, cell, &math, metrics, color, textures);
         }
         PaletteItem::Space(_) | PaletteItem::Align => {
             painter.text(
@@ -4761,6 +4912,36 @@ fn draw_palette_item(
             );
         }
     }
+}
+
+/// Draw `math` centred in `cell`, scaled so its ink fits. A formula is laid out once at a
+/// probe size and again at the size that makes it fit, so a wide expression gets a smaller
+/// preview instead of a clipped one.
+fn draw_math_preview(
+    painter: &egui::Painter,
+    cell: egui::Rect,
+    math: &mt_core::Math,
+    metrics: &FaceMetrics,
+    color: egui::Color32,
+    textures: &std::cell::RefCell<GlyphTextureRegistry>,
+) {
+    let center = cell.center();
+    let probe_size = 12.0;
+    let probe = layout(math, metrics, &LayoutStyle::display(probe_size));
+    let ink_width = probe.width().max(0.01);
+    let ink_height = (probe.height() + probe.depth()).max(0.01);
+    let room = egui::vec2(cell.width() - 4.0, cell.height() - 4.0);
+    let scale = f64::min(
+        f64::from(room.x) / ink_width,
+        f64::from(room.y) / ink_height,
+    );
+    let size = (probe_size * scale).clamp(3.0, 64.0);
+    let boxes = layout(math, metrics, &LayoutStyle::display(size));
+    let origin = Pos2::new(
+        center.x - boxes.width() as f32 / 2.0,
+        center.y + ((boxes.height() - boxes.depth()) / 2.0) as f32,
+    );
+    draw_boxes(painter, &boxes, origin, metrics, color, textures);
 }
 
 /// Room one popup grid wraps at; wide palettes flow onto extra lines inside it. Kept wide
@@ -4855,6 +5036,8 @@ struct ToolbarTargets {
     tabs: Vec<ToolbarTarget>,
     /// The entries of the shown category bar.
     category: Vec<ToolbarTarget>,
+    /// The entries of the Small bar.
+    small_bar: Vec<ToolbarTarget>,
     /// The open popup, when one is open.
     popup: Option<PopupTargets>,
 }
@@ -4891,6 +5074,9 @@ impl ToolbarTargets {
         }
         if let Some(index) = find(&self.category) {
             return Some((ToolbarArea::Cells(&self.category), index));
+        }
+        if let Some(index) = find(&self.small_bar) {
+            return Some((ToolbarArea::Cells(&self.small_bar), index));
         }
         self.popup.as_ref().and_then(|popup| {
             find(&popup.cells).map(|index| (ToolbarArea::Cells(&popup.cells), index))
@@ -5164,6 +5350,36 @@ fn apply_pointer(
             false
         }
     }
+}
+
+/// The rectangle the canvas selection covers, when a selection exists.
+fn selection_span(editor: &Editor, anchors: &[RowAnchor], origin: Pos2, size: f32) -> Option<Rect> {
+    let (start, end) = editor.selection()?;
+    let cursor = editor.cursor();
+    let anchor = anchors.iter().find(|anchor| anchor.path == cursor.path)?;
+    let last = anchor.offsets.len().saturating_sub(1);
+    let x0 = origin.x + (anchor.origin.0 + anchor.offsets[start.min(last)]) as f32;
+    let x1 = origin.x + (anchor.origin.0 + anchor.offsets[end.min(last)]) as f32;
+    let baseline = origin.y + anchor.origin.1 as f32;
+    Some(Rect::from_min_max(
+        Pos2::new(x0, baseline - size * 0.85),
+        Pos2::new(x1, baseline + size * 0.25),
+    ))
+}
+
+/// The selection a drag starting at `press` carries to the Small bar, when the press lands
+/// on the current selection.
+fn selection_at_press(
+    editor: &Editor,
+    anchors: &[RowAnchor],
+    origin: Pos2,
+    size: f32,
+    press: Pos2,
+) -> Option<mt_core::Math> {
+    let span = selection_span(editor, anchors, origin, size)?;
+    span.contains(press)
+        .then(|| editor.selected_math())
+        .flatten()
 }
 
 /// Explicit font of a node, when it carries one.
@@ -6356,6 +6572,55 @@ mod tests {
     }
 
     #[test]
+    fn a_press_inside_the_selection_offers_it_for_the_small_bar() {
+        let (mut editor, anchors, point) = drag_fixture();
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            point(0),
+            PointerPhase::Press,
+        );
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            point(2),
+            PointerPhase::Drag,
+        );
+        let (start, end) = editor.selection().expect("the drag selects");
+        let size = 18.0;
+        let span =
+            selection_span(&editor, &anchors, Pos2::ZERO, size).expect("a selection has a span");
+        assert!(
+            span.contains(point(start)),
+            "the span covers the first item"
+        );
+        assert!(
+            !span.contains(point(end)),
+            "the span ends where the selection ends"
+        );
+        let carried = selection_at_press(&editor, &anchors, Pos2::ZERO, size, point(start))
+            .expect("a press on the selection carries it");
+        assert_eq!(
+            carried.body.slot_count(),
+            end - start,
+            "the carried formula holds the selected items"
+        );
+        assert!(
+            selection_at_press(
+                &editor,
+                &anchors,
+                Pos2::ZERO,
+                size,
+                Pos2::new(9000.0, 9000.0)
+            )
+            .is_none(),
+            "a press off the selection carries nothing"
+        );
+    }
+
+    #[test]
     fn clicking_blank_canvas_drops_the_selection_without_moving_the_caret() {
         let (mut editor, anchors, point) = drag_fixture();
         apply_pointer(
@@ -7382,6 +7647,7 @@ mod test_support {
                 path: library::default_path(),
                 ..Default::default()
             },
+            small_bar: small_bar::SmallBar::default(),
             library_name: String::new(),
             library_query: String::new(),
             preset_path: "preset.ini".to_owned(),
@@ -7904,6 +8170,463 @@ mod toolbar_tests {
         );
     }
 
+    /// Run one frame of the Small bar alone and report what it found.
+    fn small_bar_frame(
+        ctx: &egui::Context,
+        entries: &[small_bar::SmallBarEntry],
+        metrics: &FaceMetrics,
+        textures: &std::cell::RefCell<GlyphTextureRegistry>,
+        events: Vec<egui::Event>,
+    ) -> SmallBarReport {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut report = None;
+        let output = ctx.run_ui(input, |ui| {
+            report = Some(draw_small_bar_contents(
+                ui,
+                entries,
+                metrics,
+                textures,
+                DisplaySize::Medium,
+            ));
+        });
+        output.drop_without_applying_deltas();
+        report.expect("the bar reports every frame")
+    }
+
+    #[test]
+    fn carrying_a_selection_over_the_small_bar_marks_it_as_the_target() {
+        let ctx = headless_context();
+        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("font parses");
+        let textures = std::cell::RefCell::new(GlyphTextureRegistry::default());
+        let entries: Vec<small_bar::SmallBarEntry> = Vec::new();
+        let first = small_bar_frame(&ctx, &entries, &metrics, &textures, Vec::new());
+        let inside = first.rect.center();
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            DraggedSelection {
+                math: mt_tex::parse("x").expect("parses"),
+            },
+        );
+        let over = small_bar_frame(
+            &ctx,
+            &entries,
+            &metrics,
+            &textures,
+            vec![egui::Event::PointerMoved(inside)],
+        );
+        assert!(
+            over.hovered,
+            "a carried selection over the bar marks the target"
+        );
+        let away = small_bar_frame(
+            &ctx,
+            &entries,
+            &metrics,
+            &textures,
+            vec![egui::Event::PointerMoved(Pos2::new(
+                first.rect.right() + 100.0,
+                inside.y,
+            ))],
+        );
+        assert!(
+            !away.hovered,
+            "the highlight follows the pointer off the bar"
+        );
+    }
+
+    #[test]
+    fn releasing_a_carried_selection_on_the_small_bar_reports_it() {
+        let ctx = headless_context();
+        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("font parses");
+        let textures = std::cell::RefCell::new(GlyphTextureRegistry::default());
+        let entries: Vec<small_bar::SmallBarEntry> = Vec::new();
+        let first = small_bar_frame(&ctx, &entries, &metrics, &textures, Vec::new());
+        let inside = first.rect.center();
+        let math = mt_tex::parse("\\frac{a}{b}").expect("parses");
+        egui::DragAndDrop::set_payload(&ctx, DraggedSelection { math: math.clone() });
+        small_bar_frame(
+            &ctx,
+            &entries,
+            &metrics,
+            &textures,
+            vec![
+                egui::Event::PointerMoved(inside),
+                egui::Event::PointerButton {
+                    pos: inside,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        let released = small_bar_frame(
+            &ctx,
+            &entries,
+            &metrics,
+            &textures,
+            vec![
+                egui::Event::PointerMoved(inside),
+                egui::Event::PointerButton {
+                    pos: inside,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        let dropped = released
+            .dropped
+            .expect("a release over the bar hands the selection back");
+        assert_eq!(mt_tex::to_latex(&dropped), mt_tex::to_latex(&math));
+    }
+
+    #[test]
+    fn releasing_a_carried_selection_off_the_small_bar_reports_nothing() {
+        let ctx = headless_context();
+        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("font parses");
+        let textures = std::cell::RefCell::new(GlyphTextureRegistry::default());
+        let entries: Vec<small_bar::SmallBarEntry> = Vec::new();
+        let first = small_bar_frame(&ctx, &entries, &metrics, &textures, Vec::new());
+        let outside = Pos2::new(first.rect.right() + 100.0, first.rect.center().y);
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            DraggedSelection {
+                math: mt_tex::parse("x").expect("parses"),
+            },
+        );
+        small_bar_frame(
+            &ctx,
+            &entries,
+            &metrics,
+            &textures,
+            vec![
+                egui::Event::PointerMoved(outside),
+                egui::Event::PointerButton {
+                    pos: outside,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        let released = small_bar_frame(
+            &ctx,
+            &entries,
+            &metrics,
+            &textures,
+            vec![
+                egui::Event::PointerMoved(outside),
+                egui::Event::PointerButton {
+                    pos: outside,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        assert!(
+            released.dropped.is_none(),
+            "a release off the bar adds nothing"
+        );
+    }
+
+    #[test]
+    fn clicking_a_small_bar_entry_reports_its_index() {
+        let ctx = headless_context();
+        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("font parses");
+        let textures = std::cell::RefCell::new(GlyphTextureRegistry::default());
+        let entries = [small_bar::SmallBarEntry {
+            latex: "x".to_owned(),
+            math: mt_tex::parse("x").expect("parses"),
+        }];
+        let first = small_bar_frame(&ctx, &entries, &metrics, &textures, Vec::new());
+        let cell =
+            first.rect.min + egui::vec2(4.0 + PALETTE_CELL.x / 2.0, first.rect.height() / 2.0);
+        small_bar_frame(
+            &ctx,
+            &entries,
+            &metrics,
+            &textures,
+            vec![
+                egui::Event::PointerMoved(cell),
+                egui::Event::PointerButton {
+                    pos: cell,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        let released = small_bar_frame(
+            &ctx,
+            &entries,
+            &metrics,
+            &textures,
+            vec![egui::Event::PointerButton {
+                pos: cell,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
+        assert_eq!(released.clicked, Some(0));
+    }
+
+    /// Run one frame of the editor's own Small bar and answer the rect it covered.
+    fn small_bar_app_frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>) -> Rect {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut rect = Rect::NOTHING;
+        let output = ctx.run_ui(input, |ui| {
+            let display = app.display_size;
+            app.draw_small_bar(ui, display);
+            rect = ui.min_rect();
+        });
+        output.drop_without_applying_deltas();
+        rect
+    }
+
+    #[test]
+    fn a_selection_dropped_on_the_small_bar_is_saved() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let path = std::env::temp_dir().join(format!(
+            "mathtype-rs-small-bar-drop-{}.txt",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        app.small_bar.path = path.clone();
+        let first = small_bar_app_frame(&ctx, &mut app, Vec::new());
+        let inside = first.center();
+        let math = mt_tex::parse("\\frac{a}{b}").expect("parses");
+        egui::DragAndDrop::set_payload(&ctx, DraggedSelection { math: math.clone() });
+        small_bar_app_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(inside),
+                egui::Event::PointerButton {
+                    pos: inside,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        small_bar_app_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(inside),
+                egui::Event::PointerButton {
+                    pos: inside,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        assert_eq!(app.small_bar.entries.len(), 1, "the drop becomes an entry");
+        assert_eq!(
+            mt_tex::to_latex(&app.small_bar.entries[0].math),
+            mt_tex::to_latex(&math),
+            "the entry carries the dropped selection"
+        );
+        let saved = std::fs::read_to_string(&path).expect("the bar saved the entry");
+        assert!(
+            saved.contains("\\frac{a}{b}"),
+            "the saved file holds the expression: {saved}"
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn clicking_a_small_bar_entry_inserts_it_and_marks_the_equation_dirty() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.small_bar.entries.push(small_bar::SmallBarEntry {
+            latex: "\\frac{a}{b}".to_owned(),
+            math: mt_tex::parse("\\frac{a}{b}").expect("parses"),
+        });
+        let first = small_bar_app_frame(&ctx, &mut app, Vec::new());
+        assert!(!app.dirty, "the fresh editor is clean");
+        let cell = first.min + egui::vec2(4.0 + PALETTE_CELL.x / 2.0, first.height() / 2.0);
+        small_bar_app_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(cell),
+                egui::Event::PointerButton {
+                    pos: cell,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        small_bar_app_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: cell,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
+        let mut found = false;
+        app.editor
+            .math()
+            .body
+            .walk(&mut |node| found |= matches!(node, mt_core::Node::Frac(_)));
+        assert!(found, "the clicked entry's fraction lands at the caret");
+        assert!(app.dirty, "inserting marks the equation as changed");
+    }
+
+    /// Run one frame of the whole window's toolbar and canvas, answering the shapes painted
+    /// and the rectangle the canvas occupied.
+    fn window_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> (Vec<egui::epaint::ClippedShape>, Rect) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut canvas_rect = Rect::NOTHING;
+        let output = ctx.run_ui(input, |ui| {
+            egui::Panel::top("toolbar").show(ui, |ui| app.draw_toolbar(ui));
+            egui::CentralPanel::default().show(ui, |ui| {
+                canvas_rect = ui.available_rect_before_wrap();
+                app.draw_canvas(ui);
+            });
+        });
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, canvas_rect)
+    }
+
+    #[test]
+    fn a_canvas_drag_carries_the_selection_onto_a_non_empty_small_bar() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let path = std::env::temp_dir().join(format!(
+            "mathtype-rs-small-bar-canvas-drag-{}.txt",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        app.small_bar.path = path.clone();
+        app.editor = Editor::from_math(mt_tex::parse("ab+cd").expect("parses"));
+        app.editor.set_cursor(Cursor {
+            path: mt_core::Path::root(),
+            index: 0,
+        });
+        app.editor.select_to(Cursor {
+            path: mt_core::Path::root(),
+            index: 2,
+        });
+        assert_eq!(app.editor.selection(), Some((0, 2)));
+        // Settle the toolbar while the bar is empty, and locate it by its drop hint.
+        let mut shapes = Vec::new();
+        let mut canvas_rect = Rect::NOTHING;
+        for _ in 0..4 {
+            let (painted, rect) = window_frame(&ctx, &mut app, Vec::new());
+            shapes = painted;
+            canvas_rect = rect;
+        }
+        let (_, hint) = text_rects(&shapes, |text| text == "把选区拖到这里添加条目")
+            .into_iter()
+            .next()
+            .expect("the empty bar invites a drop");
+        let target = Pos2::new(hint.left() + PALETTE_CELL.x / 2.0, hint.center().y);
+        app.small_bar.entries.push(small_bar::SmallBarEntry {
+            latex: "x^2".to_owned(),
+            math: mt_tex::parse("x^2").expect("parses"),
+        });
+        let (boxes, anchors) = app.geometry();
+        let plot = canvas_plot(canvas_rect, app.show_ruler);
+        let origin = canvas_origin(plot, boxes.height() as f32);
+        let root = anchors
+            .iter()
+            .find(|anchor| anchor.path == mt_core::Path::root())
+            .expect("the equation's root row is anchored")
+            .clone();
+        let press = Pos2::new(
+            origin.x + (root.origin.0 + (root.offsets[0] + root.offsets[1]) / 2.0) as f32,
+            origin.y + root.origin.1 as f32,
+        );
+        // Press on the selection, then move past the click threshold to start the drag.
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(press),
+                egui::Event::PointerButton {
+                    pos: press,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(Pos2::new(
+                press.x + 12.0,
+                press.y,
+            ))],
+        );
+        assert!(
+            egui::DragAndDrop::has_payload_of_type::<DraggedSelection>(&ctx),
+            "a drag that starts inside the selection carries it"
+        );
+        // Drop on the existing entry's cell, which is an interactive widget inside the bar.
+        window_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(target)]);
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(target),
+                egui::Event::PointerButton {
+                    pos: target,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        assert_eq!(
+            app.small_bar.entries.len(),
+            2,
+            "the drop appends after the existing entry"
+        );
+        assert_eq!(app.small_bar.entries[0].latex, "x^2");
+        let expected = mt_tex::to_latex(&mt_tex::parse("ab").expect("parses"));
+        assert_eq!(app.small_bar.entries[1].latex, expected);
+        assert_eq!(
+            app.editor.selection(),
+            Some((0, 2)),
+            "the carried selection keeps its exact range"
+        );
+        let saved = std::fs::read_to_string(&path).expect("the bar saved the entries");
+        let lines: Vec<&str> = saved
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect();
+        assert_eq!(lines, ["x^2", expected.as_str()]);
+        std::fs::remove_file(&path).ok();
+    }
+
     /// The toolbar palette button under `pos`: the narrowest Background widget one preview
     /// cell tall that contains the point. The row around the buttons is the same height.
     fn palette_button_rect(ctx: &egui::Context, pos: Pos2) -> Option<Rect> {
@@ -8136,6 +8859,35 @@ mod toolbar_tests {
         assert!(
             matches!(row.as_slice(), [mt_core::Node::Frac(frac)] if frac.kind == mt_core::FracKind::Bar),
             "F8 then Enter inserts the Algebra bar once: {row:?}"
+        );
+    }
+
+    #[test]
+    fn f7_then_enter_inserts_the_first_small_bar_entry() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.small_bar.entries.push(small_bar::SmallBarEntry {
+            latex: "x^2".to_owned(),
+            math: mt_tex::parse("x^2").expect("parses"),
+        });
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F7, egui::Modifiers::NONE);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert_eq!(
+            focus_rings(&shapes),
+            1,
+            "F7 puts the focus ring on the first Small bar entry"
+        );
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let mut found = false;
+        app.editor.math().body.walk(&mut |node| {
+            found |= matches!(node, mt_core::Node::Char(ch) if ch.ch == 'x');
+        });
+        assert!(found, "Enter inserts the focused Small bar entry");
+        assert!(
+            !app.toolbar_has_focus,
+            "inserting hands the keyboard back to the equation"
         );
     }
 
