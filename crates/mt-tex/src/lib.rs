@@ -19,6 +19,15 @@ pub use parse::{ParseError, parse};
 
 use mt_core::{Math, MathStyle, Node};
 
+/// The function names the LaTeX writer recognises as named operators, in table order.
+///
+/// The editor draws its factory list of automatically recognised functions from here, so a name
+/// the writer turns into a macro and a name typing sets in the function style come from one
+/// table.
+pub fn named_operators() -> impl Iterator<Item = &'static str> {
+    symbols::NAMED_OPS.iter().map(|(name, _)| *name)
+}
+
 /// Serialise a whole equation to LaTeX.
 ///
 /// Equations that are not at full size are wrapped in `$...$`; full size equations are emitted

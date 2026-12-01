@@ -19,6 +19,7 @@ mod numbering;
 mod palette_sheet;
 mod recent;
 mod serve;
+mod settings;
 mod small_bar;
 
 use std::sync::Arc;
@@ -278,7 +279,11 @@ fn main() -> eframe::Result<()> {
                 std::process::exit(2);
             }
         };
-        if let Err(error) = clipboard::copy(&math) {
+        if let Err(error) = clipboard::copy(
+            &math,
+            &mt_mtef::default_preferences(),
+            settings::ClipboardFormats::all(),
+        ) {
             eprintln!("{error}");
             std::process::exit(2);
         }
@@ -901,11 +906,13 @@ pub(crate) fn write_emf(math: &mt_core::Math, style: &LayoutStyle) -> Vec<u8> {
 }
 
 /// The bytes a save writes for `math`: the format it came in, or a MathType object for an
-/// equation composed here.
+/// equation composed here. `preferences` is the current equation's preference table, which
+/// every MTEF write declares.
 fn equation_save_bytes(
     math: &mt_core::Math,
     shape: &SaveShape,
     original_object: Option<&[u8]>,
+    preferences: &mt_mtef::Preferences,
 ) -> Vec<u8> {
     match shape {
         SaveShape::File {
@@ -923,14 +930,9 @@ fn equation_save_bytes(
         SaveShape::File {
             format: Format::Mtef,
             compound,
-            preferences,
+            ..
         } => {
-            let stream = mt_mtef::write_with_preferences(
-                math,
-                preferences
-                    .as_ref()
-                    .unwrap_or(&mt_mtef::default_preferences()),
-            );
+            let stream = mt_mtef::write_with_preferences(math, preferences);
             if *compound {
                 match original_object {
                     Some(ole) => mt_mtef::ole::write_into_ole(ole, &stream)
@@ -947,41 +949,74 @@ fn equation_save_bytes(
             ..
         }
         | SaveShape::New => {
-            let stream = mt_mtef::write(math);
+            let stream = mt_mtef::write_with_preferences(math, preferences);
             mt_mtef::ole::create_ole(&stream).unwrap_or(stream)
         }
     }
+}
+
+/// MathType's factory equation preferences: the table "restore factory settings" installs and
+/// the one new equations start from when no preference file exists. The built-in 默认 preset is
+/// a different table, tuned for this editor's own default.
+fn factory_preset() -> StylePreset {
+    StylePreset {
+        name: "工厂设置".to_owned(),
+        ..StylePreset::default()
+    }
+}
+
+/// The equation preferences new equations start with, read from `path`.
+///
+/// A missing file gives the factory table, the same one "restore factory settings" installs. A
+/// file that cannot be read or parsed gives that table and a message for the status bar.
+fn load_new_equation(path: &std::path::Path) -> (StylePreset, Option<String>) {
+    match std::fs::read_to_string(path) {
+        Ok(text) => match mt_style_preset::parse(&text) {
+            Ok(preset) => (preset, None),
+            Err(error) => (
+                factory_preset(),
+                Some(format!("新公式偏好无法读取：{error}")),
+            ),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (factory_preset(), None),
+        Err(error) => (
+            factory_preset(),
+            Some(format!("新公式偏好无法读取：{error}")),
+        ),
+    }
+}
+
+/// The preferences a stream declares, when it declares any. A stream written before it carried
+/// preferences reads back with an empty table, which is not a preference the author set.
+fn declared_preferences(parsed: mt_mtef::Parsed) -> Option<mt_mtef::Preferences> {
+    let preferences = parsed.header.preferences;
+    let declared = !preferences.sizes.is_empty()
+        || !preferences.spaces.is_empty()
+        || !preferences.styles.is_empty();
+    declared.then_some(preferences)
 }
 
 /// How `bytes` (already known to be `format`) should be written back.
 fn save_shape_of(bytes: &[u8], format: Format) -> SaveShape {
     match format {
         Format::Mtef => {
-            // A real object is a compound file around the stream; both keep the stream's own
-            // preferences so a save does not silently reset them.
-            match mt_mtef::ole::read_from_ole(bytes) {
-                Ok(Some(stream)) => SaveShape::File {
-                    format: Format::Mtef,
-                    compound: true,
-                    preferences: mt_mtef::read(&stream)
-                        .ok()
-                        .map(|parsed| parsed.header.preferences),
-                },
-                _ => SaveShape::File {
-                    format: Format::Mtef,
-                    compound: false,
-                    preferences: mt_mtef::read(bytes)
-                        .ok()
-                        .map(|parsed| parsed.header.preferences),
-                },
+            // A real object is a compound file around the stream.
+            let compound = matches!(mt_mtef::ole::read_from_ole(bytes), Ok(Some(_)));
+            SaveShape::File {
+                format: Format::Mtef,
+                compound,
             }
         }
         format => SaveShape::File {
             format,
             compound: false,
-            preferences: None,
         },
     }
+}
+
+/// The preferences a stream at `data` declares, for a load to adopt.
+fn stream_preferences(data: &[u8]) -> Option<mt_mtef::Preferences> {
+    mt_mtef::read(data).ok().and_then(declared_preferences)
 }
 
 fn execute(job: Job) -> Result<(), String> {
@@ -1055,8 +1090,37 @@ struct App {
     style: LayoutStyle,
     /// The presets on offer: the built-ins plus any imported from files.
     presets: Vec<StylePreset>,
-    /// Which entry of `presets` the style comes from.
-    preset_index: usize,
+    /// The current equation's preferences.
+    current: StylePreset,
+    /// The preferences new equations start with, as last saved.
+    new_equation: StylePreset,
+    /// The preference table a loaded stream declared, kept whole so an untouched save writes it
+    /// back even where a style preset does not model an entry.
+    current_stream_preferences: Option<mt_mtef::Preferences>,
+    /// True once the current preferences have been changed here, so a save writes them, and
+    /// false while a loaded stream's own preferences still stand.
+    preferences_changed: bool,
+    /// The saved preferences outside the equation itself.
+    settings: settings::Settings,
+    /// Where `settings` is stored. Empty in tests that do not touch disk.
+    settings_path: std::path::PathBuf,
+    /// Where the preferences new equations start with are stored. Empty in tests.
+    new_equation_path: std::path::PathBuf,
+    /// The open page of the settings dialog, when it is up.
+    settings_page: Option<SettingsPage>,
+    /// The name the Functions Recognized page will add.
+    function_input: String,
+    /// Why the last function name was refused, if it was.
+    function_message: Option<String>,
+    /// Why the last clipboard choice was refused, if it was.
+    clipboard_message: Option<String>,
+    /// True while the formula-preference load dialog is up.
+    preset_load_dialog: bool,
+    preset_load_path: String,
+    preset_load_use_for_new: bool,
+    /// True while the formula-preference save dialog is up.
+    preset_save_dialog: bool,
+    preset_save_path: String,
     /// Whether the style/library side panel is open; closed by default so the canvas has the room.
     show_side_panel: bool,
     /// Whether the toolbar shows its two palette button rows.
@@ -1242,11 +1306,7 @@ impl SaveFormat {
             SaveFormat::MathMl => (Format::MathMl, false),
             SaveFormat::Omml => (Format::Omml, false),
         };
-        SaveShape::File {
-            format,
-            compound,
-            preferences: None,
-        }
+        SaveShape::File { format, compound }
     }
 }
 
@@ -1263,8 +1323,6 @@ enum SaveShape {
         format: Format,
         /// The stream came inside a compound file, which is rewritten around it.
         compound: bool,
-        /// Preferences recovered from the stream, written back into it.
-        preferences: Option<mt_mtef::Preferences>,
     },
 }
 
@@ -1467,6 +1525,14 @@ enum DefineTab {
     OtherStyle,
 }
 
+/// The pages of the settings dialog. The keyboard page arrives with #200, after #182.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsPage {
+    Functions,
+    Workspace,
+    Clipboard,
+}
+
 /// A size the define dialog edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SizeField {
@@ -1536,7 +1602,22 @@ impl App {
         // shapes from the same faces.
         let metrics = FaceMetrics::load();
         let presets = mt_style_preset::builtins().to_vec();
-        let style = presets[0].layout_style();
+        let mut startup_failures = Vec::new();
+        let settings_path = settings::default_path();
+        let settings = settings::Settings::load(&settings_path).unwrap_or_else(|error| {
+            startup_failures.push(format!("设置无法读取：{error}"));
+            settings::Settings::default()
+        });
+        let new_equation_path = settings::new_equation_path();
+        let (new_equation, new_equation_failure) = load_new_equation(&new_equation_path);
+        if let Some(failure) = new_equation_failure {
+            startup_failures.push(failure);
+        }
+        let current = new_equation.clone();
+        let style = current.layout_style();
+        let mut editor = Editor::new();
+        editor.set_recognized_functions(settings.functions.clone());
+        editor.set_typing_font(current.styles.variable);
         let library = library::Library::load_default().unwrap_or_else(|error| {
             let empty = library::Library {
                 path: library::default_path(),
@@ -1547,12 +1628,38 @@ impl App {
         });
         let library_path = library.path.display().to_string();
         let (small_bar, small_bar_report) = small_bar::SmallBar::load_default();
+        let message = if startup_failures.is_empty() {
+            small_bar_report.message().map(|text| StatusMessage {
+                text,
+                kind: MessageKind::Failure,
+            })
+        } else {
+            Some(StatusMessage {
+                text: startup_failures.join("\n"),
+                kind: MessageKind::Failure,
+            })
+        };
         Self {
-            editor: Editor::new(),
+            editor,
             metrics,
             style,
             presets,
-            preset_index: 0,
+            current,
+            new_equation,
+            current_stream_preferences: None,
+            preferences_changed: false,
+            settings,
+            settings_path,
+            new_equation_path,
+            settings_page: None,
+            function_input: String::new(),
+            function_message: None,
+            clipboard_message: None,
+            preset_load_dialog: false,
+            preset_load_path: String::new(),
+            preset_load_use_for_new: true,
+            preset_save_dialog: false,
+            preset_save_path: String::new(),
             show_side_panel: false,
             show_symbol_row: true,
             show_template_row: true,
@@ -1575,10 +1682,7 @@ impl App {
             ruler_unit: RulerUnit::Point,
             ink: cc.egui_ctx.global_style().visuals.text_color(),
             textures: std::cell::RefCell::default(),
-            message: small_bar_report.message().map(|text| StatusMessage {
-                text,
-                kind: MessageKind::Failure,
-            }),
+            message,
             hover_hint: None,
             toolbar_has_focus: false,
             last_toolbar_focus: None,
@@ -1647,10 +1751,29 @@ impl App {
         let (format, data) = equation_file(&bytes);
         let math = read_math(&data, format)
             .map_err(|message| format!("{} 无法解析：{message}", path.display()))?;
+        // The editor takes the equation first: setting it also resets its typing state, so the
+        // adopted preferences below must come after it.
+        self.editor.set_math(math);
         self.save_shape = save_shape_of(&bytes, format);
+        // The equation's own preferences come with its stream, so the canvas typesets it the
+        // way it was saved and an untouched save writes them back unchanged.
+        let preferences = (format == Format::Mtef)
+            .then(|| stream_preferences(&data))
+            .flatten();
+        match preferences {
+            Some(preferences) => {
+                let preset = mt_style_preset::from_preferences(&preferences);
+                self.install_current(preset, false);
+                self.current_stream_preferences = Some(preferences);
+            }
+            None => {
+                self.current_stream_preferences = None;
+                self.preferences_changed = false;
+                self.editor.set_typing_font(self.current.styles.variable);
+            }
+        }
         self.original_object =
             matches!(self.save_shape, SaveShape::File { compound: true, .. }).then_some(bytes);
-        self.editor.set_math(math);
         Ok(())
     }
 
@@ -1739,10 +1862,12 @@ impl App {
             self.ask_for_save_path();
             return;
         };
+        let preferences = self.current_preferences();
         let bytes = equation_save_bytes(
             self.editor.math(),
             &self.save_shape,
             self.original_object.as_deref(),
+            &preferences,
         );
         match std::fs::write(&path, &bytes) {
             Ok(()) => {
@@ -1833,12 +1958,13 @@ impl App {
 
     /// The bytes Save As writes for the current equation.
     fn save_as_bytes(&self, format: SaveFormat) -> Result<Vec<u8>, String> {
+        let preferences = self.current_preferences();
         Ok(match format {
             SaveFormat::Object => {
-                let stream = mt_mtef::write(self.editor.math());
+                let stream = mt_mtef::write_with_preferences(self.editor.math(), &preferences);
                 mt_mtef::ole::create_ole(&stream).unwrap_or(stream)
             }
-            SaveFormat::Stream => mt_mtef::write(self.editor.math()),
+            SaveFormat::Stream => mt_mtef::write_with_preferences(self.editor.math(), &preferences),
             SaveFormat::Latex => mt_tex::to_latex(self.editor.math()).into_bytes(),
             SaveFormat::MathMl => mt_mathml::write(self.editor.math()).into_bytes(),
             SaveFormat::Omml => mt_omml::write(self.editor.math()).into_bytes(),
@@ -1877,15 +2003,123 @@ impl App {
         }
     }
 
+    /// Make `preset` the current equation's preferences. `changed` says whether this is an edit
+    /// of the current equation (a save writes the new preferences) or the stream's own
+    /// preferences just read back (a save writes them unchanged).
+    fn install_current(&mut self, preset: StylePreset, changed: bool) {
+        self.style = preset.layout_style();
+        self.editor.set_typing_font(preset.styles.variable);
+        self.current = preset;
+        self.preferences_changed = changed;
+        if changed {
+            // The stream's own table no longer stands: a save writes the edited preferences.
+            self.current_stream_preferences = None;
+        }
+    }
+
+    /// Make a preset the current equation's preferences, as choosing it in the menu does.
+    fn use_preferences(&mut self, preset: StylePreset) {
+        self.install_current(preset, true);
+        self.dirty = true;
+    }
+
     /// Switch to `index`-th preset: the layout style is rebuilt, so canvas and exports re-typeset
     /// with the new sizes, spacing and font slots on the next frame.
     fn apply_preset(&mut self, index: usize) {
-        let Some(preset) = self.presets.get(index) else {
+        let Some(preset) = self.presets.get(index).cloned() else {
             return;
         };
-        self.preset_index = index;
-        self.style = preset.layout_style();
-        self.editor.set_typing_font(preset.styles.variable);
+        self.use_preferences(preset);
+    }
+
+    /// Restore the current equation's preferences to MathType's factory settings.
+    fn factory_preferences(&mut self) {
+        self.use_preferences(factory_preset());
+        self.report("公式偏好已恢复为工厂设置".to_owned());
+    }
+
+    /// Set the current equation's preferences to the saved new-equation preferences.
+    fn load_new_equation_preferences(&mut self) {
+        self.use_preferences(self.new_equation.clone());
+        self.report(format!("已从新公式偏好加载“{}”", self.current.name.clone()));
+    }
+
+    /// Save the current equation's preferences as the defaults for new equations.
+    fn save_new_equation_preferences(&mut self) {
+        let previous = self.new_equation.clone();
+        self.new_equation = self.current.clone();
+        match self.store_new_equation() {
+            Ok(()) => self.report(format!(
+                "已把“{}”保存为新公式偏好",
+                self.new_equation.name.clone()
+            )),
+            Err(message) => {
+                // The file the next window reads still holds the old preferences.
+                self.new_equation = previous;
+                self.fail(format!("新公式偏好保存失败：{message}"));
+            }
+        }
+    }
+
+    /// Write the new-equation preferences to disk. An empty path, which a test's app carries,
+    /// writes nothing.
+    fn store_new_equation(&self) -> Result<(), String> {
+        if self.new_equation_path.as_os_str().is_empty() {
+            return Ok(());
+        }
+        if let Some(parent) = self.new_equation_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+        std::fs::write(&self.new_equation_path, self.new_equation.to_text())
+            .map_err(|error| format!("{}: {error}", self.new_equation_path.display()))
+    }
+
+    /// Load a preset file into the current equation. With `use_for_new`, it also becomes the
+    /// saved preference for new equations.
+    fn load_preset_from_file(&mut self, path: &str, use_for_new: bool) {
+        let path = path.trim();
+        let read = std::fs::read_to_string(path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| mt_style_preset::parse(&text).map_err(|error| error.to_string()));
+        match read {
+            Ok(preset) => {
+                let name = preset.name.clone();
+                self.use_preferences(preset);
+                if use_for_new {
+                    let previous = self.new_equation.clone();
+                    self.new_equation = self.current.clone();
+                    if let Err(message) = self.store_new_equation() {
+                        self.new_equation = previous;
+                        self.fail(format!("新公式偏好保存失败：{message}"));
+                        return;
+                    }
+                }
+                self.report(format!("已从 {} 加载公式偏好“{name}”", path));
+            }
+            Err(message) => self.fail(format!("加载公式偏好失败：{message}")),
+        }
+    }
+
+    /// Write the current equation's preferences to a preset file.
+    fn save_preset_to_file(&mut self, path: &str) {
+        let path = path.trim();
+        let preset = self.current.clone();
+        match std::fs::write(path, preset.to_text()) {
+            Ok(()) => self.report(format!("已把公式偏好“{}”写到 {path}", preset.name)),
+            Err(error) => self.fail(format!("保存公式偏好失败：{error}")),
+        }
+    }
+
+    /// The preferences a save or a clipboard payload declares: the loaded stream's own while
+    /// the user has not touched them, the current preset's after any change.
+    fn current_preferences(&self) -> mt_mtef::Preferences {
+        if !self.preferences_changed {
+            if let Some(preferences) = &self.current_stream_preferences {
+                return preferences.clone();
+            }
+        }
+        mt_style_preset::to_preferences(&self.current)
     }
 
     /// Apply one item of the style menu to the selection or the next keystrokes.
@@ -1906,7 +2140,7 @@ impl App {
 
     /// The value of one size the define dialog edits.
     fn size_field(&self, field: SizeField) -> f64 {
-        let sizes = self.presets[self.preset_index].sizes;
+        let sizes = self.current.sizes;
         match field {
             SizeField::Full => sizes.full,
             SizeField::Text => sizes.text,
@@ -1925,7 +2159,7 @@ impl App {
         if !value.is_finite() || value <= 0.0 {
             return;
         }
-        let sizes = &mut self.presets[self.preset_index].sizes;
+        let sizes = &mut self.current.sizes;
         match field {
             SizeField::Full => sizes.full = value,
             SizeField::Text => sizes.text = value,
@@ -1942,13 +2176,13 @@ impl App {
 
     /// Restore the current preset's sizes to the factory table.
     fn factory_sizes(&mut self) {
-        self.presets[self.preset_index].sizes = mt_style_preset::PresetSizes::default();
+        self.current.sizes = mt_style_preset::PresetSizes::default();
         self.recompute_style();
     }
 
     /// Set one style slot of the current preset, by its position in the preset's slot order.
     fn set_slot_font(&mut self, slot: usize, font: Font) {
-        if let Some(target) = self.presets[self.preset_index].styles.slot_mut(slot) {
+        if let Some(target) = self.current.styles.slot_mut(slot) {
             *target = font;
             self.recompute_style();
         }
@@ -1956,9 +2190,9 @@ impl App {
 
     /// Lay the equation out with the current preset's sizes and slots.
     fn recompute_style(&mut self) {
-        let style = self.presets[self.preset_index].layout_style();
-        self.style = style;
+        self.style = self.current.layout_style();
         self.dirty = true;
+        self.preferences_changed = true;
     }
 
     /// Read a preset file into the list and switch to it.
@@ -1970,8 +2204,8 @@ impl App {
         match read {
             Ok(preset) => {
                 let name = preset.name.clone();
-                self.presets.push(preset);
-                self.apply_preset(self.presets.len() - 1);
+                self.presets.push(preset.clone());
+                self.use_preferences(preset);
                 self.report(format!("已导入预置“{name}”"));
             }
             Err(message) => self.fail(format!("导入预设失败：{message}")),
@@ -1980,7 +2214,7 @@ impl App {
 
     /// Write the current preset to the path the panel names.
     fn export_preset(&mut self) {
-        let preset = &self.presets[self.preset_index];
+        let preset = &self.current;
         let path = std::path::PathBuf::from(self.preset_path.trim());
         match std::fs::write(&path, preset.to_text()) {
             Ok(()) => self.report(format!("已把预置“{}”写到 {}", preset.name, path.display())),
@@ -2037,18 +2271,28 @@ impl App {
     /// The preset and formula-library side panel.
     fn draw_side_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("样式预设");
-        let mut selected = self.preset_index;
+        let names: Vec<String> = self
+            .presets
+            .iter()
+            .map(|preset| preset.name.clone())
+            .collect();
+        let mut selected: Option<usize> = None;
         egui::ComboBox::from_id_salt("preset-select")
-            .selected_text(&self.presets[selected].name)
+            .selected_text(&self.current.name)
             .show_ui(ui, |ui| {
-                for (index, preset) in self.presets.iter().enumerate() {
-                    ui.selectable_value(&mut selected, index, preset.name.clone());
+                for (index, name) in names.iter().enumerate() {
+                    if ui
+                        .selectable_label(self.current.name == *name, name)
+                        .clicked()
+                    {
+                        selected = Some(index);
+                    }
                 }
             });
-        if selected != self.preset_index {
-            self.apply_preset(selected);
+        if let Some(index) = selected {
+            self.apply_preset(index);
         }
-        ui.weak(preset_status(&self.presets[self.preset_index]));
+        ui.weak(preset_status(&self.current));
         ui.horizontal(|ui| {
             ui.label("预设文件");
             ui.add(egui::TextEdit::singleline(&mut self.preset_path).desired_width(120.0));
@@ -2133,7 +2377,7 @@ impl App {
         if format == Format::Mtef {
             return Ok(mt_mtef::write_with_preferences(
                 self.editor.math(),
-                &mt_style_preset::to_preferences(&self.presets[self.preset_index]),
+                &self.current_preferences(),
             ));
         }
         write_math_with_style(
@@ -2145,10 +2389,12 @@ impl App {
         )
     }
 
-    /// Put the selection on the clipboard in every format the clipboard carries, or the whole
+    /// Put the selection on the clipboard in the formats the preferences select, or the whole
     /// equation when nothing is selected (manual 6.9, 8.3.2).
     fn copy(&mut self) {
-        self.copy_to(clipboard::copy);
+        let preferences = self.current_preferences();
+        let formats = self.settings.clipboard;
+        self.copy_to(|math| clipboard::copy(math, &preferences, formats));
     }
 
     /// Copy through `copy`, the clipboard handed in so a test can say what reached it.
@@ -2165,7 +2411,9 @@ impl App {
 
     /// Copy the selection and delete it. A clipboard that refuses leaves the equation alone.
     fn cut(&mut self) {
-        self.cut_to(clipboard::copy);
+        let preferences = self.current_preferences();
+        let formats = self.settings.clipboard;
+        self.cut_to(|math| clipboard::copy(math, &preferences, formats));
     }
 
     /// Cut through `copy`, the clipboard handed in so a test can say what reached it.
@@ -2880,7 +3128,7 @@ impl App {
             self.define = Some(DefineTab::OtherSize);
             ui.close();
         }
-        let step = self.presets[self.preset_index].sizes.step;
+        let step = self.current.sizes.step;
         if ui
             .button("更小")
             .on_hover_text(format!("把选中字符缩小 {step} 磅"))
@@ -2917,7 +3165,7 @@ impl App {
             ui.close();
         }
         ui.separator();
-        let mut full = self.presets[self.preset_index].sizes.full;
+        let mut full = self.current.sizes.full;
         if ui
             .add(
                 egui::Slider::new(&mut full, 8.0..=48.0)
@@ -3151,7 +3399,7 @@ impl App {
     /// equation, so the document to export is named here rather than opened.
     /// The font one style slot of the current preset holds, by slot position.
     fn slot_font(&self, slot: usize) -> Font {
-        self.presets[self.preset_index]
+        self.current
             .styles
             .slot(slot)
             .copied()
@@ -3294,6 +3542,242 @@ impl App {
                     }
                 }
             });
+    }
+
+    /// The settings dialog: functions recognised, workspace appearance and clipboard formats.
+    /// A page other than the keyboard page is reached from its own menu item.
+    fn show_settings_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut page) = self.settings_page else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new("设置")
+            .collapsible(false)
+            .resizable(true)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    for (value, label) in [
+                        (SettingsPage::Functions, "函数识别"),
+                        (SettingsPage::Workspace, "工作区外观"),
+                        (SettingsPage::Clipboard, "剪切与复制"),
+                    ] {
+                        if ui.selectable_label(page == value, label).clicked() {
+                            page = value;
+                        }
+                    }
+                });
+                ui.separator();
+                match page {
+                    SettingsPage::Functions => self.settings_functions_page(ui),
+                    SettingsPage::Workspace => self.settings_workspace_page(ui),
+                    SettingsPage::Clipboard => self.settings_clipboard_page(ui),
+                }
+            });
+        self.settings_page = open.then_some(page);
+    }
+
+    /// The Functions Recognized page: the list, adding and removing names, and the factory list.
+    fn settings_functions_page(&mut self, ui: &mut egui::Ui) {
+        ui.label("数学样式下键入的字母串命中列表时，命中部分按函数样式排版，其余仍是变量。");
+        let mut remove = None;
+        egui::ScrollArea::vertical()
+            .max_height(180.0)
+            .show(ui, |ui| {
+                for (index, name) in self.settings.functions.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(name);
+                        if ui.small_button("删除").clicked() {
+                            remove = Some(index);
+                        }
+                    });
+                }
+            });
+        if let Some(index) = remove {
+            self.settings.functions.remove(index);
+            self.function_message = None;
+            self.functions_changed();
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("新函数名");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.function_input)
+                    .desired_width(140.0)
+                    .hint_text("如 sin"),
+            );
+            if ui.button("添加").clicked() {
+                match settings::validate_function_name(&self.function_input) {
+                    Ok(()) => {
+                        let name = self.function_input.trim().to_owned();
+                        if self.settings.functions.contains(&name) {
+                            self.function_message = Some(format!("列表里已有“{name}”"));
+                        } else {
+                            self.settings.functions.push(name);
+                            self.function_input.clear();
+                            self.function_message = None;
+                            self.functions_changed();
+                        }
+                    }
+                    Err(message) => self.function_message = Some(message),
+                }
+            }
+            if ui
+                .button("恢复工厂列表")
+                .on_hover_text("恢复 MathType 默认识别的函数名")
+                .clicked()
+            {
+                self.settings.functions = settings::factory_functions();
+                self.function_message = None;
+                self.functions_changed();
+            }
+        });
+        if let Some(message) = &self.function_message {
+            ui.colored_label(MT_FAILURE, message);
+        }
+        ui.weak(format!("共 {} 个函数名", self.settings.functions.len()));
+    }
+
+    /// The workspace colours and the empty-slot outline.
+    fn settings_workspace_page(&mut self, ui: &mut egui::Ui) {
+        ui.label("画布的四种颜色与空槽轮廓。颜色只影响画布，导出的图片与打印不变。");
+        let changed = {
+            let workspace = &mut self.settings.workspace;
+            let mut changed = false;
+            for (label, color) in [
+                ("背景", &mut workspace.background),
+                ("显式空格", &mut workspace.spaces),
+                ("对齐标记", &mut workspace.alignment),
+                ("空槽", &mut workspace.empty_slot),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    changed |= ui.color_edit_button_srgb(color).changed();
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label("空槽线宽");
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut workspace.empty_slot_width)
+                            .speed(0.1)
+                            .range(settings::EMPTY_SLOT_WIDTH)
+                            .fixed_decimals(1)
+                            .suffix(" pt"),
+                    )
+                    .on_hover_text("空参数槽虚线轮廓的线宽")
+                    .changed();
+            });
+            changed
+        };
+        if changed {
+            self.store_settings();
+        }
+    }
+
+    /// The clipboard formats Cut and Copy write.
+    fn settings_clipboard_page(&mut self, ui: &mut egui::Ui) {
+        ui.label("复制与剪切写进剪贴板的格式，至少保留一种。");
+        let previous = self.settings.clipboard;
+        let mut formats = previous;
+        for (label, selected) in [
+            ("MathType 数据（MTEF）", &mut formats.mtef),
+            ("HTML（MathML 与 OMML）", &mut formats.html),
+            ("LaTeX 纯文本", &mut formats.latex),
+            ("PNG 位图", &mut formats.png),
+        ] {
+            ui.checkbox(selected, label);
+        }
+        match clipboard_choice(formats) {
+            Ok(formats) if formats != previous => {
+                self.settings.clipboard = formats;
+                self.clipboard_message = None;
+                self.store_settings();
+            }
+            Ok(_) => {}
+            Err(message) => self.clipboard_message = Some(message),
+        }
+        if let Some(message) = &self.clipboard_message {
+            ui.colored_label(MT_FAILURE, message);
+        }
+    }
+
+    /// Push the function list into the editor and save the settings.
+    fn functions_changed(&mut self) {
+        self.editor
+            .set_recognized_functions(self.settings.functions.clone());
+        self.store_settings();
+    }
+
+    /// Save the settings, reporting a file that cannot be written.
+    fn store_settings(&mut self) {
+        if let Err(message) = self.settings.save(&self.settings_path) {
+            self.fail(format!("设置保存失败：{message}"));
+        }
+    }
+
+    /// The formula-preference load dialog: a preset file, and whether it also serves new
+    /// equations.
+    fn show_preset_load_dialog(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        let mut close = false;
+        egui::Window::new("从文件加载公式偏好")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("文件");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.preset_load_path).desired_width(260.0),
+                    );
+                });
+                ui.checkbox(&mut self.preset_load_use_for_new, "用于新公式");
+                ui.horizontal(|ui| {
+                    if ui.button("加载").clicked() {
+                        let path = self.preset_load_path.clone();
+                        let use_for_new = self.preset_load_use_for_new;
+                        self.load_preset_from_file(&path, use_for_new);
+                        close = true;
+                    }
+                    if ui.button("取消").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        self.preset_load_dialog = open && !close;
+    }
+
+    /// The formula-preference save dialog: where the current preferences are written.
+    fn show_preset_save_dialog(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        let mut close = false;
+        egui::Window::new("保存公式偏好到文件")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("文件");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.preset_save_path).desired_width(260.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("保存").clicked() {
+                        let path = self.preset_save_path.clone();
+                        self.save_preset_to_file(&path);
+                        close = true;
+                    }
+                    if ui.button("取消").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        self.preset_save_dialog = open && !close;
     }
 
     /// The default line spacing the row holding the caret lays out with, in points.
@@ -3597,7 +4081,7 @@ impl App {
             &boxes,
             origin,
             &self.metrics,
-            self.ink,
+            DrawStyle::from_ink(self.ink),
             &self.textures,
         );
     }
@@ -4044,6 +4528,15 @@ impl eframe::App for App {
         if self.define.is_some() {
             self.show_define_dialog(ui.ctx());
         }
+        if self.settings_page.is_some() {
+            self.show_settings_dialog(ui.ctx());
+        }
+        if self.preset_load_dialog {
+            self.show_preset_load_dialog(ui.ctx());
+        }
+        if self.preset_save_dialog {
+            self.show_preset_save_dialog(ui.ctx());
+        }
         if self.line_dialog {
             self.show_line_dialog(ui.ctx());
         }
@@ -4383,38 +4876,95 @@ impl eframe::App for App {
                         self.set_zoom(1.0);
                     }
                 });
-                ui.menu_button("预置", |ui| {
-                    let shown = self.presets[self.preset_index].name.clone();
-                    let names: Vec<String> = self
-                        .presets
-                        .iter()
-                        .map(|preset| preset.name.clone())
-                        .collect();
-                    for (index, name) in names.into_iter().enumerate() {
+                ui.menu_button("设置", |ui| {
+                    ui.menu_button("公式偏好", |ui| {
+                        let shown = self.current.name.clone();
+                        let names: Vec<String> = self
+                            .presets
+                            .iter()
+                            .map(|preset| preset.name.clone())
+                            .collect();
+                        let mut chosen = None;
+                        for (index, name) in names.into_iter().enumerate() {
+                            if ui
+                                .selectable_label(shown == name, name)
+                                .on_hover_text("整套排版参数：字号、间距、字体槽与对齐")
+                                .clicked()
+                            {
+                                chosen = Some(index);
+                                ui.close();
+                            }
+                        }
+                        if let Some(index) = chosen {
+                            self.apply_preset(index);
+                        }
+                        ui.separator();
                         if ui
-                            .selectable_label(shown == name, name)
-                            .on_hover_text("整套排版参数：字号、间距、字体槽与对齐")
+                            .button("恢复工厂设置")
+                            .on_hover_text("当前公式恢复 MathType 的工厂值，新公式偏好不变")
                             .clicked()
                         {
-                            self.apply_preset(index);
+                            self.factory_preferences();
                             ui.close();
                         }
-                    }
+                        if ui
+                            .button("从新公式偏好加载")
+                            .on_hover_text("把保存的新公式偏好用于当前公式")
+                            .clicked()
+                        {
+                            self.load_new_equation_preferences();
+                            ui.close();
+                        }
+                        if ui
+                            .button("从文件加载…")
+                            .on_hover_text("读取样式预设文件，可同时用于新公式")
+                            .clicked()
+                        {
+                            self.preset_load_path = self.preset_path.clone();
+                            self.preset_load_dialog = true;
+                            ui.close();
+                        }
+                        if ui
+                            .button("保存为新公式偏好")
+                            .on_hover_text("把当前公式的偏好存成新公式的默认值")
+                            .clicked()
+                        {
+                            self.save_new_equation_preferences();
+                            ui.close();
+                        }
+                        if ui
+                            .button("保存到文件…")
+                            .on_hover_text("把当前公式的偏好写成样式预设文件")
+                            .clicked()
+                        {
+                            self.preset_save_path = self.preset_path.clone();
+                            self.preset_save_dialog = true;
+                            ui.close();
+                        }
+                    });
                     ui.separator();
                     if ui
-                        .button("导入预置…")
-                        .on_hover_text(format!("从 {} 读取样式预设", self.preset_path))
+                        .button("函数识别…")
+                        .on_hover_text("维护键入时自动识别为函数名的列表")
                         .clicked()
                     {
-                        self.import_preset();
+                        self.settings_page = Some(SettingsPage::Functions);
                         ui.close();
                     }
                     if ui
-                        .button("导出预置…")
-                        .on_hover_text(format!("把当前预设写到 {}", self.preset_path))
+                        .button("工作区外观…")
+                        .on_hover_text("空格、对齐标记、空槽与背景的颜色，以及空槽线宽")
                         .clicked()
                     {
-                        self.export_preset();
+                        self.settings_page = Some(SettingsPage::Workspace);
+                        ui.close();
+                    }
+                    if ui
+                        .button("剪切与复制…")
+                        .on_hover_text("复制与剪切写进剪贴板的格式")
+                        .clicked()
+                    {
+                        self.settings_page = Some(SettingsPage::Clipboard);
                         ui.close();
                     }
                 });
@@ -4490,9 +5040,13 @@ impl App {
             let (rect, response) =
                 ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
             let painter = ui.painter_at(rect);
-            // The equation area is a white sheet set into the grey frame, with a sunken
-            // edge: grey everywhere except where the ink goes.
-            painter.rect_filled(rect, 0.0, MT_PAPER);
+            // The equation area is a sheet set into the grey frame, with a sunken edge: the
+            // workspace preference colours the sheet, the frame stays grey.
+            painter.rect_filled(
+                rect,
+                0.0,
+                workspace_color(self.settings.workspace.background),
+            );
             paint_bevel(&painter, rect, MT_SHADOW, MT_LIGHT);
             // The ruler takes the top edge of the canvas; the equation is drawn in what is
             // left, so the two never sit on top of one another.
@@ -4512,7 +5066,11 @@ impl App {
                 &boxes,
                 origin,
                 &self.metrics,
-                color,
+                DrawStyle {
+                    ink: color,
+                    empty_slot: workspace_color(self.settings.workspace.empty_slot),
+                    empty_slot_width: self.settings.workspace.empty_slot_width,
+                },
                 &self.textures,
             );
             if self.show_all {
@@ -4522,6 +5080,8 @@ impl App {
                     &anchors,
                     origin,
                     self.canvas_style().size as f32,
+                    workspace_color(self.settings.workspace.spaces),
+                    workspace_color(self.settings.workspace.alignment),
                 );
             }
             self.draw_caret(&painter, origin, &anchors, color);
@@ -4885,10 +5445,23 @@ fn draw_ruler(
     }
 }
 
-/// Marker colours the manual gives the workspace: spaces in grey, alignment points and tabs in
-/// red (8.4.30). They are the defaults, since this editor has no workspace preferences yet.
-const MT_SPACE_MARK: Color32 = Color32::from_rgb(150, 150, 150);
-const MT_ALIGN_MARK: Color32 = Color32::from_rgb(200, 0, 0);
+/// A workspace colour as an egui colour.
+fn workspace_color(color: [u8; 3]) -> Color32 {
+    Color32::from_rgb(color[0], color[1], color[2])
+}
+
+/// The clipboard formats after a choice: the new selection, or a refusal when it would leave
+/// nothing for Cut and Copy to write.
+fn clipboard_choice(
+    requested: settings::ClipboardFormats,
+) -> Result<settings::ClipboardFormats, String> {
+    if requested.count() == 0 {
+        Err("至少保留一种剪贴板格式".to_owned())
+    } else {
+        Ok(requested)
+    }
+}
+
 /// The background a slot wears in nesting view.
 const MT_NESTING: Color32 = Color32::from_rgb(224, 224, 224);
 /// Narrowest an explicit space's marker gets, so a zero-width or negative space stays visible.
@@ -4935,13 +5508,16 @@ fn display_marks(math: &mt_core::Math, anchors: &[RowAnchor]) -> Vec<DisplayMark
     marks
 }
 
-/// Paint the Show All marks: explicit spaces as grey bands, alignment points as red ticks.
+/// Paint the Show All marks: explicit spaces as bands, alignment points as ticks, each in the
+/// workspace colour the preferences give it.
 fn draw_show_all(
     painter: &egui::Painter,
     math: &mt_core::Math,
     anchors: &[RowAnchor],
     origin: Pos2,
     size: f32,
+    space_color: Color32,
+    align_color: Color32,
 ) {
     for mark in display_marks(math, anchors) {
         match mark {
@@ -4956,7 +5532,7 @@ fn draw_show_all(
                     Pos2::new(left, origin.y + baseline - size * 0.3),
                     Pos2::new(right, origin.y + baseline - size * 0.12),
                 );
-                painter.rect_filled(band, 0.0, MT_SPACE_MARK);
+                painter.rect_filled(band, 0.0, space_color);
             }
             DisplayMark::Align { x, baseline } => {
                 let x = origin.x + x;
@@ -4965,7 +5541,7 @@ fn draw_show_all(
                         Pos2::new(x, origin.y + baseline - size * 0.9),
                         Pos2::new(x, origin.y + baseline + size * 0.3),
                     ],
-                    Stroke::new(1.0, MT_ALIGN_MARK),
+                    Stroke::new(1.0, align_color),
                 );
             }
         }
@@ -5382,7 +5958,14 @@ fn draw_math_preview(
         center.x - boxes.width() as f32 / 2.0,
         center.y + ((boxes.height() - boxes.depth()) / 2.0) as f32,
     );
-    draw_boxes(painter, &boxes, origin, metrics, color, textures);
+    draw_boxes(
+        painter,
+        &boxes,
+        origin,
+        metrics,
+        DrawStyle::from_ink(color),
+        textures,
+    );
 }
 
 /// Room one popup grid wraps at; wide palettes flow onto extra lines inside it. Kept wide
@@ -6015,6 +6598,26 @@ fn cjk_face_from_fontconfig() -> Option<Vec<u8>> {
     None
 }
 
+/// How the canvas paints a box tree: the ink and the empty-slot outline.
+#[derive(Clone, Copy)]
+struct DrawStyle {
+    ink: Color32,
+    empty_slot: Color32,
+    empty_slot_width: f32,
+}
+
+impl DrawStyle {
+    /// In the ink colour, with the empty-slot outline faintly in the same colour, the way
+    /// palette previews draw it.
+    fn from_ink(ink: Color32) -> Self {
+        Self {
+            ink,
+            empty_slot: ink.gamma_multiply(0.35),
+            empty_slot_width: 1.0,
+        }
+    }
+}
+
 /// Paint every leaf of a laid-out equation. Coordinates are absolute in points, `y` downwards
 /// from the equation's baseline.
 fn draw_boxes(
@@ -6022,13 +6625,13 @@ fn draw_boxes(
     node: &LayoutBox,
     origin: Pos2,
     metrics: &FaceMetrics,
-    color: Color32,
+    style: DrawStyle,
     textures: &std::cell::RefCell<GlyphTextureRegistry>,
 ) {
     match node {
         LayoutBox::HBox { items, .. } | LayoutBox::VBox { items, .. } => {
             for item in items {
-                draw_boxes(painter, item, origin, metrics, color, textures);
+                draw_boxes(painter, item, origin, metrics, style, textures);
             }
         }
         LayoutBox::Glyph {
@@ -6062,7 +6665,7 @@ fn draw_boxes(
                 (*size * 100.0).round() as i64,
                 (*yscale * 1000.0).round() as i64,
                 (*xscale * 1000.0).round() as i64,
-                color.to_array(),
+                style.ink.to_array(),
                 (scale * 100.0).round() as i64,
             ));
             draw_rendered_box(
@@ -6073,7 +6676,7 @@ fn draw_boxes(
                 key,
                 (*x, *y),
                 metrics,
-                color,
+                style.ink,
                 origin,
                 textures,
             );
@@ -6098,7 +6701,7 @@ fn draw_boxes(
                 format!("{face:?}"),
                 *ch,
                 (*size * 100.0).round() as i64,
-                color.to_array(),
+                style.ink.to_array(),
                 (scale * 100.0).round() as i64,
             ));
             draw_rendered_box(
@@ -6109,13 +6712,13 @@ fn draw_boxes(
                 key,
                 (*x, *y),
                 metrics,
-                color,
+                style.ink,
                 origin,
                 textures,
             );
         }
         LayoutBox::Stroke { points, thickness } => {
-            draw_strokes(painter, points, *thickness, color, origin);
+            draw_strokes(painter, points, *thickness, style.ink, origin);
         }
         LayoutBox::Rule {
             x,
@@ -6130,10 +6733,10 @@ fn draw_boxes(
             let rect = Rect::from_min_max(top, bottom);
             if *dashed {
                 // An empty argument slot: outline it so the author sees where input goes.
-                let stroke = Stroke::new(1.0, color.gamma_multiply(0.35));
+                let stroke = Stroke::new(style.empty_slot_width, style.empty_slot);
                 dashed_rect(painter, rect, stroke);
             } else {
-                painter.rect_filled(rect, 0.0, color);
+                painter.rect_filled(rect, 0.0, style.ink);
             }
         }
         LayoutBox::Kern { .. } => {}
@@ -6376,7 +6979,7 @@ mod tests {
                     tree,
                     Pos2::ZERO,
                     metrics,
-                    Color32::BLACK,
+                    DrawStyle::from_ink(Color32::BLACK),
                     &textures,
                 );
             }
@@ -6511,7 +7114,7 @@ mod tests {
                 &glyph(size),
                 Pos2::ZERO,
                 &metrics,
-                Color32::BLACK,
+                DrawStyle::from_ink(Color32::BLACK),
                 &textures,
             );
         };
@@ -6583,7 +7186,7 @@ mod tests {
                     box_tree,
                     Pos2::ZERO,
                     &metrics,
-                    Color32::BLACK,
+                    DrawStyle::from_ink(Color32::BLACK),
                     &textures,
                 );
             }
@@ -6595,7 +7198,7 @@ mod tests {
                 &glyph(20.0),
                 Pos2::ZERO,
                 &metrics,
-                Color32::BLACK,
+                DrawStyle::from_ink(Color32::BLACK),
                 &textures,
             );
         })));
@@ -6642,7 +7245,7 @@ mod tests {
                 &glyph(20.0),
                 Pos2::ZERO,
                 &metrics,
-                Color32::BLACK,
+                DrawStyle::from_ink(Color32::BLACK),
                 &textures,
             );
         })));
@@ -6658,7 +7261,7 @@ mod tests {
                     box_tree,
                     Pos2::ZERO,
                     &metrics,
-                    Color32::BLACK,
+                    DrawStyle::from_ink(Color32::BLACK),
                     &textures,
                 );
             }
@@ -6674,7 +7277,7 @@ mod tests {
                 &glyph(20.0),
                 Pos2::ZERO,
                 &metrics,
-                Color32::BLACK,
+                DrawStyle::from_ink(Color32::BLACK),
                 &textures,
             );
         })));
@@ -7556,28 +8159,27 @@ mod tests {
     #[test]
     fn clipboard_payload_carries_all_four_formats() {
         let math = mt_tex::parse("a+\\frac{b}{c}").unwrap();
-        let payload = clipboard::payload(&math).expect("payload builds");
-        assert_eq!(payload.latex, "a+\\frac{b}{c}");
+        let preferences = mt_mtef::default_preferences();
+        let payload = clipboard::payload(&math, &preferences, settings::ClipboardFormats::all())
+            .expect("payload builds");
+        assert_eq!(payload.latex.as_deref(), Some("a+\\frac{b}{c}"));
+        let html = payload
+            .html
+            .as_deref()
+            .expect("the HTML format is selected");
+        assert!(html.contains("<math"), "MathML is in the HTML: {html}");
+        assert!(html.contains("oMath"), "OMML is in the HTML: {html}");
         assert!(
-            payload.html.contains("<math"),
-            "MathML is in the HTML: {}",
-            payload.html
-        );
-        assert!(
-            payload.html.contains("oMath"),
-            "OMML is in the HTML: {}",
-            payload.html
-        );
-        assert!(
-            payload.html.contains("StartFragment"),
+            html.contains("StartFragment"),
             "Word fragment markers are in"
         );
-        assert_eq!(
-            &payload.png[..4],
-            b"\x89PNG",
-            "the bitmap fallback is a PNG"
-        );
-        let parsed = mt_mtef::read(&payload.mtef).expect("the own format re-parses");
+        let png = payload.png.as_deref().expect("the PNG format is selected");
+        assert_eq!(&png[..4], b"\x89PNG", "the bitmap fallback is a PNG");
+        let mtef = payload
+            .mtef
+            .as_deref()
+            .expect("the MTEF format is selected");
+        let parsed = mt_mtef::read(mtef).expect("the own format re-parses");
         assert_eq!(mt_tex::to_latex(&parsed.math), "a+\\frac{b}{c}");
 
         // The bitmap fallback is laid out at the same 12 point typesize table the stream
@@ -7586,20 +8188,42 @@ mod tests {
             parsed.header.preferences.sizes[0].value, "12",
             "the clipboard stream's full size"
         );
-        let twelve = mt_style_preset::layout_style_from_sizes(&mt_mtef::default_preferences());
+        let twelve = mt_style_preset::layout_style_from_sizes(&preferences);
         let expected =
             write_math_with_style(&math, Format::Png, &twelve, 3.0, BLACK_INK).expect("renders");
         assert_eq!(
-            &payload.png[16..24],
+            &png[16..24],
             &expected[16..24],
             "the bitmap fallback is laid out at 12 points"
         );
     }
 
     #[test]
+    fn clipboard_payload_carries_only_the_selected_formats() {
+        let math = mt_tex::parse("a+b").unwrap();
+        let formats = settings::ClipboardFormats {
+            mtef: true,
+            html: false,
+            latex: false,
+            png: false,
+        };
+        let payload =
+            clipboard::payload(&math, &mt_mtef::default_preferences(), formats).expect("builds");
+        assert!(payload.mtef.is_some(), "the selected format is built");
+        assert!(payload.html.is_none(), "an unselected format is skipped");
+        assert!(payload.latex.is_none(), "an unselected format is skipped");
+        assert!(payload.png.is_none(), "an unselected format is skipped");
+    }
+
+    #[test]
     fn a_new_equation_saves_as_a_mathtype_object() {
         let math = mt_tex::parse("a+b").unwrap();
-        let bytes = equation_save_bytes(&math, &SaveShape::New, None);
+        let bytes = equation_save_bytes(
+            &math,
+            &SaveShape::New,
+            None,
+            &mt_mtef::default_preferences(),
+        );
         let stream = mt_mtef::ole::read_from_ole(&bytes)
             .ok()
             .flatten()
@@ -7617,7 +8241,8 @@ mod tests {
         let shape = save_shape_of(&ole, Format::Mtef);
         assert!(matches!(shape, SaveShape::File { compound: true, .. }));
         let edited = mt_tex::parse("d^3").unwrap();
-        let bytes = equation_save_bytes(&edited, &shape, Some(&ole));
+        let bytes =
+            equation_save_bytes(&edited, &shape, Some(&ole), &mt_mtef::default_preferences());
         let stream = mt_mtef::ole::read_from_ole(&bytes)
             .ok()
             .flatten()
@@ -7632,7 +8257,7 @@ mod tests {
     fn a_latex_handoff_file_stays_latex() {
         let shape = save_shape_of(b"x", Format::Latex);
         let math = mt_tex::parse("y").unwrap();
-        let bytes = equation_save_bytes(&math, &shape, None);
+        let bytes = equation_save_bytes(&math, &shape, None, &mt_mtef::default_preferences());
         assert_eq!(bytes, b"y");
     }
 
@@ -8156,13 +8781,34 @@ mod test_support {
     /// An editor on the presets the real one opens with.
     pub(super) fn headless_app() -> App {
         let presets = mt_style_preset::builtins().to_vec();
-        let style = presets[0].layout_style();
+        let new_equation = factory_preset();
+        let current = new_equation.clone();
+        let style = current.layout_style();
+        let settings = settings::Settings::default();
+        let mut editor = Editor::new();
+        editor.set_recognized_functions(settings.functions.clone());
+        editor.set_typing_font(current.styles.variable);
         App {
-            editor: Editor::new(),
+            editor,
             metrics: FaceMetrics::load(),
             style,
             presets,
-            preset_index: 0,
+            current,
+            new_equation,
+            current_stream_preferences: None,
+            preferences_changed: false,
+            settings,
+            settings_path: std::path::PathBuf::new(),
+            new_equation_path: std::path::PathBuf::new(),
+            settings_page: None,
+            function_input: String::new(),
+            function_message: None,
+            clipboard_message: None,
+            preset_load_dialog: false,
+            preset_load_path: String::new(),
+            preset_load_use_for_new: true,
+            preset_save_dialog: false,
+            preset_save_path: String::new(),
             show_side_panel: false,
             show_symbol_row: true,
             show_template_row: true,
@@ -8551,15 +9197,12 @@ mod toolbar_tests {
     fn the_size_pages_drive_the_preset_and_the_layout() {
         let mut app = headless_app();
         app.set_size_field(SizeField::Full, 20.0);
-        assert_eq!(app.presets[app.preset_index].sizes.full, 20.0);
+        assert_eq!(app.current.sizes.full, 20.0);
         assert_eq!(app.style.size, 20.0);
         app.set_size_field(SizeField::User1, 60.0);
         assert!((app.style.user1_scale - 0.6).abs() < 1e-9);
         app.factory_sizes();
-        assert_eq!(
-            app.presets[app.preset_index].sizes,
-            mt_style_preset::PresetSizes::default()
-        );
+        assert_eq!(app.current.sizes, mt_style_preset::PresetSizes::default());
         assert_eq!(app.style.size, mt_style_preset::PresetSizes::default().full);
     }
 
@@ -8567,7 +9210,7 @@ mod toolbar_tests {
     fn a_style_slot_change_reaches_the_layout() {
         let mut app = headless_app();
         app.set_slot_font(7, Font::Bold);
-        assert_eq!(app.presets[app.preset_index].styles.user1, Font::Bold);
+        assert_eq!(app.current.styles.user1, Font::Bold);
         assert_eq!(app.style.fonts.user1, Font::Bold);
         app.set_slot_font(8, Font::Script);
         assert_eq!(app.style.fonts.user2, Font::Script);
@@ -10243,6 +10886,439 @@ mod toolbar_tests {
     }
 }
 
+/// The preference surface: the equation preferences' two scopes, the saved settings, and how
+/// the editor's input and the canvas read them.
+#[cfg(test)]
+mod preference_tests {
+    use super::test_support::{headless_app, headless_context};
+    use super::*;
+
+    /// A scratch directory for the preference files, emptied first.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir()
+            .join("mathtype-rs-preference-tests")
+            .join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        dir
+    }
+
+    /// The characters of the root row, in order.
+    fn root_chars(editor: &Editor) -> Vec<mt_core::Char> {
+        match editor.math().node_at(&mt_core::Path::root()) {
+            Some(mt_core::Node::Row(row)) => row
+                .iter()
+                .filter_map(|node| match node {
+                    mt_core::Node::Char(character) => Some(*character),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn choosing_a_preset_changes_only_the_current_equation() {
+        let mut app = headless_app();
+        let new_before = app.new_equation.clone();
+        app.apply_preset(2);
+        assert_eq!(app.current, app.presets[2]);
+        assert_eq!(app.new_equation, new_before, "新公式偏好不变");
+        assert!(app.preferences_changed);
+        assert!(app.dirty, "首选项改动要进未保存提示");
+        assert_eq!(app.style.size, app.presets[2].sizes.full);
+    }
+
+    #[test]
+    fn factory_preferences_restore_the_whole_factory_table() {
+        let mut app = headless_app();
+        app.set_size_field(SizeField::Full, 20.0);
+        app.apply_preset(2);
+        app.factory_preferences();
+        assert_eq!(app.current, factory_preset());
+        assert_eq!(app.current.sizes.script, 7.0);
+        assert_eq!(app.current.sizes.script_script, 5.0);
+        assert_eq!(app.style.size, 12.0);
+        assert!(app.preferences_changed);
+    }
+
+    #[test]
+    fn saving_new_equation_preferences_writes_the_file_and_leaves_the_current_one() {
+        let dir = scratch("new-equation");
+        let path = dir.join("new-equation.ini");
+        let mut app = headless_app();
+        app.new_equation_path = path.clone();
+        app.apply_preset(2);
+        let compact = app.current.clone();
+        app.save_new_equation_preferences();
+        let text = std::fs::read_to_string(&path).expect("the file is written");
+        assert_eq!(mt_style_preset::parse(&text).expect("it parses"), compact);
+        assert_eq!(app.new_equation, compact);
+        app.apply_preset(0);
+        assert_eq!(app.new_equation, compact, "保存新公式偏好不改当前公式");
+    }
+
+    #[test]
+    fn loading_new_equation_preferences_changes_only_the_current_equation() {
+        let mut app = headless_app();
+        app.new_equation = app.presets[3].clone();
+        app.load_new_equation_preferences();
+        assert_eq!(app.current, app.presets[3]);
+        assert_eq!(app.new_equation, app.presets[3]);
+        assert!(app.preferences_changed);
+    }
+
+    #[test]
+    fn loading_a_preset_file_can_stay_current_only_or_serve_new_equations() {
+        let dir = scratch("preset-file");
+        let path = dir.join("compact.ini");
+        std::fs::write(&path, mt_style_preset::builtins()[2].to_text()).expect("fixture");
+        let mut app = headless_app();
+        let new_before = app.new_equation.clone();
+        app.load_preset_from_file(path.to_str().unwrap(), false);
+        assert_eq!(app.current.name, "紧凑");
+        assert_eq!(app.new_equation, new_before);
+
+        app.new_equation_path = dir.join("new-equation.ini");
+        app.load_preset_from_file(path.to_str().unwrap(), true);
+        assert_eq!(app.new_equation.name, "紧凑");
+        let saved = std::fs::read_to_string(dir.join("new-equation.ini")).expect("written");
+        assert_eq!(
+            mt_style_preset::parse(&saved).expect("it parses").name,
+            "紧凑"
+        );
+    }
+
+    #[test]
+    fn a_broken_preset_file_leaves_the_current_preferences_alone() {
+        let mut app = headless_app();
+        let before = app.current.clone();
+        app.load_preset_from_file("/nonexistent/preset.ini", false);
+        assert_eq!(app.current, before);
+        assert!(
+            app.message
+                .as_ref()
+                .is_some_and(|message| message.text.contains("加载公式偏好失败"))
+        );
+    }
+
+    #[test]
+    fn saving_to_a_preset_file_round_trips() {
+        let dir = scratch("save-file");
+        let path = dir.join("mine.ini");
+        let mut app = headless_app();
+        app.apply_preset(2);
+        app.save_preset_to_file(path.to_str().unwrap());
+        let text = std::fs::read_to_string(&path).expect("written");
+        assert_eq!(
+            mt_style_preset::parse(&text).expect("it parses"),
+            app.current
+        );
+    }
+
+    #[test]
+    fn opening_a_stream_adopts_its_preferences_and_an_untouched_save_writes_them_back() {
+        let dir = scratch("stream");
+        let path = dir.join("compact.mtef");
+        let math = mt_tex::parse("x+1").expect("fixture parses");
+        let compact = mt_style_preset::builtins()[2].clone();
+        let preferences = mt_style_preset::to_preferences(&compact);
+        std::fs::write(&path, mt_mtef::write_with_preferences(&math, &preferences))
+            .expect("fixture");
+        let mut app = headless_app();
+        app.open(path.clone());
+        assert_eq!(app.current.sizes.script, compact.sizes.script);
+        assert!(!app.preferences_changed);
+        assert_eq!(app.current_preferences(), preferences);
+        app.save();
+        let saved = std::fs::read(&path).expect("saved");
+        assert_eq!(
+            mt_mtef::read(&saved).expect("it reads").header.preferences,
+            preferences,
+            "未改动保存写回同一首选项"
+        );
+    }
+
+    #[test]
+    fn opening_an_equation_keeps_the_function_list_and_the_adopted_typing_font() {
+        let dir = scratch("open-recognition");
+        let path = dir.join("bold-variable.mtef");
+        let math = mt_tex::parse("x").expect("fixture parses");
+        let mut preset = mt_style_preset::builtins()[2].clone();
+        preset.styles.variable = Font::Bold;
+        std::fs::write(
+            &path,
+            mt_mtef::write_with_preferences(&math, &mt_style_preset::to_preferences(&preset)),
+        )
+        .expect("fixture");
+        let mut app = headless_app();
+        let functions = app.settings.functions.clone();
+        app.open(path);
+        assert_eq!(
+            app.editor.recognized_functions(),
+            functions.as_slice(),
+            "装入公式不丢函数表"
+        );
+        assert_eq!(app.editor.typing_font(), Font::Bold, "采纳流里的变量字面");
+        for ch in "sin".chars() {
+            app.editor.insert_char(ch);
+        }
+        let characters = root_chars(&app.editor);
+        assert_eq!(characters.len(), 4);
+        // The caret sits at the start of the opened equation, so the typed name comes first.
+        assert!(
+            characters[..3]
+                .iter()
+                .all(|character| character.class == Class::Op && character.font == Font::Upright),
+            "打开文件后键入的 sin 仍按函数样式排版"
+        );
+    }
+
+    #[test]
+    fn changing_the_preferences_after_opening_writes_the_new_table() {
+        let dir = scratch("stream-changed");
+        let path = dir.join("compact.mtef");
+        let math = mt_tex::parse("x").expect("fixture parses");
+        let compact = mt_style_preset::builtins()[2].clone();
+        std::fs::write(
+            &path,
+            mt_mtef::write_with_preferences(&math, &mt_style_preset::to_preferences(&compact)),
+        )
+        .expect("fixture");
+        let mut app = headless_app();
+        app.open(path.clone());
+        app.apply_preset(3);
+        app.save();
+        let saved = mt_mtef::read(&std::fs::read(&path).expect("saved")).expect("it reads");
+        assert_eq!(
+            saved.header.preferences,
+            mt_style_preset::to_preferences(&app.presets[3])
+        );
+    }
+
+    #[test]
+    fn a_save_as_after_opening_keeps_the_stream_s_whole_preference_table() {
+        let dir = scratch("save-as");
+        let opened = dir.join("opened.mtef");
+        let saved = dir.join("saved.mtef");
+        let math = mt_tex::parse("x").expect("fixture parses");
+        let compact = mt_style_preset::builtins()[2].clone();
+        let mut preferences = mt_style_preset::to_preferences(&compact);
+        // A spacing the style preset does not model would be rebuilt from the preset rather
+        // than carried over, which is what this guards.
+        preferences.spaces[0].value = "0.2".to_owned();
+        std::fs::write(
+            &opened,
+            mt_mtef::write_with_preferences(&math, &preferences),
+        )
+        .expect("fixture");
+        let mut app = headless_app();
+        app.open(opened);
+        app.save_as(saved.clone(), SaveFormat::Stream);
+        app.save();
+        let after = mt_mtef::read(&std::fs::read(&saved).expect("saved")).expect("it reads");
+        assert_eq!(
+            after.header.preferences, preferences,
+            "另存为之后的保存仍写回打开时的整张表"
+        );
+    }
+
+    #[test]
+    fn a_non_mtef_save_as_keeps_the_stream_preferences_for_a_later_mtef_save_as() {
+        let dir = scratch("save-as-formats");
+        let opened = dir.join("opened.mtef");
+        let tex = dir.join("copy.tex");
+        let saved = dir.join("copy.mtef");
+        let math = mt_tex::parse("x").expect("fixture parses");
+        let compact = mt_style_preset::builtins()[2].clone();
+        let mut preferences = mt_style_preset::to_preferences(&compact);
+        preferences.spaces[0].value = "0.2".to_owned();
+        std::fs::write(
+            &opened,
+            mt_mtef::write_with_preferences(&math, &preferences),
+        )
+        .expect("fixture");
+        let mut app = headless_app();
+        app.open(opened);
+        app.save_as(tex, SaveFormat::Latex);
+        app.save_as(saved.clone(), SaveFormat::Stream);
+        let after = mt_mtef::read(&std::fs::read(&saved).expect("saved")).expect("it reads");
+        assert_eq!(
+            after.header.preferences, preferences,
+            "换格式另存不丢打开时的首选项"
+        );
+    }
+
+    #[test]
+    fn a_stream_without_preferences_does_not_replace_the_current_ones() {
+        let dir = scratch("no-preferences");
+        let path = dir.join("bare.mtef");
+        let math = mt_tex::parse("y").expect("fixture parses");
+        std::fs::write(
+            &path,
+            mt_mtef::write_with_preferences(&math, &mt_mtef::Preferences::default()),
+        )
+        .expect("fixture");
+        let mut app = headless_app();
+        let before = app.current.clone();
+        app.open(path.clone());
+        assert_eq!(app.current, before, "没有首选项的流不改当前偏好");
+        assert!(app.current_stream_preferences.is_none());
+        assert!(!app.preferences_changed);
+        app.save();
+        let saved = mt_mtef::read(&std::fs::read(&path).expect("saved")).expect("it reads");
+        assert_eq!(
+            saved.header.preferences,
+            mt_style_preset::to_preferences(&before),
+            "保存时声明当前公式的首选项，而不是空表"
+        );
+    }
+
+    #[test]
+    fn save_as_and_the_stream_copy_declare_the_current_preferences() {
+        let mut app = headless_app();
+        app.apply_preset(3);
+        let expected = mt_style_preset::to_preferences(&app.current);
+        assert_eq!(app.current_preferences(), expected);
+        let save_as = app.save_as_bytes(SaveFormat::Stream).expect("stream");
+        assert_eq!(
+            mt_mtef::read(&save_as)
+                .expect("it reads")
+                .header
+                .preferences,
+            expected
+        );
+        let copy = app.preset_bytes(Format::Mtef).expect("mtef");
+        assert_eq!(copy, save_as, "两条 MTEF 出口写同一张首选项表");
+    }
+
+    #[test]
+    fn the_new_equation_file_falls_back_and_reports_bad_files() {
+        let dir = scratch("startup");
+        let path = dir.join("new-equation.ini");
+        let (preset, report) = load_new_equation(&path);
+        assert_eq!(preset, factory_preset(), "缺文件回落到工厂表");
+        assert_eq!(preset.sizes.script, 7.0);
+        assert_eq!(preset.sizes.script_script, 5.0);
+        assert!(report.is_none(), "a missing file is silent");
+
+        let compact = mt_style_preset::builtins()[2].clone();
+        std::fs::write(&path, compact.to_text()).expect("fixture");
+        assert_eq!(load_new_equation(&path).0, compact);
+
+        std::fs::write(&path, "not a preset").expect("fixture");
+        let (preset, report) = load_new_equation(&path);
+        assert_eq!(preset, factory_preset());
+        assert!(report.expect("reported").contains("新公式偏好"));
+    }
+
+    #[test]
+    fn the_settings_file_keeps_the_function_list_across_a_change() {
+        let dir = scratch("settings");
+        let path = dir.join("settings.txt");
+        let mut app = headless_app();
+        app.settings_path = path.clone();
+        app.settings.functions.push("Pr".to_owned());
+        app.functions_changed();
+        let loaded = settings::Settings::load(&path).expect("it loads");
+        assert!(loaded.functions.iter().any(|name| name == "Pr"));
+        assert_eq!(
+            app.editor.recognized_functions(),
+            loaded.functions.as_slice()
+        );
+    }
+
+    #[test]
+    fn the_editor_recognises_the_functions_the_settings_hold() {
+        let mut app = headless_app();
+        for ch in "sin".chars() {
+            assert!(app.editor.insert_char(ch));
+        }
+        assert!(
+            root_chars(&app.editor)
+                .iter()
+                .all(|character| character.class == Class::Op && character.font == Font::Upright),
+            "键入的 sin 按函数样式排版"
+        );
+        let stream = mt_mtef::write(app.editor.math());
+        let parsed = mt_mtef::read(&stream).expect("the function stream reads back");
+        let mt_core::Node::Row(row) = &parsed.math.body else {
+            panic!("the root is a row");
+        };
+        assert!(
+            row.iter().all(|node| matches!(node,
+                mt_core::Node::Char(character)
+                    if character.class == Class::Op && character.font == Font::Upright)),
+            "函数样式写出再读回仍是 Op 类: {:?}",
+            parsed.math.body
+        );
+        app.settings.functions.retain(|name| name != "sin");
+        app.functions_changed();
+        app.editor = Editor::new();
+        app.editor
+            .set_recognized_functions(app.settings.functions.clone());
+        for ch in "sin".chars() {
+            app.editor.insert_char(ch);
+        }
+        assert!(
+            root_chars(&app.editor)
+                .iter()
+                .all(|character| character.class == Class::Ord),
+            "列表移除 sin 后不再识别"
+        );
+    }
+
+    #[test]
+    fn the_settings_and_preset_dialogs_draw_and_close() {
+        let ctx = headless_context();
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let mut app = headless_app();
+        for page in [
+            SettingsPage::Functions,
+            SettingsPage::Workspace,
+            SettingsPage::Clipboard,
+        ] {
+            app.settings_page = Some(page);
+            let output = ctx.run_ui(input(), |ui| app.show_settings_dialog(ui.ctx()));
+            assert!(!output.shapes.is_empty(), "{page:?} draws");
+            output.drop_without_applying_deltas();
+            assert_eq!(app.settings_page, Some(page), "{page:?} stays open");
+        }
+        app.preset_load_dialog = true;
+        let output = ctx.run_ui(input(), |ui| app.show_preset_load_dialog(ui.ctx()));
+        output.drop_without_applying_deltas();
+        assert!(app.preset_load_dialog, "the load dialog stays open");
+        app.preset_save_dialog = true;
+        let output = ctx.run_ui(input(), |ui| app.show_preset_save_dialog(ui.ctx()));
+        output.drop_without_applying_deltas();
+        assert!(app.preset_save_dialog, "the save dialog stays open");
+    }
+
+    #[test]
+    fn the_clipboard_choice_keeps_at_least_one_format() {
+        let none = settings::ClipboardFormats {
+            mtef: false,
+            html: false,
+            latex: false,
+            png: false,
+        };
+        assert_eq!(
+            clipboard_choice(none).unwrap_err(),
+            "至少保留一种剪贴板格式"
+        );
+        let only_latex = settings::ClipboardFormats {
+            mtef: false,
+            html: false,
+            latex: true,
+            png: false,
+        };
+        assert_eq!(clipboard_choice(only_latex), Ok(only_latex));
+    }
+}
+
 /// The status bar as a user drives it: the bar laid out frame by frame on a headless context,
 /// the pointer fed synthetic moves and presses.
 #[cfg(test)]
@@ -11434,7 +12510,10 @@ mod view_tests {
         app.editor = Editor::from_math(math);
         app.show_all = true;
         let shapes = app_frame(&ctx, &mut app, vec![]);
-        let bands = rects_filled(&shapes, MT_SPACE_MARK);
+        let bands = rects_filled(
+            &shapes,
+            workspace_color(settings::Workspace::default().spaces),
+        );
         assert_eq!(bands.len(), 1);
         assert!(bands[0].width() >= SPACE_MARK_MIN_WIDTH, "记号仍可见");
     }
@@ -11457,7 +12536,10 @@ mod view_tests {
             app.editor = Editor::from_math(math);
             app.show_all = true;
             let shapes = app_frame(&ctx, &mut app, vec![]);
-            let bands = rects_filled(&shapes, MT_SPACE_MARK);
+            let bands = rects_filled(
+                &shapes,
+                workspace_color(settings::Workspace::default().spaces),
+            );
             assert_eq!(bands.len(), 1, "{space:?} 应有且只有一个标记");
             assert!(
                 bands[0].width() >= SPACE_MARK_MIN_WIDTH,
@@ -11477,13 +12559,94 @@ mod view_tests {
         app.editor = Editor::from_math(marked_row());
         app.show_all = true;
         let shapes = app_frame(&ctx, &mut app, vec![]);
-        assert_eq!(rects_filled(&shapes, MT_SPACE_MARK).len(), 2);
-        assert_eq!(segments_stroked(&shapes, MT_ALIGN_MARK).len(), 2);
+        assert_eq!(
+            rects_filled(
+                &shapes,
+                workspace_color(settings::Workspace::default().spaces)
+            )
+            .len(),
+            2
+        );
+        assert_eq!(
+            segments_stroked(
+                &shapes,
+                workspace_color(settings::Workspace::default().alignment)
+            )
+            .len(),
+            2
+        );
 
         app.show_all = false;
         let shapes = app_frame(&ctx, &mut app, vec![]);
-        assert!(rects_filled(&shapes, MT_SPACE_MARK).is_empty());
-        assert!(segments_stroked(&shapes, MT_ALIGN_MARK).is_empty());
+        assert!(
+            rects_filled(
+                &shapes,
+                workspace_color(settings::Workspace::default().spaces)
+            )
+            .is_empty()
+        );
+        assert!(
+            segments_stroked(
+                &shapes,
+                workspace_color(settings::Workspace::default().alignment)
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_workspace_colours_reach_the_canvas() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.settings.workspace.background = [10, 20, 30];
+        app.settings.workspace.spaces = [1, 2, 3];
+        app.settings.workspace.alignment = [4, 5, 6];
+        app.editor = Editor::from_math(marked_row());
+        app.show_all = true;
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        assert!(
+            !rects_filled(&shapes, Color32::from_rgb(10, 20, 30)).is_empty(),
+            "the sheet takes the background preference"
+        );
+        assert_eq!(rects_filled(&shapes, Color32::from_rgb(1, 2, 3)).len(), 2);
+        assert_eq!(
+            segments_stroked(&shapes, Color32::from_rgb(4, 5, 6)).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_empty_slot_outline_takes_its_colour_and_width() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.settings.workspace.empty_slot = [7, 8, 9];
+        app.settings.workspace.empty_slot_width = 3.0;
+        app.editor = Editor::new();
+        app.editor.insert_template(mt_edit::Template::Fraction);
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        let mut widths = Vec::new();
+        for clipped in &shapes {
+            collect_strokes(&clipped.shape, Color32::from_rgb(7, 8, 9), &mut widths);
+        }
+        assert!(!widths.is_empty(), "空槽轮廓用工作区颜色");
+        assert!(
+            widths.iter().all(|width| (*width - 3.0).abs() < 1e-6),
+            "空槽轮廓用工作区线宽: {widths:?}"
+        );
+    }
+
+    fn collect_strokes(shape: &egui::epaint::Shape, color: Color32, widths: &mut Vec<f32>) {
+        match shape {
+            egui::epaint::Shape::LineSegment { stroke, .. } if stroke.color == color => {
+                widths.push(stroke.width);
+            }
+            egui::epaint::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_strokes(shape, color, widths);
+                }
+            }
+            _ => {}
+        }
     }
 
     #[test]
