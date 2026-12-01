@@ -6,7 +6,7 @@
 //! file, so they can be used on a whole embedded object.
 
 use std::io::{Cursor, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cfb::CompoundFile;
 use uuid::Uuid;
@@ -17,29 +17,41 @@ use crate::MtefError;
 /// equation editor's own objects use in place of a full name.
 const STREAM_NAMES: [&str; 3] = ["Equation Native", "EquationNative", "Equation"];
 
-/// The equation stream of a compound file, or `None` when it holds none.
+/// The stream a host puts around an object when it re-saves it as an OLE package. The stream's
+/// contents are another compound file, which holds the equation.
+const PACKAGE_STREAM: &str = "package";
+
+/// How many `package` streams the reader and writer follow before they stop. Real objects carry
+/// one; the limit keeps a crafted file from nesting them without bound.
+const MAX_PACKAGE_DEPTH: usize = 4;
+
+/// The first bytes of a compound file, [MS-CFB] section 2.2.
+const COMPOUND_FILE_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+/// The equation stream of a compound file, or `None` when the bytes are not a compound file at
+/// all and the caller may read them as a bare stream.
+///
+/// A host may wrap the object in a `package` stream that is itself a compound file; the equation
+/// is then found inside it. A compound file that holds no equation at any level is an error, not
+/// a bare stream.
 pub fn read_from_ole(bytes: &[u8]) -> Result<Option<Vec<u8>>, MtefError> {
-    let mut compound = CompoundFile::open(Cursor::new(bytes)).map_err(ole_error)?;
-    let Some(path) = equation_stream(&compound) else {
+    if !is_compound_file(bytes) {
         return Ok(None);
-    };
-    let mut stream = compound.open_stream(&path).map_err(ole_error)?;
-    let mut contents = Vec::new();
-    stream.read_to_end(&mut contents).map_err(ole_error)?;
-    Ok(Some(contents))
+    }
+    let mut compound = CompoundFile::open(Cursor::new(bytes)).map_err(ole_error)?;
+    read_equation(&mut compound, 0).map(Some)
 }
 
 /// Replace the equation stream of a compound file, leaving its other streams untouched.
 ///
-/// The stream keeps its place in the file, so the object that refers to it still finds it.
+/// The stream is replaced in the compound file that actually holds it: for an object a host
+/// wrapped in a `package` stream, the package is rewritten around the updated inner file, so the
+/// object keeps the shape it was saved in. The equation keeps its place in its file, so the
+/// object that refers to it still finds it.
 pub fn write_into_ole(ole: &[u8], stream: &[u8]) -> Result<Vec<u8>, MtefError> {
     let mut compound = CompoundFile::open(Cursor::new(ole.to_vec())).map_err(ole_error)?;
-    let path = equation_stream(&compound)
-        .ok_or_else(|| MtefError::Ole("the compound file holds no equation stream".to_owned()))?;
-    {
-        let mut target = compound.create_stream(&path).map_err(ole_error)?;
-        target.write_all(stream).map_err(ole_error)?;
-        target.flush().map_err(ole_error)?;
+    if !write_equation(&mut compound, stream, 0)? {
+        return Err(MtefError::NoEquationStream);
     }
     compound.flush().map_err(ole_error)?;
     Ok(compound.into_inner().into_inner())
@@ -126,14 +138,117 @@ fn equation_stream<F>(compound: &CompoundFile<F>) -> Option<PathBuf> {
         .filter(|entry| entry.is_stream())
         .map(|entry| entry.path().to_path_buf())
         .find(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    STREAM_NAMES
-                        .iter()
-                        .any(|candidate| name.eq_ignore_ascii_case(candidate))
-                })
+            STREAM_NAMES
+                .iter()
+                .any(|candidate| stream_name_is(path, candidate))
         })
+}
+
+/// The paths of the `package` streams of a compound file.
+fn package_streams<F>(compound: &CompoundFile<F>) -> Vec<PathBuf> {
+    compound
+        .walk()
+        .filter(|entry| entry.is_stream())
+        .map(|entry| entry.path().to_path_buf())
+        .filter(|path| stream_name_is(path, PACKAGE_STREAM))
+        .collect()
+}
+
+fn stream_name_is(path: &Path, name: &str) -> bool {
+    path.file_name()
+        .and_then(|file| file.to_str())
+        .is_some_and(|file| file.eq_ignore_ascii_case(name))
+}
+
+/// A compound file held in a `package` stream, with the stream it came from.
+type PackagedFile = (PathBuf, CompoundFile<Cursor<Vec<u8>>>);
+
+/// The compound files held in the `package` streams of a compound file. Refuses to descend past
+/// [`MAX_PACKAGE_DEPTH`].
+fn package_compounds<F>(
+    compound: &mut CompoundFile<F>,
+    depth: usize,
+) -> Result<Vec<PackagedFile>, MtefError>
+where
+    F: Read + std::io::Seek,
+{
+    let mut inner_files = Vec::new();
+    for path in package_streams(compound) {
+        let mut wrapped = Vec::new();
+        compound
+            .open_stream(&path)
+            .map_err(ole_error)?
+            .read_to_end(&mut wrapped)
+            .map_err(ole_error)?;
+        if is_compound_file(&wrapped) {
+            let inner = CompoundFile::open(Cursor::new(wrapped)).map_err(ole_error)?;
+            inner_files.push((path, inner));
+        }
+    }
+    if !inner_files.is_empty() && depth >= MAX_PACKAGE_DEPTH {
+        return Err(MtefError::Ole(format!(
+            "the package streams nest deeper than {MAX_PACKAGE_DEPTH} levels"
+        )));
+    }
+    Ok(inner_files)
+}
+
+/// Read the equation of a compound file, looking inside `package` streams when it holds none.
+fn read_equation<F>(compound: &mut CompoundFile<F>, depth: usize) -> Result<Vec<u8>, MtefError>
+where
+    F: Read + std::io::Seek,
+{
+    if let Some(path) = equation_stream(compound) {
+        let mut contents = Vec::new();
+        compound
+            .open_stream(&path)
+            .map_err(ole_error)?
+            .read_to_end(&mut contents)
+            .map_err(ole_error)?;
+        return Ok(contents);
+    }
+    for (_, mut inner) in package_compounds(compound, depth)? {
+        match read_equation(&mut inner, depth + 1) {
+            Ok(equation) => return Ok(equation),
+            Err(MtefError::NoEquationStream) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(MtefError::NoEquationStream)
+}
+
+/// Replace the equation of a compound file in the file that holds it. `Ok(false)` means the
+/// compound file holds no equation at any level.
+fn write_equation<F>(
+    compound: &mut CompoundFile<F>,
+    equation: &[u8],
+    depth: usize,
+) -> Result<bool, MtefError>
+where
+    F: Read + Write + std::io::Seek,
+{
+    if let Some(path) = equation_stream(compound) {
+        let mut target = compound.create_stream(&path).map_err(ole_error)?;
+        target.write_all(equation).map_err(ole_error)?;
+        target.flush().map_err(ole_error)?;
+        return Ok(true);
+    }
+    for (path, mut inner) in package_compounds(compound, depth)? {
+        if !write_equation(&mut inner, equation, depth + 1)? {
+            continue;
+        }
+        inner.flush().map_err(ole_error)?;
+        let rewritten = inner.into_inner().into_inner();
+        let mut target = compound.create_stream(&path).map_err(ole_error)?;
+        target.write_all(&rewritten).map_err(ole_error)?;
+        target.flush().map_err(ole_error)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn is_compound_file(bytes: &[u8]) -> bool {
+    bytes.starts_with(&COMPOUND_FILE_MAGIC)
 }
 
 fn ole_error(error: std::io::Error) -> MtefError {

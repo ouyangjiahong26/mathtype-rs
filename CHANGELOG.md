@@ -16,11 +16,13 @@
 - 工具条空格面板按钮的预览不再叠字：间距条目改成按标签实际宽度分格，原先固定 34 px 的格子放不下 11 px 的“3/18 space”，两个标签互相叠压成乱码（#170）
 - 选中一个模板再点模板面板的条目，把选中的模板换成另一种，槽位内容按顺序迁移，一次撤销可退回（#187）
 - 粘贴制表符分隔的多行文本时插入矩阵：至少两行、每行至少两列且各行列数一致才判为表格，Word 与 Excel 表格的 HTML 剪贴板不再抢在纯文本前面（#187）
+- WPS 打开并保存文档后会把公式对象再包一层 `package` 复合文件，公式流落在内层，原先只看顶层的读取路径找不到它，双击编辑报流头部错误。现在读写路径下钻到公式流实际所在的那一层，回写保留包装形态，超过四层的嵌套拒绝处理，输入不是复合文件时仍按裸流读取（#194）
 
 ### 升级须知
 
 - `mt_core::Space` 增加 `ZeroWidth` 与 `OnePoint`，`mt_core::AccentKind` 增加 `QuadDot`，`mt_edit::Template` 增加 `UnderAccent`。下游对这三个枚举的穷举匹配要补分支。
 - `mt_core::Space::em()` 改为 `em(size: f64)`：1 磅空格的宽度取决于全尺寸字号，取宽度的调用方要把字号传进去。`mt_edit::PaletteItem::symbol()` 由 `symbol(ch, class)` 改为 `symbol(ch)`，类别改由 `mt_core::faces::class_of_char` 决定。两处都是公开接口，下游要跟着改（#172）
+- `mt_mtef::MtefError` 增加 `NoEquationStream`，下游对该枚举的穷举匹配要补分支。`mt_mtef::ole::read_from_ole` 对复合文件里找不到公式流的结果从 `Ok(None)` 改为 `Err(MtefError::NoEquationStream)`，`Ok(None)` 现在只表示输入不是复合文件，调用方要按裸流读取时落在这个分支（#194）
 
 ## v0.5.1
 

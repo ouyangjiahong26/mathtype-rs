@@ -526,6 +526,8 @@ pub enum MtefError {
     },
     /// The object lists nest deeper than the reader accepts.
     Nesting,
+    /// A compound file holds no equation stream, not even inside a `package` stream.
+    NoEquationStream,
     /// The compound file around the equation could not be read or written.
     Ole(String),
 }
@@ -549,6 +551,9 @@ impl fmt::Display for MtefError {
                 "unknown record tag {tag:#04X} at offset {offset:#06X} after {records} records"
             ),
             MtefError::Nesting => f.write_str("the object lists nest too deeply"),
+            MtefError::NoEquationStream => f.write_str(
+                "the object holds no equation stream (looked at the top level and inside package streams)",
+            ),
             MtefError::Ole(reason) => write!(f, "compound file error: {reason}"),
         }
     }
