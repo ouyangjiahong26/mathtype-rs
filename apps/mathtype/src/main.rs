@@ -2212,7 +2212,7 @@ impl App {
             .unwrap_or("数学")
     }
 
-    /// The size item: the current tier's name and the preset's point size, e.g. “标准 18 pt”.
+    /// The size item: the current tier's name and the preset's point size, e.g. “标准 12 pt”.
     fn size_name(&self) -> String {
         let style = self.editor.typing_style().unwrap_or(MathStyle::Full);
         let name = STYLE_CHOICES
@@ -5781,8 +5781,9 @@ mod tests {
     #[test]
     fn preset_status_names_sizes_and_alignment() {
         let status = preset_status(&mt_style_preset::builtins()[0]);
-        assert!(status.contains("18pt"), "{status}");
-        assert!(status.contains("符号 27pt"), "{status}");
+        assert!(status.contains("全号 12pt"), "{status}");
+        assert!(status.contains("脚本 8.4pt / 6pt"), "{status}");
+        assert!(status.contains("符号 18pt"), "{status}");
         assert!(status.contains("User 75% / 150%"), "{status}");
         assert!(status.contains("变量体"), "{}", status);
         assert!(status.contains("居中"), "{status}");
@@ -7239,9 +7240,9 @@ mod status_bar_tests {
             label_center_below(&shapes, "数学", BAR_TOP).is_some(),
             "样式项写出当前样式的名字"
         );
-        // The default preset sets the full size to 18 points; the default typing tier is 标准.
+        // The default preset sets the full size to 12 points; the default typing tier is 标准.
         let size =
-            label_center_below(&shapes, "标准 18 pt", BAR_TOP).expect("字号项写出档位与磅值");
+            label_center_below(&shapes, "标准 12 pt", BAR_TOP).expect("字号项写出档位与磅值");
         assert!(
             label_center_below(&shapes, "数学", BAR_TOP)
                 .expect("样式项")
@@ -7254,7 +7255,7 @@ mod status_bar_tests {
             "颜色项画出当前墨色的色块"
         );
         // Every label sits wholly inside the bar: one 26 px row holds the three items.
-        for label in ["数学", "标准 18 pt"] {
+        for label in ["数学", "标准 12 pt"] {
             let text = text_shape(&shapes, label).expect("状态栏画出这一项");
             let rect = text.galley.rect.translate(text.pos.to_vec2());
             assert!(
@@ -7294,7 +7295,7 @@ mod status_bar_tests {
         let mut app = headless_app();
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
-        let item = label_center_below(&shapes, "标准 18 pt", BAR_TOP).expect("字号项");
+        let item = label_center_below(&shapes, "标准 12 pt", BAR_TOP).expect("字号项");
         click(&ctx, &mut app, item);
         assert!(egui::Popup::is_any_open(&ctx), "单击字号项打开定义");
         let shapes = frame(&ctx, &mut app, vec![]);
@@ -7307,7 +7308,7 @@ mod status_bar_tests {
         assert_eq!(app.editor.typing_style(), Some(MathStyle::Script));
         let shapes = frame(&ctx, &mut app, vec![]);
         assert!(
-            label_center_below(&shapes, "下标 18 pt", BAR_TOP).is_some(),
+            label_center_below(&shapes, "下标 12 pt", BAR_TOP).is_some(),
             "字号项跟着改"
         );
     }

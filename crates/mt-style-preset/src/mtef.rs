@@ -352,8 +352,18 @@ mod tests {
     }
 
     #[test]
+    fn the_default_preset_declares_twelve_point_sizes() {
+        let preferences = to_preferences(&builtins()[0]);
+        let value = |index: usize| preferences.sizes[index].value.as_str();
+        assert_eq!(
+            (value(0), value(1), value(2), value(3)),
+            ("12", "8.4", "6", "18")
+        );
+    }
+
+    #[test]
     fn builtins_declare_the_sizes_the_canvas_uses() {
-        for (preset, symbol) in crate::builtins().iter().zip(["27", "18", "18", "30"]) {
+        for (preset, symbol) in crate::builtins().iter().zip(["18", "18", "18", "30"]) {
             let preferences = to_preferences(preset);
             let value = |index: usize| preferences.sizes[index].value.as_str();
             assert_eq!(value(0), number(preset.sizes.full), "{}", preset.name);
