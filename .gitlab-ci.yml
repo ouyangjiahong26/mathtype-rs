@@ -34,7 +34,7 @@ variables:
 .linux:
   # 预装 clippy、rustfmt 与 LibreOffice 的镜像，构建方式见 ci/README.md。
   # 组件与 soffice 依赖都不必在作业里下载。
-  image: $CI_REGISTRY_IMAGE/ci@sha256:fe33132623533531e5528a56e0de190d81d791c59bbe89fcb96eb0faf0b41418
+  image: $CI_REGISTRY_IMAGE/ci@sha256:b05a6d38f88129e19839fe9a0946a790fb6bbb543e3b79b5ca4cef2e06674cdf
   # 本项目专用 runner，/cache 是共享命名卷，缓存不随并发槽位漂移。见 ci/README.md。
   tags:
     - mathtype-ci

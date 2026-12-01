@@ -8,22 +8,41 @@
 
 ```sh
 docker login registry.jihulab.com
-docker build --platform linux/amd64 -f ci/Dockerfile -t registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-25.2.3 .
-docker push registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-25.2.3
+docker build --platform linux/amd64 -f ci/Dockerfile -t registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-25.2.3-fonts .
+docker push registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-25.2.3-fonts
 ```
 
 登录使用有 `write_registry` 权限的个人访问令牌。构建机需要 Linux amd64，当前 runner 是 amd64。`ci/Dockerfile` 的 apt 源指向 `mirrors.aliyun.com`，构建机需要能访问该镜像站。
 
-镜像版本：基础镜像 `rust:1.99.1`，rustup 组件 `clippy`、`rustfmt` 随工具链版本走，三个 LibreOffice 包固定为 `4:25.2.3-2+deb13u12`。组件层放在 apt 层之前，改动 LibreOffice 版本时不必重下组件。
+镜像版本：基础镜像 `rust:1.99.1`，rustup 组件 `clippy`、`rustfmt` 随工具链版本走，三个 LibreOffice 包固定为 `4:25.2.3-2+deb13u12`。组件层放在 apt 层之前，改动 LibreOffice 版本时不必重下组件。标签带 `-fonts` 的版本另含预览字体，字体进入镜像后不能靠改摘要之外的层复用，重建时保留后缀，方便区分。
 
 Debian 点发布更新后旧的包版本会从镜像站移走，重建会失败。此时在构建容器里用 `apt-cache policy libreoffice-writer` 取当前的候选版本，同步更新 `ci/Dockerfile` 的固定版本与本节的版本。上游 LibreOffice 版本变化时才需要新建镜像标签。
+
+## 预览字体
+
+字形对照图与其它预览产物的字形来自正版字体。镜像构建时把它们从 `ci/fonts/` 复制进 `/usr/share/fonts/truetype/mathtype/`，再用 `fc-cache` 刷新 fontconfig 缓存。字体许可不允许随仓库分发，`ci/fonts/` 只提交一份说明，字体文件需要构建机自备。干净克隆直接构建会在自检处失败，先放入下面这些文件，文件名与 `mt-render` 的字体槽位表一致：
+
+- `times.ttf`、`timesi.ttf`、`timesbd.ttf`、`timesbi.ttf`：Times New Roman 四种样式
+- `arial.ttf`、`ariali.ttf`、`arialbd.ttf`、`arialbi.ttf`：Arial 四种样式
+- `cour.ttf`、`symbol.ttf`、`simsun.ttc`：Courier New、Symbol、宋体
+- `mtextra.ttf`：MathType 附带的 MT Extra
+
+前 11 个文件来自本机的 Windows 字体目录，`mtextra.ttf` 来自 MathType 安装。字体只存在于私有 registry 的镜像层里，随镜像提供给有拉取权限的 runner，不进仓库，也不对外发布。Fences 与 Euclid 三个家族的字面同样在 MathType 安装里，目前没有放进镜像，用到它们的预览会回退到 Latin Modern Math。
+
+构建后确认 fontconfig 认得新增的字体：
+
+```sh
+docker run --rm <镜像> fc-match "Times New Roman:style=Italic"
+```
+
+输出应为 `timesi.ttf: Times New Roman:style=Italic`。镜像构建末尾按解析出的文件路径逐项检查，Times New Roman 与 Arial 各查四种样式，另查 Courier New、Symbol、MT Extra、宋体。文件与预期不符时构建失败，并指出缺的是哪一个字面。
 
 ## 钉住摘要
 
 标签可以被覆盖，共用该镜像的作业按摘要引用：
 
 ```sh
-docker image inspect registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-25.2.3 \
+docker image inspect registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-25.2.3-fonts \
   --format '{{index .RepoDigests 0}}'
 ```
 
