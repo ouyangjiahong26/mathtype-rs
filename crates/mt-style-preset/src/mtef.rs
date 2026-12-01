@@ -34,13 +34,37 @@ pub fn layout_style_from_sizes(preferences: &Preferences) -> LayoutStyle {
             .filter(|scale| scale.is_finite())
             .unwrap_or(fallback)
     };
+    // The user sizes are percentages of the full size in the stream's own table.
+    let percent = |index: usize, fallback: f64| {
+        preferences
+            .sizes
+            .get(index)
+            .and_then(|entry| entry.value.parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .map(|value| match entry_unit(preferences, index) {
+                Unit::Percent => value / 100.0,
+                _ => value / full,
+            })
+            .unwrap_or(fallback)
+    };
     LayoutStyle {
         size: full,
         script_scale: ratio(1, default.sizes.script / default.sizes.full),
         script_script_scale: ratio(2, default.sizes.script_script / default.sizes.full),
         symbol_scale: ratio(3, LayoutStyle::default().symbol_scale),
+        sub_symbol_scale: ratio(4, default.sizes.sub_symbol / default.sizes.full),
+        user1_scale: percent(5, default.sizes.user1 / 100.0),
+        user2_scale: percent(6, default.sizes.user2 / 100.0),
         ..LayoutStyle::default()
     }
+}
+
+/// The unit of one entry of the stream's typesize table.
+fn entry_unit(preferences: &Preferences, index: usize) -> Unit {
+    preferences
+        .sizes
+        .get(index)
+        .map_or(Unit::Points, |entry| entry.unit)
 }
 
 /// The preferences a stream written under this preset declares.
@@ -57,16 +81,28 @@ pub fn to_preferences(preset: &StylePreset) -> Preferences {
     let mut preferences = mt_mtef::default_preferences();
     let style = preset.layout_style();
     let sizes = [
-        ("full", preset.sizes.full),
-        ("script", preset.sizes.script),
-        ("script-script", preset.sizes.script_script),
-        // The symbol size is the factor the preview draws a large operator's own glyph at, so a
-        // MathType reader typesets the operator at the size the canvas shows.
-        ("symbol", preset.sizes.full * style.symbol_scale),
+        ("full", preset.sizes.full, Unit::Points),
+        ("script", preset.sizes.script, Unit::Points),
+        ("script-script", preset.sizes.script_script, Unit::Points),
+        // The symbol sizes are the factors the preview draws a large operator's own glyph at, so
+        // a MathType reader typesets the operator at the size the canvas shows.
+        (
+            "symbol",
+            preset.sizes.full * style.symbol_scale,
+            Unit::Points,
+        ),
+        (
+            "sub-symbol",
+            preset.sizes.full * style.sub_symbol_scale,
+            Unit::Points,
+        ),
+        // The user sizes are percentages of the full size in MathType's own table.
+        ("user1", preset.sizes.user1, Unit::Percent),
+        ("user2", preset.sizes.user2, Unit::Percent),
     ];
-    for (index, (_, value)) in sizes.iter().enumerate() {
+    for (index, (_, value, unit)) in sizes.iter().enumerate() {
         preferences.sizes[index] = Dimension {
-            unit: Unit::Points,
+            unit: *unit,
             value: number(*value),
         };
     }
@@ -79,6 +115,8 @@ pub fn to_preferences(preset: &StylePreset) -> Preferences {
         preset.styles.symbol,
         preset.styles.vector,
         preset.styles.number,
+        preset.styles.user1,
+        preset.styles.user2,
     ];
     for (index, font) in slots.iter().enumerate() {
         let (definition, style) = style_def(*font);
@@ -109,6 +147,11 @@ pub fn from_preferences(preferences: &Preferences) -> StylePreset {
                 .unwrap_or_else(|| full * 7.0 / 12.0),
             script_script: dimension(&preferences.sizes.get(2), Some(full))
                 .unwrap_or_else(|| full * 5.0 / 12.0),
+            symbol: dimension(&preferences.sizes.get(3), Some(full)).unwrap_or(full * 1.5),
+            sub_symbol: dimension(&preferences.sizes.get(4), Some(full)).unwrap_or(full),
+            user1: percent_of(preferences, 5, full).unwrap_or(75.0),
+            user2: percent_of(preferences, 6, full).unwrap_or(150.0),
+            step: 1.0,
         },
         styles: StyleFonts {
             text: font_of(slot(0), Font::Upright),
@@ -118,9 +161,24 @@ pub fn from_preferences(preferences: &Preferences) -> StylePreset {
             symbol: font_of(slot(5), Font::Upright),
             vector: font_of(slot(6), Font::Bold),
             number: font_of(slot(7), Font::Upright),
+            user1: font_of(slot(8), Font::Upright),
+            user2: font_of(slot(9), Font::Upright),
         },
         ..default
     }
+}
+
+/// One entry of the typesize table as a percentage of the full size.
+fn percent_of(preferences: &Preferences, index: usize, full: f64) -> Option<f64> {
+    let entry = preferences.sizes.get(index)?;
+    let value: f64 = entry.value.parse().ok()?;
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    Some(match entry.unit {
+        Unit::Percent => value,
+        _ => value / full * 100.0,
+    })
 }
 
 /// A stream style def as (1-based font definition index, character style bits).
@@ -207,7 +265,8 @@ mod tests {
             "[meta]\nname = 可表达的预设\n\
              [sizes]\nfull = 14\ntext = 14\nscript = 9\nscript-script = 6\n\
              [styles]\ntext = upright\nfunction = upright\nvariable = bold-italic\n\
-             greek = italic\nsymbol = symbol\nvector = bold\nnumber = monospace\n",
+             greek = italic\nsymbol = symbol\nvector = bold\nnumber = monospace\n\
+             user1 = bold\nuser2 = bold-italic\n",
         )
         .unwrap()
     }
@@ -219,6 +278,14 @@ mod tests {
         assert_eq!((value(0), value(1), value(2)), ("14", "9", "6"));
         // The symbol size is the full size at the preview's large-operator factor, 1.5.
         assert_eq!(value(3), "21");
+        // The sub-symbol follows the full size when the file leaves it out.
+        assert_eq!(value(4), "14");
+        // The user sizes are percentages of the full size, as MathType's own table has them.
+        assert_eq!((value(5), preferences.sizes[5].unit), ("75", Unit::Percent));
+        assert_eq!(
+            (value(6), preferences.sizes[6].unit),
+            ("150", Unit::Percent)
+        );
         assert_eq!(preferences.sizes[0].unit, Unit::Points);
         let def = |index: usize| preferences.styles[index];
         assert_eq!(
@@ -256,8 +323,23 @@ mod tests {
                 style: 0
             }
         );
+        // The user slots are the preset's ninth and tenth, at typeface 9 and 10.
+        assert_eq!(
+            def(8),
+            StyleDef {
+                font: Some(1),
+                style: 1
+            }
+        );
+        assert_eq!(
+            def(9),
+            StyleDef {
+                font: Some(1),
+                style: 3
+            }
+        );
         // Slots the preset has no say in keep the stream defaults.
-        assert_eq!(def(8), mt_mtef::default_preferences().styles[8]);
+        assert_eq!(def(10), mt_mtef::default_preferences().styles[10]);
     }
 
     #[test]
@@ -374,6 +456,7 @@ mod tests {
         // record names a position in the Symbol encoding. The stream must declare the Symbol
         // definition for both Greek slots, whatever the preset says.
         let math = mt_core::Math::new(mt_core::Node::row([mt_core::Node::Char(mt_core::Char {
+            style_ref: None,
             ch: '\u{03D5}',
             class: mt_core::Class::Ord,
             font: Font::Italic,

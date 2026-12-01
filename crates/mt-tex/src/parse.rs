@@ -248,6 +248,7 @@ impl Parser {
         if let Some(style) = pending_style {
             let body = group_node(out);
             out = vec![Node::Styled(Box::new(Styled {
+                size: None,
                 body,
                 style: Some(style),
                 font: None,
@@ -454,6 +455,7 @@ impl Parser {
                     })))
                 } else {
                     Ok(Node::Styled(Box::new(Styled {
+                        size: None,
                         body,
                         style: None,
                         font: None,
@@ -491,6 +493,7 @@ impl Parser {
                         Ok(Node::Char(ch))
                     }
                     other => Ok(Node::Styled(Box::new(Styled {
+                        size: None,
                         body: other,
                         style: None,
                         font: None,
@@ -555,6 +558,7 @@ impl Parser {
                         offset: start,
                     })?;
                     return Ok(Node::Char(mt_core::Char {
+                        style_ref: None,
                         ch,
                         class,
                         font: Font::Upright,
@@ -952,7 +956,12 @@ fn char_node(ch: char) -> Node {
 }
 
 fn char_node_with(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(mt_core::Char { ch, class, font })
+    Node::Char(mt_core::Char {
+        ch,
+        class,
+        font,
+        style_ref: None,
+    })
 }
 
 /// Atom class for a plain character typed directly in math mode.
@@ -969,6 +978,7 @@ pub(crate) fn char_class(ch: char) -> Class {
 
 fn styled_style(style: MathStyle, body: Node) -> Node {
     Node::Styled(Box::new(Styled {
+        size: None,
         body,
         style: Some(style),
         font: None,
@@ -978,6 +988,7 @@ fn styled_style(style: MathStyle, body: Node) -> Node {
 
 fn styled_font(font: Font, body: Node) -> Node {
     Node::Styled(Box::new(Styled {
+        size: None,
         body,
         style: None,
         font: Some(font),

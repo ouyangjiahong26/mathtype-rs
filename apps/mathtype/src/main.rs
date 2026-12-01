@@ -26,7 +26,7 @@ use eframe::egui::{
     self, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Sense,
     Stroke, Vec2, ViewportCommand,
 };
-use mt_core::{Font, MathStyle, Side};
+use mt_core::{Class, Font, MathStyle, Side, StyleRef};
 use mt_edit::{Cursor, Editor, Palette, PaletteItem, PaletteKind, category_palettes, palettes};
 use mt_layout::{Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
@@ -916,6 +916,10 @@ struct App {
     save_prompt: bool,
     /// The path the save-as dialog is editing.
     save_path_input: String,
+    /// The open page of the define dialog, when it is up.
+    define: Option<DefineTab>,
+    /// The absolute point size the other-size page applies.
+    other_size_pt: f64,
 }
 
 /// What a save writes: the format the equation came from, or — for an equation composed in
@@ -973,12 +977,90 @@ const FONT_CHOICES: [(Font, &str); 6] = [
     (Font::SansSerif, "无衬线"),
 ];
 
-/// Size presets offered in the style panel, matching [`MathStyle`]'s four tiers.
-const STYLE_CHOICES: [(MathStyle, &str); 4] = [
+/// Size classes offered in the size menu: MathType's seven typesizes.
+const STYLE_CHOICES: [(MathStyle, &str); 7] = [
     (MathStyle::Full, "标准"),
-    (MathStyle::Text, "文本"),
-    (MathStyle::Script, "一级小"),
-    (MathStyle::ScriptScript, "二级小"),
+    (MathStyle::Script, "下标"),
+    (MathStyle::ScriptScript, "二级下标"),
+    (MathStyle::Symbol, "符号"),
+    (MathStyle::SubSymbol, "符号下标"),
+    (MathStyle::User1, "User 1"),
+    (MathStyle::User2, "User 2"),
+];
+
+/// The style menu's functional styles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StyleItem {
+    Math,
+    Text,
+    Function,
+    Variable,
+    GreekSymbol,
+    VectorMatrix,
+    User1,
+    User2,
+    Other,
+}
+
+/// Label of each functional style, in menu order.
+const STYLE_ITEMS: [(StyleItem, &str); 8] = [
+    (StyleItem::Math, "数学"),
+    (StyleItem::Text, "文本"),
+    (StyleItem::Function, "函数"),
+    (StyleItem::Variable, "变量"),
+    (StyleItem::GreekSymbol, "希腊符号"),
+    (StyleItem::VectorMatrix, "向量矩阵"),
+    (StyleItem::User1, "User 1"),
+    (StyleItem::User2, "User 2"),
+];
+
+/// The pages of the define dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DefineTab {
+    Sizes,
+    Styles,
+    OtherSize,
+    OtherStyle,
+}
+
+/// A size the define dialog edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SizeField {
+    Full,
+    Text,
+    Script,
+    ScriptScript,
+    Symbol,
+    SubSymbol,
+    User1,
+    User2,
+    Step,
+}
+
+/// The sizes the define dialog edits, in page order, with their labels.
+const SIZE_FIELDS: [(SizeField, &str); 9] = [
+    (SizeField::Full, "标准"),
+    (SizeField::Text, "正文"),
+    (SizeField::Script, "下标"),
+    (SizeField::ScriptScript, "二级下标"),
+    (SizeField::Symbol, "符号"),
+    (SizeField::SubSymbol, "符号下标"),
+    (SizeField::User1, "User 1（占标准的百分比）"),
+    (SizeField::User2, "User 2（占标准的百分比）"),
+    (SizeField::Step, "更小更大步长"),
+];
+
+/// The style slots the define dialog edits, in preset order, with their labels.
+const SLOT_FIELDS: [(&str, usize); 9] = [
+    ("文本", 0),
+    ("函数", 1),
+    ("变量", 2),
+    ("小写希腊", 3),
+    ("符号", 4),
+    ("向量", 5),
+    ("数字", 6),
+    ("User 1", 7),
+    ("User 2", 8),
 ];
 
 /// Apply a font to the selection (or record it for the next keystroke), reporting a math change.
@@ -1050,6 +1132,8 @@ impl App {
             original_object: None,
             save_prompt: false,
             save_path_input: String::new(),
+            define: None,
+            other_size_pt: 12.0,
         }
     }
 
@@ -1121,6 +1205,79 @@ impl App {
         self.preset_index = index;
         self.style = preset.layout_style();
         self.editor.set_typing_font(preset.styles.variable);
+    }
+
+    /// Apply one item of the style menu to the selection or the next keystrokes.
+    fn apply_style_item(&mut self, item: StyleItem) {
+        let selected = self.editor.selection().is_some();
+        match item {
+            StyleItem::Math => self.editor.apply_math_style(),
+            StyleItem::Text => self.editor.apply_font(Font::Upright),
+            StyleItem::Function => self.editor.apply_function_style(),
+            StyleItem::Variable | StyleItem::GreekSymbol => self.editor.apply_font(Font::Italic),
+            StyleItem::VectorMatrix => self.editor.apply_font(Font::Bold),
+            StyleItem::User1 => self.editor.apply_style_ref(StyleRef::User1),
+            StyleItem::User2 => self.editor.apply_style_ref(StyleRef::User2),
+            StyleItem::Other => {}
+        }
+        self.dirty |= selected;
+    }
+
+    /// The value of one size the define dialog edits.
+    fn size_field(&self, field: SizeField) -> f64 {
+        let sizes = self.presets[self.preset_index].sizes;
+        match field {
+            SizeField::Full => sizes.full,
+            SizeField::Text => sizes.text,
+            SizeField::Script => sizes.script,
+            SizeField::ScriptScript => sizes.script_script,
+            SizeField::Symbol => sizes.symbol,
+            SizeField::SubSymbol => sizes.sub_symbol,
+            SizeField::User1 => sizes.user1,
+            SizeField::User2 => sizes.user2,
+            SizeField::Step => sizes.step,
+        }
+    }
+
+    /// Change one size of the current preset and lay the equation out with it.
+    fn set_size_field(&mut self, field: SizeField, value: f64) {
+        if !value.is_finite() || value <= 0.0 {
+            return;
+        }
+        let sizes = &mut self.presets[self.preset_index].sizes;
+        match field {
+            SizeField::Full => sizes.full = value,
+            SizeField::Text => sizes.text = value,
+            SizeField::Script => sizes.script = value,
+            SizeField::ScriptScript => sizes.script_script = value,
+            SizeField::Symbol => sizes.symbol = value,
+            SizeField::SubSymbol => sizes.sub_symbol = value,
+            SizeField::User1 => sizes.user1 = value,
+            SizeField::User2 => sizes.user2 = value,
+            SizeField::Step => sizes.step = value,
+        }
+        self.recompute_style();
+    }
+
+    /// Restore the current preset's sizes to the factory table.
+    fn factory_sizes(&mut self) {
+        self.presets[self.preset_index].sizes = mt_style_preset::PresetSizes::default();
+        self.recompute_style();
+    }
+
+    /// Set one style slot of the current preset, by its position in the preset's slot order.
+    fn set_slot_font(&mut self, slot: usize, font: Font) {
+        if let Some(target) = self.presets[self.preset_index].styles.slot_mut(slot) {
+            *target = font;
+            self.recompute_style();
+        }
+    }
+
+    /// Lay the equation out with the current preset's sizes and slots.
+    fn recompute_style(&mut self) {
+        let style = self.presets[self.preset_index].layout_style();
+        self.style = style;
+        self.dirty = true;
     }
 
     /// Read a preset file into the list and switch to it.
@@ -1382,8 +1539,8 @@ impl App {
     fn draw_status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_centered(|ui| {
             let style = ui
-                .selectable_label(false, font_name(current_font(&self.editor)))
-                .on_hover_text("公式当前的字体；点击定义样式");
+                .selectable_label(false, self.style_name())
+                .on_hover_text("公式当前的样式；点击定义样式");
             egui::Popup::menu(&style).show(|ui| self.style_choices(ui));
             let size = ui
                 .selectable_label(false, self.size_name())
@@ -1405,6 +1562,16 @@ impl App {
             let (message, color) = self.status_line(ui.visuals().text_color());
             ui.add(egui::Label::new(egui::RichText::new(message).color(color)).truncate());
         });
+    }
+
+    /// The style item: the name of the functional style the caret or the selection is in.
+    fn style_name(&self) -> &'static str {
+        let shown = current_style(&self.editor);
+        STYLE_ITEMS
+            .iter()
+            .find(|(item, _)| Some(*item) == shown)
+            .map(|(_, name)| *name)
+            .unwrap_or("数学")
     }
 
     /// The size item: the current tier's name and the preset's point size, e.g. “标准 18 pt”.
@@ -1436,30 +1603,66 @@ impl App {
         }
     }
 
-    /// The font choices the Style menu and the status bar's style definition share, the current
-    /// font marked.
+    /// The functional styles the Style menu and the status bar's style definition share, the
+    /// current one marked, followed by the two entries that open the define dialog.
     fn style_choices(&mut self, ui: &mut egui::Ui) {
-        let shown = current_font(&self.editor);
-        for (font, name) in FONT_CHOICES {
-            if ui
-                .selectable_label(shown == font, name)
-                .on_hover_text("给选中的字母换字体；没有选区则用于下一个输入的字符")
-                .clicked()
-            {
-                self.dirty |= apply_font_choice(&mut self.editor, font);
+        let shown = current_style(&self.editor);
+        for (item, name) in STYLE_ITEMS {
+            let hover = match item {
+                StyleItem::Math => "按字符自动分派变量、函数、数字与符号",
+                StyleItem::Text => "把选区或下一次键入排成正文",
+                StyleItem::Function => "函数名：正体，按函数的间距排",
+                StyleItem::Variable => "变量：斜体字母",
+                StyleItem::GreekSymbol => "希腊符号：斜体希腊字母",
+                StyleItem::VectorMatrix => "向量与矩阵：粗体",
+                StyleItem::User1 => "User 1 样式，字体取预置里的 User 1 槽",
+                StyleItem::User2 => "User 2 样式，字体取预置里的 User 2 槽",
+                StyleItem::Other => "",
+            };
+            let response = ui.selectable_label(shown == Some(item), name);
+            let response = if hover.is_empty() {
+                response
+            } else {
+                response.on_hover_text(hover)
+            };
+            if response.clicked() {
+                self.apply_style_item(item);
                 ui.close();
             }
         }
+        ui.separator();
+        if ui
+            .button("其他…")
+            .on_hover_text("给选区或下一次键入换任意字面")
+            .clicked()
+        {
+            self.define = Some(DefineTab::OtherStyle);
+            ui.close();
+        }
+        if ui
+            .button("定义…")
+            .on_hover_text("改每个样式使用哪个字体")
+            .clicked()
+        {
+            self.define = Some(DefineTab::Styles);
+            ui.close();
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("颜色");
+            ui.color_edit_button_srgba(&mut self.ink)
+                .on_hover_text("公式的颜色；画布与 PNG、EPS 导出跟着变");
+        });
     }
 
-    /// The size tiers and point size the Size menu and the status bar's size definition share,
-    /// the current tier marked.
+    /// The size classes and the entries around them: the Size menu and the status bar's size
+    /// definition share them.
     fn size_choices(&mut self, ui: &mut egui::Ui) {
         let shown = self.editor.typing_style();
         for (style, name) in STYLE_CHOICES {
             if ui
                 .selectable_label(shown == Some(style), name)
-                .on_hover_text("公式的显示尺寸档：标准 / 文本 / 一级脚本 / 二级脚本")
+                .on_hover_text("给选区或下一次键入指定字号档")
                 .clicked()
             {
                 self.dirty |= apply_style_choice(&mut self.editor, style);
@@ -1467,12 +1670,63 @@ impl App {
             }
         }
         ui.separator();
-        ui.add(
-            egui::Slider::new(&mut self.style.size, 8.0..=48.0)
-                .text("公式字号")
-                .fixed_decimals(0),
-        )
-        .on_hover_text("公式按多少磅排版，导出时也是这个字号");
+        if ui
+            .button("其他…")
+            .on_hover_text("给选区或下一次键入一个具体磅值")
+            .clicked()
+        {
+            self.define = Some(DefineTab::OtherSize);
+            ui.close();
+        }
+        let step = self.presets[self.preset_index].sizes.step;
+        if ui
+            .button("更小")
+            .on_hover_text(format!("把选中字符缩小 {step} 磅"))
+            .clicked()
+        {
+            self.editor.adjust_size(-step);
+            self.dirty = true;
+            ui.close();
+        }
+        if ui
+            .button("更大")
+            .on_hover_text(format!("把选中字符放大 {step} 磅"))
+            .clicked()
+        {
+            self.editor.adjust_size(step);
+            self.dirty = true;
+            ui.close();
+        }
+        if ui
+            .button("恢复原大小")
+            .on_hover_text("把选中字符恢复到所属的字号档")
+            .clicked()
+        {
+            self.editor.reset_size();
+            self.dirty = true;
+            ui.close();
+        }
+        if ui
+            .button("定义…")
+            .on_hover_text("改七档字号、User 两档的百分比与更小更大步长")
+            .clicked()
+        {
+            self.define = Some(DefineTab::Sizes);
+            ui.close();
+        }
+        ui.separator();
+        let mut full = self.presets[self.preset_index].sizes.full;
+        if ui
+            .add(
+                egui::Slider::new(&mut full, 8.0..=48.0)
+                    .text("公式字号")
+                    .fixed_decimals(0),
+            )
+            .on_hover_text("公式按多少磅排版，导出时也是这个字号")
+            .changed()
+        {
+            self.set_size_field(SizeField::Full, full);
+        }
     }
 
     /// The palette toolbar inside the top panel, MathType's own (manual 6.9, 8.6.1): two rows
@@ -1603,6 +1857,141 @@ impl App {
     /// Modal asking whether to discard unsaved changes; shown when a close was cancelled.
     /// The export-web dialog: a .docx path in, an output directory out. The editor works on one
     /// equation, so the document to export is named here rather than opened.
+    /// The font one style slot of the current preset holds, by slot position.
+    fn slot_font(&self, slot: usize) -> Font {
+        self.presets[self.preset_index]
+            .styles
+            .slot(slot)
+            .copied()
+            .unwrap_or(Font::Upright)
+    }
+
+    /// The define dialog: size classes, style slots, an explicit point size and an explicit face.
+    fn show_define_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut tab) = self.define else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new("定义")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    for (value, label) in [
+                        (DefineTab::Sizes, "字号"),
+                        (DefineTab::Styles, "样式"),
+                        (DefineTab::OtherSize, "其他字号"),
+                        (DefineTab::OtherStyle, "其他样式"),
+                    ] {
+                        if ui.selectable_label(tab == value, label).clicked() {
+                            tab = value;
+                        }
+                    }
+                });
+                ui.separator();
+                match tab {
+                    DefineTab::Sizes => self.define_sizes_page(ui),
+                    DefineTab::Styles => self.define_styles_page(ui),
+                    DefineTab::OtherSize => self.define_other_size_page(ui),
+                    DefineTab::OtherStyle => self.define_other_style_page(ui),
+                }
+            });
+        self.define = open.then_some(tab);
+    }
+
+    /// The size classes page: the seven typesizes, the user percentages and the step.
+    fn define_sizes_page(&mut self, ui: &mut egui::Ui) {
+        ui.label("改七档字号与更小更大的步长，整套公式与导出都用这张表。");
+        for (field, label) in SIZE_FIELDS {
+            let mut value = self.size_field(field);
+            ui.horizontal(|ui| {
+                ui.label(label);
+                let percent = matches!(field, SizeField::User1 | SizeField::User2);
+                let speed = if field == SizeField::Step { 0.1 } else { 0.5 };
+                let mut drag = egui::DragValue::new(&mut value)
+                    .speed(speed)
+                    .range(0.1..=500.0)
+                    .fixed_decimals(2);
+                if percent {
+                    drag = drag.suffix("%");
+                } else {
+                    drag = drag.suffix(" pt");
+                }
+                if ui.add(drag).changed() {
+                    self.set_size_field(field, value);
+                }
+            });
+        }
+        ui.separator();
+        if ui
+            .button("工厂设置")
+            .on_hover_text("把七档字号与步长恢复到 MathType 的默认值")
+            .clicked()
+        {
+            self.factory_sizes();
+        }
+    }
+
+    /// The style slots page: the face each functional style is drawn in.
+    fn define_styles_page(&mut self, ui: &mut egui::Ui) {
+        ui.label("每个样式使用哪个字体，改完整篇公式跟着变。");
+        for (label, slot) in SLOT_FIELDS {
+            let current = self.slot_font(slot);
+            ui.horizontal(|ui| {
+                ui.label(label);
+                egui::ComboBox::from_id_salt(format!("style-slot-{slot}"))
+                    .selected_text(font_name(current))
+                    .show_ui(ui, |ui| {
+                        for (font, name) in FONT_CHOICES {
+                            if ui.selectable_label(current == font, name).clicked() {
+                                self.set_slot_font(slot, font);
+                            }
+                        }
+                    });
+            });
+        }
+    }
+
+    /// The explicit size page.
+    fn define_other_size_page(&mut self, ui: &mut egui::Ui) {
+        ui.label("给选区或下一次键入一个具体磅值，不走字号档。");
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::DragValue::new(&mut self.other_size_pt)
+                    .speed(0.5)
+                    .range(1.0..=200.0)
+                    .fixed_decimals(1)
+                    .suffix(" pt"),
+            );
+            if ui.button("应用").clicked() {
+                let selected = self.editor.selection().is_some();
+                self.editor.apply_size(self.other_size_pt);
+                self.dirty |= selected;
+            }
+            if ui
+                .button("恢复原大小")
+                .on_hover_text("清掉磅值，回到所属的字号档")
+                .clicked()
+            {
+                self.editor.reset_size();
+                self.dirty = true;
+            }
+        });
+    }
+
+    /// The explicit face page.
+    fn define_other_style_page(&mut self, ui: &mut egui::Ui) {
+        ui.label("给选区或下一次键入换字体，不经过样式槽。");
+        let shown = current_font(&self.editor);
+        for (font, name) in FONT_CHOICES {
+            if ui.selectable_label(shown == font, name).clicked() {
+                self.dirty |= apply_font_choice(&mut self.editor, font);
+            }
+        }
+    }
+
     fn show_web_dialog(&mut self, ctx: &egui::Context) {
         egui::Window::new("导出网页")
             .collapsible(false)
@@ -1772,6 +2161,9 @@ impl eframe::App for App {
         if self.web_dialog {
             self.show_web_dialog(ui.ctx());
         }
+        if self.define.is_some() {
+            self.show_define_dialog(ui.ctx());
+        }
         egui::Panel::top("toolbar").show(ui, |ui| {
             // Commands are filed the way MathType files them, so a command's place says what it
             // does: the toolbar keeps only the few that are reached for constantly, each with
@@ -1875,12 +2267,6 @@ impl eframe::App for App {
                 });
                 ui.menu_button("样式", |ui| {
                     self.style_choices(ui);
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.label("颜色");
-                        ui.color_edit_button_srgba(&mut self.ink)
-                            .on_hover_text("公式的颜色；画布与 PNG、EPS 导出跟着变");
-                    });
                 });
                 ui.menu_button("大小", |ui| {
                     self.size_choices(ui);
@@ -2699,6 +3085,74 @@ fn current_font(editor: &Editor) -> Font {
     editor.typing_font()
 }
 
+/// The functional style the caret or the selection is in.
+fn current_style(editor: &Editor) -> Option<StyleItem> {
+    if let Some((start, _)) = editor.selection() {
+        if let Some(mt_core::Node::Row(row)) = editor.math().node_at(&editor.cursor().path) {
+            if let Some(item) = row.get(start).and_then(node_style) {
+                return Some(item);
+            }
+        }
+    }
+    if let Some(style) = editor.typing_style_ref() {
+        return Some(match style {
+            StyleRef::User1 => StyleItem::User1,
+            StyleRef::User2 => StyleItem::User2,
+        });
+    }
+    Some(match editor.typing_class() {
+        Some(Class::Op) => StyleItem::Function,
+        // The automatic style keeps the default face, so it reads as the automatic style rather
+        // than as the variable style that names the same face.
+        _ if editor.typing_font() == Font::Italic => StyleItem::Math,
+        _ => font_style(editor.typing_font()),
+    })
+}
+
+/// The functional style a node is set in, from the first character it reaches.
+fn node_style(node: &mt_core::Node) -> Option<StyleItem> {
+    match node {
+        mt_core::Node::Styled(styled) => match styled.font {
+            Some(font) => Some(font_style(font)),
+            None => node_style(&styled.body),
+        },
+        mt_core::Node::Char(character) => Some(match character.style_ref {
+            Some(StyleRef::User1) => StyleItem::User1,
+            Some(StyleRef::User2) => StyleItem::User2,
+            None => {
+                if character.class == Class::Op && character.font == Font::Upright {
+                    StyleItem::Function
+                } else if character.font == automatic_font(character.ch) {
+                    StyleItem::Math
+                } else {
+                    font_style(character.font)
+                }
+            }
+        }),
+        mt_core::Node::Row(row) => row.first().and_then(node_style),
+        _ => None,
+    }
+}
+
+/// The face a character is typed in when no style is chosen for it.
+fn automatic_font(ch: char) -> Font {
+    if ch.is_alphabetic() {
+        Font::Italic
+    } else {
+        Font::Upright
+    }
+}
+
+/// The style a structural face stands for.
+fn font_style(font: Font) -> StyleItem {
+    match font {
+        Font::Upright => StyleItem::Text,
+        Font::Italic => StyleItem::Variable,
+        Font::Bold => StyleItem::VectorMatrix,
+        _ => StyleItem::Other,
+    }
+}
+
 fn font_name(font: Font) -> &'static str {
     FONT_CHOICES
         .iter()
@@ -2715,10 +3169,13 @@ fn preset_status(preset: &StylePreset) -> String {
         Side::Right => "右对齐",
     };
     format!(
-        "全号 {}pt · 脚本 {}pt / {}pt · 变量 {} · {}",
+        "全号 {}pt · 脚本 {}pt / {}pt · 符号 {}pt · User {}% / {}% · 变量 {} · {}",
         preset.sizes.full,
         preset.sizes.script,
         preset.sizes.script_script,
+        preset.sizes.symbol,
+        preset.sizes.user1,
+        preset.sizes.user2,
         font_name(preset.styles.variable),
         alignment
     )
@@ -4102,6 +4559,8 @@ mod tests {
     fn preset_status_names_sizes_and_alignment() {
         let status = preset_status(&mt_style_preset::builtins()[0]);
         assert!(status.contains("18pt"), "{status}");
+        assert!(status.contains("符号 27pt"), "{status}");
+        assert!(status.contains("User 75% / 150%"), "{status}");
         assert!(status.contains("变量体"), "{}", status);
         assert!(status.contains("居中"), "{status}");
     }
@@ -4669,6 +5128,8 @@ mod test_support {
             original_object: None,
             save_prompt: false,
             save_path_input: String::new(),
+            define: None,
+            other_size_pt: 12.0,
         }
     }
 
@@ -4730,6 +5191,123 @@ mod test_support {
 mod toolbar_tests {
     use super::test_support::{headless_app, headless_context, label_center, widget_rect};
     use super::*;
+
+    /// Run one frame of the define dialog.
+    fn dialog_frame(ctx: &egui::Context, app: &mut App) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| app.show_define_dialog(ui.ctx()));
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn the_style_menu_applies_the_function_style() {
+        let mut app = headless_app();
+        app.editor.insert_char('s');
+        app.editor.select_to(Cursor::start());
+        app.apply_style_item(StyleItem::Function);
+        let Some(mt_core::Node::Row(row)) = app.editor.math().node_at(&mt_core::Path::root())
+        else {
+            panic!("expected a row");
+        };
+        let Some(mt_core::Node::Char(character)) = row.first() else {
+            panic!("expected a character, got {:?}", row);
+        };
+        assert_eq!(character.class, Class::Op);
+        assert_eq!(character.font, Font::Upright);
+    }
+
+    #[test]
+    fn the_style_menu_records_a_user_style_for_the_next_character() {
+        let mut app = headless_app();
+        app.apply_style_item(StyleItem::User1);
+        app.editor.insert_char('x');
+        let Some(mt_core::Node::Row(row)) = app.editor.math().node_at(&mt_core::Path::root())
+        else {
+            panic!("expected a row");
+        };
+        let Some(mt_core::Node::Char(character)) = row.first() else {
+            panic!("expected a character, got {:?}", row);
+        };
+        assert_eq!(character.style_ref, Some(StyleRef::User1));
+    }
+
+    #[test]
+    fn the_size_pages_drive_the_preset_and_the_layout() {
+        let mut app = headless_app();
+        app.set_size_field(SizeField::Full, 20.0);
+        assert_eq!(app.presets[app.preset_index].sizes.full, 20.0);
+        assert_eq!(app.style.size, 20.0);
+        app.set_size_field(SizeField::User1, 60.0);
+        assert!((app.style.user1_scale - 0.6).abs() < 1e-9);
+        app.factory_sizes();
+        assert_eq!(
+            app.presets[app.preset_index].sizes,
+            mt_style_preset::PresetSizes::default()
+        );
+        assert_eq!(app.style.size, mt_style_preset::PresetSizes::default().full);
+    }
+
+    #[test]
+    fn a_style_slot_change_reaches_the_layout() {
+        let mut app = headless_app();
+        app.set_slot_font(7, Font::Bold);
+        assert_eq!(app.presets[app.preset_index].styles.user1, Font::Bold);
+        assert_eq!(app.style.fonts.user1, Font::Bold);
+        app.set_slot_font(8, Font::Script);
+        assert_eq!(app.style.fonts.user2, Font::Script);
+    }
+
+    #[test]
+    fn the_define_dialog_draws_every_page() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        for tab in [
+            DefineTab::Sizes,
+            DefineTab::Styles,
+            DefineTab::OtherSize,
+            DefineTab::OtherStyle,
+        ] {
+            app.define = Some(tab);
+            dialog_frame(&ctx, &mut app);
+            assert_eq!(app.define, Some(tab), "the page stays open: {tab:?}");
+        }
+        app.define = None;
+        dialog_frame(&ctx, &mut app);
+    }
+
+    #[test]
+    fn the_size_menu_offers_math_types_seven_classes() {
+        let labels: Vec<&str> = STYLE_CHOICES.iter().map(|(_, name)| *name).collect();
+        assert_eq!(
+            labels,
+            [
+                "标准",
+                "下标",
+                "二级下标",
+                "符号",
+                "符号下标",
+                "User 1",
+                "User 2"
+            ]
+        );
+        let items: Vec<&str> = STYLE_ITEMS.iter().map(|(_, name)| *name).collect();
+        assert_eq!(
+            items,
+            [
+                "数学",
+                "文本",
+                "函数",
+                "变量",
+                "希腊符号",
+                "向量矩阵",
+                "User 1",
+                "User 2"
+            ]
+        );
+    }
 
     /// Run one frame of the toolbar with `events` fed to the pointer, answering the shapes it
     /// painted.
@@ -5118,14 +5696,14 @@ mod status_bar_tests {
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
         assert!(
-            label_center_below(&shapes, "变量体", BAR_TOP).is_some(),
-            "样式项写出当前字体名"
+            label_center_below(&shapes, "数学", BAR_TOP).is_some(),
+            "样式项写出当前样式的名字"
         );
         // The default preset sets the full size to 18 points; the default typing tier is 标准.
         let size =
             label_center_below(&shapes, "标准 18 pt", BAR_TOP).expect("字号项写出档位与磅值");
         assert!(
-            label_center_below(&shapes, "变量体", BAR_TOP)
+            label_center_below(&shapes, "数学", BAR_TOP)
                 .expect("样式项")
                 .x
                 < size.x,
@@ -5136,7 +5714,7 @@ mod status_bar_tests {
             "颜色项画出当前墨色的色块"
         );
         // Every label sits wholly inside the bar: one 26 px row holds the three items.
-        for label in ["变量体", "标准 18 pt"] {
+        for label in ["数学", "标准 18 pt"] {
             let text = text_shape(&shapes, label).expect("状态栏画出这一项");
             let rect = text.galley.rect.translate(text.pos.to_vec2());
             assert!(
@@ -5152,20 +5730,20 @@ mod status_bar_tests {
         let mut app = headless_app();
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
-        let item = label_center_below(&shapes, "变量体", BAR_TOP).expect("样式项");
+        let item = label_center_below(&shapes, "数学", BAR_TOP).expect("样式项");
         click(&ctx, &mut app, item);
         assert!(egui::Popup::is_any_open(&ctx), "单击样式项打开定义");
         let shapes = frame(&ctx, &mut app, vec![]);
-        let choice = label_center(&shapes, "正体").expect("定义里列出六个字体选项");
+        let choice = label_center(&shapes, "文本").expect("定义里列出手册的功能样式");
         click(&ctx, &mut app, choice);
         assert_eq!(
             app.editor.typing_font(),
             Font::Upright,
-            "选中的字体落到公式里"
+            "选中的样式落到公式里"
         );
         let shapes = frame(&ctx, &mut app, vec![]);
         assert!(
-            label_center_below(&shapes, "正体", BAR_TOP).is_some(),
+            label_center_below(&shapes, "文本", BAR_TOP).is_some(),
             "样式项跟着改"
         );
     }
@@ -5184,12 +5762,12 @@ mod status_bar_tests {
             label_center(&shapes, "公式字号").is_some(),
             "定义里带磅值滑杆"
         );
-        let choice = label_center(&shapes, "文本").expect("定义里列出四档字号");
+        let choice = label_center(&shapes, "下标").expect("定义里列出手册的七档字号");
         click(&ctx, &mut app, choice);
-        assert_eq!(app.editor.typing_style(), Some(MathStyle::Text));
+        assert_eq!(app.editor.typing_style(), Some(MathStyle::Script));
         let shapes = frame(&ctx, &mut app, vec![]);
         assert!(
-            label_center_below(&shapes, "文本 18 pt", BAR_TOP).is_some(),
+            label_center_below(&shapes, "下标 18 pt", BAR_TOP).is_some(),
             "字号项跟着改"
         );
     }

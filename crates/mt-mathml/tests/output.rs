@@ -143,6 +143,7 @@ fn every_face_produces_a_mathvariant_or_a_marker() {
 fn an_indexed_root_writes_its_base_before_its_index() {
     let radicand = Node::variable('x');
     let index = Node::Char(Char {
+        style_ref: None,
         ch: '3',
         class: Class::Ord,
         font: Font::Upright,
@@ -174,4 +175,28 @@ fn writing_is_idempotent() {
         style: MathStyle::ScriptScript,
     });
     assert_eq!(styled, write(&parse(&styled).unwrap()));
+}
+
+#[test]
+fn a_size_class_mathml_cannot_spell_writes_at_full_size() {
+    for style in [
+        MathStyle::Symbol,
+        MathStyle::SubSymbol,
+        MathStyle::User1,
+        MathStyle::User2,
+    ] {
+        let math = Math::new(Node::Styled(Box::new(mt_core::Styled {
+            size: None,
+            body: Node::variable('x'),
+            style: Some(style),
+            font: None,
+            class: None,
+        })));
+        let output = write(&math);
+        assert!(output.contains('x'), "{style:?}: {output}");
+        assert!(
+            !output.contains("scriptlevel=\"1\"") && !output.contains("scriptlevel=\"2\""),
+            "{style:?} must not pose as a script: {output}"
+        );
+    }
 }

@@ -11,6 +11,7 @@ fn rich_equation() -> Math {
         Node::Frac(Box::new(Frac {
             num: Node::row([variable('a'), Node::symbol('+', Class::Bin), variable('b')]),
             den: Node::Char(mt_core::Char {
+                style_ref: None,
                 ch: 'x',
                 class: Class::Ord,
                 font: Font::Bold,

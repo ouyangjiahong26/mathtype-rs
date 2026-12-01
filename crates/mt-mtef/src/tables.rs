@@ -5,7 +5,7 @@
 //! the writer cannot drift apart. A character's atom class and whether MathType draws it from
 //! the Symbol face are shared with the preview, so they live in [`mt_core::faces`].
 
-use mt_core::{AccentKind, Class, Delim, Font, Side, Space};
+use mt_core::{AccentKind, Class, Delim, Font, MathStyle, Side, Space, StyleRef};
 
 use crate::Unit;
 
@@ -61,6 +61,10 @@ pub(crate) const TF_LCGREEK: i32 = 4;
 pub(crate) const TF_UCGREEK: i32 = 5;
 pub(crate) const TF_SYMBOL: i32 = 6;
 pub(crate) const TF_VECTOR: i32 = 7;
+/// The first user style's typeface, whose face the style slot 9 names.
+pub(crate) const TF_USER1: i32 = 9;
+/// The second user style's typeface, whose face the style slot 10 names.
+pub(crate) const TF_USER2: i32 = 10;
 pub(crate) const TF_MTEXTRA: i32 = 11;
 /// Typeface that draws CJK characters from the face MathType declares for them.
 pub(crate) const TF_CJK: i32 = 12;
@@ -346,6 +350,55 @@ pub(crate) fn class_of(ch: char, typeface: i32) -> Class {
         Class::Op
     } else {
         class_of_char(ch)
+    }
+}
+
+/// The typesize value a size class is written as.
+///
+/// The seven values are MathType's typesizes in the order its equation preferences list them.
+pub(crate) fn typesize_of(style: MathStyle) -> u8 {
+    match style {
+        // Text size has no value of its own: a stream writes it at full size.
+        MathStyle::Full | MathStyle::Text => 0,
+        MathStyle::Script => 1,
+        MathStyle::ScriptScript => 2,
+        MathStyle::Symbol => 3,
+        MathStyle::SubSymbol => 4,
+        MathStyle::User1 => 5,
+        MathStyle::User2 => 6,
+    }
+}
+
+/// The size class a typesize value names. A value past the seven sizes reads as full size.
+pub(crate) fn class_of_typesize(value: u8) -> MathStyle {
+    match value {
+        1 => MathStyle::Script,
+        2 => MathStyle::ScriptScript,
+        3 => MathStyle::Symbol,
+        4 => MathStyle::SubSymbol,
+        5 => MathStyle::User1,
+        6 => MathStyle::User2,
+        _ => MathStyle::Full,
+    }
+}
+
+/// The typeface a user style is written as.
+///
+/// The typefaces are numbered like the style slots of the equation preferences, so the two user
+/// styles sit at 9 and 10, after the seven functional slots and before the extra face.
+pub(crate) fn typeface_of_style(style: StyleRef) -> i32 {
+    match style {
+        StyleRef::User1 => TF_USER1,
+        StyleRef::User2 => TF_USER2,
+    }
+}
+
+/// The user style a typeface names, when it names one.
+pub(crate) fn style_of_typeface(typeface: i32) -> Option<StyleRef> {
+    match typeface {
+        TF_USER1 => Some(StyleRef::User1),
+        TF_USER2 => Some(StyleRef::User2),
+        _ => None,
     }
 }
 

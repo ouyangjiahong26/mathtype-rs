@@ -63,6 +63,12 @@
 //!   written with the standard macro of their weight and slant, so they read back as the standard
 //!   face of that weight and slant. Fences, Euclid Symbol and Euclid Extra have neither, so their
 //!   letters read back as the default italic face and their symbols as the upright one.
+//! - The symbol and user size classes, and a size recorded in points, name a size rather than a
+//!   structure, and LaTeX has only the four structural macros. They are written at full size
+//!   (`\displaystyle`), so the script structure survives and the size itself does not. The same
+//!   holds for a size recorded on a subtree: it is dropped, because there is no macro for it.
+//! - A character in a user style is written in its explicit face, since LaTeX has no style slot
+//!   to name; the style itself is lost on re-read.
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, MathStyle,
@@ -309,6 +315,7 @@ fn render_char_node(ch: &Char, out: &mut String, ctx: Ctx) {
     let ch = match symbols::script_letter(ch.ch) {
         Some(letter) if ctx.flavor == Flavor::Standard => {
             mapped = Char {
+                style_ref: None,
                 ch: letter,
                 class: Class::Ord,
                 font: Font::Script,
@@ -716,6 +723,11 @@ fn style_macro(style: MathStyle) -> &'static str {
         MathStyle::Text => "\\textstyle",
         MathStyle::Script => "\\scriptstyle",
         MathStyle::ScriptScript => "\\scriptscriptstyle",
+        // The symbol and user classes name a size rather than a structure, and LaTeX has no
+        // structure there: they write at full size rather than posing as a script.
+        MathStyle::Symbol | MathStyle::SubSymbol | MathStyle::User1 | MathStyle::User2 => {
+            "\\displaystyle"
+        }
     }
 }
 

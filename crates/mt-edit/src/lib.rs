@@ -18,7 +18,8 @@ pub mod palette;
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Math, MathStyle,
-    Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Size, Space, Sqrt, StyleRef, Styled,
+    TextRun,
 };
 
 pub use palette::{Palette, PaletteItem, PaletteKind, category_palettes, palettes};
@@ -329,6 +330,12 @@ pub struct Editor {
     typing_font: Font,
     /// Size style wrapped around the next node inserted at the caret, as chosen in the toolbar.
     typing_style: Option<MathStyle>,
+    /// Size on top of the class, as chosen by the smaller and larger commands or by Other Size.
+    typing_size: Option<Size>,
+    /// User style recorded on the next characters typed.
+    typing_style_ref: Option<StyleRef>,
+    /// Atom class forced on the next characters typed, as the function style does.
+    typing_class: Option<Class>,
 }
 
 #[derive(Clone, Debug)]
@@ -355,6 +362,9 @@ impl Editor {
             redo: Vec::new(),
             typing_font: Font::Italic,
             typing_style: None,
+            typing_size: None,
+            typing_style_ref: None,
+            typing_class: None,
         }
     }
 
@@ -390,6 +400,21 @@ impl Editor {
     /// Size preset recorded for the next insertion, if any.
     pub fn typing_style(&self) -> Option<MathStyle> {
         self.typing_style
+    }
+
+    /// Size recorded on top of the class for the next insertion, if any.
+    pub fn typing_size(&self) -> Option<Size> {
+        self.typing_size
+    }
+
+    /// User style recorded for the next characters typed.
+    pub fn typing_style_ref(&self) -> Option<StyleRef> {
+        self.typing_style_ref
+    }
+
+    /// Atom class forced on the next characters typed, as the function style does.
+    pub fn typing_class(&self) -> Option<Class> {
+        self.typing_class
     }
 
     /// The row the caret sits in, if the caret is still valid.
@@ -448,16 +473,27 @@ impl Editor {
     /// Insert a character, classifying it the way an author expects from a keyboard.
     pub fn insert_char(&mut self, ch: char) -> bool {
         let node = classify(ch, self.typing_font);
-        let Some(node) = node else {
+        let Some(mut node) = node else {
             return false;
         };
+        if let (Some(class), Node::Char(character)) = (self.typing_class, &mut node) {
+            character.class = class;
+        }
+        if let Node::Char(character) = &mut node {
+            character.style_ref = self.typing_style_ref;
+        }
         self.insert_node(node);
         true
     }
 
     /// Insert a character with an explicit class and font, as palette symbols do.
     pub fn insert_symbol(&mut self, ch: char, class: Class, font: Font) {
-        self.insert_node(Node::Char(Char { ch, class, font }));
+        self.insert_node(Node::Char(Char {
+            ch,
+            class,
+            font,
+            style_ref: None,
+        }));
     }
 
     /// Insert literal upright text, e.g. a function name.
@@ -481,14 +517,16 @@ impl Editor {
 
     /// Insert a node at the caret and move past it.
     pub fn insert_node(&mut self, node: Node) {
-        let node = match self.typing_style {
-            Some(style) => Node::Styled(Box::new(Styled {
+        let node = if self.typing_style.is_some() || self.typing_size.is_some() {
+            Node::Styled(Box::new(Styled {
+                size: self.typing_size,
                 body: node,
-                style: Some(style),
+                style: self.typing_style,
                 font: None,
                 class: None,
-            })),
-            None => node,
+            }))
+        } else {
+            node
         };
         self.insert_raw(node);
     }
@@ -915,9 +953,73 @@ impl Editor {
 
     // ---- styling -----------------------------------------------------------------------
 
-    /// Apply a font to the current selection, or record it for the next keystroke.
+    /// Apply a face to the current selection, or record it for the next keystroke.
+    ///
+    /// A face is explicit formatting: it drops any user style the character carried, because the
+    /// style would name a slot and the face would be ignored.
     pub fn apply_font(&mut self, font: Font) {
         self.typing_font = font;
+        self.typing_style_ref = None;
+        self.typing_class = None;
+        self.restyle_selection(|change| change.font(font));
+    }
+
+    /// Apply the function style: the upright face in the operator class, which layout resolves
+    /// through the function slot.
+    pub fn apply_function_style(&mut self) {
+        self.typing_font = Font::Upright;
+        self.typing_class = Some(Class::Op);
+        self.typing_style_ref = None;
+        self.restyle_selection(|change| change.font(Font::Upright).class(Class::Op));
+    }
+
+    /// Apply the automatic math style: the explicit face and the user style are cleared, so the
+    /// character draws through the preset's slots again.
+    pub fn apply_math_style(&mut self) {
+        self.typing_font = Font::Italic;
+        self.typing_class = None;
+        self.typing_style_ref = None;
+        self.typing_size = None;
+        self.restyle_selection(Restyle::math);
+    }
+
+    /// Apply a user style to the current selection, or record it for the next keystrokes.
+    pub fn apply_style_ref(&mut self, style: StyleRef) {
+        self.typing_style_ref = Some(style);
+        self.typing_class = None;
+        self.restyle_selection(|change| change.style_ref(style));
+    }
+
+    /// Apply a size class to the current selection, or record it for the next insertion.
+    ///
+    /// The class replaces any size recorded on top of the old one: a class is the size, and the
+    /// smaller and larger commands then move from it.
+    pub fn apply_style(&mut self, style: MathStyle) {
+        self.typing_style = Some(style);
+        self.typing_size = None;
+        self.restyle_selection(|change| change.tier(style).clear_size());
+    }
+
+    /// Set an explicit point size on the current selection, or record it for the next insertion.
+    pub fn apply_size(&mut self, points: f64) {
+        let size = Size::points(points);
+        self.typing_size = Some(size);
+        self.restyle_selection(|change| change.size(size));
+    }
+
+    /// Move the selection's size by `points`, from the class it is set in.
+    ///
+    /// A size already recorded in points stays in points: a delta is measured from a class, and
+    /// an explicit size has none.
+    pub fn adjust_size(&mut self, points: f64) {
+        let delta = delta_points(points);
+        self.typing_size = Some(match self.typing_size {
+            Some(Size::Delta(value)) => Size::Delta(value + delta),
+            Some(Size::Points(value)) => Size::Points(value + delta),
+            // Without a recorded class the offset is measured from the size the material's
+            // position gives it, so a character in a script moves from the script size.
+            None => Size::Delta(delta),
+        });
         let Some((start, end)) = self.selection() else {
             return;
         };
@@ -925,14 +1027,19 @@ impl Editor {
         let path = self.cursor.path.clone();
         if let Some(Node::Row(row)) = self.math.node_at_mut(&path) {
             for node in row.iter_mut().take(end).skip(start) {
-                restyle(node, Some(font), None);
+                change_size(node, delta);
             }
         }
     }
 
-    /// Apply a size style to the current selection, or record it for the next insertion.
-    pub fn apply_style(&mut self, style: MathStyle) {
-        self.typing_style = Some(style);
+    /// Drop the recorded size on the selection, returning it to its class.
+    pub fn reset_size(&mut self) {
+        self.typing_size = None;
+        self.restyle_selection(Restyle::clear_size);
+    }
+
+    /// Apply one change to every selected node.
+    fn restyle_selection(&mut self, change: impl Fn(Restyle) -> Restyle) {
         let Some((start, end)) = self.selection() else {
             return;
         };
@@ -940,7 +1047,7 @@ impl Editor {
         let path = self.cursor.path.clone();
         if let Some(Node::Row(row)) = self.math.node_at_mut(&path) {
             for node in row.iter_mut().take(end).skip(start) {
-                restyle(node, None, Some(style));
+                restyle(node, change(Restyle::default()));
             }
         }
     }
@@ -1046,36 +1153,215 @@ fn collect_rows(math: &Math, path: &Path, rows: &mut Vec<Path>) {
     }
 }
 
-fn restyle(node: &mut Node, font: Option<Font>, style: Option<MathStyle>) {
+/// What one style command changes on a node.
+#[derive(Clone, Copy, Default)]
+struct Restyle {
+    font: Option<Font>,
+    class: Option<Class>,
+    style_ref: Option<StyleRef>,
+    /// Clear the user style and the explicit face, returning to automatic classification.
+    math: bool,
+    tier: Option<MathStyle>,
+    /// `Some(Some(size))` records a size, `Some(None)` drops it, `None` leaves it alone.
+    size: Option<Option<Size>>,
+}
+
+impl Restyle {
+    fn font(mut self, font: Font) -> Self {
+        self.font = Some(font);
+        self
+    }
+
+    fn class(mut self, class: Class) -> Self {
+        self.class = Some(class);
+        self
+    }
+
+    fn style_ref(mut self, style: StyleRef) -> Self {
+        self.style_ref = Some(style);
+        self
+    }
+
+    fn tier(mut self, tier: MathStyle) -> Self {
+        self.tier = Some(tier);
+        self
+    }
+
+    fn size(mut self, size: Size) -> Self {
+        self.size = Some(Some(size));
+        self
+    }
+
+    fn clear_size(mut self) -> Self {
+        self.size = Some(None);
+        self
+    }
+
+    fn math(mut self) -> Self {
+        self.math = true;
+        self
+    }
+}
+
+fn restyle(node: &mut Node, change: Restyle) {
+    if change.math {
+        clear_math(node);
+    }
+    if let Some(font) = change.font {
+        set_font(node, font);
+    }
+    if let Some(class) = change.class {
+        set_class(node, class);
+    }
+    if let Some(style_ref) = change.style_ref {
+        set_style_ref(node, style_ref);
+    }
+    if change.tier.is_some() || change.size.is_some() {
+        set_tier_size(node, change.tier, change.size);
+    }
+}
+
+/// Points to 32nds of a point, the unit a recorded size uses.
+fn delta_points(points: f64) -> i32 {
+    (points * 32.0).round() as i32
+}
+
+/// Set the explicit face of every character under `node`, dropping any user style.
+fn set_font(node: &mut Node, font: Font) {
     match node {
-        Node::Char(Char {
-            font: node_font, ..
-        }) => {
-            if let Some(font) = font {
-                *node_font = font;
-            }
-            if let Some(style) = style {
-                let body = std::mem::replace(node, Node::empty());
-                *node = Node::Styled(Box::new(Styled {
-                    body,
-                    style: Some(style),
-                    font,
-                    class: None,
-                }));
-            }
+        Node::Char(character) => {
+            character.font = font;
+            character.style_ref = None;
+        }
+        Node::Text(run) => run.font = font,
+        Node::Styled(styled) => {
+            styled.font = None;
+            set_font(&mut styled.body, font);
         }
         other => {
-            if font.is_some() || style.is_some() {
-                let body = std::mem::replace(other, Node::empty());
-                *other = Node::Styled(Box::new(Styled {
-                    body,
-                    style,
-                    font,
-                    class: None,
-                }));
+            for index in 0..other.slot_count() {
+                if let Some(child) = other.slot_mut(index) {
+                    set_font(child, font);
+                }
             }
         }
     }
+}
+
+/// Set the atom class of every character under `node`.
+fn set_class(node: &mut Node, class: Class) {
+    match node {
+        Node::Char(character) => character.class = class,
+        Node::Styled(styled) => set_class(&mut styled.body, class),
+        other => {
+            for index in 0..other.slot_count() {
+                if let Some(child) = other.slot_mut(index) {
+                    set_class(child, class);
+                }
+            }
+        }
+    }
+}
+
+/// Record a user style on every character under `node`.
+fn set_style_ref(node: &mut Node, style: StyleRef) {
+    match node {
+        Node::Char(character) => character.style_ref = Some(style),
+        Node::Styled(styled) => set_style_ref(&mut styled.body, style),
+        other => {
+            for index in 0..other.slot_count() {
+                if let Some(child) = other.slot_mut(index) {
+                    set_style_ref(child, style);
+                }
+            }
+        }
+    }
+}
+
+/// Return characters to automatic classification and drop the faces and user styles recorded on
+/// the way down, keeping the size class and the recorded size.
+fn clear_math(node: &mut Node) {
+    match node {
+        Node::Char(character) => {
+            character.style_ref = None;
+            character.font = if character.ch.is_alphabetic() {
+                Font::Italic
+            } else {
+                Font::Upright
+            };
+        }
+        Node::Text(run) => run.font = Font::Upright,
+        Node::Styled(styled) => {
+            clear_math(&mut styled.body);
+            styled.font = None;
+            styled.class = None;
+            if styled.style.is_none() && styled.size.is_none() {
+                let body = std::mem::replace(&mut styled.body, Node::empty());
+                *node = body;
+            }
+        }
+        other => {
+            for index in 0..other.slot_count() {
+                if let Some(child) = other.slot_mut(index) {
+                    clear_math(child);
+                }
+            }
+        }
+    }
+}
+
+/// Record a size class and a size on `node`, merging them with the wrapper it already has.
+fn set_tier_size(node: &mut Node, tier: Option<MathStyle>, size: Option<Option<Size>>) {
+    if let Node::Styled(styled) = node {
+        if styled.font.is_none() && styled.class.is_none() {
+            if let Some(tier) = tier {
+                styled.style = Some(tier);
+            }
+            if let Some(size) = size {
+                styled.size = size;
+            }
+            return;
+        }
+    }
+    let existing = match node {
+        Node::Styled(styled) if styled.font.is_none() && styled.class.is_none() => {
+            (styled.style, styled.size)
+        }
+        _ => (None, None),
+    };
+    let body = std::mem::replace(node, Node::empty());
+    *node = Node::Styled(Box::new(Styled {
+        size: size.unwrap_or(existing.1),
+        body,
+        style: tier.or(existing.0),
+        font: None,
+        class: None,
+    }));
+}
+
+/// Move a node's recorded size by `delta` 32nds of a point, measuring from the class it is set in.
+///
+/// A size already recorded in points stays in points: a delta is measured from a class, and an
+/// explicit size has none.
+fn change_size(node: &mut Node, delta: i32) {
+    if let Node::Styled(styled) = node {
+        styled.size = Some(match styled.size {
+            Some(Size::Delta(value)) => Size::Delta(value + delta),
+            Some(Size::Points(value)) => Size::Points(value + delta),
+            // The offset is measured from whatever size the material has here, which layout
+            // knows and the editor does not: a character in a script moves from the script size.
+            None => Size::Delta(delta),
+        });
+        return;
+    }
+    let body = std::mem::replace(node, Node::empty());
+    *node = Node::Styled(Box::new(Styled {
+        size: Some(Size::Delta(delta)),
+        body,
+        style: None,
+        font: None,
+        class: None,
+    }));
 }
 
 /// Classify a typed character the way it should appear in an equation.
@@ -1100,7 +1386,12 @@ pub fn classify(ch: char, current_font: Font) -> Option<Node> {
     } else {
         Font::Upright
     };
-    Some(Node::Char(Char { ch, class, font }))
+    Some(Node::Char(Char {
+        ch,
+        class,
+        font,
+        style_ref: None,
+    }))
 }
 
 #[cfg(test)]
@@ -1119,6 +1410,103 @@ mod tests {
             }
         }
         out
+    }
+
+    /// The first node of the root row, for the style assertions.
+    fn first(editor: &Editor) -> Node {
+        match editor.math().node_at(&Path::root()) {
+            Some(Node::Row(row)) => row.first().cloned().unwrap_or_default(),
+            other => other.cloned().unwrap_or_default(),
+        }
+    }
+
+    #[test]
+    fn the_function_style_makes_typed_letters_operators() {
+        let mut editor = Editor::new();
+        editor.apply_function_style();
+        editor.insert_char('s');
+        let Node::Char(character) = first(&editor) else {
+            panic!("expected a character");
+        };
+        assert_eq!(character.class, Class::Op);
+        assert_eq!(character.font, Font::Upright);
+    }
+
+    #[test]
+    fn a_user_style_is_recorded_on_the_characters_typed() {
+        let mut editor = Editor::new();
+        editor.apply_style_ref(StyleRef::User1);
+        editor.insert_char('x');
+        let Node::Char(character) = first(&editor) else {
+            panic!("expected a character");
+        };
+        assert_eq!(character.style_ref, Some(StyleRef::User1));
+        assert_eq!(editor.typing_style_ref(), Some(StyleRef::User1));
+    }
+
+    #[test]
+    fn the_math_style_clears_a_recorded_face_and_user_style() {
+        let mut editor = Editor::new();
+        editor.apply_style_ref(StyleRef::User2);
+        editor.insert_char('x');
+        editor.select_to(Cursor::start());
+        editor.apply_math_style();
+        let Node::Char(character) = first(&editor) else {
+            panic!("expected a character");
+        };
+        assert_eq!(character.style_ref, None);
+        assert_eq!(character.font, Font::Italic);
+    }
+
+    #[test]
+    fn the_smaller_and_larger_commands_move_the_recorded_size() {
+        let mut editor = Editor::new();
+        editor.insert_char('x');
+        editor.select_to(Cursor::start());
+        editor.apply_style(MathStyle::Script);
+        editor.adjust_size(1.0);
+        let Node::Styled(styled) = first(&editor) else {
+            panic!("expected a styled node");
+        };
+        assert_eq!(styled.style, Some(MathStyle::Script));
+        assert_eq!(styled.size, Some(Size::delta(1.0)));
+        editor.adjust_size(1.0);
+        let Node::Styled(styled) = first(&editor) else {
+            panic!("expected a styled node");
+        };
+        assert_eq!(styled.size, Some(Size::delta(2.0)));
+        editor.reset_size();
+        let Node::Styled(styled) = first(&editor) else {
+            panic!("expected a styled node");
+        };
+        assert_eq!(styled.size, None);
+        assert_eq!(styled.style, Some(MathStyle::Script));
+    }
+
+    #[test]
+    fn an_explicit_size_is_recorded_for_the_characters_typed() {
+        let mut editor = Editor::new();
+        editor.apply_size(14.0);
+        editor.insert_char('x');
+        let Node::Styled(styled) = first(&editor) else {
+            panic!("expected a styled node");
+        };
+        assert_eq!(styled.size, Some(Size::points(14.0)));
+    }
+
+    #[test]
+    fn a_size_class_clears_the_recorded_size() {
+        let mut editor = Editor::new();
+        editor.insert_char('x');
+        editor.select_to(Cursor::start());
+        editor.apply_size(14.0);
+        editor.apply_style(MathStyle::User2);
+        let Node::Styled(styled) = first(&editor) else {
+            panic!("expected a styled node");
+        };
+        assert_eq!(styled.style, Some(MathStyle::User2));
+        assert_eq!(styled.size, None);
+        assert_eq!(editor.typing_size(), None);
     }
 
     #[test]
@@ -1801,5 +2189,42 @@ mod tests {
         assert_eq!(editor.cursor().path.to_string(), ".");
         assert_eq!(editor.cursor().index, 0);
         assert_eq!(flat(&editor), ["a"]);
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    fn a_size_moved_on_unwrapped_material_records_no_class() {
+        let mut editor = Editor::new();
+        editor.insert_char('x');
+        editor.select_to(Cursor::start());
+        editor.adjust_size(1.0);
+        let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        let Some(Node::Styled(styled)) = row.first() else {
+            panic!("expected a styled node, got {:?}", row);
+        };
+        assert_eq!(styled.style, None, "the offset measures from the position");
+        assert_eq!(styled.size, Some(Size::delta(1.0)));
+    }
+
+    #[test]
+    fn a_size_recorded_in_points_moves_in_points() {
+        let mut editor = Editor::new();
+        editor.insert_char('x');
+        editor.select_to(Cursor::start());
+        editor.apply_size(14.0);
+        editor.adjust_size(1.0);
+        let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        let Some(Node::Styled(styled)) = row.first() else {
+            panic!("expected a styled node, got {:?}", row);
+        };
+        assert_eq!(styled.size, Some(Size::points(15.0)));
     }
 }

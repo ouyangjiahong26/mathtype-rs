@@ -32,6 +32,11 @@ impl Math {
 }
 
 /// Size preset an equation is laid out at, matching the size classes an author picks from.
+///
+/// The seven MathType typesizes plus this crate's own text size: the typesizes are full,
+/// subscript, sub-subscript, symbol, sub-symbol, user 1 and user 2 (manual 11.45). A character
+/// records the class it is set in, not the points that class currently resolves to, so a change
+/// to the preset moves every character set in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MathStyle {
     /// Inline text size.
@@ -43,16 +48,33 @@ pub enum MathStyle {
     /// Full size.
     #[default]
     Full,
+    /// The size a large operator's own glyph is drawn at.
+    Symbol,
+    /// The size a large operator takes when it sits inside a script.
+    SubSymbol,
+    /// The first user-defined size.
+    User1,
+    /// The second user-defined size.
+    User2,
 }
 
 impl MathStyle {
     /// The next smaller preset, saturating at [`MathStyle::ScriptScript`].
+    ///
+    /// Material inside a script slot steps down the positional ladder: full size, the symbol
+    /// class and the user classes step to the subscript, and the subscript, the sub-symbol and
+    /// the sub-subscript step to the sub-subscript. The sub-symbol class is where a symbol lands
+    /// when it sits inside a script.
     pub fn smaller(self) -> Self {
         match self {
-            MathStyle::Full => MathStyle::Script,
-            MathStyle::Text => MathStyle::Script,
-            MathStyle::Script => MathStyle::ScriptScript,
-            MathStyle::ScriptScript => MathStyle::ScriptScript,
+            MathStyle::Full
+            | MathStyle::Text
+            | MathStyle::Symbol
+            | MathStyle::User1
+            | MathStyle::User2 => MathStyle::Script,
+            MathStyle::Script | MathStyle::SubSymbol | MathStyle::ScriptScript => {
+                MathStyle::ScriptScript
+            }
         }
     }
 }
@@ -109,12 +131,18 @@ impl Node {
 
     /// A character carrying `class` and `font`.
     pub fn char_with(ch: char, class: Class, font: Font) -> Self {
-        Node::Char(Char { ch, class, font })
+        Node::Char(Char {
+            ch,
+            class,
+            font,
+            style_ref: None,
+        })
     }
 
     /// A default-class italic variable.
     pub fn variable(ch: char) -> Self {
         Node::Char(Char {
+            style_ref: None,
             ch,
             class: Class::Ord,
             font: Font::Italic,
@@ -124,6 +152,7 @@ impl Node {
     /// A default-class upright operator or symbol.
     pub fn symbol(ch: char, class: Class) -> Self {
         Node::Char(Char {
+            style_ref: None,
             ch,
             class,
             font: Font::Upright,
@@ -405,6 +434,21 @@ pub struct Char {
     pub ch: char,
     pub class: Class,
     pub font: Font,
+    /// The user style the character was set in, when it was. The other functional styles need
+    /// no marker of their own: the structural faces and the operator class carry them, and
+    /// layout resolves those through the preset's style slots.
+    pub style_ref: Option<StyleRef>,
+}
+
+/// A functional style with no structural face of its own, recorded on the character.
+///
+/// The user styles name whatever face the preset's slot holds for them, so a character set in
+/// one must keep the style rather than the face: redefining the slot moves it, and a MathType
+/// stream names it with the typeface of that slot (9 and 10) rather than an explicit font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StyleRef {
+    User1,
+    User2,
 }
 
 /// Atom class, used for operator spacing between neighbouring atoms.
@@ -881,13 +925,45 @@ pub struct BigOp {
     pub limits: bool,
 }
 
-/// Style, font or class override applied to a subtree.
+/// Style, font, class or size override applied to a subtree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Styled {
     pub body: Node,
     pub style: Option<MathStyle>,
     pub font: Option<Font>,
     pub class: Option<Class>,
+    /// Size adjustment on top of, or instead of, the size class.
+    pub size: Option<Size>,
+}
+
+/// A size recorded on a subtree, in 32nds of a point, MathType's own resolution.
+///
+/// A delta is measured from the size the class resolves to, which is how Smaller and Larger
+/// work: the offset follows the class when the preset changes. A delta needs the class it is
+/// measured from, so a node carrying one records [`Styled::style`] too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Size {
+    /// Offset from the class's size. Negative values shrink.
+    Delta(i32),
+    /// An explicit size, which replaces the class, as Other Size assigns.
+    Points(i32),
+}
+
+impl Size {
+    /// A delta of `points` points.
+    pub fn delta(points: f64) -> Self {
+        Size::Delta(thirty_seconds(points))
+    }
+
+    /// An explicit size of `points` points.
+    pub fn points(points: f64) -> Self {
+        Size::Points(thirty_seconds(points))
+    }
+}
+
+/// `points` in 32nds of a point.
+fn thirty_seconds(points: f64) -> i32 {
+    (points * 32.0).round() as i32
 }
 
 /// Position in the tree: the sequence of slot indices from the root.

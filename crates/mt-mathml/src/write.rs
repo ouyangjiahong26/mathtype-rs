@@ -1,4 +1,10 @@
 //! Writing MathML from the equation tree.
+//!
+//! The four structural size classes are written as the `scriptlevel` and `displaystyle` they
+//! correspond to. The symbol and user classes name a size rather than a structure, and MathML
+//! keeps no size but the inherited one, so they are written at full size; a size recorded on a
+//! subtree is dropped for the same reason. A character in a user style is written in its explicit
+//! face, because MathML has no style slot to name.
 
 use crate::{
     NAMESPACE, accent_char, class_marker, class_of, delim_chars, font_marker, kind_marker,
@@ -33,7 +39,14 @@ pub fn write(math: &Math) -> String {
             node(&mut out, &math.body);
             close(&mut out, "m:mstyle");
         }
-        MathStyle::Full | MathStyle::Text => node(&mut out, &math.body),
+        // The symbol and user classes name a size rather than a structure, and MathML keeps no
+        // sizes of its own beyond the script levels: they write at full size.
+        MathStyle::Full
+        | MathStyle::Text
+        | MathStyle::Symbol
+        | MathStyle::SubSymbol
+        | MathStyle::User1
+        | MathStyle::User2 => node(&mut out, &math.body),
     }
     close(&mut out, "m:math");
     out
@@ -144,6 +157,7 @@ fn node(out: &mut String, value: &Node) {
             character_node(
                 out,
                 &Char {
+                    style_ref: None,
                     ch: accent_char(accent.kind),
                     class: Class::Ord,
                     font: Font::Upright,
@@ -346,7 +360,9 @@ fn styled_node(out: &mut String, styled: &Styled) {
         }
         Some(MathStyle::Script) => attrs.push(("scriptlevel", "1")),
         Some(MathStyle::ScriptScript) => attrs.push(("scriptlevel", "2")),
-        None => {}
+        // Sizes MathML cannot spell, and sizes recorded in points, write at full size.
+        Some(MathStyle::Symbol | MathStyle::SubSymbol | MathStyle::User1 | MathStyle::User2)
+        | None => {}
     }
     if let Some(variant) = styled.font.and_then(variant_of) {
         attrs.push(("mathvariant", variant));
