@@ -3,7 +3,7 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun, VerticalAlign,
 };
 
 use crate::{parse, to_latex, to_latex_fragment, to_latex_standard};
@@ -622,6 +622,7 @@ fn pmatrix_becomes_a_fenced_matrix() {
             kind: MatrixKind::Matrix,
             align: Side::Center,
             columns: Vec::new(),
+            stack_align: VerticalAlign::Center,
             rules: false,
         }))]),
     );
@@ -635,6 +636,7 @@ fn a_delimited_pile_keeps_its_delimiters() {
         kind: MatrixKind::Pile,
         align: Side::Center,
         columns: Vec::new(),
+        stack_align: VerticalAlign::Center,
         rules: false,
     })));
     assert_eq!(
@@ -651,6 +653,7 @@ fn a_delimited_pile_falls_back_to_symbols_in_standard_latex() {
         kind: MatrixKind::Pile,
         align: Side::Center,
         columns: Vec::new(),
+        stack_align: VerticalAlign::Center,
         rules: false,
     })));
     let latex = to_latex_standard(&math);
@@ -668,6 +671,7 @@ fn a_mixed_symbol_fence_keeps_both_sides_as_symbols() {
         kind: MatrixKind::Pile,
         align: Side::Center,
         columns: Vec::new(),
+        stack_align: VerticalAlign::Center,
         rules: false,
     })));
     let latex = to_latex_standard(&math);
@@ -687,6 +691,7 @@ fn cases_use_a_left_brace() {
             kind: MatrixKind::Cases,
             align: Side::Left,
             columns: vec![Side::Left, Side::Left],
+            stack_align: VerticalAlign::Center,
             rules: false,
         }))]),
     );
@@ -702,6 +707,7 @@ fn array_honours_the_column_spec() {
             kind: MatrixKind::Array,
             align: Side::Center,
             columns: vec![Side::Center, Side::Center],
+            stack_align: VerticalAlign::Center,
             rules: true,
         }))]),
     );
@@ -722,6 +728,7 @@ fn aligned_marks_alignment_points() {
             kind: MatrixKind::Aligned,
             align: Side::Center,
             columns: Vec::new(),
+            stack_align: VerticalAlign::Center,
             rules: false,
         }))]),
     );
@@ -737,6 +744,7 @@ fn gathered_is_a_pile() {
             kind: MatrixKind::Pile,
             align: Side::Center,
             columns: Vec::new(),
+            stack_align: VerticalAlign::Center,
             rules: false,
         }))]),
     );
@@ -752,6 +760,7 @@ fn substack_is_a_pile() {
             kind: MatrixKind::Pile,
             align: Side::Center,
             columns: Vec::new(),
+            stack_align: VerticalAlign::Center,
             rules: false,
         }))]),
     );
@@ -805,6 +814,7 @@ fn bare_char_matrix_cell_and_fence_body_round_trip() {
         kind: MatrixKind::Matrix,
         align: Side::Center,
         columns: Vec::new(),
+        stack_align: VerticalAlign::Center,
         rules: false,
     }));
     assert_eq!(
@@ -882,6 +892,7 @@ fn backslash_inside_a_matrix_cell_survives() {
         kind: MatrixKind::Matrix,
         align: Side::Center,
         columns: Vec::new(),
+        stack_align: VerticalAlign::Center,
         rules: false,
     }));
     let latex = assert_round_trips(matrix);
@@ -1440,6 +1451,7 @@ fn align_writes_parseably_in_its_contexts() {
         kind: MatrixKind::Aligned,
         align: Side::Center,
         columns: Vec::new(),
+        stack_align: VerticalAlign::Center,
         rules: false,
     };
     assert_round_trips(Node::Matrix(Box::new(matrix)));

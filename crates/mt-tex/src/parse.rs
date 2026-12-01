@@ -5,7 +5,7 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math, MathStyle,
-    Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun, VerticalAlign,
 };
 
 use crate::symbols;
@@ -671,6 +671,7 @@ impl Parser {
             kind: MatrixKind::Pile,
             align: Side::Center,
             columns: Vec::new(),
+            stack_align: VerticalAlign::Center,
             rules: false,
         })))
     }
@@ -747,6 +748,7 @@ impl Parser {
             kind,
             align,
             columns,
+            stack_align: VerticalAlign::Center,
             rules,
         })))
     }

@@ -266,6 +266,9 @@ fn side_name(side: Side) -> &'static str {
         Side::Left => "left",
         Side::Center => "center",
         Side::Right => "right",
+        // A preset names a column alignment; relation and decimal alignment belong to one table,
+        // not to a whole document.
+        Side::AtRelation | Side::AtDecimal => "center",
     }
 }
 

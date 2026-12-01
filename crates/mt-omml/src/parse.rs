@@ -2,12 +2,12 @@
 
 use crate::dom::{self, Elem};
 use crate::{
-    ParseError, accent_is_under, accent_kind, class_of, delim_pair, fold_columns,
+    ParseError, accent_is_under, accent_kind, base_jc_of_name, class_of, delim_pair, fold_columns,
     font_of_properties, group_character_kind, is_group_character, side_of_name, space_of_text,
 };
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Fence, Font, Frac, FracKind, Limits, Math, MathStyle,
-    Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled,
+    Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled, VerticalAlign,
 };
 
 /// Reads an `<m:oMath>` or `<m:oMathPara>` fragment.
@@ -566,12 +566,19 @@ fn table(e: &Elem) -> Result<Matrix, ParseError> {
     }
     let width = rows.iter().map(|row| row.len()).max().unwrap_or(0);
     let (align, columns) = fold_columns(column_alignment(e, width)?);
+    let stack_align = e
+        .child("mPr")
+        .and_then(|properties| properties.child("baseJc"))
+        .and_then(|value| value.attr("val"))
+        .and_then(base_jc_of_name)
+        .unwrap_or_default();
     Ok(Matrix {
         rows,
         delims: None,
         kind: MatrixKind::Matrix,
         align,
         columns,
+        stack_align,
         rules: false,
     })
 }
@@ -645,6 +652,7 @@ fn equation_array(e: &Elem) -> Result<Node, ParseError> {
         kind: MatrixKind::Aligned,
         align: Side::Center,
         columns: Vec::new(),
+        stack_align: VerticalAlign::Center,
         rules: false,
     })))
 }

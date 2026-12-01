@@ -226,3 +226,38 @@ fn a_radical_without_index_still_writes_the_degree_element() {
     let without_index = write(&equation);
     assert_eq!(parse(&without_index).unwrap().body, equation.body);
 }
+
+#[test]
+fn a_table_carries_its_vertical_alignment_where_office_math_spells_it() {
+    use mt_core::{Matrix, Side, VerticalAlign};
+    // Office Math justifies a table top, centre or bottom; the two fine settings fall back to
+    // the centre, which is what the writer used to hardcode for every table.
+    for (align, spelled, read_back) in [
+        (VerticalAlign::Top, "top", VerticalAlign::Top),
+        (VerticalAlign::Center, "center", VerticalAlign::Center),
+        (VerticalAlign::Bottom, "bottom", VerticalAlign::Bottom),
+        (VerticalAlign::Centered, "center", VerticalAlign::Center),
+        (VerticalAlign::Axis, "center", VerticalAlign::Center),
+    ] {
+        let mut matrix = Matrix::empty(1, 1);
+        matrix.rows[0][0] = Node::row([Node::variable('x')]);
+        matrix.stack_align = align;
+        let equation = Math::new(Node::Matrix(Box::new(matrix)));
+        let document = write(&equation);
+        assert!(
+            document.contains(&format!("<m:baseJc m:val=\"{spelled}\"/>")),
+            "{align:?}: {document}"
+        );
+        let back = parse(&document).unwrap();
+        let matrix = match &back.body {
+            Node::Matrix(matrix) => matrix,
+            Node::Row(body) => match body.first() {
+                Some(Node::Matrix(matrix)) => matrix,
+                other => panic!("the equation reads as a table: {other:?}"),
+            },
+            other => panic!("the equation reads as a table: {other:?}"),
+        };
+        assert_eq!(matrix.stack_align, read_back, "{align:?}");
+        assert_eq!(matrix.align, Side::Center);
+    }
+}

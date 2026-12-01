@@ -27,7 +27,7 @@ use eframe::egui::{
     self, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Sense,
     Stroke, Vec2, ViewportCommand,
 };
-use mt_core::{Class, Font, MathStyle, Side, StyleRef};
+use mt_core::{Class, Font, MathStyle, Side, StyleRef, VerticalAlign};
 use mt_edit::{Cursor, Editor, Palette, PaletteItem, PaletteKind, category_palettes, palettes};
 use mt_layout::{Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
@@ -643,6 +643,17 @@ fn apply_editor_keys(editor: &mut Editor, events: &[egui::Event]) -> bool {
                     } else {
                         editor.undo()
                     };
+                }
+                egui::Key::Y if modifiers.command => changed |= editor.redo(),
+                // The three alignment shortcuts MathType puts on Ctrl+Shift.
+                egui::Key::L if modifiers.command && modifiers.shift => {
+                    changed |= editor.set_align(Side::Left);
+                }
+                egui::Key::J if modifiers.command && modifiers.shift => {
+                    changed |= editor.set_align(Side::Center);
+                }
+                egui::Key::R if modifiers.command && modifiers.shift => {
+                    changed |= editor.set_align(Side::Right);
                 }
                 _ => {}
             },
@@ -2083,6 +2094,24 @@ impl App {
         });
     }
 
+    /// Set the whole-table alignment of the table around the caret.
+    fn align_matrix(&mut self, side: Side) {
+        if self.editor.set_align(side) {
+            self.dirty = true;
+        } else {
+            self.report("光标不在行栈或矩阵里".to_owned());
+        }
+    }
+
+    /// Set how the table around the caret sits on its line.
+    fn stack_align_matrix(&mut self, vertical: VerticalAlign) {
+        if self.editor.set_stack_align(vertical) {
+            self.dirty = true;
+        } else {
+            self.report("光标不在行栈或矩阵里".to_owned());
+        }
+    }
+
     /// Record a success for the status bar's message area.
     fn report(&mut self, message: String) {
         self.message = Some(StatusMessage {
@@ -3129,7 +3158,7 @@ impl eframe::App for App {
                         self.editor.undo();
                         ui.close();
                     }
-                    if ui.button("重做 (Ctrl+Shift+Z)").clicked() {
+                    if ui.button("重做 (Ctrl+Y)").clicked() {
                         self.editor.redo();
                         ui.close();
                     }
@@ -3205,6 +3234,50 @@ impl eframe::App for App {
                         .clicked()
                     {
                         ui.close();
+                    }
+                });
+                ui.menu_button("格式", |ui| {
+                    let current = self.editor.table_alignment();
+                    for (label, hint, side) in [
+                        ("左对齐 (Ctrl+Shift+L)", "行栈或矩阵整体左对齐", Side::Left),
+                        ("居中 (Ctrl+Shift+J)", "行栈或矩阵整体居中", Side::Center),
+                        ("右对齐 (Ctrl+Shift+R)", "行栈或矩阵整体右对齐", Side::Right),
+                        (
+                            "在等号处对齐",
+                            "按行内第一个关系符分列，左段右对齐、右段左对齐",
+                            Side::AtRelation,
+                        ),
+                        (
+                            "在小数点处对齐",
+                            "按行内第一个小数点分列",
+                            Side::AtDecimal,
+                        ),
+                    ] {
+                        let active = current.is_some_and(|(align, _)| align == side);
+                        if ui
+                            .selectable_label(active, label)
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            self.align_matrix(side);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    for (label, hint, vertical) in [
+                        ("顶部对齐", "顶线落在所在行的基线上", VerticalAlign::Top),
+                        ("中部对齐", "中线落在所在行的基线上", VerticalAlign::Center),
+                        ("底部对齐", "底线落在所在行的基线上", VerticalAlign::Bottom),
+                    ] {
+                        let active = current.is_some_and(|(_, align)| align == vertical);
+                        if ui
+                            .selectable_label(active, label)
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            self.stack_align_matrix(vertical);
+                            ui.close();
+                        }
                     }
                 });
                 ui.menu_button("样式", |ui| {
@@ -3296,7 +3369,7 @@ impl eframe::App for App {
                 }
                 if ui
                     .button("重做")
-                    .on_hover_text("重做被撤销的一步（Ctrl+Shift+Z）")
+                    .on_hover_text("重做被撤销的一步（Ctrl+Y）")
                     .clicked()
                 {
                     self.editor.redo();
@@ -4109,6 +4182,8 @@ fn preset_status(preset: &StylePreset) -> String {
         Side::Left => "左对齐",
         Side::Center => "居中",
         Side::Right => "右对齐",
+        Side::AtRelation => "在等号处对齐",
+        Side::AtDecimal => "在小数点处对齐",
     };
     format!(
         "全号 {}pt · 脚本 {}pt / {}pt · 符号 {}pt · User {}% / {}% · 变量 {} · {}",
@@ -5325,6 +5400,83 @@ mod tests {
                 equation: true
             })
         );
+    }
+
+    #[test]
+    fn a_click_inside_an_imported_table_puts_the_caret_in_it() {
+        let mut editor = Editor::from_math(
+            mt_tex::parse("\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}").expect("parses"),
+        );
+        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("font parses");
+        let style = LayoutStyle::display(18.0);
+        let (_, anchors) = layout_with_anchors(editor.math(), &metrics, &style);
+        let cell = anchors
+            .iter()
+            .find(|anchor| anchor.path.to_string() == "0.2")
+            .expect("the lower left cell is anchored")
+            .clone();
+        let point = Pos2::new(cell.origin.0 as f32 + 1.0, cell.origin.1 as f32);
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            point,
+            PointerPhase::Press,
+        );
+        assert_eq!(editor.cursor().path.to_string(), "0.2");
+        assert!(
+            editor.set_stack_align(VerticalAlign::Bottom),
+            "the caret is in the table"
+        );
+    }
+
+    #[test]
+    fn the_alignment_shortcuts_reach_the_table_around_the_caret() {
+        let mut editor = Editor::new();
+        editor.insert_template(mt_edit::Template::Matrix {
+            rows: 2,
+            cols: 1,
+            kind: mt_core::MatrixKind::Pile,
+            delims: None,
+        });
+        let control_shift = egui::Modifiers {
+            command: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert!(apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::L, control_shift)]
+        ));
+        assert_eq!(matrix_of(&editor).align, Side::Left);
+        apply_editor_keys(&mut editor, &[key_event(egui::Key::J, control_shift)]);
+        assert_eq!(matrix_of(&editor).align, Side::Center);
+        apply_editor_keys(&mut editor, &[key_event(egui::Key::R, control_shift)]);
+        assert_eq!(matrix_of(&editor).align, Side::Right);
+    }
+
+    #[test]
+    fn an_alignment_shortcut_outside_a_table_changes_nothing() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        let control_shift = egui::Modifiers {
+            command: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert!(!apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::L, control_shift)]
+        ));
+        assert_eq!(mt_tex::to_latex(editor.math()), "a");
+    }
+
+    /// The table around the caret, which the shortcut tests put at the start of the equation.
+    fn matrix_of(editor: &Editor) -> &mt_core::Matrix {
+        let Node::Matrix(matrix) = &editor.math().body.slot(0).unwrap() else {
+            panic!("the equation starts with a table")
+        };
+        matrix
     }
 
     #[test]

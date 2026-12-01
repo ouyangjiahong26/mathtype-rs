@@ -20,7 +20,8 @@ use std::cell::RefCell;
 use mt_core::faces::{SYMBOL_RADICAL, is_integral_sign};
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Size, Sqrt, Styled, TextRun, is_cjk,
+    MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Size, Sqrt, Styled, TextRun,
+    VerticalAlign, is_cjk,
 };
 
 use crate::constants::*;
@@ -1629,7 +1630,7 @@ fn stack_limits(limits: StackLimits, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         .max(over.as_ref().map_or(0.0, |laid| laid.w))
         .max(under.as_ref().map_or(0.0, |laid| laid.w));
     let aligned = |part: f64| match align {
-        Side::Center => (width - part) / 2.0,
+        Side::Center | Side::AtRelation | Side::AtDecimal => (width - part) / 2.0,
         Side::Left => 0.0,
         Side::Right => width - part,
     };
@@ -1775,14 +1776,17 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 
 /// A table: per-column widths, per-row baselines, alignment from the matrix.
 ///
-/// Columns are separated by at least [`MATRIX_COL_SEPARATION`] em and the whole table is centred
-/// on the math axis before its delimiters are fitted around it. Rows follow MathType's 150% matrix
-/// row spacing: baselines keep at least [`LINE_STACK_SPACING`] apart, and a row tall enough to
-/// close that gap pushes its neighbours until the ink of the two keeps [`LINE_STACK_GAP`] between
-/// them.
+/// Columns are separated by at least [`MATRIX_COL_SEPARATION`] em. Where the table sits on its
+/// line comes from [`Matrix::stack_align`]: the first, middle or last baseline on the line's
+/// baseline, the whole table centred, or its centre on the math axis. The delimiters are fitted
+/// around the placed table. Rows follow MathType's 150% matrix row spacing: baselines keep at
+/// least [`LINE_STACK_SPACING`] apart, and a row tall enough to close that gap pushes its
+/// neighbours until the ink of the two keeps [`LINE_STACK_GAP`] between them.
 ///
 /// A line stack ([`MatrixKind::Aligned`], [`MatrixKind::Pile`]) splits a row into alignment
-/// columns at each [`Node::Align`] it carries and spaces its lines by the same rule.
+/// columns at each [`Node::Align`] it carries, or at its first relation or decimal point when
+/// [`Matrix::align`] asks for that, and spaces its lines by the same rule. A table aligned that
+/// way splits every cell in two, and each column lines up the halves across its rows.
 fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let size = ctx.size();
     let rows = matrix.row_count();
@@ -1792,12 +1796,14 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let line_stack = matches!(matrix.kind, MatrixKind::Aligned | MatrixKind::Pile);
     let mut row_h = vec![0.0_f64; rows];
     let mut row_d = vec![0.0_f64; rows];
-    let mut cells: Vec<Vec<Laid>> = Vec::new();
+    let mut cells: Vec<Vec<Cell>> = Vec::new();
     let mut lines: Vec<Line> = Vec::new();
+    let mut left_w = vec![0.0_f64; matrix.col_count()];
+    let mut right_w = vec![0.0_f64; matrix.col_count()];
     let (cols, col_w) = if line_stack {
         let mut first_cell = 0;
         for (r, row) in matrix.rows.iter().enumerate() {
-            let line = measure_line(row, first_cell, ctx);
+            let line = measure_line(row, first_cell, ctx, matrix.align);
             first_cell += row.len();
             row_h[r] = line.h;
             row_d[r] = line.d;
@@ -1818,27 +1824,75 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     } else {
         let cols = matrix.col_count();
         let mut col_w = vec![0.0_f64; cols];
+        let split = matches!(matrix.align, Side::AtRelation | Side::AtDecimal);
         if cols > 0 {
             cells = Vec::with_capacity(rows);
             let mut flat = 0_usize;
             for (r, cells_row) in matrix.rows.iter().enumerate() {
                 let mut laid_row = Vec::with_capacity(cols);
-                for (c, width) in col_w.iter_mut().enumerate() {
-                    match cells_row.get(c) {
-                        Some(cell) => {
-                            // Cells are addressed row-major across the whole table, the way
-                            // `Node::slot` numbers them.
-                            let laid = layout_node(cell, &ctx.slot(flat + c), 0.0, 0.0);
-                            *width = width.max(laid.w);
+                for c in 0..cols {
+                    // Cells are addressed row-major across the whole table, the way `Node::slot`
+                    // numbers them.
+                    let Some(cell) = cells_row.get(c) else {
+                        laid_row.push(Cell::Whole(zero_box()));
+                        continue;
+                    };
+                    let at = ctx.slot(flat + c);
+                    let cut = if split {
+                        match cell {
+                            Node::Row(items) => line_cuts(items, matrix.align),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    let entry = match (cell, cut) {
+                        (Node::Row(items), Some((cuts, _))) => {
+                            let cut = cuts[0];
+                            // An empty half is an empty column, not an empty argument slot, so it
+                            // draws no placeholder.
+                            let (left, left_anchors) = if cut == 0 {
+                                (zero_box(), Vec::new())
+                            } else {
+                                recorded(&at, |at| layout_row_from(&items[..cut], 0, at, 0.0, 0.0))
+                            };
+                            let (right, right_anchors) = if cut == items.len() {
+                                (zero_box(), Vec::new())
+                            } else {
+                                recorded(&at, |at| {
+                                    layout_row_from(&items[cut..], cut, at, 0.0, 0.0)
+                                })
+                            };
+                            left_w[c] = left_w[c].max(left.w);
+                            right_w[c] = right_w[c].max(right.w);
+                            row_h[r] = row_h[r].max(left.h).max(right.h);
+                            row_d[r] = row_d[r].max(left.d).max(right.d);
+                            Cell::Split {
+                                left,
+                                right,
+                                left_anchors,
+                                right_anchors,
+                                cut,
+                                row_len: items.len(),
+                            }
+                        }
+                        (cell, _) => {
+                            let laid = layout_node(cell, &at, 0.0, 0.0);
+                            col_w[c] = col_w[c].max(laid.w);
                             row_h[r] = row_h[r].max(laid.h);
                             row_d[r] = row_d[r].max(laid.d);
-                            laid_row.push(laid);
+                            Cell::Whole(laid)
                         }
-                        None => laid_row.push(zero_box()),
-                    }
+                    };
+                    laid_row.push(entry);
                 }
                 flat += cells_row.len();
                 cells.push(laid_row);
+            }
+            if split {
+                for c in 0..cols {
+                    col_w[c] = col_w[c].max(left_w[c] + right_w[c]);
+                }
             }
         }
         (cols, col_w)
@@ -1848,7 +1902,13 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     }
 
     let spacing = &ctx.style.spacing;
-    let separation = ctx.em(spacing.matrix_col_separation);
+    // The decimal point belongs between the integer and the fraction of one number, so the two
+    // halves of a decimal-aligned line keep no column separation between them.
+    let separation = if line_stack && matches!(matrix.align, Side::AtDecimal) {
+        0.0
+    } else {
+        ctx.em(spacing.matrix_col_separation)
+    };
     let mut col_x = vec![0.0_f64; cols];
     let mut x = 0.0;
     for c in 0..cols {
@@ -1874,7 +1934,22 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     // depth, so the table's extents need only those two rows.
     let (stack_h, stack_d) = (row_h[0], row_y[rows - 1] + row_d[rows - 1]);
     let axis = ctx.metrics.axis_height() * size;
-    let shift = -axis - (stack_d - stack_h) / 2.0;
+    // Where the table lands on its line. The middle baseline of an even number of rows is the
+    // midpoint between the two middle ones, since MathType has no single middle line to take.
+    let middle = rows / 2;
+    let middle_baseline = if rows % 2 == 1 {
+        row_y[middle]
+    } else {
+        (row_y[middle - 1] + row_y[middle]) / 2.0
+    };
+    let ink_centre = (stack_d - stack_h) / 2.0;
+    let shift = match matrix.stack_align {
+        VerticalAlign::Top => 0.0,
+        VerticalAlign::Center => -middle_baseline,
+        VerticalAlign::Bottom => -row_y[rows - 1],
+        VerticalAlign::Centered => -ink_centre,
+        VerticalAlign::Axis => -axis - ink_centre,
+    };
     let table_h = stack_h - shift;
     let table_d = stack_d + shift;
 
@@ -1942,17 +2017,68 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         for r in 0..rows {
             let filled = matrix.rows[r].len();
             for c in 0..cols {
-                let offset = match column_side(matrix, c) {
-                    Side::Center => (col_w[c] - cells[r][c].w) / 2.0,
-                    Side::Left => 0.0,
-                    Side::Right => col_w[c] - cells[r][c].w,
-                };
-                let x = body_x + col_x[c] + offset;
+                let x = body_x + col_x[c];
                 let y = top + row_y[r];
-                if c < filled {
-                    place(&mut cells[r][c].node, &ctx.slot(flat + c), x, y);
-                } else {
-                    translate(&mut cells[r][c].node, x, y);
+                match &mut cells[r][c] {
+                    Cell::Whole(laid) => {
+                        let offset = match column_side(matrix, c) {
+                            Side::Center | Side::AtRelation | Side::AtDecimal => {
+                                (col_w[c] - laid.w) / 2.0
+                            }
+                            Side::Left => 0.0,
+                            Side::Right => col_w[c] - laid.w,
+                        };
+                        if c < filled {
+                            place(&mut laid.node, &ctx.slot(flat + c), x + offset, y);
+                        } else {
+                            translate(&mut laid.node, x + offset, y);
+                        }
+                    }
+                    Cell::Split {
+                        left,
+                        right,
+                        left_anchors,
+                        right_anchors,
+                        cut,
+                        row_len,
+                    } => {
+                        // The left half ends where the right half starts, which is the column's
+                        // alignment point.
+                        let left_x = x + left_w[c] - left.w;
+                        let right_x = x + left_w[c];
+                        translate(&mut left.node, left_x, y);
+                        translate(&mut right.node, right_x, y);
+                        // The caret addresses one row per cell, so the two halves report their
+                        // insertion points as the row they were cut from.
+                        let merged = {
+                            let mut parts: Vec<(usize, usize, f64, &RowAnchor)> = Vec::new();
+                            if let Some(anchor) = left_anchors.first() {
+                                parts.push((0, *cut, left_x, anchor));
+                            }
+                            if let Some(anchor) = right_anchors.first() {
+                                parts.push((*cut, *row_len - *cut, right_x, anchor));
+                            }
+                            parts.first().map(|(_, _, _, anchor)| {
+                                merged_line_anchor(&parts, *row_len, anchor.path.clone(), (x, y))
+                            })
+                        };
+                        if let Some(tracking) = ctx.tracking.as_ref() {
+                            let mut rows = tracking.recorder.rows.borrow_mut();
+                            if let Some(merged) = merged {
+                                rows.push(merged);
+                            }
+                            for anchor in left_anchors.iter_mut().skip(1) {
+                                anchor.origin.0 += left_x;
+                                anchor.origin.1 += y;
+                            }
+                            for anchor in right_anchors.iter_mut().skip(1) {
+                                anchor.origin.0 += right_x;
+                                anchor.origin.1 += y;
+                            }
+                            rows.extend(left_anchors.iter().skip(1).cloned());
+                            rows.extend(right_anchors.iter().skip(1).cloned());
+                        }
+                    }
                 }
             }
             flat += filled;
@@ -1960,7 +2086,13 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 
         for r in 0..rows {
             let row = std::mem::take(&mut cells[r]);
-            let items = row.into_iter().map(|cell| cell.node).collect();
+            let items = row
+                .into_iter()
+                .flat_map(|cell| match cell {
+                    Cell::Whole(laid) => vec![laid.node],
+                    Cell::Split { left, right, .. } => vec![left.node, right.node],
+                })
+                .collect();
             row_boxes.push(Box::HBox {
                 items,
                 width: table_width,
@@ -2027,6 +2159,23 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         height,
         depth,
     )
+}
+
+/// One cell of a table, split in two when the table aligns at its relations or decimal points.
+enum Cell {
+    Whole(Laid),
+    /// The material up to the alignment point and the material from it on, kept apart so the two
+    /// halves line up across the rows of the column.
+    Split {
+        left: Laid,
+        right: Laid,
+        left_anchors: Vec<RowAnchor>,
+        right_anchors: Vec<RowAnchor>,
+        /// Index of the first item of the right half.
+        cut: usize,
+        /// Number of items in the cell, which decides its insertion points.
+        row_len: usize,
+    },
 }
 
 /// Where the columns of a table sit, in points from the table's left edge.
@@ -2096,8 +2245,9 @@ impl Line {
     }
 }
 
-/// Measure one line at the origin, cutting each row cell at its alignment points.
-fn measure_line(row: &[Node], first_cell: usize, ctx: &Ctx) -> Line {
+/// Measure one line at the origin, cutting each row cell at its alignment points, or at its first
+/// relation or decimal point when the table aligns that way.
+fn measure_line(row: &[Node], first_cell: usize, ctx: &Ctx, align: Side) -> Line {
     let mut line = Line {
         segments: Vec::new(),
         h: 0.0,
@@ -2106,19 +2256,21 @@ fn measure_line(row: &[Node], first_cell: usize, ctx: &Ctx) -> Line {
     };
     for (cell, node) in row.iter().enumerate() {
         let at = ctx.slot(first_cell + cell);
-        match node {
-            Node::Row(items) if items.iter().any(|item| matches!(item, Node::Align)) => {
+        let cuts = match node {
+            Node::Row(items) => line_cuts(items, align),
+            _ => None,
+        };
+        match (node, cuts) {
+            (Node::Row(items), Some((cuts, drops_marker))) => {
                 line.row_lens.push(items.len());
                 let mut start = 0;
-                for (index, item) in items.iter().enumerate() {
-                    if matches!(item, Node::Align) {
-                        line.push_segment(cell, start, &items[start..index], &at, true);
-                        start = index + 1;
-                    }
+                for cut in cuts {
+                    line.push_segment(cell, start, &items[start..cut], &at, true);
+                    start = if drops_marker { cut + 1 } else { cut };
                 }
                 line.push_segment(cell, start, &items[start..], &at, true);
             }
-            other => {
+            (other, _) => {
                 line.row_lens.push(0);
                 let (laid, anchors) = recorded(&at, |at| layout_node(other, at, 0.0, 0.0));
                 line.h = line.h.max(laid.h);
@@ -2135,6 +2287,40 @@ fn measure_line(row: &[Node], first_cell: usize, ctx: &Ctx) -> Line {
         }
     }
     line
+}
+
+/// Where a row is cut into visual columns for `align`, when it is cut at all.
+///
+/// The cut indices and whether the node at a cut is dropped: an alignment point is a marker, while
+/// a relation or a decimal point is material that starts the column after it.
+fn line_cuts(items: &[Node], align: Side) -> Option<(Vec<usize>, bool)> {
+    match align {
+        Side::AtRelation => relation_index(items).map(|index| (vec![index], false)),
+        Side::AtDecimal => decimal_index(items).map(|index| (vec![index], false)),
+        _ => {
+            let points: Vec<usize> = items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| matches!(item, Node::Align))
+                .map(|(index, _)| index)
+                .collect();
+            (!points.is_empty()).then_some((points, true))
+        }
+    }
+}
+
+/// Index of the first relational operator in a row.
+fn relation_index(items: &[Node]) -> Option<usize> {
+    items
+        .iter()
+        .position(|item| node_class(item) == Some(Class::Rel))
+}
+
+/// Index of the first decimal point in a row.
+fn decimal_index(items: &[Node]) -> Option<usize> {
+    items
+        .iter()
+        .position(|item| matches!(item, Node::Char(character) if character.ch == '.'))
 }
 
 /// Lay a subtree with a recorder of its own, so its anchors can be moved with the piece.
@@ -2181,7 +2367,9 @@ fn place_line(
             column_side(matrix, c)
         };
         let offset = match side {
-            Side::Center => (columns.width[c] - segment.laid.w) / 2.0,
+            Side::Center | Side::AtRelation | Side::AtDecimal => {
+                (columns.width[c] - segment.laid.w) / 2.0
+            }
             Side::Left => 0.0,
             Side::Right => columns.width[c] - segment.laid.w,
         };

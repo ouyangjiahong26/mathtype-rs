@@ -2,7 +2,7 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt,
+    Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, VerticalAlign,
 };
 use mt_mtef::{
     Dimension, Preferences, StyleDef, Unit, parse, parse_bare, read, write, write_bare,
@@ -106,6 +106,7 @@ fn table(
         kind,
         align,
         columns: Vec::new(),
+        stack_align: VerticalAlign::Center,
         rules,
     }))
 }
@@ -539,4 +540,51 @@ fn a_pile_line_reads_back_as_one_cell_holding_its_items() {
         );
     }
     assert_eq!(write_bare(&read), bytes, "the pile writes back unchanged");
+}
+
+#[test]
+fn a_stack_keeps_both_of_its_alignments() {
+    for align in [
+        Side::Left,
+        Side::Center,
+        Side::Right,
+        Side::AtRelation,
+        Side::AtDecimal,
+    ] {
+        for stack_align in [
+            VerticalAlign::Top,
+            VerticalAlign::Center,
+            VerticalAlign::Bottom,
+            VerticalAlign::Centered,
+            VerticalAlign::Axis,
+        ] {
+            let mut pile = Matrix::empty(2, 1);
+            pile.kind = MatrixKind::Pile;
+            pile.rows[0][0] = Node::variable('a');
+            pile.rows[1][0] = Node::variable('n');
+            pile.align = align;
+            pile.stack_align = stack_align;
+            check(Node::Matrix(Box::new(pile)), "a pile with both alignments");
+        }
+    }
+}
+
+#[test]
+fn a_table_keeps_its_alignments() {
+    for align in [Side::AtRelation, Side::AtDecimal] {
+        for stack_align in [VerticalAlign::Top, VerticalAlign::Axis] {
+            let mut matrix = Matrix::empty(2, 2);
+            matrix.rows[0][0] = Node::variable('a');
+            matrix.rows[0][1] = Node::symbol('=', Class::Rel);
+            matrix.rows[1][0] = Node::variable('n');
+            matrix.rows[1][1] = Node::variable('m');
+            matrix.delims = Some((Delim::None, Delim::None));
+            matrix.align = align;
+            matrix.stack_align = stack_align;
+            check(
+                Node::Matrix(Box::new(matrix)),
+                "a table with both alignments",
+            );
+        }
+    }
 }

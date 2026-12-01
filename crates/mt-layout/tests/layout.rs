@@ -2,7 +2,7 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math, MathStyle,
-    Matrix, MatrixKind, Node, Scripts, Side, Size, Space, Sqrt, StyleRef, Styled,
+    Matrix, MatrixKind, Node, Scripts, Side, Size, Space, Sqrt, StyleRef, Styled, VerticalAlign,
 };
 use mt_layout::{
     ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, PieceFace, constants as c,
@@ -2318,13 +2318,13 @@ fn a_matrix_delimiter_is_assembled_from_symbol_pieces() {
 }
 
 #[test]
-fn matrices_are_centred_on_the_axis_and_draw_no_delimiters_of_their_own() {
+fn a_matrix_sits_by_its_middle_line_and_draws_no_delimiters_of_their_own() {
     let mut matrix = Matrix::empty(1, 1);
     matrix.rows[0][0] = Node::variable('x');
     let boxes = lay(Node::Matrix(Box::new(matrix)));
-    // A single row is shifted up until its centre sits on the axis, so the cell floats above the
-    // baseline; a table without delimiters adds nothing around it.
-    close(glyph(&boxes, 'x').y, -0.25);
+    // A single row is its own middle line, so the cell keeps the baseline; a table without
+    // delimiters adds nothing around it.
+    close(glyph(&boxes, 'x').y, 0.0);
     assert_eq!(glyphs(&boxes).len(), 1, "the cell and nothing else");
 
     let mut cases = Matrix::empty(2, 2);
@@ -2348,9 +2348,9 @@ fn a_table_draws_its_explicit_delimiters() {
     matrix.rows[0][0] = Node::variable('x');
     matrix.delims = Some((Delim::Paren, Delim::Paren));
     let boxes = lay(Node::Matrix(Box::new(matrix)));
-    // The parentheses are centred on the table's centre, which the shift put on the axis.
-    close(boxes.height(), 7.5);
-    close(boxes.depth(), 2.5);
+    // The parentheses are centred on the table's centre, which sits on the baseline.
+    close(boxes.height(), 7.25);
+    close(boxes.depth(), 2.75);
     assert_eq!(glyphs(&boxes).len(), 3);
 }
 
@@ -2408,6 +2408,24 @@ fn line_stack(kind: MatrixKind, rows: Vec<Vec<Node>>) -> Node {
 /// `left & = right`, the shape `x &= 1` takes.
 fn aligned_line(left: Node, right: Node) -> Vec<Node> {
     vec![left, Node::Align, Node::symbol('=', Class::Rel), right]
+}
+
+/// A line stack with an explicit whole-table alignment and vertical alignment.
+fn aligned_stack(
+    kind: MatrixKind,
+    rows: Vec<Vec<Node>>,
+    align: Side,
+    vertical: VerticalAlign,
+) -> Node {
+    let mut matrix = Matrix::empty(rows.len(), 1);
+    for (r, row) in rows.into_iter().enumerate() {
+        matrix.rows[r][0] = Node::Row(row);
+    }
+    matrix.kind = kind;
+    matrix.delims = Some((Delim::None, Delim::None));
+    matrix.align = align;
+    matrix.stack_align = vertical;
+    Node::Matrix(Box::new(matrix))
 }
 
 #[test]
@@ -2478,6 +2496,153 @@ fn a_line_with_several_alignment_points_alternates_its_columns() {
     close(equals[0].x, 15.0);
     close(equals[1].x, 15.0);
     close(glyph(&boxes, 'b').x, 27.8 + 5.0);
+}
+
+#[test]
+fn a_relation_aligned_stack_splits_its_lines_at_the_first_relation() {
+    let body = aligned_stack(
+        MatrixKind::Pile,
+        vec![
+            vec![
+                Node::variable('a'),
+                Node::symbol('=', Class::Rel),
+                Node::text("bb"),
+            ],
+            vec![
+                Node::text("xy"),
+                Node::symbol('=', Class::Rel),
+                Node::variable('c'),
+            ],
+        ],
+        Side::AtRelation,
+        VerticalAlign::Center,
+    );
+    let boxes = lay(body);
+    let equals: Vec<Glyph> = glyphs(&boxes)
+        .into_iter()
+        .filter(|glyph| glyph.ch == '=')
+        .collect();
+    assert_eq!(equals.len(), 2, "one relation per line");
+    close(equals[0].x, equals[1].x);
+    // The left halves are right-aligned: the narrow `a` ends where the wide `xy` does, and the
+    // column is as wide as the widest of them plus the column separation.
+    close(glyph(&boxes, 'a').x, 5.0);
+    close(glyph(&boxes, 'x').x, 0.0);
+    close(equals[0].x, 15.0);
+    // The material after the relation starts the right column, so both lines agree on it.
+    close(glyph(&boxes, 'b').x, glyph(&boxes, 'c').x);
+    // The lines are split at the relation even without an alignment point.
+    assert!(
+        glyphs(&boxes).iter().all(|glyph| glyph.ch != '&'),
+        "a relation split draws no alignment point"
+    );
+}
+
+#[test]
+fn a_decimal_aligned_stack_splits_its_lines_at_the_point() {
+    let number = |spelled: &[char]| -> Vec<Node> {
+        spelled
+            .iter()
+            .map(|ch| Node::symbol(*ch, Class::Ord))
+            .collect()
+    };
+    let with_point = |integer: &[char], fraction: &[char]| -> Vec<Node> {
+        let mut row = number(integer);
+        row.push(Node::symbol('.', Class::Punct));
+        row.extend(number(fraction));
+        row
+    };
+    let body = aligned_stack(
+        MatrixKind::Pile,
+        vec![
+            with_point(&['1'], &['5']),
+            with_point(&['1', '2'], &['2', '5']),
+        ],
+        Side::AtDecimal,
+        VerticalAlign::Center,
+    );
+    let boxes = lay(body);
+    let points: Vec<Glyph> = glyphs(&boxes)
+        .into_iter()
+        .filter(|glyph| glyph.ch == '.')
+        .collect();
+    assert_eq!(points.len(), 2, "one point per line");
+    close(points[0].x, points[1].x);
+    // The widest integer part is `12`, ten points wide, and the point follows it directly.
+    close(points[0].x, 10.0);
+}
+
+#[test]
+fn a_relation_aligned_column_keeps_every_half_aligned() {
+    let mut matrix = Matrix::empty(2, 1);
+    matrix.kind = MatrixKind::Array;
+    matrix.delims = Some((Delim::None, Delim::None));
+    matrix.align = Side::AtRelation;
+    matrix.rows[0][0] = Node::Row(vec![
+        Node::symbol('1', Class::Ord),
+        Node::symbol('=', Class::Rel),
+    ]);
+    matrix.rows[1][0] = Node::Row(vec![
+        Node::symbol('1', Class::Ord),
+        Node::symbol('2', Class::Ord),
+        Node::symbol('=', Class::Rel),
+    ]);
+    let boxes = lay(Node::Matrix(Box::new(matrix)));
+    let equals: Vec<Glyph> = glyphs(&boxes)
+        .into_iter()
+        .filter(|glyph| glyph.ch == '=')
+        .collect();
+    assert_eq!(equals.len(), 2);
+    close(equals[0].x, equals[1].x);
+    // The widest left half is `12`, and a single column carries no separation after it.
+    close(equals[0].x, 10.0);
+    // The half after a trailing relation is an empty column, so it draws no empty-slot mark.
+    assert!(
+        rules(&boxes).iter().all(|rule| !rule.dashed),
+        "an empty half draws no placeholder"
+    );
+}
+
+#[test]
+fn a_relation_aligned_column_still_fits_a_whole_cell() {
+    let mut matrix = Matrix::empty(2, 1);
+    matrix.kind = MatrixKind::Array;
+    matrix.delims = Some((Delim::None, Delim::None));
+    matrix.align = Side::AtDecimal;
+    matrix.rows[0][0] = Node::Row(vec![
+        Node::symbol('1', Class::Ord),
+        Node::symbol('.', Class::Punct),
+        Node::symbol('5', Class::Ord),
+    ]);
+    matrix.rows[1][0] = Node::text("9999");
+    let boxes = lay(Node::Matrix(Box::new(matrix)));
+    // The cell without a decimal point keeps the column as wide as itself, and the point sits
+    // where the split puts it.
+    close(glyph(&boxes, '9').x, 0.0);
+    close(glyph(&boxes, '.').x, 5.0);
+}
+
+#[test]
+fn a_stack_sits_on_the_line_by_its_vertical_alignment() {
+    let build = |vertical| {
+        aligned_stack(
+            MatrixKind::Pile,
+            vec![
+                vec![Node::variable('a')],
+                vec![Node::variable('m')],
+                vec![Node::variable('c')],
+            ],
+            Side::Center,
+            vertical,
+        )
+    };
+    close(glyph(&lay(build(VerticalAlign::Top)), 'a').y, 0.0);
+    close(glyph(&lay(build(VerticalAlign::Center)), 'm').y, 0.0);
+    close(glyph(&lay(build(VerticalAlign::Bottom)), 'c').y, 0.0);
+    // The math axis keeps the centre of the whole stack on the axis.
+    let axis = FontMetrics::axis_height(&ApproxMetrics) * 10.0;
+    let laid = lay(build(VerticalAlign::Axis));
+    close((laid.depth() - laid.height()) / 2.0, -axis);
 }
 
 /// Heights and depths of the stack's own lines, top to bottom.
@@ -3724,4 +3889,31 @@ fn a_sub_symbol_class_steps_its_scripts_to_the_sub_subscript() {
     })));
     close(glyph(&laid, 'x').size, 10.0);
     close(glyph(&laid, 'y').size, script_script_size());
+}
+
+#[test]
+fn a_matrix_moves_between_the_three_line_alignments() {
+    let build = |vertical| {
+        let mut matrix = Matrix::empty(3, 2);
+        matrix.rows[0][0] = Node::Row(vec![Node::symbol('1', Class::Ord)]);
+        matrix.rows[1][0] = Node::Row(vec![Node::symbol('3', Class::Ord)]);
+        matrix.rows[2][0] = Node::Row(vec![Node::symbol('5', Class::Ord)]);
+        matrix.rows[0][1] = Node::Row(vec![Node::symbol('2', Class::Ord)]);
+        matrix.rows[1][1] = Node::Row(vec![Node::symbol('4', Class::Ord)]);
+        matrix.rows[2][1] = Node::Row(vec![Node::symbol('6', Class::Ord)]);
+        matrix.delims = Some((Delim::None, Delim::None));
+        matrix.stack_align = vertical;
+        Node::Matrix(Box::new(matrix))
+    };
+    let top = glyph(&lay(build(VerticalAlign::Top)), '1').y;
+    let middle = glyph(&lay(build(VerticalAlign::Center)), '3').y;
+    let bottom = glyph(&lay(build(VerticalAlign::Bottom)), '5').y;
+    close(top, 0.0);
+    close(middle, 0.0);
+    close(bottom, 0.0);
+    // The first row sits one line lower in the centred table than in the top-aligned one.
+    let first = |vertical| glyph(&lay(build(vertical)), '1').y;
+    close(first(VerticalAlign::Top), 0.0);
+    close(first(VerticalAlign::Center), -15.0);
+    close(first(VerticalAlign::Bottom), -30.0);
 }

@@ -159,6 +159,7 @@ impl Paste {
                 kind: MatrixKind::Matrix,
                 align: Side::Center,
                 columns: Vec::new(),
+                stack_align: mt_core::VerticalAlign::Center,
                 rules: false,
             }))),
         }
