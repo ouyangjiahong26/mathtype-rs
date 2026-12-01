@@ -286,6 +286,14 @@ pub fn extra_code(ch: char) -> Option<u8> {
     Some(EXTRA_CODES[index].1)
 }
 
+/// The characters the Symbol encoding places, with their positions, sorted by character.
+///
+/// A caller that browses or writes the face checks it carries a glyph at each position the
+/// encoding names.
+pub fn symbol_positions() -> &'static [(char, u8)] {
+    SYMBOL_CODES
+}
+
 /// The characters MT Extra places, with their positions, sorted by character.
 ///
 /// A caller that loads the face checks it carries a glyph at each position the encoding names.

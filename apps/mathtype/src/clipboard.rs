@@ -84,21 +84,62 @@ pub fn copy(math: &mt_core::Math) -> Result<(), String> {
         std::fs::write(&path, bytes).map_err(|error| format!("写入负载失败：{error}"))?;
         files.push((name.to_owned(), path));
     }
-    let mut command = Command::new("python3");
-    command.arg(&script);
+    let mut arguments = vec![script.into_os_string()];
     for (name, path) in &files {
-        command.arg("--target").arg(name).arg("--file").arg(path);
+        arguments.push("--target".into());
+        arguments.push(name.into());
+        arguments.push("--file".into());
+        arguments.push(path.into());
     }
+    run_owner("python3", &arguments)
+}
+
+/// Start the clipboard owner and report a run that died before it could serve anything.
+///
+/// The owner has to stay alive serving the formats until another program takes the clipboard, so
+/// a process that has already exited never put the payload anywhere. Saying the copy succeeded
+/// would leave the caller pasting an empty clipboard, and a cut would delete the selection with
+/// nothing to put back.
+fn run_owner(program: &str, arguments: &[std::ffi::OsString]) -> Result<(), String> {
+    let mut command = Command::new(program);
+    command
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
     if let Some(display) = std::env::var_os("DISPLAY") {
         command.env("DISPLAY", display);
     }
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+    let mut child = command
         .spawn()
         .map_err(|error| format!("启动剪贴板属主失败：{error}"))?;
-    Ok(())
+    // Watch the interpreter for a moment after it starts. One that exits here never carried the
+    // payload anywhere, and the caller has to hear that rather than be told the copy succeeded.
+    // The wait is short because copying happens on the interface thread.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
+    loop {
+        match child.try_wait() {
+            Ok(None) if std::time::Instant::now() >= deadline => return Ok(()),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Ok(Some(status)) => {
+                let mut detail = String::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    let _ = std::io::Read::read_to_string(&mut stderr, &mut detail);
+                }
+                let detail = detail.trim();
+                let mut message = if detail.is_empty() {
+                    format!("剪贴板属主启动后退出（{status}）")
+                } else {
+                    format!("剪贴板属主启动后退出（{status}）：{detail}")
+                };
+                if detail.contains("No module named") {
+                    message.push_str("\n复制与粘贴要用到 python3 的 xlib 模块与 xclip 命令");
+                }
+                return Err(message);
+            }
+            Err(error) => return Err(format!("读取剪贴板属主状态失败：{error}")),
+        }
+    }
 }
 
 /// 粘贴得到的内容：整条公式，或要在光标处插入的表格。
@@ -299,6 +340,18 @@ mod tests {
 
     fn cell_latex(cell: &mt_core::Node) -> String {
         mt_tex::to_latex(&mt_core::Math::new(cell.clone()))
+    }
+
+    #[test]
+    fn an_owner_that_exits_reports_the_copy_as_failed() {
+        // `false` starts and exits at once, the way the owner does when the interpreter is
+        // missing a module.
+        let error = run_owner("false", &[]).expect_err("an owner that exited carried nothing");
+        assert!(error.contains("启动后退出"), "{error}");
+        assert!(
+            error.contains("退出码") || error.contains("exit status"),
+            "{error}"
+        );
     }
 
     #[test]

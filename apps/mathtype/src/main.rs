@@ -16,6 +16,7 @@ mod equation_source;
 mod library;
 mod numbering;
 mod palette_sheet;
+mod recent;
 mod serve;
 
 use std::sync::Arc;
@@ -544,19 +545,71 @@ fn take_save_shortcut(ctx: &egui::Context) -> bool {
 struct KeyboardRoute {
     /// Ctrl+S was answered for the app.
     save: bool,
+    /// The file shortcuts (new, open, print) were answered for the app.
+    file: bool,
     /// What is left belongs to the equation rather than to a focused text field.
     equation: bool,
 }
 
 /// Decide who gets the keyboard this frame.
 ///
-/// Saving is answered first, so it survives a text field holding the keyboard; the equation
-/// takes what is left only when no text field is editing.
+/// Saving is answered first, so it survives a text field holding the keyboard; the file shortcuts
+/// take the keyboard only when no text field is editing, and the equation takes what is left.
 fn route_keyboard(ctx: &egui::Context) -> KeyboardRoute {
+    let save = take_save_shortcut(ctx);
+    let editing_text = ctx.egui_wants_keyboard_input();
     KeyboardRoute {
-        save: take_save_shortcut(ctx),
-        equation: !ctx.egui_wants_keyboard_input(),
+        save,
+        file: !editing_text,
+        equation: !editing_text,
     }
+}
+
+/// A clipboard command the keyboard asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClipboardCommand {
+    Cut,
+    Copy,
+    Paste,
+}
+
+/// Take this frame's clipboard command from the input.
+///
+/// The windowing layer turns the platform's clipboard shortcuts into clipboard events and drops
+/// the key itself, so the events are read first and the bare key second. One frame yields at most
+/// one command either way.
+fn clipboard_command(ctx: &egui::Context) -> Option<ClipboardCommand> {
+    let mut from_event = None;
+    ctx.input_mut(|input| {
+        input.events.retain(|event| match event {
+            egui::Event::Cut => {
+                from_event.get_or_insert(ClipboardCommand::Cut);
+                false
+            }
+            egui::Event::Copy => {
+                from_event.get_or_insert(ClipboardCommand::Copy);
+                false
+            }
+            egui::Event::Paste(_) => {
+                from_event.get_or_insert(ClipboardCommand::Paste);
+                false
+            }
+            _ => true,
+        });
+    });
+    if from_event.is_some() {
+        return from_event;
+    }
+    for (key, command) in [
+        (egui::Key::X, ClipboardCommand::Cut),
+        (egui::Key::C, ClipboardCommand::Copy),
+        (egui::Key::V, ClipboardCommand::Paste),
+    ] {
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, key)) {
+            return Some(command);
+        }
+    }
+    None
 }
 
 /// Apply events to the equation, reporting whether it changed.
@@ -605,6 +658,22 @@ fn apply_palette_template(editor: &mut Editor, template: mt_edit::Template) {
         return;
     }
     editor.insert_template(template);
+}
+
+/// How the bytes of an equation file are read: MathType's own data first, since a compound object
+/// and an equation stream carry no text marker to guess from, then the text formats.
+///
+/// A compound object reads back as the equation stream inside it, which is what its caller
+/// parses.
+fn equation_file(bytes: &[u8]) -> (Format, std::borrow::Cow<'_, [u8]>) {
+    if let Ok(Some(stream)) = mt_mtef::read_from_ole(bytes) {
+        return (Format::Mtef, std::borrow::Cow::Owned(stream));
+    }
+    if mt_mtef::read(bytes).is_ok() {
+        return (Format::Mtef, std::borrow::Cow::Borrowed(bytes));
+    }
+    let format = detect_format(&String::from_utf8_lossy(bytes));
+    (format, std::borrow::Cow::Borrowed(bytes))
 }
 
 /// Read an equation from bytes, reporting parse errors with enough context to fix them.
@@ -696,6 +765,46 @@ fn render_image_with_style(
             Ok(mt_render::render_eps(&boxes, style, metrics.faces(), &options).into_bytes())
         }
         _ => Err(format!("{} is not an image format", to.name())),
+    }
+}
+
+/// `path` renamed to `extension`, which is what picking a format in the Save As dialog does to the
+/// name the dialog holds.
+fn with_extension(path: &str, extension: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return path.to_owned();
+    }
+    let mut file = std::path::PathBuf::from(trimmed);
+    file.set_extension(extension);
+    file.display().to_string()
+}
+
+/// `path` as an absolute path, so the status bar and the recent list name the file a save actually
+/// wrote rather than one relative to wherever the editor was started.
+fn absolute_path(path: std::path::PathBuf) -> std::path::PathBuf {
+    if path.is_absolute() {
+        return path;
+    }
+    std::path::absolute(&path).unwrap_or(path)
+}
+
+/// The command the Print command hands the rendered equation to.
+const PRINT_COMMAND: &str = "lp";
+
+/// Hand `file` to the print command `program`, reporting what went wrong when it could not print.
+fn send_to_printer(program: &str, file: &std::path::Path) -> Result<(), String> {
+    match std::process::Command::new(program).arg(file).output() {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => {
+            let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            Err(if detail.is_empty() {
+                format!("{program} 退出码 {}", output.status)
+            } else {
+                detail
+            })
+        }
+        Err(error) => Err(format!("无法运行 {program}：{error}")),
     }
 }
 
@@ -912,14 +1021,109 @@ struct App {
     save_shape: SaveShape,
     /// The compound file the equation came in, when it did, so a save rewrites around it.
     original_object: Option<Vec<u8>>,
-    /// True while the save-as dialog (a new equation's first save) is up.
-    save_prompt: bool,
+    /// True while the Save As dialog is up, which a new equation's first save also uses.
+    save_as_dialog: bool,
     /// The path the save-as dialog is editing.
     save_path_input: String,
+    /// The format the save-as dialog writes.
+    save_as_format: SaveFormat,
+    /// True while the open dialog is up, with its path field.
+    open_dialog: bool,
+    open_path_input: String,
+    /// The files worked on most recently, listed at the bottom of the File menu.
+    recent: recent::Recent,
+    /// What to do once the user has answered whether to save the equation first.
+    pending: Option<Pending>,
+    /// True while the prompt asking about unsaved changes is up.
+    unsaved_prompt: bool,
+    /// True while the insert-symbol dialog is up, with the face it browses and its page.
+    symbol_dialog: bool,
+    symbol_face: Font,
+    /// The faces this machine can draw, which the dialog offers to browse.
+    symbol_faces: Vec<Font>,
+    /// The characters of `symbol_face`, in code point order.
+    symbol_chars: Vec<char>,
+    symbol_page: usize,
+    /// The character last inserted from the dialog, whose code point the dialog names.
+    symbol_selected: Option<char>,
+    /// True when a document handed the equation to this session, so Save As writes a copy rather
+    /// than changing the file the document reads back.
+    hand_off: bool,
     /// The open page of the define dialog, when it is up.
     define: Option<DefineTab>,
     /// The absolute point size the other-size page applies.
     other_size_pt: f64,
+}
+
+/// What the editor does once the user has answered whether to save the equation first.
+#[derive(Clone, Debug)]
+enum Pending {
+    /// Ask which file to open (Ctrl+O).
+    OpenDialog,
+    /// Open a known file, e.g. one dropped on the window.
+    Open(std::path::PathBuf),
+}
+
+/// What Save As writes. Every format reads back into the editor, so a saved equation reopens;
+/// the picture formats are the export commands' business.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SaveFormat {
+    /// MathType's own object: a compound file around the equation stream.
+    #[default]
+    Object,
+    /// The bare equation stream.
+    Stream,
+    Latex,
+    MathMl,
+    Omml,
+}
+
+impl SaveFormat {
+    fn label(self) -> &'static str {
+        match self {
+            SaveFormat::Object => "MathType 对象 (.bin)",
+            SaveFormat::Stream => "MTEF 流 (.mtef)",
+            SaveFormat::Latex => "LaTeX (.tex)",
+            SaveFormat::MathMl => "MathML (.mml)",
+            SaveFormat::Omml => "OMML (.omml)",
+        }
+    }
+
+    /// The extension files of this format are named with.
+    fn extension(self) -> &'static str {
+        match self {
+            SaveFormat::Object => "bin",
+            SaveFormat::Stream => "mtef",
+            SaveFormat::Latex => "tex",
+            SaveFormat::MathMl => "mml",
+            SaveFormat::Omml => "omml",
+        }
+    }
+
+    /// Every format the dialog offers, the default first.
+    const ALL: [SaveFormat; 5] = [
+        SaveFormat::Object,
+        SaveFormat::Stream,
+        SaveFormat::Latex,
+        SaveFormat::MathMl,
+        SaveFormat::Omml,
+    ];
+
+    /// How a file written in this format is saved back.
+    fn shape(self) -> SaveShape {
+        let (format, compound) = match self {
+            SaveFormat::Object => (Format::Mtef, true),
+            SaveFormat::Stream => (Format::Mtef, false),
+            SaveFormat::Latex => (Format::Latex, false),
+            SaveFormat::MathMl => (Format::MathMl, false),
+            SaveFormat::Omml => (Format::Omml, false),
+        };
+        SaveShape::File {
+            format,
+            compound,
+            preferences: None,
+        }
+    }
 }
 
 /// What a save writes: the format the equation came from, or — for an equation composed in
@@ -976,6 +1180,51 @@ const FONT_CHOICES: [(Font, &str); 6] = [
     (Font::Script, "花体"),
     (Font::SansSerif, "无衬线"),
 ];
+
+/// Faces the insert-symbol dialog browses (manual 6.9, 8.4.13), named the way the glossary names
+/// them. A face this machine has no font for is left out of the dropdown.
+const FACE_CHOICES: [(Font, &str); 27] = [
+    (Font::Italic, "变量体"),
+    (Font::Upright, "正体"),
+    (Font::Bold, "粗体"),
+    (Font::BoldItalic, "粗斜体"),
+    (Font::SansSerif, "无衬线"),
+    (Font::SansSerifBold, "无衬线粗体"),
+    (Font::SansSerifItalic, "无衬线斜体"),
+    (Font::SansSerifBoldItalic, "无衬线粗斜体"),
+    (Font::Monospace, "等宽"),
+    (Font::Symbol, "符号面"),
+    (Font::Extra, "补充记号面"),
+    (Font::Fences, "栅栏面"),
+    (Font::Script, "花体"),
+    (Font::BoldScript, "花体粗体"),
+    (Font::Fraktur, "哥特体"),
+    (Font::BoldFraktur, "哥特体粗体"),
+    (Font::DoubleStruck, "双线体"),
+    (Font::Euclid, "Euclid"),
+    (Font::EuclidItalic, "Euclid 斜体"),
+    (Font::EuclidBold, "Euclid 粗体"),
+    (Font::EuclidBoldItalic, "Euclid 粗斜体"),
+    (Font::EuclidSymbol, "Euclid Symbol"),
+    (Font::EuclidSymbolItalic, "Euclid Symbol 斜体"),
+    (Font::EuclidSymbolBold, "Euclid Symbol 粗体"),
+    (Font::EuclidSymbolBoldItalic, "Euclid Symbol 粗斜体"),
+    (Font::EuclidExtra, "Euclid Extra"),
+    (Font::EuclidExtraBold, "Euclid Extra 粗体"),
+];
+
+/// The glossary name of a face.
+fn face_name(font: Font) -> &'static str {
+    FACE_CHOICES
+        .iter()
+        .find_map(|(candidate, name)| (*candidate == font).then_some(*name))
+        .unwrap_or("字面")
+}
+
+/// One page of the insert-symbol grid: 128 cells in 8 columns, the way MathType lays it out.
+const SYMBOL_COLUMNS: usize = 8;
+const SYMBOL_CELLS: usize = 128;
+const SYMBOL_CELL: f32 = 30.0;
 
 /// Size classes offered in the size menu: MathType's seven typesizes.
 const STYLE_CHOICES: [(MathStyle, &str); 7] = [
@@ -1130,14 +1379,28 @@ impl App {
             web_out: String::new(),
             save_shape: SaveShape::New,
             original_object: None,
-            save_prompt: false,
+            save_as_dialog: false,
             save_path_input: String::new(),
+            save_as_format: SaveFormat::default(),
+            open_dialog: false,
+            open_path_input: String::new(),
+            recent: recent::Recent::load_default(),
+            pending: None,
+            unsaved_prompt: false,
+            symbol_dialog: false,
+            symbol_face: Font::Upright,
+            symbol_faces: Vec::new(),
+            symbol_chars: Vec::new(),
+            symbol_page: 0,
+            symbol_selected: None,
+            hand_off: false,
             define: None,
             other_size_pt: 12.0,
         }
     }
 
-    /// Open on the equation stored in `path`; the file is rewritten whenever the user saves.
+    /// Open on the equation stored in `path`; the file is rewritten whenever the user saves, so
+    /// the path stands even when the equation could not be read.
     fn editing(
         cc: &eframe::CreationContext<'_>,
         path: std::path::PathBuf,
@@ -1145,36 +1408,114 @@ impl App {
     ) -> Self {
         let mut app = Self::new(cc);
         app.cancelled = cancelled;
-        // A file that cannot be read or parsed is reported by the status bar on the
-        // first frame; the editor still opens, empty.
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                let format = detect_format(&String::from_utf8_lossy(&bytes));
-                match read_math(&bytes, format) {
-                    Ok(math) => {
-                        app.save_shape = save_shape_of(&bytes, format);
-                        if matches!(app.save_shape, SaveShape::File { compound: true, .. }) {
-                            app.original_object = Some(bytes);
-                        }
-                        app.editor.set_math(math);
-                    }
-                    Err(message) => app.fail(format!("{} 无法解析：{message}", path.display())),
-                }
-            }
-            Err(error) => app.fail(format!("无法读取 {}：{error}", path.display())),
+        app.hand_off = true;
+        // A file that cannot be read or parsed is reported by the status bar on the first frame;
+        // the editor still opens, empty.
+        if let Err(message) = app.load_equation(&path) {
+            app.fail(message);
         }
         app.path = Some(path);
         app
     }
 
+    /// Read the equation stored in `path` into the editor, reporting why it could not. Nothing is
+    /// pointed at the file here, so a failed read leaves the open equation and its path alone.
+    fn load_equation(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let bytes =
+            std::fs::read(path).map_err(|error| format!("无法读取 {}：{error}", path.display()))?;
+        let (format, data) = equation_file(&bytes);
+        let math = read_math(&data, format)
+            .map_err(|message| format!("{} 无法解析：{message}", path.display()))?;
+        self.save_shape = save_shape_of(&bytes, format);
+        self.original_object =
+            matches!(self.save_shape, SaveShape::File { compound: true, .. }).then_some(bytes);
+        self.editor.set_math(math);
+        Ok(())
+    }
+
+    /// Open the equation file at `path` in place of the one being edited (manual 6.9, 8.3.1
+    /// Open). The editor holds one equation, so the file replaces it rather than opening a window.
+    fn open(&mut self, path: std::path::PathBuf) {
+        let path = absolute_path(path);
+        if let Err(message) = self.load_equation(&path) {
+            self.fail(message);
+            return;
+        }
+        self.path = Some(path.clone());
+        self.dirty = false;
+        self.recent.record(&path);
+        self.report(format!("已打开 {}", path.display()));
+    }
+
+    /// Open a new, empty equation window (manual 6.9, 8.3.1 New). A window holds one equation, so
+    /// a new equation is a new window rather than a cleared one, and the equation being edited
+    /// stays where it is, unsaved changes included.
+    fn new_window(&mut self) {
+        let program = std::env::current_exe();
+        self.new_window_to(|| {
+            let editor = program
+                .as_ref()
+                .map_err(|error| std::io::Error::new(error.kind(), error.to_string()))?;
+            std::process::Command::new(editor)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map(|_| ())
+        });
+    }
+
+    /// Start a window through `spawn`, which a test replaces so it can count the windows opened.
+    fn new_window_to(&mut self, spawn: impl Fn() -> std::io::Result<()>) {
+        match spawn() {
+            Ok(()) => self.report("已打开新的公式窗口".to_owned()),
+            Err(error) => self.fail(format!("新建窗口失败：{error}")),
+        }
+    }
+
+    /// Run `action`, asking first when the equation has unsaved changes.
+    fn guard(&mut self, action: Pending) {
+        if self.dirty {
+            self.pending = Some(action);
+            self.unsaved_prompt = true;
+        } else {
+            self.run_pending(action);
+        }
+    }
+
+    fn run_pending(&mut self, action: Pending) {
+        match action {
+            Pending::OpenDialog => self.open_dialog = true,
+            Pending::Open(path) => self.open(path),
+        }
+    }
+
+    /// Carry the waiting action out with the changes thrown away. The action itself decides the
+    /// dirty flag: opening a dialog leaves the equation, and its changes, where they were.
+    fn discard_pending(&mut self) {
+        self.unsaved_prompt = false;
+        if let Some(action) = self.pending.take() {
+            self.run_pending(action);
+        }
+    }
+
+    /// Carry out the action that waited for the unsaved equation, once it is saved or dropped.
+    fn resume_pending(&mut self) {
+        if self.dirty {
+            return;
+        }
+        if let Some(action) = self.pending.take() {
+            self.unsaved_prompt = false;
+            self.run_pending(action);
+        }
+    }
+
     /// Write the equation back where it came from; an equation composed here is saved as a
-    /// MathType object, the format every other MathType user opens.
+    /// MathType object, the format every other MathType user opens. An equation with no file yet
+    /// asks for one, the way an untitled equation does (manual 6.9, 8.3.1 Save).
     fn save(&mut self) {
         let Some(path) = self.path.clone() else {
-            if self.save_path_input.is_empty() {
-                self.save_path_input = "equation.bin".to_owned();
-            }
-            self.save_prompt = true; // a new equation asks where its MathType object goes
+            self.ask_for_save_path();
             return;
         };
         let bytes = equation_save_bytes(
@@ -1191,8 +1532,127 @@ impl App {
                     self.original_object = Some(bytes);
                 }
                 self.report(format!("已保存到 {}", path.display()));
+                self.resume_pending();
             }
             Err(error) => self.fail(format!("保存失败：{error}")),
+        }
+    }
+
+    /// Open the Save As dialog, seeded from the file the equation came from.
+    fn ask_for_save_path(&mut self) {
+        if self.save_path_input.trim().is_empty() {
+            // A hand-off session's file belongs to the document, so the copy starts from a name
+            // of its own rather than from that file.
+            self.save_path_input = match &self.path {
+                Some(path) if !self.hand_off => path.display().to_string(),
+                _ => "equation.bin".to_owned(),
+            };
+        }
+        self.save_as_format = match self.save_shape {
+            SaveShape::File {
+                format: Format::Latex,
+                ..
+            } => SaveFormat::Latex,
+            SaveShape::File {
+                format: Format::MathMl,
+                ..
+            } => SaveFormat::MathMl,
+            SaveShape::File {
+                format: Format::Omml,
+                ..
+            } => SaveFormat::Omml,
+            SaveShape::File {
+                format: Format::Mtef,
+                compound,
+                ..
+            } => {
+                if compound {
+                    SaveFormat::Object
+                } else {
+                    SaveFormat::Stream
+                }
+            }
+            SaveShape::File {
+                format: Format::Svg | Format::Png | Format::Eps,
+                ..
+            }
+            | SaveShape::New => SaveFormat::Object,
+        };
+        self.save_as_dialog = true;
+    }
+
+    /// Save As (manual 6.9, 8.3.1): write the equation to `path` in `format`, which the session
+    /// then saves back to. In a hand-off session the copy is all that happens — the file the
+    /// document reads back keeps what it had, and the equation stays marked as changed.
+    fn save_as(&mut self, path: std::path::PathBuf, format: SaveFormat) {
+        let path = absolute_path(path);
+        let bytes = match self.save_as_bytes(format) {
+            Ok(bytes) => bytes,
+            Err(message) => {
+                self.fail(format!("另存失败：{message}"));
+                return;
+            }
+        };
+        if let Err(error) = std::fs::write(&path, &bytes) {
+            self.fail(format!("另存失败：无法写出 {}：{error}", path.display()));
+            self.pending = None;
+            return;
+        }
+        self.recent.record(&path);
+        self.report(format!("已另存到 {}", path.display()));
+        if self.hand_off {
+            return;
+        }
+        self.path = Some(path);
+        self.save_shape = format.shape();
+        self.original_object = (format == SaveFormat::Object).then_some(bytes);
+        self.dirty = false;
+        self.resume_pending();
+    }
+
+    /// The bytes Save As writes for the current equation.
+    fn save_as_bytes(&self, format: SaveFormat) -> Result<Vec<u8>, String> {
+        Ok(match format {
+            SaveFormat::Object => {
+                let stream = mt_mtef::write(self.editor.math());
+                mt_mtef::ole::create_ole(&stream).unwrap_or(stream)
+            }
+            SaveFormat::Stream => mt_mtef::write(self.editor.math()),
+            SaveFormat::Latex => mt_tex::to_latex(self.editor.math()).into_bytes(),
+            SaveFormat::MathMl => mt_mathml::write(self.editor.math()).into_bytes(),
+            SaveFormat::Omml => mt_omml::write(self.editor.math()).into_bytes(),
+        })
+    }
+
+    /// Print the equation (manual 6.9, 8.3.1): render it as PostScript and hand that to the
+    /// system's print command. The equation and its saved state stay as they were.
+    fn print(&mut self) {
+        let postscript = match write_math_with_style(
+            self.editor.math(),
+            Format::Eps,
+            &self.style,
+            1.0,
+            ink_rgba(self.ink),
+        ) {
+            Ok(bytes) => bytes,
+            Err(message) => {
+                self.fail(format!("打印失败：{message}"));
+                return;
+            }
+        };
+        let file =
+            std::env::temp_dir().join(format!("mathtype-rs-print-{}.ps", std::process::id()));
+        if let Err(error) = std::fs::write(&file, &postscript) {
+            self.fail(format!("打印失败：无法写出 {}：{error}", file.display()));
+            return;
+        }
+        match send_to_printer(PRINT_COMMAND, &file) {
+            // The spooler has the file once it accepts it; a failure keeps it for inspection.
+            Ok(()) => {
+                let _ = std::fs::remove_file(&file);
+                self.report(format!("已把公式交给 {PRINT_COMMAND}"));
+            }
+            Err(message) => self.fail(format!("打印失败：{message}")),
         }
     }
 
@@ -1464,6 +1924,82 @@ impl App {
         )
     }
 
+    /// Put the selection on the clipboard in every format the clipboard carries, or the whole
+    /// equation when nothing is selected (manual 6.9, 8.3.2).
+    fn copy(&mut self) {
+        self.copy_to(clipboard::copy);
+    }
+
+    /// Copy through `copy`, the clipboard handed in so a test can say what reached it.
+    fn copy_to(&mut self, copy: impl Fn(&mt_core::Math) -> Result<(), String>) {
+        let selection = self.editor.selected_math();
+        let whole = selection.is_none();
+        let math = selection.unwrap_or_else(|| self.editor.math().clone());
+        match copy(&math) {
+            Ok(()) if whole => self.report("已复制整个公式到剪贴板".to_owned()),
+            Ok(()) => self.report("已复制选中的内容到剪贴板".to_owned()),
+            Err(message) => self.fail(format!("复制失败：{message}")),
+        }
+    }
+
+    /// Copy the selection and delete it. A clipboard that refuses leaves the equation alone.
+    fn cut(&mut self) {
+        self.cut_to(clipboard::copy);
+    }
+
+    /// Cut through `copy`, the clipboard handed in so a test can say what reached it.
+    fn cut_to(&mut self, copy: impl Fn(&mt_core::Math) -> Result<(), String>) {
+        let Some(math) = self.editor.selected_math() else {
+            return;
+        };
+        match copy(&math) {
+            Ok(()) => {
+                self.dirty |= self.editor.delete_selection();
+                self.report("已剪切选中的内容到剪贴板".to_owned());
+            }
+            Err(message) => self.fail(format!("剪切失败：{message}")),
+        }
+    }
+
+    /// Insert what the clipboard carries at the insertion point, identifying its format.
+    fn paste(&mut self) {
+        self.paste_from(clipboard::paste);
+    }
+
+    /// Paste what `load` reports, the clipboard handed in so a test can say what it holds.
+    ///
+    /// The equation goes in at the insertion point (manual 6.9, 8.3.2), so pasting again adds a
+    /// second copy rather than replacing the equation.
+    fn paste_from(&mut self, load: impl Fn() -> Result<clipboard::Paste, String>) {
+        match load() {
+            Ok(clipboard::Paste::Equation(math)) => {
+                if self.editor.insert_math(&math) {
+                    self.dirty = true;
+                    self.report("已从剪贴板粘贴公式".to_owned());
+                }
+            }
+            Ok(clipboard::Paste::Table(rows)) => {
+                self.editor.insert_matrix(rows);
+                self.dirty = true;
+                self.report("已把表格文本粘贴成矩阵".to_owned());
+            }
+            Err(message) => self.fail(format!("粘贴失败：{message}")),
+        }
+    }
+
+    /// Delete the selection without touching the clipboard, as the Delete key does.
+    fn clear(&mut self) {
+        if self.editor.delete_selection() {
+            self.dirty = true;
+            self.report("已删除选中的内容".to_owned());
+        }
+    }
+
+    /// Put the caret at the start of the equation and select all of it.
+    fn select_all(&mut self) {
+        self.editor.select_all();
+    }
+
     /// Put the equation on the clipboard in one of the interchange formats.
     fn copy_as(&mut self, ctx: &egui::Context, format: Format) {
         match self.preset_bytes(format) {
@@ -1500,8 +2036,30 @@ impl App {
         if route.save {
             self.save();
         }
+        if route.file {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) {
+                self.new_window();
+            }
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
+                self.guard(Pending::OpenDialog);
+            }
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::P)) {
+                self.print();
+            }
+        }
         if !route.equation {
             return;
+        }
+        // The clipboard and selection shortcuts belong to the equation, so a text field that holds
+        // the keyboard keeps its own.
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
+            self.select_all();
+        }
+        match clipboard_command(ctx) {
+            Some(ClipboardCommand::Cut) => self.cut(),
+            Some(ClipboardCommand::Copy) => self.copy(),
+            Some(ClipboardCommand::Paste) => self.paste(),
+            None => {}
         }
         let events = ctx.input(|input| input.events.clone());
         self.apply_events(&events);
@@ -2100,21 +2658,220 @@ impl App {
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 
-    /// First save of a composed equation: where its MathType object should go.
-    fn show_save_prompt(&mut self, ctx: &egui::Context) {
+    /// Open the insert-symbol dialog (manual 6.9, 8.4.13) on a face this machine can draw.
+    fn open_symbol_dialog(&mut self) {
+        let available: Vec<Font> = {
+            let faces = self.metrics.faces();
+            FACE_CHOICES
+                .iter()
+                .map(|(font, _)| *font)
+                .filter(|font| !faces.characters(*font).is_empty())
+                .collect()
+        };
+        self.symbol_faces = available;
+        if !self.symbol_faces.contains(&self.symbol_face) {
+            self.symbol_face = self.symbol_faces.first().copied().unwrap_or(Font::Upright);
+        }
+        self.symbol_selected = None;
+        self.load_symbol_chars();
+        self.symbol_dialog = true;
+    }
+
+    /// Read the characters of the browsed face and start at the first page.
+    fn load_symbol_chars(&mut self) {
+        let chars = self
+            .metrics
+            .faces()
+            .characters(self.symbol_face)
+            .into_iter()
+            .filter(|ch| !ch.is_whitespace() && !ch.is_control())
+            .collect();
+        self.symbol_chars = chars;
+        self.symbol_page = 0;
+    }
+
+    /// Insert `ch` in the browsed face, classified the way typing that character would be.
+    fn insert_browsed_symbol(&mut self, ch: char) {
+        let class = mt_edit::classify(ch, self.symbol_face).and_then(|node| match node {
+            mt_core::Node::Char(symbol) => Some(symbol.class),
+            _ => None,
+        });
+        let Some(class) = class else {
+            return;
+        };
+        self.editor.insert_symbol(ch, class, self.symbol_face);
+        self.dirty = true;
+        self.symbol_selected = Some(ch);
+        self.report(format!("已插入 U+{:04X}", u32::from(ch)));
+    }
+
+    /// Draw one grid cell with the face the character will be inserted in, the same way the
+    /// canvas draws it.
+    fn draw_symbol_cell(&self, painter: &egui::Painter, cell: egui::Rect, ch: char) {
+        let math = mt_core::Math::new(mt_core::Node::Char(mt_core::Char {
+            ch,
+            class: mt_core::Class::Ord,
+            font: self.symbol_face,
+            style_ref: None,
+        }));
+        // Lay the character out at a probe size first, then at the size that fills the cell, so a
+        // wide glyph shrinks instead of being clipped.
+        let probe = layout(&math, &self.metrics, &LayoutStyle::display(12.0));
+        let ink_width = probe.width().max(0.01);
+        let ink_height = (probe.height() + probe.depth()).max(0.01);
+        let scale = f64::min(
+            f64::from(cell.width() - 4.0) / ink_width,
+            f64::from(cell.height() - 4.0) / ink_height,
+        );
+        let size = (12.0 * scale).clamp(3.0, 64.0);
+        let boxes = layout(&math, &self.metrics, &LayoutStyle::display(size));
+        let origin = Pos2::new(
+            cell.center().x - boxes.width() as f32 / 2.0,
+            cell.center().y + ((boxes.height() - boxes.depth()) / 2.0) as f32,
+        );
+        draw_boxes(
+            painter,
+            &boxes,
+            origin,
+            &self.metrics,
+            self.ink,
+            &self.textures,
+        );
+    }
+
+    /// The Insert Symbol dialog: a face to browse at the top, a page of its characters in the
+    /// middle, and what the last inserted character was underneath.
+    fn show_symbol_dialog(&mut self, ctx: &egui::Context) {
+        let pages = self.symbol_chars.len().div_ceil(SYMBOL_CELLS).max(1);
+        let page = self.symbol_page.min(pages - 1);
+        let start = page * SYMBOL_CELLS;
+        let end = (start + SYMBOL_CELLS).min(self.symbol_chars.len());
+        let shown: Vec<char> = self.symbol_chars[start..end].to_vec();
+        let mut chosen_face = self.symbol_face;
+        let mut clicked: Option<char> = None;
+        let mut turned: Option<usize> = None;
         let mut close = false;
-        let mut do_save = false;
-        egui::Window::new("保存公式（MathType 格式）")
+        egui::Window::new("插入符号")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("新公式将保存为 MathType 公式对象（.bin），可直接嵌入文档或交给 MathType 用户。");
+                ui.horizontal(|ui| {
+                    ui.label("字体");
+                    egui::ComboBox::from_id_salt("symbol-face")
+                        .selected_text(face_name(self.symbol_face))
+                        .show_ui(ui, |ui| {
+                            for font in &self.symbol_faces {
+                                ui.selectable_value(&mut chosen_face, *font, face_name(*font));
+                            }
+                        });
+                });
+                ui.separator();
+                if shown.is_empty() {
+                    ui.label("这个字面在本机没有可取的字形。");
+                } else {
+                    for row in shown.chunks(SYMBOL_COLUMNS) {
+                        ui.horizontal(|ui| {
+                            for ch in row {
+                                let (cell, response) = ui.allocate_exact_size(
+                                    egui::vec2(SYMBOL_CELL, SYMBOL_CELL),
+                                    Sense::click(),
+                                );
+                                let painter = ui.painter();
+                                let fill = if self.symbol_selected == Some(*ch) {
+                                    MT_NAVY
+                                } else {
+                                    MT_PAPER
+                                };
+                                painter.rect_filled(cell, 0.0, fill);
+                                paint_bevel(painter, cell, MT_LIGHT, MT_SHADOW);
+                                self.draw_symbol_cell(painter, cell, *ch);
+                                if response.clicked() {
+                                    clicked = Some(*ch);
+                                }
+                            }
+                        });
+                    }
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(page > 0, egui::Button::new("上一页"))
+                        .clicked()
+                    {
+                        turned = Some(page - 1);
+                    }
+                    if ui
+                        .add_enabled(page + 1 < pages, egui::Button::new("下一页"))
+                        .clicked()
+                    {
+                        turned = Some(page + 1);
+                    }
+                    ui.label(format!(
+                        "第 {} / {} 页，共 {} 个字符",
+                        page + 1,
+                        pages,
+                        self.symbol_chars.len()
+                    ));
+                });
+                match self.symbol_selected {
+                    Some(ch) => {
+                        ui.label(format!(
+                            "所选字符：U+{:04X}，字面：{}",
+                            u32::from(ch),
+                            face_name(self.symbol_face)
+                        ));
+                    }
+                    None => {
+                        ui.label("点一个字符就插入到光标处。");
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("关闭").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if chosen_face != self.symbol_face {
+            self.symbol_face = chosen_face;
+            self.symbol_selected = None;
+            self.load_symbol_chars();
+        }
+        if let Some(page) = turned {
+            self.symbol_page = page;
+        }
+        if let Some(ch) = clicked {
+            self.insert_browsed_symbol(ch);
+        }
+        if close {
+            self.symbol_dialog = false;
+        }
+    }
+
+    /// Save As: where the equation goes and in which format. The first save of a composed
+    /// equation comes here too, the way an untitled equation does.
+    fn show_save_as_dialog(&mut self, ctx: &egui::Context) {
+        let mut close = false;
+        let mut do_save = false;
+        let format_before = self.save_as_format;
+        egui::Window::new("另存为")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label("把当前公式写到新文件。另存之后，保存写回这个文件与格式。");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.save_path_input)
                         .desired_width(420.0)
                         .hint_text("文件路径，如 /tmp/equation.bin"),
                 );
+                egui::ComboBox::from_label("格式")
+                    .selected_text(self.save_as_format.label())
+                    .show_ui(ui, |ui| {
+                        for format in SaveFormat::ALL {
+                            ui.selectable_value(&mut self.save_as_format, format, format.label());
+                        }
+                    });
                 ui.horizontal(|ui| {
                     if ui.button("保存").clicked() {
                         do_save = true;
@@ -2124,17 +2881,96 @@ impl App {
                     }
                 });
             });
+        if self.save_as_format != format_before {
+            // 换格式就换后缀，路径里写的名字跟着格式走。
+            self.save_path_input =
+                with_extension(&self.save_path_input, self.save_as_format.extension());
+        }
         if do_save && !self.save_path_input.trim().is_empty() {
-            self.path = Some(std::path::PathBuf::from(self.save_path_input.trim()));
-            self.save_shape = SaveShape::New;
-            self.original_object = None;
             close = true;
-            self.save();
+            let path = std::path::PathBuf::from(self.save_path_input.trim());
+            self.save_as(path, self.save_as_format);
         } else if do_save {
             self.fail("请填写保存路径。".to_owned());
+        } else if close {
+            // 取消另存为就是取消先前那个等着的动作，别让它在下一次保存时突然执行。
+            self.pending = None;
         }
         if close {
-            self.save_prompt = false;
+            self.save_as_dialog = false;
+        }
+    }
+
+    /// Open: which equation file to read (manual 6.9, 8.3.1). The path is typed the way the other
+    /// dialogs take one, so the editor needs no file chooser of the desktop's.
+    fn show_open_dialog(&mut self, ctx: &egui::Context) {
+        let mut close = false;
+        let mut do_open = false;
+        egui::Window::new("打开")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label("打开一个公式文件：.bin、.mtef、.tex、.mml、.omml。");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.open_path_input)
+                        .desired_width(420.0)
+                        .hint_text("文件路径，如 /tmp/equation.tex"),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("打开").clicked() {
+                        do_open = true;
+                    }
+                    if ui.button("取消").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if do_open && !self.open_path_input.trim().is_empty() {
+            close = true;
+            let path = std::path::PathBuf::from(self.open_path_input.trim());
+            self.open(path);
+        } else if do_open {
+            self.fail("请填写要打开的路径。".to_owned());
+        }
+        if close {
+            self.open_dialog = false;
+        }
+    }
+
+    /// Ask before an unsaved equation is replaced by New, Open or a dropped file.
+    fn show_unsaved_prompt(&mut self, ctx: &egui::Context) {
+        let mut save = false;
+        let mut discard = false;
+        let mut cancel = false;
+        egui::Window::new("未保存的修改")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label("当前公式有未保存的修改，继续将丢失这些修改。");
+                ui.horizontal(|ui| {
+                    if ui.button("保存").clicked() {
+                        save = true;
+                    }
+                    if ui.button("不保存").clicked() {
+                        discard = true;
+                    }
+                    if ui.button("取消").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if save {
+            self.unsaved_prompt = false;
+            self.save();
+            self.resume_pending();
+            // A save that had to ask for a path leaves the action waiting, see `resume_pending`.
+        } else if discard {
+            self.discard_pending();
+        } else if cancel {
+            self.unsaved_prompt = false;
+            self.pending = None;
         }
     }
 }
@@ -2155,14 +2991,35 @@ impl eframe::App for App {
         if self.exit_prompt {
             self.show_exit_prompt(ui.ctx());
         }
-        if self.save_prompt {
-            self.show_save_prompt(ui.ctx());
+        if self.save_as_dialog {
+            self.show_save_as_dialog(ui.ctx());
+        }
+        if self.open_dialog {
+            self.show_open_dialog(ui.ctx());
+        }
+        if self.unsaved_prompt {
+            self.show_unsaved_prompt(ui.ctx());
+        }
+        if self.symbol_dialog {
+            self.show_symbol_dialog(ui.ctx());
         }
         if self.web_dialog {
             self.show_web_dialog(ui.ctx());
         }
         if self.define.is_some() {
             self.show_define_dialog(ui.ctx());
+        }
+        // A file dropped on the window opens the way the Open command does (manual 6.9, 5.7.1).
+        // Only the first file of a multiple drop is taken, because the window holds one equation.
+        let dropped = ui.ctx().input(|input| {
+            input
+                .raw
+                .dropped_files
+                .first()
+                .map(|file| file.path().to_path_buf())
+        });
+        if let Some(path) = dropped {
+            self.guard(Pending::Open(path));
         }
         egui::Panel::top("toolbar").show(ui, |ui| {
             // Commands are filed the way MathType files them, so a command's place says what it
@@ -2171,11 +3028,44 @@ impl eframe::App for App {
             ui.horizontal_wrapped(|ui| {
                 ui.menu_button("文件", |ui| {
                     if ui
-                        .button("保存")
+                        .button("新建 (Ctrl+N)")
+                        .on_hover_text("打开一个新的公式窗口，当前公式留在原窗口")
+                        .clicked()
+                    {
+                        self.new_window();
+                        ui.close();
+                    }
+                    if ui
+                        .button("打开… (Ctrl+O)")
+                        .on_hover_text("打开已有的公式文件")
+                        .clicked()
+                    {
+                        self.guard(Pending::OpenDialog);
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .button("保存 (Ctrl+S)")
                         .on_hover_text("写入公式文件（Ctrl+S）")
                         .clicked()
                     {
                         self.save();
+                        ui.close();
+                    }
+                    if ui
+                        .button("另存为…")
+                        .on_hover_text("换个路径或格式写一份，之后保存写回新文件")
+                        .clicked()
+                    {
+                        self.ask_for_save_path();
+                        ui.close();
+                    }
+                    if ui
+                        .button("打印 (Ctrl+P)")
+                        .on_hover_text("排成 PostScript 交给系统打印命令 lp")
+                        .clicked()
+                    {
+                        self.print();
                         ui.close();
                     }
                     ui.separator();
@@ -2197,6 +3087,42 @@ impl eframe::App for App {
                         self.web_dialog = true;
                         ui.close();
                     }
+                    // Most recently used files, the way MathType lists them at the foot of the
+                    // File menu (manual 6.9, 8.3.1). Alt-clicking a name forgets it.
+                    let listed = self.recent.files().to_vec();
+                    if !listed.is_empty() {
+                        ui.separator();
+                        let forget_with_alt = ui.input(|input| input.modifiers.alt);
+                        let mut open: Option<std::path::PathBuf> = None;
+                        let mut forget: Option<std::path::PathBuf> = None;
+                        for path in &listed {
+                            let name = path.file_name().map_or_else(
+                                || path.display().to_string(),
+                                |name| name.to_string_lossy().into_owned(),
+                            );
+                            if ui
+                                .button(name)
+                                .on_hover_text(format!(
+                                    "{}\n按住 Alt 点击从列表移除",
+                                    path.display()
+                                ))
+                                .clicked()
+                            {
+                                if forget_with_alt {
+                                    forget = Some(path.clone());
+                                } else {
+                                    open = Some(path.clone());
+                                }
+                            }
+                        }
+                        if let Some(path) = forget {
+                            self.recent.remove(&path);
+                        }
+                        if let Some(path) = open {
+                            self.guard(Pending::Open(path));
+                            ui.close();
+                        }
+                    }
                 });
                 ui.menu_button("编辑", |ui| {
                     if ui.button("撤销 (Ctrl+Z)").clicked() {
@@ -2208,40 +3134,56 @@ impl eframe::App for App {
                         ui.close();
                     }
                     ui.separator();
+                    let has_selection = self.editor.selection().is_some();
                     if ui
-                        .button("复制")
-                        .on_hover_text("整个公式，四种格式同时进剪贴板")
+                        .add_enabled(has_selection, egui::Button::new("剪切 (Ctrl+X)"))
+                        .on_hover_text("选中的内容进剪贴板并从公式删除")
                         .clicked()
                     {
-                        match clipboard::payload(self.editor.math()) {
-                            Ok(_) => match clipboard::copy(self.editor.math()) {
-                                Ok(()) => {
-                                    self.report("已复制整个公式到剪贴板".to_owned());
-                                }
-                                Err(message) => self.fail(format!("复制失败：{message}")),
-                            },
-                            Err(message) => self.fail(format!("复制失败：{message}")),
-                        }
+                        self.cut();
                         ui.close();
                     }
                     if ui
-                        .button("粘贴")
-                        .on_hover_text("从剪贴板按 MTEF / MathML / 文本顺序识别并替换公式，表格文本在光标处插入矩阵")
+                        .button("复制 (Ctrl+C)")
+                        .on_hover_text("选中的内容，没有选区时是整个公式。四种格式同时进剪贴板")
                         .clicked()
                     {
-                        match clipboard::paste() {
-                            Ok(clipboard::Paste::Equation(math)) => {
-                                self.editor.set_math(math);
-                                self.dirty = true;
-                                self.save_shape = SaveShape::New;
-                                self.report("已从剪贴板粘贴公式".to_owned());
-                            }
-                            Ok(clipboard::Paste::Table(rows)) => {
-                                self.editor.insert_matrix(rows);
-                                self.dirty = true;
-                            }
-                            Err(message) => self.fail(format!("粘贴失败：{message}")),
-                        }
+                        self.copy();
+                        ui.close();
+                    }
+                    if ui
+                        .button("粘贴 (Ctrl+V)")
+                        .on_hover_text(
+                            "从剪贴板按 MTEF / MathML / 文本顺序识别并在光标处插入，表格文本插入成矩阵",
+                        )
+                        .clicked()
+                    {
+                        self.paste();
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(has_selection, egui::Button::new("清空"))
+                        .on_hover_text("删除选中的内容，不进剪贴板")
+                        .clicked()
+                    {
+                        self.clear();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .button("插入符号…")
+                        .on_hover_text("按字面浏览并插入字符")
+                        .clicked()
+                    {
+                        self.open_symbol_dialog();
+                        ui.close();
+                    }
+                    if ui
+                        .button("全选 (Ctrl+A)")
+                        .on_hover_text("选中整个公式")
+                        .clicked()
+                    {
+                        self.select_all();
                         ui.close();
                     }
                     ui.separator();
@@ -4379,6 +5321,7 @@ mod tests {
             route,
             Some(KeyboardRoute {
                 save: false,
+                file: true,
                 equation: true
             })
         );
@@ -5126,8 +6069,21 @@ mod test_support {
             web_out: String::new(),
             save_shape: SaveShape::New,
             original_object: None,
-            save_prompt: false,
+            save_as_dialog: false,
             save_path_input: String::new(),
+            save_as_format: SaveFormat::default(),
+            open_dialog: false,
+            open_path_input: String::new(),
+            recent: recent::Recent::default(),
+            pending: None,
+            unsaved_prompt: false,
+            symbol_dialog: false,
+            symbol_face: Font::Upright,
+            symbol_faces: Vec::new(),
+            symbol_chars: Vec::new(),
+            symbol_page: 0,
+            symbol_selected: None,
+            hand_off: false,
             define: None,
             other_size_pt: 12.0,
         }
@@ -5960,5 +6916,485 @@ mod status_bar_tests {
             label_center_below(&shapes, "已复制 LaTeX 源码到剪贴板", BAR_TOP).is_some(),
             "指针移开后恢复上一条消息"
         );
+    }
+}
+
+/// The file and edit commands as a user runs them: the command methods, and the files they read
+/// and write.
+#[cfg(test)]
+mod command_tests {
+    use super::test_support::{headless_app, headless_context};
+    use super::*;
+
+    /// The text the status bar shows, whatever its tone.
+    fn last_message(app: &App) -> Option<&str> {
+        app.message.as_ref().map(|message| message.text.as_str())
+    }
+
+    /// Whether the bar shows a failure rather than a report.
+    fn refused(app: &App) -> bool {
+        matches!(
+            app.message,
+            Some(StatusMessage {
+                kind: MessageKind::Failure,
+                ..
+            })
+        )
+    }
+
+    /// A scratch directory for the file commands, emptied of this test's files first.
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir()
+            .join("mathtype-rs-editor-tests")
+            .join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        dir
+    }
+
+    #[test]
+    fn pasting_puts_the_equation_at_the_caret_and_repeats() {
+        let mut app = headless_app();
+        app.editor.insert_char('a');
+        app.dirty = false;
+        let load = || Ok(clipboard::Paste::Equation(mt_tex::parse("x+1").unwrap()));
+        app.paste_from(load);
+        app.paste_from(load);
+        let row = app.editor.row().expect("the caret sits in a row");
+        let typed: String = row
+            .iter()
+            .filter_map(|node| match node {
+                mt_core::Node::Char(symbol) => Some(symbol.ch),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(typed, "ax+1x+1", "两次粘贴各插入一份");
+        assert!(app.dirty);
+        assert!(last_message(&app).unwrap().contains("粘贴公式"));
+    }
+
+    #[test]
+    fn pasting_over_a_selection_replaces_the_selection() {
+        let mut app = headless_app();
+        for ch in "ab".chars() {
+            app.editor.insert_char(ch);
+        }
+        app.editor.select_all();
+        app.paste_from(|| Ok(clipboard::Paste::Equation(mt_tex::parse("z").unwrap())));
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "z");
+    }
+
+    #[test]
+    fn a_clipboard_that_holds_nothing_reports_the_failure() {
+        let mut app = headless_app();
+        app.editor.insert_char('a');
+        app.paste_from(|| Err("剪贴板里没有可识别的公式格式".to_owned()));
+        assert!(refused(&app));
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "a");
+    }
+
+    #[test]
+    fn a_clipboard_shortcut_arrives_as_an_event_or_as_a_key() {
+        let ctx = headless_context();
+        let command = |events: Vec<egui::Event>| {
+            let mut found = None;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| found = clipboard_command(ui.ctx()),
+            );
+            output.drop_without_applying_deltas();
+            found
+        };
+        let key = |key: egui::Key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        // 平台把组合键折成事件时，键本身不再到达。
+        assert_eq!(command(vec![egui::Event::Cut]), Some(ClipboardCommand::Cut));
+        assert_eq!(
+            command(vec![egui::Event::Copy]),
+            Some(ClipboardCommand::Copy)
+        );
+        assert_eq!(
+            command(vec![egui::Event::Paste("x".to_owned())]),
+            Some(ClipboardCommand::Paste)
+        );
+        // 只给键的平台同样认得。
+        assert_eq!(
+            command(vec![key(egui::Key::X)]),
+            Some(ClipboardCommand::Cut)
+        );
+        assert_eq!(
+            command(vec![key(egui::Key::C)]),
+            Some(ClipboardCommand::Copy)
+        );
+        assert_eq!(
+            command(vec![key(egui::Key::V)]),
+            Some(ClipboardCommand::Paste)
+        );
+        // 全选不在这条路上。
+        assert_eq!(command(vec![key(egui::Key::A)]), None);
+    }
+
+    #[test]
+    fn the_format_list_renames_the_file() {
+        assert_eq!(with_extension("equation.bin", "tex"), "equation.tex");
+        assert_eq!(with_extension("/tmp/eq", "omml"), "/tmp/eq.omml");
+        assert_eq!(with_extension("  /tmp/eq.mml  ", "bin"), "/tmp/eq.bin");
+        assert_eq!(with_extension("", "tex"), "");
+    }
+
+    #[test]
+    fn a_relative_path_is_named_absolutely() {
+        let absolute = absolute_path(std::path::PathBuf::from("equation.tex"));
+        assert!(absolute.is_absolute(), "{}", absolute.display());
+        assert!(absolute.ends_with("equation.tex"));
+        let kept = absolute_path(std::path::PathBuf::from("/tmp/equation.tex"));
+        assert_eq!(kept, std::path::PathBuf::from("/tmp/equation.tex"));
+    }
+
+    #[test]
+    fn copying_takes_the_selection_and_the_whole_equation_without_one() {
+        let mut app = headless_app();
+        for ch in "a+b".chars() {
+            app.editor.insert_char(ch);
+        }
+        let copied = std::cell::RefCell::new(Vec::new());
+        app.copy_to(|math| {
+            copied.borrow_mut().push(mt_tex::to_latex(math));
+            Ok(())
+        });
+        app.editor.select_all();
+        app.editor.set_cursor(Cursor {
+            path: mt_core::Path::root(),
+            index: 1,
+        });
+        app.editor.extend_to(Cursor {
+            path: mt_core::Path::root(),
+            index: 2,
+        });
+        app.copy_to(|math| {
+            copied.borrow_mut().push(mt_tex::to_latex(math));
+            Ok(())
+        });
+        assert_eq!(copied.borrow().as_slice(), ["a+b", "+"]);
+    }
+
+    #[test]
+    fn cutting_empties_the_selection_and_undo_brings_it_back() {
+        let mut app = headless_app();
+        for ch in "a+b".chars() {
+            app.editor.insert_char(ch);
+        }
+        app.dirty = false;
+        app.editor.select_all();
+        let cut = std::cell::RefCell::new(String::new());
+        app.cut_to(|math| {
+            *cut.borrow_mut() = mt_tex::to_latex(math);
+            Ok(())
+        });
+        assert_eq!(*cut.borrow(), "a+b");
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "");
+        assert!(app.dirty);
+        assert!(app.editor.undo());
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "a+b");
+    }
+
+    #[test]
+    fn a_clipboard_that_refuses_the_cut_leaves_the_equation_alone() {
+        let mut app = headless_app();
+        for ch in "a+b".chars() {
+            app.editor.insert_char(ch);
+        }
+        app.dirty = false;
+        app.editor.select_all();
+        app.cut_to(|_| Err("no clipboard".to_owned()));
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "a+b");
+        assert!(!app.dirty);
+        assert!(last_message(&app).unwrap().contains("no clipboard"));
+        assert!(refused(&app));
+    }
+
+    #[test]
+    fn clearing_deletes_the_selection_without_the_clipboard() {
+        let mut app = headless_app();
+        for ch in "a+b".chars() {
+            app.editor.insert_char(ch);
+        }
+        app.dirty = false;
+        app.editor.select_all();
+        app.clear();
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "");
+        assert!(app.dirty);
+        // Nothing to clear without a selection.
+        app.clear();
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "");
+    }
+
+    #[test]
+    fn new_opens_a_window_and_leaves_this_equation_alone() {
+        let mut app = headless_app();
+        for ch in "a+b".chars() {
+            app.editor.insert_char(ch);
+        }
+        app.dirty = true;
+        let opened = std::cell::Cell::new(0);
+        app.new_window_to(|| {
+            opened.set(opened.get() + 1);
+            Ok(())
+        });
+        assert_eq!(opened.get(), 1, "新建开一个窗口");
+        assert_eq!(
+            mt_tex::to_latex(app.editor.math()),
+            "a+b",
+            "当前窗口的公式留在原处"
+        );
+        assert!(app.dirty, "未保存的修改仍在当前窗口里");
+        assert!(last_message(&app).unwrap().contains("新的公式窗口"));
+    }
+
+    #[test]
+    fn a_window_that_cannot_start_says_why() {
+        let mut app = headless_app();
+        app.new_window_to(|| Err(std::io::Error::other("no display")));
+        assert!(refused(&app));
+        assert!(last_message(&app).unwrap().starts_with("新建窗口失败："));
+    }
+
+    #[test]
+    fn discarding_before_opening_keeps_the_changes_marked() {
+        let mut app = headless_app();
+        app.editor.insert_char('a');
+        app.dirty = true;
+        app.guard(Pending::OpenDialog);
+        assert!(app.unsaved_prompt);
+        app.discard_pending();
+        assert!(app.open_dialog, "动作照旧执行");
+        // 公式还在编辑器里，脏标记必须还在，关窗口时才会再问。
+        assert!(app.dirty);
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "a");
+    }
+
+    #[test]
+    fn a_failed_open_after_discarding_keeps_the_changes_marked() {
+        let dir = scratch_dir("discard-failed-open");
+        let mut app = headless_app();
+        app.editor.insert_char('a');
+        app.dirty = true;
+        app.guard(Pending::Open(dir.join("nowhere.tex")));
+        app.discard_pending();
+        assert!(app.dirty, "文件没读进来，修改仍然是未保存的");
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "a");
+        assert!(refused(&app));
+    }
+
+    #[test]
+    fn opening_a_file_reads_it_and_lists_it_as_recent() {
+        let dir = scratch_dir("open");
+        let path = dir.join("equation.tex");
+        std::fs::write(&path, "x+1").unwrap();
+        let mut app = headless_app();
+        app.open(path.clone());
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "x+1");
+        assert_eq!(app.path.as_deref(), Some(path.as_path()));
+        assert!(!app.dirty);
+        assert_eq!(app.recent.files().first(), Some(&path));
+        assert!(!refused(&app));
+    }
+
+    #[test]
+    fn a_saved_math_type_object_opens_again() {
+        let dir = scratch_dir("open-object");
+        let path = dir.join("equation.bin");
+        let mut app = headless_app();
+        for ch in "x+1".chars() {
+            app.editor.insert_char(ch);
+        }
+        app.save_as(path.clone(), SaveFormat::Object);
+        let mut reopened = headless_app();
+        reopened.open(path.clone());
+        assert_eq!(mt_tex::to_latex(reopened.editor.math()), "x+1");
+        assert!(matches!(
+            reopened.save_shape,
+            SaveShape::File {
+                format: Format::Mtef,
+                compound: true,
+                ..
+            }
+        ));
+        assert_eq!(reopened.recent.files().first(), Some(&path));
+    }
+
+    #[test]
+    fn a_saved_equation_stream_opens_again() {
+        let dir = scratch_dir("open-stream");
+        let path = dir.join("equation.mtef");
+        let mut app = headless_app();
+        for ch in "y".chars() {
+            app.editor.insert_char(ch);
+        }
+        app.save_as(path.clone(), SaveFormat::Stream);
+        let mut reopened = headless_app();
+        reopened.open(path);
+        assert_eq!(mt_tex::to_latex(reopened.editor.math()), "y");
+        assert!(matches!(
+            reopened.save_shape,
+            SaveShape::File {
+                format: Format::Mtef,
+                compound: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn an_unreadable_file_leaves_the_equation_and_the_list_alone() {
+        let dir = scratch_dir("open-failure");
+        let missing = dir.join("nowhere.tex");
+        let mut app = headless_app();
+        app.editor.insert_char('a');
+        app.open(missing);
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "a");
+        assert!(app.path.is_none());
+        assert!(app.recent.files().is_empty());
+        assert!(last_message(&app).unwrap().contains("无法读取"));
+        assert!(refused(&app));
+    }
+
+    #[test]
+    fn a_picture_is_not_an_equation_to_open() {
+        let dir = scratch_dir("open-picture");
+        let path = dir.join("equation.png");
+        std::fs::write(&path, b"\x89PNG\r\n\x1a\n").unwrap();
+        let mut app = headless_app();
+        app.open(path);
+        assert!(app.path.is_none());
+        assert!(app.recent.files().is_empty());
+        assert!(refused(&app));
+    }
+
+    #[test]
+    fn saving_as_latex_moves_the_save_target() {
+        let dir = scratch_dir("save-as");
+        let path = dir.join("equation.tex");
+        let mut app = headless_app();
+        for ch in "x+1".chars() {
+            app.editor.insert_char(ch);
+        }
+        app.dirty = true;
+        app.save_as(path.clone(), SaveFormat::Latex);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "x+1");
+        assert_eq!(app.path.as_deref(), Some(path.as_path()));
+        assert!(!app.dirty);
+        assert!(matches!(
+            app.save_shape,
+            SaveShape::File {
+                format: Format::Latex,
+                ..
+            }
+        ));
+        // A later save writes the same file again.
+        app.editor.insert_char('2');
+        app.dirty = true;
+        app.save();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "x+12");
+        assert!(!app.dirty);
+    }
+
+    #[test]
+    fn saving_as_from_a_document_writes_a_copy_and_keeps_the_document_target() {
+        let dir = scratch_dir("save-as-hand-off");
+        let held = dir.join("held.bin");
+        let copy = dir.join("copy.tex");
+        let mut app = headless_app();
+        for ch in "x".chars() {
+            app.editor.insert_char(ch);
+        }
+        app.path = Some(held.clone());
+        app.hand_off = true;
+        app.dirty = true;
+        app.save_as(copy.clone(), SaveFormat::Latex);
+        assert!(copy.is_file(), "the copy is written");
+        assert_eq!(app.path.as_deref(), Some(held.as_path()));
+        assert!(app.dirty, "the equation still has changes to write back");
+    }
+
+    #[test]
+    fn a_save_without_a_file_asks_where_it_goes() {
+        let mut app = headless_app();
+        app.editor.insert_char('a');
+        app.dirty = true;
+        app.save();
+        assert!(app.save_as_dialog);
+        assert!(app.path.is_none());
+    }
+
+    #[test]
+    fn the_print_command_reports_what_went_wrong() {
+        let dir = scratch_dir("print");
+        let file = dir.join("equation.ps");
+        std::fs::write(&file, "%!PS").unwrap();
+        let missing = send_to_printer("mathtype-rs-no-such-printer", &file).unwrap_err();
+        assert!(missing.contains("mathtype-rs-no-such-printer"), "{missing}");
+        // `false` exists wherever the test runs and always fails.
+        let failed = send_to_printer("false", &file).unwrap_err();
+        assert!(failed.contains("退出码"), "{failed}");
+    }
+
+    #[test]
+    fn printing_leaves_the_equation_and_its_saved_state_alone() {
+        let mut app = headless_app();
+        app.editor.insert_char('a');
+        app.dirty = true;
+        app.print();
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "a");
+        assert!(app.dirty);
+        // 打印要么交给系统打印命令，要么在状态栏里说明原因，两者都不改公式。
+        match last_message(&app) {
+            Some(text) => assert!(
+                text.starts_with("打印失败：") || text.contains("lp"),
+                "{text}"
+            ),
+            None => panic!("打印要留下一句结果"),
+        }
+    }
+
+    #[test]
+    fn browsing_symbols_inserts_in_the_browsed_face() {
+        let mut app = headless_app();
+        app.symbol_face = Font::Script;
+        app.dirty = false;
+        app.insert_browsed_symbol('A');
+        let row = app.editor.row().expect("the caret sits in a row");
+        let mt_core::Node::Char(symbol) = &row[0] else {
+            panic!("expected a character, got {:?}", row[0]);
+        };
+        assert_eq!(symbol.ch, 'A');
+        assert_eq!(symbol.font, Font::Script);
+        assert!(app.dirty);
+        assert_eq!(app.symbol_selected, Some('A'));
+    }
+
+    #[test]
+    fn the_symbol_dialog_lists_a_face_this_machine_draws() {
+        let mut app = headless_app();
+        app.open_symbol_dialog();
+        assert!(app.symbol_dialog);
+        assert_eq!(app.symbol_page, 0);
+        assert_eq!(
+            app.symbol_faces.contains(&app.symbol_face),
+            !app.symbol_faces.is_empty()
+        );
+        let listed = app.metrics.faces().characters(app.symbol_face);
+        for ch in app.symbol_chars.iter().take(8) {
+            assert!(listed.contains(ch), "{ch:?} 不在该字面里");
+            assert!(!ch.is_whitespace() && !ch.is_control());
+        }
     }
 }
