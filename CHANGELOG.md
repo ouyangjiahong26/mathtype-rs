@@ -45,6 +45,7 @@
 - 工具栏新增小条：在画布上选中内容后，从选区按下拖动到小条释放即追加一条，拖动经过小条时高亮有效目标，点击条目把公式树插入光标处。从选区外按下拖动仍建立新选区。小条条目并入工具栏键盘焦点，F7 聚焦小条，方向键移动，Enter 插入。条目按添加顺序存放在用户数据目录的 `small-bar.txt`，每行一条 LaTeX，载入时无法解析的行跳过并在状态栏报告，文件缺失按空条启动（#176）
 - 定义对话框的“样式”页槽下拉框列预置能命名的 16 个字面，双线体、哥特体、花体粗体、等宽都在其中。“其他样式”页与插入符号对话框列全部 27 个字面，其他样式页改成三列网格，矮窗口下全部可见。杂项面板的 ℝ、ℤ、ℂ、ℚ、ℕ、ℑ、ℜ 改为字母加字面插入，与 MathType 保存这些符号的方式一致，面板预览按条目字面画字形。`GLOSSARY.md` 对齐花体、花体粗体、哥特体、哥特体粗体、双线体的名称（#186）
 - 导出格式增加 EMF：命令行 `--to emf` 与文件菜单的“导出 EMF”都写出 Windows 增强型图元文件，转换桥的 `/convert` 同样接受 `emf`，按二进制回包。文件菜单的导出沿用当前样式预设与颜色，命令行按 `--size` 排版且固定黑色。图片格式仍然只用于输出，`--from` 不接受。`docs/cli.md` 补各输出格式的用途，写明 WMF 由 EMF 覆盖，GIF、TIFF 由 PNG 覆盖，公式图片文件的读取不做（#185）
+- 编辑器补齐键盘导航与选区：Shift 加左右方向键按项扩选，Ctrl+Shift 加左右方向键按词跳转并扩选，Ctrl+Shift+S 与双击选中光标所在槽位，Home 与 End 到槽位首尾。Ctrl 加方向键按画布倍率微调选区，100% 时一步一磅、800% 时一步八分之一磅，偏移存进公式树的 `Styled::nudge`，画布同步平移光标锚点，CHAR、TMPL、PILE、MATRIX 记录上的 nudge 原样往返，格式菜单新增“重置微调”。Ctrl+Shift+A 轮换括号对齐三档。Ctrl+G、Ctrl+B、Ctrl+U、Ctrl+Alt+U 为一次性样式，只作用下一个字符，希腊符号样式与 Ctrl+G 共用字母映射。保存与全选改用精确修饰键匹配，Ctrl+Shift+S 与 Ctrl+Shift+A 不再被吞掉。新增快捷键与工具栏焦点键 F2 到 F9、Ctrl+F10 不冲突（#182）
 
 ### 加载项
 
@@ -61,6 +62,7 @@
 - `mt_core::Math` 增加 `inline`，下游按字段构造 `Math` 的地方要补这个字段。`mt_mtef` 写出的 equation options 不再固定为 1，`mt_mathml` 写出的 `display` 改由这个字段决定，`mt_core::MathStyle::Text` 在 MathML 根节点上改用 `mstyle` 写出（#193）
 - `mt_layout::RowAnchor` 增加 `advances`（每项自身的推进）、`width`、`height`、`depth`。手工构造这个类型的地方要补四个字段；行被对齐点切开时，`advances` 不把列缝算进任何一项（#180）
 - `mt_core::Matrix` 移除 `rules`，增加 `cell_align`、`row_lines`、`col_lines`，新增 `mt_core::LineStyle`。`row_lines` 与 `col_lines` 的长度分别为行数加一与列数加一，逐边界取无、实线、虚线、点线。按字段构造 `Matrix` 或读取 `rules` 的地方要跟着改。旧版本在整表有分隔线时把每个边界字节写成 `0xFF`，按两位编码现在读成点线，MathType 读同一字节也是点线；这类旧流需要在修改矩阵对话框里逐边界改回实线（#191）
+- `mt_core::Styled` 增加 `nudge`（位置偏移，单位 1/32 pt，纵轴向上，`None` 表示不偏移），`mt_core` 新增 `Nudge`。下游按字段构造 `Styled` 的地方要补这个字段（#182）
 - `mt_core::Matrix` 增加 `line_spacings`，`mt_core::Fence` 增加 `align`，新增 `mt_core::FenceAlign`。`mt_layout::Spacing` 增加 `line_spacing` 与 `matrix_row_spacing`，`mt_layout::constants::LINE_STACK_SPACING` 拆成 `LINE_SPACING` 与 `MATRIX_ROW_SPACING`。按字段构造这些类型或引用旧常量的地方要补字段、换常量名。括号的默认对齐由内容居中改为数学轴居中，含定界符的公式预览会有垂直位移。公式树里的 `f64` 行距使 `Math`、`Node` 等类型不再实现 `Eq`，要求 `Eq` 的泛型边界要改（#192）
 - `mt_core::Side` 增加 `AtRelation` 与 `AtDecimal`，新增 `mt_core::VerticalAlign`，`mt_core::Matrix` 增加 `stack_align`。下游对 `Side` 穷举匹配的地方要补分支，按字段构造 `Matrix` 的地方要补这个字段。矩阵与行栈的默认垂直落位由数学轴居中改为中线基线，含矩阵或行栈的公式预览会有小幅位移（#190）
 

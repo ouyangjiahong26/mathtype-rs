@@ -498,6 +498,7 @@ fn style_wrappers_carry_the_size_preset_and_the_face() {
     assert_eq!(
         parse("<math><mrow><mstyle scriptlevel=\"1\" mathvariant=\"bold\"><mi>x</mi></mstyle></mrow></math>").unwrap(),
         math(row([Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: variable('x'),
             style: Some(MathStyle::Script),
@@ -540,6 +541,7 @@ fn phantom_padded_and_enclosed_bodies_wrap_their_content() {
             "<mphantom>",
             "</mphantom>",
             Styled {
+                nudge: None,
                 size: None,
                 body: variable('x'),
                 style: None,
@@ -551,6 +553,7 @@ fn phantom_padded_and_enclosed_bodies_wrap_their_content() {
             "<mpadded>",
             "</mpadded>",
             Styled {
+                nudge: None,
                 size: None,
                 body: variable('x'),
                 style: None,
@@ -562,6 +565,7 @@ fn phantom_padded_and_enclosed_bodies_wrap_their_content() {
             "<menclose notation=\"box\">",
             "</menclose>",
             Styled {
+                nudge: None,
                 size: None,
                 body: variable('x'),
                 style: None,

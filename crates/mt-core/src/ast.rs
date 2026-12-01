@@ -1141,7 +1141,24 @@ pub struct BigOp {
     pub limits: bool,
 }
 
-/// Style, font, class or size override applied to a subtree.
+/// A positional offset applied to a subtree, in 32nds of a point.
+///
+/// MathType records nudging on the record the selected item was written as. The vertical
+/// component points up, the direction of the equation's own coordinate system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Nudge {
+    pub dx: i32,
+    pub dy: i32,
+}
+
+impl Nudge {
+    /// Whether the offset leaves the item where it sits.
+    pub fn is_zero(&self) -> bool {
+        self.dx == 0 && self.dy == 0
+    }
+}
+
+/// Style, font, class, size or position override applied to a subtree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Styled {
     pub body: Node,
@@ -1150,6 +1167,8 @@ pub struct Styled {
     pub class: Option<Class>,
     /// Size adjustment on top of, or instead of, the size class.
     pub size: Option<Size>,
+    /// Offset applied to the laid-out subtree.
+    pub nudge: Option<Nudge>,
 }
 
 /// A size recorded on a subtree, in 32nds of a point, MathType's own resolution.

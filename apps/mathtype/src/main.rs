@@ -561,7 +561,34 @@ fn detect_format(text: &str) -> Format {
 
 /// Take Ctrl+S from the input, wherever the keyboard focus is; saving is the app's shortcut.
 fn take_save_shortcut(ctx: &egui::Context) -> bool {
-    ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S))
+    // Exact modifiers: Ctrl+Shift+S is Select Slot for the equation, not Save (manual 8.5.3).
+    consume_key_exact(ctx, egui::Modifiers::COMMAND, egui::Key::S)
+}
+
+/// Consume a key press only when the modifiers match exactly.
+///
+/// [`egui::InputState::consume_key`] ignores extra Shift and Alt, so a handler written for the
+/// plain chord would also answer its Ctrl+Shift form. The equation's own shortcuts check that
+/// form first (Select Slot before Save, Rotate Fence Alignment before Select All), which needs a
+/// matcher that does not fold the extra modifier away.
+fn consume_key_exact(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui::Key) -> bool {
+    let mut consumed = false;
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            let matches = matches!(
+                event,
+                egui::Event::Key {
+                    key: pressed_key,
+                    pressed: true,
+                    modifiers: pressed_modifiers,
+                    ..
+                } if *pressed_key == key && pressed_modifiers.matches_exact(modifiers)
+            );
+            consumed |= matches;
+            !matches
+        });
+    });
+    consumed
 }
 
 /// Who gets the keyboard this frame.
@@ -637,7 +664,10 @@ fn clipboard_command(ctx: &egui::Context) -> Option<ClipboardCommand> {
 }
 
 /// Apply events to the equation, reporting whether it changed.
-fn apply_editor_keys(editor: &mut Editor, events: &[egui::Event]) -> bool {
+///
+/// `nudge_step` is one micro adjustment in 32nds of a point, which the caller takes from the
+/// canvas zoom so a keypress moves the selection by one screen pixel (manual 8.5.1, 4.2.3).
+fn apply_editor_keys(editor: &mut Editor, events: &[egui::Event], nudge_step: i32) -> bool {
     let mut changed = false;
     for event in events {
         match event {
@@ -651,36 +681,74 @@ fn apply_editor_keys(editor: &mut Editor, events: &[egui::Event]) -> bool {
                 pressed: true,
                 modifiers,
                 ..
-            } => match key {
-                egui::Key::Backspace => changed |= editor.backspace(),
-                egui::Key::Delete => changed |= editor.delete(),
-                egui::Key::ArrowLeft => editor.move_left(),
-                egui::Key::ArrowRight => editor.move_right(),
-                egui::Key::ArrowUp => editor.move_vertical(true),
-                egui::Key::ArrowDown => editor.move_vertical(false),
-                egui::Key::Tab => editor.tab(!modifiers.shift),
-                egui::Key::Home => editor.move_line_start(),
-                egui::Key::End => editor.move_line_end(),
-                egui::Key::Z if modifiers.command => {
-                    changed |= if modifiers.shift {
-                        editor.redo()
-                    } else {
-                        editor.undo()
-                    };
+            } => {
+                let control = modifiers.command;
+                let extend = modifiers.shift;
+                let alt = modifiers.alt;
+                match key {
+                    egui::Key::Backspace => changed |= editor.backspace(),
+                    egui::Key::Delete => changed |= editor.delete(),
+                    egui::Key::ArrowLeft if control && extend => editor.extend_word_left(),
+                    egui::Key::ArrowLeft if control && !alt => {
+                        changed |= editor.nudge_selection(-nudge_step, 0);
+                    }
+                    egui::Key::ArrowLeft if extend => editor.extend_left(),
+                    egui::Key::ArrowLeft => editor.move_left(),
+                    egui::Key::ArrowRight if control && extend => editor.extend_word_right(),
+                    egui::Key::ArrowRight if control && !alt => {
+                        changed |= editor.nudge_selection(nudge_step, 0);
+                    }
+                    egui::Key::ArrowRight if extend => editor.extend_right(),
+                    egui::Key::ArrowRight => editor.move_right(),
+                    egui::Key::ArrowUp if control && !extend && !alt => {
+                        changed |= editor.nudge_selection(0, nudge_step);
+                    }
+                    egui::Key::ArrowUp => editor.move_vertical(true),
+                    egui::Key::ArrowDown if control && !extend && !alt => {
+                        changed |= editor.nudge_selection(0, -nudge_step);
+                    }
+                    egui::Key::ArrowDown => editor.move_vertical(false),
+                    egui::Key::Tab => editor.tab(!extend),
+                    egui::Key::Home => editor.move_line_start(),
+                    egui::Key::End => editor.move_line_end(),
+                    // Select Slot, which the manual puts on Ctrl+Shift+S and the double-click.
+                    egui::Key::S if control && extend && !alt => {
+                        editor.select_slot();
+                    }
+                    // Rotate Fence Alignment (manual 8.5.1).
+                    egui::Key::A if control && extend && !alt => {
+                        changed |= editor.rotate_fence_align();
+                    }
+                    // The one-shots of manual 8.5.4: the next character takes the style.
+                    egui::Key::G if control && !extend && !alt => {
+                        editor.set_one_shot(mt_edit::OneShot::GreekSymbol);
+                    }
+                    egui::Key::B if control && !extend && !alt => {
+                        editor.set_one_shot(mt_edit::OneShot::VectorMatrix);
+                    }
+                    egui::Key::U if control && alt && !extend => {
+                        editor.set_one_shot(mt_edit::OneShot::User2);
+                    }
+                    egui::Key::U if control && !alt && !extend => {
+                        editor.set_one_shot(mt_edit::OneShot::User1);
+                    }
+                    egui::Key::Z if control => {
+                        changed |= if extend { editor.redo() } else { editor.undo() };
+                    }
+                    egui::Key::Y if control => changed |= editor.redo(),
+                    // The three alignment shortcuts MathType puts on Ctrl+Shift.
+                    egui::Key::L if control && extend => {
+                        changed |= editor.set_align(Side::Left);
+                    }
+                    egui::Key::J if control && extend => {
+                        changed |= editor.set_align(Side::Center);
+                    }
+                    egui::Key::R if control && extend => {
+                        changed |= editor.set_align(Side::Right);
+                    }
+                    _ => {}
                 }
-                egui::Key::Y if modifiers.command => changed |= editor.redo(),
-                // The three alignment shortcuts MathType puts on Ctrl+Shift.
-                egui::Key::L if modifiers.command && modifiers.shift => {
-                    changed |= editor.set_align(Side::Left);
-                }
-                egui::Key::J if modifiers.command && modifiers.shift => {
-                    changed |= editor.set_align(Side::Center);
-                }
-                egui::Key::R if modifiers.command && modifiers.shift => {
-                    changed |= editor.set_align(Side::Right);
-                }
-                _ => {}
-            },
+            }
             _ => {}
         }
     }
@@ -2129,7 +2197,8 @@ impl App {
             StyleItem::Math => self.editor.apply_math_style(),
             StyleItem::Text => self.editor.apply_font(Font::Upright),
             StyleItem::Function => self.editor.apply_function_style(),
-            StyleItem::Variable | StyleItem::GreekSymbol => self.editor.apply_font(Font::Italic),
+            StyleItem::Variable => self.editor.apply_font(Font::Italic),
+            StyleItem::GreekSymbol => self.editor.apply_greek_style(),
             StyleItem::VectorMatrix => self.editor.apply_font(Font::Bold),
             StyleItem::User1 => self.editor.apply_style_ref(StyleRef::User1),
             StyleItem::User2 => self.editor.apply_style_ref(StyleRef::User2),
@@ -2497,7 +2566,16 @@ impl App {
 
     /// Apply events to the equation.
     fn apply_events(&mut self, events: &[egui::Event]) {
-        self.dirty |= apply_editor_keys(&mut self.editor, events);
+        let step = self.nudge_step();
+        self.dirty |= apply_editor_keys(&mut self.editor, events, step);
+    }
+
+    /// One micro adjustment in 32nds of a point: a screen pixel at the canvas zoom.
+    ///
+    /// MathType nudges by one pixel, which is a point at 100% and an eighth of a point at 800%
+    /// (manual 5.2, 4.2.3).
+    fn nudge_step(&self) -> i32 {
+        (32.0 / self.zoom).round().max(1.0) as i32
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
@@ -2522,8 +2600,9 @@ impl App {
             return;
         }
         // The clipboard and selection shortcuts belong to the equation, so a text field that holds
-        // the keyboard keeps its own.
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
+        // the keyboard keeps its own. The exact match leaves Ctrl+Shift+A to Rotate Fence
+        // Alignment.
+        if consume_key_exact(ctx, egui::Modifiers::COMMAND, egui::Key::A) {
             self.select_all();
         }
         match clipboard_command(ctx) {
@@ -2768,6 +2847,13 @@ impl App {
         }
     }
 
+    /// Clear the position offsets of the selected items, as Reset Nudge does (manual 8.3.5).
+    fn reset_nudge_selection(&mut self) {
+        if self.editor.reset_nudge() {
+            self.dirty = true;
+        }
+    }
+
     /// The Format menu: table and stack alignment, then the inline placement checkbox.
     fn format_choices(&mut self, ui: &mut egui::Ui) {
         let current = self.editor.table_alignment();
@@ -2894,6 +2980,18 @@ impl App {
         {
             self.set_inline(inline);
         }
+        ui.separator();
+        let has_selection = self.editor.selection().is_some();
+        ui.add_enabled_ui(has_selection, |ui| {
+            if ui
+                .button("重置微调")
+                .on_hover_text("清除选中项的位置微调，不影响其他项")
+                .clicked()
+            {
+                self.reset_nudge_selection();
+                ui.close();
+            }
+        });
     }
 
     /// Set how the table around the caret sits on its line.
@@ -5095,11 +5193,23 @@ impl App {
             } else {
                 None
             };
+            // A double-click selects the slot under the pointer, the pointer form of Select
+            // Slot (manual 8.5.3). It replaces the plain click that ends the gesture.
+            let double_clicked = response.double_clicked();
+            if double_clicked {
+                if let Some(target) = response
+                    .interact_pointer_pos()
+                    .and_then(|point| caret_at(&anchors, origin, point))
+                {
+                    self.editor.set_cursor(target);
+                    self.editor.select_slot();
+                }
+            }
             // A drag that starts on the current selection carries it to the Small bar
             // instead of re-anchoring; until the button comes up, the canvas leaves the
             // selection alone so the carried items are the ones the user saw.
             let carrying = egui::DragAndDrop::has_payload_of_type::<DraggedSelection>(ui.ctx());
-            if let Some(phase) = phase {
+            if let Some(phase) = phase.filter(|_| !double_clicked) {
                 let carried = phase == PointerPhase::Press
                     && ui
                         .input(|input| input.pointer.press_origin())
@@ -6443,6 +6553,9 @@ fn current_style(editor: &Editor) -> Option<StyleItem> {
             StyleRef::User2 => StyleItem::User2,
         });
     }
+    if editor.typing_greek() {
+        return Some(StyleItem::GreekSymbol);
+    }
     Some(match editor.typing_class() {
         Some(Class::Op) => StyleItem::Function,
         // The automatic style keeps the default face, so it reads as the automatic style rather
@@ -6961,6 +7074,9 @@ fn dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
 #[cfg(test)]
 mod tests {
     use super::test_support::key_event;
+
+    /// One nudge at 100%: a point, which is 32 thirty-seconds of a point.
+    const NUDGE_STEP: i32 = 32;
 
     /// Draw box trees through `draw_boxes` on a headless context and report the shapes painted.
     fn drawn_shapes(trees: &[super::LayoutBox], metrics: &FaceMetrics) -> Vec<egui::epaint::Shape> {
@@ -7867,12 +7983,21 @@ mod tests {
         };
         assert!(apply_editor_keys(
             &mut editor,
-            &[key_event(egui::Key::L, control_shift)]
+            &[key_event(egui::Key::L, control_shift)],
+            NUDGE_STEP
         ));
         assert_eq!(matrix_of(&editor).align, Side::Left);
-        apply_editor_keys(&mut editor, &[key_event(egui::Key::J, control_shift)]);
+        apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::J, control_shift)],
+            NUDGE_STEP,
+        );
         assert_eq!(matrix_of(&editor).align, Side::Center);
-        apply_editor_keys(&mut editor, &[key_event(egui::Key::R, control_shift)]);
+        apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::R, control_shift)],
+            NUDGE_STEP,
+        );
         assert_eq!(matrix_of(&editor).align, Side::Right);
     }
 
@@ -7887,7 +8012,8 @@ mod tests {
         };
         assert!(!apply_editor_keys(
             &mut editor,
-            &[key_event(egui::Key::L, control_shift)]
+            &[key_event(egui::Key::L, control_shift)],
+            NUDGE_STEP
         ));
         assert_eq!(mt_tex::to_latex(editor.math()), "a");
     }
@@ -7964,29 +8090,277 @@ mod tests {
         let mut editor = Editor::new();
         assert!(apply_editor_keys(
             &mut editor,
-            &[egui::Event::Text("ab".to_owned())]
+            &[egui::Event::Text("ab".to_owned())],
+            NUDGE_STEP
         ));
         assert_eq!(mt_tex::to_latex(editor.math()), "ab");
         assert!(apply_editor_keys(
             &mut editor,
-            &[key_event(egui::Key::Backspace, egui::Modifiers::NONE)]
+            &[key_event(egui::Key::Backspace, egui::Modifiers::NONE)],
+            NUDGE_STEP
         ));
         assert_eq!(mt_tex::to_latex(editor.math()), "a");
         assert!(apply_editor_keys(
             &mut editor,
-            &[key_event(egui::Key::Z, egui::Modifiers::COMMAND)]
+            &[key_event(egui::Key::Z, egui::Modifiers::COMMAND)],
+            NUDGE_STEP
         ));
         assert_eq!(mt_tex::to_latex(editor.math()), "ab");
         apply_editor_keys(
             &mut editor,
             &[key_event(egui::Key::ArrowLeft, egui::Modifiers::NONE)],
+            NUDGE_STEP,
         );
-        apply_editor_keys(&mut editor, &[egui::Event::Text("c".to_owned())]);
+        apply_editor_keys(
+            &mut editor,
+            &[egui::Event::Text("c".to_owned())],
+            NUDGE_STEP,
+        );
         assert_eq!(
             mt_tex::to_latex(editor.math()),
             "acb",
             "the arrow moved the caret before the last character"
         );
+    }
+
+    #[test]
+    fn the_keyboard_extends_selections_skips_words_and_selects_the_slot() {
+        let mut editor = Editor::new();
+        for ch in "sin+1".chars() {
+            editor.insert_char(ch);
+        }
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        editor.set_cursor(Cursor {
+            path: mt_core::Path::root(),
+            index: 0,
+        });
+        apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::ArrowRight, shift)],
+            NUDGE_STEP,
+        );
+        assert_eq!(editor.selection(), Some((0, 1)));
+
+        let control_shift = egui::Modifiers {
+            command: true,
+            shift: true,
+            ..Default::default()
+        };
+        editor.set_cursor(Cursor {
+            path: mt_core::Path::root(),
+            index: 0,
+        });
+        apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::ArrowRight, control_shift)],
+            NUDGE_STEP,
+        );
+        assert_eq!(editor.selection(), Some((0, 3)), "the word is selected");
+        apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::S, control_shift)],
+            NUDGE_STEP,
+        );
+        assert_eq!(editor.selection(), Some((0, 5)), "Select Slot takes all");
+    }
+
+    #[test]
+    fn the_nudge_shortcut_moves_the_selection_by_the_given_step() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        editor.select_slot();
+        let control = egui::Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        assert!(apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::ArrowRight, control)],
+            NUDGE_STEP
+        ));
+        assert_eq!(nudge_of(&editor), Some((NUDGE_STEP, 0)));
+        apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::ArrowUp, control)],
+            NUDGE_STEP,
+        );
+        assert_eq!(nudge_of(&editor), Some((NUDGE_STEP, NUDGE_STEP)));
+        apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::ArrowDown, control)],
+            NUDGE_STEP,
+        );
+        assert_eq!(nudge_of(&editor), Some((NUDGE_STEP, 0)));
+    }
+
+    #[test]
+    fn the_nudge_step_is_one_screen_pixel_at_the_zoom() {
+        let mut app = headless_app();
+        app.set_zoom(1.0);
+        assert_eq!(app.nudge_step(), 32, "a point at 100%");
+        app.set_zoom(8.0);
+        assert_eq!(app.nudge_step(), 4, "an eighth of a point at 800%");
+    }
+
+    /// The position offset of the root row's first item.
+    fn nudge_of(editor: &Editor) -> Option<(i32, i32)> {
+        let Node::Row(row) = &editor.math().body else {
+            panic!("expected a row");
+        };
+        match &row[0] {
+            Node::Styled(styled) => styled.nudge.map(|nudge| (nudge.dx, nudge.dy)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_fence_rotation_shortcut_cycles_the_alignment() {
+        let mut editor = Editor::from_math(Math::new(Node::Fence(Box::new(mt_core::Fence {
+            open: mt_core::Delim::Paren,
+            close: mt_core::Delim::Paren,
+            body: Node::row([Node::variable('x')]),
+            align: mt_core::FenceAlign::Axis,
+        }))));
+        editor.set_cursor(Cursor {
+            path: mt_core::Path::root().child(0).child(0),
+            index: 0,
+        });
+        let control_shift = egui::Modifiers {
+            command: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert!(apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::A, control_shift)],
+            NUDGE_STEP
+        ));
+        assert_eq!(editor.fence_align(), Some(mt_core::FenceAlign::Contents));
+    }
+
+    #[test]
+    fn the_one_shot_shortcuts_style_the_next_character_only() {
+        let control = egui::Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        let control_alt = egui::Modifiers {
+            command: true,
+            alt: true,
+            ..Default::default()
+        };
+
+        let mut editor = Editor::new();
+        apply_editor_keys(&mut editor, &[key_event(egui::Key::G, control)], NUDGE_STEP);
+        apply_editor_keys(
+            &mut editor,
+            &[egui::Event::Text("ab".to_owned())],
+            NUDGE_STEP,
+        );
+        assert_eq!(
+            mt_tex::to_latex(editor.math()),
+            "\\alpha b",
+            "the Greek one-shot maps the next letter only"
+        );
+
+        let mut editor = Editor::new();
+        apply_editor_keys(&mut editor, &[key_event(egui::Key::B, control)], NUDGE_STEP);
+        apply_editor_keys(
+            &mut editor,
+            &[egui::Event::Text("xy".to_owned())],
+            NUDGE_STEP,
+        );
+        let Node::Row(row) = &editor.math().body else {
+            panic!("expected a row");
+        };
+        assert_eq!(row[0], Node::char_with('x', Class::Ord, Font::Bold));
+        assert_eq!(row[1], Node::variable('y'));
+
+        let mut editor = Editor::new();
+        apply_editor_keys(&mut editor, &[key_event(egui::Key::U, control)], NUDGE_STEP);
+        apply_editor_keys(
+            &mut editor,
+            &[egui::Event::Text("u".to_owned())],
+            NUDGE_STEP,
+        );
+        apply_editor_keys(
+            &mut editor,
+            &[key_event(egui::Key::U, control_alt)],
+            NUDGE_STEP,
+        );
+        apply_editor_keys(
+            &mut editor,
+            &[egui::Event::Text("v".to_owned())],
+            NUDGE_STEP,
+        );
+        assert!(matches!(
+            &editor.math().body,
+            Node::Row(row)
+                if matches!(&row[0], Node::Char(character) if character.style_ref == Some(StyleRef::User1))
+                    && matches!(&row[1], Node::Char(character) if character.style_ref == Some(StyleRef::User2))
+        ));
+    }
+
+    #[test]
+    fn the_save_shortcut_ignores_the_extra_shift_of_select_slot() {
+        let ctx = egui::Context::default();
+        let control = egui::Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        let control_shift = egui::Modifiers {
+            command: true,
+            shift: true,
+            ..Default::default()
+        };
+        let saved = |modifiers| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+                events: vec![key_event(egui::Key::S, modifiers)],
+                ..Default::default()
+            };
+            let mut answered = false;
+            let output = ctx.run_ui(input, |ui| answered = take_save_shortcut(ui.ctx()));
+            output.drop_without_applying_deltas();
+            answered
+        };
+        assert!(!saved(control_shift), "Ctrl+Shift+S is Select Slot");
+        assert!(saved(control), "Ctrl+S still saves");
+    }
+
+    #[test]
+    fn select_all_ignores_the_extra_shift_of_rotate_fence_alignment() {
+        let ctx = egui::Context::default();
+        let control = egui::Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        let control_shift = egui::Modifiers {
+            command: true,
+            shift: true,
+            ..Default::default()
+        };
+        let selected = |modifiers| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+                events: vec![key_event(egui::Key::A, modifiers)],
+                ..Default::default()
+            };
+            let mut answered = false;
+            let output = ctx.run_ui(input, |ui| {
+                answered = consume_key_exact(ui.ctx(), egui::Modifiers::COMMAND, egui::Key::A);
+            });
+            output.drop_without_applying_deltas();
+            answered
+        };
+        assert!(
+            !selected(control_shift),
+            "Ctrl+Shift+A is Rotate Fence Alignment"
+        );
+        assert!(selected(control), "Ctrl+A still selects all");
     }
 
     #[test]
@@ -9087,6 +9461,25 @@ mod toolbar_tests {
     }
 
     #[test]
+    fn the_reset_nudge_item_clears_the_selected_offsets() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor.insert_char('a');
+        app.editor.select_slot();
+        assert!(app.editor.nudge_selection(16, 0));
+        let shapes = format_frame(&ctx, &mut app, vec![]);
+        let pos = label_center(&shapes, "重置微调").expect("the item is drawn");
+        format_click(&ctx, &mut app, pos);
+        assert!(
+            matches!(&app.editor.math().body, mt_core::Node::Row(row)
+                if row.as_slice() == [mt_core::Node::variable('a')]),
+            "the offset is cleared and the wrapper is gone: {:?}",
+            app.editor.math().body
+        );
+        assert!(app.dirty);
+    }
+
+    #[test]
     fn a_switched_placement_survives_the_stream() {
         let mut app = headless_app();
         app.editor.insert_char('x');
@@ -9191,6 +9584,25 @@ mod toolbar_tests {
             panic!("expected a character, got {:?}", row);
         };
         assert_eq!(character.style_ref, Some(StyleRef::User1));
+    }
+
+    #[test]
+    fn the_greek_style_menu_item_shares_the_one_shot_mapping() {
+        let mut app = headless_app();
+        app.apply_style_item(StyleItem::GreekSymbol);
+        assert_eq!(current_style(&app.editor), Some(StyleItem::GreekSymbol));
+        app.editor.insert_char('a');
+        app.editor.insert_char('b');
+        let Some(mt_core::Node::Row(row)) = app.editor.math().node_at(&mt_core::Path::root())
+        else {
+            panic!("expected a row");
+        };
+        assert_eq!(row[0], mt_core::Node::variable('α'));
+        assert_eq!(
+            row[1],
+            mt_core::Node::variable('β'),
+            "the style maps every letter typed while it is active"
+        );
     }
 
     #[test]
@@ -10882,6 +11294,69 @@ mod toolbar_tests {
                 if matches!(row.as_slice(), [mt_core::Node::Char(c)]
                     if c.ch == 'R' && c.class == Class::Ord && c.font == Font::DoubleStruck)),
             "面板插入字母加字面：{body:?}"
+        );
+    }
+
+    #[test]
+    fn a_double_click_on_the_canvas_selects_the_slot_under_the_pointer() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(mt_tex::parse("ab").expect("parses"));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let (boxes, anchors) = app.geometry();
+        let plot = canvas_plot(canvas, app.show_ruler);
+        let origin = canvas_origin(plot, boxes.height() as f32);
+        let root = anchors
+            .iter()
+            .find(|anchor| anchor.path == mt_core::Path::root())
+            .expect("the root row is anchored");
+        let pos = Pos2::new(
+            origin.x + (root.origin.0 + root.offsets[1]) as f32,
+            origin.y + root.origin.1 as f32,
+        );
+
+        // Two clicks at the same place, close in time, make a double click.
+        fn frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>, time: f64) {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                egui::Panel::top("toolbar").show(ui, |ui| app.draw_toolbar(ui));
+                egui::CentralPanel::default().show(ui, |ui| app.draw_canvas(ui));
+            });
+            output.drop_without_applying_deltas();
+        }
+
+        let press = || {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ]
+        };
+        let release = || {
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }]
+        };
+        frame(&ctx, &mut app, press(), 0.0);
+        frame(&ctx, &mut app, release(), 0.05);
+        frame(&ctx, &mut app, press(), 0.1);
+        frame(&ctx, &mut app, release(), 0.15);
+        assert_eq!(
+            app.editor.selection(),
+            Some((0, 2)),
+            "the double click selects the whole slot"
         );
     }
 }

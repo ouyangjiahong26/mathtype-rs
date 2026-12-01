@@ -156,6 +156,7 @@ fn node_of(e: &Elem) -> Result<Node, ParseError> {
         "box" | "phant" => {
             allowed(e, &["boxPr", "phantPr", "e"])?;
             Ok(Node::Styled(Box::new(Styled {
+                nudge: None,
                 size: None,
                 body: required_argument(e, "e")?,
                 style: None,
@@ -167,6 +168,7 @@ fn node_of(e: &Elem) -> Result<Node, ParseError> {
         "borderBox" => {
             allowed(e, &["borderBoxPr", "e"])?;
             Ok(Node::Styled(Box::new(Styled {
+                nudge: None,
                 size: None,
                 body: required_argument(e, "e")?,
                 style: None,

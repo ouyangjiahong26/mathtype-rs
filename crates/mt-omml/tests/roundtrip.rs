@@ -456,6 +456,7 @@ fn an_aligned_single_column_table_round_trips_as_an_equation_array() {
 #[test]
 fn wrappers_round_trip() {
     round_trip(&Math::new(Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body: variable('x'),
         style: None,
@@ -463,6 +464,7 @@ fn wrappers_round_trip() {
         class: None,
     }))));
     round_trip(&Math::new(Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body: row([variable('x'), symbol('+', Class::Bin), digit('1')]),
         style: None,
@@ -576,6 +578,7 @@ fn a_character_class_that_disagrees_with_the_character_is_canonicalised() {
 #[test]
 fn a_style_and_a_face_on_a_wrapper_are_canonicalised() {
     let styled = Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body: variable('x'),
         style: Some(MathStyle::Script),
@@ -586,6 +589,7 @@ fn a_style_and_a_face_on_a_wrapper_are_canonicalised() {
     assert_eq!(
         parse(&document).unwrap().body,
         Node::Styled(Box::new(Styled {
+            nudge: None,
             size: None,
             body: variable('x'),
             style: None,

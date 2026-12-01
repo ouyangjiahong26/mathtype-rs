@@ -112,6 +112,7 @@ fn number_and_greek_slots_restyle_their_roles() {
 fn a_plain_uppercase_greek_letter_matches_its_upright_override() {
     let plain = Math::new(Node::char_with('Δ', Class::Ord, mt_core::Font::Upright));
     let upright = Math::new(Node::Styled(Box::new(mt_core::Styled {
+        nudge: None,
         size: None,
         body: Node::char_with('Δ', Class::Ord, mt_core::Font::Upright),
         style: None,
@@ -236,6 +237,7 @@ fn text_runs_follow_the_text_slot_not_the_variable_rules() {
 #[test]
 fn styled_overrides_win_over_the_slots() {
     let math = Math::new(Node::Styled(Box::new(mt_core::Styled {
+        nudge: None,
         size: None,
         body: Node::variable('x'),
         style: None,

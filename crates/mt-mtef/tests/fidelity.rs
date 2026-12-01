@@ -136,6 +136,7 @@ fn styled(
     class: Option<Class>,
 ) -> Node {
     Node::Styled(Box::new(Styled {
+        nudge: None,
         size: None,
         body,
         style,
