@@ -24,6 +24,7 @@ fn symbol(ch: char, class: Class) -> Node {
 
 fn digit(ch: char) -> Node {
     Node::Char(Char {
+        style_ref: None,
         ch,
         class: Class::Ord,
         font: Font::Upright,
@@ -32,6 +33,7 @@ fn digit(ch: char) -> Node {
 
 fn face(ch: char, font: Font) -> Node {
     Node::Char(Char {
+        style_ref: None,
         ch,
         class: Class::Ord,
         font,
@@ -468,6 +470,7 @@ fn style_wrappers_carry_the_size_preset_and_the_face() {
     assert_eq!(
         parse("<math><mrow><mstyle scriptlevel=\"1\" mathvariant=\"bold\"><mi>x</mi></mstyle></mrow></math>").unwrap(),
         math(row([Node::Styled(Box::new(Styled {
+            size: None,
             body: variable('x'),
             style: Some(MathStyle::Script),
             font: Some(Font::Bold),
@@ -501,6 +504,7 @@ fn phantom_padded_and_enclosed_bodies_wrap_their_content() {
             "<mphantom>",
             "</mphantom>",
             Styled {
+                size: None,
                 body: variable('x'),
                 style: None,
                 font: None,
@@ -511,6 +515,7 @@ fn phantom_padded_and_enclosed_bodies_wrap_their_content() {
             "<mpadded>",
             "</mpadded>",
             Styled {
+                size: None,
                 body: variable('x'),
                 style: None,
                 font: None,
@@ -521,6 +526,7 @@ fn phantom_padded_and_enclosed_bodies_wrap_their_content() {
             "<menclose notation=\"box\">",
             "</menclose>",
             Styled {
+                size: None,
                 body: variable('x'),
                 style: None,
                 font: None,

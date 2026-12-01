@@ -23,7 +23,12 @@ fn symbol(ch: char, class: Class) -> Node {
 }
 
 fn face(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(Char { ch, class, font })
+    Node::Char(Char {
+        ch,
+        class,
+        font,
+        style_ref: None,
+    })
 }
 
 /// A run with `m:t` text, optionally with properties.
@@ -702,6 +707,7 @@ fn boxes_and_phantoms_wrap_their_argument() {
     assert_eq!(
         parse(&document(boxed)).unwrap(),
         math(Node::Styled(Box::new(Styled {
+            size: None,
             body: variable('x'),
             style: None,
             font: None,
@@ -712,6 +718,7 @@ fn boxes_and_phantoms_wrap_their_argument() {
     assert_eq!(
         parse(&document(bordered)).unwrap(),
         math(Node::Styled(Box::new(Styled {
+            size: None,
             body: variable('x'),
             style: None,
             font: None,
@@ -722,6 +729,7 @@ fn boxes_and_phantoms_wrap_their_argument() {
     assert_eq!(
         parse(&document(phantom)).unwrap(),
         math(Node::Styled(Box::new(Styled {
+            size: None,
             body: variable('x'),
             style: None,
             font: None,

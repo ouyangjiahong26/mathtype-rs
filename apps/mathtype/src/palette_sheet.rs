@@ -70,6 +70,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                 ch: *ch,
                 class: *class,
                 font: *font,
+                style_ref: None,
             }),
             Node::Space(Space::Quad),
             typed_node,

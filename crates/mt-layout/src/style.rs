@@ -1,4 +1,4 @@
-use mt_core::{Class, Font};
+use mt_core::{Class, Font, MathStyle, StyleRef};
 
 use crate::spacing::Spacing;
 
@@ -32,6 +32,10 @@ pub struct StyleFonts {
     pub vector: Font,
     /// Upright digits.
     pub number: Font,
+    /// The first user-defined style, whatever face the preset puts there.
+    pub user1: Font,
+    /// The second user-defined style.
+    pub user2: Font,
 }
 
 impl Default for StyleFonts {
@@ -44,6 +48,9 @@ impl Default for StyleFonts {
             symbol: Font::Upright,
             vector: Font::Bold,
             number: Font::Upright,
+            // MathType's default style table sets both user styles in the text face.
+            user1: Font::Upright,
+            user2: Font::Upright,
         }
     }
 }
@@ -101,6 +108,51 @@ impl StyleFonts {
         self.symbol
     }
 
+    /// The face a slot holds, by its position in the preset's slot order.
+    ///
+    /// The positions are the order a preset lists them: text, function, variable, greek,
+    /// symbol, vector, number, user 1 and user 2.
+    pub fn slot(&self, index: usize) -> Option<&Font> {
+        [
+            &self.text,
+            &self.function,
+            &self.variable,
+            &self.greek,
+            &self.symbol,
+            &self.vector,
+            &self.number,
+            &self.user1,
+            &self.user2,
+        ]
+        .get(index)
+        .copied()
+    }
+
+    /// The face a slot holds, for editing it by its position.
+    pub fn slot_mut(&mut self, index: usize) -> Option<&mut Font> {
+        [
+            &mut self.text,
+            &mut self.function,
+            &mut self.variable,
+            &mut self.greek,
+            &mut self.symbol,
+            &mut self.vector,
+            &mut self.number,
+            &mut self.user1,
+            &mut self.user2,
+        ]
+        .into_iter()
+        .nth(index)
+    }
+
+    /// The face a character set in a user style is drawn in.
+    pub fn resolve_ref(&self, style: StyleRef) -> Font {
+        match style {
+            StyleRef::User1 => self.user1,
+            StyleRef::User2 => self.user2,
+        }
+    }
+
     /// The face a literal text run set in tree font `font` is drawn in.
     ///
     /// Text runs are roles of their own: never re-read as variables. Only the standard faces take
@@ -147,6 +199,12 @@ pub struct LayoutStyle {
     pub script_script_scale: f64,
     /// Size factor of a large operator's own glyph, the equation's symbol size.
     pub symbol_scale: f64,
+    /// Size factor of a large operator's glyph when the operator sits inside a script.
+    pub sub_symbol_scale: f64,
+    /// Size factor of the first user-defined size.
+    pub user1_scale: f64,
+    /// Size factor of the second user-defined size.
+    pub user2_scale: f64,
     /// Spacing table, in em units.
     pub spacing: Spacing,
     /// Font slots the functional styles of the tree resolve through.
@@ -180,6 +238,24 @@ impl LayoutStyle {
     pub fn size_at(&self, level: u8) -> f64 {
         self.size * self.scale(level)
     }
+
+    /// Font size in points of a size class, ignoring the nesting level.
+    ///
+    /// The classes are the seven MathType typesizes plus the crate's text size: a character which
+    /// records one is set at that many points wherever it sits, which is what makes redefining a
+    /// typesize move every character set in it.
+    pub fn tier_size(&self, style: MathStyle) -> f64 {
+        let factor = match style {
+            MathStyle::Full | MathStyle::Text => 1.0,
+            MathStyle::Script => self.script_scale,
+            MathStyle::ScriptScript => self.script_script_scale,
+            MathStyle::Symbol => self.symbol_scale,
+            MathStyle::SubSymbol => self.sub_symbol_scale,
+            MathStyle::User1 => self.user1_scale,
+            MathStyle::User2 => self.user2_scale,
+        };
+        self.size * factor
+    }
 }
 
 impl Default for LayoutStyle {
@@ -191,6 +267,9 @@ impl Default for LayoutStyle {
             script_scale: 7.0 / 12.0,
             script_script_scale: 5.0 / 12.0,
             symbol_scale: 1.5,
+            sub_symbol_scale: 1.0,
+            user1_scale: 0.75,
+            user2_scale: 1.5,
             spacing: Spacing::default(),
             fonts: StyleFonts::default(),
             cramped: false,
@@ -202,7 +281,7 @@ impl Default for LayoutStyle {
 #[cfg(test)]
 mod tests {
     use super::{LayoutStyle, StyleFonts};
-    use mt_core::{Class, Font};
+    use mt_core::{Class, Font, MathStyle, StyleRef};
 
     #[test]
     fn scale_saturates_at_the_second_factor() {
@@ -221,6 +300,35 @@ mod tests {
         assert_eq!(style.size_at(1), 7.0);
         assert_eq!(style.size_at(2), 5.0);
         assert_eq!(style.size * style.symbol_scale, 18.0);
+    }
+
+    #[test]
+    fn a_size_class_has_math_types_default_points() {
+        let style = LayoutStyle::display(12.0);
+        assert_eq!(style.tier_size(MathStyle::Full), 12.0);
+        assert_eq!(style.tier_size(MathStyle::Text), 12.0);
+        assert_eq!(style.tier_size(MathStyle::Script), 7.0);
+        assert_eq!(style.tier_size(MathStyle::ScriptScript), 5.0);
+        assert_eq!(style.tier_size(MathStyle::Symbol), 18.0);
+        assert_eq!(style.tier_size(MathStyle::SubSymbol), 12.0);
+        assert_eq!(style.tier_size(MathStyle::User1), 9.0);
+        assert_eq!(style.tier_size(MathStyle::User2), 18.0);
+    }
+
+    #[test]
+    fn the_user_styles_have_slots_of_their_own() {
+        let mut slots = StyleFonts::default();
+        assert_eq!(slots.resolve_ref(StyleRef::User1), Font::Upright);
+        slots.user1 = Font::Bold;
+        slots.user2 = Font::Script;
+        assert_eq!(slots.resolve_ref(StyleRef::User1), Font::Bold);
+        assert_eq!(slots.resolve_ref(StyleRef::User2), Font::Script);
+        assert_eq!(slots.slot(7), Some(&Font::Bold));
+        assert_eq!(slots.slot(8), Some(&Font::Script));
+        assert_eq!(slots.slot(9), None);
+        *slots.slot_mut(2).expect("the variable slot") = Font::Monospace;
+        assert_eq!(slots.variable, Font::Monospace);
+        assert_eq!(slots.slot_mut(9), None);
     }
 
     #[test]

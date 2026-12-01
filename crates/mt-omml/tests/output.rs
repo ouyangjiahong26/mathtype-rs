@@ -149,6 +149,7 @@ fn every_face_produces_run_properties() {
         ),
     ] {
         let document = write(&Math::new(Node::Char(Char {
+            style_ref: None,
             ch: 'R',
             class: Class::Ord,
             font,

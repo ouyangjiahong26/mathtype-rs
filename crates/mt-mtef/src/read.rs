@@ -5,7 +5,7 @@
 
 use mt_core::{
     Accent, BigOp, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math, MathStyle, Matrix,
-    MatrixKind, Node, Row, Scripts, Side, Sqrt,
+    MatrixKind, Node, Row, Scripts, Side, Size, Sqrt, Styled,
 };
 
 use crate::tables::*;
@@ -174,6 +174,28 @@ enum Item {
         sup: Option<Node>,
         precedes: bool,
     },
+    /// A size record, which sets the size of the material after it in the same line.
+    Size(SizeRecord),
+}
+
+/// What a size record says about the material after it.
+enum SizeRecord {
+    /// The class the writer derives from nesting, with no size of its own.
+    Positional(MathStyle),
+    /// A class and size the material is drawn at, recorded on the subtree.
+    At {
+        style: Option<MathStyle>,
+        size: Option<Size>,
+    },
+}
+
+impl SizeRecord {
+    fn style(&self) -> Option<MathStyle> {
+        match self {
+            SizeRecord::Positional(style) => Some(*style),
+            SizeRecord::At { style, .. } => *style,
+        }
+    }
 }
 
 struct Parser<'a> {
@@ -234,11 +256,26 @@ impl<'a> Parser<'a> {
         let mut pending: Option<(Option<Node>, Option<Node>)> = None;
         // A run of scripts wraps the same node over and over, which the depth gate does not see.
         let mut chain = 0usize;
-        let push = |out: &mut Vec<Node>, node: Node, pending: &mut Option<_>| {
-            out.push(match pending.take() {
+        // The size class and recorded size of the material after the last size record.
+        let mut wrap: Option<(Option<MathStyle>, Option<Size>)> = None;
+        // A size record covers the material that follows it, scripts included: the wrap goes
+        // around the finished node, after its scripts are attached.
+        let wrapped = |node: Node, wrap: Option<_>| match wrap {
+            Some((style, size)) => Node::Styled(Box::new(Styled {
+                body: node,
+                style,
+                font: None,
+                class: None,
+                size,
+            })),
+            None => node,
+        };
+        let push = |out: &mut Vec<Node>, node: Node, pending: &mut Option<_>, wrap: Option<_>| {
+            let node = match pending.take() {
                 Some((sub, sup)) => attach(node, sub, sup),
                 None => node,
-            });
+            };
+            out.push(wrapped(node, wrap));
         };
         loop {
             if self.reader.peek()? == TAG_END {
@@ -250,14 +287,23 @@ impl<'a> Parser<'a> {
                 Item::Nodes(nodes) => {
                     chain = 0;
                     for node in nodes {
-                        push(&mut out, node, &mut pending);
+                        push(&mut out, node, &mut pending, wrap);
                     }
                 }
                 Item::Line { row, .. } => {
                     chain = 0;
                     for node in row {
-                        push(&mut out, node, &mut pending);
+                        push(&mut out, node, &mut pending, wrap);
                     }
+                }
+                Item::Size(record) => {
+                    wrap = match record {
+                        SizeRecord::Positional(_) => {
+                            self.report.skipped += 1;
+                            None
+                        }
+                        SizeRecord::At { style, size } => Some((style, size)),
+                    };
                 }
                 Item::Script {
                     sub,
@@ -269,7 +315,21 @@ impl<'a> Parser<'a> {
                         return Err(MtefError::Nesting);
                     }
                     let base = out.pop().unwrap_or_else(Node::empty);
-                    out.push(attach(base, sub, sup));
+                    // Scripts belong to the material inside the size record, not beside it:
+                    // when the base already carries the wrap in effect, the scripts go inside
+                    // that wrapper instead of under a second one.
+                    let node = match base {
+                        Node::Styled(mut styled)
+                            if styled.font.is_none()
+                                && styled.class.is_none()
+                                && Some((styled.style, styled.size)) == wrap =>
+                        {
+                            styled.body = attach(styled.body, sub, sup);
+                            Node::Styled(styled)
+                        }
+                        other => wrapped(attach(other, sub, sup), wrap),
+                    };
+                    out.push(node);
                 }
                 Item::Script {
                     sub,
@@ -343,14 +403,15 @@ impl<'a> Parser<'a> {
                 Ok(Item::Nodes(Vec::new()))
             }
             TAG_SIZE | TAG_TYPESIZE_FIRST..=TAG_TYPESIZE_LAST => {
-                let style = self.size(tag)?;
-                if self.style_set {
-                    self.report.skipped += 1;
-                } else {
-                    self.style = style;
+                let record = self.size(tag)?;
+                if !self.style_set {
+                    // The first record names the class of the whole equation.
+                    self.style = record.style().unwrap_or(MathStyle::Full);
                     self.style_set = true;
+                    Ok(Item::Nodes(Vec::new()))
+                } else {
+                    Ok(Item::Size(record))
                 }
-                Ok(Item::Nodes(Vec::new()))
             }
             TAG_COLOR => {
                 self.reader.unsigned()?;
@@ -479,6 +540,16 @@ impl<'a> Parser<'a> {
                 },
             )
         };
+        // A character in a user style keeps the style, not the face the slot holds: the slot's
+        // face is a preset decision, and the tree records the style so a change to the slot
+        // moves the character. The face the record resolved to is a placeholder the structural
+        // faces can name.
+        let style_ref = style_of_typeface(typeface);
+        let font = if style_ref.is_some() {
+            Font::Upright
+        } else {
+            font
+        };
         let mut node = if typeface == TF_SPACE {
             Node::Space(space_of_char(ch))
         } else if ch == ALIGNMENT_MARK {
@@ -487,6 +558,7 @@ impl<'a> Parser<'a> {
             Node::Align
         } else {
             Node::Char(mt_core::Char {
+                style_ref,
                 ch,
                 class: class_of(ch, typeface),
                 font,
@@ -557,29 +629,43 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn size(&mut self, tag: u8) -> Result<MathStyle, MtefError> {
-        let first = if tag == TAG_SIZE {
-            self.reader.u8()?
-        } else {
-            tag - TAG_TYPESIZE_FIRST
-        };
-        let simple = match first {
-            101 => {
-                // An explicit point size, which the equation tree does not carry.
-                self.reader.u16()?;
-                return Ok(MathStyle::Full);
-            }
+    /// Read a size record.
+    ///
+    /// The shortcut tags (10 to 14) and the general record with a zero delta are the records the
+    /// writer derives from nesting: they return the material to the size its position implies
+    /// and carry no size of their own. A general record with a delta, an explicit point size, or
+    /// the large-delta form sets the size the material after it is drawn at.
+    fn size(&mut self, tag: u8) -> Result<SizeRecord, MtefError> {
+        if tag != TAG_SIZE {
+            return Ok(SizeRecord::Positional(class_of_typesize(
+                tag - TAG_TYPESIZE_FIRST,
+            )));
+        }
+        Ok(match self.reader.u8()? {
+            101 => SizeRecord::At {
+                style: None,
+                size: Some(Size::Points(i32::from(self.reader.u16()?))),
+            },
             100 => {
-                let size = self.reader.u8()?;
-                self.reader.u16()?;
-                size
+                let style = class_of_typesize(self.reader.u8()?);
+                let delta = i32::from(self.reader.u16()? as i16);
+                SizeRecord::At {
+                    style: Some(style),
+                    size: (delta != 0).then_some(Size::Delta(delta)),
+                }
             }
-            size => size,
-        };
-        Ok(match simple {
-            1 | 4 => MathStyle::Script,
-            2 => MathStyle::ScriptScript,
-            _ => MathStyle::Full,
+            value => {
+                let style = class_of_typesize(value);
+                let delta = i32::from(self.reader.u8()?) - 128;
+                if delta == 0 {
+                    SizeRecord::Positional(style)
+                } else {
+                    SizeRecord::At {
+                        style: Some(style),
+                        size: Some(Size::Delta(delta)),
+                    }
+                }
+            }
         })
     }
 
@@ -677,6 +763,9 @@ impl<'a> Parser<'a> {
                         .unwrap_or_else(Node::empty);
                     lines.push((vec![attach(base, sub, sup)], false));
                 }
+                // A size record ahead of a template's lines is the one nesting implies, so it
+                // records nothing the tree does not already know.
+                Item::Size(_) => self.report.skipped += 1,
                 Item::Script {
                     sub,
                     sup,
@@ -834,6 +923,7 @@ impl<'a> Parser<'a> {
                 let base = glyphs.last().cloned().unwrap_or_else(|| {
                     let ch = default_operator(selector);
                     Node::Char(mt_core::Char {
+                        style_ref: None,
                         ch,
                         class: Class::Op,
                         font: Font::Upright,
@@ -947,7 +1037,7 @@ impl<'a> Parser<'a> {
                         rows.push(if null { Vec::new() } else { vec![slot(row)] })
                     }
                     Item::Nodes(nodes) if !nodes.is_empty() => rows.push(vec![slot(nodes)]),
-                    Item::Nodes(_) => self.report.skipped += 1,
+                    Item::Nodes(_) | Item::Size(_) => self.report.skipped += 1,
                     Item::Script { sub, sup, .. } => {
                         rows.push(vec![attach(Node::empty(), sub, sup)]);
                     }
@@ -1023,6 +1113,7 @@ impl<'a> Parser<'a> {
             match self.item(true)? {
                 Item::Line { row, .. } => return Ok(row),
                 Item::Nodes(nodes) if nodes.is_empty() => self.report.skipped += 1,
+                Item::Size(_) => self.report.skipped += 1,
                 Item::Nodes(nodes) => return Ok(nodes),
                 Item::Script { sub, sup, .. } => {
                     return Ok(vec![attach(Node::empty(), sub, sup)]);

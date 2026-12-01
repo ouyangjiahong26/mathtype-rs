@@ -8,7 +8,7 @@
 
 use mt_core::{
     Char, Class, Delim, Font, FracKind, Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side,
-    Styled, TextRun,
+    Size, Styled, TextRun,
 };
 
 use crate::tables::*;
@@ -382,13 +382,63 @@ impl Writer<'_> {
         }
     }
 
+    /// Write the size record of the material about to follow, from its size class.
+    ///
+    /// The shortcut tags name classes with no delta, which is what nesting implies. The user
+    /// classes have no shortcut tag, so they take the general record with a zero delta.
     fn size(&mut self, style: MathStyle) {
-        self.out.push(match style {
-            MathStyle::Script => TAG_TYPESIZE_FIRST + 1,
-            MathStyle::ScriptScript => TAG_TYPESIZE_FIRST + 2,
-            // Text size has no record of its own; the equation is written at full size.
-            MathStyle::Text | MathStyle::Full => TAG_TYPESIZE_FIRST,
-        });
+        match style {
+            MathStyle::Full | MathStyle::Text => self.out.push(TAG_TYPESIZE_FIRST),
+            MathStyle::Script => self.out.push(TAG_TYPESIZE_FIRST + 1),
+            MathStyle::ScriptScript => self.out.push(TAG_TYPESIZE_FIRST + 2),
+            MathStyle::Symbol => self.out.push(TAG_TYPESIZE_FIRST + 3),
+            MathStyle::SubSymbol => self.out.push(TAG_TYPESIZE_FIRST + 4),
+            MathStyle::User1 | MathStyle::User2 => {
+                self.out.push(TAG_SIZE);
+                self.out.push(typesize_of(style));
+                self.out.push(128);
+            }
+        }
+    }
+
+    /// Write the size a subtree records, in the general record that keeps it apart from the
+    /// sizes nesting implies.
+    ///
+    /// The general record carries a class and a delta in 32nds of a point, or an explicit point
+    /// size. A class with a zero delta needs the large-delta form: the plain form with a zero
+    /// delta is the record that returns material to its own size, and a reader takes it as such.
+    fn explicit_size(&mut self, style: Option<MathStyle>, size: Option<Size>) {
+        match size {
+            Some(Size::Points(points)) => {
+                self.out.push(TAG_SIZE);
+                self.out.push(101);
+                self.out.push((points & 0xFF) as u8);
+                self.out.push(((points >> 8) & 0xFF) as u8);
+            }
+            Some(Size::Delta(delta)) => self.delta_record(style, delta),
+            None => self.delta_record(style, 0),
+        }
+    }
+
+    /// Write a class together with a delta in 32nds of a point.
+    ///
+    /// A zero delta takes the large-delta form: the plain form with a zero delta is the record
+    /// that returns material to the size its position implies, and a reader takes it as such.
+    fn delta_record(&mut self, style: Option<MathStyle>, delta: i32) {
+        let style = style.unwrap_or(self.style);
+        if delta != 0 && (-127..128).contains(&delta) {
+            self.out.push(TAG_SIZE);
+            self.out.push(typesize_of(style));
+            self.out.push((delta + 128) as u8);
+        } else {
+            self.out.push(TAG_SIZE);
+            self.out.push(100);
+            self.out.push(typesize_of(style));
+            let value =
+                (delta.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16).to_le_bytes();
+            self.out.push(value[0]);
+            self.out.push(value[1]);
+        }
     }
 
     // --------------------------------------------------------------- nodes
@@ -396,7 +446,12 @@ impl Writer<'_> {
     fn node(&mut self, node: &Node) {
         match node {
             Node::Row(row) => self.row(row),
-            Node::Char(ch) => self.character(ch.ch, ch.class, ch.font, None),
+            Node::Char(ch) => self.character(
+                ch.ch,
+                ch.class,
+                ch.font,
+                ch.style_ref.map(typeface_of_style),
+            ),
             Node::Text(text) => self.text(&text.text, text.font),
             // Explicit spacing is a character in the spacing style, which names the width.
             Node::Space(space) => self.character(
@@ -480,7 +535,18 @@ impl Writer<'_> {
                 }
                 _ => self.node(&big.base),
             },
-            // A style override has no record of its own; the body is written as it stands.
+            // A size class or a recorded size is written as the record MathType keeps for it,
+            // and the material after the body returns to the size nesting implies.
+            Node::Styled(styled) if styled.style.is_some() || styled.size.is_some() => {
+                let outer = self.style;
+                // The record names the class the material inside steps down from, so an offset
+                // inside it measures from that class rather than from the equation's.
+                self.explicit_size(styled.style, styled.size);
+                self.style = styled.style.unwrap_or(outer);
+                self.node(&styled.body);
+                self.style = outer;
+                self.size(outer);
+            }
             Node::Styled(styled) => self.node(&styled.body),
             // A construct this crate could not represent is written as its text.
             Node::Error(text) => self.text(text, Font::Upright),
@@ -816,6 +882,7 @@ impl Writer<'_> {
             .chars()
             .map(|ch| {
                 Node::Char(Char {
+                    style_ref: None,
                     ch,
                     class: class_of_char(ch),
                     font,
@@ -1400,6 +1467,9 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
     match node {
         Node::Row(row) => Node::Row(row.iter().map(apply).collect()),
         Node::Char(ch) => Node::Char(Char {
+            // The face this override covers replaces the user style; a character the override
+            // does not reach keeps its style.
+            style_ref: if font.is_some() { None } else { ch.style_ref },
             ch: ch.ch,
             class: ch.class,
             font: font.unwrap_or(ch.font),
@@ -1462,6 +1532,7 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
         Node::Styled(styled) => match styled.font {
             Some(override_font) => apply_font(&styled.body, Some(override_font)),
             None => Node::Styled(Box::new(Styled {
+                size: styled.size,
                 body: apply(&styled.body),
                 style: styled.style,
                 font: None,
@@ -1548,6 +1619,7 @@ mod tests {
             (Font::DoubleStruck, 'A'),
         ] {
             let math = Math::new(Node::row([Node::Char(Char {
+                style_ref: None,
                 ch: letter,
                 class: Class::Ord,
                 font,
@@ -1594,6 +1666,7 @@ mod tests {
             ),
         ] {
             let math = Math::new(Node::row([Node::Char(Char {
+                style_ref: None,
                 ch,
                 class: Class::Ord,
                 font,
@@ -1624,6 +1697,7 @@ mod tests {
         // The hook upsilon is a Greek symbol rather than a lower-case letter, so it keeps the
         // face the tree names instead of the lower-case Greek style.
         let hooked = Math::new(Node::row([Node::Char(Char {
+            style_ref: None,
             ch: '\u{03D2}',
             class: Class::Ord,
             font: Font::Italic,
@@ -1652,6 +1726,7 @@ mod tests {
             style: 0,
         };
         let math = Math::new(Node::row([Node::Char(Char {
+            style_ref: None,
             ch: '\u{03D5}',
             class: Class::Ord,
             font: Font::Italic,
@@ -1699,6 +1774,7 @@ mod tests {
     #[test]
     fn digits_use_the_number_style() {
         let math = Math::new(Node::row([Node::Char(Char {
+            style_ref: None,
             ch: '1',
             class: Class::Ord,
             font: Font::Upright,

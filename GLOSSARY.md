@@ -24,8 +24,9 @@ MathType 的功能面与文档互通能力。
 | 对齐点 (alignment point) | 多行公式行内决定分列位置的标记。MTEF 写成 marker 面的 0xEF00 字符记录，OMML 写成 `<m:aln/>` 空 run，pandoc 把 `<m:eqArr>` 行内的文本 & 也作同一个意思。预览按它把 aligned 与 pile 的行切成左右交替对齐的列，行与行之间至少隔 150% 的满尺寸基线距离，行内墨迹更高时按上一行深度与下一行高度撑开，保持半个满尺寸的墨迹间隙 | `mt_core::Node::Align` |
 | 矩阵行距 (matrix row spacing) | 矩阵与 aligned、pile 的相邻行至少隔 150% 满尺寸的基线距离，行内墨迹更高时按上一行深度、下一行高度与半个满尺寸的间隙撑开。MathType 的矩阵行间隔与行间隔默认值都是 150% | `mt_layout::constants::LINE_STACK_SPACING` |
 | 字体 (font) | 变量体、正体、粗体、花体、双线体等具体字面 | `mt_core::Font` |
-| 字号预设 (size preset) | 全尺寸/正文/一级脚本/二级脚本四档 | `mt_core::MathStyle` |
-| 字号表 (typesize table) | 公式的字号来源：全尺寸、一级脚本、二级脚本、符号，MathType 默认 12/7/5/18 pt。表里另有符号下标一项，预览不用。预览的脚本比例与大运算符字形比例取这张表，MTEF 的 `EQN_PREFS` 声明同一张表，两侧不各自维护比例 | `mt_layout::LayoutStyle`、`mt_mtef::Preferences` |
+| 字号预设 (size preset) | 手册七档加本侧正文档共八项：全尺寸、正文、下标、二级下标、符号、符号下标、User 1、User 2。字符按档位身份记字号，改档位定义带动所有用到该档的字符 | `mt_core::MathStyle` |
+| 尺寸覆盖 (size override) | 字符在档位之外的尺寸调整。相对档位的磅值偏移由 Smaller、Larger 产生，复位即清掉。绝对磅值由 Other Size 产生，取代档位 | `mt_core::Styled` |
+| 字号表 (typesize table) | 公式的字号来源。MathType 默认全尺寸 12 pt、下标 7 pt、二级下标 5 pt、符号 18 pt、符号下标 12 pt，User 1 与 User 2 为全尺寸的 75% 与 150%。预览的脚本比例与大运算符字形比例取这张表，MTEF 的 `EQN_PREFS` 声明同一张表，两侧不各自维护比例 | `mt_layout::LayoutStyle`、`mt_mtef::Preferences` |
 | 光标 (cursor) | 所在行 + 行内插入位置 | `mt_edit::Cursor` |
 | 面板 (palette) | 工具栏里成组的符号与模板条目 | `mt_edit::Palette` |
 | 符号面板 (symbol palette) | 手册 8.5.7 的十个面板：关系符、间距与省略号、装饰符、运算符、箭头、逻辑符、集合论、杂项、小写希腊、大写希腊。点一下插入一个原子，面板声明自己属于工具条第一行，装饰符这类带模板条目的面板也在符号行 | `mt_edit::PaletteKind` |
@@ -37,10 +38,12 @@ MathType 的功能面与文档互通能力。
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS、LibreOffice）|
 | 转换桥 (bridge) | 宿主与核心之间的回环 HTTP 接口，供不能启动进程的加载项调用，与命令行共用同一套转换实现 | `apps/mathtype/src/serve/mod.rs` |
 | 命令面 (command surface) | 加载项暴露给用户的命令全集。三个加载项共用一份，命令数量、标签措辞、分组顺序一致，入口形态随宿主 | `docs/adr/0007-addin-command-surface.md` |
-| 样式预设 (style preset) | 字号、间距、字体槽与对齐默认值的一整套样式，文本格式，可导入导出 | `mt-style-preset` |
+| 样式预设 (style preset) | 字号、间距、样式槽与对齐默认值的一整套样式，文本格式，可导入导出 | `mt-style-preset` |
 | 样张版式 (document layout preset) | 文档级预设：页面与页边距、正文与五级标题、章节表格、页码、题注、公式编号、参考文献位置，文本格式，内置 `school-thesis` | `mt-docx-layout` |
 | 公式节 (equation section) | MathType 的编号分节标记：隐藏段里的 `MACROBUTTON MTEditEquationSection2` 字段，段内用 `SEQ MTChap \r`、`SEQ MTSec \r`、`SEQ MTEqn \r 0` 复位计数。MathType 7 的右编号按最近的公式节取章节号，样张版式在每章或每节起点写入 | `mt-numbering`、`mt-docx-layout` |
-| 字体槽 (style slot) | 功能样式（文本/函数/变量/小写希腊/符号/向量/数字）各自使用的字体。大写希腊字母没有自己的槽位，按 TeX 与 MathType 的惯例用正体，只有树里显式要求粗体或斜体时才跟着走 | `mt_layout::StyleFonts` |
+| 样式 (style) | 手册的功能样式：数学、文本、函数、变量、希腊符号、向量矩阵、User 1、User 2。数学样式不固定字体，按字符种类在变量、函数、数字、符号之间自动分派，其余样式各对应一个样式槽 | `mt_layout::StyleFonts` |
+| 样式槽 (style slot) | 每个功能样式使用的字体：文本、函数、变量、小写希腊、符号、向量、数字、User 1、User 2。大写希腊字母没有自己的槽位，按 TeX 与 MathType 的惯例用正体，只有树里显式要求粗体或斜体时才跟着走 | `mt_layout::StyleFonts` |
+| 样式引用 (style reference) | 字符记下的功能样式身份，只用于 User 1 与 User 2，使这两个样式跟随样式槽的重定义。其余样式由结构性字面表达，Other 用显式字面 | `mt_core` 公式树 |
 | 数学字母变体 (math variant) | 字母在某种字面下的 Unicode 数学字母数字区码位。花体、双线体、哥特体由 MathType 的 Euclid 字母面按字形名取字形，没有字母面时由主字体按同一码位取字形，其余字面先还原成基础字母，再从正文字体取字形 | `mt_layout::math_variant`、`mt_render::metrics::Faces` |
 | 字母面 (letter face) | 数学字母变体对应的 MathType 字体文件，手写体、双线体、哥特体各一套，粗体各一套。运行时从 `MATHTYPE_RS_FONT_DIR` 读取，不进入发布包 | `mt_render::metrics::Faces` |
 | 符号面 (symbol face) | MathType 用来画运算符、关系符、大运算符与部分普通符号的 Symbol 字体面。字符按 Adobe Symbol 编码的位置取字形，写 MTEF 时把这个位置写进字符记录。两个 phi 的位置按字体画出的字形取，与 Adobe Glyph List 给这两个位置的名字相反，`ϕ` 在 0x66，`φ` 在 0x6A。U+2223 `∣` 在编码里没有自身位置，取同形的 `bar` 的 0x7C。写 MTEF 与预览共用同一份判定，预览不按公式树里的字体选面 | `mt_core::faces` |
@@ -52,7 +55,7 @@ MathType 的功能面与文档互通能力。
 | 栅栏面 (fences face) | MathType 画模板装饰字符的 Fences 字体面。MTEF 里以 typeface 22 出现，预览为它单独留一个槽位。字体里还有圆括号、方括号与大括号的部件与横括字形族，预览只从这个面取竖线、底括号、上括号与横括的部件 | `mt_render::metrics::Faces` |
 | 显式字体定义 (explicit font definition) | 公式流里独立声明名称与样式的字体定义，承载没有标准 typeface 的字面：Euclid 字母面、Euclid、Euclid Symbol、Euclid Extra、Arial、Courier New | `mt_mtef::tables` |
 | 替身字面 (substitute face) | 槽位读到的字面身份与 MathType 正版字面不一致者：family、粗斜体、PostScript 名、units per em 任一项不符即算。`--font-report` 逐个标出 | `mt_render::metrics::FaceReport` |
-| 预览字体 (preview face) | 预览按字体槽选择的 Times New Roman、Arial、Courier New、Symbol、MT Extra、宋体（CJK 面）、Fences、Euclid 字母面、Euclid、Euclid Symbol、Euclid Extra 字体，取不到时回退 Latin Modern Math | `mt_render::metrics::Faces` |
+| 预览字体 (preview face) | 预览按样式槽选择的 Times New Roman、Arial、Courier New、Symbol、MT Extra、宋体（CJK 面）、Fences、Euclid 字母面、Euclid、Euclid Symbol、Euclid Extra 字体，取不到时回退 Latin Modern Math | `mt_render::metrics::Faces` |
 | 双竖线定界符 (double-bar fence) | 双竖线围成的定界符。MTEF 用定界符模板 selector 5 写它，两条装饰字形是栅栏面（fences face，typeface 22）的私人 MTCode 0xEC09（左）与 0xEC0A（右），因为流里命名的字面没有能画这两个字形的字符。公式树用 `Delim::DoubleBar`，`Delim::Norm` 与两种平行号写法（U+2016、U+2225）都归到它。同一行里配对出现的两个平行号写出时折成这个模板，读回成这个定界符。预览里双竖线的墨迹高度不小于 0.78 em，这是 MathType 扩展字形的下限，内容更高时按内容取高。未配对、以字符形式出现的平行号同样保留下限 | `mt_mtef::tables`、`mt_core::Delim`、`mt_layout` |
 | 定界符拼装 (delimiter assembly) | 高定界符按部件竖向接成一体。圆括号、方括号与大括号用 Symbol 字面的扩展字形，各有顶件、延长段与底件，大括号另有中缝。拼装取能容纳内容的最少部件数，再把各接缝按同一比例收拢，整组墨迹正好覆盖内容，部件互相重叠而不留缝。顶钩与底钩直接相接时，接缝最多收拢到自然步长的一半，更紧会让两个钩的竖笔错开、笔画断开。需要更紧的内容改画纵向拉伸的基础字形。部件按字面声明的左边距横向落位，这样右侧部件才落在钩的竖笔上，与左侧镜像。左定界符的墨迹左缘取基础字形同一字符的左边距。开口定界符与 Open 类开括号前的负空格只吃掉原子间距，不把它们的盒子推回前一原子。盒子的宽度不变。竖线、底括号与上括号用 Fences 字面的部件。笔画宽度取部件本身，取不到对应字面时退回纵向拉伸。根号不拼装：有 Symbol 字面时不论高矮都取 `U+F0D6` 一个整字形，与 MathType 的原生根号同形，被开方高过字形时纵向拉伸，横线从斜笔平顶的左端起画到被开方右缘，平顶左端由字形轮廓顶部一带最左的墨迹点量出，转角方整。取不到 Symbol 字面时退回正文字面 `U+221A` 的尺寸变体或纵向拉伸，横线从字形左缘起画，同样止于被开方右缘。角括号没有部件，不论有没有该字面都按 MathType 的画法画成两笔直线 | `mt_layout::Box::FenceGlyph`、`mt_layout::FontMetrics::fence_piece`、`mt_layout::FontMetrics::ink_left`、`mt_layout::GlyphVariant::top_left` |
 | 横括 (horizontal brace) | 画在基座上下的横括与横括号。MTEF 用 selector 24（横括）与 25（横方括号），variation 0 在下、1 在上。主槽位是基座内容，小槽位是标签，标签按脚本字号写，没有标签时小槽位留空行。横括的装饰字形用 Fences 面的 U+FE38（下横括）与 U+FE37（上横括），横方括号的装饰字形用该面的私人 MTCode U+EC0C（下横括号）与 U+EC0D（上横括号），读入侧把这两个 MTCode 认成对应重音。两种模板都在装饰字形之前把字号恢复到模板外层。读入侧把只含横括字符的 limLow 与 limUpp 认成对应重音，带标签的外层仍是 `Limits`。LaTeX 的 `\underbrace` 与 `\overbrace` 后的脚本是标签而不是角标。公式树里同侧的 `Scripts` 写出时同样折成小槽位，读回成 `Limits`。预览按基座宽度取栅栏面里最窄且足够宽的横括字形，取不到栅栏面时用数学字体的横向变体，都不够宽时横向拉伸。横方括号不走栅栏面，按 U+23B4 与 U+23B5 的字形绘制，同样优先取数学字体的横向变体 | `mt_mtef::tables`、`mt_mtef::write`、`mt_omml::parse`、`mt_tex::parse`、`mt_tex::latex`、`mt_layout::layout`、`mt_layout::fences` |

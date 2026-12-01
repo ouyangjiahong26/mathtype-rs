@@ -18,6 +18,7 @@ fn chinese() -> Math {
             .chars()
             .map(|ch| {
                 Node::Char(Char {
+                    style_ref: None,
                     ch,
                     class: Class::Ord,
                     font: Font::Upright,

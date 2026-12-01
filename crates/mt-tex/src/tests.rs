@@ -154,6 +154,7 @@ fn dfrac_is_a_display_styled_fraction() {
     check(
         "\\dfrac{a}{b}",
         ro(vec![Node::Styled(Box::new(Styled {
+            size: None,
             body: frac(v('a'), v('b'), FracKind::Bar),
             style: Some(mt_core::MathStyle::Full),
             font: None,
@@ -467,6 +468,7 @@ fn font_macros_style_the_body() {
     check(
         "\\mathbb{R}",
         ro(vec![Node::Styled(Box::new(Styled {
+            size: None,
             body: v('R'),
             style: None,
             font: Some(Font::DoubleStruck),
@@ -476,6 +478,7 @@ fn font_macros_style_the_body() {
     check(
         "\\mathbf{v}",
         ro(vec![Node::Styled(Box::new(Styled {
+            size: None,
             body: v('v'),
             style: None,
             font: Some(Font::Bold),
@@ -507,6 +510,7 @@ fn operatorname_is_an_op_class_styled_node() {
     check(
         "\\operatorname{foo}",
         ro(vec![Node::Styled(Box::new(Styled {
+            size: None,
             body: Node::Text(Box::new(TextRun {
                 text: "foo".to_owned(),
                 font: Font::Upright,
@@ -551,6 +555,7 @@ fn style_switch_wraps_the_row() {
     check(
         "\\displaystyle \\frac12",
         ro(vec![Node::Styled(Box::new(Styled {
+            size: None,
             body: frac(sym('1', Class::Ord), sym('2', Class::Ord), FracKind::Bar),
             style: Some(mt_core::MathStyle::Full),
             font: None,
@@ -908,6 +913,7 @@ fn every_face_with_a_control_word_round_trips() {
     ];
     for font in faces {
         let node = Node::Styled(Box::new(Styled {
+            size: None,
             body: v('A'),
             style: None,
             font: Some(font),
@@ -967,6 +973,7 @@ fn written_font(node: &Node) -> Option<Font> {
 #[test]
 fn bold_script_font_round_trips() {
     let node = Node::Styled(Box::new(Styled {
+        size: None,
         body: v('g'),
         style: None,
         font: Some(Font::BoldScript),
@@ -1312,6 +1319,7 @@ fn forced_font_characters_keep_their_face() {
         Font::SansSerifItalic,
     ] {
         let node = Node::Char(Char {
+            style_ref: None,
             ch: 'a',
             class: Class::Ord,
             font,
@@ -1345,6 +1353,7 @@ fn fragment_has_font(node: Node, font: Font) -> bool {
 fn forced_class_characters_keep_their_class() {
     // What the MathML reader produces for `<mo class="mt-class-bin">x</mo>`.
     let node = Node::Char(Char {
+        style_ref: None,
         ch: 'x',
         class: Class::Bin,
         font: Font::Italic,
@@ -1355,6 +1364,7 @@ fn forced_class_characters_keep_their_class() {
     assert_eq!(
         body(&latex),
         ro(vec![Node::Char(Char {
+            style_ref: None,
             ch: 'x',
             class: Class::Bin,
             font: Font::Italic
@@ -1362,6 +1372,7 @@ fn forced_class_characters_keep_their_class() {
     );
     // A forced class on a symbol written as a macro wraps the macro.
     let node = Node::Char(Char {
+        style_ref: None,
         ch: '→',
         class: Class::Ord,
         font: Font::Upright,
@@ -1375,6 +1386,7 @@ fn forced_class_characters_keep_their_class() {
     assert_eq!(
         body("\\mathrel{ab}"),
         ro(vec![Node::Styled(Box::new(Styled {
+            size: None,
             body: ro(vec![v('a'), v('b')]),
             style: None,
             font: None,
@@ -1387,7 +1399,9 @@ fn forced_class_characters_keep_their_class() {
 fn styled_bodies_keep_their_class() {
     // `\mathbin{\mathbf{x}}`: the class macro must scope the font wrapper, not be dropped by it.
     assert_round_trips(Node::Styled(Box::new(Styled {
+        size: None,
         body: Node::Styled(Box::new(Styled {
+            size: None,
             body: v('x'),
             style: None,
             font: Some(Font::Bold),
@@ -1399,6 +1413,7 @@ fn styled_bodies_keep_their_class() {
     })));
     // `\mathbin{x^2}`: same for a template body.
     assert_round_trips(Node::Styled(Box::new(Styled {
+        size: None,
         body: Node::Scripts(Box::new(Scripts {
             base: v('x'),
             sub: None,
@@ -1465,6 +1480,7 @@ fn standard_maps_private_use_script_letters() {
         ('\u{f11a}', "\\mathcal{a}"),
     ] {
         let node = Node::Char(Char {
+            style_ref: None,
             ch: glyph,
             class: Class::Ord,
             font: Font::Upright,
@@ -1830,12 +1846,14 @@ fn standard_samples() -> Vec<Math> {
     .map(|input| parse(input).unwrap())
     .collect();
     samples.push(Math::new(Node::Char(Char {
+        style_ref: None,
         ch: '\u{f102}',
         class: Class::Ord,
         font: Font::Upright,
     })));
     samples.push(Math::new(frac(v('a'), v('b'), FracKind::Slash)));
     samples.push(Math::new(Node::Char(Char {
+        style_ref: None,
         ch: '∑',
         class: Class::Op,
         font: Font::Upright,
@@ -1873,6 +1891,7 @@ fn standard_samples() -> Vec<Math> {
         Font::Extra,
     ] {
         samples.push(Math::new(Node::Styled(Box::new(Styled {
+            size: None,
             body: v('A'),
             style: None,
             font: Some(font),
@@ -1951,6 +1970,7 @@ fn standard_output_compiles_with_amsmath() {
 fn standard_writes_bare_large_operators_as_macros() {
     use crate::to_latex_standard_fragment;
     let node = Node::Char(Char {
+        style_ref: None,
         ch: '∑',
         class: Class::Op,
         font: Font::Upright,
@@ -2042,5 +2062,34 @@ fn brace_labels_write_back_as_the_brace_script() {
         let math = parse(source).unwrap();
         assert_eq!(to_latex(&math), written, "{source}");
         assert_eq!(parse(&to_latex(&math)).unwrap(), math, "{source}");
+    }
+}
+
+#[test]
+fn a_size_class_latex_cannot_spell_writes_at_full_size() {
+    let styled = mt_core::Node::Styled(Box::new(mt_core::Styled {
+        size: None,
+        body: mt_core::Node::variable('x'),
+        style: Some(mt_core::MathStyle::Symbol),
+        font: None,
+        class: None,
+    }));
+    let latex = crate::to_latex(&mt_core::Math::new(styled.clone()));
+    assert!(latex.contains("\\displaystyle"), "{latex}");
+    for style in [
+        mt_core::MathStyle::SubSymbol,
+        mt_core::MathStyle::User1,
+        mt_core::MathStyle::User2,
+    ] {
+        let node = mt_core::Node::Styled(Box::new(mt_core::Styled {
+            size: None,
+            body: mt_core::Node::variable('x'),
+            style: Some(style),
+            font: None,
+            class: None,
+        }));
+        let latex = crate::to_latex(&mt_core::Math::new(node));
+        assert!(latex.contains("\\displaystyle"), "{style:?}: {latex}");
+        assert!(!latex.contains("\\scriptstyle"), "{style:?}: {latex}");
     }
 }

@@ -11,6 +11,7 @@ use mt_mtef::{Dimension, Preferences, StyleDef, Unit, read, write, write_with_pr
 /// The equation `为`.
 fn chinese() -> Math {
     Math::new(Node::Char(Char {
+        style_ref: None,
         ch: '为',
         class: Class::Ord,
         font: Font::Upright,
@@ -44,6 +45,7 @@ fn a_chinese_character_is_written_in_the_cjk_face() {
     assert_eq!(
         parsed.math.body,
         Node::Row(vec![Node::Char(Char {
+            style_ref: None,
             ch: '为',
             class: Class::Ord,
             font: Font::Upright,
@@ -65,6 +67,7 @@ fn a_stream_that_draws_chinese_round_trips_byte_for_byte() {
 #[test]
 fn a_cjk_character_in_another_face_needs_no_font_definition_of_its_own() {
     let math = Math::new(Node::Char(Char {
+        style_ref: None,
         ch: '中',
         class: Class::Ord,
         font: Font::SansSerif,
@@ -158,6 +161,7 @@ fn an_equation_without_chinese_keeps_the_callers_style_table() {
 fn bold_and_italic_cjk_keep_their_face() {
     for font in [Font::Bold, Font::Italic, Font::BoldItalic] {
         let math = Math::new(Node::Char(Char {
+            style_ref: None,
             ch: '中',
             class: Class::Ord,
             font,
@@ -167,6 +171,7 @@ fn bold_and_italic_cjk_keep_their_face() {
         assert_eq!(
             parsed.math.body,
             Node::Row(vec![Node::Char(Char {
+                style_ref: None,
                 ch: '中',
                 class: Class::Ord,
                 font,

@@ -35,18 +35,20 @@ fn lift_style(body: Node, style: MathStyle) -> Math {
     match body {
         Node::Styled(styled) => {
             let Styled {
+                size,
                 body,
                 style: inner,
                 font,
                 class,
             } = *styled;
-            match (inner, font, class) {
-                (Some(preset), None, None) => Math {
+            match (inner, font, class, size) {
+                (Some(preset), None, None, None) => Math {
                     body,
                     style: preset,
                 },
-                (inner, font, class) => Math {
+                (inner, font, class, size) => Math {
                     body: Node::Styled(Box::new(Styled {
+                        size,
                         body,
                         style: inner,
                         font,
@@ -169,6 +171,7 @@ fn node_of(e: &Elem) -> Result<Node, ParseError> {
         "mtable" => Ok(Node::Matrix(Box::new(table(e)?))),
         "mstyle" => style(e),
         "mphantom" | "mpadded" => Ok(Node::Styled(Box::new(Styled {
+            size: None,
             body: slot(e)?,
             style: None,
             font: None,
@@ -176,6 +179,7 @@ fn node_of(e: &Elem) -> Result<Node, ParseError> {
         }))),
         // An enclosure is an inner atom for spacing purposes; the drawn shape has no field.
         "menclose" => Ok(Node::Styled(Box::new(Styled {
+            size: None,
             body: slot(e)?,
             style: None,
             font: None,
@@ -199,6 +203,7 @@ fn identifier(e: &Elem) -> Result<Node, ParseError> {
                 Font::Upright
             };
             Ok(Node::Char(Char {
+                style_ref: None,
                 ch,
                 class: class_attribute(e).unwrap_or(Class::Ord),
                 font: font_of(e, default)?,
@@ -216,6 +221,7 @@ fn number(e: &Elem) -> Result<Node, ParseError> {
     Ok(match chars.as_slice() {
         [] => text_node(text, font),
         [ch] => Node::Char(Char {
+            style_ref: None,
             ch: *ch,
             class: Class::Ord,
             font,
@@ -225,6 +231,7 @@ fn number(e: &Elem) -> Result<Node, ParseError> {
                 .into_iter()
                 .map(|ch| {
                     Node::Char(Char {
+                        style_ref: None,
                         ch,
                         class: Class::Ord,
                         font,
@@ -255,6 +262,7 @@ fn operator(e: &Elem) -> Result<Node, ParseError> {
                 class = marked;
             }
             Ok(Node::Char(Char {
+                style_ref: None,
                 ch: *ch,
                 class,
                 font,
@@ -537,6 +545,7 @@ fn style(e: &Elem) -> Result<Node, ParseError> {
         }
     };
     Ok(Node::Styled(Box::new(Styled {
+        size: None,
         body,
         style,
         font,

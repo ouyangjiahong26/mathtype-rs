@@ -1,8 +1,8 @@
 //! Style presets: the text format, the built-ins, and how a preset drives layout and streams.
 //!
-//! A preset is the whole style a run of the editor is set with: the four type sizes in points,
-//! the named spacing table in em units, the font each functional style slot is set in, and the
-//! layout defaults. The format is a plain INI-style text a person can read and edit:
+//! A preset is the whole style a run of the editor is set with: the seven typesizes plus the text
+//! size, the named spacing table in em units, the font each functional style slot is set in, and
+//! the layout defaults. The format is a plain INI-style text a person can read and edit:
 //!
 //! ```ini
 //! [meta]
@@ -11,6 +11,9 @@
 //! [sizes]
 //! full = 12
 //! script = 8
+//! symbol = 18
+//! user1 = 75%
+//! step = 1
 //!
 //! [spaces]
 //! thin-space = 0.13
@@ -18,10 +21,16 @@
 //! [styles]
 //! variable = italic
 //! vector = bold
+//! user1 = upright
 //!
 //! [layout]
 //! alignment = center
 //! ```
+//!
+//! The symbol sizes are points; a file that leaves them out keeps MathType's ratio to the full
+//! size. The two user sizes are percentages of the full size, written with a trailing `%`, so a
+//! change to the full size moves them. `step` is what the smaller and larger commands move a size
+//! by, in points.
 //!
 //! Every section and key is optional; whatever the file leaves out keeps the engine's default
 //! (see [`mt_layout::Spacing::default`] and [`mt_layout::StyleFonts::default`]). Errors name the
@@ -40,7 +49,8 @@ pub use mtef::{from_preferences, layout_style_from_sizes, to_preferences};
 
 // --------------------------------------------------------------------------- format
 
-/// The four type sizes a preset sets, in points.
+/// The size classes a preset sets: the seven MathType typesizes plus the text size, and the
+/// step the smaller and larger commands take.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PresetSizes {
     /// Full size, the size top-level material is set at.
@@ -51,6 +61,16 @@ pub struct PresetSizes {
     pub script: f64,
     /// Script-script size, two or more levels deep.
     pub script_script: f64,
+    /// Symbol size, the size a large operator's own glyph is drawn at.
+    pub symbol: f64,
+    /// Sub-symbol size, the symbol size inside a script.
+    pub sub_symbol: f64,
+    /// First user size, as a percentage of the full size.
+    pub user1: f64,
+    /// Second user size, as a percentage of the full size.
+    pub user2: f64,
+    /// How many points the smaller and larger commands move the size by.
+    pub step: f64,
 }
 
 impl Default for PresetSizes {
@@ -60,6 +80,11 @@ impl Default for PresetSizes {
             text: 12.0,
             script: 7.0,
             script_script: 5.0,
+            symbol: 18.0,
+            sub_symbol: 12.0,
+            user1: 75.0,
+            user2: 150.0,
+            step: 1.0,
         }
     }
 }
@@ -102,6 +127,10 @@ impl StylePreset {
             size: self.sizes.full,
             script_scale: self.sizes.script / self.sizes.full,
             script_script_scale: self.sizes.script_script / self.sizes.full,
+            symbol_scale: self.sizes.symbol / self.sizes.full,
+            sub_symbol_scale: self.sizes.sub_symbol / self.sizes.full,
+            user1_scale: self.sizes.user1 / 100.0,
+            user2_scale: self.sizes.user2 / 100.0,
             spacing: self.spaces,
             fonts: self.styles,
             ..LayoutStyle::default()
@@ -123,9 +152,15 @@ impl StylePreset {
             ("text", self.sizes.text),
             ("script", self.sizes.script),
             ("script-script", self.sizes.script_script),
+            ("symbol", self.sizes.symbol),
+            ("sub-symbol", self.sizes.sub_symbol),
+            ("step", self.sizes.step),
         ] {
             out.push_str(&format!("{key} = {}\n", number(value)));
         }
+        // The user sizes are percentages of the full size, so changing the full size moves them.
+        out.push_str(&format!("user1 = {}%\n", number(self.sizes.user1)));
+        out.push_str(&format!("user2 = {}%\n", number(self.sizes.user2)));
         out.push_str("\n[spaces]\n");
         for key in Spacing::KEYS {
             out.push_str(&format!(
@@ -144,7 +179,7 @@ impl StylePreset {
 }
 
 /// The preset's style slots as (text key, font) rows, in slot order.
-fn style_slots(styles: &StyleFonts) -> [(&'static str, Font); 7] {
+fn style_slots(styles: &StyleFonts) -> [(&'static str, Font); 9] {
     [
         ("text", styles.text),
         ("function", styles.function),
@@ -153,6 +188,8 @@ fn style_slots(styles: &StyleFonts) -> [(&'static str, Font); 7] {
         ("symbol", styles.symbol),
         ("vector", styles.vector),
         ("number", styles.number),
+        ("user1", styles.user1),
+        ("user2", styles.user2),
     ]
 }
 
@@ -375,23 +412,31 @@ pub fn parse(text: &str) -> Result<StylePreset, PresetError> {
                     ));
                 }
             }
-            Section::Sizes => {
-                let value = positive(line, key, value)?;
-                match key {
-                    "full" => preset.sizes.full = value,
-                    "text" => preset.sizes.text = value,
-                    "script" => preset.sizes.script = value,
-                    "script-script" => preset.sizes.script_script = value,
-                    _ => {
-                        return Err(error(
-                            line,
-                            format!(
-                                "unknown key '{key}' in section [sizes] (full, text, script, script-script)"
-                            ),
-                        ));
+            Section::Sizes => match key {
+                // The user sizes are written as percentages of the full size.
+                "user1" => preset.sizes.user1 = percentage(line, key, value)?,
+                "user2" => preset.sizes.user2 = percentage(line, key, value)?,
+                _ => {
+                    let parsed = positive(line, key, value)?;
+                    match key {
+                        "full" => preset.sizes.full = parsed,
+                        "text" => preset.sizes.text = parsed,
+                        "script" => preset.sizes.script = parsed,
+                        "script-script" => preset.sizes.script_script = parsed,
+                        "symbol" => preset.sizes.symbol = parsed,
+                        "sub-symbol" => preset.sizes.sub_symbol = parsed,
+                        "step" => preset.sizes.step = parsed,
+                        _ => {
+                            return Err(error(
+                                line,
+                                format!(
+                                    "unknown key '{key}' in section [sizes] (full, text, script, script-script, symbol, sub-symbol, user1, user2, step)"
+                                ),
+                            ));
+                        }
                     }
                 }
-            }
+            },
             Section::Spaces => {
                 let value = non_negative(line, key, value)?;
                 if !preset.spaces.set(key, value) {
@@ -410,7 +455,7 @@ pub fn parse(text: &str) -> Result<StylePreset, PresetError> {
                     return Err(error(
                         line,
                         format!(
-                            "unknown style '{key}' in section [styles] (text, function, variable, greek, symbol, vector, number)"
+                            "unknown style '{key}' in section [styles] (text, function, variable, greek, symbol, vector, number, user1, user2)"
                         ),
                     ));
                 }
@@ -422,6 +467,8 @@ pub fn parse(text: &str) -> Result<StylePreset, PresetError> {
                     "greek" => target.greek = font,
                     "symbol" => target.symbol = font,
                     "vector" => target.vector = font,
+                    "user1" => target.user1 = font,
+                    "user2" => target.user2 = font,
                     _ => target.number = font,
                 }
             }
@@ -442,6 +489,18 @@ pub fn parse(text: &str) -> Result<StylePreset, PresetError> {
             }
         }
     }
+    // A file that leaves the symbol sizes out keeps the ratio MathType's default table has:
+    // the symbol size at 1.5 times the full size, the sub-symbol at the full size.
+    let seen_size = |key: &str| {
+        seen.iter()
+            .any(|(section, seen_key)| *section == Section::Sizes && seen_key == key)
+    };
+    if !seen_size("symbol") {
+        preset.sizes.symbol = preset.sizes.full * 1.5;
+    }
+    if !seen_size("sub-symbol") {
+        preset.sizes.sub_symbol = preset.sizes.full;
+    }
     Ok(preset)
 }
 
@@ -451,6 +510,22 @@ fn positive(line: usize, key: &str, value: &str) -> Result<f64, PresetError> {
         error(
             line,
             format!("'{key}' needs a number of points, found '{value}'"),
+        )
+    })?;
+    if parsed.is_finite() && parsed > 0.0 {
+        Ok(parsed)
+    } else {
+        Err(error(line, format!("'{key}' must be greater than zero")))
+    }
+}
+
+/// A percentage of the full size, written either as `75%` or as a bare number.
+fn percentage(line: usize, key: &str, value: &str) -> Result<f64, PresetError> {
+    let number = value.strip_suffix('%').unwrap_or(value);
+    let parsed = number.parse::<f64>().map_err(|_| {
+        error(
+            line,
+            format!("'{key}' needs a percentage of the full size, found '{value}'"),
         )
     })?;
     if parsed.is_finite() && parsed > 0.0 {
@@ -539,6 +614,41 @@ mod tests {
                 preset.name
             );
         }
+    }
+
+    #[test]
+    fn the_new_size_keys_parse_and_write_back() {
+        let preset = parse(
+            "[sizes]\nfull = 10\nsymbol = 24\nsub-symbol = 11\nstep = 2\n\
+             user1 = 80%\nuser2 = 140%\n\
+             [styles]\nuser1 = bold\nuser2 = italic\n",
+        )
+        .expect("the preset parses");
+        assert_eq!(preset.sizes.symbol, 24.0);
+        assert_eq!(preset.sizes.sub_symbol, 11.0);
+        assert_eq!(preset.sizes.step, 2.0);
+        assert_eq!(preset.sizes.user1, 80.0);
+        assert_eq!(preset.sizes.user2, 140.0);
+        assert_eq!(preset.styles.user1, Font::Bold);
+        assert_eq!(preset.styles.user2, Font::Italic);
+        let text = preset.to_text();
+        assert!(text.contains("user1 = 80%"), "{text}");
+        assert!(text.contains("sub-symbol = 11"), "{text}");
+        let back = parse(&text).expect("the written form parses");
+        assert_eq!(back, preset);
+    }
+
+    #[test]
+    fn the_user_sizes_take_a_bare_number_as_a_percentage() {
+        let preset = parse("[sizes]\nuser1 = 60\n").expect("the preset parses");
+        assert_eq!(preset.sizes.user1, 60.0);
+    }
+
+    #[test]
+    fn a_file_without_the_symbol_sizes_scales_them_with_the_full_size() {
+        let preset = parse("[sizes]\nfull = 20\n").expect("the preset parses");
+        assert_eq!(preset.sizes.symbol, 30.0);
+        assert_eq!(preset.sizes.sub_symbol, 20.0);
     }
 
     #[test]

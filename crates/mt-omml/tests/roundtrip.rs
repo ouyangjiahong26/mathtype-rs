@@ -18,7 +18,12 @@ fn symbol(ch: char, class: Class) -> Node {
 }
 
 fn face(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(Char { ch, class, font })
+    Node::Char(Char {
+        ch,
+        class,
+        font,
+        style_ref: None,
+    })
 }
 
 fn digit(ch: char) -> Node {
@@ -442,12 +447,14 @@ fn an_aligned_single_column_table_round_trips_as_an_equation_array() {
 #[test]
 fn wrappers_round_trip() {
     round_trip(&Math::new(Node::Styled(Box::new(Styled {
+        size: None,
         body: variable('x'),
         style: None,
         font: None,
         class: None,
     }))));
     round_trip(&Math::new(Node::Styled(Box::new(Styled {
+        size: None,
         body: row([variable('x'), symbol('+', Class::Bin), digit('1')]),
         style: None,
         font: None,
@@ -558,6 +565,7 @@ fn a_character_class_that_disagrees_with_the_character_is_canonicalised() {
 #[test]
 fn a_style_and_a_face_on_a_wrapper_are_canonicalised() {
     let styled = Node::Styled(Box::new(Styled {
+        size: None,
         body: variable('x'),
         style: Some(MathStyle::Script),
         font: Some(Font::Bold),
@@ -567,6 +575,7 @@ fn a_style_and_a_face_on_a_wrapper_are_canonicalised() {
     assert_eq!(
         parse(&document).unwrap().body,
         Node::Styled(Box::new(Styled {
+            size: None,
             body: variable('x'),
             style: None,
             font: None,

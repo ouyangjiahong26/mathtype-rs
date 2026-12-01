@@ -6,6 +6,8 @@
 
 ### 编辑器与桥
 
+- 样式菜单按 MathType 6.9 手册 8.3.8 换成十个功能样式：数学、文本、函数、变量、希腊符号、向量矩阵、User 1、User 2、其他、定义，字体名退到“其他样式”对话框。大小菜单按手册 8.3.9 换成七档字号，加其他、更小、更大、恢复原大小与定义。定义对话框一处四页签：字号、样式、其他字号、其他样式。改样式槽带动整篇公式，User 1 与 User 2 随槽重定义走（#181）
+- 预置 `[sizes]` 补 symbol、sub-symbol、user1、user2 与 step，`[styles]` 补 user1、user2。User 两档按标准的百分比，旧的四键预置照旧可读（#181）
 - 面板插入的希腊字母（小写希腊、大写希腊、统计与三角面板）改按斜体变量面绘制，与手动键入同一字母落到同一字形。大写希腊字母写出 MTEF 时随之改用变量样式（typeface 3），不再走符号面（typeface 6）（#177）
 - 新增 `palette-sheet` 子命令：为希腊网格、统计与三角面板的每个希腊字母写一张对照图，同一行内依次是面板条目插入的字符、一个 quad 空格、手动键入的同一字符，另附字体报告。MR 管线的 `visual:palette` 作业运行它并保留产物，本仓库的产品验证方式见 `docs/agents/issue-tracker.md`（#177）
 - 窗口底部新增状态栏：左侧显示当前样式、字号与颜色，单击样式与字号打开各自的定义入口，单击颜色直接换色。消息区替代原来的失败消息框，保存、导出、复制、预置与公式库操作的成功提示也走这里，消息过长时单行裁切（#183）
@@ -21,6 +23,7 @@
 
 ### 升级须知
 
+- `mt_core::MathStyle` 增加 `Symbol`、`SubSymbol`、`User1`、`User2`，`mt_core::Styled` 增加 `size`（相对档位的磅值偏移或绝对磅值，单位为 1/32 pt），`mt_core::Char` 增加 `style_ref`（样式引用），`mt_layout::StyleFonts` 增加 `user1`、`user2`。下游对这几个类型穷举匹配或按字段构造的地方要跟着改（#181）
 - `mt_core::Space` 增加 `ZeroWidth` 与 `OnePoint`，`mt_core::AccentKind` 增加 `QuadDot`，`mt_edit::Template` 增加 `UnderAccent`。下游对这三个枚举的穷举匹配要补分支。
 - `mt_core::Space::em()` 改为 `em(size: f64)`：1 磅空格的宽度取决于全尺寸字号，取宽度的调用方要把字号传进去。`mt_edit::PaletteItem::symbol()` 由 `symbol(ch, class)` 改为 `symbol(ch)`，类别改由 `mt_core::faces::class_of_char` 决定。两处都是公开接口，下游要跟着改（#172）
 - `mt_mtef::MtefError` 增加 `NoEquationStream`，下游对该枚举的穷举匹配要补分支。`mt_mtef::ole::read_from_ole` 对复合文件里找不到公式流的结果从 `Ok(None)` 改为 `Err(MtefError::NoEquationStream)`，`Ok(None)` 现在只表示输入不是复合文件，调用方要按裸流读取时落在这个分支（#194）

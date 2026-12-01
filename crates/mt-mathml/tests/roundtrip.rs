@@ -15,7 +15,12 @@ fn symbol(ch: char, class: Class) -> Node {
 }
 
 fn face(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(Char { ch, class, font })
+    Node::Char(Char {
+        ch,
+        class,
+        font,
+        style_ref: None,
+    })
 }
 
 fn digit(ch: char) -> Node {
@@ -384,6 +389,7 @@ fn styles_round_trip_inside_a_row() {
         round_trip(&Math::new(row([
             variable('a'),
             Node::Styled(Box::new(Styled {
+                size: None,
                 body: variable('x'),
                 style: Some(style),
                 font: None,
@@ -401,6 +407,7 @@ fn styles_round_trip_inside_a_row() {
         round_trip(&Math::new(row([
             variable('a'),
             Node::Styled(Box::new(Styled {
+                size: None,
                 body: variable('x'),
                 style: None,
                 font,
@@ -412,6 +419,7 @@ fn styles_round_trip_inside_a_row() {
         round_trip(&Math::new(row([
             variable('a'),
             Node::Styled(Box::new(Styled {
+                size: None,
                 body: variable('x'),
                 style: None,
                 font: None,
@@ -426,6 +434,7 @@ fn a_bare_style_wrapper_round_trips() {
     round_trip(&Math::new(row([
         variable('a'),
         Node::Styled(Box::new(Styled {
+            size: None,
             body: variable('x'),
             style: None,
             font: None,

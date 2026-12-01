@@ -42,7 +42,12 @@ fn lost(label: &'static str, node: Node, read_back: Node) -> Case {
 }
 
 fn ch(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(Char { ch, class, font })
+    Node::Char(Char {
+        ch,
+        class,
+        font,
+        style_ref: None,
+    })
 }
 
 fn frac(num: Node, den: Node, kind: FracKind) -> Node {
@@ -103,6 +108,7 @@ fn styled(
     class: Option<Class>,
 ) -> Node {
     Node::Styled(Box::new(Styled {
+        size: None,
         body,
         style,
         font,
@@ -265,8 +271,8 @@ fn exception_cases() -> Vec<Case> {
             styled(Node::variable('v'), None, Some(Font::Bold), None),
             ch('v', Class::Ord, Font::Bold),
         ),
-        // A style override (script size) has no record of its own.
-        lost(
+        // A size class is written as the general record MathType keeps for it, so it survives.
+        case(
             "style override",
             styled(
                 Node::variable('x'),
@@ -274,7 +280,6 @@ fn exception_cases() -> Vec<Case> {
                 None,
                 None,
             ),
-            Node::variable('x'),
         ),
         // A class override is dropped: the class comes from the glyph.
         lost(

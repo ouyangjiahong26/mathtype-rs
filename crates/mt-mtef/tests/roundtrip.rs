@@ -73,7 +73,12 @@ const CORPUS: &[&str] = &[
 ];
 
 fn ch(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(Char { ch, class, font })
+    Node::Char(Char {
+        ch,
+        class,
+        font,
+        style_ref: None,
+    })
 }
 
 fn frac(num: Node, den: Node, kind: FracKind) -> Node {

@@ -154,6 +154,7 @@ fn node_of(e: &Elem) -> Result<Node, ParseError> {
         "box" | "phant" => {
             allowed(e, &["boxPr", "phantPr", "e"])?;
             Ok(Node::Styled(Box::new(Styled {
+                size: None,
                 body: required_argument(e, "e")?,
                 style: None,
                 font: None,
@@ -164,6 +165,7 @@ fn node_of(e: &Elem) -> Result<Node, ParseError> {
         "borderBox" => {
             allowed(e, &["borderBoxPr", "e"])?;
             Ok(Node::Styled(Box::new(Styled {
+                size: None,
                 body: required_argument(e, "e")?,
                 style: None,
                 font: None,
@@ -211,6 +213,7 @@ fn run(e: &Elem) -> Result<Node, ParseError> {
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {
         (Some(ch), None) => Ok(Node::Char(Char {
+            style_ref: None,
             ch,
             class: class_of(ch),
             font,
@@ -337,6 +340,7 @@ fn nary(e: &Elem) -> Result<Node, ParseError> {
     };
     let operator = Node::Big(Box::new(BigOp {
         base: Node::Char(Char {
+            style_ref: None,
             ch: character,
             class: class_of(character),
             font: Font::Upright,
@@ -367,6 +371,7 @@ fn accent(e: &Elem) -> Result<Node, ParseError> {
         // limits loses the accent spacing but not the mark.
         None => {
             let mark = Node::Char(Char {
+                style_ref: None,
                 ch: character,
                 class: class_of(character),
                 font: Font::Upright,

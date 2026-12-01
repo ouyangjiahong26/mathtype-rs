@@ -1,8 +1,8 @@
 //! Geometry tests: concrete numbers and relations for every construct layout implements.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Class, Delim, Fence, Font, Frac, Limits, Math, MathStyle, Matrix,
-    MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled,
+    Accent, AccentKind, BigOp, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math, MathStyle,
+    Matrix, MatrixKind, Node, Scripts, Side, Size, Space, Sqrt, StyleRef, Styled,
 };
 use mt_layout::{
     ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, PieceFace, constants as c,
@@ -1126,6 +1126,7 @@ fn a_western_formula_is_unaffected_by_the_cjk_rule() {
 fn styled_edges_keep_their_own_classes() {
     let styled = |body: Node, class: Option<Class>| {
         Node::Styled(Box::new(Styled {
+            size: None,
             body,
             style: None,
             font: Some(Font::Bold),
@@ -1646,6 +1647,7 @@ fn a_negative_space_before_a_wrapped_fence_keeps_its_left_bearing() {
     // `\mathbf{\left[\frac{a}{b}\right]}` arrives as a styled body, and a grouped construct as a
     // row. The clamp has to reach the opening delimiter through either wrapper.
     let styled = Node::Styled(Box::new(Styled {
+        size: None,
         body: fenced_body(Delim::Bracket, 6),
         style: None,
         font: Some(Font::Bold),
@@ -3150,6 +3152,7 @@ fn limits_nodes_do_not_enlarge_their_base() {
     // `\overset` is ordinary material: neither grows.
     let cases = lay(Node::Limits(Box::new(Limits {
         base: Node::Styled(Box::new(Styled {
+            size: None,
             body: Node::text("lim"),
             style: None,
             font: None,
@@ -3210,6 +3213,7 @@ fn limits_align_inside_the_widest_part() {
 #[test]
 fn styled_overrides_style_font_and_class() {
     let boxes = lay(Node::Styled(Box::new(Styled {
+        size: None,
         body: Node::variable('x'),
         style: Some(MathStyle::Script),
         font: Some(Font::Bold),
@@ -3222,6 +3226,7 @@ fn styled_overrides_style_font_and_class() {
     let plain = lay(Node::row([inner(), Node::variable('n')]));
     let overridden = lay(Node::row([
         Node::Styled(Box::new(Styled {
+            size: None,
             body: inner(),
             style: None,
             font: None,
@@ -3603,4 +3608,120 @@ fn a_short_grown_fence_draws_its_base_glyph_stretched() {
     close(open.x, 0.0);
     // The stretched glyph covers exactly the material, like an assembled one does.
     close(laid.height() + laid.depth(), body.height() + body.depth());
+}
+
+/// A character wrapped in a size class and a recorded size, as the style commands produce.
+fn sized(style: Option<MathStyle>, size: Option<Size>) -> LBox {
+    lay(Node::Styled(Box::new(Styled {
+        body: Node::variable('x'),
+        style,
+        font: None,
+        class: None,
+        size,
+    })))
+}
+
+#[test]
+fn a_size_class_sets_the_points_a_character_is_drawn_at() {
+    close(glyph(&sized(Some(MathStyle::User1), None), 'x').size, 7.5);
+    close(glyph(&sized(Some(MathStyle::Symbol), None), 'x').size, 15.0);
+    close(
+        glyph(&sized(Some(MathStyle::SubSymbol), None), 'x').size,
+        10.0,
+    );
+}
+
+#[test]
+fn a_recorded_delta_moves_the_size_of_its_class() {
+    // One point above the subscript size at this style, 7 points at a 12 point full size.
+    let laid = sized(Some(MathStyle::Script), Some(Size::delta(1.0)));
+    close(glyph(&laid, 'x').size, script_size() + 1.0);
+}
+
+#[test]
+fn a_recorded_point_size_replaces_the_class() {
+    let laid = sized(Some(MathStyle::Script), Some(Size::points(14.0)));
+    close(glyph(&laid, 'x').size, 14.0);
+}
+
+#[test]
+fn a_user_style_draws_in_the_face_its_slot_names() {
+    let mut style = style();
+    style.fonts.user1 = Font::Bold;
+    let math = Math::new(Node::Char(mt_core::Char {
+        ch: 'x',
+        class: Class::Ord,
+        font: Font::Italic,
+        style_ref: Some(StyleRef::User1),
+    }));
+    let laid = layout(&math, &ApproxMetrics, &style);
+    assert_eq!(glyph(&laid, 'x').font, Font::Bold);
+}
+
+#[test]
+fn a_script_class_steps_the_slots_inside_it_down() {
+    let sup = lay(Node::Styled(Box::new(Styled {
+        body: Node::Scripts(Box::new(Scripts {
+            base: Node::variable('x'),
+            sub: None,
+            sup: Some(Node::variable('y')),
+        })),
+        style: Some(MathStyle::Script),
+        font: None,
+        class: None,
+        size: None,
+    })));
+    close(glyph(&sup, 'x').size, script_size());
+    close(glyph(&sup, 'y').size, script_script_size());
+}
+
+#[test]
+fn a_script_class_sets_the_arguments_of_a_template_at_its_level() {
+    let laid = lay(Node::Styled(Box::new(Styled {
+        body: Node::Frac(Box::new(Frac {
+            num: Node::variable('a'),
+            den: Node::variable('b'),
+            kind: FracKind::Bar,
+        })),
+        style: Some(MathStyle::Script),
+        font: None,
+        class: None,
+        size: None,
+    })));
+    close(glyph(&laid, 'a').size, script_size());
+    close(glyph(&laid, 'b').size, script_size());
+}
+
+#[test]
+fn a_symbol_class_steps_its_scripts_to_the_subscript() {
+    let laid = lay(Node::Styled(Box::new(Styled {
+        body: Node::Scripts(Box::new(Scripts {
+            base: Node::variable('x'),
+            sub: None,
+            sup: Some(Node::variable('y')),
+        })),
+        style: Some(MathStyle::Symbol),
+        font: None,
+        class: None,
+        size: None,
+    })));
+    close(glyph(&laid, 'x').size, 15.0);
+    close(glyph(&laid, 'y').size, script_size());
+}
+
+#[test]
+fn a_sub_symbol_class_steps_its_scripts_to_the_sub_subscript() {
+    let laid = lay(Node::Styled(Box::new(Styled {
+        body: Node::Scripts(Box::new(Scripts {
+            base: Node::variable('x'),
+            sub: None,
+            sup: Some(Node::variable('y')),
+        })),
+        style: Some(MathStyle::SubSymbol),
+        font: None,
+        class: None,
+        size: None,
+    })));
+    close(glyph(&laid, 'x').size, 10.0);
+    close(glyph(&laid, 'y').size, script_script_size());
 }

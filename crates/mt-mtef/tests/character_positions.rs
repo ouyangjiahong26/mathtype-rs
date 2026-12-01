@@ -12,11 +12,21 @@ use mt_mtef::{parse_bare, read, write_bare};
 const FRAKTUR: &[u8] = include_bytes!("data/euclid-fraktur.bin");
 
 fn single(ch: char, class: Class, font: Font) -> Node {
-    Node::row([Node::Char(Char { ch, class, font })])
+    Node::row([Node::Char(Char {
+        ch,
+        class,
+        font,
+        style_ref: None,
+    })])
 }
 
 fn record(ch: char, class: Class, font: Font) -> Vec<u8> {
-    write_bare(&Math::new(Node::Char(Char { ch, class, font })))
+    write_bare(&Math::new(Node::Char(Char {
+        ch,
+        class,
+        font,
+        style_ref: None,
+    })))
 }
 
 fn holds(bytes: &[u8], record: &[u8]) -> bool {
@@ -237,11 +247,13 @@ fn each_letter_face_a_letterlike_symbol_falls_back_to_is_declared() {
     // in the order the characters appear, so a missing declaration would point at the wrong face.
     let math = Math::new(Node::row([
         Node::Char(Char {
+            style_ref: None,
             ch: 'A',
             class: Class::Ord,
             font: Font::Script,
         }),
         Node::Char(Char {
+            style_ref: None,
             ch: 'C',
             class: Class::Ord,
             font: Font::Fraktur,
@@ -344,11 +356,13 @@ fn colon_equals_is_written_as_the_colon_and_equal_glyphs() {
         parse_bare(&bytes).expect("the written stream reads").body,
         Node::row([
             Node::Char(Char {
+                style_ref: None,
                 ch: ':',
                 class: Class::Rel,
                 font: Font::Upright,
             }),
             Node::Char(Char {
+                style_ref: None,
                 ch: '=',
                 class: Class::Rel,
                 font: Font::Upright,
@@ -387,11 +401,13 @@ fn colon_equals_in_a_face_without_a_standard_typeface_declares_it() {
         parse_bare(&bytes).expect("the written stream reads").body,
         Node::row([
             Node::Char(Char {
+                style_ref: None,
                 ch: ':',
                 class: Class::Rel,
                 font: Font::SansSerif,
             }),
             Node::Char(Char {
+                style_ref: None,
                 ch: '=',
                 class: Class::Rel,
                 font: Font::SansSerif,
@@ -434,6 +450,7 @@ fn an_embellished_colon_equals_writes_the_colon_with_its_embellishment() {
     let math = Math::new(Node::Accent(Box::new(Accent {
         kind: AccentKind::Hat,
         base: Node::Char(Char {
+            style_ref: None,
             ch: '\u{2254}',
             class: Class::Rel,
             font: Font::Upright,

@@ -28,7 +28,7 @@
 //! | `0x06` | embellishment | [`mt_core::Node::Accent`] over the character it follows |
 //! | `0x07` | ruler | skipped |
 //! | `0x08` | font style definition | the face an explicit typeface names |
-//! | `0x09`–`0x0E` | sizes | the size preset of the equation, or skipped inside a slot |
+//! | `0x09`–`0x0E` | sizes | a size class or a recorded size, on the equation or on the material in a slot |
 //! | `0x0F`, `0x10` | colour and colour definition | skipped |
 //! | `0x11`, `0x13` | font and encoding definitions | [`Header::fonts`], [`Header::encodings`] |
 //! | `0x12` | equation preferences | [`Header::preferences`] |
@@ -158,14 +158,21 @@
 //!   as an absent slot.
 //! * A row holding a single item is written as that item, because the format has no way to tell
 //!   a wrapped item from a bare one.
-//! * The size preset of the equation is written as a size record; the text preset has no record
-//!   of its own and reads back as the full preset.
-//! * The tree carries no type size per slot, so the size records inside templates are not read
-//!   back into it. The writer derives them from the nesting instead: a script slot is set one
-//!   preset below its surroundings, a limits template sets its limits one preset below the base,
-//!   and a large operator draws its glyph at the symbol size. A record after the template returns
-//!   the surrounding list to its own size. Writing therefore reproduces the records MathType 7
-//!   writes, and the round trip stays byte-exact.
+//! * The size class of the equation is written as a size record; the text class has no record of
+//!   its own and reads back as the full class.
+//! * A [`mt_core::Styled`] that records a class or a size is written as the general size record,
+//!   and the material after it returns to the size nesting implies. The reader takes a general
+//!   record with a delta or an explicit point size, and the large-delta form, as a recorded size
+//!   on the material that follows it in the same line. The shortcut records, and a general record
+//!   with no delta, are the sizes the writer derives from nesting: a script slot is set one class
+//!   below its surroundings, a limits template sets its limits one class below the base, and a
+//!   large operator draws its glyph at the symbol size. Those records return the material to the
+//!   size its position implies and record nothing, so a stream MathType wrote reads and writes
+//!   back byte-exact.
+//! * A character in a user style carries the typeface of that style's slot (9 and 10) rather than
+//!   a face. The reader keeps the style on the character and writes the same typeface back, so a
+//!   stream with such characters also survives the round trip byte-exact. The face the slot holds
+//!   at read time is not recorded on the character.
 //!
 //! A doubled bar template reads as [`mt_core::AccentKind::Line`] and writes back as one, and a
 //! hat, arc or point accent carries the glyph it draws, so the accent kinds this crate cannot
@@ -415,7 +422,8 @@ pub struct Report {
     /// equation.
     pub records: usize,
     /// Records read whose contents were dropped: records for later versions, rulers, colours,
-    /// size records inside a slot, and embellishments with no accent to map to.
+    /// size records that only restate the size nesting implies, and embellishments with no
+    /// accent to map to.
     pub skipped: usize,
 }
 

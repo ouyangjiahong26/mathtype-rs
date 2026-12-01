@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use mt_core::faces::{SYMBOL_RADICAL, is_integral_sign};
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Sqrt, Styled, TextRun, is_cjk,
+    MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Size, Sqrt, Styled, TextRun, is_cjk,
 };
 
 use crate::constants::*;
@@ -74,6 +74,10 @@ struct Ctx<'a> {
     /// Size factor applied on top of the nesting level, used to draw a large operator's own glyph
     /// at display size while its scripts stay at script size.
     scale: f64,
+    /// Points the material at this level is set at, when a size class or an explicit size named
+    /// them. It applies to the material at this level only: nested slots take their own
+    /// positional size, the way typesizes work, and a level change drops it.
+    own_size: Option<f64>,
     /// Set while row anchors are being recorded.
     tracking: Option<Tracking<'a>>,
 }
@@ -96,6 +100,7 @@ impl<'a> Ctx<'a> {
     fn at_level(&self, level: u8) -> Self {
         Self {
             level,
+            own_size: None,
             ..self.clone()
         }
     }
@@ -168,7 +173,10 @@ impl<'a> Ctx<'a> {
 
     /// Font size in points at this nesting level and scale.
     fn size(&self) -> f64 {
-        self.style.size_at(self.level) * self.scale
+        match self.own_size {
+            Some(size) => size,
+            None => self.style.size_at(self.level) * self.scale,
+        }
     }
 
     /// `units` em expressed in points at this nesting level.
@@ -225,10 +233,12 @@ fn layout_tree(
     style: &LayoutStyle,
     recorder: Option<&Recorder>,
 ) -> Laid {
+    let (level, own_size) = start_of(math.style, style);
     let ctx = Ctx {
         metrics,
         style,
-        level: style.level.max(level_of(math.style)),
+        level: style.level.max(level),
+        own_size,
         cramped: style.cramped,
         font_override: None,
         scale: 1.0,
@@ -253,13 +263,33 @@ fn top_level(laid: Laid) -> Box {
     }
 }
 
-/// Nesting level implied by an author-visible size preset.
+/// The level a size class moves its material to.
+///
+/// The level is the one whose `smaller()` step the writer takes for the slots inside the class:
+/// full size, the symbol class and the user classes step to the subscript, the subscript and
+/// the sub-symbol step to the sub-subscript.
 fn level_of(style: MathStyle) -> u8 {
     match style {
-        MathStyle::Full | MathStyle::Text => 0,
-        MathStyle::Script => 1,
+        MathStyle::Full
+        | MathStyle::Text
+        | MathStyle::Symbol
+        | MathStyle::User1
+        | MathStyle::User2 => 0,
+        MathStyle::Script | MathStyle::SubSymbol => 1,
         MathStyle::ScriptScript => 2,
     }
+}
+
+/// Nesting level and own size an equation starts at, from its size class.
+///
+/// Every class fixes the level its material sits at. The ones that name a size rather than a
+/// position also set the points of the top-level material directly.
+fn start_of(style: MathStyle, layout: &LayoutStyle) -> (u8, Option<f64>) {
+    let size = match style {
+        MathStyle::Full | MathStyle::Text | MathStyle::Script | MathStyle::ScriptScript => None,
+        other => Some(layout.tier_size(other)),
+    };
+    (level_of(style), size)
 }
 
 /// Lay out one node with its origin at `(ox, oy)`.
@@ -638,11 +668,16 @@ fn glyph_leaf_at_least(ch: char, font: Font, ctx: &Ctx, ox: f64, oy: f64, min_ex
 }
 
 fn layout_char(character: Char, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
-    let font = ctx.font_override.unwrap_or_else(|| {
-        ctx.style
-            .fonts
-            .resolve(character.ch, character.class, character.font)
-    });
+    let font = ctx
+        .font_override
+        .unwrap_or_else(|| match character.style_ref {
+            // A user style names a slot rather than a face, so the preset decides how it draws.
+            Some(style) => ctx.style.fonts.resolve_ref(style),
+            None => ctx
+                .style
+                .fonts
+                .resolve(character.ch, character.class, character.font),
+        });
     // A parallel sign is drawn by MathType's expansion face as a prepared glyph taller than the
     // plain character, so the character keeps that floor even on its own.
     let min_extent = if is_double_bar_ch(character.ch) {
@@ -1213,6 +1248,7 @@ fn layout_slash_frac(frac: &Frac, ctx: &Ctx, ox: f64, oy: f64, stacked: bool) ->
     let denominator = layout_node(&frac.den, &denominator_ctx, 0.0, 0.0);
     let slash = layout_char(
         Char {
+            style_ref: None,
             ch: '/',
             class: Class::Ord,
             font: Font::Upright,
@@ -2111,6 +2147,7 @@ fn recorded(ctx: &Ctx, lay: impl FnOnce(&Ctx) -> Laid) -> (Laid, Vec<RowAnchor>)
         metrics: ctx.metrics,
         style: ctx.style,
         level: ctx.level,
+        own_size: ctx.own_size,
         cramped: ctx.cramped,
         font_override: ctx.font_override,
         scale: ctx.scale,
@@ -2217,9 +2254,9 @@ fn merged_line_anchor(
 ) -> RowAnchor {
     let mut offsets = vec![f64::NAN; row_len + 1];
     for (start, len, x, anchor) in parts {
-        for i in 0..*len {
-            if let Some(offset) = offsets.get_mut(start + i) {
-                *offset = x + anchor.offsets[i] - origin.0;
+        for (index, carried) in anchor.offsets.iter().enumerate().take(*len) {
+            if let Some(offset) = offsets.get_mut(start + index) {
+                *offset = x + carried - origin.0;
             }
         }
         if let Some(offset) = offsets.get_mut(*start + *len) {
@@ -2614,8 +2651,25 @@ fn accent_glyph(kind: AccentKind) -> Option<char> {
 
 fn layout_styled(styled: &Styled, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let mut child = ctx.clone();
+    // A class fixes the level its material sits at, so the slots inside it step down the ladder
+    // as usual; a class that names a size also fixes the points at this level, and a recorded
+    // size adjusts or replaces them.
     if let Some(style) = styled.style {
         child.level = level_of(style);
+        child.own_size = None;
+    }
+    let base = match styled.style {
+        Some(style) => ctx.style.tier_size(style),
+        None => ctx.size(),
+    };
+    let size = match styled.size {
+        Some(Size::Delta(delta)) => Some(base + f64::from(delta) / 32.0),
+        Some(Size::Points(points)) => Some(f64::from(points) / 32.0),
+        None if styled.style.is_some() => Some(base),
+        None => None,
+    };
+    if let Some(size) = size.filter(|size| *size > 0.0) {
+        child.own_size = Some(size);
     }
     if let Some(font) = styled.font {
         child.font_override = Some(font);
