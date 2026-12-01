@@ -56,6 +56,19 @@ impl PaletteItem {
         }
     }
 
+    /// A letter drawn in a specific face, for entries that stand for a styled letter.
+    ///
+    /// The tree keeps the plain letter plus the face, the pair the MTEF reader produces from
+    /// MathType's letterlike characters, so a panel entry that saved the character itself would
+    /// insert a different node than reopening the equation does.
+    pub const fn letter(ch: char, font: Font) -> Self {
+        PaletteItem::Symbol {
+            ch,
+            class: class_of_char(ch),
+            font,
+        }
+    }
+
     /// A short human-readable description, used as the tooltip.
     pub fn label(self) -> String {
         match self {
@@ -334,21 +347,21 @@ static PALETTES: [Palette; 17] = [
             &[
                 PaletteItem::symbol('\u{2202}'),
                 PaletteItem::symbol('\u{2118}'),
-                PaletteItem::symbol('\u{2111}'),
-                PaletteItem::symbol('\u{211C}'),
+                PaletteItem::letter('I', Font::Fraktur),
+                PaletteItem::letter('R', Font::Fraktur),
                 PaletteItem::symbol('\u{2135}'),
                 PaletteItem::symbol('\u{210F}'),
             ],
             &[
                 PaletteItem::symbol('\u{019B}'),
                 PaletteItem::symbol('\u{2113}'),
-                PaletteItem::symbol('\u{211D}'),
-                PaletteItem::symbol('\u{2124}'),
-                PaletteItem::symbol('\u{2102}'),
-                PaletteItem::symbol('\u{211A}'),
+                PaletteItem::letter('R', Font::DoubleStruck),
+                PaletteItem::letter('Z', Font::DoubleStruck),
+                PaletteItem::letter('C', Font::DoubleStruck),
+                PaletteItem::letter('Q', Font::DoubleStruck),
             ],
             &[
-                PaletteItem::symbol('\u{2115}'),
+                PaletteItem::letter('N', Font::DoubleStruck),
                 PaletteItem::symbol('\u{221E}'),
                 PaletteItem::symbol('\u{03A9}'),
                 PaletteItem::symbol('\u{2127}'),
@@ -1304,5 +1317,51 @@ mod tests {
         assert_eq!(PaletteItem::Space(Space::ZeroWidth).label(), "0/18 space");
         assert_eq!(PaletteItem::Space(Space::OnePoint).label(), "1 pt space");
         assert_eq!(PaletteItem::Align.label(), "alignment mark");
+    }
+
+    #[test]
+    fn the_misc_panel_inserts_styled_letters_as_letters_with_a_face() {
+        // MathType saves ℝ and its siblings as letterlike characters in the extra face. The
+        // tree keeps the plain letter plus the face, so the panel entries insert that pair,
+        // the same one the MTEF reader produces from a saved equation.
+        let misc = palettes()
+            .iter()
+            .find(|palette| palette.name == "杂项")
+            .expect("the misc panel");
+        let items: Vec<PaletteItem> = misc
+            .columns
+            .iter()
+            .flat_map(|column| column.iter().copied())
+            .collect();
+        for (letterlike, letter, font) in [
+            ('\u{211D}', 'R', Font::DoubleStruck),
+            ('\u{2124}', 'Z', Font::DoubleStruck),
+            ('\u{2102}', 'C', Font::DoubleStruck),
+            ('\u{211A}', 'Q', Font::DoubleStruck),
+            ('\u{2115}', 'N', Font::DoubleStruck),
+            ('\u{2111}', 'I', Font::Fraktur),
+            ('\u{211C}', 'R', Font::Fraktur),
+        ] {
+            assert_eq!(
+                mt_core::faces::extra_letter(letterlike),
+                Some((letter, font)),
+                "{letterlike} 的字面符号映射"
+            );
+            assert!(
+                items.contains(&PaletteItem::Symbol {
+                    ch: letter,
+                    class: Class::Ord,
+                    font,
+                }),
+                "{letterlike} 应以 {letter} 加 {font:?} 插入"
+            );
+            assert!(
+                !items.iter().any(|item| matches!(
+                    item,
+                    PaletteItem::Symbol { ch, font: Font::Upright, .. } if *ch == letterlike
+                )),
+                "{letterlike} 不应再以正体字面符号插入"
+            );
+        }
     }
 }

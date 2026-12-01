@@ -30,7 +30,9 @@ use eframe::egui::{
 };
 use mt_core::{Class, Font, MathStyle, Side, StyleRef, VerticalAlign};
 use mt_edit::{Cursor, Editor, Palette, PaletteItem, PaletteKind, category_palettes, palettes};
-use mt_layout::{Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors};
+use mt_layout::{
+    Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors, math_variant,
+};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
 use mt_render::{RenderOptions, image_bounds, render as render_image};
 use mt_style_preset::StylePreset;
@@ -1256,18 +1258,9 @@ enum PointerPhase {
     Click,
 }
 
-/// Font choices offered in the style panel, with their toolbar labels.
-const FONT_CHOICES: [(Font, &str); 6] = [
-    (Font::Italic, "变量体"),
-    (Font::Upright, "正体"),
-    (Font::Bold, "粗体"),
-    (Font::BoldItalic, "粗斜体"),
-    (Font::Script, "花体"),
-    (Font::SansSerif, "无衬线"),
-];
-
-/// Faces the insert-symbol dialog browses (manual 6.9, 8.4.13), named the way the glossary names
-/// them. A face this machine has no font for is left out of the dropdown.
+/// Faces the editor offers (manual 6.9, 8.4.13 and 8.4.22), named the way the glossary names
+/// them: the style slot and explicit face pickers list every one, the insert-symbol dialog
+/// browses them.
 const FACE_CHOICES: [(Font, &str); 27] = [
     (Font::Italic, "变量体"),
     (Font::Upright, "正体"),
@@ -2989,9 +2982,12 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(label);
                 egui::ComboBox::from_id_salt(format!("style-slot-{slot}"))
-                    .selected_text(font_name(current))
+                    .selected_text(face_name(current))
                     .show_ui(ui, |ui| {
-                        for (font, name) in FONT_CHOICES {
+                        for (font, name) in FACE_CHOICES {
+                            if !slot_face(font) {
+                                continue;
+                            }
                             if ui.selectable_label(current == font, name).clicked() {
                                 self.set_slot_font(slot, font);
                             }
@@ -3032,11 +3028,20 @@ impl App {
     fn define_other_style_page(&mut self, ui: &mut egui::Ui) {
         ui.label("给选区或下一次键入换字体，不经过样式槽。");
         let shown = current_font(&self.editor);
-        for (font, name) in FONT_CHOICES {
-            if ui.selectable_label(shown == font, name).clicked() {
-                self.dirty |= apply_font_choice(&mut self.editor, font);
-            }
-        }
+        let columns = 3;
+        egui::Grid::new("other-style-faces")
+            .num_columns(columns)
+            .spacing([12.0, 3.0])
+            .show(ui, |ui| {
+                for (index, (font, name)) in FACE_CHOICES.into_iter().enumerate() {
+                    if ui.selectable_label(shown == font, name).clicked() {
+                        self.dirty |= apply_font_choice(&mut self.editor, font);
+                    }
+                    if index % columns == columns - 1 {
+                        ui.end_row();
+                    }
+                }
+            });
     }
 
     /// The default line spacing the row holding the caret lays out with, in points.
@@ -4882,6 +4887,12 @@ fn draw_small_bar_contents(
     }
 }
 
+/// The character a palette preview draws for an entry: the styled variant when the entry names
+/// a face.
+fn palette_glyph(ch: char, font: Font) -> char {
+    math_variant(ch, font)
+}
+
 fn draw_palette_item(
     painter: &egui::Painter,
     cell: egui::Rect,
@@ -4894,9 +4905,15 @@ fn draw_palette_item(
     let center = cell.center();
     let math_font = |size: f64| FontId::new(size as f32, FontFamily::Name(MATH_FAMILY.into()));
     match item {
-        PaletteItem::Symbol { ch, .. } => {
+        PaletteItem::Symbol { ch, font, .. } => {
             let size = f64::from(cell.height()) * 0.62;
-            painter.text(center, Align2::CENTER_CENTER, ch, math_font(size), color);
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                palette_glyph(ch, font),
+                math_font(size),
+                color,
+            );
         }
         PaletteItem::Template(template) => {
             let math = mt_core::Math::new(template.build().0);
@@ -5472,12 +5489,13 @@ fn font_style(font: Font) -> StyleItem {
     }
 }
 
-fn font_name(font: Font) -> &'static str {
-    FONT_CHOICES
-        .iter()
-        .find(|(f, _)| *f == font)
-        .map(|(_, name)| *name)
-        .unwrap_or("其他字体")
+/// Whether a preset can name `font` as a style slot.
+///
+/// Fences and the Euclid faces are named by an equation stream, not by a preset. A slot that
+/// held one would be written back as the standard face of its weight and slant, so the style
+/// editor does not offer them.
+fn slot_face(font: Font) -> bool {
+    mt_style_preset::font_of_name(mt_style_preset::font_name(font)) == Some(font)
 }
 
 /// One-line preset summary for the side panel.
@@ -5497,7 +5515,7 @@ fn preset_status(preset: &StylePreset) -> String {
         preset.sizes.symbol,
         preset.sizes.user1,
         preset.sizes.user2,
-        font_name(preset.styles.variable),
+        face_name(preset.styles.variable),
         alignment
     )
 }
@@ -7828,13 +7846,15 @@ mod toolbar_tests {
     use super::*;
 
     /// Run one frame of the define dialog.
-    fn dialog_frame(ctx: &egui::Context, app: &mut App) {
+    fn dialog_frame(ctx: &egui::Context, app: &mut App) -> Vec<egui::epaint::ClippedShape> {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
             ..Default::default()
         };
         let output = ctx.run_ui(input, |ui| app.show_define_dialog(ui.ctx()));
+        let shapes = output.shapes.clone();
         output.drop_without_applying_deltas();
+        shapes
     }
 
     /// Run one frame of the Format menu with `events` fed to the pointer, answering the shapes
@@ -9575,6 +9595,132 @@ mod toolbar_tests {
         assert!(
             cells.iter().all(|rect| screen_rect.contains_rect(*rect)),
             "大档下分类条格子完整落在默认窗口内"
+        );
+    }
+
+    #[test]
+    fn the_face_table_names_every_face() {
+        for (font, name) in FACE_CHOICES {
+            assert_eq!(face_name(font), name, "{font:?} 的名称");
+        }
+        assert_eq!(face_name(Font::DoubleStruck), "双线体");
+        assert_eq!(face_name(Font::Fraktur), "哥特体");
+        assert_eq!(face_name(Font::BoldScript), "花体粗体");
+        assert_eq!(face_name(Font::Monospace), "等宽");
+        assert_eq!(face_name(Font::SansSerifBoldItalic), "无衬线粗斜体");
+    }
+
+    #[test]
+    fn the_other_style_page_records_the_chosen_face() {
+        let mut app = headless_app();
+        app.editor.insert_char('R');
+        app.editor.select_to(Cursor::start());
+        assert!(apply_font_choice(&mut app.editor, Font::DoubleStruck));
+        assert_eq!(current_font(&app.editor), Font::DoubleStruck);
+    }
+
+    #[test]
+    fn a_style_slot_takes_the_chosen_face() {
+        let mut app = headless_app();
+        app.set_slot_font(7, Font::DoubleStruck);
+        app.apply_style_item(StyleItem::User1);
+        app.editor.insert_char('R');
+        assert_eq!(app.style.fonts.user1, Font::DoubleStruck);
+        assert_eq!(
+            app.style.fonts.resolve_ref(StyleRef::User1),
+            Font::DoubleStruck
+        );
+    }
+
+    #[test]
+    fn the_style_slots_offer_only_faces_a_preset_can_name() {
+        let offered: Vec<Font> = FACE_CHOICES
+            .into_iter()
+            .map(|(font, _)| font)
+            .filter(|font| slot_face(*font))
+            .collect();
+        assert!(offered.contains(&Font::DoubleStruck));
+        assert!(offered.contains(&Font::Fraktur));
+        assert!(!offered.contains(&Font::Fences));
+        assert!(!offered.contains(&Font::EuclidExtra));
+        for font in offered {
+            assert_eq!(
+                mt_style_preset::font_of_name(mt_style_preset::font_name(font)),
+                Some(font),
+                "{font:?} 不能由预置命名"
+            );
+        }
+    }
+
+    #[test]
+    fn the_other_style_page_shows_every_face_inside_the_window() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.define = Some(DefineTab::OtherStyle);
+        dialog_frame(&ctx, &mut app);
+        let shapes = dialog_frame(&ctx, &mut app);
+        for (_, name) in FACE_CHOICES {
+            let center = label_center(&shapes, name).unwrap_or_else(|| panic!("{name} 没有画出来"));
+            assert!(
+                center.x >= 0.0 && center.x <= 900.0 && center.y >= 0.0 && center.y <= 600.0,
+                "{name} 落在窗口外：{center:?}"
+            );
+        }
+    }
+
+    /// Open the miscellaneous symbol panel and answer the frame that paints its grid.
+    fn open_misc_palette(ctx: &egui::Context, app: &mut App) -> Vec<egui::epaint::ClippedShape> {
+        settle(ctx, app);
+        let shapes = frame(ctx, app, vec![]);
+        let preview = text_rects(&shapes, |text| text == "\u{2118}")
+            .first()
+            .map(|(_, rect)| rect.center())
+            .expect("the misc button previews ℘");
+        let button = palette_button_rect(ctx, preview).expect("the preview sits in its button");
+        click(ctx, app, button.center());
+        assert!(
+            egui::Popup::is_any_open(ctx),
+            "the misc button opens its grid"
+        );
+        frame(ctx, app, vec![])
+    }
+
+    #[test]
+    fn the_misc_palette_grid_draws_the_styled_letters() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let shapes = open_misc_palette(&ctx, &mut app);
+        for glyph in [
+            '\u{211D}', '\u{2124}', '\u{2102}', '\u{211A}', '\u{2115}', '\u{2111}', '\u{211C}',
+        ] {
+            let expected = glyph.to_string();
+            assert!(
+                !text_rects(&shapes, |text| text == expected.as_str()).is_empty(),
+                "弹窗格子画出 {expected}"
+            );
+        }
+        assert!(
+            text_rects(&shapes, |text| text == "R").is_empty(),
+            "双线体与哥特体的 R 不画成普通字母"
+        );
+    }
+
+    #[test]
+    fn the_misc_palette_entry_inserts_the_letter_in_its_face() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let shapes = open_misc_palette(&ctx, &mut app);
+        let cell = text_rects(&shapes, |text| text == "\u{211D}")
+            .first()
+            .map(|(_, rect)| rect.center())
+            .expect("the grid draws the blackboard-bold R");
+        click(&ctx, &mut app, cell);
+        let body = &app.editor.math().body;
+        assert!(
+            matches!(body, mt_core::Node::Row(row)
+                if matches!(row.as_slice(), [mt_core::Node::Char(c)]
+                    if c.ch == 'R' && c.class == Class::Ord && c.font == Font::DoubleStruck)),
+            "面板插入字母加字面：{body:?}"
         );
     }
 }
