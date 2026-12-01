@@ -3,3 +3,7 @@
 /.mcp.json
 __pycache__/
 /apps/libreoffice-addin/dist/
+
+# 预览字体，从本机的 Windows 与 MathType 安装取，许可不允许入库，目录里只提交说明
+/ci/fonts/*
+!/ci/fonts/README.md

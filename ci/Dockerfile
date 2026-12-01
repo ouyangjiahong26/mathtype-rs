@@ -21,3 +21,31 @@ RUN sed -i 's|http://deb.debian.org/debian-security|https://mirrors.aliyun.com/d
 # Writer 读 OMML 需要 libreoffice-math，缺了公式会降级成纯文本。
 RUN soffice --version \
     && dpkg-query -W libreoffice-writer libreoffice-draw libreoffice-math
+
+# 预览字体：正版 Times New Roman、Arial、Courier New、Symbol、MT Extra 与宋体，
+# 供字形对照图与其它预览产物使用。这些字体的许可不允许随仓库分发，构建时从
+# ci/fonts/ 复制，该目录不入版本库，文件来源见 ci/README.md。
+COPY ci/fonts/ /usr/share/fonts/truetype/mathtype/
+# fc-match 找不到家族或样式时返回替代字体并以 0 退出，所以逐项比较解析出的
+# 文件路径。基准字体、斜体、粗体、粗斜体各查一次，缺哪个文件就让构建失败。
+RUN fc-cache -f \
+    && for pair in \
+         "Times New Roman:style=Regular:times.ttf" \
+         "Times New Roman:style=Italic:timesi.ttf" \
+         "Times New Roman:style=Bold:timesbd.ttf" \
+         "Times New Roman:style=Bold Italic:timesbi.ttf" \
+         "Arial:style=Regular:arial.ttf" \
+         "Arial:style=Italic:ariali.ttf" \
+         "Arial:style=Bold:arialbd.ttf" \
+         "Arial:style=Bold Italic:arialbi.ttf" \
+         "Courier New:cour.ttf" \
+         "Symbol:symbol.ttf" \
+         "MT Extra:mtextra.ttf" \
+         "SimSun:simsun.ttc" \
+       ; do \
+         face="${pair%:*}"; \
+         file="${pair##*:}"; \
+         resolved=$(fc-match -f "%{file}" "$face"); \
+         test "$resolved" = "/usr/share/fonts/truetype/mathtype/$file" \
+           || { echo "missing preview face: $face resolved to $resolved, expected $file" >&2; exit 1; }; \
+       done
