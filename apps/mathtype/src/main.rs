@@ -4571,6 +4571,53 @@ fn the_default_category_is_a_middle_tab() {
     assert_eq!(categories[crate::DEFAULT_CATEGORY + 1].name, "几何");
 }
 
+/// The Greek letters the panels offer: the Greek grid and the statistics palette.
+#[test]
+fn the_palette_greek_letters_draw_the_glyph_typing_draws() {
+    let metrics = FaceMetrics::load();
+    let faces = metrics.faces();
+    let is_greek = |ch: char| matches!(ch as u32, 0x391..=0x3A9 | 0x3B1..=0x3C9 | 0x3D1 | 0x3D2 | 0x3D5 | 0x3D6);
+    let resolved = |editor: &Editor| {
+        let math = editor.math();
+        let Some(mt_core::Node::Row(row)) = math.node_at(&mt_core::Path::root()) else {
+            panic!("the editor holds no root row");
+        };
+        let mt_core::Node::Char(ch) = &row[0] else {
+            panic!("the inserted node is not a character: {:?}", row[0]);
+        };
+        faces
+            .glyph(ch.ch, ch.font)
+            .map(|(face, glyph)| (face as *const _, glyph))
+    };
+    let mut checked = 0;
+    for palette in palettes().iter().chain(category_palettes().iter()) {
+        if !matches!(palette.name, "小写希腊" | "大写希腊" | "统计" | "三角") {
+            continue;
+        }
+        for column in palette.columns {
+            for item in *column {
+                let PaletteItem::Symbol { ch, class, font } = item else {
+                    continue;
+                };
+                if !is_greek(*ch) {
+                    continue;
+                }
+                let mut grid = Editor::new();
+                grid.insert_symbol(*ch, *class, *font);
+                let mut typed = Editor::new();
+                typed.insert_char(*ch);
+                assert_eq!(
+                    resolved(&grid),
+                    resolved(&typed),
+                    "{ch} from the panel must draw what typing draws"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 56, "the panels offer 56 Greek letters");
+}
+
 /// Helpers shared by the tests that drive the editor's panels frame by frame.
 #[cfg(test)]
 mod test_support {
