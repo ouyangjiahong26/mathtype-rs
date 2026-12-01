@@ -21,9 +21,11 @@ MathType 的功能面与文档互通能力。
 | 路径 (path) | 从根到某节点所经过的槽位下标序列 | `mt_core::Path` |
 | 原子类 (atom class) | 决定相邻项间距的类别：Ord/Op/Bin/Rel/Open/Close/Punct/Inner | `mt_core::Class` |
 | 定界符内侧间距 (delimiter space) | 以字符形式出现的开括号、闭括号与括号内材料之间留的间距。MathType 的间距表给 5% em，预览在 Open 之后与 Close 之前留出这段距离。括号外侧仍贴着前一个原子，闭括号之后的标点也不加间距。样式预设的 `delimiter-space` 整体调整这一项 | `mt_layout::constants::DELIMITER_SPACE`、`mt_layout::Spacing` |
-| 对齐点 (alignment point) | 多行公式行内决定分列位置的标记。MTEF 写成 marker 面的 0xEF00 字符记录，OMML 写成 `<m:aln/>` 空 run，pandoc 把 `<m:eqArr>` 行内的文本 & 也作同一个意思。预览按它把 aligned 与 pile 的行切成左右交替对齐的列，行与行之间至少隔行的行距，行内墨迹更高时按上一行深度与下一行高度撑开，保持半个满尺寸的墨迹间隙 | `mt_core::Node::Align` |
+| 对齐点 (alignment point) | 多行公式行内决定分列位置的标记。MTEF 写成 marker 面的 0xEF00 字符记录，OMML 写成 `<m:aln/>` 空 run，pandoc 把 `<m:eqArr>` 行内的文本 & 也作同一个意思。预览按它把 aligned 与行栈的行切成左右交替对齐的列，行与行之间至少隔行的行距，行内墨迹更高时按上一行深度与下一行高度撑开，保持半个满尺寸的墨迹间隙 | `mt_core::Node::Align` |
 | 行距 (line spacing) | 相邻两行基线之间的距离，逐行可设，未设时取行的默认值，默认 150%。MathType 的行距对话框只改光标所在行，Define Spacing 改整条公式的默认值。MTEF 的行记录用绝对长度（1/32 磅）写这一行自己的行距，默认值在样式预设的 `line-spacing` 项，单位是 em。行内墨迹更高时按上一行深度、下一行高度、半个满尺寸的间隙撑开 | `mt_core::Matrix::line_spacings`、`mt_layout::Spacing::line_spacing` |
 | 矩阵行间距 (matrix row spacing) | 矩阵相邻行之间的间隔，与行距是两个独立参数，默认同为 150%。行栈用行距，矩阵与表格用这一项，样式预设的 `matrix-row-spacing` 项按 em 记 | `mt_layout::Spacing::matrix_row_spacing` |
+| 数学轴 (math axis) | 基线之上的一条水平线，运算符与分式线以它为垂直中线。距离按字面度量取，以 em 计，取不到时用 0.25 em。括号对齐与行栈对齐里的“数学轴”都指这条线 | `mt_layout::FontMetrics::axis_height`、`mt_render::metrics::FaceMetrics::axis_height` |
+| 行栈 (pile) | 若干行竖向堆叠、各行独立的构造，手册称“堆叠”，本仓库一律用“行栈”。公式树里是 `MatrixKind::Pile` 的矩阵，行内可放对齐点。MTEF 是 PILE 记录，LaTeX 读写 `gathered` 环境，MathML 用 `mt-pile` 标记 | `mt_core::MatrixKind::Pile`、`mt_edit::Template::Pile`、`mt-mtef`（PILE 记录）、`mt_tex::parse`（`gathered`）、`mt-mathml`（`mt-pile`） |
 | 行栈对齐 (stack alignment) | 行栈或矩阵整体与所在行的垂直关系，五档：顶线基线、中线基线、底线基线、垂直居中、数学轴对齐。界面只暴露前三档，后两档读入时保留、写回原值。MTEF 里是 PILE 记录与 MATRIX 记录的 valign 字节 | `mt_core::VerticalAlign`、`mt_core::Matrix::stack_align` |
 | 单元格对齐 (cell alignment) | 矩阵单元格内容在行内的垂直对齐，三档：顶、基线、底。与行栈对齐是两件事。MTEF 里是 MATRIX 记录的 v_just 字节 | `mt_core::Matrix::cell_align`、`mt_layout::layout` |
 | 列对齐 (column alignment) | 矩阵元素按列对齐的方式，五档：左、中、右、关系符、小数点，整表一个值。关系符一档实际对齐到行内任一关系符，与对齐点不是同一回事。MathType 当前版本不能逐列设，逐列规则只在 MathML 与 OMML 互通里出现，整表设值即清空 | `mt_core::Side`、`mt_core::Matrix::align` |
@@ -32,8 +34,10 @@ MathType 的功能面与文档互通能力。
 | 字体 (font) | 变量体、正体、粗体、粗斜体、无衬线四种、等宽、花体、花体粗体、哥特体、哥特体粗体、双线体等具体字面 | `mt_core::Font` |
 | 字号预设 (size preset) | 手册七档加本侧正文档共八项：全尺寸、正文、下标、二级下标、符号、符号下标、User 1、User 2。字符按档位身份记字号，改档位定义带动所有用到该档的字符 | `mt_core::MathStyle` |
 | 尺寸覆盖 (size override) | 字符在档位之外的尺寸调整。相对档位的磅值偏移由 Smaller、Larger 产生，复位即清掉。绝对磅值由 Other Size 产生，取代档位 | `mt_core::Styled` |
+| 微调 (nudging) | 按方向键移动选中项的显示位置。偏移记在被选项上，单位 1/32 磅，纵向分量向上为正，与公式自身的坐标方向一致。偏移只移动墨迹，不改变项在行内占的空间，再次微调在已有偏移上累加。界面每按一次移动画布上的一个屏幕像素，复位微调清掉所选项的偏移。MTEF 把偏移写在被选项自己的记录上 | `mt_core::Nudge`、`mt_core::Styled::nudge`、`mt_edit::Editor::nudge_selection`、`mt_edit::Editor::reset_nudge`、`mt_layout::layout`、`mt-mtef`、`apps/mathtype/src/main.rs` 的 `nudge_step` |
 | 字号表 (typesize table) | 公式的字号来源。MathType 默认全尺寸 12 pt、下标 7 pt、二级下标 5 pt、符号 18 pt、符号下标 12 pt，User 1 与 User 2 为全尺寸的 75% 与 150%。预览的脚本比例与大运算符字形比例取这张表，MTEF 的 `EQN_PREFS` 声明同一张表，两侧不各自维护比例 | `mt_layout::LayoutStyle`、`mt_mtef::Preferences` |
-| 光标 (cursor) | 所在行 + 行内插入位置 | `mt_edit::Cursor` |
+| 工厂设置 (factory settings) | MathType 出厂的公式偏好，是没有偏好文件时新公式的起点，“恢复工厂设置”把当前公式的偏好换回这一张表。字号表与识别的函数名列表各有自己的“恢复工厂”动作，只恢复各自那一项。它与内置的“默认”预设不是同一张表：“默认”是为本编辑器自己的默认调过的，工厂设置取 `StylePreset::default`。MTEF 流没有声明偏好时写出的是 `default_preferences` | `apps/mathtype/src/main.rs` 的 `factory_preset`、`factory_preferences`、`factory_sizes`，`apps/mathtype/src/settings.rs` 的 `factory_functions`，`mt_style_preset::StylePreset::default`、`mt_style_preset::builtins`、`mt_mtef::default_preferences` |
+| 光标 (cursor) | 所在行与行内的插入下标。手册称“插入点”（insertion point），本仓库一律用“光标”。布局为每行报告的各个插入位置的横坐标，下标与光标的插入下标一一对应 | `mt_edit::Cursor`、`mt_layout::RowAnchor` |
 | 面板 (palette) | 工具栏里成组的符号与模板条目 | `mt_edit::Palette` |
 | 符号面板 (symbol palette) | 手册 8.5.7 的十个面板：关系符、间距与省略号、装饰符、运算符、箭头、逻辑符、集合论、杂项、小写希腊、大写希腊。点一下插入一个原子，面板声明自己属于工具条第一行，装饰符这类带模板条目的面板也在符号行 | `mt_edit::PaletteKind` |
 | 模板面板 (template palette) | 手册 8.5.8 的面板，点一下插入带空槽的结构，排在工具条第二行 | `mt_edit::PaletteKind` |
@@ -45,6 +49,7 @@ MathType 的功能面与文档互通能力。
 | 显示全部 (Show All) | 画布上把显式空格与对齐点画成标记的开关，空格用灰色、对齐点用红色，取手册工作区偏好的默认色。标记只在画布上出现，导出、保存与打印都不带 | `apps/mathtype/src/main.rs` 的 `display_marks`、`draw_show_all` |
 | 嵌套视图 (Show Nesting) | 画布上给每个槽位行画灰色凹陷背景的开关，用来确认光标落在哪一层嵌套。布局只报告行的几何，槽位里只有一个节点时没有行，不画背景。背景只在画布上出现，导出不带 | `apps/mathtype/src/main.rs` 的 `draw_nesting` |
 | 标尺 (ruler) | 画布顶部按磅、英寸、厘米、派卡标注刻度，零刻度在公式左缘，刻度随画布倍率缩放，内部一律以磅计 | `apps/mathtype/src/main.rs` 的 `RulerUnit`、`ruler_ticks` |
+| 单位 (units) | 公式各层记长度用的单位并不统一。公式树的字号与微调用 1/32 磅的整数，布局结果以磅计，间距表以 em 计。MTEF 的尺寸字段带单位半字节（英寸、厘米、磅、派卡、百分比），界面标尺可选磅、英寸、厘米、派卡，样张版式可写厘米、磅、twips。跨层换算在各自的边界上做，不在公式树里混存 | `mt_core::Size`、`mt_core::Nudge`、`mt_layout::Box`、`mt_layout::Spacing`、`mt_mtef::Unit`、`mt_docx_layout::preset::Unit`、`apps/mathtype/src/main.rs` 的 `RulerUnit` |
 | 转换器 (translator) | 公式树与某外部格式之间的双向映射 | `mt-tex` / `mt-mathml` / `mt-omml` / `mt-mtef` |
 | 嵌入对象 (embedded object) | Word/WPS/LibreOffice 文档中以对象形式存的公式，带可重新编辑的数据流。Linux 宿主上落成 MathType 对象（`Equation.DSMT4`，数据为 OLE 复合文件），双击由加载项接管 | `mt-mtef` |
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS、LibreOffice）|
@@ -56,6 +61,7 @@ MathType 的功能面与文档互通能力。
 | 样式 (style) | 手册的功能样式：数学、文本、函数、变量、希腊符号、向量矩阵、User 1、User 2。数学样式不固定字体，按字符种类在变量、函数、数字、符号之间自动分派，其余样式各对应一个样式槽 | `mt_layout::StyleFonts` |
 | 样式槽 (style slot) | 每个功能样式使用的字体：文本、函数、变量、小写希腊、符号、向量、数字、User 1、User 2。大写希腊字母没有自己的槽位，按 TeX 与 MathType 的惯例用正体，只有树里显式要求粗体或斜体时才跟着走 | `mt_layout::StyleFonts` |
 | 样式引用 (style reference) | 字符记下的功能样式身份，只用于 User 1 与 User 2，使这两个样式跟随样式槽的重定义。其余样式由结构性字面表达，Other 用显式字面 | `mt_core` 公式树 |
+| 字符样式 (character style) | 一个字符呈现所依据的属性合称。本仓库没有单独的类型，由已有概念分层承担。字符自带字体、原子类与样式引用，功能样式经样式槽解出字体，字号靠字号预设与尺寸覆盖，整棵子树的统一覆盖记在 `Styled` 上。只作用于下一个字符的样式（希腊符号、向量矩阵、User 1、User 2）是一次性样式，不改光标处当前的样式 | `mt_core::Char`、`mt_core::Styled`、`mt_core::StyleRef`、`mt_core::Font`、`mt_edit::OneShot` |
 | 数学字母变体 (math variant) | 字母在某种字面下的 Unicode 数学字母数字区码位。花体、双线体、哥特体由 MathType 的 Euclid 字母面按字形名取字形，没有字母面时由主字体按同一码位取字形，其余字面先还原成基础字母，再从正文字体取字形 | `mt_layout::math_variant`、`mt_render::metrics::Faces` |
 | 字母面 (letter face) | 数学字母变体对应的 MathType 字体文件。花体指 Script，花体粗体指 BoldScript，两者用 Euclid Math One。哥特体指 Fraktur，哥特体粗体指 BoldFraktur，两者用 Euclid Fraktur。双线体指 DoubleStruck，用 Euclid Math Two。运行时从 `MATHTYPE_RS_FONT_DIR` 读取，不进入发布包 | `mt_render::metrics::Faces` |
 | 符号面 (symbol face) | MathType 用来画运算符、关系符、大运算符与部分普通符号的 Symbol 字体面。字符按 Adobe Symbol 编码的位置取字形，写 MTEF 时把这个位置写进字符记录。两个 phi 的位置按字体画出的字形取，与 Adobe Glyph List 给这两个位置的名字相反，`ϕ` 在 0x66，`φ` 在 0x6A。U+2223 `∣` 在编码里没有自身位置，取同形的 `bar` 的 0x7C。写 MTEF 与预览共用同一份判定，预览不按公式树里的字体选面 | `mt_core::faces` |
@@ -74,6 +80,7 @@ MathType 的功能面与文档互通能力。
 | 横线重音 (rule accent) | 画成水平线的重音。单横线是 `AccentKind::Bar`，MTEF 用上横线模板 variation 0（在上）或下横线模板 variation 0（在下），OMML 的 `m:bar` 与 U+00AF、U+0304、U+0305、U+203E 都归到它。双横线是 `AccentKind::Line`，MTEF 用 variation 1，标记语言里用 U+033F 表示。预览按种类画一条或两条横线 | `mt_core::AccentKind`、`mt_mtef::tables`、`mt_layout::layout` |
 | 帽线 (hat accent) | 画成两笔细线的重音。窄帽是 `AccentKind::Hat`，宽帽是 `AccentKind::WideHat`。MTEF 里单字符的帽线写成 embellishment 9，跨多个字符的写成帽线模板 selector 33，写在基座下方用 selector 12。MathType 不取字面的抑扬符，预览画两笔线段组成的尖角：墨迹宽 0.44 em、高 0.18 em、每笔粗细 0.04 em，墨迹与基座隔一个重音间隙。窄帽宽度固定，宽帽只横向拉伸到覆盖基座，笔画粗细与墨迹高度不变 | `mt_core::AccentKind`、`mt_mtef::tables`、`mt_layout::constants`、`mt_layout::layout` |
 | 公式库 (formula library) | 用户数据目录下可检索、可插入的命名公式集 | `apps/mathtype/src/library.rs` |
+| 剪贴板 (clipboard) | 与系统剪贴板互通公式。复制与剪切同时提供 MTEF 字节、含 MathML 与 OMML 的 HTML、LaTeX 纯文本、PNG 位图四种格式，设置里的剪贴板格式选择写哪几种，默认全选。粘贴按 MTEF、制表符分隔的纯文本表格、HTML、纯文本的顺序降级取用，表格成矩阵，位图不进公式树。“复制为”只把一种格式的源码作为文本放上剪贴板 | `apps/mathtype/src/clipboard.rs`、`apps/mathtype/src/settings.rs` 的 `ClipboardFormats`、`apps/mathtype/src/main.rs` 的 `copy`、`cut`、`paste`、`copy_as` |
 | 行间公式 (display equation) | 独占一段、居中排布的公式，与内联公式相对，两者由 `mt_core::Math::inline` 区分。加载项命令「行间公式」插入这种形态，「右编号公式」「左编号公式」是带编号的行间公式。不用「显示公式」作命令名：中文里首先是动词，会被读成把已有公式展示出来，与「编辑公式」混淆 | `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin` |
 | 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，更新字段即重排。Word 里是 SEQ 域：域码分两条路径，加载项按 `label_field_codes` 插真实域，公式计数域自行递增；文档级 XML 先写隐藏索引 `SEQ MTEqn \h`，可见域用 `\c` 重复该计数；`mathtype docx` 的版式阶段用后者，按预设的样式与起始值编号，`\tag` 保留为字面编号。Writer 里是 `MTEqn` 编号范围字段（ADR 0006），样式（`plain`、`chapter`、`section`）与起始值存进文档的用户定义属性，按章、按节复位由字段主控的章节级别配合文档的章节编号规则完成 | `mt-numbering`、`mt-docx-layout`、`apps/libreoffice-addin` |
 | 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零。版式阶段把复位写进 MathType 公式节，加载项写纯复位域段落 | `mt-numbering` |
