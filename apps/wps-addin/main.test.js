@@ -281,6 +281,53 @@ test('reports an unreachable bridge when the request never gets a status', async
   assert.match(host.state.alerts[0], /mathtype-rs --serve 8760/);
 });
 
+// The install scripts swap the quoted placeholder for the platform they install
+// on. Replacing the quoted form is the contract the scripts rely on, so the test
+// does the same replacement.
+function installedFor(platform) {
+  const placeholder = "'__MATHTYPE_RS_BRIDGE_PLATFORM__'";
+  assert.strictEqual(source.split(placeholder).length - 1, 1, 'main.js carries exactly one bridge platform placeholder');
+  return source.replace(placeholder, "'" + platform + "'");
+}
+
+function unreachableMessage(context) {
+  return context.bridgeUnreachableMessage('网络错误');
+}
+
+test('an unstamped source copy explains how the bridge starts on both platforms', () => {
+  const host = makeHost();
+  const context = load(host, () => ({ network: true }));
+  const message = unreachableMessage(context);
+
+  assert.match(message, /HKCU/);
+  assert.match(message, /MathTypeRsBridge/);
+  assert.match(message, /mathtype-rs-bridge\.service/);
+  assert.match(message, /mathtype-rs --serve 8760/);
+  assert.match(message, /详细信息：网络错误/);
+});
+
+test('a Windows install names its Run entry and how to query it', () => {
+  const host = makeHost();
+  const context = load(host, () => ({ network: true }), installedFor('windows'));
+  const message = unreachableMessage(context);
+
+  assert.match(message, /HKCU 的 Run 键 MathTypeRsBridge/);
+  assert.match(message, /Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' MathTypeRsBridge/);
+  assert.match(message, /mathtype-rs --serve 8760/);
+  assert.doesNotMatch(message, /systemctl/);
+});
+
+test('a Linux install names its systemd unit and how to check it', () => {
+  const host = makeHost();
+  const context = load(host, () => ({ network: true }), installedFor('linux'));
+  const message = unreachableMessage(context);
+
+  assert.match(message, /systemd 用户单元 mathtype-rs-bridge\.service/);
+  assert.match(message, /systemctl --user status mathtype-rs-bridge/);
+  assert.match(message, /mathtype-rs --serve 8760/);
+  assert.doesNotMatch(message, /MathTypeRsBridge/);
+});
+
 test('tells the user which file to open when the document cannot be reopened after a failure', async () => {
   const host = makeHost();
   host.app.Documents.Open = () => {

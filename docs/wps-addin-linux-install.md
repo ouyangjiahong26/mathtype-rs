@@ -35,7 +35,7 @@ apps/wps-addin/install-linux.sh
 1. 把 `ribbon.xml`、`main.js`、`images/`、`index.html` 写入 `~/.local/share/Kingsoft/wps/jsaddons/` 下的两个目录：`MathTypeRs_<版本>/` 与 `MathTypeRs_/`。前者是带版本号的目录，后者是 WPS 按加载项名解析的目录。`<版本>` 取仓库根 `Cargo.toml` 的 `[workspace.package] version`。
 2. 把版本号写进两份 `main.js`，让加载项的“检查转换服务”弹窗能报出版本。
 3. 在 `publish.xml` 里增加本加载项的 `jspluginonline` 条目，指向 `http://127.0.0.1:3890/`。其它加载项的条目原样保留。清单已存在但无法解析时脚本停止，不覆盖。
-4. 写入并启用两个 systemd 用户单元，开机登录后自动运行：
+4. 写入并启用两个 systemd 用户单元，开机登录后自动运行，见下面“转换桥怎么起来”：
    - `mathtype-rs-bridge.service`：转换桥，监听 `127.0.0.1:8760`。
    - `mathtype-rs-wps-addin.service`：提供加载项文件的静态服务，监听 `127.0.0.1:3890`。
 
@@ -43,6 +43,29 @@ apps/wps-addin/install-linux.sh
 
 - `--binary PATH`：指定 `mathtype-rs` 可执行文件，不在默认位置时使用。默认先找发布包布局下的 `mathtype-rs`（与 `apps/` 同级），再找仓库检出的 `target/release/mathtype-rs`。
 - `--version VERSION`：覆盖从 `Cargo.toml` 读到的版本。三个来源的优先顺序与 Windows 侧的 `version.ps1` 一致：显式参数、仓库根 `Cargo.toml` 的 `[workspace.package] version`、同目录的 `VERSION` 标记。发布包不带 `Cargo.toml`，打包脚本写入的 `VERSION` 与同包可执行文件版本一致，所以从发布包安装时不必传此参数。
+
+## 转换桥怎么起来
+
+Linux 上的加载项同样不能启动进程，转换桥由 systemd 用户单元常驻：
+
+- `mathtype-rs-bridge.service` 监听 `127.0.0.1:8760`，安装脚本 `enable` 它，登录后自动运行。
+- 确认桥在应答：
+
+  ```bash
+  systemctl --user status mathtype-rs-bridge
+  ```
+
+  也可以打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。
+- 桥没在运行时先看日志，再手工运行进程排查：
+
+  ```bash
+  journalctl --user -u mathtype-rs-bridge
+  mathtype-rs --serve 8760
+  ```
+
+  端口被另一个进程占用时，先结束占用进程再启动服务。
+- 加载项的“检查转换服务”在桥不可达时提示这个单元名与上面这条 `systemctl` 命令，与本节一致。
+- 卸载脚本停止并删除两个单元，见下面“卸载”。
 
 ## 一次性授权
 
@@ -98,7 +121,7 @@ apps/wps-addin/uninstall-linux.sh
 
 ### 提示“无法连接本地转换服务”
 
-桥没有监听 `127.0.0.1:8760`。检查 `systemctl --user status mathtype-rs-bridge`。若桥被另一个进程占用端口而启动失败（日志里是 `Address already in use`），先结束占用进程再启动服务。LibreOffice 加载项也会按需拉起桥，它启动前先探活 `/health`，桥已存在就直接复用，两者可以共用同一个桥。
+桥没有监听 `127.0.0.1:8760`。先按弹窗里的 `systemctl --user status mathtype-rs-bridge` 看单元状态，日志用 `journalctl --user -u mathtype-rs-bridge`。若桥被另一个进程占用端口而启动失败（日志里是 `Address already in use`），先结束占用进程再启动服务。LibreOffice 加载项也会按需拉起桥，它启动前先探活 `/health`，桥已存在就直接复用，两者可以共用同一个桥。
 
 ### 双击公式提示“不能启动此对象的源应用程序”
 

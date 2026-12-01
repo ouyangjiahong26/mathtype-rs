@@ -21,6 +21,10 @@
 - 粘贴制表符分隔的多行文本时插入矩阵：至少两行、每行至少两列且各行列数一致才判为表格，Word 与 Excel 表格的 HTML 剪贴板不再抢在纯文本前面（#187）
 - WPS 打开并保存文档后会把公式对象再包一层 `package` 复合文件，公式流落在内层，原先只看顶层的读取路径找不到它，双击编辑报流头部错误。现在读写路径下钻到公式流实际所在的那一层，回写保留包装形态，超过四层的嵌套拒绝处理，输入不是复合文件时仍按裸流读取（#194）
 
+### 加载项
+
+- Windows 上安装 WPS 加载项后转换桥随登录自启：安装脚本在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `MathTypeRsBridge`，值指向安装时的 `mathtype-rs.exe` 并带 `--serve 8760`，卸载脚本删除它。加载项探活失败的提示按安装平台给出启动方式与查询命令：Linux 是 systemd 用户单元 `mathtype-rs-bridge.service` 与 `systemctl --user status`，Windows 是上面这条 Run 项。三个加载项的安装文档各补一节“转换桥怎么起来”，Word 加载项新增安装文档（#195）
+
 ### 升级须知
 
 - `mt_core::MathStyle` 增加 `Symbol`、`SubSymbol`、`User1`、`User2`，`mt_core::Styled` 增加 `size`（相对档位的磅值偏移或绝对磅值，单位为 1/32 pt），`mt_core::Char` 增加 `style_ref`（样式引用），`mt_layout::StyleFonts` 增加 `user1`、`user2`。下游对这几个类型穷举匹配或按字段构造的地方要跟着改（#181）

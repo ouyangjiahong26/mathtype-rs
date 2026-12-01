@@ -1,0 +1,70 @@
+# Word 加载项安装、验证、卸载
+
+本文面向在 Windows 上使用 Word 的用户，说明如何安装、验证、卸载 `apps/word-addin` 提供的加载项。WPS 加载项的安装方式见 [wps-addin-install.md](wps-addin-install.md)，Linux 宿主见 [wps-addin-linux-install.md](wps-addin-linux-install.md)。
+
+加载项本身是 Word 的 COM 加载项，插入、编辑、复制、转换都在加载项进程内完成，编号经 `mathtype-rs number` 命令行完成。文档里的公式以嵌入对象落盘，双击激活由 `apps/ole-server` 提供。转换桥只用于「检查转换服务」报告状态，Word 的公式命令不依赖它。
+
+## 前提
+
+- Windows 上的 Word。
+- 已构建加载项：
+
+  ```powershell
+  cargo build -p mathtype-word-addin --release
+  ```
+
+- 公式对象服务器已注册，双击公式对象要它。在管理员 PowerShell 里运行 `apps\ole-server\install.ps1`，细节见脚本开头的说明与 `apps\ole-server\verify.ps1`。
+
+## 安装
+
+在仓库根目录执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File apps\word-addin\install.ps1
+```
+
+脚本全部写在当前用户下，不需要管理员权限：
+
+- `HKCU\Software\Classes\MathTypeRs.Addin\CLSID`：ProgID 到类标识的映射。
+- `HKCU\Software\Classes\CLSID\{8F6C2B41-5A7D-4E93-B0C1-2D4E6F8A9B3C}\InprocServer32`：加载项 DLL 的路径，`ThreadingModel` 为 `Both`。
+- `HKCU\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin`：Word 的加载项清单，`LoadBehavior` 为 3，即启动 Word 时加载并连接。
+- `target\release\images\`：把 `apps\wps-addin\images\` 下共用的 PNG 图标转成 24 位 BMP，透明像素涂成品红，供功能区的 `getImage` 回调读取。
+- 清掉 Word 禁用项列表里本加载项的旧记录，它只会在上一次加载失败后出现。
+
+脚本默认注册 `release` 构建，注册 `debug` 构建时传 `-Configuration debug`。加载项 DLL 不在 `target\<配置>\` 下时脚本停止并提示先构建。
+
+## 转换桥怎么起来
+
+Word 加载项的公式命令在进程内完成，不依赖转换桥。「检查转换服务」报告两件事：公式对象服务器是否注册，转换桥是否在 `127.0.0.1:8760` 应答。
+
+桥本身这样起来：
+
+- Windows 上安装 WPS 加载项时，安装脚本写入登录自启动项 `MathTypeRsBridge`，位置是 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，登录后启动桥，见 [wps-addin-install.md](wps-addin-install.md) 的“转换桥怎么起来”一节。只装 Word 加载项时没有这条自启动项，需要时手工运行：
+
+  ```powershell
+  mathtype-rs --serve 8760
+  ```
+
+- 确认桥在应答：打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。Word 的「检查转换服务」也会报告同一个结果。
+- 桥没有运行不影响插入、编辑与转换，只在需要它时重新启动即可。
+
+## 验证
+
+仓库自带 `apps\word-addin\verify.ps1`，一条命令完成构建、注册、驱动一个隐藏的 Word、逐条检查命令、注销。检查内容包括：
+
+- `cargo build -p mathtype-word-addin --release` 成功且没有警告。
+- Word 认到 `MathTypeRs.Addin`，`COMAddIns(...).Connect` 为 `true`，功能区标记可读。
+- 选中 `\frac{a}{b}` 后「转为公式」在文档里留下一个公式，「转为 LaTeX」把公式换回文档文字。
+- 智能切换与导出 PNG 可用。
+
+运行前关闭所有 Word 窗口，脚本发现已有 Word 进程时停止，因为加载项只在 Word 启动时加载。输出 `PASS` 即全部通过，失败时打印卡住的那一步。脚本最后会注销加载项并关闭 Word，失败时也清理。
+
+## 卸载
+
+执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File apps\word-addin\uninstall.ps1
+```
+
+脚本删除安装时写入的三个注册表键，其它加载项与 Word 的设置原样保留。加载项 DLL 与 `images\` 目录不删除，重新安装时复用。卸载后重启 Word，功能区不再出现 `MathType-rs` 选项卡。

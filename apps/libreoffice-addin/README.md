@@ -8,9 +8,14 @@ LibreOffice Writer 里插入、编辑与转换 mathtype-rs 公式的扩展。加
 - Python 脚本支持：Debian/Ubuntu 装 `python3-uno` 与 `libreoffice-script-provider-python`
 - `mathtype-rs` 可执行文件在 PATH 中（应用自带命令行与回环 HTTP，见 `apps/mathtype`）。构建产物可以链进 `~/.local/bin`：`ln -s <仓库>/target/debug/mathtype-rs ~/.local/bin/`
 
-## 桥的生命周期
+## 转换桥怎么起来
 
-桥（`mathtype-rs --serve 8760`）由扩展按需启动：第一次插入或编辑公式时自动拉起，之后复用；空闲 15 分钟自动退出。无需手动常驻一个后台进程。找不到可执行文件时，命令会给出安装提示；也可以用环境变量 `MATHTYPE_RS_BRIDGE` 指向可执行文件。
+桥（`mathtype-rs --serve 8760`）由扩展按需启动，不需要自启动项：
+
+- 第一次插入或编辑公式时，扩展先探活 `/health`，桥不在就拉起一个，之后复用，空闲 15 分钟自动退出，不留下常驻进程。
+- 确认桥在应答：点「服务」组的「检查转换服务」，或打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。
+- 桥没起来时先确认 `mathtype-rs` 在 `PATH` 中（终端执行 `command -v mathtype-rs` 应有输出），或用环境变量 `MATHTYPE_RS_BRIDGE` 指向可执行文件。也可以手工运行 `mathtype-rs --serve 8760` 排查。
+- 与 WPS 加载项共用同一个桥：Linux 上由 systemd 用户单元常驻，Windows 上由登录自启动项拉起，已有桥时直接复用。
 
 ## 安装
 
