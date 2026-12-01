@@ -5,7 +5,7 @@
 //! the writer cannot drift apart. A character's atom class and whether MathType draws it from
 //! the Symbol face are shared with the preview, so they live in [`mt_core::faces`].
 
-use mt_core::{AccentKind, Class, Delim, Font, MathStyle, Side, Space, StyleRef};
+use mt_core::{AccentKind, Class, Delim, Font, MathStyle, Side, Space, StyleRef, VerticalAlign};
 
 use crate::Unit;
 
@@ -636,6 +636,8 @@ pub(crate) fn side_of(value: u8) -> Side {
     match value {
         1 => Side::Left,
         3 => Side::Right,
+        4 => Side::AtRelation,
+        5 => Side::AtDecimal,
         _ => Side::Center,
     }
 }
@@ -645,7 +647,31 @@ pub(crate) fn side_value(side: Side) -> u8 {
     match side {
         Side::Left => 1,
         Side::Right => 3,
+        Side::AtRelation => 4,
+        Side::AtDecimal => 5,
         Side::Center => 2,
+    }
+}
+
+/// Vertical alignment from an MTEF alignment value.
+pub(crate) fn vertical_of(value: u8) -> VerticalAlign {
+    match value {
+        0 => VerticalAlign::Top,
+        2 => VerticalAlign::Bottom,
+        3 => VerticalAlign::Centered,
+        4 => VerticalAlign::Axis,
+        _ => VerticalAlign::Center,
+    }
+}
+
+/// MTEF alignment value for a vertical alignment.
+pub(crate) fn vertical_value(align: VerticalAlign) -> u8 {
+    match align {
+        VerticalAlign::Top => 0,
+        VerticalAlign::Center => 1,
+        VerticalAlign::Bottom => 2,
+        VerticalAlign::Centered => 3,
+        VerticalAlign::Axis => 4,
     }
 }
 

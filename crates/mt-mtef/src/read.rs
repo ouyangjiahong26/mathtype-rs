@@ -5,7 +5,7 @@
 
 use mt_core::{
     Accent, BigOp, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math, MathStyle, Matrix,
-    MatrixKind, Node, Row, Scripts, Side, Size, Sqrt, Styled,
+    MatrixKind, Node, Row, Scripts, Side, Size, Sqrt, Styled, VerticalAlign,
 };
 
 use crate::tables::*;
@@ -953,6 +953,7 @@ impl<'a> Parser<'a> {
                 kind: MatrixKind::LongDivision,
                 align: Side::Center,
                 columns: Vec::new(),
+                stack_align: VerticalAlign::Center,
                 rules: false,
             }))]),
             // Scripts: the base is the neighbouring record, the slots are sub then superscript.
@@ -1001,7 +1002,7 @@ impl<'a> Parser<'a> {
             self.reader.nudge()?;
         }
         let horizontal = self.reader.u8()?;
-        let _vertical = self.reader.u8()?;
+        let vertical = self.reader.u8()?;
         if options & OPT_LP_RULER != 0 {
             self.ruler()?;
             self.report.records += 1;
@@ -1014,6 +1015,7 @@ impl<'a> Parser<'a> {
             kind: MatrixKind::Pile,
             align: side_of(horizontal),
             columns: Vec::new(),
+            stack_align: vertical_of(vertical),
             rules: false,
         }))]))
     }
@@ -1055,7 +1057,7 @@ impl<'a> Parser<'a> {
         if options & OPT_NUDGE != 0 {
             self.reader.nudge()?;
         }
-        let _vertical = self.reader.u8()?;
+        let vertical = self.reader.u8()?;
         let horizontal = self.reader.u8()?;
         let _column_vertical = self.reader.u8()?;
         let row_count = usize::from(self.reader.u8()?);
@@ -1076,6 +1078,7 @@ impl<'a> Parser<'a> {
             kind,
             align: side_of(horizontal),
             columns: Vec::new(),
+            stack_align: vertical_of(vertical),
             rules,
         }))]))
     }

@@ -73,7 +73,9 @@ mod write;
 pub use parse::parse;
 pub use write::{write, write_paragraph};
 
-use mt_core::{AccentKind, Class, Convention, Delim, Font, Side, Space, class_of_char_with};
+use mt_core::{
+    AccentKind, Class, Convention, Delim, Font, Side, Space, VerticalAlign, class_of_char_with,
+};
 
 /// The Office Math namespace URI, declared by the writers.
 pub const NAMESPACE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
@@ -415,6 +417,27 @@ pub(crate) fn side_name(side: Side) -> &'static str {
         Side::Center => "center",
         Side::Left => "left",
         Side::Right => "right",
+        // Office Math justifies a column left, centred or right only.
+        Side::AtRelation | Side::AtDecimal => "center",
+    }
+}
+
+/// How a table sits on its line, as Office Math writes it.
+pub(crate) fn base_jc_name(align: VerticalAlign) -> &'static str {
+    match align {
+        VerticalAlign::Top => "top",
+        VerticalAlign::Bottom => "bottom",
+        VerticalAlign::Center | VerticalAlign::Centered | VerticalAlign::Axis => "center",
+    }
+}
+
+/// Inverse of [`base_jc_name`].
+pub(crate) fn base_jc_of_name(name: &str) -> Option<VerticalAlign> {
+    match name.trim() {
+        "top" => Some(VerticalAlign::Top),
+        "bottom" => Some(VerticalAlign::Bottom),
+        "center" => Some(VerticalAlign::Center),
+        _ => None,
     }
 }
 

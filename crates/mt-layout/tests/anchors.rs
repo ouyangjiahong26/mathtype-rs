@@ -1,7 +1,7 @@
 //! Caret geometry tests: the row anchors `layout_with_anchors` reports.
 
 use mt_core::{
-    Class, Delim, Frac, FracKind, Math, Matrix, MatrixKind, Node, Path, Scripts, Space, Sqrt,
+    Class, Delim, Frac, FracKind, Math, Matrix, MatrixKind, Node, Path, Scripts, Side, Space, Sqrt,
 };
 use mt_layout::{
     ApproxMetrics, Box as LBox, LayoutStyle, RowAnchor, constants as c, layout, layout_with_anchors,
@@ -162,6 +162,37 @@ fn matrix_cells_are_addressed_row_major() {
     // Each empty cell still draws a placeholder, but reports its single insertion point.
     let empty = anchor(&anchors, &Path::root().child(1));
     assert_eq!(empty.offsets, vec![0.0]);
+}
+
+#[test]
+fn a_relation_aligned_table_still_reports_every_cell_row() {
+    let mut matrix = Matrix::empty(2, 1);
+    matrix.kind = MatrixKind::Array;
+    matrix.delims = Some((Delim::None, Delim::None));
+    matrix.align = Side::AtRelation;
+    matrix.rows[0][0] = Node::row([
+        Node::variable('a'),
+        Node::symbol('=', Class::Rel),
+        Node::variable('b'),
+    ]);
+    matrix.rows[1][0] = Node::row([
+        Node::variable('x'),
+        Node::symbol('=', Class::Rel),
+        Node::variable('n'),
+    ]);
+    let math = Math::new(Node::Matrix(Box::new(matrix)));
+    let (_, anchors) = layout_with_anchors(&math, &ApproxMetrics, &style());
+
+    // The cell row is what the caret addresses, so each split cell reports the insertion points of
+    // the row it was cut from, not one anchor per half.
+    for cell in 0..2 {
+        let row = anchor(&anchors, &Path::root().child(cell));
+        assert_eq!(
+            row.offsets.len(),
+            4,
+            "three items leave four insertion points"
+        );
+    }
 }
 
 #[test]

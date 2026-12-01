@@ -9,6 +9,7 @@
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
     MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    VerticalAlign,
 };
 use mt_mtef::{parse, parse_bare, write, write_bare};
 
@@ -97,6 +98,7 @@ fn table(
         kind,
         align,
         columns: Vec::new(),
+        stack_align: VerticalAlign::Center,
         rules,
     }))
 }
@@ -1373,6 +1375,8 @@ fn a_matrix_carries_math_types_vertical_alignment() {
         (Side::Center, 0x02),
         (Side::Left, 0x01),
         (Side::Right, 0x03),
+        (Side::AtRelation, 0x04),
+        (Side::AtDecimal, 0x05),
     ] {
         let math = Math::new(table(
             vec![vec![
@@ -1438,6 +1442,38 @@ fn a_pile_carries_math_types_vertical_alignment() {
 }
 
 #[test]
+fn a_table_carries_every_vertical_alignment() {
+    for (align, vertical) in [
+        (VerticalAlign::Top, 0x00),
+        (VerticalAlign::Center, 0x01),
+        (VerticalAlign::Bottom, 0x02),
+        (VerticalAlign::Centered, 0x03),
+        (VerticalAlign::Axis, 0x04),
+    ] {
+        let mut pile = Matrix::empty(2, 1);
+        pile.kind = MatrixKind::Pile;
+        pile.rows[0][0] = Node::variable('a');
+        pile.rows[1][0] = Node::variable('b');
+        pile.stack_align = align;
+        let bytes = write_bare(&Math::new(Node::Matrix(Box::new(pile))));
+        let record = [0x04, 0x00, 0x02, vertical];
+        assert!(holds(&bytes, &record), "a pile: {align:?}: {bytes:02x?}");
+    }
+
+    let mut matrix = Matrix::empty(1, 2);
+    matrix.rows[0][0] = Node::variable('a');
+    matrix.rows[0][1] = Node::variable('b');
+    matrix.delims = Some((Delim::None, Delim::None));
+    matrix.stack_align = VerticalAlign::Bottom;
+    let bytes = write_bare(&Math::new(Node::Matrix(Box::new(matrix))));
+    let record = [0x05, 0x00, 0x02, 0x02, 0x01, 0x01, 0x02];
+    assert!(
+        holds(&bytes, &record),
+        "a table's vertical alignment: {bytes:02x?}"
+    );
+}
+
+#[test]
 fn the_reported_state_vector_is_a_pile_with_centred_rows() {
     // Pandoc puts the gathered environment in OMML as a plain one-column m:m, so the outer
     // node is a Matrix. The inner row vectors are one-row matrices.
@@ -1455,6 +1491,7 @@ fn the_reported_state_vector_is_a_pile_with_centred_rows() {
             kind: MatrixKind::Matrix,
             align: Side::Center,
             columns: Vec::new(),
+            stack_align: VerticalAlign::Center,
             rules: false,
         }))
     };
@@ -1464,6 +1501,7 @@ fn the_reported_state_vector_is_a_pile_with_centred_rows() {
         kind: MatrixKind::Matrix,
         align: Side::Center,
         columns: Vec::new(),
+        stack_align: VerticalAlign::Center,
         rules: false,
     })));
     let bytes = write_bare(&math);

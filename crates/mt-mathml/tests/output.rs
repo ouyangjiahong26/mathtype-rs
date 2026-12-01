@@ -1,7 +1,8 @@
 //! Output fixtures: namespace declarations and escaping in what `write` emits.
 
 use mt_core::{
-    Char, Class, Delim, Fence, Font, Frac, FracKind, Math, MathStyle, Node, Scripts, Sqrt, TextRun,
+    Char, Class, Delim, Fence, Font, Frac, FracKind, Math, MathStyle, Matrix, Node, Scripts, Sqrt,
+    TextRun,
 };
 use mt_mathml::{parse, write};
 
@@ -198,5 +199,55 @@ fn a_size_class_mathml_cannot_spell_writes_at_full_size() {
             !output.contains("scriptlevel=\"1\"") && !output.contains("scriptlevel=\"2\""),
             "{style:?} must not pose as a script: {output}"
         );
+    }
+}
+
+#[test]
+fn a_table_carries_its_vertical_alignment_both_ways() {
+    use mt_core::VerticalAlign;
+    for (align, spelled) in [
+        (VerticalAlign::Top, "top"),
+        (VerticalAlign::Center, "baseline"),
+        (VerticalAlign::Bottom, "bottom"),
+        (VerticalAlign::Centered, "center"),
+        (VerticalAlign::Axis, "axis"),
+    ] {
+        let mut matrix = Matrix::empty(1, 1);
+        matrix.rows[0][0] = Node::row([Node::variable('x')]);
+        matrix.stack_align = align;
+        let equation = Math::new(Node::Matrix(Box::new(matrix)));
+        let document = write(&equation);
+        assert!(
+            document.contains(&format!("align=\"{spelled}\"")),
+            "{align:?}: {document}"
+        );
+        assert_eq!(parse(&document).unwrap().body, equation.body, "{align:?}");
+    }
+}
+
+#[test]
+fn a_relation_or_decimal_column_writes_a_centred_column() {
+    use mt_core::Side;
+    for align in [Side::AtRelation, Side::AtDecimal] {
+        let mut matrix = Matrix::empty(1, 2);
+        matrix.rows[0][0] = Node::variable('a');
+        matrix.rows[0][1] = Node::variable('b');
+        matrix.delims = Some((Delim::None, Delim::None));
+        matrix.align = align;
+        let equation = Math::new(Node::Matrix(Box::new(matrix)));
+        let document = write(&equation);
+        // MathML spells a column left, centred or right, so these two fall back to a centred
+        // column and read back that way.
+        assert!(document.contains("columnalign=\"center\""), "{document}");
+        let back = parse(&document).unwrap();
+        let matrix = match &back.body {
+            Node::Matrix(matrix) => matrix,
+            Node::Row(body) => match body.first() {
+                Some(Node::Matrix(matrix)) => matrix,
+                other => panic!("the equation reads as a table: {other:?}"),
+            },
+            other => panic!("the equation reads as a table: {other:?}"),
+        };
+        assert_eq!(matrix.align, Side::Center, "{align:?} falls back to centre");
     }
 }

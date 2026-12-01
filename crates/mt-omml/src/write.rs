@@ -1,7 +1,8 @@
 //! Writing Office Math from the equation tree.
 
 use crate::{
-    NAMESPACE, accent_char, delim_chars, font_properties, is_group_character, side_name, space_text,
+    NAMESPACE, accent_char, base_jc_name, delim_chars, font_properties, is_group_character,
+    side_name, space_text,
 };
 use mt_core::{
     Accent, AccentKind, Class, Delim, Font, FracKind, Math, Matrix, MatrixKind, Node, Scripts,
@@ -289,7 +290,7 @@ fn matrix_element(out: &mut String, matrix: &Matrix) {
         out.push_str("</m:eqArr>");
     } else {
         out.push_str("<m:m><m:mPr>");
-        valued(out, "m:baseJc", "center");
+        valued(out, "m:baseJc", base_jc_name(matrix.stack_align));
         let columns = matrix.col_count();
         if columns > 0 {
             out.push_str("<m:mcs>");

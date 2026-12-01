@@ -693,8 +693,8 @@ impl Writer<'_> {
             writer.out.push(TAG_PILE);
             writer.out.push(0);
             writer.out.push(side_value(matrix.align));
-            // MathType centres a pile on the baseline of the middle line.
-            writer.out.push(1);
+            // The vertical field says how the stack sits on the line that holds it.
+            writer.out.push(vertical_value(matrix.stack_align));
             // MathType sizes each alignment column over the lines that carry its alignment
             // point. A line without the point does not take part, so a short line leaves the
             // columns after its last point unsized. Pad every line to the widest line's count;
@@ -735,7 +735,7 @@ impl Writer<'_> {
         let mut out = vec![
             TAG_MATRIX,
             0,
-            1,
+            vertical_value(matrix.stack_align),
             side_value(matrix.align),
             1,
             matrix.row_count().min(255) as u8,
@@ -1514,6 +1514,7 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
             kind: matrix.kind,
             align: matrix.align,
             columns: matrix.columns.clone(),
+            stack_align: matrix.stack_align,
             rules: matrix.rules,
         })),
         Node::Accent(accent) => Node::Accent(Box::new(mt_core::Accent {

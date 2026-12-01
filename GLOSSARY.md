@@ -13,7 +13,7 @@ MathType 的功能面与文档互通能力。
 | 术语 | 含义 | 代码位置 |
 | --- | --- | --- |
 | 公式 (equation) | 一篇被排版的数学表达式，含一个根节点与字号预设 | `mt_core::Math` |
-| 内联公式 (inline equation) | 与正文同行的公式，随文字基线排布，不独立成段。加载项命令「内联公式」插入这种形态 | `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin` |
+| 内联公式 (inline equation) | 与正文同行的公式，随文字基线排布，不独立成段。公式自身的放置标记写进 MTEF 头部 equation options 的 bit 0。加载项命令「内联公式」只决定插入时对象在宿主文档里的位置，与这个标记各自独立 | `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin`；字段形状见 `docs/adr/0008-format-attributes-in-the-equation-tree.md`，尚未实现 |
 | 公式树 (equation tree) | 公式的树形表示：行、字符、模板 | `mt_core::Node` |
 | 行 (row) | 横向排列的一串项；空行即空槽位 | `mt_core::Node::Row` |
 | 槽位 (slot) | 模板按视觉顺序暴露的子位置，统一为整数下标 | `Node::slot` / `slot_count` |
@@ -22,7 +22,13 @@ MathType 的功能面与文档互通能力。
 | 原子类 (atom class) | 决定相邻项间距的类别：Ord/Op/Bin/Rel/Open/Close/Punct/Inner | `mt_core::Class` |
 | 定界符内侧间距 (delimiter space) | 以字符形式出现的开括号、闭括号与括号内材料之间留的间距。MathType 的间距表给 5% em，预览在 Open 之后与 Close 之前留出这段距离。括号外侧仍贴着前一个原子，闭括号之后的标点也不加间距。样式预设的 `delimiter-space` 整体调整这一项 | `mt_layout::constants::DELIMITER_SPACE`、`mt_layout::Spacing` |
 | 对齐点 (alignment point) | 多行公式行内决定分列位置的标记。MTEF 写成 marker 面的 0xEF00 字符记录，OMML 写成 `<m:aln/>` 空 run，pandoc 把 `<m:eqArr>` 行内的文本 & 也作同一个意思。预览按它把 aligned 与 pile 的行切成左右交替对齐的列，行与行之间至少隔 150% 的满尺寸基线距离，行内墨迹更高时按上一行深度与下一行高度撑开，保持半个满尺寸的墨迹间隙 | `mt_core::Node::Align` |
-| 矩阵行距 (matrix row spacing) | 矩阵与 aligned、pile 的相邻行至少隔 150% 满尺寸的基线距离，行内墨迹更高时按上一行深度、下一行高度与半个满尺寸的间隙撑开。MathType 的矩阵行间隔与行间隔默认值都是 150% | `mt_layout::constants::LINE_STACK_SPACING` |
+| 行距 (line spacing) | 相邻两行基线之间的距离，逐行可设，未设时取整条公式的默认值，默认 150%。MathType 的行距对话框只改选中行，Define Spacing 改整条公式的默认值。MTEF 的行记录用绝对长度（1/32 磅）写这一行自己的行距，默认值在间距表的 parmLINESPACE 项，单位是满尺寸百分比。行内墨迹更高时按上一行深度、下一行高度与半个满尺寸的间隙撑开 | `docs/adr/0008-format-attributes-in-the-equation-tree.md`，尚未实现 |
+| 矩阵行间距 (matrix row spacing) | 矩阵相邻行之间的间隔，与行距是两个独立参数，默认同为 150%，存于 MTEF 间距表的 parmMATRIXROW 项 | `docs/adr/0008-format-attributes-in-the-equation-tree.md`，尚未实现 |
+| 行栈对齐 (stack alignment) | 行栈或矩阵整体与所在行的垂直关系，五档：顶线基线、中线基线、底线基线、垂直居中、数学轴对齐。界面只暴露前三档，后两档读入时保留、写回原值。MTEF 里是 PILE 记录与 MATRIX 记录的 valign 字节 | `mt_core::VerticalAlign`、`mt_core::Matrix::stack_align` |
+| 单元格对齐 (cell alignment) | 矩阵单元格内容在行内的垂直对齐，三档：顶、基线、底。与行栈对齐是两件事。MTEF 里是 MATRIX 记录的 v_just 字节 | `docs/adr/0008-format-attributes-in-the-equation-tree.md`，尚未实现 |
+| 列对齐 (column alignment) | 矩阵元素按列对齐的方式，五档：左、中、右、关系符、小数点，整表一个值。关系符一档实际对齐到行内任一关系符，与对齐点不是同一回事。MathType 当前版本不能逐列设，逐列规则只在 MathML 与 OMML 互通里出现，整表设值即清空 | `mt_core::Side`、`mt_core::Matrix::align` |
+| 括号对齐 (fence alignment) | 定界符与所在行的垂直关系，三档：括号居中到数学轴而内容数学轴对齐所在行，括号居中到内容而内容数学轴对齐所在行，括号与内容都居中。MTEF 里是 fence 模板的 template-specific options 字节 | `docs/adr/0008-format-attributes-in-the-equation-tree.md`，尚未实现 |
+| 分隔线 (partition line) | 矩阵单元格之间的线，每条边界单独设样式：无、实线、虚线、点线。MTEF 的矩阵记录按行边界与列边界各存一组两位值 | `docs/adr/0008-format-attributes-in-the-equation-tree.md`，尚未实现 |
 | 字体 (font) | 变量体、正体、粗体、花体、双线体等具体字面 | `mt_core::Font` |
 | 字号预设 (size preset) | 手册七档加本侧正文档共八项：全尺寸、正文、下标、二级下标、符号、符号下标、User 1、User 2。字符按档位身份记字号，改档位定义带动所有用到该档的字符 | `mt_core::MathStyle` |
 | 尺寸覆盖 (size override) | 字符在档位之外的尺寸调整。相对档位的磅值偏移由 Smaller、Larger 产生，复位即清掉。绝对磅值由 Other Size 产生，取代档位 | `mt_core::Styled` |
@@ -62,7 +68,7 @@ MathType 的功能面与文档互通能力。
 | 横线重音 (rule accent) | 画成水平线的重音。单横线是 `AccentKind::Bar`，MTEF 用上横线模板 variation 0（在上）或下横线模板 variation 0（在下），OMML 的 `m:bar` 与 U+00AF、U+0304、U+0305、U+203E 都归到它。双横线是 `AccentKind::Line`，MTEF 用 variation 1，标记语言里用 U+033F 表示。预览按种类画一条或两条横线 | `mt_core::AccentKind`、`mt_mtef::tables`、`mt_layout::layout` |
 | 帽线 (hat accent) | 画成两笔细线的重音。窄帽是 `AccentKind::Hat`，宽帽是 `AccentKind::WideHat`。MTEF 里单字符的帽线写成 embellishment 9，跨多个字符的写成帽线模板 selector 33，写在基座下方用 selector 12。MathType 不取字面的抑扬符，预览画两笔线段组成的尖角：墨迹宽 0.44 em、高 0.18 em、每笔粗细 0.04 em，墨迹与基座隔一个重音间隙。窄帽宽度固定，宽帽只横向拉伸到覆盖基座，笔画粗细与墨迹高度不变 | `mt_core::AccentKind`、`mt_mtef::tables`、`mt_layout::constants`、`mt_layout::layout` |
 | 公式库 (formula library) | 用户数据目录下可检索、可插入的命名公式集 | `apps/mathtype/src/library.rs` |
-| 行间公式 (display equation) | 独占一段、居中排布的公式，与内联公式相对。加载项命令「行间公式」插入这种形态，「右编号公式」「左编号公式」是带编号的行间公式。不用「显示公式」作命令名：中文里首先是动词，会被读成把已有公式展示出来，与「编辑公式」混淆 | `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin` |
+| 行间公式 (display equation) | 独占一段、居中排布的公式，与内联公式相对，两者由 `mt_core::Math::inline` 区分。加载项命令「行间公式」插入这种形态，「右编号公式」「左编号公式」是带编号的行间公式。不用「显示公式」作命令名：中文里首先是动词，会被读成把已有公式展示出来，与「编辑公式」混淆 | `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin` |
 | 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，更新字段即重排。Word 里是 SEQ 域：域码分两条路径，加载项按 `label_field_codes` 插真实域，公式计数域自行递增；文档级 XML 先写隐藏索引 `SEQ MTEqn \h`，可见域用 `\c` 重复该计数；`mathtype docx` 的版式阶段用后者，按预设的样式与起始值编号，`\tag` 保留为字面编号。Writer 里是 `MTEqn` 编号范围字段（ADR 0006），样式（`plain`、`chapter`、`section`）与起始值存进文档的用户定义属性，按章、按节复位由字段主控的章节级别配合文档的章节编号规则完成 | `mt-numbering`、`mt-docx-layout`、`apps/libreoffice-addin` |
 | 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零。版式阶段把复位写进 MathType 公式节，加载项写纯复位域段落 | `mt-numbering` |
 | 交叉引用 (cross-reference) | 指向编号书签的引用，编号变化后更新字段同步。书签名是 `ZEqnNum` 加六位数字，两个宿主同名。Word 里是 REF 域（`\h` 超链接），书签位于 `MACROBUTTON MTPlaceRef` 域显示内、包住可见编号与圆括号，MathType 更新公式编号时只在这个范围内恢复书签。Writer 里是 `GetReference` 引用字段，书签包住编号范围字段（ADR 0006） | `mt-numbering`、`apps/libreoffice-addin` |

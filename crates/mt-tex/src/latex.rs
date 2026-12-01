@@ -911,6 +911,9 @@ fn column_spec(matrix: &Matrix) -> String {
                 Side::Left => 'l',
                 Side::Center => 'c',
                 Side::Right => 'r',
+                // A relation or decimal alignment has no array column letter: `aligned` carries it
+                // with its alignment points, so a plain array falls back to centred columns.
+                Side::AtRelation | Side::AtDecimal => 'c',
             })
             .collect();
     }
@@ -919,6 +922,7 @@ fn column_spec(matrix: &Matrix) -> String {
         Side::Left => 'l',
         Side::Center => 'c',
         Side::Right => 'r',
+        Side::AtRelation | Side::AtDecimal => 'c',
     };
     std::iter::repeat_n(ch, count).collect()
 }

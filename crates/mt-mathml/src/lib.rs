@@ -62,8 +62,8 @@ pub use parse::parse;
 pub use write::write;
 
 use mt_core::{
-    AccentKind, Class, Convention, Delim, Font, MatrixKind, Side, Space, class_of_char_with,
-    is_large_op_with,
+    AccentKind, Class, Convention, Delim, Font, MatrixKind, Side, Space, VerticalAlign,
+    class_of_char_with, is_large_op_with,
 };
 
 /// The MathML namespace URI, declared by [`write`] on the root element.
@@ -424,6 +424,10 @@ pub(crate) fn side_name(side: Side) -> &'static str {
         Side::Center => "center",
         Side::Left => "left",
         Side::Right => "right",
+        // MathML spells a column left, centred or right only. Relation and decimal alignment
+        // have no value of their own, so a table using them writes centred columns; the aligned
+        // environment carries the same intent with its alignment points.
+        Side::AtRelation | Side::AtDecimal => "center",
     }
 }
 
@@ -433,6 +437,31 @@ pub(crate) fn side_of_name(name: &str) -> Option<Side> {
         "center" => Some(Side::Center),
         "left" => Some(Side::Left),
         "right" => Some(Side::Right),
+        _ => None,
+    }
+}
+
+/// How a table sits on its line, as MathML writes it.
+pub(crate) fn table_align_name(align: VerticalAlign) -> &'static str {
+    match align {
+        VerticalAlign::Top => "top",
+        VerticalAlign::Bottom => "bottom",
+        // MathML centres the whole table on the baseline, which is the tree's centred setting;
+        // the default, `baseline`, is the middle line's baseline.
+        VerticalAlign::Centered => "center",
+        VerticalAlign::Center => "baseline",
+        VerticalAlign::Axis => "axis",
+    }
+}
+
+/// Inverse of [`table_align_name`].
+pub(crate) fn table_align_of_name(name: &str) -> Option<VerticalAlign> {
+    match name.trim() {
+        "top" => Some(VerticalAlign::Top),
+        "bottom" => Some(VerticalAlign::Bottom),
+        "center" => Some(VerticalAlign::Centered),
+        "baseline" => Some(VerticalAlign::Center),
+        "axis" => Some(VerticalAlign::Axis),
         _ => None,
     }
 }

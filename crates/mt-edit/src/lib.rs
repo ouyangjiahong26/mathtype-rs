@@ -19,7 +19,7 @@ pub mod palette;
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Math, MathStyle,
     Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Size, Space, Sqrt, StyleRef, Styled,
-    TextRun,
+    TextRun, VerticalAlign,
 };
 
 pub use palette::{Palette, PaletteItem, PaletteKind, category_palettes, palettes};
@@ -216,6 +216,7 @@ impl Template {
                     kind,
                     align: default_alignment(kind),
                     columns: Vec::new(),
+                    stack_align: VerticalAlign::Center,
                     rules: matches!(kind, MatrixKind::Array),
                 })),
                 vec![0],
@@ -243,6 +244,7 @@ impl Template {
                     kind: MatrixKind::Pile,
                     align: Side::Center,
                     columns: Vec::new(),
+                    stack_align: VerticalAlign::Center,
                     rules: false,
                 })),
                 vec![0],
@@ -374,6 +376,7 @@ impl Editor {
             math.body = Node::row([math.body]);
         }
         math.body.normalize();
+        row_cells(&mut math.body);
         Self {
             math,
             ..Self::new()
@@ -572,7 +575,8 @@ impl Editor {
         self.insert_raw(node);
     }
 
-    fn insert_raw(&mut self, node: Node) {
+    fn insert_raw(&mut self, mut node: Node) {
+        row_cells(&mut node);
         self.push_undo();
         self.delete_selection_in_place();
         let index = self.cursor.index;
@@ -592,6 +596,7 @@ impl Editor {
             kind: MatrixKind::Matrix,
             align: Side::Center,
             columns: Vec::new(),
+            stack_align: VerticalAlign::Center,
             rules: false,
         };
         self.insert_raw(Node::Matrix(Box::new(matrix)));
@@ -1123,6 +1128,58 @@ impl Editor {
         }
     }
 
+    // ---- table formatting --------------------------------------------------------------
+
+    /// Set the whole-table horizontal alignment of the innermost table around the caret.
+    ///
+    /// A per-column rule would override the whole-table one, so setting it drops those rules and
+    /// every column follows the new value. Returns `false` when the caret is not in a table.
+    pub fn set_align(&mut self, side: Side) -> bool {
+        self.change_matrix(|matrix| {
+            matrix.align = side;
+            matrix.columns.clear();
+        })
+    }
+
+    /// The alignments of the innermost table around the caret, for a menu to mark as active.
+    pub fn table_alignment(&self) -> Option<(Side, VerticalAlign)> {
+        let path = self.enclosing_matrix()?;
+        let Some(Node::Matrix(matrix)) = self.math.node_at(&path) else {
+            return None;
+        };
+        Some((matrix.align, matrix.stack_align))
+    }
+
+    /// Set how the innermost table around the caret sits on the line that holds it.
+    pub fn set_stack_align(&mut self, align: VerticalAlign) -> bool {
+        self.change_matrix(|matrix| matrix.stack_align = align)
+    }
+
+    /// Apply `change` to the innermost table around the caret, as one undoable step.
+    fn change_matrix(&mut self, change: impl FnOnce(&mut Matrix)) -> bool {
+        let Some(path) = self.enclosing_matrix() else {
+            return false;
+        };
+        self.push_undo();
+        let Some(Node::Matrix(matrix)) = self.math.node_at_mut(&path) else {
+            self.pop_undo();
+            return false;
+        };
+        change(matrix);
+        true
+    }
+
+    /// Path of the innermost table the caret sits in.
+    fn enclosing_matrix(&self) -> Option<Path> {
+        let mut path = self.cursor.path.clone();
+        loop {
+            if matches!(self.math.node_at(&path), Some(Node::Matrix(_))) {
+                return Some(path);
+            }
+            path = path.parent()?;
+        }
+    }
+
     // ---- history -----------------------------------------------------------------------
 
     fn push_undo(&mut self) {
@@ -1181,6 +1238,29 @@ impl Editor {
     /// Replace the equation, resetting history.
     pub fn set_math(&mut self, math: Math) {
         *self = Self::from_math(math);
+    }
+}
+
+/// Give every table cell a row of its own.
+///
+/// A cell holding a single item arrives from the parsers and the clipboard as that item, but the
+/// caret addresses rows: without a row inside the cell there is no insertion point to click into.
+fn row_cells(node: &mut Node) {
+    if let Node::Matrix(matrix) = node {
+        for row in &mut matrix.rows {
+            for cell in row.iter_mut() {
+                if !cell.is_row() {
+                    *cell = Node::row([std::mem::take(cell)]);
+                }
+                row_cells(cell);
+            }
+        }
+        return;
+    }
+    for index in 0..node.slot_count() {
+        if let Some(slot) = node.slot_mut(index) {
+            row_cells(slot);
+        }
     }
 }
 
@@ -2377,6 +2457,198 @@ mod tests {
         assert_eq!(editor.cursor().path.to_string(), ".");
         assert_eq!(editor.cursor().index, 0);
         assert_eq!(flat(&editor), ["a"]);
+    }
+
+    #[test]
+    fn the_current_alignment_of_the_table_is_readable() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        assert_eq!(editor.table_alignment(), None, "no table around the caret");
+        editor.insert_template(Template::Matrix {
+            rows: 1,
+            cols: 1,
+            kind: MatrixKind::Pile,
+            delims: None,
+        });
+        assert_eq!(
+            editor.table_alignment(),
+            Some((Side::Center, VerticalAlign::Center))
+        );
+        assert!(editor.set_stack_align(VerticalAlign::Bottom));
+        assert_eq!(
+            editor.table_alignment(),
+            Some((Side::Center, VerticalAlign::Bottom))
+        );
+    }
+
+    #[test]
+    fn a_loaded_table_cell_gets_a_row_the_caret_can_enter() {
+        let mut matrix = Matrix::empty(1, 2);
+        matrix.rows[0][0] = Node::variable('a');
+        matrix.rows[0][1] = Node::symbol('=', Class::Rel);
+        let mut editor = Editor::from_math(Math::new(Node::Matrix(Box::new(matrix))));
+        let Node::Row(body) = &editor.math().body else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &body[0] else {
+            unreachable!()
+        };
+        assert!(matrix.rows[0][0].is_row(), "the bare cell gained a row");
+        assert!(matrix.rows[0][1].is_row());
+        // The caret enters the first cell and types into it.
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(0),
+            index: 0,
+        };
+        assert!(editor.insert_char('x'));
+        let Node::Row(body) = &editor.math().body else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &body[0] else {
+            unreachable!()
+        };
+        let Node::Row(cell) = &matrix.rows[0][0] else {
+            unreachable!()
+        };
+        assert_eq!(cell[0], Node::variable('x'));
+        assert!(
+            editor.set_stack_align(VerticalAlign::Bottom),
+            "the caret is in the table"
+        );
+    }
+
+    #[test]
+    fn a_pasted_table_cell_gets_a_row_too() {
+        let mut editor = Editor::new();
+        editor.insert_matrix(vec![vec![Node::text("1"), Node::variable('a')]]);
+        let Node::Row(body) = &editor.math().body else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &body[0] else {
+            unreachable!()
+        };
+        assert!(matrix.rows[0][0].is_row());
+        assert!(matrix.rows[0][1].is_row());
+    }
+
+    #[test]
+    fn the_alignment_commands_reach_the_table_around_the_caret() {
+        let mut editor = Editor::new();
+        editor.insert_char('x');
+        assert!(
+            !editor.set_align(Side::Left),
+            "there is no table around the caret"
+        );
+        assert!(!editor.set_stack_align(VerticalAlign::Top));
+
+        editor.insert_template(Template::Matrix {
+            rows: 2,
+            cols: 2,
+            kind: MatrixKind::Pile,
+            delims: None,
+        });
+        assert!(editor.set_align(Side::AtRelation));
+        assert!(editor.set_stack_align(VerticalAlign::Bottom));
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &row[1] else {
+            panic!("the template sits after the character: {row:?}")
+        };
+        assert_eq!(matrix.align, Side::AtRelation);
+        assert_eq!(matrix.stack_align, VerticalAlign::Bottom);
+    }
+
+    #[test]
+    fn the_alignment_commands_reach_the_innermost_table() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::Matrix {
+            rows: 1,
+            cols: 1,
+            kind: MatrixKind::Pile,
+            delims: None,
+        });
+        editor.insert_template(Template::Matrix {
+            rows: 1,
+            cols: 1,
+            kind: MatrixKind::Pile,
+            delims: None,
+        });
+        assert!(editor.set_align(Side::Left));
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Matrix(outer) = &row[0] else {
+            unreachable!()
+        };
+        assert_eq!(outer.align, Side::Center, "the outer table is untouched");
+        let Node::Row(cell) = &outer.rows[0][0] else {
+            panic!("the cell holds the inner table: {:?}", outer.rows[0][0])
+        };
+        let Node::Matrix(inner) = &cell[0] else {
+            panic!("the cell holds the inner table: {cell:?}")
+        };
+        assert_eq!(inner.align, Side::Left);
+    }
+
+    #[test]
+    fn setting_the_alignment_clears_the_per_column_rules() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::Matrix {
+            rows: 1,
+            cols: 2,
+            kind: MatrixKind::Matrix,
+            delims: None,
+        });
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &row[0] else {
+            unreachable!()
+        };
+        let path = Path::root().child(0);
+        let mut with_columns = matrix.as_ref().clone();
+        with_columns.columns = vec![Side::Left, Side::Right];
+        editor.math.body = Node::row([Node::Matrix(Box::new(with_columns))]);
+        editor.cursor = Cursor {
+            path: path.child(0),
+            index: 0,
+        };
+        assert!(editor.set_align(Side::Center));
+        let Some(Node::Matrix(matrix)) = editor.math().node_at(&path) else {
+            unreachable!()
+        };
+        assert!(matrix.columns.is_empty(), "the whole-table value wins");
+    }
+
+    #[test]
+    fn an_alignment_change_is_one_undo_step() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::Matrix {
+            rows: 2,
+            cols: 1,
+            kind: MatrixKind::Pile,
+            delims: None,
+        });
+        assert!(editor.set_align(Side::Right));
+        assert!(editor.set_stack_align(VerticalAlign::Top));
+        assert!(editor.undo());
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &row[0] else {
+            unreachable!()
+        };
+        assert_eq!(matrix.stack_align, VerticalAlign::Center, "one step back");
+        assert_eq!(matrix.align, Side::Right);
+        assert!(editor.undo());
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &row[0] else {
+            unreachable!()
+        };
+        assert_eq!(matrix.align, Side::Center, "the earlier step");
     }
 }
 

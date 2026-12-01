@@ -8,7 +8,7 @@
 
 use crate::{
     NAMESPACE, accent_char, class_marker, class_of, delim_chars, font_marker, kind_marker,
-    side_name, space_width, variant_of,
+    side_name, space_width, table_align_name, variant_of,
 };
 use mt_core::{Char, Class, Font, FracKind, Math, MathStyle, Matrix, Node, Side, Styled};
 
@@ -311,6 +311,7 @@ fn matrix_node(out: &mut String, matrix: &Matrix) {
         attrs.push(("rowlines", "solid"));
         attrs.push(("columnlines", "solid"));
     }
+    attrs.push(("align", table_align_name(matrix.stack_align)));
     if let Some(marker) = kind {
         attrs.push(("class", marker));
     }

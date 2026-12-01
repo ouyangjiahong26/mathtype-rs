@@ -688,13 +688,40 @@ pub struct Limits {
     pub align: Side,
 }
 
-/// Horizontal alignment of over/under material.
+/// Horizontal alignment of over/under material and table columns.
+///
+/// The five values are the horizontal alignment values of the equation format. Over/under
+/// material and single columns use the first three; relation and decimal alignment apply to a
+/// whole table, where lines are split at their first relation or at the decimal point.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Side {
     #[default]
     Center,
     Left,
     Right,
+    /// Aligns lines at their first relational operator.
+    AtRelation,
+    /// Aligns lines at the decimal point of their first number.
+    AtDecimal,
+}
+
+/// Vertical alignment of a table with its line, or of a cell within its row.
+///
+/// The five values are the vertical alignment values of the equation format. The interface only
+/// offers the first three; the other two are kept from a stream and written back unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum VerticalAlign {
+    /// Top line's baseline.
+    Top,
+    /// Middle line's baseline.
+    #[default]
+    Center,
+    /// Bottom line's baseline.
+    Bottom,
+    /// The material centred as a whole.
+    Centered,
+    /// Centred on the math axis.
+    Axis,
 }
 
 /// Delimiter shape.
@@ -774,6 +801,8 @@ pub struct Matrix {
     pub align: Side,
     /// Optional per-column alignment overriding [`Matrix::align`].
     pub columns: Vec<Side>,
+    /// How the table sits on the line that contains it.
+    pub stack_align: VerticalAlign,
     /// Draws the horizontal and vertical cell rules of an array.
     pub rules: bool,
 }
@@ -787,6 +816,7 @@ impl Matrix {
             kind: MatrixKind::Matrix,
             align: Side::Center,
             columns: Vec::new(),
+            stack_align: VerticalAlign::Center,
             rules: false,
         }
     }

@@ -4,6 +4,7 @@ use crate::dom::{self, Elem};
 use crate::{
     ParseError, accent_kind, class_of, class_of_marker, delim_pair, fence_class, fold_columns,
     font_of_marker, font_of_variant, is_large_op, kind_of_marker, side_of_name, space_of_width,
+    table_align_of_name,
 };
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Fence, Font, Frac, FracKind, Limits, Math, MathStyle,
@@ -524,12 +525,17 @@ fn table(e: &Elem) -> Result<Matrix, ParseError> {
     let kind = markers(e)
         .find_map(kind_of_marker)
         .unwrap_or(MatrixKind::Matrix);
+    let stack_align = e
+        .attr("align")
+        .and_then(table_align_of_name)
+        .unwrap_or_default();
     Ok(Matrix {
         rows,
         delims: None,
         kind,
         align,
         columns,
+        stack_align,
         rules,
     })
 }
