@@ -93,6 +93,19 @@ impl Format {
         }
     }
 
+    /// The format's name, as the menus and the status bar spell it.
+    fn label(self) -> &'static str {
+        match self {
+            Format::Latex => "LaTeX",
+            Format::MathMl => "MathML",
+            Format::Omml => "OMML",
+            Format::Mtef => "MTEF",
+            Format::Svg => "SVG",
+            Format::Png => "PNG",
+            Format::Eps => "EPS",
+        }
+    }
+
     /// Whether the format's bytes are not text, so a text clipboard cannot carry it.
     fn is_binary(self) -> bool {
         matches!(self, Format::Mtef | Format::Png)
@@ -861,9 +874,11 @@ struct App {
     /// Admission order of the canvas glyph textures. Interior-mutable because the palette
     /// and the canvas draw from `&self`.
     textures: std::cell::RefCell<GlyphTextureRegistry>,
-    /// The last failure, shown once as a message box and then cleared. Successes are
-    /// silent: with no status bar there is nowhere for them to go, and none is needed.
-    error: Option<String>,
+    /// The last message for the status bar's message area, kept until the next one replaces it.
+    message: Option<StatusMessage>,
+    /// Label of the palette entry under the pointer, which the message area shows in place of
+    /// `message` while the pointer rests on it.
+    hover_hint: Option<String>,
     /// True while the exit-confirmation prompt is up.
     exit_prompt: bool,
     /// File the equation is read from and written back to, when opened from a document object.
@@ -902,6 +917,22 @@ enum SaveShape {
         /// Preferences recovered from the stream, written back into it.
         preferences: Option<mt_mtef::Preferences>,
     },
+}
+
+/// What the status bar's message area says after an operation.
+#[derive(Debug)]
+struct StatusMessage {
+    text: String,
+    kind: MessageKind,
+}
+
+/// Tone the status bar shows a message in.
+#[derive(Clone, Copy, Debug)]
+enum MessageKind {
+    /// A success report, read as plain text.
+    Report,
+    /// A failure, read in the warning colour.
+    Failure,
 }
 
 /// One phase of a canvas pointer gesture, as the editor model understands it.
@@ -989,7 +1020,8 @@ impl App {
             zoom: 1.0,
             ink: cc.egui_ctx.global_style().visuals.text_color(),
             textures: std::cell::RefCell::default(),
-            error: None,
+            message: None,
+            hover_hint: None,
             path: None,
             dirty: false,
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -1012,7 +1044,7 @@ impl App {
     ) -> Self {
         let mut app = Self::new(cc);
         app.cancelled = cancelled;
-        // A file that cannot be read or parsed is reported by the message box on the
+        // A file that cannot be read or parsed is reported by the status bar on the
         // first frame; the editor still opens, empty.
         match std::fs::read(&path) {
             Ok(bytes) => {
@@ -1057,6 +1089,7 @@ impl App {
                 {
                     self.original_object = Some(bytes);
                 }
+                self.report(format!("已保存到 {}", path.display()));
             }
             Err(error) => self.fail(format!("保存失败：{error}")),
         }
@@ -1081,8 +1114,10 @@ impl App {
             .and_then(|text| mt_style_preset::parse(&text).map_err(|error| error.to_string()));
         match read {
             Ok(preset) => {
+                let name = preset.name.clone();
                 self.presets.push(preset);
                 self.apply_preset(self.presets.len() - 1);
+                self.report(format!("已导入预置“{name}”"));
             }
             Err(message) => self.fail(format!("导入预设失败：{message}")),
         }
@@ -1093,7 +1128,7 @@ impl App {
         let preset = &self.presets[self.preset_index];
         let path = std::path::PathBuf::from(self.preset_path.trim());
         match std::fs::write(&path, preset.to_text()) {
-            Ok(()) => {}
+            Ok(()) => self.report(format!("已把预置“{}”写到 {}", preset.name, path.display())),
             Err(error) => self.fail(format!("导出预设失败：{error}")),
         }
     }
@@ -1101,9 +1136,13 @@ impl App {
     /// Save the current equation into the library under the name the panel names.
     fn save_to_library(&mut self) {
         let latex = mt_tex::to_latex(self.editor.math());
-        self.library.add(&self.library_name, &latex);
+        let name = self.library_name.clone();
+        self.library.add(&name, &latex);
         match self.library.save() {
-            Ok(()) => self.library_name.clear(),
+            Ok(()) => {
+                self.library_name.clear();
+                self.report(format!("已把公式“{name}”存进公式库"));
+            }
             Err(message) => self.fail(format!("公式库保存失败：{message}")),
         }
     }
@@ -1112,7 +1151,9 @@ impl App {
     fn import_library(&mut self) {
         match library::Library::load(self.library_path.trim()) {
             Ok(loaded) => {
+                let count = loaded.entries.len();
                 self.library = loaded;
+                self.report(format!("已导入公式库，共 {count} 条"));
             }
             Err(error) => self.fail(format!("导入公式库失败：{error}")),
         }
@@ -1122,7 +1163,7 @@ impl App {
     fn export_library(&mut self) {
         let path = std::path::PathBuf::from(self.library_path.trim());
         match self.library.save_to(&path) {
-            Ok(()) => {}
+            Ok(()) => self.report(format!("已把公式库写到 {}", path.display())),
             Err(message) => self.fail(format!("公式库另存失败：{message}")),
         }
     }
@@ -1132,6 +1173,7 @@ impl App {
         match library::insert_entry(&mut self.editor, entry) {
             Ok(()) => {
                 self.dirty = true;
+                self.report(format!("已插入“{}”", entry.name));
             }
             Err(message) => self.fail(format!("插入“{}”失败：{message}", entry.name)),
         }
@@ -1253,6 +1295,7 @@ impl App {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes).into_owned();
                 ctx.copy_text(text.clone());
+                self.report(format!("已复制 {} 源码到剪贴板", format.label()));
             }
             Err(message) => self.fail(format!("复制失败：{message}")),
         }
@@ -1264,7 +1307,7 @@ impl App {
             Ok(bytes) => {
                 let path = format!("equation.{}", format.name());
                 match std::fs::write(&path, &bytes) {
-                    Ok(()) => {}
+                    Ok(()) => self.report(format!("已导出 {} 到 {path}", format.label())),
                     Err(error) => self.fail(format!("写出 {path} 失败：{error}")),
                 }
             }
@@ -1299,33 +1342,119 @@ impl App {
         zoomed_style(&self.style, self.zoom)
     }
 
-    /// Record a failure for the message box. Successes never come through here.
+    /// Record a failure for the status bar's message area.
     fn fail(&mut self, message: String) {
-        self.error = Some(message);
+        self.message = Some(StatusMessage {
+            text: message,
+            kind: MessageKind::Failure,
+        });
     }
 
-    /// The last failure as a message box, in the manner of a Win32 error dialog: one block of
-    /// text and an OK button. egui windows are not modal, so the rest of the window stays
-    /// alive behind it; the box simply stays until dismissed.
-    fn show_error(&mut self, ctx: &egui::Context) {
-        let Some(message) = self.error.clone() else {
-            return;
-        };
-        egui::Window::new("mathtype-rs")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.set_min_width(300.0);
-                ui.add_space(6.0);
-                ui.label(&message);
-                ui.add_space(8.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    if ui.button("确定").clicked() {
-                        self.error = None;
-                    }
-                });
-            });
+    /// Record a success for the status bar's message area.
+    fn report(&mut self, message: String) {
+        self.message = Some(StatusMessage {
+            text: message,
+            kind: MessageKind::Report,
+        });
+    }
+
+    /// The bar along the bottom of the window: the current style, size and colour on the left,
+    /// each opening its definition on a click, then the message area where successes, failures
+    /// and the palette entry under the pointer speak.
+    fn draw_status_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
+            let style = ui
+                .selectable_label(false, font_name(current_font(&self.editor)))
+                .on_hover_text("公式当前的字体；点击定义样式");
+            egui::Popup::menu(&style).show(|ui| self.style_choices(ui));
+            let size = ui
+                .selectable_label(false, self.size_name())
+                .on_hover_text("公式当前的档位与磅值；点击定义字号");
+            egui::Popup::menu(&size).show(|ui| self.size_choices(ui));
+            let colour = ui
+                .color_edit_button_srgba(&mut self.ink)
+                .on_hover_text("公式的颜色；点击换色");
+            if colour.changed() {
+                let ink = self.ink;
+                self.report(format!(
+                    "公式颜色改为 #{:02X}{:02X}{:02X}",
+                    ink.r(),
+                    ink.g(),
+                    ink.b()
+                ));
+            }
+            ui.separator();
+            let (message, color) = self.status_line(ui.visuals().text_color());
+            ui.add(egui::Label::new(egui::RichText::new(message).color(color)).truncate());
+        });
+    }
+
+    /// The size item: the current tier's name and the preset's point size, e.g. “标准 18 pt”.
+    fn size_name(&self) -> String {
+        let style = self.editor.typing_style().unwrap_or(MathStyle::Full);
+        let name = STYLE_CHOICES
+            .iter()
+            .find(|(choice, _)| *choice == style)
+            .map(|(_, name)| *name)
+            .unwrap_or("标准");
+        format!("{name} {:.0} pt", self.style.size)
+    }
+
+    /// The line the message area shows: the palette entry under the pointer, else the last
+    /// message, else nothing.
+    fn status_line(&self, plain: Color32) -> (String, Color32) {
+        if let Some(hint) = &self.hover_hint {
+            return (hint.clone(), plain);
+        }
+        match &self.message {
+            Some(message) => (
+                message.text.clone(),
+                match message.kind {
+                    MessageKind::Report => plain,
+                    MessageKind::Failure => MT_FAILURE,
+                },
+            ),
+            None => (String::new(), plain),
+        }
+    }
+
+    /// The font choices the Style menu and the status bar's style definition share, the current
+    /// font marked.
+    fn style_choices(&mut self, ui: &mut egui::Ui) {
+        let shown = current_font(&self.editor);
+        for (font, name) in FONT_CHOICES {
+            if ui
+                .selectable_label(shown == font, name)
+                .on_hover_text("给选中的字母换字体；没有选区则用于下一个输入的字符")
+                .clicked()
+            {
+                self.dirty |= apply_font_choice(&mut self.editor, font);
+                ui.close();
+            }
+        }
+    }
+
+    /// The size tiers and point size the Size menu and the status bar's size definition share,
+    /// the current tier marked.
+    fn size_choices(&mut self, ui: &mut egui::Ui) {
+        let shown = self.editor.typing_style();
+        for (style, name) in STYLE_CHOICES {
+            if ui
+                .selectable_label(shown == Some(style), name)
+                .on_hover_text("公式的显示尺寸档：标准 / 文本 / 一级脚本 / 二级脚本")
+                .clicked()
+            {
+                self.dirty |= apply_style_choice(&mut self.editor, style);
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.add(
+            egui::Slider::new(&mut self.style.size, 8.0..=48.0)
+                .text("公式字号")
+                .fixed_decimals(0),
+        )
+        .on_hover_text("公式按多少磅排版，导出时也是这个字号");
     }
 
     /// The palette toolbar inside the top panel, MathType's own (manual 6.9, 8.6.1): two rows
@@ -1333,16 +1462,16 @@ impl App {
     /// a strip of tabs naming the categories; under the selected tab, that category's entries as
     /// one large bar. A palette button opens its grid in a popup.
     fn draw_toolbar(&mut self, ui: &mut egui::Ui) {
-        let mut chosen = None;
+        let mut report = PaletteReport::default();
         let (symbol_palettes, template_palettes) = split_palettes(palettes());
         ui.horizontal_wrapped(|ui| {
             for palette in symbol_palettes {
-                chosen = self.palette_popup(ui, palette, chosen);
+                report.and(self.palette_popup(ui, palette));
             }
         });
         ui.horizontal_wrapped(|ui| {
             for palette in template_palettes {
-                chosen = self.palette_popup(ui, palette, chosen);
+                report.and(self.palette_popup(ui, palette));
             }
         });
         ui.separator();
@@ -1364,34 +1493,36 @@ impl App {
             PALETTE_ROW_GAP,
         );
         let category_height = palette_rows_height(&category_rows);
-        let mut chosen_category = None;
+        let mut category_report = PaletteReport::default();
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), category_height + 4.0),
             egui::Layout::left_to_right(egui::Align::Min),
             |ui| {
-                chosen_category =
+                category_report =
                     draw_palette_rows(ui, &category_rows, &self.metrics, &self.textures);
             },
         );
-        chosen = chosen.or(chosen_category);
-        if let Some(item) = chosen {
+        report.and(category_report);
+        // A palette entry under the pointer speaks in the status bar until the pointer leaves.
+        self.hover_hint = report.hovered;
+        if let Some(item) = report.chosen {
             self.apply_palette_item(item);
         }
     }
 
-    /// One palette button with its popup grid; answers the entry chosen in it, if any.
-    fn palette_popup(
-        &self,
-        ui: &mut egui::Ui,
-        palette: &Palette,
-        chosen: Option<PaletteItem>,
-    ) -> Option<PaletteItem> {
-        let mut chosen = chosen;
+    /// One palette button with its popup grid, reporting the entry chosen in it and the entry
+    /// under the pointer.
+    fn palette_popup(&self, ui: &mut egui::Ui, palette: &Palette) -> PaletteReport {
+        let mut report = PaletteReport::default();
         let response = palette_button(ui, palette, &self.metrics, &self.textures);
+        if response.hovered() {
+            report.hovered = Some(palette.name.to_owned());
+        }
         let popup = egui::Popup::from_toggle_button_response(&response).gap(4.0);
         // The click's toggle is applied inside `show`, so the popup must be shown every
         // frame: one that never reaches `show` can never open. The closure runs only while
         // the grid is open, so laying the grid out stays an open-only cost.
+        let mut grid = PaletteReport::default();
         popup.show(|ui| {
             let width = palette_popup_width(ui.ctx().content_rect().width());
             let rows = palette_rows(
@@ -1400,9 +1531,10 @@ impl App {
                 width,
                 PALETTE_ROW_GAP,
             );
-            chosen = draw_palette_rows(ui, &rows, &self.metrics, &self.textures);
+            grid = draw_palette_rows(ui, &rows, &self.metrics, &self.textures);
         });
-        chosen
+        report.and(grid);
+        report
     }
 
     /// Draw the insertion point where the caret currently sits, blinking on the frame clock.
@@ -1479,7 +1611,7 @@ impl App {
             });
     }
 
-    /// Runs the export named in the dialog; the outcome is reported in a message box.
+    /// Runs the export named in the dialog; the outcome is reported in the status bar.
     fn run_web_export(&mut self) {
         let input = std::path::PathBuf::from(self.web_docx.trim());
         let outdir = self.web_out.trim().to_owned();
@@ -1500,8 +1632,9 @@ impl App {
             mt_html::export_files(&document, &mt_html::Options::default(), &outdir)
         })();
         match result {
-            Ok(_) => {
+            Ok(outdir) => {
                 self.web_dialog = false;
+                self.report(format!("已导出网页到 {}", outdir.display()));
             }
             Err(message) => self.fail(format!("导出网页失败：{message}")),
         }
@@ -1545,7 +1678,7 @@ impl App {
                 self.exit_prompt = false;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
-            // A failed save keeps the prompt up; the message box says why.
+            // A failed save keeps the prompt up; the status bar says why.
         } else if discard {
             self.discard_changes(ctx);
         }
@@ -1601,7 +1734,6 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.show_error(ui.ctx());
         // Closing asks before unsaved work is lost, in a standalone session and in a hand-off one
         // alike. The prompt is the only way out while it is up, so another close request cannot
         // skip it.
@@ -1637,13 +1769,9 @@ impl eframe::App for App {
                         ui.close();
                     }
                     ui.separator();
-                    for (format, label) in [
-                        (Format::Svg, "导出 SVG"),
-                        (Format::Png, "导出 PNG"),
-                        (Format::Eps, "导出 EPS"),
-                    ] {
+                    for format in [Format::Svg, Format::Png, Format::Eps] {
                         if ui
-                            .button(label)
+                            .button(format!("导出 {}", format.label()))
                             .on_hover_text("按当前样式预设渲染成图片文件")
                             .clicked()
                         {
@@ -1677,7 +1805,9 @@ impl eframe::App for App {
                     {
                         match clipboard::payload(self.editor.math()) {
                             Ok(_) => match clipboard::copy(self.editor.math()) {
-                                Ok(()) => {}
+                                Ok(()) => {
+                                    self.report("已复制整个公式到剪贴板".to_owned());
+                                }
                                 Err(message) => self.fail(format!("复制失败：{message}")),
                             },
                             Err(message) => self.fail(format!("复制失败：{message}")),
@@ -1694,19 +1824,16 @@ impl eframe::App for App {
                                 self.editor.set_math(math);
                                 self.dirty = true;
                                 self.save_shape = SaveShape::New;
+                                self.report("已从剪贴板粘贴公式".to_owned());
                             }
                             Err(message) => self.fail(format!("粘贴失败：{message}")),
                         }
                         ui.close();
                     }
                     ui.separator();
-                    for (format, label) in [
-                        (Format::Latex, "复制为 LaTeX"),
-                        (Format::MathMl, "复制为 MathML"),
-                        (Format::Omml, "复制为 OMML"),
-                    ] {
+                    for format in [Format::Latex, Format::MathMl, Format::Omml] {
                         if ui
-                            .button(label)
+                            .button(format!("复制为 {}", format.label()))
                             .on_hover_text("只把这一种源码格式放进剪贴板")
                             .clicked()
                         {
@@ -1725,17 +1852,7 @@ impl eframe::App for App {
                     }
                 });
                 ui.menu_button("样式", |ui| {
-                    let shown = current_font(&self.editor);
-                    for (font, name) in FONT_CHOICES {
-                        if ui
-                            .selectable_label(shown == font, name)
-                            .on_hover_text("给选中的字母换字体；没有选区则用于下一个输入的字符")
-                            .clicked()
-                        {
-                            self.dirty |= apply_font_choice(&mut self.editor, font);
-                            ui.close();
-                        }
-                    }
+                    self.style_choices(ui);
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.label("颜色");
@@ -1744,24 +1861,7 @@ impl eframe::App for App {
                     });
                 });
                 ui.menu_button("大小", |ui| {
-                    let shown = self.editor.typing_style();
-                    for (style, name) in STYLE_CHOICES {
-                        if ui
-                            .selectable_label(shown == Some(style), name)
-                            .on_hover_text("公式的显示尺寸档：标准 / 文本 / 一级脚本 / 二级脚本")
-                            .clicked()
-                        {
-                            self.dirty |= apply_style_choice(&mut self.editor, style);
-                            ui.close();
-                        }
-                    }
-                    ui.separator();
-                    ui.add(
-                        egui::Slider::new(&mut self.style.size, 8.0..=48.0)
-                            .text("公式字号")
-                            .fixed_decimals(0),
-                    )
-                    .on_hover_text("公式按多少磅排版，导出时也是这个字号");
+                    self.size_choices(ui);
                     ui.separator();
                     ui.label("公式放大");
                     ui.add(
@@ -1857,6 +1957,9 @@ impl eframe::App for App {
             ui.separator();
             self.draw_toolbar(ui);
         });
+        egui::Panel::bottom("status")
+            .exact_size(STATUS_BAR_HEIGHT)
+            .show(ui, |ui| self.draw_status_bar(ui));
         if self.show_side_panel {
             egui::Panel::right("presets")
                 .resizable(true)
@@ -1868,7 +1971,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| {
             // The canvas is all this panel holds: the settings are in the Style and Size
             // menus, the LaTeX input is the file hand-off (the add-in) or the clipboard, and
-            // failures speak in a message box.
+            // failures speak in the status bar.
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 let (rect, response) =
                     ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -1942,6 +2045,10 @@ const MT_SHADOW: egui::Color32 = egui::Color32::from_rgb(128, 128, 128);
 const MT_NAVY: egui::Color32 = egui::Color32::from_rgb(0, 0, 128);
 /// The equation canvas: a white sheet set into the grey frame.
 const MT_PAPER: egui::Color32 = egui::Color32::WHITE;
+/// Failure text in the status bar's message area.
+const MT_FAILURE: egui::Color32 = egui::Color32::from_rgb(160, 0, 0);
+/// Height of the status bar along the bottom of the window: one row of text.
+const STATUS_BAR_HEIGHT: f32 = 26.0;
 
 /// The MathType look, taken from the toolbar figure in MathType 6.9 for Windows (manual
 /// p. 241): every bar sits on the same #C0C0C0, buttons are lit top-left and shadowed
@@ -2294,6 +2401,26 @@ struct PaletteRow {
     cells: Vec<(PaletteItem, egui::Rect)>,
 }
 
+/// What one frame of a palette block reports: the entry clicked, and the entry or palette button
+/// under the pointer whose description the status bar shows.
+#[derive(Default)]
+struct PaletteReport {
+    chosen: Option<PaletteItem>,
+    hovered: Option<String>,
+}
+
+impl PaletteReport {
+    /// Fold `later`'s findings in; what this report already knows wins.
+    fn and(&mut self, later: Self) {
+        if self.chosen.is_none() {
+            self.chosen = later.chosen;
+        }
+        if self.hovered.is_none() {
+            self.hovered = later.hovered;
+        }
+    }
+}
+
 /// The cell one entry is drawn in.
 fn palette_cell_size(item: PaletteItem) -> egui::Vec2 {
     match item {
@@ -2362,7 +2489,7 @@ fn draw_palette_rows(
     rows: &[PaletteRow],
     metrics: &FaceMetrics,
     textures: &std::cell::RefCell<GlyphTextureRegistry>,
-) -> Option<PaletteItem> {
+) -> PaletteReport {
     let origin = ui.cursor().min;
     let offset = origin.to_vec2();
     // The popup hugs its content: the grid's own cells decide the width, so a
@@ -2378,7 +2505,7 @@ fn draw_palette_rows(
         Sense::hover(),
     );
     let theme = ui.visuals().clone();
-    let mut chosen = None;
+    let mut report = PaletteReport::default();
     for (row_index, row) in rows.iter().enumerate() {
         let band = egui::Rect::from_min_size(
             Pos2::new(origin.x, origin.y + row.top),
@@ -2404,12 +2531,15 @@ fn draw_palette_rows(
                 textures,
             );
             if response.clicked() {
-                chosen = Some(*item);
+                report.chosen = Some(*item);
+            }
+            if response.hovered() {
+                report.hovered = Some(item.label());
             }
             response.on_hover_text(item.label());
         }
     }
-    chosen
+    report
 }
 
 /// The insertion point blinks on a one second cycle, lit a bit over half of it.
@@ -4009,9 +4139,7 @@ mod tests {
                 if click.is_none() {
                     click = Some(ui.cursor().min + at.to_vec2());
                 }
-                if let Some(item) = draw_palette_rows(ui, rows, &metrics, &textures) {
-                    chosen = Some(item);
-                }
+                chosen = chosen.or(draw_palette_rows(ui, rows, &metrics, &textures).chosen);
             });
             output.drop_without_applying_deltas();
         }
@@ -4077,9 +4205,8 @@ mod tests {
                         if click.is_none() {
                             click = Some(ui.cursor().min + cell.center().to_vec2());
                         }
-                        if let Some(item) = draw_palette_rows(ui, &rows, &metrics, &textures) {
-                            chosen = Some(item);
-                        }
+                        chosen =
+                            chosen.or(draw_palette_rows(ui, &rows, &metrics, &textures).chosen);
                     },
                 );
             });
@@ -4341,14 +4468,13 @@ fn the_default_category_is_a_middle_tab() {
     assert_eq!(categories[crate::DEFAULT_CATEGORY + 1].name, "几何");
 }
 
-/// The toolbar as a user drives it: the panel laid out frame by frame on a headless context,
-/// the pointer fed synthetic presses and releases.
+/// Helpers shared by the tests that drive the editor's panels frame by frame.
 #[cfg(test)]
-mod toolbar_tests {
+mod test_support {
     use super::*;
 
     /// The fonts and theme the editor opens with, on a headless context.
-    fn headless_context() -> egui::Context {
+    pub(super) fn headless_context() -> egui::Context {
         let context = egui::Context::default();
         install_fonts(&context);
         context.set_theme(egui::ThemePreference::Light);
@@ -4358,7 +4484,7 @@ mod toolbar_tests {
     }
 
     /// An editor on the presets the real one opens with.
-    fn headless_app() -> App {
+    pub(super) fn headless_app() -> App {
         let presets = mt_style_preset::builtins().to_vec();
         let style = presets[0].layout_style();
         App {
@@ -4380,7 +4506,8 @@ mod toolbar_tests {
             zoom: 1.0,
             ink: Color32::BLACK,
             textures: std::cell::RefCell::default(),
-            error: None,
+            message: None,
+            hover_hint: None,
             path: None,
             dirty: false,
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -4394,6 +4521,65 @@ mod toolbar_tests {
             save_path_input: String::new(),
         }
     }
+
+    /// The centre of the label `text` as `shapes` painted it. Tabs carry no fixed size, so their
+    /// labels locate them without guessing at the layout.
+    pub(super) fn label_center(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<Pos2> {
+        fn find(shape: &egui::epaint::Shape, text: &str) -> Option<Pos2> {
+            match shape {
+                egui::epaint::Shape::Text(shape) if shape.galley.text() == text => {
+                    Some(shape.galley.rect.translate(shape.pos.to_vec2()).center())
+                }
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|clipped| find(&clipped.shape, text))
+    }
+
+    /// The centre of the label `text` painted at or below `top`, for labels that appear both in
+    /// the panels above and in the bar along the bottom.
+    pub(super) fn label_center_below(
+        shapes: &[egui::epaint::ClippedShape],
+        text: &str,
+        top: f32,
+    ) -> Option<Pos2> {
+        let mut found = None;
+        for clipped in shapes {
+            if let Some(center) = label_center(std::slice::from_ref(clipped), text) {
+                if center.y >= top {
+                    found = Some(center);
+                }
+            }
+        }
+        found
+    }
+
+    /// The rect of the one widget whose rect is exactly `size`, read from the last frame,
+    /// looking only at the layers of `order`.
+    pub(super) fn widget_rect(
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        order: egui::Order,
+    ) -> Option<Rect> {
+        ctx.viewport(|v| {
+            v.this_pass
+                .widgets
+                .layers()
+                .filter(|(layer, _)| layer.order == order)
+                .flat_map(|(_, widgets)| widgets)
+                .map(|w| w.rect)
+                .find(|rect| rect.size() == size)
+        })
+    }
+}
+
+/// The toolbar as a user drives it: the panel laid out frame by frame on a headless context,
+/// the pointer fed synthetic presses and releases.
+#[cfg(test)]
+mod toolbar_tests {
+    use super::test_support::{headless_app, headless_context, label_center, widget_rect};
+    use super::*;
 
     /// Run one frame of the toolbar with `events` fed to the pointer, answering the shapes it
     /// painted.
@@ -4450,28 +4636,6 @@ mod toolbar_tests {
                 modifiers: Default::default(),
             }],
         );
-    }
-
-    /// The rect of the one widget whose rect is exactly `size`, read from the last frame,
-    /// looking only at the layers of `order`.
-    fn widget_rect(ctx: &egui::Context, size: egui::Vec2, order: egui::Order) -> Option<Rect> {
-        ctx.viewport(|v| {
-            v.this_pass
-                .widgets
-                .layers()
-                .filter(|(layer, _)| layer.order == order)
-                .flat_map(|(_, widgets)| widgets)
-                .map(|w| w.rect)
-                .find(|rect| rect.size() == size)
-        })
-    }
-
-    /// The centre of the label `text` as `shapes` painted it. Tabs carry no fixed size, so their
-    /// labels locate them without guessing at the layout.
-    fn label_center(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<Pos2> {
-        text_rects(shapes, |painted| painted == text)
-            .first()
-            .map(|(_, rect)| rect.center())
     }
 
     /// The toolbar palette button under `pos`: the narrowest Background widget one preview
@@ -4613,6 +4777,457 @@ mod toolbar_tests {
         assert!(
             widget_rect(&ctx, PALETTE_SPACE_CELL, egui::Order::Foreground).is_some(),
             "the opened grid must be the spacing palette's"
+        );
+    }
+}
+
+/// The status bar as a user drives it: the bar laid out frame by frame on a headless context,
+/// the pointer fed synthetic moves and presses.
+#[cfg(test)]
+mod status_bar_tests {
+    use super::test_support::{
+        headless_app, headless_context, label_center, label_center_below, widget_rect,
+    };
+    use super::*;
+
+    /// Top edge of the bar: the window is 600 px tall and the bar takes its bottom rows.
+    const BAR_TOP: f32 = 600.0 - STATUS_BAR_HEIGHT;
+
+    /// One frame of the bar alone, with `events` fed to the pointer.
+    fn frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            egui::Panel::bottom("status")
+                .exact_size(STATUS_BAR_HEIGHT)
+                .show(ui, |ui| app.draw_status_bar(ui));
+        });
+        finish(output)
+    }
+
+    /// One frame of the bar under the toolbar, the way the window stacks them.
+    fn window_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            egui::Panel::top("toolbar").show(ui, |ui| app.draw_toolbar(ui));
+            egui::Panel::bottom("status")
+                .exact_size(STATUS_BAR_HEIGHT)
+                .show(ui, |ui| app.draw_status_bar(ui));
+        });
+        finish(output)
+    }
+
+    fn finish(output: egui::FullOutput) -> Vec<egui::epaint::ClippedShape> {
+        let shapes = output.shapes.clone();
+        // The texture uploads of a headless frame have no backend to apply them.
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    /// Run frames until the bar has settled: a panel clips its contents to the height it had on
+    /// the previous frame, and popups measure themselves on their first one.
+    fn settle(ctx: &egui::Context, app: &mut App) {
+        for _ in 0..4 {
+            frame(ctx, app, vec![]);
+        }
+    }
+
+    fn settle_window(ctx: &egui::Context, app: &mut App) {
+        for _ in 0..4 {
+            window_frame(ctx, app, vec![]);
+        }
+    }
+
+    /// Press and release the primary button at `pos`, one frame each, driven through `frame`.
+    fn click_with(
+        frame: fn(&egui::Context, &mut App, Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape>,
+        ctx: &egui::Context,
+        app: &mut App,
+        pos: Pos2,
+    ) {
+        frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
+    }
+
+    /// Press and release the primary button at `pos` on the bar alone.
+    fn click(ctx: &egui::Context, app: &mut App, pos: Pos2) {
+        click_with(frame, ctx, app, pos);
+    }
+
+    /// Press and release the primary button at `pos` on the toolbar and the bar.
+    fn click_window(ctx: &egui::Context, app: &mut App, pos: Pos2) {
+        click_with(window_frame, ctx, app, pos);
+    }
+
+    /// One frame of the whole editor as `eframe::App::ui` lays it out, canvas included.
+    fn app_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let output = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
+        finish(output)
+    }
+
+    /// The first rectangle filled with `color` at or below `top`, found by walking the painted
+    /// shapes.
+    fn rect_with_fill(
+        shapes: &[egui::epaint::ClippedShape],
+        color: Color32,
+        top: f32,
+    ) -> Option<Rect> {
+        fn find(shape: &egui::epaint::Shape, color: Color32, top: f32) -> Option<Rect> {
+            match shape {
+                egui::epaint::Shape::Rect(rect) if rect.fill == color && rect.rect.top() >= top => {
+                    Some(rect.rect)
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().find_map(|shape| find(shape, color, top))
+                }
+                _ => None,
+            }
+        }
+        shapes
+            .iter()
+            .find_map(|clipped| find(&clipped.shape, color, top))
+    }
+
+    /// The first text shape whose galley starts with `prefix`.
+    fn text_shape<'a>(
+        shapes: &'a [egui::epaint::ClippedShape],
+        prefix: &str,
+    ) -> Option<&'a egui::epaint::TextShape> {
+        fn find<'a>(
+            shape: &'a egui::epaint::Shape,
+            prefix: &str,
+        ) -> Option<&'a egui::epaint::TextShape> {
+            match shape {
+                egui::epaint::Shape::Text(text) if text.galley.text().starts_with(prefix) => {
+                    Some(text)
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().find_map(|shape| find(shape, prefix))
+                }
+                _ => None,
+            }
+        }
+        shapes
+            .iter()
+            .find_map(|clipped| find(&clipped.shape, prefix))
+    }
+
+    #[test]
+    fn the_bar_names_the_current_style_size_and_colour() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert!(
+            label_center_below(&shapes, "变量体", BAR_TOP).is_some(),
+            "样式项写出当前字体名"
+        );
+        // The default preset sets the full size to 18 points; the default typing tier is 标准.
+        let size =
+            label_center_below(&shapes, "标准 18 pt", BAR_TOP).expect("字号项写出档位与磅值");
+        assert!(
+            label_center_below(&shapes, "变量体", BAR_TOP)
+                .expect("样式项")
+                .x
+                < size.x,
+            "样式在字号左边"
+        );
+        assert!(
+            rect_with_fill(&shapes, Color32::BLACK, BAR_TOP).is_some(),
+            "颜色项画出当前墨色的色块"
+        );
+        // Every label sits wholly inside the bar: one 26 px row holds the three items.
+        for label in ["变量体", "标准 18 pt"] {
+            let text = text_shape(&shapes, label).expect("状态栏画出这一项");
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            assert!(
+                rect.top() >= BAR_TOP && rect.bottom() <= 600.0,
+                "{label} 落在状态栏内：{rect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn clicking_the_style_item_opens_its_definition() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        let item = label_center_below(&shapes, "变量体", BAR_TOP).expect("样式项");
+        click(&ctx, &mut app, item);
+        assert!(egui::Popup::is_any_open(&ctx), "单击样式项打开定义");
+        let shapes = frame(&ctx, &mut app, vec![]);
+        let choice = label_center(&shapes, "正体").expect("定义里列出六个字体选项");
+        click(&ctx, &mut app, choice);
+        assert_eq!(
+            app.editor.typing_font(),
+            Font::Upright,
+            "选中的字体落到公式里"
+        );
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert!(
+            label_center_below(&shapes, "正体", BAR_TOP).is_some(),
+            "样式项跟着改"
+        );
+    }
+
+    #[test]
+    fn clicking_the_size_item_opens_its_definition() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        let item = label_center_below(&shapes, "标准 18 pt", BAR_TOP).expect("字号项");
+        click(&ctx, &mut app, item);
+        assert!(egui::Popup::is_any_open(&ctx), "单击字号项打开定义");
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert!(
+            label_center(&shapes, "公式字号").is_some(),
+            "定义里带磅值滑杆"
+        );
+        let choice = label_center(&shapes, "文本").expect("定义里列出四档字号");
+        click(&ctx, &mut app, choice);
+        assert_eq!(app.editor.typing_style(), Some(MathStyle::Text));
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert!(
+            label_center_below(&shapes, "文本 18 pt", BAR_TOP).is_some(),
+            "字号项跟着改"
+        );
+    }
+
+    #[test]
+    fn the_colour_item_shows_the_ink_and_opens_the_picker() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        let ink = Color32::from_rgb(200, 30, 40);
+        app.ink = ink;
+        let shapes = frame(&ctx, &mut app, vec![]);
+        let swatch = rect_with_fill(&shapes, ink, BAR_TOP).expect("色块跟着当前墨色");
+        click(&ctx, &mut app, swatch.center());
+        assert!(egui::Popup::is_any_open(&ctx), "单击颜色项打开拾色器");
+    }
+
+    #[test]
+    fn a_failure_speaks_in_the_bar_instead_of_a_dialog() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.report("已复制 LaTeX 源码到剪贴板".to_owned());
+        settle(&ctx, &mut app);
+        app.fail("保存失败：磁盘已满".to_owned());
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert!(
+            label_center_below(&shapes, "保存失败：磁盘已满", BAR_TOP).is_some(),
+            "失败写进消息区"
+        );
+        assert!(
+            label_center_below(&shapes, "已复制 LaTeX 源码到剪贴板", BAR_TOP).is_none(),
+            "新消息替换旧的"
+        );
+        // The whole window: a failure speaks in the bar, and no dialog with its OK button
+        // comes back.
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        assert!(
+            label_center_below(&shapes, "保存失败：磁盘已满", BAR_TOP).is_some(),
+            "整个窗口里失败留在状态栏"
+        );
+        assert!(
+            label_center(&shapes, "确定").is_none(),
+            "失败不再弹出带确定按钮的消息框"
+        );
+        assert_eq!(
+            text_shape(&shapes, "保存失败：磁盘已满").map(|text| text
+                .galley
+                .job
+                .sections
+                .first()
+                .map(|section| section.format.color)),
+            Some(Some(MT_FAILURE)),
+            "失败用告警色显示"
+        );
+    }
+
+    #[test]
+    fn a_long_message_stays_on_one_row() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.fail(format!("导出网页失败：{}", "无法写入输出目录".repeat(40)));
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        let message = text_shape(&shapes, "导出网页失败：").expect("消息区画出失败原因");
+        assert_eq!(message.galley.rows.len(), 1, "长消息不换行");
+        assert!(
+            message.galley.rect.translate(message.pos.to_vec2()).top() >= BAR_TOP,
+            "消息留在状态栏内，不撑高它"
+        );
+    }
+
+    #[test]
+    fn a_successful_save_reports_the_path() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let path = std::env::temp_dir().join(format!(
+            "mathtype-rs-status-save-{}.bin",
+            std::process::id()
+        ));
+        app.path = Some(path.clone());
+        app.save();
+        let reported = format!("已保存到 {}", path.display());
+        let shapes = {
+            settle(&ctx, &mut app);
+            frame(&ctx, &mut app, vec![])
+        };
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            label_center_below(&shapes, &reported, BAR_TOP).is_some(),
+            "保存成功在消息区报出路径"
+        );
+    }
+
+    #[test]
+    fn a_palette_button_under_the_pointer_speaks_in_the_bar() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.report("已导出 PNG 到 equation.png".to_owned());
+        settle_window(&ctx, &mut app);
+        let button = widget_rect(
+            &ctx,
+            egui::vec2(2.0 * PALETTE_BUTTON_CELL + 8.0, PALETTE_BUTTON_CELL),
+            egui::Order::Background,
+        )
+        .expect("工具栏第一个面板按钮");
+        let shapes = window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(button.center())],
+        );
+        assert!(
+            label_center_below(&shapes, palettes()[0].name, BAR_TOP).is_some(),
+            "悬停面板按钮时状态栏写出面板名"
+        );
+        assert!(
+            label_center_below(&shapes, "已导出 PNG 到 equation.png", BAR_TOP).is_none(),
+            "悬停描述顶掉上一条消息"
+        );
+        let shapes = window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(Pos2::new(880.0, 300.0))],
+        );
+        assert!(
+            label_center_below(&shapes, "已导出 PNG 到 equation.png", BAR_TOP).is_some(),
+            "指针移开后恢复上一条消息"
+        );
+        assert!(
+            label_center_below(&shapes, palettes()[0].name, BAR_TOP).is_none(),
+            "指针移开后描述消失"
+        );
+    }
+
+    #[test]
+    fn a_palette_entry_under_the_pointer_speaks_its_description() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.category = 0; // 代数：第一个格是分式模板。
+        settle_window(&ctx, &mut app);
+        let cell =
+            widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).expect("分类条的第一个格子");
+        let shapes = window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(cell.center())],
+        );
+        assert!(
+            label_center_below(&shapes, mt_edit::Template::Fraction.name(), BAR_TOP).is_some(),
+            "悬停面板条目时状态栏写出条目的描述文本"
+        );
+    }
+
+    #[test]
+    fn a_grid_entry_under_the_pointer_speaks_in_the_bar() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.report("已复制 LaTeX 源码到剪贴板".to_owned());
+        settle_window(&ctx, &mut app);
+        let button = widget_rect(
+            &ctx,
+            egui::vec2(2.0 * PALETTE_BUTTON_CELL + 8.0, PALETTE_BUTTON_CELL),
+            egui::Order::Background,
+        )
+        .expect("工具栏第一个面板按钮");
+        click_window(&ctx, &mut app, button.center());
+        assert!(egui::Popup::is_any_open(&ctx), "点击面板按钮打开网格");
+        // The popup lays the grid out on the frame after it opens.
+        window_frame(&ctx, &mut app, vec![]);
+        let cell =
+            widget_rect(&ctx, PALETTE_CELL, egui::Order::Foreground).expect("网格里的第一个格子");
+        let shapes = window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(cell.center())],
+        );
+        assert!(
+            label_center_below(&shapes, "×", BAR_TOP).is_some(),
+            "悬停弹窗网格的条目时状态栏写出条目描述"
+        );
+        assert!(
+            label_center_below(&shapes, "已复制 LaTeX 源码到剪贴板", BAR_TOP).is_none(),
+            "网格条目的描述顶掉上一条消息"
+        );
+        let shapes = window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(Pos2::new(880.0, 300.0))],
+        );
+        assert!(
+            label_center_below(&shapes, "已复制 LaTeX 源码到剪贴板", BAR_TOP).is_some(),
+            "指针移开后恢复上一条消息"
         );
     }
 }
