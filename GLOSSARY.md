@@ -29,7 +29,7 @@ MathType 的功能面与文档互通能力。
 | 列对齐 (column alignment) | 矩阵元素按列对齐的方式，五档：左、中、右、关系符、小数点，整表一个值。关系符一档实际对齐到行内任一关系符，与对齐点不是同一回事。MathType 当前版本不能逐列设，逐列规则只在 MathML 与 OMML 互通里出现，整表设值即清空 | `mt_core::Side`、`mt_core::Matrix::align` |
 | 括号对齐 (fence alignment) | 定界符与所在行的垂直关系，三档：括号居中到数学轴而内容数学轴对齐所在行，括号居中到内容而内容数学轴对齐所在行，括号与内容都居中。MTEF 里是 fence 模板的 template-specific options 字节，取值 0、1、2 | `mt_core::FenceAlign`、`mt_core::Fence::align` |
 | 分隔线 (partition line) | 矩阵单元格之间的线，每条边界单独设样式：无、实线、虚线、点线。MTEF 的矩阵记录按行边界与列边界各存一组两位值 | `docs/adr/0008-format-attributes-in-the-equation-tree.md`，尚未实现 |
-| 字体 (font) | 变量体、正体、粗体、花体、双线体等具体字面 | `mt_core::Font` |
+| 字体 (font) | 变量体、正体、粗体、粗斜体、无衬线四种、等宽、花体、花体粗体、哥特体、哥特体粗体、双线体等具体字面 | `mt_core::Font` |
 | 字号预设 (size preset) | 手册七档加本侧正文档共八项：全尺寸、正文、下标、二级下标、符号、符号下标、User 1、User 2。字符按档位身份记字号，改档位定义带动所有用到该档的字符 | `mt_core::MathStyle` |
 | 尺寸覆盖 (size override) | 字符在档位之外的尺寸调整。相对档位的磅值偏移由 Smaller、Larger 产生，复位即清掉。绝对磅值由 Other Size 产生，取代档位 | `mt_core::Styled` |
 | 字号表 (typesize table) | 公式的字号来源。MathType 默认全尺寸 12 pt、下标 7 pt、二级下标 5 pt、符号 18 pt、符号下标 12 pt，User 1 与 User 2 为全尺寸的 75% 与 150%。预览的脚本比例与大运算符字形比例取这张表，MTEF 的 `EQN_PREFS` 声明同一张表，两侧不各自维护比例 | `mt_layout::LayoutStyle`、`mt_mtef::Preferences` |
@@ -54,7 +54,7 @@ MathType 的功能面与文档互通能力。
 | 样式槽 (style slot) | 每个功能样式使用的字体：文本、函数、变量、小写希腊、符号、向量、数字、User 1、User 2。大写希腊字母没有自己的槽位，按 TeX 与 MathType 的惯例用正体，只有树里显式要求粗体或斜体时才跟着走 | `mt_layout::StyleFonts` |
 | 样式引用 (style reference) | 字符记下的功能样式身份，只用于 User 1 与 User 2，使这两个样式跟随样式槽的重定义。其余样式由结构性字面表达，Other 用显式字面 | `mt_core` 公式树 |
 | 数学字母变体 (math variant) | 字母在某种字面下的 Unicode 数学字母数字区码位。花体、双线体、哥特体由 MathType 的 Euclid 字母面按字形名取字形，没有字母面时由主字体按同一码位取字形，其余字面先还原成基础字母，再从正文字体取字形 | `mt_layout::math_variant`、`mt_render::metrics::Faces` |
-| 字母面 (letter face) | 数学字母变体对应的 MathType 字体文件，手写体、双线体、哥特体各一套，粗体各一套。运行时从 `MATHTYPE_RS_FONT_DIR` 读取，不进入发布包 | `mt_render::metrics::Faces` |
+| 字母面 (letter face) | 数学字母变体对应的 MathType 字体文件。花体指 Script，花体粗体指 BoldScript，两者用 Euclid Math One。哥特体指 Fraktur，哥特体粗体指 BoldFraktur，两者用 Euclid Fraktur。双线体指 DoubleStruck，用 Euclid Math Two。运行时从 `MATHTYPE_RS_FONT_DIR` 读取，不进入发布包 | `mt_render::metrics::Faces` |
 | 符号面 (symbol face) | MathType 用来画运算符、关系符、大运算符与部分普通符号的 Symbol 字体面。字符按 Adobe Symbol 编码的位置取字形，写 MTEF 时把这个位置写进字符记录。两个 phi 的位置按字体画出的字形取，与 Adobe Glyph List 给这两个位置的名字相反，`ϕ` 在 0x66，`φ` 在 0x6A。U+2223 `∣` 在编码里没有自身位置，取同形的 `bar` 的 0x7C。写 MTEF 与预览共用同一份判定，预览不按公式树里的字体选面 | `mt_core::faces` |
 | 希腊面 (Greek face) | MathType 画希腊字母的小写与大写希腊样式，字形与位置码都取 Symbol 字体。写 MTEF 时斜体面里的小写希腊字母用 typeface 4，正体面里的大写希腊字母用 typeface 5，字符记录带该字形在 Symbol 编码里的位置。位置表与预览共用 | `mt_core::faces` |
 | 汉字面 (CJK face) | 汉字、假名、全角形式使用的面。写 MTEF 时用 typeface 12，样式槽 12 指向字体定义 5 的宋体。预览对 CJK 字符优先用宋体，取不到时用本机的中文面 | `mt_core::faces`、`mt_render::metrics::Faces` |
