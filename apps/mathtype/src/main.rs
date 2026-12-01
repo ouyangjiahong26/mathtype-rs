@@ -940,6 +940,36 @@ fn write_math(math: &mt_core::Math, to: Format, size: f64, scale: f64) -> Result
     write_math_with_style(math, to, &LayoutStyle::display(size), scale, BLACK_INK)
 }
 
+/// The PNG preview of `math` together with the distance in points from the picture's bottom
+/// edge up to the equation's baseline. A host that puts the picture's bottom edge on the text
+/// baseline lowers it by exactly that distance, and the same picture and measurement come from
+/// one layout so they cannot drift apart.
+pub(crate) fn write_png_with_baseline(
+    math: &mt_core::Math,
+    style: &LayoutStyle,
+    scale: f64,
+    foreground: [u8; 4],
+) -> Result<(Vec<u8>, f64), String> {
+    let metrics = FaceMetrics::load();
+    let boxes = layout(math, &metrics, style);
+    let options = mt_render::RenderOptions {
+        scale,
+        foreground,
+        ..Default::default()
+    };
+    let picture = mt_render::image_metrics(&boxes, style, metrics.faces(), &options);
+    check_render_pixels(picture.width, picture.height)?;
+    let bytes = mt_render::render_png(&boxes, style, metrics.faces(), &options)
+        .map_err(|error| format!("cannot rasterise: {error}"))?;
+    let scale = scale.max(f64::EPSILON);
+    // A layout box's origin sits on the baseline: the box reaches `height` up and `depth` down,
+    // and the picture covers `(x0, y0, x1, y1)` around it. Its bottom edge is `y0` plus the
+    // picture's whole raster rows, which rounds outward by up to one row, so measure from that
+    // edge rather than from `y1`, the layout bound it was rounded from.
+    let (_, y0, _, _) = mt_render::image_bounds(&boxes, style, metrics.faces(), &options);
+    Ok((bytes, y0 + f64::from(picture.height) / scale))
+}
+
 /// Write an equation out under the full preset `style`, so exports follow the active preset.
 /// `foreground` is the ink the image formats draw with.
 pub(crate) fn write_math_with_style(

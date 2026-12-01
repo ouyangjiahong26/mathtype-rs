@@ -817,18 +817,28 @@ pub(crate) fn object(request: Request) -> Reply {
     )
 }
 
-/// POST /snippet?latex=<latex> — a one-paragraph docx holding the equation as an embedded
-/// `Equation.DSMT4` object.
+/// POST /snippet?latex=<latex>[&form=inline|display] — a one-paragraph docx holding the equation
+/// as an embedded `Equation.DSMT4` object.
 ///
 /// LibreOffice refuses unknown-CLSID objects through the UNO creator but places them fine
 /// through its own docx importer, so the add-in inserts this snippet with
 /// `insertDocumentFromURL` (ADR 0005). The snippet is a whole docx container so the importer's
 /// object path (compound file, preview, content types, relationships) runs exactly as it does
 /// for a Word document.
+///
+/// Writer's importer ignores `w:position` on an object run, so the lowering an inline equation
+/// needs cannot travel inside the docx. The `X-MathType-Baseline-EMU` response header carries
+/// it instead: the distance in EMU from the preview's bottom edge up to the equation's baseline,
+/// which the add-in applies to the object after the import. A `form=display` snippet is centred
+/// by its box and reports 0.
 pub(crate) fn snippet(request: Request) -> Reply {
     let Some(latex) = request.param("latex") else {
         return Reply::text(400, "missing ?latex=");
     };
+    let form = request.param("form").unwrap_or_else(|| "inline".to_owned());
+    if form != "inline" && form != "display" {
+        return Reply::text(400, "?form= must be inline or display");
+    }
     let math = match mt_tex::parse(&latex) {
         Ok(math) => math,
         Err(error) => {
@@ -849,28 +859,31 @@ pub(crate) fn snippet(request: Request) -> Reply {
     };
     let preferences = crate::insert_preferences();
     let style = mt_style_preset::layout_style_from_sizes(&preferences);
-    let picture = match crate::write_math_with_style(
-        &math,
-        crate::Format::Png,
-        &style,
-        3.0,
-        [0, 0, 0, 255],
-    ) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return Reply::text(500, &format!("rendering the preview failed: {error}"));
-        }
-    };
+    let (picture, baseline_pt) =
+        match crate::write_png_with_baseline(&math, &style, 3.0, [0, 0, 0, 255]) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                return Reply::text(500, &format!("rendering the preview failed: {error}"));
+            }
+        };
     let Some((pixel_width, pixel_height)) = png_size(&picture) else {
         return Reply::text(500, "the preview is not a PNG");
     };
     let to_emu = |pixels: u32| ((pixels as f64 / 3.0) * 12700.0).round() as u32;
+    let baseline_emu = if form == "inline" {
+        (baseline_pt * 12700.0).round() as u32
+    } else {
+        0
+    };
     let preview = mt_docx::ImageData {
         bytes: picture,
         extension: "png".to_owned(),
         content_type: "image/png".to_owned(),
         name: "equation.png".to_owned(),
         extent_emu: (to_emu(pixel_width), to_emu(pixel_height)),
+        // Writer drops this lowering from an object run, so it travels in the header below
+        // and the add-in applies it to the object after the import. Word paths never see this
+        // snippet; their baseline comes from the batch renderer's own measurement.
         baseline_emu: 0,
     };
     let runs = match document.new_equation_object_runs(
@@ -900,6 +913,7 @@ pub(crate) fn snippet(request: Request) -> Reply {
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         docx,
     )
+    .header("X-MathType-Baseline-EMU", baseline_emu)
 }
 
 /// The smallest docx `Document::open` accepts: one empty paragraph in the main part, plus the
@@ -1871,6 +1885,61 @@ mod tests {
     fn snippet_rejects_a_latex_that_does_not_parse() {
         let reply = call("POST", "/snippet?latex=%5Cfrac%7B", b"");
         assert_eq!(reply.status, 400, "{}", text(&reply));
+    }
+
+    /// The header that tells the add-in how far the picture's bottom edge sits below the
+    /// equation's baseline, in EMU: the lowering an inline object needs in Writer, where the
+    /// importer ignores `w:position` on an object run and the add-in places the object itself.
+    fn baseline_emu(reply: &Reply) -> u32 {
+        reply
+            .find_header("X-MathType-Baseline-EMU")
+            .expect("the reply carries the baseline header")
+            .parse()
+            .expect("the baseline is a number")
+    }
+
+    /// An inline snippet carries the baseline of its own preview: a fraction reaches further
+    /// below the baseline than a plain `x`, so the two answers differ and neither is zero.
+    #[test]
+    fn snippet_reports_the_preview_baseline_for_an_inline_insert() {
+        let plain = call("POST", "/snippet?latex=x", b"");
+        let fraction = call("POST", "/snippet?latex=%5Cfrac%7Ba%7D%7Bb%7D", b"");
+        let plain_baseline = baseline_emu(&plain);
+        let fraction_baseline = baseline_emu(&fraction);
+        assert!(
+            plain_baseline > 0,
+            "the preview has padding below the baseline"
+        );
+        assert!(
+            fraction_baseline > plain_baseline * 2,
+            "a fraction's denominator reaches further down: {fraction_baseline} vs {plain_baseline}"
+        );
+    }
+
+    /// A display snippet is centred by its box, so it carries no lowering: the header is 0.
+    #[test]
+    fn snippet_reports_zero_baseline_for_a_display_insert() {
+        let reply = call(
+            "POST",
+            "/snippet?latex=%5Cfrac%7Ba%7D%7Bb%7D&form=display",
+            b"",
+        );
+        assert_eq!(baseline_emu(&reply), 0, "{}", text(&reply));
+    }
+
+    /// The baseline is the picture's distance in points times 12700, rounded: the preview is
+    /// laid out at 12 pt, so a formula whose depth is a known fraction of that size reports a
+    /// predictable header. `x` at 12 pt with 0.3 em padding: the padding alone is 3.6 pt.
+    #[test]
+    fn snippet_baseline_is_the_preview_baseline_in_emu() {
+        let reply = call("POST", "/snippet?latex=x", b"");
+        let baseline_emu = baseline_emu(&reply);
+        // 12 pt full size, padding 0.3 em = 3.6 pt below the ink; x's depth is near zero, so
+        // the header sits just above 3.6 pt (45720 EMU) and well below 6 pt.
+        assert!(
+            baseline_emu > 45_720 && baseline_emu < 76_200,
+            "x's baseline should be padding-dominated: {baseline_emu}"
+        );
     }
 
     /// POST /equation-of answers the LaTeX of a MathType object's compound file, the

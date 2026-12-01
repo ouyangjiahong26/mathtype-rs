@@ -97,6 +97,8 @@ pub(crate) struct Reply {
     pub(crate) status: u16,
     pub(crate) content_type: &'static str,
     pub(crate) body: Vec<u8>,
+    /// Extra response headers as `(name, value)` pairs, written after the fixed ones.
+    pub(crate) headers: Vec<(&'static str, String)>,
 }
 
 impl Reply {
@@ -110,7 +112,23 @@ impl Reply {
             status,
             content_type,
             body,
+            headers: Vec::new(),
         }
+    }
+
+    /// Attach one response header.
+    pub(crate) fn header(mut self, name: &'static str, value: impl std::fmt::Display) -> Reply {
+        self.headers.push((name, value.to_string()));
+        self
+    }
+
+    /// The value of response header `name`, for the tests that read one.
+    #[cfg(test)]
+    pub(crate) fn find_header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(header, _)| *header == name)
+            .map(|(_, value)| value.as_str())
     }
 
     /// A JSON answer assembled by the one JSON writer.
@@ -199,14 +217,17 @@ pub(crate) fn write_reply(out: &mut impl Write, reply: &Reply) -> std::io::Resul
          Access-Control-Allow-Origin: *\r\n\
          Access-Control-Allow-Headers: content-type\r\n\
          Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
-         Connection: close\r\n\
-         \r\n",
+         Connection: close\r\n",
         status = reply.status,
         reason = reason(reply.status),
         content_type = reply.content_type,
         length = reply.body.len(),
     );
     out.write_all(head.as_bytes())?;
+    for (name, value) in &reply.headers {
+        out.write_all(format!("{name}: {value}\r\n").as_bytes())?;
+    }
+    out.write_all(b"\r\n")?;
     out.write_all(&reply.body)?;
     out.flush()
 }

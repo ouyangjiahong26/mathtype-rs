@@ -156,20 +156,35 @@ class Bridge:
             "height": answer["height"],
         }
 
-    def snippet(self, latex):
-        """A one-paragraph docx holding `latex` as an embedded MathType object, as bytes.
+    def snippet(self, latex, form="inline"):
+        """A one-paragraph docx holding `latex` as an embedded MathType object, with the
+        preview's baseline: `(docx bytes, baseline_emu)`.
 
         The add-in inserts it with `insertDocumentFromURL`: LibreOffice's own importer
         places unknown-CLSID objects where the UNO creator refuses them (ADR 0005).
+        `baseline_emu` is the distance from the preview's bottom edge up to the equation's
+        baseline, read from the `X-MathType-Baseline-EMU` header; the importer ignores
+        `w:position` on an object run, so the lowering is the add-in's to apply after the
+        import. A `form="display"` snippet is centred by its box and carries 0.
         """
         self.ensure_running()
-        query = urllib.parse.urlencode({"latex": latex})
+        query = urllib.parse.urlencode({"latex": latex, "form": form})
         request = urllib.request.Request(
             self.base_url + "/snippet?" + query,
             data=b"",
             method="POST",
         )
-        return self._read_bytes(request, CONVERT_TIMEOUT)
+        try:
+            with urllib.request.urlopen(request, timeout=CONVERT_TIMEOUT) as response:
+                self._running = True
+                header = response.headers.get("X-MathType-Baseline-EMU", "0")
+                return response.read(), int(header)
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", "replace")
+            raise BridgeFailure(error.code, detail) from None
+        except (urllib.error.URLError, OSError) as error:
+            self._running = False
+            raise BridgeUnreachable(unreachable_message(str(error), self.base_url)) from None
 
     def equation_of(self, compound_file):
         """The LaTeX inside a MathType object's compound file bytes."""

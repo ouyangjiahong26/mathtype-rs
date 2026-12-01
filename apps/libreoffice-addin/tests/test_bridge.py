@@ -108,6 +108,44 @@ class BridgeConvertTests(unittest.TestCase):
         self.assertEqual(seen["body"], b"x^2")
         self.assertEqual(png, b"\x89PNG...")
 
+    def test_snippet_posts_the_form_and_returns_the_docx_with_its_baseline(self):
+        seen = {}
+
+        def case(handler):
+            seen["path"] = urlparse(handler.path)
+            seen["body"] = read_body(handler)
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            handler.send_header("X-MathType-Baseline-EMU", "45720")
+            handler.send_header("Content-Length", str(len(b"<docx>")))
+            handler.end_headers()
+            handler.wfile.write(b"<docx>")
+
+        with BridgeServer(case) as server:
+            bridge = Bridge(f"http://127.0.0.1:{server.port}")
+            docx, baseline_emu = bridge.snippet("x=y", form="inline")
+
+        self.assertEqual(seen["path"].path, "/snippet")
+        self.assertEqual(seen["path"].query, "latex=x%3Dy&form=inline")
+        self.assertEqual(seen["body"], b"")
+        self.assertEqual(docx, b"<docx>")
+        self.assertEqual(baseline_emu, 45720)
+
+    def test_snippet_defaults_to_an_inline_insert(self):
+        seen = {}
+
+        def case(handler):
+            seen["path"] = urlparse(handler.path)
+            reply(handler, 200, b"<docx>", "application/octet-stream")
+
+        with BridgeServer(case) as server:
+            bridge = Bridge(f"http://127.0.0.1:{server.port}")
+            docx, baseline_emu = bridge.snippet("x=y")
+
+        self.assertEqual(seen["path"].query, "latex=x%3Dy&form=inline")
+        self.assertEqual(docx, b"<docx>")
+        self.assertEqual(baseline_emu, 0, "a reply without the header carries no lowering")
+
     def test_convert_failure_carries_the_status_and_body(self):
         def case(handler):
             payload = "无法识别的 MathML".encode("utf-8")

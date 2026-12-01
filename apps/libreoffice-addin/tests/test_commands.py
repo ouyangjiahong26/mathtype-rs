@@ -125,9 +125,10 @@ class FakeBridge:
             raise self.mathml_errors[mathml]
         return self.mathml_answers.pop(0)
 
-    def snippet(self, latex):
-        self.snippet_calls.append(latex)
-        return self.snippets.pop(0) if self.snippets else (b"<docx:" + latex.encode() + b">")
+    def snippet(self, latex, form="inline"):
+        self.snippet_calls.append((latex, form))
+        docx = self.snippets.pop(0) if self.snippets else (b"<docx:" + latex.encode() + b">")
+        return docx, 0
 
 
 class FakeWriter:
@@ -177,8 +178,8 @@ class FakeWriter:
             return None
         return self.compound
 
-    def insert_native_equation(self, doc, bridge, latex, at=None):
-        self.inserted.append((latex, at))
+    def insert_native_equation(self, doc, bridge, latex, at=None, form="inline"):
+        self.inserted.append((latex, at, form))
         return ("new-object", latex)
 
     def write_numbering_settings(self, doc, style, start):
