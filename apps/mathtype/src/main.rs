@@ -260,7 +260,7 @@ fn main() -> eframe::Result<()> {
     }
     if args.first().map(String::as_str) == Some("clip-paste") {
         match clipboard::paste() {
-            Ok(math) => println!("{}", mt_tex::to_latex(&math)),
+            Ok(paste) => println!("{}", mt_tex::to_latex(&paste.into_math())),
             Err(message) => {
                 eprintln!("{message}");
                 std::process::exit(2);
@@ -588,6 +588,14 @@ fn apply_editor_keys(editor: &mut Editor, events: &[egui::Event]) -> bool {
         }
     }
     changed
+}
+
+/// Apply a palette template: replace the selected template, insert a new one otherwise.
+fn apply_palette_template(editor: &mut Editor, template: mt_edit::Template) {
+    if editor.selection().is_some() && editor.replace_template(template) {
+        return;
+    }
+    editor.insert_template(template);
 }
 
 /// Read an equation from bytes, reporting parse errors with enough context to fix them.
@@ -1264,7 +1272,7 @@ impl App {
         self.dirty = true;
         match item {
             PaletteItem::Symbol { ch, class, font } => self.editor.insert_symbol(ch, class, font),
-            PaletteItem::Template(template) => self.editor.insert_template(template),
+            PaletteItem::Template(template) => apply_palette_template(&mut self.editor, template),
             PaletteItem::Space(space) => self.editor.insert_space(space),
         }
     }
@@ -1816,15 +1824,19 @@ impl eframe::App for App {
                     }
                     if ui
                         .button("粘贴")
-                        .on_hover_text("从剪贴板按 MTEF / MathML / 文本顺序识别并替换公式")
+                        .on_hover_text("从剪贴板按 MTEF / MathML / 文本顺序识别并替换公式，表格文本在光标处插入矩阵")
                         .clicked()
                     {
                         match clipboard::paste() {
-                            Ok(math) => {
+                            Ok(clipboard::Paste::Equation(math)) => {
                                 self.editor.set_math(math);
                                 self.dirty = true;
                                 self.save_shape = SaveShape::New;
                                 self.report("已从剪贴板粘贴公式".to_owned());
+                            }
+                            Ok(clipboard::Paste::Table(rows)) => {
+                                self.editor.insert_matrix(rows);
+                                self.dirty = true;
                             }
                             Err(message) => self.fail(format!("粘贴失败：{message}")),
                         }
@@ -3939,6 +3951,85 @@ mod tests {
             mt_tex::to_latex(editor.math()),
             "acb",
             "the arrow moved the caret before the last character"
+        );
+    }
+
+    #[test]
+    fn a_palette_template_replaces_the_selected_template() {
+        let mut editor = Editor::new();
+        editor.insert_template(mt_edit::Template::Fraction);
+        editor.insert_char('x');
+        editor.move_vertical(false);
+        editor.insert_char('y');
+        editor.set_cursor(Cursor {
+            path: mt_core::Path::root(),
+            index: 0,
+        });
+        editor.select_to(Cursor {
+            path: mt_core::Path::root(),
+            index: 1,
+        });
+        assert_eq!(editor.selection(), Some((0, 1)));
+        apply_palette_template(&mut editor, mt_edit::Template::SlashFraction);
+        let Node::Row(row) = editor.math().node_at(&mt_core::Path::root()).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(row.len(), 1, "the template is replaced, not wrapped");
+        let Node::Frac(frac) = &row[0] else {
+            panic!("expected a fraction, got {:?}", row[0])
+        };
+        assert_eq!(frac.kind, mt_core::FracKind::Slash);
+        assert_eq!(frac.num, Node::row([Node::variable('x')]));
+        assert_eq!(frac.den, Node::row([Node::variable('y')]));
+    }
+
+    #[test]
+    fn a_palette_template_inside_a_slot_still_nests() {
+        let mut editor = Editor::new();
+        editor.insert_template(mt_edit::Template::Fraction);
+        editor.insert_char('x');
+        apply_palette_template(&mut editor, mt_edit::Template::SquareRoot);
+        let Node::Row(row) = editor.math().node_at(&mt_core::Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Frac(frac) = &row[0] else {
+            panic!("expected a fraction, got {:?}", row[0])
+        };
+        let Node::Row(numerator) = &frac.num else {
+            panic!("expected a numerator row, got {:?}", frac.num)
+        };
+        assert_eq!(numerator.len(), 2);
+        assert!(
+            matches!(numerator[1], Node::Sqrt(_)),
+            "the new template nests after the typed character"
+        );
+    }
+
+    #[test]
+    fn a_palette_template_wraps_a_text_selection() {
+        let mut editor = Editor::new();
+        for ch in "ab".chars() {
+            editor.insert_char(ch);
+        }
+        editor.set_cursor(Cursor {
+            path: mt_core::Path::root(),
+            index: 0,
+        });
+        editor.select_to(Cursor {
+            path: mt_core::Path::root(),
+            index: 2,
+        });
+        apply_palette_template(&mut editor, mt_edit::Template::SquareRoot);
+        let Node::Row(row) = editor.math().node_at(&mt_core::Path::root()).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(row.len(), 1);
+        let Node::Sqrt(sqrt) = &row[0] else {
+            panic!("expected a radical, got {:?}", row[0])
+        };
+        assert_eq!(
+            sqrt.radicand,
+            Node::row([Node::variable('a'), Node::variable('b')])
         );
     }
 

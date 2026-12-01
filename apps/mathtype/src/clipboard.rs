@@ -2,13 +2,16 @@
 //!
 //! 复制一条公式时同时提供四种格式：自有 MTEF 字节、HTML（MathML 与 OMML 并存，浏览器
 //! 与 Word 各取所需）、LaTeX 纯文本、PNG 位图回退。粘贴时按优先级降级取用：
-//! MTEF、HTML、纯文本，位图不进入公式树。
+//! MTEF、纯文本表格、HTML、纯文本，位图不进入公式树。纯文本是制表符分隔的多行表格时，
+//! 粘贴成矩阵而不是一条公式。
 //!
 //! X11 的剪贴板需要一个存活的属主进程来服务多个 target，`clipboard_owner.py` 就是这个
 //! 属主（公式负载只有几 KB，不需要 INCR）。Wayland 应用经合成器桥接读取 X 属主的内容。
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+
+use mt_core::{Math, Matrix, MatrixKind, Node, Side};
 
 /// 一条公式对应的四种剪贴板负载。
 pub struct Payload {
@@ -98,17 +101,58 @@ pub fn copy(math: &mt_core::Math) -> Result<(), String> {
     Ok(())
 }
 
-/// 读取系统剪贴板并解析成公式树，按 MTEF、HTML、纯文本的顺序降级。
+/// 粘贴得到的内容：整条公式，或要在光标处插入的表格。
+pub enum Paste {
+    Equation(Math),
+    Table(Vec<Vec<Node>>),
+}
+
+impl Paste {
+    /// 全部内容作为一条公式，供替换整条公式的调用方使用。
+    pub fn into_math(self) -> Math {
+        match self {
+            Paste::Equation(math) => math,
+            Paste::Table(rows) => Math::new(Node::Matrix(Box::new(Matrix {
+                rows,
+                delims: None,
+                kind: MatrixKind::Matrix,
+                align: Side::Center,
+                columns: Vec::new(),
+                rules: false,
+            }))),
+        }
+    }
+}
+
+/// 读取系统剪贴板并解析，按 MTEF、纯文本表格、HTML、纯文本的顺序降级。
 /// `image/png` 等位图格式无法还原成树，返回带说明的错误。
-pub fn paste() -> Result<mt_core::Math, String> {
+pub fn paste() -> Result<Paste, String> {
     let targets = clipboard_targets()?;
-    let prefer = ["application/x-mathtype-mtef", "text/html", "text/plain"];
-    for target in prefer {
-        if targets.iter().any(|offered| offered == target) {
-            let data = clipboard_read(target)?;
-            if let Some(math) = parse_clipboard(target, &data) {
-                return Ok(math);
-            }
+    let offers = |name: &str| targets.iter().any(|offered| offered == name);
+    if offers("application/x-mathtype-mtef") {
+        let data = clipboard_read("application/x-mathtype-mtef")?;
+        if let Some(paste) = parse_clipboard("application/x-mathtype-mtef", &data) {
+            return Ok(paste);
+        }
+    }
+    // 表格文本先于 HTML 尝试：Word 与 Excel 的 HTML 剪贴板把单元格拼成一串文本，丢掉行列。
+    let plain = offers("text/plain")
+        .then(|| clipboard_read("text/plain").ok())
+        .flatten();
+    if let Some(data) = &plain {
+        if let Some(rows) = parse_table(&String::from_utf8_lossy(data)) {
+            return Ok(Paste::Table(rows));
+        }
+    }
+    if offers("text/html") {
+        let data = clipboard_read("text/html")?;
+        if let Some(paste) = parse_clipboard("text/html", &data) {
+            return Ok(paste);
+        }
+    }
+    if let Some(data) = &plain {
+        if let Some(paste) = parse_clipboard("text/plain", data) {
+            return Ok(paste);
         }
     }
     if targets.iter().any(|offered| offered.starts_with("image/")) {
@@ -117,20 +161,79 @@ pub fn paste() -> Result<mt_core::Math, String> {
     Err("剪贴板里没有可识别的公式格式".to_owned())
 }
 
-/// 把一种 target 的字节解析成公式树，解析不了返回 None。
-fn parse_clipboard(target: &str, data: &[u8]) -> Option<mt_core::Math> {
+/// 把一种 target 的字节解析成粘贴内容，解析不了返回 None。
+fn parse_clipboard(target: &str, data: &[u8]) -> Option<Paste> {
     match target {
-        "application/x-mathtype-mtef" => mt_mtef::read(data).ok().map(|parsed| parsed.math),
-        "text/html" | "text/plain" => {
-            let text = String::from_utf8_lossy(data);
-            let text = strip_html(&text);
-            if text.trim().is_empty() {
-                return None;
-            }
-            let format = super::detect_format(&text);
-            super::read_math(text.as_bytes(), format).ok()
-        }
+        "application/x-mathtype-mtef" => mt_mtef::read(data)
+            .ok()
+            .map(|parsed| Paste::Equation(parsed.math)),
+        "text/html" => parse_text(&strip_html(&String::from_utf8_lossy(data))).map(Paste::Equation),
+        "text/plain" => parse_plain(&String::from_utf8_lossy(data)),
         _ => None,
+    }
+}
+
+/// 纯文本的粘贴内容：先看是否为表格，再按公式解析。
+fn parse_plain(text: &str) -> Option<Paste> {
+    if let Some(rows) = parse_table(text) {
+        return Some(Paste::Table(rows));
+    }
+    parse_text(&strip_html(text)).map(Paste::Equation)
+}
+
+/// 把纯文本解析成一条公式，解析不了返回 None。
+fn parse_text(text: &str) -> Option<Math> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let format = super::detect_format(text);
+    super::read_math(text.as_bytes(), format).ok()
+}
+
+/// 把制表符分隔的多行文本切成二维矩阵，不是表格时返回 None。
+///
+/// 判定门槛：至少两行，每行至少两格，各行列数一致。首尾的整行空白不参与判断。
+fn parse_table(text: &str) -> Option<Vec<Vec<Node>>> {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<&str> = normalized.split('\n').collect();
+    while lines.first().is_some_and(|line| line.trim().is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+    if lines.len() < 2 {
+        return None;
+    }
+    let rows: Vec<Vec<&str>> = lines
+        .iter()
+        .map(|line| line.split('\t').collect())
+        .collect();
+    let columns = rows[0].len();
+    if columns < 2 || rows.iter().any(|row| row.len() != columns) {
+        return None;
+    }
+    Some(
+        rows.iter()
+            .map(|row| row.iter().map(|cell| parse_cell(cell)).collect())
+            .collect(),
+    )
+}
+
+/// 单元格文本先按公式解析，解析不了时按字面字符键入。
+fn parse_cell(cell: &str) -> Node {
+    let text = cell.trim();
+    if text.is_empty() {
+        return Node::empty();
+    }
+    let format = super::detect_format(text);
+    match super::read_math(text.as_bytes(), format) {
+        Ok(math) if math.body.is_row() => math.body,
+        Ok(math) => Node::row([math.body]),
+        Err(_) => Node::row(
+            text.chars()
+                .filter_map(|ch| mt_edit::classify(ch, mt_core::Font::Italic)),
+        ),
     }
 }
 
@@ -188,4 +291,110 @@ fn clipboard_read(target: &str) -> Result<Vec<u8>, String> {
         return Err(format!("剪贴板 {target} 没有内容"));
     }
     Ok(output.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cell_latex(cell: &mt_core::Node) -> String {
+        mt_tex::to_latex(&mt_core::Math::new(cell.clone()))
+    }
+
+    #[test]
+    fn a_two_by_two_tab_separated_text_is_a_table() {
+        let rows = parse_table("a\tb\nc\td").expect("a 2x2 table");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows.iter().map(Vec::len).collect::<Vec<_>>(),
+            [2, 2],
+            "every row keeps both columns"
+        );
+        assert_eq!(cell_latex(&rows[0][0]), "a");
+        assert_eq!(cell_latex(&rows[0][1]), "b");
+        assert_eq!(cell_latex(&rows[1][0]), "c");
+        assert_eq!(cell_latex(&rows[1][1]), "d");
+    }
+
+    #[test]
+    fn a_trailing_newline_and_trailing_tab_are_ignored() {
+        let rows = parse_table("a\tb\t\r\nc\td\t\r\n").expect("a 2x3 table");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].len(), 3);
+        assert!(rows[0][2].is_empty_slot(), "the empty trailing cell stays");
+    }
+
+    #[test]
+    fn an_empty_cell_is_an_empty_slot() {
+        let rows = parse_table("a\t\nc\td").expect("a 2x2 table");
+        assert!(rows[0][1].is_empty_slot());
+        assert_eq!(cell_latex(&rows[1][1]), "d");
+    }
+
+    #[test]
+    fn a_single_row_is_not_a_table() {
+        assert!(parse_table("a\tb").is_none());
+    }
+
+    #[test]
+    fn a_single_column_is_not_a_table() {
+        assert!(parse_table("a\nb").is_none());
+    }
+
+    #[test]
+    fn ragged_rows_are_not_a_table() {
+        assert!(parse_table("a\tb\nc").is_none());
+        assert!(parse_table("a\tb\nc\td\te").is_none());
+    }
+
+    #[test]
+    fn cell_text_that_is_not_latex_falls_back_to_literal_characters() {
+        let rows = parse_table("a{b\tc\nx\ty").expect("a 2x2 table");
+        let mt_core::Node::Row(chars) = &rows[0][0] else {
+            panic!("expected a row, got {:?}", rows[0][0])
+        };
+        let text: String = chars
+            .iter()
+            .map(|node| match node {
+                mt_core::Node::Char(ch) => ch.ch,
+                other => panic!("expected characters, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(text, "a{b");
+    }
+
+    #[test]
+    fn plain_text_that_is_a_table_becomes_a_table() {
+        let rows = match parse_plain("1\t2\n3\t4") {
+            Some(Paste::Table(rows)) => rows,
+            _ => panic!("expected a table"),
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].len(), 2);
+    }
+
+    #[test]
+    fn plain_text_that_is_not_a_table_parses_as_an_equation() {
+        match parse_plain("\\frac{1}{2}") {
+            Some(Paste::Equation(math)) => {
+                assert!(mt_tex::to_latex(&math).contains("\\frac"));
+            }
+            _ => panic!("expected an equation"),
+        }
+    }
+
+    #[test]
+    fn a_table_pasted_as_one_equation_has_a_matrix_body() {
+        let math = Paste::Table(parse_table("a\tb\nc\td").expect("a 2x2 table")).into_math();
+        let latex = mt_tex::to_latex(&math);
+        assert!(
+            latex.contains("\\begin{matrix}"),
+            "the command line prints a matrix: {latex}"
+        );
+        let mt_core::Node::Matrix(matrix) = math.body else {
+            panic!("expected a matrix body, got {:?}", math.body)
+        };
+        assert_eq!(matrix.row_count(), 2);
+        assert_eq!(matrix.col_count(), 2);
+    }
 }

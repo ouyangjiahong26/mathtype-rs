@@ -481,6 +481,10 @@ impl Editor {
             })),
             None => node,
         };
+        self.insert_raw(node);
+    }
+
+    fn insert_raw(&mut self, node: Node) {
         self.push_undo();
         self.delete_selection_in_place();
         let index = self.cursor.index;
@@ -490,6 +494,19 @@ impl Editor {
             self.cursor.index = index + 1;
             self.anchor = None;
         }
+    }
+
+    /// Insert a table of cells as a matrix at the caret, replacing any selection.
+    pub fn insert_matrix(&mut self, rows: Vec<Vec<Node>>) {
+        let matrix = Matrix {
+            rows,
+            delims: None,
+            kind: MatrixKind::Matrix,
+            align: Side::Center,
+            columns: Vec::new(),
+            rules: false,
+        };
+        self.insert_raw(Node::Matrix(Box::new(matrix)));
     }
 
     /// Insert a template, put the caret in its entry slot and select the old selection into it.
@@ -525,6 +542,104 @@ impl Editor {
     /// Apply a template around the current selection, keeping the selection as its content.
     pub fn wrap_with(&mut self, template: Template) {
         self.insert_template(template);
+    }
+
+    /// Replace the template the caret sits in, or the template the selection covers, with
+    /// `template`, moving slot contents over in slot order.
+    ///
+    /// Content moves by slot order, except where a target slot is fixed decoration. A function
+    /// row takes the first source slot in its argument body. A large operator keeps its operator,
+    /// the first source slot follows it in the base row, and the rest fill the limits. A target
+    /// with fewer content slots drops the extra source slots, a target with more slots leaves the
+    /// extras empty. The caret lands in the target's entry slot. Reports whether anything was
+    /// replaced.
+    pub fn replace_template(&mut self, template: Template) -> bool {
+        let Some(path) = self.template_to_replace() else {
+            return false;
+        };
+        let Some(source) = self.math.node_at(&path).cloned() else {
+            return false;
+        };
+        let (mut node, entry) = template.build();
+        let mut entry_path = Path::root();
+        for slot in &entry {
+            entry_path = entry_path.child(*slot);
+        }
+        if node.is_row() {
+            // A row target (a function) keeps its fixed parts: only the entry slot takes content.
+            if let Some(content) = source.slot(0).cloned() {
+                if let Some(slot) = node.node_at_mut(&entry_path) {
+                    *slot = content;
+                }
+            }
+        } else if matches!(node, Node::Big(_)) {
+            // The operator is fixed in slot 0 of both source and target: source content follows
+            // the target operator in the base row, slots 1 and 2 take the limits.
+            let base_content = match &source {
+                Node::Big(source_big) => match &source_big.base {
+                    Node::Row(row) => row.iter().skip(1).cloned().collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                },
+                other => match other.slot(0).cloned() {
+                    Some(Node::Row(row)) => row,
+                    Some(item) => vec![item],
+                    None => Vec::new(),
+                },
+            };
+            if let Some(Node::Row(base)) = node.slot_mut(0) {
+                base.extend(base_content);
+            }
+            for index in 1..source.slot_count().min(3) {
+                if let Some(content) = source.slot(index).cloned() {
+                    if let Some(slot) = node.slot_mut(index) {
+                        *slot = content;
+                    }
+                }
+            }
+        } else {
+            for index in 0..source.slot_count() {
+                if let Some(content) = source.slot(index).cloned() {
+                    if let Some(slot) = node.slot_mut(index) {
+                        *slot = content;
+                    }
+                }
+            }
+        }
+        self.push_undo();
+        if self.math.body.replace_at(&path, node).is_none() {
+            self.pop_undo();
+            return false;
+        }
+        let mut target = path;
+        for slot in &entry {
+            target = target.child(*slot);
+        }
+        self.cursor = Cursor {
+            path: target,
+            index: 0,
+        };
+        self.anchor = None;
+        true
+    }
+
+    /// Path of the template a replacement should target, if any.
+    fn template_to_replace(&self) -> Option<Path> {
+        if let Some((start, end)) = self.selection() {
+            if end != start + 1 {
+                return None;
+            }
+            let path = self.cursor.path.child(start);
+            return self
+                .math
+                .node_at(&path)
+                .is_some_and(is_template)
+                .then_some(path);
+        }
+        let (owner, _slot) = self.cursor.path.split_last()?;
+        self.math
+            .node_at(&owner)
+            .is_some_and(is_template)
+            .then(|| owner.clone())
     }
 
     /// Typing that replaces the selection, returning the removed nodes.
@@ -880,6 +995,10 @@ impl Editor {
     pub fn set_math(&mut self, math: Math) {
         *self = Self::from_math(math);
     }
+}
+
+fn is_template(node: &Node) -> bool {
+    !node.is_row() && !matches!(node, Node::Styled(_)) && node.slot_count() > 0
 }
 
 fn script_step(slot: usize, up: bool) -> Option<usize> {
@@ -1412,5 +1531,247 @@ mod tests {
         };
         assert_eq!(styled.style, Some(MathStyle::Script));
         assert_eq!(styled.body, Node::variable('x'));
+    }
+
+    #[test]
+    fn replacing_a_fraction_with_a_root_keeps_the_numerator_and_drops_the_denominator() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::Fraction);
+        editor.insert_char('a');
+        editor.move_vertical(false);
+        editor.insert_char('b');
+        assert!(editor.replace_template(Template::SquareRoot));
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(row.len(), 1);
+        let Node::Sqrt(sqrt) = &row[0] else {
+            panic!("expected a radical, got {:?}", row[0])
+        };
+        assert_eq!(sqrt.radicand, Node::row([Node::variable('a')]));
+        assert_eq!(sqrt.index, None);
+        assert_eq!(editor.cursor().path.to_string(), "0.0");
+    }
+
+    #[test]
+    fn replacing_a_root_with_a_fraction_leaves_the_denominator_empty() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::SquareRoot);
+        editor.insert_char('x');
+        assert!(editor.replace_template(Template::Fraction));
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Frac(frac) = &row[0] else {
+            panic!("expected a fraction, got {:?}", row[0])
+        };
+        assert_eq!(frac.num, Node::row([Node::variable('x')]));
+        assert!(frac.den.is_empty_slot());
+        assert_eq!(editor.cursor().path.to_string(), "0.0");
+    }
+
+    #[test]
+    fn replacing_uses_the_selected_template() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        editor.insert_template(Template::Fraction);
+        editor.insert_char('n');
+        editor.move_vertical(false);
+        editor.insert_char('d');
+        editor.cursor = Cursor {
+            path: Path::root(),
+            index: 2,
+        };
+        editor.anchor = Some(Cursor {
+            path: Path::root(),
+            index: 1,
+        });
+        assert_eq!(editor.selection(), Some((1, 2)));
+        assert!(editor.replace_template(Template::SlashFraction));
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(
+            row.len(),
+            2,
+            "the replacement must not add a second template"
+        );
+        let Node::Frac(frac) = &row[1] else {
+            panic!("expected a fraction, got {:?}", row[1])
+        };
+        assert_eq!(frac.kind, FracKind::Slash);
+        assert_eq!(frac.num, Node::row([Node::variable('n')]));
+        assert_eq!(frac.den, Node::row([Node::variable('d')]));
+    }
+
+    #[test]
+    fn replacing_outside_a_template_changes_nothing() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        let before = editor.math().clone();
+        assert!(!editor.replace_template(Template::Fraction));
+        assert_eq!(editor.math(), &before);
+        // One undo step from typing remains, and the failed replacement adds none.
+        assert!(editor.undo());
+        assert!(!editor.undo());
+    }
+
+    #[test]
+    fn replacing_a_template_is_one_undo_step() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::Fraction);
+        editor.insert_char('x');
+        editor.move_vertical(false);
+        editor.insert_char('y');
+        assert!(editor.replace_template(Template::Binomial));
+        assert!(editor.undo());
+        assert_eq!(editor.cursor().path.to_string(), "0.1");
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Frac(frac) = &row[0] else {
+            panic!("expected a fraction, got {:?}", row[0])
+        };
+        assert_eq!(frac.kind, FracKind::Bar);
+        assert_eq!(frac.num, Node::row([Node::variable('x')]));
+        assert_eq!(frac.den, Node::row([Node::variable('y')]));
+        assert!(editor.redo());
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Frac(frac) = &row[0] else {
+            panic!("expected a fraction, got {:?}", row[0])
+        };
+        assert_eq!(frac.kind, FracKind::NoBar);
+    }
+
+    #[test]
+    fn replacing_puts_the_caret_where_inserting_the_template_would() {
+        let mut replaced = Editor::new();
+        replaced.insert_template(Template::Fraction);
+        replaced.insert_char('x');
+        replaced.move_vertical(false);
+        replaced.replace_template(Template::SquareRoot);
+        let mut inserted = Editor::new();
+        inserted.insert_template(Template::SquareRoot);
+        assert_eq!(replaced.cursor().path, inserted.cursor().path);
+    }
+
+    #[test]
+    fn replacing_with_a_function_keeps_the_name_and_takes_the_first_slot() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::Fraction);
+        editor.insert_char('x');
+        editor.move_vertical(false);
+        editor.insert_char('y');
+        assert!(editor.replace_template(Template::Function("sin")));
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(row.len(), 1);
+        let Node::Row(function) = &row[0] else {
+            panic!("expected a function row, got {:?}", row[0])
+        };
+        assert_eq!(function.len(), 2);
+        assert_eq!(function[0], Node::text("sin"));
+        let Node::Fence(fence) = &function[1] else {
+            panic!("expected the argument fence, got {:?}", function[1])
+        };
+        assert_eq!(fence.body, Node::row([Node::variable('x')]));
+        assert_eq!(editor.cursor().path.to_string(), "0.1.0");
+        assert!(editor.insert_char('z'));
+        let Node::Row(function) = editor.math().node_at(&Path::root().child(0)).unwrap() else {
+            unreachable!()
+        };
+        let Node::Fence(fence) = &function[1] else {
+            panic!("expected the argument fence, got {:?}", function[1])
+        };
+        assert_eq!(
+            fence.body,
+            Node::row([Node::variable('z'), Node::variable('x')])
+        );
+    }
+
+    #[test]
+    fn replacing_with_a_large_operator_keeps_the_operator() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::Fraction);
+        editor.insert_char('x');
+        editor.move_vertical(false);
+        editor.insert_char('n');
+        assert!(editor.replace_template(Template::Sum));
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Big(big) = &row[0] else {
+            panic!("expected a large operator, got {:?}", row[0])
+        };
+        let Node::Row(base) = &big.base else {
+            panic!("expected a base row, got {:?}", big.base)
+        };
+        assert_eq!(base[0], Node::symbol('\u{2211}', Class::Op));
+        assert_eq!(base[1..], [Node::variable('x')]);
+        assert_eq!(big.sub, Some(Node::row([Node::variable('n')])));
+        assert_eq!(big.sup, Some(Node::empty()));
+    }
+
+    #[test]
+    fn replacing_a_large_operator_with_another_keeps_one_operator() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::Sum);
+        editor.move_line_end();
+        editor.insert_char('x');
+        editor.move_vertical(false);
+        editor.insert_char('n');
+        assert!(editor.replace_template(Template::Product));
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Big(big) = &row[0] else {
+            panic!("expected a large operator, got {:?}", row[0])
+        };
+        let Node::Row(base) = &big.base else {
+            panic!("expected a base row, got {:?}", big.base)
+        };
+        assert_eq!(
+            base,
+            &vec![Node::symbol('\u{220F}', Class::Op), Node::variable('x')],
+            "the source operator is dropped, only the target operator stays"
+        );
+        assert_eq!(big.sub, Some(Node::row([Node::variable('n')])));
+    }
+
+    #[test]
+    fn inserting_a_table_matrix_is_one_undo_step() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        editor.cursor = Cursor {
+            path: Path::root(),
+            index: 0,
+        };
+        editor.insert_matrix(vec![
+            vec![Node::row([Node::variable('x')]), Node::empty()],
+            vec![Node::empty(), Node::row([Node::symbol('1', Class::Ord)])],
+        ]);
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(row.len(), 2);
+        let Node::Matrix(matrix) = &row[0] else {
+            panic!("expected a matrix, got {:?}", row[0])
+        };
+        assert_eq!(matrix.row_count(), 2);
+        assert_eq!(matrix.col_count(), 2);
+        assert_eq!(matrix.rows[0][0], Node::row([Node::variable('x')]));
+        assert!(matrix.rows[0][1].is_empty_slot());
+        assert!(matrix.rows[1][0].is_empty_slot());
+        assert_eq!(
+            matrix.rows[1][1],
+            Node::row([Node::symbol('1', Class::Ord)])
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.cursor().path.to_string(), ".");
+        assert_eq!(editor.cursor().index, 0);
+        assert_eq!(flat(&editor), ["a"]);
     }
 }
