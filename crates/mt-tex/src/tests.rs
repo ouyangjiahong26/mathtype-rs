@@ -278,6 +278,22 @@ fn explicit_limits_switches_placement() {
 }
 
 #[test]
+fn the_named_operator_list_is_the_writer_s_own_table() {
+    let names: Vec<&str> = crate::named_operators().collect();
+    for name in [
+        "lim", "log", "ln", "exp", "sin", "cos", "tan", "sinh", "cosh", "tanh",
+    ] {
+        assert!(names.contains(&name), "{name} is missing from {names:?}");
+    }
+    assert!(
+        names.iter().all(|name| !name.is_empty()
+            && name.len() <= 15
+            && name.chars().all(char::is_alphabetic)),
+        "functions are alphabetic names of at most 15 characters: {names:?}"
+    );
+}
+
+#[test]
 fn named_operator_gets_a_text_base() {
     check(
         "\\lim_{x\\to0}",

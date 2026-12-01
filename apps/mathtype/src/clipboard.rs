@@ -13,25 +13,40 @@ use std::process::{Command, Stdio};
 
 use mt_core::{Math, Matrix, MatrixKind, Node, Side};
 
-/// 一条公式对应的四种剪贴板负载。
+/// 一条公式的剪贴板负载，只构造选中的格式。
+#[derive(Default)]
 pub struct Payload {
-    pub latex: String,
-    pub html: String,
-    pub mtef: Vec<u8>,
-    pub png: Vec<u8>,
+    pub latex: Option<String>,
+    pub html: Option<String>,
+    pub mtef: Option<Vec<u8>>,
+    pub png: Option<Vec<u8>>,
 }
 
-/// 构造一条公式的全部剪贴板负载。
-pub fn payload(math: &mt_core::Math) -> Result<Payload, String> {
-    let latex = mt_tex::to_latex(math);
-    let mathml = mt_mathml::write(math);
-    let omml = mt_omml::write(math);
-    let html = html_fragment(&mathml, &omml);
-    // 字节与位图回退声明、绘制同一张字号表。
-    let preferences = super::insert_preferences();
-    let mtef = mt_mtef::write_with_preferences(math, &preferences);
-    let style = mt_style_preset::layout_style_from_sizes(&preferences);
-    let png = super::write_math_with_style(math, super::Format::Png, &style, 3.0, [0, 0, 0, 255])?;
+/// 构造一条公式在 `formats` 里选中的格式。首选项随 MTEF 与位图写出，两侧同一张字号表。
+pub fn payload(
+    math: &mt_core::Math,
+    preferences: &mt_mtef::Preferences,
+    formats: super::settings::ClipboardFormats,
+) -> Result<Payload, String> {
+    let latex = formats.latex.then(|| mt_tex::to_latex(math));
+    let html = formats
+        .html
+        .then(|| html_fragment(&mt_mathml::write(math), &mt_omml::write(math)));
+    let mtef = formats
+        .mtef
+        .then(|| mt_mtef::write_with_preferences(math, preferences));
+    let png = if formats.png {
+        let style = mt_style_preset::layout_style_from_sizes(preferences);
+        Some(super::write_math_with_style(
+            math,
+            super::Format::Png,
+            &style,
+            3.0,
+            [0, 0, 0, 255],
+        )?)
+    } else {
+        None
+    };
     Ok(Payload {
         latex,
         html,
@@ -65,17 +80,24 @@ fn stage_owner_script() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// 把一条公式以全部格式写入系统剪贴板。属主进程接管剪贴板直到有程序替换它。
-pub fn copy(math: &mt_core::Math) -> Result<(), String> {
-    let payload = payload(math)?;
+/// 把一条公式按选中的格式写入系统剪贴板。属主进程接管剪贴板直到有程序替换它。
+pub fn copy(
+    math: &mt_core::Math,
+    preferences: &mt_mtef::Preferences,
+    formats: super::settings::ClipboardFormats,
+) -> Result<(), String> {
+    let payload = payload(math, preferences, formats)?;
     let script = stage_owner_script()?;
     let mut files = Vec::new();
     for (name, bytes) in [
-        ("application/x-mathtype-mtef", payload.mtef.as_slice()),
-        ("text/html", payload.html.as_bytes()),
-        ("text/plain", payload.latex.as_bytes()),
-        ("image/png", payload.png.as_slice()),
+        ("application/x-mathtype-mtef", payload.mtef.as_deref()),
+        ("text/html", payload.html.as_deref().map(str::as_bytes)),
+        ("text/plain", payload.latex.as_deref().map(str::as_bytes)),
+        ("image/png", payload.png.as_deref()),
     ] {
+        let Some(bytes) = bytes else {
+            continue;
+        };
         let safe_name = name.replace('/', "_");
         let path = std::env::temp_dir().join(format!(
             "mathtype-clip-{safe_name}-{}.bin",
@@ -83,6 +105,9 @@ pub fn copy(math: &mt_core::Math) -> Result<(), String> {
         ));
         std::fs::write(&path, bytes).map_err(|error| format!("写入负载失败：{error}"))?;
         files.push((name.to_owned(), path));
+    }
+    if files.is_empty() {
+        return Err("没有选中的剪贴板格式".to_owned());
     }
     let mut arguments = vec![script.into_os_string()];
     for (name, path) in &files {

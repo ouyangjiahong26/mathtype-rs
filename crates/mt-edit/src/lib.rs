@@ -532,6 +532,11 @@ pub struct Editor {
     typing_style_ref: Option<StyleRef>,
     /// Atom class forced on the next characters typed, as the function style does.
     typing_class: Option<Class>,
+    /// Function names typing recognises in the math style. The caller supplies the list.
+    recognized_functions: Vec<String>,
+    /// Whether typed letters take automatic styles, as they do in the math style. An explicit
+    /// style command clears it until the math style is chosen again.
+    automatic_style: bool,
 }
 
 /// What the fence alignment command acts on.
@@ -569,6 +574,8 @@ impl Editor {
             typing_size: None,
             typing_style_ref: None,
             typing_class: None,
+            recognized_functions: Vec::new(),
+            automatic_style: true,
         }
     }
 
@@ -637,6 +644,22 @@ impl Editor {
     /// Atom class forced on the next characters typed, as the function style does.
     pub fn typing_class(&self) -> Option<Class> {
         self.typing_class
+    }
+
+    /// The function names typing recognises, longest match first.
+    pub fn recognized_functions(&self) -> &[String] {
+        &self.recognized_functions
+    }
+
+    /// Replace the function names typing recognises. An empty list turns recognition off.
+    pub fn set_recognized_functions(&mut self, functions: Vec<String>) {
+        self.recognized_functions = functions;
+    }
+
+    /// Whether typed letters take automatic styles. The math style turns this on, an explicit
+    /// style command turns it off.
+    pub fn automatic_style(&self) -> bool {
+        self.automatic_style
     }
 
     /// The row the caret sits in, if the caret is still valid.
@@ -747,7 +770,68 @@ impl Editor {
             character.style_ref = self.typing_style_ref;
         }
         self.insert_node(node);
+        if self.automatic_style && ch.is_alphabetic() {
+            self.recognize_functions();
+        }
         true
+    }
+
+    /// Give the alphabetic run ending at the caret the styles the function list calls for.
+    ///
+    /// The run is the consecutive characters before the caret that automatic typing could have
+    /// produced. Its longest prefix that names a recognised function becomes the function style,
+    /// upright in the operator class. The rest stays in the variable style. A run with no
+    /// recognised prefix returns to the variable style, which also undoes a recognition left
+    /// behind after a backspace.
+    fn recognize_functions(&mut self) {
+        if self.recognized_functions.is_empty() {
+            return;
+        }
+        let variable_font = self.typing_font;
+        let path = self.cursor.path.clone();
+        let Some(Node::Row(row)) = self.math.node_at(&path) else {
+            return;
+        };
+        let end = self.cursor.index.min(row.len());
+        let mut start = end;
+        while start > 0 {
+            if run_char(&row[start - 1], variable_font).is_none() {
+                break;
+            }
+            start -= 1;
+        }
+        if start == end {
+            return;
+        }
+        let text: String = row[start..end]
+            .iter()
+            .filter_map(|node| run_char(node, variable_font).map(|character| character.ch))
+            .collect();
+        let matched = self
+            .recognized_functions
+            .iter()
+            .filter(|name| text.starts_with(name.as_str()))
+            .map(String::len)
+            .max()
+            .unwrap_or(0);
+        let Some(Node::Row(row)) = self.math.node_at_mut(&path) else {
+            return;
+        };
+        let mut consumed = 0;
+        for node in &mut row[start..end] {
+            let Some(character) = run_char_mut(node) else {
+                continue;
+            };
+            let length = character.ch.len_utf8();
+            if consumed + length <= matched {
+                character.class = Class::Op;
+                character.font = Font::Upright;
+            } else {
+                character.class = Class::Ord;
+                character.font = variable_font;
+            }
+            consumed += length;
+        }
     }
 
     /// Insert a character with an explicit class and font, as palette symbols do.
@@ -1257,6 +1341,7 @@ impl Editor {
         self.typing_font = font;
         self.typing_style_ref = None;
         self.typing_class = None;
+        self.automatic_style = false;
         self.restyle_selection(|change| change.font(font));
     }
 
@@ -1266,6 +1351,7 @@ impl Editor {
         self.typing_font = Font::Upright;
         self.typing_class = Some(Class::Op);
         self.typing_style_ref = None;
+        self.automatic_style = false;
         self.restyle_selection(|change| change.font(Font::Upright).class(Class::Op));
     }
 
@@ -1276,6 +1362,7 @@ impl Editor {
         self.typing_class = None;
         self.typing_style_ref = None;
         self.typing_size = None;
+        self.automatic_style = true;
         self.restyle_selection(Restyle::math);
     }
 
@@ -1283,6 +1370,7 @@ impl Editor {
     pub fn apply_style_ref(&mut self, style: StyleRef) {
         self.typing_style_ref = Some(style);
         self.typing_class = None;
+        self.automatic_style = false;
         self.restyle_selection(|change| change.style_ref(style));
     }
 
@@ -1924,7 +2012,11 @@ impl Editor {
 
     /// Replace the equation, resetting history.
     pub fn set_math(&mut self, math: Math) {
+        // The function names belong to the session, not to the equation being replaced. The
+        // rest of the typing state returns to the automatic math style.
+        let functions = std::mem::take(&mut self.recognized_functions);
         *self = Self::from_math(math);
+        self.recognized_functions = functions;
     }
 }
 
@@ -2293,6 +2385,47 @@ fn change_size(node: &mut Node, delta: i32) {
     }));
 }
 
+/// The character an automatic run takes from `node`, if automatic typing could have produced
+/// it. A size class or point size wraps each typed character in a size record, so the wrapper is
+/// seen through: it carries a size, not a style.
+fn run_char(node: &Node, variable_font: Font) -> Option<&Char> {
+    let character = match node {
+        Node::Char(character) => character,
+        Node::Styled(styled) if styled.font.is_none() && styled.class.is_none() => {
+            match &styled.body {
+                Node::Char(character) => character,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    automatic_char(character, variable_font).then_some(character)
+}
+
+/// Whether automatic typing could have produced `character`: a variable in the automatic face,
+/// or a character a recognised function already put in the function style. A character in any
+/// other face or class was set explicitly and ends the run.
+fn automatic_char(character: &Char, variable_font: Font) -> bool {
+    character.ch.is_alphabetic()
+        && character.style_ref.is_none()
+        && ((character.class == Class::Ord && character.font == variable_font)
+            || (character.class == Class::Op && character.font == Font::Upright))
+}
+
+/// The character inside `node` that a run may restyle, seeing through a size-only wrapper.
+fn run_char_mut(node: &mut Node) -> Option<&mut Char> {
+    match node {
+        Node::Char(character) => Some(character),
+        Node::Styled(styled) if styled.font.is_none() && styled.class.is_none() => {
+            match &mut styled.body {
+                Node::Char(character) => Some(character),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Classify a typed character the way it should appear in an equation.
 pub fn classify(ch: char, current_font: Font) -> Option<Node> {
     if ch.is_whitespace() {
@@ -2349,6 +2482,32 @@ mod tests {
         }
     }
 
+    /// The characters of the root row, for the recognition assertions.
+    fn root_chars(editor: &Editor) -> Vec<Char> {
+        match editor.math().node_at(&Path::root()) {
+            Some(Node::Row(row)) => row
+                .iter()
+                .filter_map(|node| match node {
+                    Node::Char(character) => Some(*character),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn with_functions(names: &[&str]) -> Editor {
+        let mut editor = Editor::new();
+        editor.set_recognized_functions(names.iter().map(|name| (*name).to_owned()).collect());
+        editor
+    }
+
+    fn type_str(editor: &mut Editor, text: &str) {
+        for ch in text.chars() {
+            assert!(editor.insert_char(ch));
+        }
+    }
+
     #[test]
     fn the_function_style_makes_typed_letters_operators() {
         let mut editor = Editor::new();
@@ -2359,6 +2518,191 @@ mod tests {
         };
         assert_eq!(character.class, Class::Op);
         assert_eq!(character.font, Font::Upright);
+    }
+
+    #[test]
+    fn typed_letters_that_name_a_function_become_the_function_style() {
+        let mut editor = with_functions(&["sin", "cos"]);
+        type_str(&mut editor, "sin");
+        for character in root_chars(&editor) {
+            assert_eq!(character.class, Class::Op);
+            assert_eq!(character.font, Font::Upright);
+        }
+    }
+
+    #[test]
+    fn a_letter_after_a_recognised_function_stays_a_variable() {
+        let mut editor = with_functions(&["sin"]);
+        type_str(&mut editor, "sinx");
+        let characters = root_chars(&editor);
+        assert_eq!(characters.len(), 4);
+        for character in &characters[..3] {
+            assert_eq!(character.class, Class::Op);
+            assert_eq!(character.font, Font::Upright);
+        }
+        assert_eq!(characters[3].class, Class::Ord);
+        assert_eq!(characters[3].font, Font::Italic);
+    }
+
+    #[test]
+    fn a_prefix_of_a_function_name_stays_variables() {
+        let mut editor = with_functions(&["sin"]);
+        type_str(&mut editor, "si");
+        for character in root_chars(&editor) {
+            assert_eq!(character.class, Class::Ord);
+            assert_eq!(character.font, Font::Italic);
+        }
+    }
+
+    #[test]
+    fn the_longest_function_name_wins() {
+        let mut editor = with_functions(&["sin", "sinh"]);
+        type_str(&mut editor, "sinh");
+        let characters = root_chars(&editor);
+        assert_eq!(characters.len(), 4);
+        assert!(
+            characters
+                .iter()
+                .all(|character| character.class == Class::Op && character.font == Font::Upright),
+            "sinh is recognised whole, not as sin plus a variable"
+        );
+    }
+
+    #[test]
+    fn a_multi_byte_function_name_is_recognised_whole() {
+        let mut editor = with_functions(&["αβ"]);
+        type_str(&mut editor, "αβ");
+        for character in root_chars(&editor) {
+            assert_eq!(character.class, Class::Op);
+            assert_eq!(character.font, Font::Upright);
+        }
+    }
+
+    #[test]
+    fn an_explicit_style_turns_recognition_off() {
+        let mut editor = with_functions(&["sin"]);
+        editor.apply_font(Font::Italic);
+        type_str(&mut editor, "sin");
+        for character in root_chars(&editor) {
+            assert_eq!(character.class, Class::Ord);
+            assert_eq!(character.font, Font::Italic);
+        }
+        let mut editor = with_functions(&["sin"]);
+        editor.apply_math_style();
+        type_str(&mut editor, "sin");
+        assert!(
+            root_chars(&editor)
+                .iter()
+                .all(|character| character.class == Class::Op),
+            "the math style turns recognition back on"
+        );
+    }
+
+    #[test]
+    fn undo_takes_back_the_recognition_with_the_typed_character() {
+        let mut editor = with_functions(&["sin"]);
+        type_str(&mut editor, "sin");
+        assert!(editor.undo());
+        let characters = root_chars(&editor);
+        assert_eq!(characters.len(), 2, "the last letter is gone");
+        for character in characters {
+            assert_eq!(character.class, Class::Ord, "the run is variables again");
+            assert_eq!(character.font, Font::Italic);
+        }
+    }
+
+    #[test]
+    fn a_size_class_does_not_hide_the_function_recognition() {
+        let mut editor = with_functions(&["sin"]);
+        editor.apply_style(MathStyle::Script);
+        type_str(&mut editor, "sin");
+        let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+            panic!("the root is a row");
+        };
+        for node in row {
+            let Node::Styled(styled) = node else {
+                panic!("a size class wraps the typed character: {node:?}");
+            };
+            assert_eq!(styled.style, Some(MathStyle::Script), "档位留在外层");
+            let Node::Char(character) = &styled.body else {
+                panic!("the wrapper holds a character");
+            };
+            assert_eq!(character.class, Class::Op);
+            assert_eq!(character.font, Font::Upright);
+        }
+    }
+
+    #[test]
+    fn loading_an_equation_keeps_the_function_list() {
+        let mut editor = with_functions(&["sin"]);
+        type_str(&mut editor, "x");
+        editor.set_math(Math::new(Node::empty()));
+        assert_eq!(editor.recognized_functions(), ["sin".to_owned()]);
+        type_str(&mut editor, "sin");
+        assert!(
+            root_chars(&editor)
+                .iter()
+                .all(|character| character.class == Class::Op),
+            "装入另一条公式后仍按函数样式排版"
+        );
+    }
+
+    #[test]
+    fn a_point_size_does_not_hide_the_function_recognition() {
+        let mut editor = with_functions(&["sin"]);
+        editor.apply_size(10.0);
+        type_str(&mut editor, "sin");
+        let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+            panic!("the root is a row");
+        };
+        for node in row {
+            let Node::Styled(styled) = node else {
+                panic!("a point size wraps the typed character: {node:?}");
+            };
+            assert_eq!(styled.size, Some(Size::points(10.0)), "磅值留在外层");
+            let Node::Char(character) = &styled.body else {
+                panic!("the wrapper holds a character");
+            };
+            assert_eq!(character.class, Class::Op);
+            assert_eq!(character.font, Font::Upright);
+        }
+    }
+
+    #[test]
+    fn a_text_style_run_is_not_clobbered_when_the_math_style_resumes() {
+        let mut editor = with_functions(&["sin"]);
+        editor.apply_font(Font::Upright);
+        type_str(&mut editor, "ab");
+        editor.apply_math_style();
+        editor.insert_char('c');
+        let characters = root_chars(&editor);
+        assert_eq!(characters.len(), 3);
+        for character in &characters[..2] {
+            assert_eq!(character.class, Class::Ord, "文本样式的字符不被改写");
+            assert_eq!(character.font, Font::Upright);
+        }
+        assert_eq!(characters[2].class, Class::Ord);
+        assert_eq!(characters[2].font, Font::Italic);
+    }
+
+    #[test]
+    fn deleting_a_letter_does_not_restyle_on_its_own_but_typing_continues_the_run() {
+        let mut editor = with_functions(&["sin"]);
+        type_str(&mut editor, "sin");
+        assert!(editor.backspace());
+        assert!(
+            root_chars(&editor)
+                .iter()
+                .all(|character| character.class == Class::Op),
+            "the backspace alone leaves the run as it was"
+        );
+        type_str(&mut editor, "x");
+        assert!(
+            root_chars(&editor)
+                .iter()
+                .all(|character| character.class == Class::Ord),
+            "the run is re-read when typing continues, and six is no function"
+        );
     }
 
     #[test]
