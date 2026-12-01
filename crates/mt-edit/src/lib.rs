@@ -17,9 +17,9 @@
 pub mod palette;
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind,
-    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Size, Space,
-    Sqrt, StyleRef, Styled, TextRun, VerticalAlign,
+    Accent, AccentKind, ArrowKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac,
+    FracKind, LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Size,
+    Space, Sqrt, StyleRef, Styled, TextRun, VerticalAlign,
 };
 
 pub use palette::{Palette, PaletteItem, PaletteKind, category_palettes, palettes};
@@ -67,7 +67,13 @@ impl Cursor {
 pub enum Template {
     /// Stacked fraction with a rule.
     Fraction,
-    /// Stacked fraction with a slash.
+    /// Stacked fraction whose slots are set one size preset down.
+    SmallFraction,
+    /// Stacked fraction with a diagonal rule.
+    DiagonalFraction,
+    /// Diagonal fraction whose slots are set one size preset down.
+    SmallDiagonalFraction,
+    /// Fraction written inline with a slash.
     SlashFraction,
     /// Binomial coefficient, stacked without a rule.
     Binomial,
@@ -75,29 +81,52 @@ pub enum Template {
     SquareRoot,
     /// Root with an index slot.
     NthRoot,
+    /// Long division, without a quotient.
+    LongDivision,
+    /// Long division with a quotient slot.
+    LongDivisionWithQuotient,
+    /// Right superscript.
     Superscript,
+    /// Right subscript.
     Subscript,
+    /// Right subscript and superscript.
     SubSuperscript,
-    /// Large operator taking limits above and below.
-    Sum,
-    Product,
-    Coproduct,
-    Integral,
-    DoubleIntegral,
-    TripleIntegral,
-    ContourIntegral,
-    /// Limit stacked under a base that has no operator of its own.
-    LimitBelow,
+    /// Left scripts; the flags say which are present.
+    LeftScripts {
+        sub: bool,
+        sup: bool,
+    },
     /// Material stacked above a base.
     LimitAbove,
+    /// Material stacked below a base.
+    LimitBelow,
+    /// Material stacked above and below a base.
+    LimitBoth,
+    /// Large operator with a limit arrangement.
+    BigOp {
+        operator: BigOperator,
+        limits: bool,
+        sub: bool,
+        sup: bool,
+    },
+    /// Large operator whose glyph the author types, with a limit arrangement.
+    LargeOperator {
+        limits: bool,
+        sub: bool,
+        sup: bool,
+    },
     OverBar,
     UnderBar,
     OverBrace,
     UnderBrace,
     OverArrow,
     UnderArrow,
+    /// Horizontal brace or bracket with a label slot on the construct's side.
+    LabeledBrace(AccentKind),
     /// Delimiters around a body.
     Fence(Delim, Delim),
+    /// A full bra-ket: angle brackets around two arguments separated by a vertical bar.
+    BraKet,
     /// Table with the given shape.
     Matrix {
         rows: usize,
@@ -109,50 +138,99 @@ pub enum Template {
     Accent(AccentKind),
     /// Accent drawn under a base, such as the under-dot group.
     UnderAccent(AccentKind),
+    /// Arrow carrying text above, below or on both sides.
+    LabeledArrow {
+        arrow: ArrowKind,
+        over: bool,
+        under: bool,
+    },
     /// Upright function name followed by an empty argument.
     Function(&'static str),
     /// Vertical stack of rows, centred.
     Pile,
 }
 
+/// The large operators the template palette inserts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BigOperator {
+    Sum,
+    Product,
+    Coproduct,
+    Intersection,
+    Union,
+    Integral,
+    DoubleIntegral,
+    TripleIntegral,
+    ContourIntegral,
+    AreaIntegral,
+    VolumeIntegral,
+    CounterClockwiseLoop,
+    ClockwiseLoop,
+}
+
+impl BigOperator {
+    /// The character the operator is drawn from.
+    pub fn char(self) -> char {
+        match self {
+            BigOperator::Sum => '\u{2211}',
+            BigOperator::Product => '\u{220F}',
+            BigOperator::Coproduct => '\u{2210}',
+            BigOperator::Intersection => '\u{22C2}',
+            BigOperator::Union => '\u{22C3}',
+            BigOperator::Integral => '\u{222B}',
+            BigOperator::DoubleIntegral => '\u{222C}',
+            BigOperator::TripleIntegral => '\u{222D}',
+            BigOperator::ContourIntegral => '\u{222E}',
+            BigOperator::AreaIntegral => '\u{222F}',
+            BigOperator::VolumeIntegral => '\u{2230}',
+            BigOperator::CounterClockwiseLoop => '\u{2233}',
+            BigOperator::ClockwiseLoop => '\u{2232}',
+        }
+    }
+
+    /// The name used in menus and tooltips.
+    pub fn name(self) -> &'static str {
+        match self {
+            BigOperator::Sum => "summation",
+            BigOperator::Product => "product",
+            BigOperator::Coproduct => "coproduct",
+            BigOperator::Intersection => "intersection",
+            BigOperator::Union => "union",
+            BigOperator::Integral => "integral",
+            BigOperator::DoubleIntegral => "double integral",
+            BigOperator::TripleIntegral => "triple integral",
+            BigOperator::ContourIntegral => "contour integral",
+            BigOperator::AreaIntegral => "area integral",
+            BigOperator::VolumeIntegral => "volume integral",
+            BigOperator::CounterClockwiseLoop => "counter-clockwise loop integral",
+            BigOperator::ClockwiseLoop => "clockwise loop integral",
+        }
+    }
+}
+
 impl Template {
     /// Build the node and report the slot path the caret should move to, relative to the node.
     pub fn build(self) -> (Node, Vec<usize>) {
         match self {
-            Template::Fraction => (
-                Node::Frac(Box::new(Frac {
-                    num: Node::empty(),
-                    den: Node::empty(),
-                    kind: FracKind::Bar,
-                })),
-                vec![0],
-            ),
-            Template::SlashFraction => (
-                Node::Frac(Box::new(Frac {
-                    num: Node::empty(),
-                    den: Node::empty(),
-                    kind: FracKind::Slash,
-                })),
-                vec![0],
-            ),
-            Template::Binomial => (
-                Node::Frac(Box::new(Frac {
-                    num: Node::empty(),
-                    den: Node::empty(),
-                    kind: FracKind::NoBar,
-                })),
-                vec![0],
-            ),
+            Template::Fraction => (fraction(FracKind::Bar, false), vec![0]),
+            Template::SmallFraction => (fraction(FracKind::Bar, true), vec![0]),
+            Template::DiagonalFraction => (fraction(FracKind::Slash, false), vec![0]),
+            Template::SmallDiagonalFraction => (fraction(FracKind::Slash, true), vec![0]),
+            Template::SlashFraction => (fraction(FracKind::Linear, false), vec![0]),
+            Template::Binomial => (fraction(FracKind::NoBar, false), vec![0]),
             Template::SquareRoot => (Node::Sqrt(Box::new(Sqrt::square(Node::empty()))), vec![0]),
             Template::NthRoot => (
                 Node::Sqrt(Box::new(Sqrt::nth(Node::empty(), Node::empty()))),
                 vec![1],
             ),
+            Template::LongDivision => (long_division(false), vec![0]),
+            Template::LongDivisionWithQuotient => (long_division(true), vec![0]),
             Template::Superscript => (
                 Node::Scripts(Box::new(Scripts {
                     base: Node::empty(),
                     sub: None,
                     sup: Some(Node::empty()),
+                    precedes: false,
                 })),
                 vec![2],
             ),
@@ -161,6 +239,7 @@ impl Template {
                     base: Node::empty(),
                     sub: Some(Node::empty()),
                     sup: None,
+                    precedes: false,
                 })),
                 vec![1],
             ),
@@ -169,31 +248,33 @@ impl Template {
                     base: Node::empty(),
                     sub: Some(Node::empty()),
                     sup: Some(Node::empty()),
+                    precedes: false,
                 })),
                 vec![0],
             ),
-            Template::Sum => (big_op('\u{2211}', true), vec![0]),
-            Template::Product => (big_op('\u{220F}', true), vec![0]),
-            Template::Coproduct => (big_op('\u{2210}', true), vec![0]),
-            Template::Integral => (big_op('\u{222B}', false), vec![0]),
-            Template::DoubleIntegral => (big_op('\u{222C}', false), vec![0]),
-            Template::TripleIntegral => (big_op('\u{222D}', false), vec![0]),
-            Template::ContourIntegral => (big_op('\u{222E}', false), vec![0]),
-            Template::LimitBelow => (
-                Node::Limits(Box::new(mt_core::Limits {
-                    base: Node::empty(),
-                    under: Some(Node::empty()),
-                    over: None,
-                    align: Side::Center,
-                })),
+            Template::LeftScripts { sub, sup } => (
+                Node::Scripts(Box::new(Scripts::attach_preceding(
+                    Node::empty(),
+                    sub.then(Node::empty),
+                    sup.then(Node::empty),
+                ))),
                 vec![0],
             ),
-            Template::LimitAbove => (
-                Node::Limits(Box::new(mt_core::Limits {
+            Template::LimitBelow => (limits(false, true), vec![0]),
+            Template::LimitAbove => (limits(true, false), vec![0]),
+            Template::LimitBoth => (limits(true, true), vec![0]),
+            Template::BigOp {
+                operator,
+                limits,
+                sub,
+                sup,
+            } => (big_op(operator.char(), limits, sub, sup), vec![0]),
+            Template::LargeOperator { limits, sub, sup } => (
+                Node::Big(Box::new(BigOp {
                     base: Node::empty(),
-                    under: None,
-                    over: Some(Node::empty()),
-                    align: Side::Center,
+                    sub: sub.then(Node::empty),
+                    sup: sup.then(Node::empty),
+                    limits,
                 })),
                 vec![0],
             ),
@@ -203,7 +284,17 @@ impl Template {
             Template::UnderBrace => (accent(AccentKind::UnderBrace, true), vec![0]),
             Template::OverArrow => (accent(AccentKind::ArrowRight, false), vec![0]),
             Template::UnderArrow => (accent(AccentKind::ArrowRight, true), vec![0]),
+            Template::LabeledBrace(kind) => (labeled_brace(kind), vec![0]),
             Template::Fence(open, close) => (fence(open, close), vec![0]),
+            Template::BraKet => (
+                Node::Fence(Box::new(Fence {
+                    open: Delim::Angle,
+                    close: Delim::Angle,
+                    body: Node::row([Node::empty(), Node::symbol('|', Class::Ord), Node::empty()]),
+                    align: FenceAlign::Axis,
+                })),
+                vec![0, 0],
+            ),
             Template::Matrix {
                 rows,
                 cols,
@@ -223,6 +314,14 @@ impl Template {
             }
             Template::Accent(kind) => (accent(kind, false), vec![0]),
             Template::UnderAccent(kind) => (accent(kind, true), vec![0]),
+            Template::LabeledArrow { arrow, over, under } => (
+                Node::LabeledArrow(Box::new(mt_core::LabeledArrow {
+                    arrow,
+                    over: over.then(Node::empty),
+                    under: under.then(Node::empty),
+                })),
+                vec![0],
+            ),
             Template::Function(name) => (
                 Node::row([
                     Node::Text(Box::new(TextRun {
@@ -250,43 +349,143 @@ impl Template {
     pub fn name(self) -> &'static str {
         match self {
             Template::Fraction => "fraction",
-            Template::SlashFraction => "slashed fraction",
+            Template::SmallFraction => "small fraction",
+            Template::DiagonalFraction => "diagonal fraction",
+            Template::SmallDiagonalFraction => "small diagonal fraction",
+            Template::SlashFraction => "slash fraction",
             Template::Binomial => "binomial",
             Template::SquareRoot => "square root",
             Template::NthRoot => "nth root",
+            Template::LongDivision => "long division",
+            Template::LongDivisionWithQuotient => "long division with quotient",
             Template::Superscript => "superscript",
             Template::Subscript => "subscript",
             Template::SubSuperscript => "sub and superscript",
-            Template::Sum => "summation",
-            Template::Product => "product",
-            Template::Coproduct => "coproduct",
-            Template::Integral => "integral",
-            Template::DoubleIntegral => "double integral",
-            Template::TripleIntegral => "triple integral",
-            Template::ContourIntegral => "contour integral",
+            Template::LeftScripts {
+                sub: true,
+                sup: true,
+            } => "left sub and superscript",
+            Template::LeftScripts {
+                sub: true,
+                sup: false,
+            } => "left subscript",
+            Template::LeftScripts {
+                sub: false,
+                sup: true,
+            } => "left superscript",
+            Template::LeftScripts { .. } => "left scripts",
             Template::LimitBelow => "limit below",
             Template::LimitAbove => "limit above",
+            Template::LimitBoth => "limits above and below",
+            Template::BigOp { operator, .. } => operator.name(),
+            Template::LargeOperator {
+                limits: false,
+                sub: false,
+                sup: true,
+            } => "large operator with superscript limit",
+            Template::LargeOperator {
+                limits: false,
+                sub: true,
+                sup: false,
+            } => "large operator with subscript limit",
+            Template::LargeOperator {
+                limits: false,
+                sub: true,
+                sup: true,
+            } => "large operator with subscript and superscript limits",
+            Template::LargeOperator {
+                limits: true,
+                sub: false,
+                sup: true,
+            } => "large operator with overscript limit",
+            Template::LargeOperator {
+                limits: true,
+                sub: true,
+                sup: false,
+            } => "large operator with underscript limit",
+            Template::LargeOperator {
+                limits: true,
+                sub: true,
+                sup: true,
+            } => "large operator with over- and underscript limits",
+            Template::LargeOperator { .. } => "large operator",
             Template::OverBar => "overbar",
             Template::UnderBar => "underbar",
             Template::OverBrace => "overbrace",
             Template::UnderBrace => "underbrace",
             Template::OverArrow => "over arrow",
             Template::UnderArrow => "under arrow",
+            Template::LabeledBrace(AccentKind::OverBrace) => "overbrace with label",
+            Template::LabeledBrace(AccentKind::UnderBrace) => "underbrace with label",
+            Template::LabeledBrace(AccentKind::OverBracket) => "overbracket with label",
+            Template::LabeledBrace(AccentKind::UnderBracket) => "underbracket with label",
+            Template::LabeledBrace(_) => "labelled brace",
             Template::Fence(..) => "fence",
+            Template::BraKet => "bra-ket",
             Template::Matrix { .. } => "matrix",
             Template::Accent(_) => "accent",
             Template::UnderAccent(_) => "under accent",
+            Template::LabeledArrow {
+                arrow: ArrowKind::Right,
+                over: true,
+                under: true,
+            } => "right arrow with upper and lower labels",
+            Template::LabeledArrow {
+                arrow: ArrowKind::Right,
+                over: true,
+                under: false,
+            } => "right arrow with upper label",
+            Template::LabeledArrow {
+                arrow: ArrowKind::Right,
+                over: false,
+                under: true,
+            } => "right arrow with lower label",
+            Template::LabeledArrow { .. } => "labelled arrow",
             Template::Function(_) => "function",
             Template::Pile => "pile",
         }
     }
 }
 
-fn big_op(op: char, limits: bool) -> Node {
+fn fraction(kind: FracKind, small: bool) -> Node {
+    Node::Frac(Box::new(Frac {
+        num: Node::empty(),
+        den: Node::empty(),
+        kind,
+        small,
+    }))
+}
+
+fn long_division(quotient: bool) -> Node {
+    let mut matrix = Matrix::empty(if quotient { 2 } else { 1 }, 1);
+    matrix.kind = MatrixKind::LongDivision;
+    Node::Matrix(Box::new(matrix))
+}
+
+fn limits(over: bool, under: bool) -> Node {
+    Node::Limits(Box::new(mt_core::Limits {
+        base: Node::empty(),
+        under: under.then(Node::empty),
+        over: over.then(Node::empty),
+        align: Side::Center,
+    }))
+}
+
+fn labeled_brace(kind: AccentKind) -> Node {
+    let under = matches!(kind, AccentKind::UnderBrace | AccentKind::UnderBracket);
+    Node::Limits(Box::new(mt_core::Limits {
+        base: accent(kind, under),
+        under: under.then(Node::empty),
+        over: (!under).then(Node::empty),
+        align: Side::Center,
+    }))
+}
+
+fn big_op(op: char, limits: bool, sub: bool, sup: bool) -> Node {
     Node::Big(Box::new(BigOp {
         base: Node::row([Node::symbol(op, Class::Op)]),
-        sub: Some(Node::empty()),
-        sup: Some(Node::empty()),
+        sub: sub.then(Node::empty),
+        sup: sup.then(Node::empty),
         limits,
     }))
 }
@@ -999,6 +1198,11 @@ impl Editor {
             Some(Node::Scripts(_)) | Some(Node::Big(_)) | Some(Node::Limits(_)) => {
                 script_step(slot, up)
             }
+            Some(Node::LabeledArrow(arrow)) => match (slot, up) {
+                (0, false) if arrow.under.is_some() => Some(1),
+                (1, true) => Some(0),
+                _ => None,
+            },
             Some(Node::Sqrt(sqrt)) if sqrt.index.is_some() => Some(if slot == 0 { 1 } else { 0 }),
             Some(Node::Matrix(matrix)) => matrix_step(matrix, slot, up),
             _ => None,
@@ -2349,6 +2553,22 @@ mod tests {
     }
 
     #[test]
+    fn a_labeled_arrow_moves_between_its_labels() {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::LabeledArrow {
+            arrow: mt_core::ArrowKind::Right,
+            over: true,
+            under: true,
+        });
+        editor.insert_char('u');
+        editor.move_vertical(false);
+        assert_eq!(editor.cursor().path.to_string(), "0.1");
+        editor.insert_char('l');
+        editor.move_vertical(true);
+        assert_eq!(editor.cursor().path.to_string(), "0.0");
+    }
+
+    #[test]
     fn inserting_an_empty_template_then_leaving_removes_it() {
         let mut editor = Editor::new();
         editor.insert_template(Template::Fraction);
@@ -2857,7 +3077,7 @@ mod tests {
         let Node::Frac(frac) = &row[1] else {
             panic!("expected a fraction, got {:?}", row[1])
         };
-        assert_eq!(frac.kind, FracKind::Slash);
+        assert_eq!(frac.kind, FracKind::Linear);
         assert_eq!(frac.num, Node::row([Node::variable('n')]));
         assert_eq!(frac.den, Node::row([Node::variable('d')]));
     }
@@ -2957,7 +3177,12 @@ mod tests {
         editor.insert_char('x');
         editor.move_vertical(false);
         editor.insert_char('n');
-        assert!(editor.replace_template(Template::Sum));
+        assert!(editor.replace_template(Template::BigOp {
+            operator: BigOperator::Sum,
+            limits: true,
+            sub: true,
+            sup: true,
+        }));
         let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
             unreachable!()
         };
@@ -2976,12 +3201,22 @@ mod tests {
     #[test]
     fn replacing_a_large_operator_with_another_keeps_one_operator() {
         let mut editor = Editor::new();
-        editor.insert_template(Template::Sum);
+        editor.insert_template(Template::BigOp {
+            operator: BigOperator::Sum,
+            limits: true,
+            sub: true,
+            sup: true,
+        });
         editor.move_line_end();
         editor.insert_char('x');
         editor.move_vertical(false);
         editor.insert_char('n');
-        assert!(editor.replace_template(Template::Product));
+        assert!(editor.replace_template(Template::BigOp {
+            operator: BigOperator::Product,
+            limits: true,
+            sub: true,
+            sup: true,
+        }));
         let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
             unreachable!()
         };

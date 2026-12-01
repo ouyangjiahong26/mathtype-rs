@@ -14,9 +14,9 @@ pub mod ast;
 pub mod faces;
 
 pub use ast::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Size, Space,
-    Sqrt, StyleRef, Styled, TextRun, VerticalAlign,
+    Accent, AccentKind, ArrowKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac,
+    FracKind, LabeledArrow, Limits, LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Path,
+    Row, Scripts, Side, Size, Space, Sqrt, StyleRef, Styled, TextRun, VerticalAlign,
 };
 pub use faces::{
     Convention, class_of_char, class_of_char_with, extra_letter, is_cjk, is_extra_face,

@@ -5,11 +5,12 @@
 //!
 //! The symbol palettes follow MathType's symbol toolbar (manual 6.9, 8.5.7): ten dropdown panels,
 //! in the order the manual lists them. The template palettes follow the template toolbar
-//! (8.5.8). A palette declares which row it belongs on, because a symbol panel may hold template
-//! entries: the embellishment panel decorates a base the same way the accent templates do.
+//! (8.5.8): the nine panels of 8.5.8.2 to 8.5.8.10, in the manual's order. A palette declares
+//! which row it belongs on, because a symbol panel may hold template entries: the embellishment
+//! panel decorates a base the same way the accent templates do.
 
-use crate::Template;
-use mt_core::{AccentKind, Class, Delim, Font, MatrixKind, Space, class_of_char};
+use crate::{BigOperator, Template};
+use mt_core::{AccentKind, ArrowKind, Class, Delim, Font, MatrixKind, Space, class_of_char};
 
 /// Which row of the toolbar a palette sits in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,12 +105,52 @@ pub struct Palette {
 }
 
 /// Every palette of the editor toolbar, in toolbar order: the ten symbol panels first, then the
-/// seven template panels.
+/// nine template panels of the manual.
 pub fn palettes() -> &'static [Palette] {
     &PALETTES
 }
 
-static PALETTES: [Palette; 17] = [
+/// A large operator entry with the given limit arrangement.
+const fn big_op(operator: BigOperator, limits: bool, sub: bool, sup: bool) -> PaletteItem {
+    PaletteItem::Template(Template::BigOp {
+        operator,
+        limits,
+        sub,
+        sup,
+    })
+}
+
+/// A large operator entry whose glyph the author types.
+const fn large_operator(limits: bool, sub: bool, sup: bool) -> PaletteItem {
+    PaletteItem::Template(Template::LargeOperator { limits, sub, sup })
+}
+
+/// A left-script entry with the given scripts.
+const fn left_scripts(sub: bool, sup: bool) -> PaletteItem {
+    PaletteItem::Template(Template::LeftScripts { sub, sup })
+}
+
+/// A labeled arrow entry with the given text slots.
+const fn labeled_arrow(arrow: ArrowKind, over: bool, under: bool) -> PaletteItem {
+    PaletteItem::Template(Template::LabeledArrow { arrow, over, under })
+}
+
+/// A table entry of the given shape.
+const fn matrix(
+    rows: usize,
+    cols: usize,
+    kind: MatrixKind,
+    delims: Option<(Delim, Delim)>,
+) -> PaletteItem {
+    PaletteItem::Template(Template::Matrix {
+        rows,
+        cols,
+        kind,
+        delims,
+    })
+}
+
+static PALETTES: [Palette; 19] = [
     // 1. relations (manual 8.5.7.2)
     Palette {
         name: "关系符",
@@ -480,95 +521,7 @@ static PALETTES: [Palette; 17] = [
             ],
         ],
     },
-    // 11. fractions and radicals
-    Palette {
-        name: "分式与根式",
-        short: "分式",
-        kind: PaletteKind::Templates,
-        columns: &[
-            &[
-                PaletteItem::Template(Template::Fraction),
-                PaletteItem::Template(Template::SlashFraction),
-                PaletteItem::Template(Template::Binomial),
-            ],
-            &[
-                PaletteItem::Template(Template::SquareRoot),
-                PaletteItem::Template(Template::NthRoot),
-            ],
-        ],
-    },
-    // 12. scripts and limits
-    Palette {
-        name: "上下标与极限",
-        short: "上下标",
-        kind: PaletteKind::Templates,
-        columns: &[
-            &[
-                PaletteItem::Template(Template::SubSuperscript),
-                PaletteItem::Template(Template::Superscript),
-                PaletteItem::Template(Template::Subscript),
-            ],
-            &[
-                PaletteItem::Template(Template::LimitAbove),
-                PaletteItem::Template(Template::LimitBelow),
-            ],
-        ],
-    },
-    // 13. large operators
-    Palette {
-        name: "求和与积分",
-        short: "求和积分",
-        kind: PaletteKind::Templates,
-        columns: &[
-            &[
-                PaletteItem::Template(Template::Sum),
-                PaletteItem::Template(Template::Product),
-                PaletteItem::Template(Template::Coproduct),
-            ],
-            &[
-                PaletteItem::Template(Template::Integral),
-                PaletteItem::Template(Template::DoubleIntegral),
-                PaletteItem::Template(Template::TripleIntegral),
-            ],
-            &[
-                PaletteItem::Template(Template::ContourIntegral),
-                PaletteItem::Template(Template::LimitAbove),
-            ],
-        ],
-    },
-    // 14. bars, braces and accents
-    Palette {
-        name: "上下划线、括号与重音",
-        short: "线与重音",
-        kind: PaletteKind::Templates,
-        columns: &[
-            &[
-                PaletteItem::Template(Template::OverBar),
-                PaletteItem::Template(Template::UnderBar),
-                PaletteItem::Template(Template::OverBrace),
-                PaletteItem::Template(Template::UnderBrace),
-            ],
-            &[
-                PaletteItem::Template(Template::OverArrow),
-                PaletteItem::Template(Template::UnderArrow),
-                PaletteItem::Template(Template::Accent(AccentKind::Hat)),
-                PaletteItem::Template(Template::Accent(AccentKind::Tilde)),
-            ],
-            &[
-                PaletteItem::Template(Template::Accent(AccentKind::Dot)),
-                PaletteItem::Template(Template::Accent(AccentKind::DoubleDot)),
-                PaletteItem::Template(Template::Accent(AccentKind::Check)),
-                PaletteItem::Template(Template::Accent(AccentKind::Breve)),
-            ],
-            &[
-                PaletteItem::Template(Template::Accent(AccentKind::WideHat)),
-                PaletteItem::Template(Template::Accent(AccentKind::Vector)),
-                PaletteItem::Template(Template::Accent(AccentKind::Strike)),
-                PaletteItem::Template(Template::Accent(AccentKind::Circle)),
-            ],
-        ],
-    },
-    // 15. fences
+    // 11. fences (manual 8.5.8.2)
     Palette {
         name: "括号",
         short: "括号",
@@ -578,115 +531,336 @@ static PALETTES: [Palette; 17] = [
                 PaletteItem::Template(Template::Fence(Delim::Paren, Delim::Paren)),
                 PaletteItem::Template(Template::Fence(Delim::Bracket, Delim::Bracket)),
                 PaletteItem::Template(Template::Fence(Delim::Brace, Delim::Brace)),
-                PaletteItem::Template(Template::Fence(Delim::Abs, Delim::Abs)),
+                PaletteItem::Template(Template::Fence(Delim::Angle, Delim::Angle)),
             ],
             &[
+                PaletteItem::Template(Template::Fence(Delim::Abs, Delim::Abs)),
                 PaletteItem::Template(Template::Fence(Delim::Norm, Delim::Norm)),
-                PaletteItem::Template(Template::Fence(Delim::Angle, Delim::Angle)),
                 PaletteItem::Template(Template::Fence(Delim::Floor, Delim::Floor)),
                 PaletteItem::Template(Template::Fence(Delim::Ceil, Delim::Ceil)),
             ],
+            // Intervals whose two sides are not a matched pair.
+            &[
+                PaletteItem::Template(Template::Fence(Delim::Custom('['), Delim::Custom(')'))),
+                PaletteItem::Template(Template::Fence(Delim::Custom('('), Delim::Custom(']'))),
+                PaletteItem::Template(Template::Fence(Delim::Custom(']'), Delim::Custom('['))),
+                PaletteItem::Template(Template::Fence(Delim::Custom('['), Delim::Custom('['))),
+                PaletteItem::Template(Template::Fence(Delim::Custom(']'), Delim::Custom(']'))),
+            ],
+            // Bra-ket notation.
+            &[
+                PaletteItem::Template(Template::Fence(Delim::Angle, Delim::Abs)),
+                PaletteItem::Template(Template::Fence(Delim::Abs, Delim::Angle)),
+                PaletteItem::Template(Template::BraKet),
+            ],
+            // Open brackets: one side drawn, the other absent.
             &[
                 PaletteItem::Template(Template::Fence(Delim::Paren, Delim::None)),
                 PaletteItem::Template(Template::Fence(Delim::None, Delim::Paren)),
+                PaletteItem::Template(Template::Fence(Delim::Bracket, Delim::None)),
+                PaletteItem::Template(Template::Fence(Delim::None, Delim::Bracket)),
                 PaletteItem::Template(Template::Fence(Delim::Brace, Delim::None)),
                 PaletteItem::Template(Template::Fence(Delim::None, Delim::Brace)),
             ],
+            &[
+                PaletteItem::Template(Template::Fence(Delim::Angle, Delim::None)),
+                PaletteItem::Template(Template::Fence(Delim::None, Delim::Angle)),
+                PaletteItem::Template(Template::Fence(Delim::Abs, Delim::None)),
+                PaletteItem::Template(Template::Fence(Delim::None, Delim::Abs)),
+                PaletteItem::Template(Template::Fence(Delim::Norm, Delim::None)),
+                PaletteItem::Template(Template::Fence(Delim::None, Delim::Norm)),
+            ],
+            &[
+                PaletteItem::Template(Template::Fence(Delim::Custom('\u{27E6}'), Delim::None)),
+                PaletteItem::Template(Template::Fence(Delim::None, Delim::Custom('\u{27E7}'))),
+                PaletteItem::Template(Template::LabeledBrace(AccentKind::OverBrace)),
+                PaletteItem::Template(Template::LabeledBrace(AccentKind::UnderBrace)),
+                PaletteItem::Template(Template::LabeledBrace(AccentKind::OverBracket)),
+                PaletteItem::Template(Template::LabeledBrace(AccentKind::UnderBracket)),
+            ],
         ],
     },
-    // 16. matrices and cases
+    // 12. fractions and radicals (manual 8.5.8.3)
     Palette {
-        name: "矩阵与分段函数",
+        name: "分式与根式",
+        short: "分式",
+        kind: PaletteKind::Templates,
+        columns: &[
+            &[
+                PaletteItem::Template(Template::Fraction),
+                PaletteItem::Template(Template::SmallFraction),
+                PaletteItem::Template(Template::DiagonalFraction),
+                PaletteItem::Template(Template::SmallDiagonalFraction),
+            ],
+            &[
+                PaletteItem::Template(Template::SlashFraction),
+                PaletteItem::Template(Template::SquareRoot),
+                PaletteItem::Template(Template::NthRoot),
+            ],
+            &[
+                PaletteItem::Template(Template::LongDivision),
+                PaletteItem::Template(Template::LongDivisionWithQuotient),
+            ],
+        ],
+    },
+    // 13. subscripts and superscripts (manual 8.5.8.4)
+    Palette {
+        name: "上下标",
+        short: "上下标",
+        kind: PaletteKind::Templates,
+        columns: &[
+            &[
+                PaletteItem::Template(Template::Superscript),
+                PaletteItem::Template(Template::Subscript),
+                PaletteItem::Template(Template::SubSuperscript),
+            ],
+            &[
+                left_scripts(false, true),
+                left_scripts(true, false),
+                left_scripts(true, true),
+            ],
+            &[
+                PaletteItem::Template(Template::LimitAbove),
+                PaletteItem::Template(Template::LimitBelow),
+                PaletteItem::Template(Template::LimitBoth),
+            ],
+            &[
+                large_operator(false, false, true),
+                large_operator(false, true, false),
+                large_operator(false, true, true),
+            ],
+            &[
+                large_operator(true, false, true),
+                large_operator(true, true, false),
+                large_operator(true, true, true),
+            ],
+        ],
+    },
+    // 14. summation (manual 8.5.8.5)
+    Palette {
+        name: "求和",
+        short: "求和",
+        kind: PaletteKind::Templates,
+        columns: &[
+            &[
+                big_op(BigOperator::Sum, false, false, false),
+                big_op(BigOperator::Sum, true, true, false),
+                big_op(BigOperator::Sum, true, true, true),
+            ],
+            &[
+                big_op(BigOperator::Sum, false, true, false),
+                big_op(BigOperator::Sum, false, true, true),
+            ],
+        ],
+    },
+    // 15. integrals (manual 8.5.8.6)
+    Palette {
+        name: "积分",
+        short: "积分",
+        kind: PaletteKind::Templates,
+        columns: &[
+            &[
+                big_op(BigOperator::Integral, false, false, false),
+                big_op(BigOperator::Integral, true, true, true),
+                big_op(BigOperator::Integral, false, true, true),
+                big_op(BigOperator::Integral, true, true, false),
+                big_op(BigOperator::Integral, false, true, false),
+            ],
+            &[
+                big_op(BigOperator::DoubleIntegral, false, false, false),
+                big_op(BigOperator::DoubleIntegral, true, true, false),
+                big_op(BigOperator::DoubleIntegral, false, true, false),
+            ],
+            &[
+                big_op(BigOperator::TripleIntegral, false, false, false),
+                big_op(BigOperator::TripleIntegral, true, true, false),
+                big_op(BigOperator::TripleIntegral, false, true, false),
+            ],
+            &[
+                big_op(BigOperator::ContourIntegral, false, false, false),
+                big_op(BigOperator::ContourIntegral, true, true, false),
+                big_op(BigOperator::ContourIntegral, false, true, false),
+            ],
+            &[
+                big_op(BigOperator::AreaIntegral, false, false, false),
+                big_op(BigOperator::AreaIntegral, true, true, false),
+                big_op(BigOperator::AreaIntegral, false, true, false),
+            ],
+            &[
+                big_op(BigOperator::VolumeIntegral, false, false, false),
+                big_op(BigOperator::VolumeIntegral, true, true, false),
+                big_op(BigOperator::VolumeIntegral, false, true, false),
+            ],
+            &[
+                big_op(BigOperator::CounterClockwiseLoop, false, false, false),
+                big_op(BigOperator::CounterClockwiseLoop, true, true, false),
+                big_op(BigOperator::CounterClockwiseLoop, false, true, false),
+            ],
+            &[
+                big_op(BigOperator::ClockwiseLoop, false, false, false),
+                big_op(BigOperator::ClockwiseLoop, true, true, false),
+                big_op(BigOperator::ClockwiseLoop, false, true, false),
+            ],
+        ],
+    },
+    // 16. underbars and overbars (manual 8.5.8.7)
+    Palette {
+        name: "上下划线",
+        short: "上下划线",
+        kind: PaletteKind::Templates,
+        columns: &[
+            &[
+                PaletteItem::Template(Template::Accent(AccentKind::Tilde)),
+                PaletteItem::Template(Template::Accent(AccentKind::Hat)),
+                PaletteItem::Template(Template::Accent(AccentKind::Arc)),
+                PaletteItem::Template(Template::Accent(AccentKind::JointStatus)),
+                PaletteItem::Template(Template::OverBar),
+            ],
+            &[
+                PaletteItem::Template(Template::Accent(AccentKind::Line)),
+                PaletteItem::Template(Template::UnderBar),
+                PaletteItem::Template(Template::UnderAccent(AccentKind::Line)),
+                PaletteItem::Template(Template::Accent(AccentKind::ArrowRight)),
+                PaletteItem::Template(Template::Accent(AccentKind::ArrowLeft)),
+            ],
+            &[
+                PaletteItem::Template(Template::Accent(AccentKind::HarpoonRight)),
+                PaletteItem::Template(Template::Accent(AccentKind::DoubleArrow)),
+                PaletteItem::Template(Template::UnderAccent(AccentKind::ArrowRight)),
+                PaletteItem::Template(Template::UnderAccent(AccentKind::ArrowLeft)),
+                PaletteItem::Template(Template::UnderAccent(AccentKind::HarpoonRight)),
+            ],
+            &[
+                PaletteItem::Template(Template::UnderAccent(AccentKind::DoubleArrow)),
+                PaletteItem::Template(Template::Accent(AccentKind::Strike)),
+                PaletteItem::Template(Template::Accent(AccentKind::CrossStrike)),
+                PaletteItem::Template(Template::Accent(AccentKind::StrikeUp)),
+                PaletteItem::Template(Template::Accent(AccentKind::StrikeDown)),
+            ],
+        ],
+    },
+    // 17. labeled arrows (manual 8.5.8.8)
+    Palette {
+        name: "带标签箭头",
+        short: "标签箭头",
+        kind: PaletteKind::Templates,
+        columns: &[
+            &[
+                labeled_arrow(ArrowKind::Right, true, false),
+                labeled_arrow(ArrowKind::Right, false, true),
+                labeled_arrow(ArrowKind::Right, true, true),
+            ],
+            &[
+                labeled_arrow(ArrowKind::Left, true, false),
+                labeled_arrow(ArrowKind::Left, false, true),
+                labeled_arrow(ArrowKind::Left, true, true),
+            ],
+            &[
+                labeled_arrow(ArrowKind::DoubleHeaded, true, false),
+                labeled_arrow(ArrowKind::DoubleHeaded, false, true),
+                labeled_arrow(ArrowKind::DoubleHeaded, true, true),
+            ],
+            &[
+                labeled_arrow(ArrowKind::Double, true, false),
+                labeled_arrow(ArrowKind::Double, false, true),
+                labeled_arrow(ArrowKind::Double, true, true),
+            ],
+            &[
+                labeled_arrow(ArrowKind::LargeOverSmall, true, false),
+                labeled_arrow(ArrowKind::LargeOverSmall, false, true),
+                labeled_arrow(ArrowKind::LargeOverSmall, true, true),
+            ],
+            &[
+                labeled_arrow(ArrowKind::SmallOverLarge, true, false),
+                labeled_arrow(ArrowKind::SmallOverLarge, false, true),
+                labeled_arrow(ArrowKind::SmallOverLarge, true, true),
+            ],
+            &[
+                labeled_arrow(ArrowKind::Harpoons, true, false),
+                labeled_arrow(ArrowKind::Harpoons, false, true),
+                labeled_arrow(ArrowKind::Harpoons, true, true),
+            ],
+            &[
+                labeled_arrow(ArrowKind::LargeOverSmallHarpoons, true, false),
+                labeled_arrow(ArrowKind::LargeOverSmallHarpoons, false, true),
+                labeled_arrow(ArrowKind::LargeOverSmallHarpoons, true, true),
+            ],
+            &[
+                labeled_arrow(ArrowKind::SmallOverLargeHarpoons, true, false),
+                labeled_arrow(ArrowKind::SmallOverLargeHarpoons, false, true),
+                labeled_arrow(ArrowKind::SmallOverLargeHarpoons, true, true),
+            ],
+        ],
+    },
+    // 18. products and set theory (manual 8.5.8.9)
+    Palette {
+        name: "乘积与集合论",
+        short: "乘积集合",
+        kind: PaletteKind::Templates,
+        columns: &[
+            &[
+                big_op(BigOperator::Product, false, false, false),
+                big_op(BigOperator::Product, true, true, false),
+                big_op(BigOperator::Product, true, true, true),
+                big_op(BigOperator::Product, false, true, false),
+                big_op(BigOperator::Product, false, true, true),
+            ],
+            &[
+                big_op(BigOperator::Coproduct, false, false, false),
+                big_op(BigOperator::Coproduct, true, true, false),
+                big_op(BigOperator::Coproduct, true, true, true),
+                big_op(BigOperator::Coproduct, false, true, false),
+                big_op(BigOperator::Coproduct, false, true, true),
+            ],
+            &[
+                big_op(BigOperator::Intersection, false, false, false),
+                big_op(BigOperator::Intersection, true, true, false),
+                big_op(BigOperator::Intersection, true, true, true),
+                big_op(BigOperator::Intersection, false, true, false),
+                big_op(BigOperator::Intersection, false, true, true),
+            ],
+            &[
+                big_op(BigOperator::Union, false, false, false),
+                big_op(BigOperator::Union, true, true, false),
+                big_op(BigOperator::Union, true, true, true),
+                big_op(BigOperator::Union, false, true, false),
+                big_op(BigOperator::Union, false, true, true),
+            ],
+        ],
+    },
+    // 19. matrices (manual 8.5.8.10)
+    Palette {
+        name: "矩阵模板",
         short: "矩阵模板",
         kind: PaletteKind::Templates,
         columns: &[
             &[
-                PaletteItem::Template(Template::Matrix {
-                    rows: 2,
-                    cols: 2,
-                    kind: MatrixKind::Matrix,
-                    delims: Some((Delim::Paren, Delim::Paren)),
-                }),
-                PaletteItem::Template(Template::Matrix {
-                    rows: 2,
-                    cols: 2,
-                    kind: MatrixKind::Matrix,
-                    delims: Some((Delim::Bracket, Delim::Bracket)),
-                }),
+                matrix(1, 2, MatrixKind::Matrix, Some((Delim::Paren, Delim::Paren))),
+                matrix(2, 1, MatrixKind::Matrix, Some((Delim::Paren, Delim::Paren))),
+                matrix(2, 2, MatrixKind::Matrix, Some((Delim::Paren, Delim::Paren))),
+                matrix(3, 3, MatrixKind::Matrix, Some((Delim::Paren, Delim::Paren))),
             ],
             &[
-                PaletteItem::Template(Template::Matrix {
-                    rows: 3,
-                    cols: 3,
-                    kind: MatrixKind::Matrix,
-                    delims: Some((Delim::Paren, Delim::Paren)),
-                }),
-                PaletteItem::Template(Template::Matrix {
-                    rows: 2,
-                    cols: 1,
-                    kind: MatrixKind::Cases,
-                    delims: Some((Delim::Brace, Delim::None)),
-                }),
+                matrix(1, 3, MatrixKind::Matrix, Some((Delim::Paren, Delim::Paren))),
+                matrix(3, 1, MatrixKind::Matrix, Some((Delim::Paren, Delim::Paren))),
+                matrix(1, 4, MatrixKind::Matrix, Some((Delim::Paren, Delim::Paren))),
+                matrix(4, 1, MatrixKind::Matrix, Some((Delim::Paren, Delim::Paren))),
             ],
             &[
-                PaletteItem::Template(Template::Matrix {
-                    rows: 2,
-                    cols: 1,
-                    kind: MatrixKind::Aligned,
-                    delims: None,
-                }),
-                PaletteItem::Template(Template::Pile),
-            ],
-            &[
-                PaletteItem::Template(Template::Matrix {
-                    rows: 2,
-                    cols: 3,
-                    kind: MatrixKind::Array,
-                    delims: None,
-                }),
-                PaletteItem::Template(Template::Matrix {
-                    rows: 1,
-                    cols: 2,
-                    kind: MatrixKind::Matrix,
-                    delims: Some((Delim::Abs, Delim::Abs)),
-                }),
-            ],
-        ],
-    },
-    // 17. function names
-    Palette {
-        name: "函数",
-        short: "函数",
-        kind: PaletteKind::Templates,
-        columns: &[
-            &[
-                PaletteItem::Template(Template::Function("sin")),
-                PaletteItem::Template(Template::Function("cos")),
-                PaletteItem::Template(Template::Function("tan")),
-            ],
-            &[
-                PaletteItem::Template(Template::Function("cot")),
-                PaletteItem::Template(Template::Function("sec")),
-                PaletteItem::Template(Template::Function("csc")),
-            ],
-            &[
-                PaletteItem::Template(Template::Function("arcsin")),
-                PaletteItem::Template(Template::Function("arccos")),
-                PaletteItem::Template(Template::Function("arctan")),
-            ],
-            &[
-                PaletteItem::Template(Template::Function("sinh")),
-                PaletteItem::Template(Template::Function("cosh")),
-                PaletteItem::Template(Template::Function("tanh")),
-            ],
-            &[
-                PaletteItem::Template(Template::Function("log")),
-                PaletteItem::Template(Template::Function("ln")),
-                PaletteItem::Template(Template::Function("exp")),
+                matrix(4, 4, MatrixKind::Matrix, Some((Delim::Paren, Delim::Paren))),
+                matrix(1, 1, MatrixKind::Matrix, Some((Delim::Paren, Delim::Paren))),
+                matrix(
+                    1,
+                    1,
+                    MatrixKind::Matrix,
+                    Some((Delim::Bracket, Delim::Bracket)),
+                ),
+                matrix(1, 1, MatrixKind::Matrix, None),
             ],
         ],
     },
 ];
+
 /// The seven category palettes (Algebra through Geometry): further families of templates
 /// and symbols, each behind its own toolbar button beside the symbol and template ones.
 pub fn category_palettes() -> &'static [Palette] {
@@ -740,8 +914,8 @@ static CATEGORY_PALETTES: [Palette; 7] = [
                 PaletteItem::Template(Template::LimitBelow),
             ],
             &[
-                PaletteItem::Template(Template::Integral),
-                PaletteItem::Template(Template::DoubleIntegral),
+                big_op(BigOperator::Integral, false, true, true),
+                big_op(BigOperator::DoubleIntegral, false, true, true),
             ],
         ],
     },
@@ -752,9 +926,9 @@ static CATEGORY_PALETTES: [Palette; 7] = [
         kind: PaletteKind::Templates,
         columns: &[
             &[
-                PaletteItem::Template(Template::Sum),
-                PaletteItem::Template(Template::Product),
-                PaletteItem::Template(Template::Coproduct),
+                big_op(BigOperator::Sum, true, true, true),
+                big_op(BigOperator::Product, true, true, true),
+                big_op(BigOperator::Coproduct, true, true, true),
             ],
             &[
                 PaletteItem::Template(Template::Accent(AccentKind::Bar)),
@@ -881,6 +1055,16 @@ static CATEGORY_PALETTES: [Palette; 7] = [
                 PaletteItem::Template(Template::Function("sinh")),
                 PaletteItem::Template(Template::Function("cosh")),
                 PaletteItem::Template(Template::Function("tanh")),
+            ],
+            &[
+                PaletteItem::Template(Template::Function("cot")),
+                PaletteItem::Template(Template::Function("sec")),
+                PaletteItem::Template(Template::Function("csc")),
+            ],
+            &[
+                PaletteItem::Template(Template::Function("log")),
+                PaletteItem::Template(Template::Function("ln")),
+                PaletteItem::Template(Template::Function("exp")),
             ],
             &[
                 PaletteItem::symbol('\u{2220}'),
@@ -1073,7 +1257,7 @@ mod tests {
     #[test]
     fn every_palette_is_populated_and_has_consistent_columns() {
         let palettes = palettes();
-        assert_eq!(palettes.len(), 17);
+        assert_eq!(palettes.len(), 19);
         for palette in palettes {
             assert!(!palette.name.is_empty());
             assert!(
@@ -1188,7 +1372,7 @@ mod tests {
             .iter()
             .filter(|palette| palette.kind == PaletteKind::Templates)
             .collect();
-        assert_eq!(templates.len(), 7);
+        assert_eq!(templates.len(), 9);
         for palette in templates {
             assert!(
                 palette.columns.iter().any(|column| column
@@ -1196,6 +1380,94 @@ mod tests {
                     .any(|item| matches!(item, PaletteItem::Template(_)))),
                 "{} 声明为模板面板却没有模板条目",
                 palette.name
+            );
+        }
+    }
+
+    #[test]
+    fn the_template_palettes_are_the_nine_manual_panels() {
+        let names: Vec<&str> = palettes()
+            .iter()
+            .filter(|palette| palette.kind == PaletteKind::Templates)
+            .map(|palette| palette.name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "括号",
+                "分式与根式",
+                "上下标",
+                "求和",
+                "积分",
+                "上下划线",
+                "带标签箭头",
+                "乘积与集合论",
+                "矩阵模板",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_template_palettes_hold_as_many_entries_as_the_manual_lists() {
+        let counts: Vec<usize> = palettes()
+            .iter()
+            .filter(|palette| palette.kind == PaletteKind::Templates)
+            .map(|palette| palette.columns.iter().map(|column| column.len()).sum())
+            .collect();
+        // Fences 34, fractions 9, scripts 15, summation 5, integrals 26 (the manual lists the
+        // single integral's "no limits" entry twice), bars 20, labeled arrows 27, products and
+        // set theory 20, matrices 12.
+        assert_eq!(counts, [34, 9, 15, 5, 26, 20, 27, 20, 12]);
+    }
+
+    #[test]
+    fn no_template_palette_repeats_an_entry() {
+        for palette in palettes()
+            .iter()
+            .filter(|palette| palette.kind == PaletteKind::Templates)
+        {
+            let items: Vec<PaletteItem> = palette
+                .columns
+                .iter()
+                .flat_map(|column| column.iter().copied())
+                .collect();
+            for (index, item) in items.iter().enumerate() {
+                assert!(
+                    !items[index + 1..].contains(item),
+                    "{} repeats {item:?}",
+                    palette.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_integral_palette_covers_each_sign_and_limit_arrangement() {
+        let integrals = palettes()
+            .iter()
+            .find(|palette| palette.name == "积分")
+            .expect("the integral panel exists");
+        let items: Vec<PaletteItem> = integrals
+            .columns
+            .iter()
+            .flat_map(|column| column.iter().copied())
+            .collect();
+        for operator in [
+            BigOperator::Integral,
+            BigOperator::DoubleIntegral,
+            BigOperator::TripleIntegral,
+            BigOperator::ContourIntegral,
+            BigOperator::AreaIntegral,
+            BigOperator::VolumeIntegral,
+            BigOperator::CounterClockwiseLoop,
+            BigOperator::ClockwiseLoop,
+        ] {
+            assert!(
+                items.iter().any(|item| matches!(
+                    item,
+                    PaletteItem::Template(Template::BigOp { operator: seen, .. }) if *seen == operator
+                )),
+                "the integral panel lacks {operator:?}"
             );
         }
     }

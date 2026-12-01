@@ -493,7 +493,7 @@ impl Writer<'_> {
                     FracKind::Slash => 0x0002,
                     FracKind::Linear => 0x0004,
                     FracKind::NoBar => 0x0006,
-                };
+                } | u32::from(frac.small);
                 self.template(
                     11,
                     variation,
@@ -515,10 +515,18 @@ impl Writer<'_> {
             }
             Node::Scripts(scripts) => {
                 if !self.labelled_brace(&scripts.base, scripts.sub.as_ref(), scripts.sup.as_ref()) {
-                    self.node(&scripts.base);
-                    self.scripts(scripts);
+                    // A pre-script template precedes the material it decorates in the stream, so
+                    // the reader attaches it to the next item.
+                    if scripts.precedes {
+                        self.scripts(scripts);
+                        self.node(&scripts.base);
+                    } else {
+                        self.node(&scripts.base);
+                        self.scripts(scripts);
+                    }
                 }
             }
+            Node::LabeledArrow(arrow) => self.labeled_arrow(arrow),
             Node::Limits(limits) => {
                 if !self.labelled_brace(&limits.base, limits.under.as_ref(), limits.over.as_ref()) {
                     self.limits(&limits.base, limits.under.as_ref(), limits.over.as_ref());
@@ -550,12 +558,12 @@ impl Writer<'_> {
             // with more — a function name like `lim` — has no template of its own: with
             // scripts it is written as the limits template around it, and without them it is
             // written as the text it spells.
-            Node::Big(big) => match &big.base {
-                Node::Char(ch) => self.big_op(big, ch.ch),
-                _ if big.sub.is_some() || big.sup.is_some() => {
+            Node::Big(big) => match Self::operator_of(&big.base) {
+                Some(operator) => self.big_op(big, operator),
+                None if big.sub.is_some() || big.sup.is_some() => {
                     self.limits(&big.base, big.sub.as_ref(), big.sup.as_ref());
                 }
-                _ => self.node(&big.base),
+                None => self.node(&big.base),
             },
             // A size class or a recorded size is written as the record MathType keeps for it,
             // and the material after the body returns to the size nesting implies.
@@ -794,6 +802,25 @@ impl Writer<'_> {
         out
     }
 
+    /// The operator glyph a large operator's base spells.
+    ///
+    /// The editor builds the base as a one-character row, while the parsers give the character
+    /// itself. Both spell the same template, so both reach the operator path.
+    fn operator_of(base: &Node) -> Option<char> {
+        Self::base_character(base).map(|ch| ch.ch)
+    }
+
+    fn base_character(base: &Node) -> Option<&Char> {
+        match base {
+            Node::Char(ch) => Some(ch),
+            Node::Row(row) => match row.as_slice() {
+                [Node::Char(ch)] => Some(ch),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn big_op(&mut self, big: &mt_core::BigOp, operator: char) {
         let selector = big_selector(operator);
         let mut variation = 0;
@@ -807,10 +834,18 @@ impl Writer<'_> {
             variation |= 0x0020;
         }
         if selector == 15 {
+            // The integral variations combine the number of signs with the loop shape: 0x0001 to
+            // 0x0003 count the signs, 0x0004 is a plain loop, 0x0008 and 0x000C are the clockwise
+            // and counter-clockwise loops. The area and volume integrals are the double and
+            // triple signs with the plain loop.
             variation |= match operator {
                 '\u{222C}' => 0x0002,
                 '\u{222D}' => 0x0003,
-                '\u{222E}' | '\u{222F}' | '\u{2230}' => 0x0004,
+                '\u{222E}' => 0x0004,
+                '\u{222F}' => 0x0006,
+                '\u{2230}' => 0x0007,
+                '\u{2232}' => 0x0008,
+                '\u{2233}' => 0x000C,
                 _ => 0x0001,
             };
         }
@@ -828,7 +863,7 @@ impl Writer<'_> {
         self.write_line(&under);
         self.write_line(&over);
         self.symbol_size();
-        if let Node::Char(ch) = &big.base {
+        if let Some(ch) = Self::base_character(&big.base) {
             self.character(operator, ch.class, ch.font, None);
         }
         self.out.push(TAG_END);
@@ -944,18 +979,59 @@ impl Writer<'_> {
 
     /// Write the script templates attached to the material just written.
     fn scripts(&mut self, scripts: &Scripts) {
+        let variation = u32::from(scripts.precedes);
         match (&scripts.sub, &scripts.sup) {
             (None, None) => {}
             (Some(sub), None) => {
-                self.script_template(27, 0, &[Slot::Node(sub), Slot::Absent]);
+                self.script_template(27, variation, &[Slot::Node(sub), Slot::Absent]);
             }
             (None, Some(sup)) => {
-                self.script_template(28, 0, &[Slot::Absent, Slot::Node(sup)]);
+                self.script_template(28, variation, &[Slot::Absent, Slot::Node(sup)]);
             }
             (Some(sub), Some(sup)) => {
-                self.script_template(29, 0, &[Slot::Node(sub), Slot::Node(sup)]);
+                self.script_template(29, variation, &[Slot::Node(sub), Slot::Node(sup)]);
             }
         }
+    }
+
+    /// Write a labeled arrow as MathType's arrow template.
+    ///
+    /// The template draws the arrow itself, so the stream carries only the text slots. The
+    /// variation names the arrow shape and which slots are present. A double-headed arrow has no
+    /// variation bit of its own, so it is written with the single-arrow bits and a decorative
+    /// glyph naming its shape.
+    fn labeled_arrow(&mut self, arrow: &mt_core::LabeledArrow) {
+        use mt_core::ArrowKind;
+        let mut variation = match arrow.arrow {
+            ArrowKind::Left => 0x0010,
+            ArrowKind::Right => 0x0020,
+            ArrowKind::DoubleHeaded => 0,
+            ArrowKind::Double => 0x0001,
+            ArrowKind::LargeOverSmall => 0x0001 | 0x0010,
+            ArrowKind::SmallOverLarge => 0x0001 | 0x0020,
+            ArrowKind::Harpoons => 0x0002,
+            ArrowKind::LargeOverSmallHarpoons => 0x0002 | 0x0010,
+            ArrowKind::SmallOverLargeHarpoons => 0x0002 | 0x0020,
+        };
+        if arrow.over.is_some() {
+            variation |= 0x0004;
+        }
+        if arrow.under.is_some() {
+            variation |= 0x0008;
+        }
+        let mut lines: Vec<Slot<'_>> = Vec::new();
+        if let Some(over) = &arrow.over {
+            lines.push(Slot::Node(over));
+        }
+        if let Some(under) = &arrow.under {
+            lines.push(Slot::Node(under));
+        }
+        let glyph = if arrow.arrow == ArrowKind::DoubleHeaded {
+            Some('\u{2194}')
+        } else {
+            None
+        };
+        self.template(14, variation, &lines, &[glyph]);
     }
 
     /// Write the items of a row.
@@ -1427,7 +1503,8 @@ fn optional_slot(node: Option<&Node>) -> Slot<'_> {
 /// The template selector of a large operator.
 pub(crate) fn big_selector(ch: char) -> u8 {
     match ch {
-        '\u{222B}' | '\u{222C}' | '\u{222D}' | '\u{222E}' | '\u{222F}' | '\u{2230}' => 15,
+        '\u{222B}' | '\u{222C}' | '\u{222D}' | '\u{222E}' | '\u{222F}' | '\u{2230}'
+        | '\u{2232}' | '\u{2233}' => 15,
         '\u{2211}' => 16,
         '\u{220F}' => 17,
         '\u{2210}' => 18,
@@ -1558,6 +1635,7 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
             num: apply(&frac.num),
             den: apply(&frac.den),
             kind: frac.kind,
+            small: frac.small,
         })),
         Node::Sqrt(sqrt) => Node::Sqrt(Box::new(mt_core::Sqrt {
             index: sqrt.index.as_ref().map(apply),
@@ -1567,6 +1645,7 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
             base: apply(&scripts.base),
             sub: scripts.sub.as_ref().map(apply),
             sup: scripts.sup.as_ref().map(apply),
+            precedes: scripts.precedes,
         })),
         Node::Limits(limits) => Node::Limits(Box::new(mt_core::Limits {
             base: apply(&limits.base),
@@ -1600,6 +1679,11 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
             kind: accent.kind,
             base: apply(&accent.base),
             under: accent.under,
+        })),
+        Node::LabeledArrow(arrow) => Node::LabeledArrow(Box::new(mt_core::LabeledArrow {
+            arrow: arrow.arrow,
+            over: arrow.over.as_ref().map(apply),
+            under: arrow.under.as_ref().map(apply),
         })),
         Node::Big(big) => Node::Big(Box::new(mt_core::BigOp {
             base: apply(&big.base),

@@ -239,6 +239,7 @@ fn a_fraction_carries_its_numerator_denominator_and_rule() {
             num: face('1', Class::Ord, Font::Upright),
             den: face('2', Class::Ord, Font::Upright),
             kind: FracKind::Bar,
+            small: false,
         })))
     );
     for (value, kind) in [
@@ -254,7 +255,8 @@ fn a_fraction_carries_its_numerator_denominator_and_rule() {
             math(Node::Frac(Box::new(Frac {
                 num: variable('a'),
                 den: variable('b'),
-                kind
+                kind,
+                small: false,
             }))),
             "{value}"
         );
@@ -287,6 +289,7 @@ fn scripts_attach_to_their_base() {
             base: variable('x'),
             sub: Some(face('1', Class::Ord, Font::Upright)),
             sup: Some(face('2', Class::Ord, Font::Upright)),
+            precedes: false,
         })))
     );
     let markup =
@@ -296,7 +299,8 @@ fn scripts_attach_to_their_base() {
         math(Node::Scripts(Box::new(Scripts {
             base: variable('x'),
             sub: Some(variable('i')),
-            sup: None
+            sup: None,
+            precedes: false,
         })))
     );
     let markup =
@@ -307,19 +311,21 @@ fn scripts_attach_to_their_base() {
             base: variable('x'),
             sub: None,
             sup: Some(face('2', Class::Ord, Font::Upright)),
+            precedes: false,
         })))
     );
 }
 
 #[test]
-fn pre_scripts_read_as_ordinary_scripts() {
+fn pre_scripts_keep_their_position() {
     let markup = "<m:sPre><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>2</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:sPre>";
     assert_eq!(
         parse(&document(markup)).unwrap(),
         math(Node::Scripts(Box::new(Scripts {
             base: variable('x'),
             sub: Some(variable('i')),
-            sup: Some(face('2', Class::Ord, Font::Upright))
+            sup: Some(face('2', Class::Ord, Font::Upright)),
+            precedes: true,
         })))
     );
 }
@@ -751,6 +757,7 @@ fn argument_properties_are_skipped() {
             num: face('1', Class::Ord, Font::Upright),
             den: face('2', Class::Ord, Font::Upright),
             kind: FracKind::Bar,
+            small: false,
         })))
     );
 }

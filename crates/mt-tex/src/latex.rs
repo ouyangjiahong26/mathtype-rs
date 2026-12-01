@@ -69,6 +69,16 @@
 //!   holds for a size recorded on a subtree: it is dropped, because there is no macro for it.
 //! - A character in a user style is written in its explicit face, since LaTeX has no style slot
 //!   to name; the style itself is lost on re-read.
+//! - A pre-script ([`mt_core::Scripts::precedes`]) has no standard macro. It is written as an
+//!   ordinary script and reads back on the right.
+//! - A reduced-size bar fraction ([`mt_core::Frac::small`]) is written as `\tfrac` and reads back
+//!   with the flag set. The diagonal and slash forms have no such macro and read back full-size.
+//! - A [`mt_core::LabeledArrow`] is written with the mathtools `\x…` macros and reads back as the
+//!   labeled arrow. The large-over-small and small-over-large pairs have no macro and read back as
+//!   the plain pair.
+//! - [`mt_core::AccentKind::CrossStrike`] is written as `\not` and reads back as the upward slash.
+//!   [`mt_core::AccentKind::JointStatus`] is written as `\overline` and reads back as
+//!   [`mt_core::AccentKind::Bar`].
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, MathStyle,
@@ -133,6 +143,7 @@ fn render(node: &Node, out: &mut String, ctx: Ctx) {
         Node::Fence(fence) => render_fence(fence, out, ctx),
         Node::Matrix(matrix) => render_matrix(matrix, out, ctx),
         Node::Accent(accent) => render_accent(accent, out, ctx),
+        Node::LabeledArrow(arrow) => render_labeled_arrow(arrow, out, ctx),
         Node::Big(big) => render_big(big, out, ctx),
         Node::Styled(styled) => render_styled(styled, out, ctx),
         Node::Align => {
@@ -150,6 +161,73 @@ fn render(node: &Node, out: &mut String, ctx: Ctx) {
             out.push('}');
         }
     }
+}
+
+/// Write a labeled arrow with the mathtools `\x…` macros.
+///
+/// The size pairs have no macro of their own and are written as their plain pair, which reads
+/// back as the plain shape.
+fn render_labeled_arrow(arrow: &mt_core::LabeledArrow, out: &mut String, ctx: Ctx) {
+    use mt_core::ArrowKind;
+    if ctx.flavor == Flavor::Standard {
+        // The standard flavor loads amsmath and amssymb but not mathtools, so the `\x…` macros
+        // are not available. Stack the labels over a standard arrow macro instead.
+        let mut base = String::from(match arrow.arrow {
+            ArrowKind::Left => "\\leftarrow",
+            ArrowKind::DoubleHeaded => "\\leftrightarrow",
+            ArrowKind::Double | ArrowKind::LargeOverSmall | ArrowKind::SmallOverLarge => {
+                "\\rightleftarrows"
+            }
+            ArrowKind::Harpoons
+            | ArrowKind::LargeOverSmallHarpoons
+            | ArrowKind::SmallOverLargeHarpoons => "\\rightleftharpoons",
+            ArrowKind::Right => "\\rightarrow",
+        });
+        if let Some(over) = &arrow.over {
+            let mut wrapped = String::from("\\overset{");
+            render_always(over, &mut wrapped, ctx);
+            wrapped.push_str("}{");
+            wrapped.push_str(&base);
+            wrapped.push('}');
+            base = wrapped;
+        }
+        if let Some(under) = &arrow.under {
+            let mut wrapped = String::from("\\underset{");
+            render_always(under, &mut wrapped, ctx);
+            wrapped.push_str("}{");
+            wrapped.push_str(&base);
+            wrapped.push('}');
+            base = wrapped;
+        }
+        out.push_str(&base);
+        // A macro name must not run into the next letter, so a bare arrow ends with a space.
+        if base.ends_with(|ch: char| ch.is_ascii_alphabetic()) {
+            out.push(' ');
+        }
+        return;
+    }
+    let name = match arrow.arrow {
+        ArrowKind::Left => "xleftarrow",
+        ArrowKind::DoubleHeaded => "xleftrightarrow",
+        ArrowKind::Double | ArrowKind::LargeOverSmall | ArrowKind::SmallOverLarge => {
+            "xrightleftarrows"
+        }
+        ArrowKind::Harpoons
+        | ArrowKind::LargeOverSmallHarpoons
+        | ArrowKind::SmallOverLargeHarpoons => "xrightleftharpoons",
+        ArrowKind::Right => "xrightarrow",
+    };
+    push_macro(out, name);
+    if let Some(under) = &arrow.under {
+        out.push('[');
+        render_always(under, out, ctx);
+        out.push(']');
+    }
+    out.push('{');
+    if let Some(over) = &arrow.over {
+        render_always(over, out, ctx);
+    }
+    out.push('}');
 }
 
 fn render_scripts(scripts: &Scripts, out: &mut String, ctx: Ctx) {
@@ -410,7 +488,7 @@ fn render_frac(frac: &Frac, out: &mut String, ctx: Ctx) {
     }
     match frac.kind {
         FracKind::Bar => {
-            out.push_str("\\frac");
+            out.push_str(if frac.small { "\\tfrac" } else { "\\frac" });
         }
         FracKind::Linear => {
             out.push('{');
@@ -545,6 +623,14 @@ fn render_accent(accent: &Accent, out: &mut String, ctx: Ctx) {
             return;
         }
     }
+    if let Some(mark) = stacked_mark(accent.kind) {
+        push_macro(out, if accent.under { "underset" } else { "overset" });
+        out.push('{');
+        out.push_str(mark);
+        out.push('}');
+        render_always(&accent.base, out, ctx);
+        return;
+    }
     push_macro(out, accent_macro(accent.kind, accent.under, ctx.flavor));
     render_always(&accent.base, out, ctx);
 }
@@ -562,6 +648,18 @@ fn under_mark(kind: AccentKind) -> Option<&'static str> {
         AccentKind::Tilde => "\\sim",
         AccentKind::ArrowRight => "\\rightarrow",
         AccentKind::ArrowLeft => "\\leftarrow",
+        _ => return None,
+    })
+}
+
+/// The symbol a mark without an accent macro is stacked with.
+fn stacked_mark(kind: AccentKind) -> Option<&'static str> {
+    Some(match kind {
+        AccentKind::HarpoonRight => "\\rightharpoonup",
+        AccentKind::HarpoonLeft => "\\leftharpoonup",
+        AccentKind::DoubleArrow => "\\leftrightarrow",
+        AccentKind::Arc => "\\frown",
+        AccentKind::StrikeDown => "\\backslash",
         _ => return None,
     })
 }
@@ -619,6 +717,18 @@ fn accent_macro(kind: AccentKind, under: bool, flavor: Flavor) -> &'static str {
         AccentKind::UnderBracket => "underbracket",
         AccentKind::OverParen => "overparen",
         AccentKind::UnderParen => "underparen",
+        // The up slash is what `\not` draws; the X and the joint status rule have no macro of
+        // their own and take the closest compiled shape.
+        AccentKind::StrikeUp | AccentKind::CrossStrike => "not",
+        AccentKind::JointStatus => "overline",
+        AccentKind::HarpoonRight
+        | AccentKind::HarpoonLeft
+        | AccentKind::DoubleArrow
+        | AccentKind::Arc
+        | AccentKind::StrikeDown => {
+            // Reached only through `stacked_mark`, which handles these kinds itself.
+            "overset"
+        }
     }
 }
 

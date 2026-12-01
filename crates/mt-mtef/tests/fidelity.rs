@@ -52,7 +52,12 @@ fn ch(ch: char, class: Class, font: Font) -> Node {
 }
 
 fn frac(num: Node, den: Node, kind: FracKind) -> Node {
-    Node::Frac(Box::new(Frac { num, den, kind }))
+    Node::Frac(Box::new(Frac {
+        num,
+        den,
+        kind,
+        small: false,
+    }))
 }
 
 fn fence(open: Delim, close: Delim, body: Node) -> Node {
@@ -69,7 +74,12 @@ fn accent(kind: AccentKind, base: Node, under: bool) -> Node {
 }
 
 fn scripts(base: Node, sub: Option<Node>, sup: Option<Node>) -> Node {
-    Node::Scripts(Box::new(Scripts { base, sub, sup }))
+    Node::Scripts(Box::new(Scripts {
+        base,
+        sub,
+        sup,
+        precedes: false,
+    }))
 }
 
 fn limits(base: Node, under: Option<Node>, over: Option<Node>) -> Node {

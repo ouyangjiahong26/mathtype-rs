@@ -41,6 +41,13 @@ pub fn has_font(node: &Node, font: Font) -> bool {
             .flatten()
             .any(|cell| has_font(cell, font)),
         Node::Accent(accent) => has_font(&accent.base, font),
+        Node::LabeledArrow(arrow) => {
+            arrow.over.as_ref().is_some_and(|over| has_font(over, font))
+                || arrow
+                    .under
+                    .as_ref()
+                    .is_some_and(|under| has_font(under, font))
+        }
         Node::Big(big) => {
             has_font(&big.base, font)
                 || big.sub.as_ref().is_some_and(|sub| has_font(sub, font))

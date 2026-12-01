@@ -1,9 +1,9 @@
 //! Geometry tests: concrete numbers and relations for every construct layout implements.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Size, Space, Sqrt,
-    StyleRef, Styled, VerticalAlign,
+    Accent, AccentKind, ArrowKind, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind,
+    LabeledArrow, Limits, LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side,
+    Size, Space, Sqrt, StyleRef, Styled, VerticalAlign,
 };
 use mt_layout::{
     ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, PieceFace, constants as c,
@@ -1779,6 +1779,7 @@ fn a_negative_space_before_a_scripted_fence_keeps_its_left_bearing() {
         base: fenced_body(Delim::Bracket, 6),
         sub: None,
         sup: Some(Node::symbol('2', Class::Ord)),
+        precedes: false,
     }));
     let laid = lay_with(
         Node::row([
@@ -2203,6 +2204,7 @@ fn quadratic_radicand() -> Node {
             base: Node::variable('b'),
             sub: None,
             sup: Some(Node::symbol('2', Class::Ord)),
+            precedes: false,
         })),
         Node::symbol('-', Class::Bin),
         Node::symbol('4', Class::Ord),
@@ -4024,6 +4026,7 @@ fn a_script_class_steps_the_slots_inside_it_down() {
             base: Node::variable('x'),
             sub: None,
             sup: Some(Node::variable('y')),
+            precedes: false,
         })),
         style: Some(MathStyle::Script),
         font: None,
@@ -4041,6 +4044,7 @@ fn a_script_class_sets_the_arguments_of_a_template_at_its_level() {
             num: Node::variable('a'),
             den: Node::variable('b'),
             kind: FracKind::Bar,
+            small: false,
         })),
         style: Some(MathStyle::Script),
         font: None,
@@ -4058,6 +4062,7 @@ fn a_symbol_class_steps_its_scripts_to_the_subscript() {
             base: Node::variable('x'),
             sub: None,
             sup: Some(Node::variable('y')),
+            precedes: false,
         })),
         style: Some(MathStyle::Symbol),
         font: None,
@@ -4075,6 +4080,7 @@ fn a_sub_symbol_class_steps_its_scripts_to_the_sub_subscript() {
             base: Node::variable('x'),
             sub: None,
             sup: Some(Node::variable('y')),
+            precedes: false,
         })),
         style: Some(MathStyle::SubSymbol),
         font: None,
@@ -4110,4 +4116,141 @@ fn a_matrix_moves_between_the_three_line_alignments() {
     close(first(VerticalAlign::Top), 0.0);
     close(first(VerticalAlign::Center), -15.0);
     close(first(VerticalAlign::Bottom), -30.0);
+}
+
+/// Whether the box tree draws a stroke, which the path-drawn accents use.
+fn has_stroke(node: &LBox) -> bool {
+    let mut found = false;
+    walk(node, &mut |part| {
+        found |= matches!(part, LBox::Stroke { .. })
+    });
+    found
+}
+
+#[test]
+fn a_pre_script_sits_left_of_its_base() {
+    let boxes = lay(Node::Scripts(Box::new(Scripts::attach_preceding(
+        Node::variable('x'),
+        Some(Node::variable('i')),
+        Some(Node::variable('2')),
+    ))));
+    let base = glyph(&boxes, 'x');
+    let sub = glyph(&boxes, 'i');
+    let sup = glyph(&boxes, '2');
+    assert!(
+        sub.x < base.x && sup.x < base.x,
+        "the scripts start at {} and {}, the base at {}",
+        sub.x,
+        sup.x,
+        base.x
+    );
+    // The base follows the widest script and the script kern.
+    let widest = ApproxMetrics
+        .advance('i', Font::Italic)
+        .max(ApproxMetrics.advance('2', Font::Upright))
+        * script_size();
+    close(base.x, widest + c::SCRIPT_KERN * 10.0);
+}
+
+#[test]
+fn a_small_fraction_sets_its_slots_a_preset_down() {
+    let full = lay(Node::Frac(Box::new(Frac::new(
+        Node::variable('a'),
+        Node::variable('b'),
+    ))));
+    let small = lay(Node::Frac(Box::new(Frac {
+        small: true,
+        ..Frac::new(Node::variable('a'), Node::variable('b'))
+    })));
+    let full_a = glyph(&full, 'a').size;
+    let small_a = glyph(&small, 'a').size;
+    assert!(
+        small_a < full_a,
+        "the reduced fraction sets its slot at {small_a} instead of {full_a}"
+    );
+}
+
+#[test]
+fn a_labeled_arrow_puts_its_labels_above_and_below_the_arrow() {
+    let boxes = lay(Node::LabeledArrow(Box::new(LabeledArrow {
+        arrow: ArrowKind::Right,
+        over: Some(Node::variable('u')),
+        under: Some(Node::variable('l')),
+    })));
+    let arrow = glyph(&boxes, '\u{2192}');
+    let over = glyph(&boxes, 'u');
+    let under = glyph(&boxes, 'l');
+    assert!(
+        over.y < arrow.y && arrow.y < under.y,
+        "the labels sit at {} and {}, the arrow at {}",
+        over.y,
+        under.y,
+        arrow.y
+    );
+    assert!(
+        arrow.xscale > 1.0,
+        "the arrow stretches to the label width, xscale {}",
+        arrow.xscale
+    );
+}
+
+#[test]
+fn a_labeled_arrow_keeps_one_label_on_its_own_side() {
+    for (over, under) in [(true, false), (false, true)] {
+        let boxes = lay(Node::LabeledArrow(Box::new(LabeledArrow {
+            arrow: ArrowKind::Right,
+            over: over.then(|| Node::variable('u')),
+            under: under.then(|| Node::variable('l')),
+        })));
+        let arrow = glyph(&boxes, '\u{2192}');
+        if over {
+            assert!(glyph(&boxes, 'u').y < arrow.y);
+        } else {
+            assert!(glyph(&boxes, 'l').y > arrow.y);
+        }
+    }
+}
+
+#[test]
+fn the_path_drawn_accents_have_ink() {
+    for kind in [
+        AccentKind::Arc,
+        AccentKind::JointStatus,
+        AccentKind::StrikeUp,
+        AccentKind::StrikeDown,
+        AccentKind::CrossStrike,
+    ] {
+        let boxes = lay(Node::Accent(Box::new(Accent {
+            kind,
+            base: Node::variable('x'),
+            under: false,
+        })));
+        assert!(has_stroke(&boxes), "{kind:?} draws no stroke");
+    }
+    for kind in [
+        AccentKind::HarpoonRight,
+        AccentKind::HarpoonLeft,
+        AccentKind::DoubleArrow,
+    ] {
+        let boxes = lay(Node::Accent(Box::new(Accent {
+            kind,
+            base: Node::variable('x'),
+            under: false,
+        })));
+        assert!(boxes.height() > 0.0, "{kind:?} draws nothing");
+    }
+}
+
+#[test]
+fn the_area_volume_and_loop_integrals_lay_out_as_large_operators() {
+    for ch in ['\u{222F}', '\u{2230}', '\u{2232}', '\u{2233}'] {
+        let boxes = lay(Node::Big(Box::new(BigOp {
+            base: Node::row([Node::symbol(ch, Class::Op)]),
+            sub: Some(Node::variable('i')),
+            sup: Some(Node::variable('n')),
+            limits: false,
+        })));
+        let glyph = glyph(&boxes, ch);
+        close(glyph.size, symbol_size());
+    }
 }

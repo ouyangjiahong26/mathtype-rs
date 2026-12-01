@@ -113,6 +113,8 @@ pub enum Node {
     Matrix(Box<Matrix>),
     /// Accent over or under a base.
     Accent(Box<Accent>),
+    /// Arrow carrying text above, below or on both sides.
+    LabeledArrow(Box<LabeledArrow>),
     /// Large operator with optional limits.
     Big(Box<BigOp>),
     /// Style, font or class applied to a subtree.
@@ -192,6 +194,7 @@ impl Node {
             Node::Fence(_) => 1,
             Node::Matrix(matrix) => matrix.rows.iter().map(Row::len).sum(),
             Node::Accent(_) => 1,
+            Node::LabeledArrow(arrow) => arrow.slot_count(),
             Node::Big(_) => 3,
             Node::Styled(_) => 1,
         }
@@ -228,6 +231,7 @@ impl Node {
             Node::Fence(fence) => (index == 0).then_some(&fence.body),
             Node::Matrix(matrix) => matrix.cell_at(index),
             Node::Accent(accent) => (index == 0).then_some(&accent.base),
+            Node::LabeledArrow(arrow) => arrow.slot(index),
             Node::Big(big) => match index {
                 0 => Some(&big.base),
                 1 => big.sub.as_ref(),
@@ -269,6 +273,7 @@ impl Node {
             Node::Fence(fence) => (index == 0).then_some(&mut fence.body),
             Node::Matrix(matrix) => matrix.cell_at_mut(index),
             Node::Accent(accent) => (index == 0).then_some(&mut accent.base),
+            Node::LabeledArrow(arrow) => arrow.slot_mut(index),
             Node::Big(big) => match index {
                 0 => Some(&mut big.base),
                 1 => big.sub.as_mut(),
@@ -615,6 +620,8 @@ pub struct Frac {
     pub num: Node,
     pub den: Node,
     pub kind: FracKind,
+    /// Sets the slots one size preset below the material around them.
+    pub small: bool,
 }
 
 impl Frac {
@@ -623,6 +630,7 @@ impl Frac {
             num,
             den,
             kind: FracKind::Bar,
+            small: false,
         }
     }
 }
@@ -671,15 +679,35 @@ pub struct Scripts {
     pub base: Node,
     pub sub: Option<Node>,
     pub sup: Option<Node>,
+    /// Draws the scripts to the left of the base instead of to its right.
+    ///
+    /// The slots keep the order base, subscript, superscript on both sides, so editing code
+    /// addresses a pre-script the way it addresses a post-script.
+    pub precedes: bool,
 }
 
 impl Scripts {
-    /// Attach `sub`/`sup` to `base`.
+    /// Attach `sub`/`sup` to `base` on the right.
     ///
     /// Merging into an existing [`Node::Scripts`] node is up to the caller, which knows whether
     /// the new scripts belong inside or outside the existing ones.
     pub fn attach(base: Node, sub: Option<Node>, sup: Option<Node>) -> Self {
-        Self { base, sub, sup }
+        Self {
+            base,
+            sub,
+            sup,
+            precedes: false,
+        }
+    }
+
+    /// Attach `sub`/`sup` to the left of `base`.
+    pub fn attach_preceding(base: Node, sub: Option<Node>, sup: Option<Node>) -> Self {
+        Self {
+            base,
+            sub,
+            sup,
+            precedes: true,
+        }
     }
 }
 
@@ -959,10 +987,27 @@ pub enum AccentKind {
     UnderParen,
     ArrowRight,
     ArrowLeft,
+    /// A rightward harpoon over the base.
+    HarpoonRight,
+    /// A leftward harpoon over the base.
+    HarpoonLeft,
+    /// A double-headed arrow over the base.
+    DoubleArrow,
     /// A doubled horizontal rule, as MathType's doubled bar template draws it. Only a doubled
     /// overline character in markup, or that template in MTEF, produces it.
     Line,
+    /// A horizontal rule through the middle of the base.
     Strike,
+    /// A slash from the lower left to the upper right.
+    StrikeUp,
+    /// A slash from the upper left to the lower right.
+    StrikeDown,
+    /// Both slashes, as an X through the base.
+    CrossStrike,
+    /// A half circle over the base.
+    Arc,
+    /// MathType's joint status construct: a rule with a short tick at its left end.
+    JointStatus,
 }
 
 impl AccentKind {
@@ -984,14 +1029,104 @@ impl AccentKind {
             AccentKind::Circle => '\u{02DA}',
             AccentKind::ArrowRight => '\u{2192}',
             AccentKind::ArrowLeft => '\u{2190}',
-            AccentKind::Bar | AccentKind::Vector | AccentKind::Line => return None,
-            AccentKind::Strike => return None,
+            AccentKind::HarpoonRight => '\u{21C0}',
+            AccentKind::HarpoonLeft => '\u{21BC}',
+            AccentKind::DoubleArrow => '\u{2194}',
+            AccentKind::Arc => '\u{0311}',
+            AccentKind::Bar
+            | AccentKind::Vector
+            | AccentKind::Line
+            | AccentKind::Strike
+            | AccentKind::StrikeUp
+            | AccentKind::StrikeDown
+            | AccentKind::CrossStrike
+            | AccentKind::JointStatus => return None,
             AccentKind::OverBrace => '\u{23DE}',
             AccentKind::UnderBrace => '\u{23DF}',
             AccentKind::OverBracket => '\u{23B4}',
             AccentKind::UnderBracket => '\u{23B5}',
             AccentKind::OverParen => '\u{23DC}',
             AccentKind::UnderParen => '\u{23DD}',
+        })
+    }
+}
+
+/// An arrow carrying text above, below or on both sides.
+///
+/// The arrow is the construct itself, so its text slots are the only slots. The shapes MathType
+/// draws as a pair of arrows of different sizes, the large-over-small and small-over-large
+/// arrows and harpoons, keep their two strokes in the layout rather than in the tree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabeledArrow {
+    pub arrow: ArrowKind,
+    /// Text above the arrow.
+    pub over: Option<Node>,
+    /// Text below the arrow.
+    pub under: Option<Node>,
+}
+
+impl LabeledArrow {
+    /// Slots in visual order: the upper text, then the lower text.
+    pub fn slot_count(&self) -> usize {
+        usize::from(self.over.is_some()) + usize::from(self.under.is_some())
+    }
+
+    pub fn slot(&self, index: usize) -> Option<&Node> {
+        match (index, &self.over) {
+            (0, Some(over)) => Some(over),
+            (0, None) => self.under.as_ref(),
+            (1, Some(_)) => self.under.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn slot_mut(&mut self, index: usize) -> Option<&mut Node> {
+        match (index, &mut self.over) {
+            (0, Some(over)) => Some(over),
+            (0, None) => self.under.as_mut(),
+            (1, Some(_)) => self.under.as_mut(),
+            _ => None,
+        }
+    }
+}
+
+/// The arrow shape of a [`LabeledArrow`].
+///
+/// The names follow MathType's labeled arrow palette (manual 6.9, 8.5.8.8). The size pairs are
+/// the shapes drawn as one arrow over a smaller one, which no single character spells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ArrowKind {
+    /// A rightward arrow.
+    Right,
+    /// A leftward arrow.
+    Left,
+    /// An arrow with heads at both ends.
+    DoubleHeaded,
+    /// A rightward arrow over a leftward one.
+    Double,
+    /// A large rightward arrow over a small leftward one.
+    LargeOverSmall,
+    /// A small rightward arrow over a large leftward one.
+    SmallOverLarge,
+    /// A rightward harpoon over a leftward one.
+    Harpoons,
+    /// A large rightward harpoon over a small leftward one.
+    LargeOverSmallHarpoons,
+    /// A small rightward harpoon over a large leftward one.
+    SmallOverLargeHarpoons,
+}
+
+impl ArrowKind {
+    /// The one character that draws the shape, when a face spells it as one character.
+    pub fn glyph(self) -> Option<char> {
+        Some(match self {
+            ArrowKind::Right => '\u{2192}',
+            ArrowKind::Left => '\u{2190}',
+            ArrowKind::DoubleHeaded => '\u{2194}',
+            ArrowKind::Double => '\u{21C4}',
+            ArrowKind::LargeOverSmall | ArrowKind::SmallOverLarge => '\u{21C4}',
+            ArrowKind::Harpoons => '\u{21CC}',
+            ArrowKind::LargeOverSmallHarpoons | ArrowKind::SmallOverLargeHarpoons => '\u{21CC}',
         })
     }
 }
@@ -1132,6 +1267,7 @@ mod tests {
             base,
             sub: Some(sub),
             sup: Some(sup),
+            precedes: false,
         }))
     }
 

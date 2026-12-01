@@ -48,16 +48,19 @@
 //! | --- | --- | --- |
 //! | 0–9 | fences and intervals | [`mt_core::Fence`] |
 //! | 10 | radical | [`mt_core::Sqrt`] |
-//! | 11 | fraction | [`mt_core::Frac`] |
+//! | 11 | fraction | [`mt_core::Frac`], whose `small` slot size is variation 0x0001 |
 //! | 12, 13 | underbar and overbar | [`mt_core::Accent`] |
-//! | 14 | arrow | [`mt_core::Accent`] |
+//! | 14 | arrow | [`mt_core::Accent`] without a top or bottom slot, [`mt_core::LabeledArrow`] with one |
 //! | 15–22 | large operators | [`mt_core::Big`] |
 //! | 23 | limits | [`mt_core::Limits`] |
 //! | 24, 25 | horizontal brace and bracket | [`mt_core::Accent`], wrapped in [`mt_core::Limits`] when the small slot carries a label |
 //! | 26 | long division | [`mt_core::Matrix`] with [`mt_core::MatrixKind::LongDivision`] |
-//! | 27–29 | scripts | [`mt_core::Scripts`], attached to the neighbouring object |
+//! | 27–29 | scripts | [`mt_core::Scripts`], attached to the neighbouring object; variation 0x0001 makes them precede it |
 //! | 30 | bra-ket notation | [`mt_core::Fence`] around the slots |
-//! | 31–34, 36 | vectors, tildes, hats, arcs, overstrikes | [`mt_core::Accent`] |
+//! | 31–33 | vectors, tildes and hats | [`mt_core::Accent`] |
+//! | 34 | arc | [`mt_core::Accent`] |
+//! | 35 | joint status | [`mt_core::Accent`] |
+//! | 36 | overstrikes | [`mt_core::Accent`], whose variation names the horizontal or diagonal slashes |
 //! | 37 | box | [`mt_core::Fence`] drawing no delimiters |
 //!
 //! # Canonical forms
@@ -71,6 +74,11 @@
 //! * A label on a brace's own side belongs in the horizontal brace template's small slot, so a
 //!   [`mt_core::Node::Scripts`] holding a brace accent and a script on that side writes as the
 //!   template and reads back as [`mt_core::Limits`] around the accent.
+//! * A large operator whose base is a one-character row, the shape the editor's templates build,
+//!   writes as the operator template and reads back as the character itself, without the row. The
+//!   stream is unchanged when it is written again.
+//! * A [`mt_core::LabeledArrow`] with no text slot has no top or bottom slot to set, so it writes
+//!   as the arrow accent over an empty base and reads back as an [`mt_core::Accent`].
 //! * A style or font override ([`mt_core::Node::Styled`]) has no record of its own. A font
 //!   override is written by putting the covered characters in the overridden face, so it reads
 //!   back as those characters without the wrapper; a style or class override is dropped, and a

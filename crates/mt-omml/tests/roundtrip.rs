@@ -163,6 +163,7 @@ fn every_fraction_kind_round_trips() {
             num: digit('1'),
             den: variable('x'),
             kind,
+            small: false,
         }))));
     }
     // A slot holding several items keeps them.
@@ -170,6 +171,7 @@ fn every_fraction_kind_round_trips() {
         num: row([digit('1'), symbol('+', Class::Bin), variable('x')]),
         den: digit('2'),
         kind: FracKind::Bar,
+        small: false,
     }))));
 }
 
@@ -202,6 +204,7 @@ fn scripts_round_trip_in_every_combination() {
             base: variable('x'),
             sub,
             sup,
+            precedes: false,
         }))));
     }
 }
@@ -539,6 +542,7 @@ fn a_nested_expression_round_trips_as_a_whole() {
                 limits: true,
             })),
             kind: FracKind::Bar,
+            small: false,
         })),
         Node::Scripts(Box::new(Scripts {
             base: fenced(
@@ -548,6 +552,7 @@ fn a_nested_expression_round_trips_as_a_whole() {
             ),
             sub: Some(digit('2')),
             sup: None,
+            precedes: false,
         })),
         text("where a < b", Font::Upright),
     ]));
@@ -670,9 +675,45 @@ fn writing_is_idempotent() {
             num: digit('1'),
             den: variable('y'),
             kind: FracKind::Bar,
+            small: false,
         })),
         Node::Sqrt(Box::new(Sqrt::square(variable('z')))),
     ]));
     let once = write(&equation);
     assert_eq!(once, write(&parse(&once).unwrap()));
+}
+
+#[test]
+fn the_new_accents_round_trip_where_office_math_has_a_mark() {
+    for kind in [
+        AccentKind::Arc,
+        AccentKind::HarpoonRight,
+        AccentKind::HarpoonLeft,
+        AccentKind::DoubleArrow,
+        AccentKind::StrikeUp,
+        AccentKind::StrikeDown,
+    ] {
+        round_trip(&Math::new(Node::Accent(Box::new(Accent {
+            kind,
+            base: variable('x'),
+            under: false,
+        }))));
+    }
+}
+
+#[test]
+fn a_labeled_arrow_reads_back_as_over_under_material() {
+    let math = Math::new(Node::LabeledArrow(Box::new(mt_core::LabeledArrow {
+        arrow: mt_core::ArrowKind::Right,
+        over: Some(variable('u')),
+        under: Some(variable('l')),
+    })));
+    let document = write(&math);
+    let actual = parse(&document).expect("the written document reads back");
+    let Node::Limits(limits) = &actual.body else {
+        panic!("the arrow came back as {:#?}", actual.body);
+    };
+    assert_eq!(limits.base, symbol('\u{2192}', Class::Rel));
+    assert_eq!(limits.over, Some(variable('u')));
+    assert_eq!(limits.under, Some(variable('l')));
 }

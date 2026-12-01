@@ -245,6 +245,7 @@ impl Parser {
                 num: group_node(num),
                 den: group_node(out),
                 kind: FracKind::Bar,
+                small: false,
             }))];
         }
         if let Some(style) = pending_style {
@@ -375,7 +376,12 @@ impl Parser {
                 })));
             }
         }
-        Ok(Node::Scripts(Box::new(Scripts { base, sub, sup })))
+        Ok(Node::Scripts(Box::new(Scripts {
+            base,
+            sub,
+            sup,
+            precedes: false,
+        })))
     }
 
     // ------------------------------------------------------------ controls
@@ -401,10 +407,17 @@ impl Parser {
                     num,
                     den,
                     kind: FracKind::Bar,
+                    small: false,
                 }));
                 Ok(match name.as_str() {
                     "dfrac" => styled_style(MathStyle::Full, frac),
-                    "tfrac" => styled_style(MathStyle::Text, frac),
+                    "tfrac" => {
+                        let Node::Frac(mut frac) = frac else {
+                            unreachable!()
+                        };
+                        frac.small = true;
+                        Node::Frac(frac)
+                    }
                     _ => frac,
                 })
             }
@@ -415,6 +428,7 @@ impl Parser {
                     num,
                     den,
                     kind: FracKind::NoBar,
+                    small: false,
                 }));
                 Ok(Node::Fence(Box::new(Fence {
                     open: Delim::Paren,
@@ -540,9 +554,31 @@ impl Parser {
             "not" => {
                 let base = self.parse_arg()?;
                 Ok(Node::Accent(Box::new(Accent {
-                    kind: AccentKind::Strike,
+                    kind: AccentKind::StrikeUp,
                     base,
                     under: false,
+                })))
+            }
+            "xrightarrow" | "xleftarrow" | "xleftrightarrow" | "xrightleftarrows"
+            | "xrightleftharpoons" => {
+                self.skip_spaces();
+                let under = if self.peek() == Some('[') {
+                    Some(self.parse_bracket()?)
+                } else {
+                    None
+                };
+                let over = self.parse_arg()?;
+                let arrow = match name.as_str() {
+                    "xleftarrow" => mt_core::ArrowKind::Left,
+                    "xleftrightarrow" => mt_core::ArrowKind::DoubleHeaded,
+                    "xrightleftarrows" => mt_core::ArrowKind::Double,
+                    "xrightleftharpoons" => mt_core::ArrowKind::Harpoons,
+                    _ => mt_core::ArrowKind::Right,
+                };
+                Ok(Node::LabeledArrow(Box::new(mt_core::LabeledArrow {
+                    arrow,
+                    over: (!over.is_empty_slot()).then_some(over),
+                    under: under.filter(|node| !node.is_empty_slot()),
                 })))
             }
             _ => {
@@ -615,7 +651,12 @@ impl Parser {
         } else {
             FracKind::Bar
         };
-        let mut node = Node::Frac(Box::new(Frac { num, den, kind }));
+        let mut node = Node::Frac(Box::new(Frac {
+            num,
+            den,
+            kind,
+            small: false,
+        }));
         let open_delim = delim_from_str(&open);
         let close_delim = delim_from_str(&close);
         if open_delim != Delim::None || close_delim != Delim::None {

@@ -7410,7 +7410,7 @@ mod tests {
         let Node::Frac(frac) = &row[0] else {
             panic!("expected a fraction, got {:?}", row[0])
         };
-        assert_eq!(frac.kind, mt_core::FracKind::Slash);
+        assert_eq!(frac.kind, mt_core::FracKind::Linear);
         assert_eq!(frac.num, Node::row([Node::variable('x')]));
         assert_eq!(frac.den, Node::row([Node::variable('y')]));
     }
@@ -9476,8 +9476,13 @@ mod toolbar_tests {
             panic!("the equation root is a row");
         };
         assert!(
-            matches!(row.as_slice(), [mt_core::Node::Frac(frac)] if frac.kind == mt_core::FracKind::Bar),
-            "F6 then Enter inserts the fractions palette's first entry once: {row:?}"
+            matches!(
+                row.as_slice(),
+                [mt_core::Node::Fence(fence)]
+                    if fence.open == mt_core::Delim::Paren
+                        && fence.close == mt_core::Delim::Paren
+            ),
+            "F6 then Enter inserts the fences palette's first entry once: {row:?}"
         );
     }
 
@@ -9660,8 +9665,8 @@ mod toolbar_tests {
             panic!("the equation root is a row");
         };
         assert!(
-            matches!(row.as_slice(), [mt_core::Node::Frac(frac)] if frac.kind == mt_core::FracKind::Slash),
-            "Right moves from the bar fraction to the slashed fraction: {row:?}"
+            matches!(row.as_slice(), [mt_core::Node::Frac(frac)] if frac.kind == mt_core::FracKind::Linear),
+            "Right moves from the bar fraction to the inline fraction: {row:?}"
         );
     }
 
@@ -9970,15 +9975,15 @@ mod toolbar_tests {
         settle(&ctx, &mut app);
         assert_eq!(
             palette_buttons(&ctx, DisplaySize::Medium).len(),
-            17,
-            "两个面板行共 17 个按钮"
+            19,
+            "两个面板行共 19 个按钮"
         );
 
         app.show_symbol_row = false;
         settle(&ctx, &mut app);
         assert_eq!(
             palette_buttons(&ctx, DisplaySize::Medium).len(),
-            7,
+            9,
             "隐藏符号面板行后只剩模板行"
         );
         let shapes = frame(&ctx, &mut app, vec![]);
@@ -10063,7 +10068,7 @@ mod toolbar_tests {
         settle(&ctx, &mut app);
         let button_height = scaled(PALETTE_BUTTON_CELL, DisplaySize::Large);
         let buttons = palette_buttons(&ctx, DisplaySize::Large);
-        assert_eq!(buttons.len(), 17, "大档仍画出两个面板行的全部按钮");
+        assert_eq!(buttons.len(), 19, "大档仍画出两个面板行的全部按钮");
         assert!(buttons.iter().all(|rect| rect.height() == button_height));
         let cell = palette_cell_size(PaletteItem::symbol('x'), DisplaySize::Large);
         let category_cell =
@@ -10097,7 +10102,7 @@ mod toolbar_tests {
         }
         app_shapes(&ctx, &mut app, screen);
         let buttons = palette_buttons(&ctx, DisplaySize::Large);
-        assert_eq!(buttons.len(), 17);
+        assert_eq!(buttons.len(), 19);
         assert!(
             buttons.iter().all(|rect| screen_rect.contains_rect(*rect)),
             "大档下面板按钮完整落在默认窗口内"

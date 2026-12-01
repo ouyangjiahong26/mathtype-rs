@@ -15,11 +15,13 @@ fn sample() -> Math {
             num: Node::text("a < b"),
             den: Node::variable('c'),
             kind: FracKind::Bar,
+            small: false,
         })),
         Node::Scripts(Box::new(Scripts {
             base: Node::variable('y'),
             sub: Some(Node::text("1 & 2")),
             sup: None,
+            precedes: false,
         })),
         Node::Fence(Box::new(Fence {
             open: Delim::Paren,

@@ -82,7 +82,12 @@ fn ch(ch: char, class: Class, font: Font) -> Node {
 }
 
 fn frac(num: Node, den: Node, kind: FracKind) -> Node {
-    Node::Frac(Box::new(Frac { num, den, kind }))
+    Node::Frac(Box::new(Frac {
+        num,
+        den,
+        kind,
+        small: false,
+    }))
 }
 
 fn fence(open: Delim, close: Delim, body: Node) -> Node {
@@ -274,6 +279,7 @@ fn trees_built_from_the_model_round_trip() {
             base: Node::variable('x'),
             sub: Some(Node::variable('i')),
             sup: Some(Node::variable('j')),
+            precedes: false,
         })),
         "scripts",
     );
@@ -802,4 +808,124 @@ fn a_spaced_row_with_padded_cells_keeps_its_line_spacing() {
     matrix.delims = Some((Delim::None, Delim::None));
     matrix.line_spacings = vec![Some(24.0), None];
     check(Node::Matrix(Box::new(matrix)), "a padded row with spacing");
+}
+
+#[test]
+fn pre_scripts_keep_their_side() {
+    for (sub, sup) in [
+        (Some(Node::variable('i')), None),
+        (None, Some(Node::variable('2'))),
+        (Some(Node::variable('i')), Some(Node::variable('2'))),
+    ] {
+        check(
+            Node::Scripts(Box::new(Scripts {
+                base: Node::variable('x'),
+                sub,
+                sup,
+                precedes: true,
+            })),
+            "a pre-script",
+        );
+    }
+}
+
+#[test]
+fn small_fractions_keep_their_size() {
+    for kind in [
+        FracKind::Bar,
+        FracKind::Slash,
+        FracKind::Linear,
+        FracKind::NoBar,
+    ] {
+        check(
+            Node::Frac(Box::new(Frac {
+                num: Node::variable('a'),
+                den: Node::variable('b'),
+                kind,
+                small: true,
+            })),
+            "a reduced-size fraction",
+        );
+    }
+}
+
+#[test]
+fn labeled_arrows_keep_their_shape_and_slots() {
+    for arrow in [
+        mt_core::ArrowKind::Right,
+        mt_core::ArrowKind::Left,
+        mt_core::ArrowKind::DoubleHeaded,
+        mt_core::ArrowKind::Double,
+        mt_core::ArrowKind::LargeOverSmall,
+        mt_core::ArrowKind::SmallOverLarge,
+        mt_core::ArrowKind::Harpoons,
+        mt_core::ArrowKind::LargeOverSmallHarpoons,
+        mt_core::ArrowKind::SmallOverLargeHarpoons,
+    ] {
+        for (over, under) in [(true, false), (false, true), (true, true)] {
+            check(
+                Node::LabeledArrow(Box::new(mt_core::LabeledArrow {
+                    arrow,
+                    over: over.then(|| Node::variable('u')),
+                    under: under.then(|| Node::variable('l')),
+                })),
+                "a labeled arrow",
+            );
+        }
+    }
+}
+
+#[test]
+fn the_new_accents_round_trip() {
+    for kind in [
+        AccentKind::Arc,
+        AccentKind::JointStatus,
+        AccentKind::HarpoonRight,
+        AccentKind::HarpoonLeft,
+        AccentKind::DoubleArrow,
+        AccentKind::StrikeUp,
+        AccentKind::StrikeDown,
+        AccentKind::CrossStrike,
+    ] {
+        check(
+            accent(kind, Node::variable('x'), false),
+            "a template accent",
+        );
+    }
+}
+
+#[test]
+fn the_set_operators_and_the_loop_integrals_round_trip() {
+    for operator in [
+        '\u{22C2}', '\u{22C3}', '\u{222F}', '\u{2230}', '\u{2232}', '\u{2233}',
+    ] {
+        for limits in [false, true] {
+            let math = Math::new(Node::Big(Box::new(BigOp {
+                base: ch(operator, Class::Op, Font::Extra),
+                sub: Some(Node::variable('i')),
+                sup: Some(Node::variable('n')),
+                limits,
+            })));
+            let bytes = write_bare(&math);
+            let read = parse_bare(&bytes).expect("the stream reads");
+            let Node::Row(row) = &read.body else {
+                panic!("the equation reads as a row");
+            };
+            let [Node::Big(big)] = row.as_slice() else {
+                panic!("the operator reads as a big node: {row:?}");
+            };
+            let Node::Char(base) = &big.base else {
+                panic!("the operator glyph reads as a character: {:?}", big.base);
+            };
+            assert_eq!(base.ch, operator);
+            assert_eq!(big.limits, limits);
+            assert_eq!(big.sub, Some(Node::variable('i')));
+            assert_eq!(big.sup, Some(Node::variable('n')));
+            assert_eq!(
+                write_bare(&read),
+                bytes,
+                "the operator writes back unchanged"
+            );
+        }
+    }
 }

@@ -19,9 +19,9 @@ use std::cell::RefCell;
 
 use mt_core::faces::{SYMBOL_RADICAL, is_integral_sign};
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Size, Sqrt, Styled,
-    TextRun, VerticalAlign, is_cjk,
+    Accent, AccentKind, ArrowKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac,
+    FracKind, LabeledArrow, Limits, LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Path,
+    Scripts, Side, Size, Sqrt, Styled, TextRun, VerticalAlign, is_cjk,
 };
 
 use crate::constants::*;
@@ -345,6 +345,7 @@ fn layout_node(node: &Node, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         Node::Fence(fence) => layout_fence(fence, ctx, ox, oy),
         Node::Matrix(matrix) => layout_matrix(matrix, ctx, ox, oy),
         Node::Accent(accent) => layout_accent(accent, ctx, ox, oy),
+        Node::LabeledArrow(arrow) => layout_labeled_arrow(arrow, ctx, ox, oy),
         Node::Big(big) => layout_big(big, ctx, ox, oy),
         Node::Styled(styled) => layout_styled(styled, ctx, ox, oy),
         Node::Align => zero_box(),
@@ -517,6 +518,7 @@ fn node_class(node: &Node) -> Option<Class> {
         Node::Scripts(scripts) => Some(node_class(&scripts.base).unwrap_or(Class::Ord)),
         Node::Limits(limits) => Some(node_class(&limits.base).unwrap_or(Class::Ord)),
         Node::Accent(accent) => Some(node_class(&accent.base).unwrap_or(Class::Ord)),
+        Node::LabeledArrow(_) => Some(Class::Rel),
         Node::Big(_) => Some(Class::Op),
         Node::Styled(styled) => Some(
             styled
@@ -1224,11 +1226,12 @@ fn layout_frac(frac: &Frac, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 /// rule is put on the math axis and the whole stack is shifted with it, so the fraction's centre
 /// ends up near the axis.
 fn layout_stacked_frac(frac: &Frac, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
-    // The numerator and denominator keep the surrounding size, the convention MathType's
-    // fractions and TeX's display style share; shrinking them a level made every fraction
-    // look undersized next to the text around it.
-    let numerator_ctx = ctx.slot(0);
-    let denominator_ctx = ctx.slot(1).cramped();
+    // A full-size fraction keeps the surrounding size, the convention MathType's fractions and
+    // TeX's display style share. A reduced-size fraction sets its slots one preset below, the way
+    // MathType's piece fraction does.
+    let level = ctx.level + u8::from(frac.small);
+    let numerator_ctx = ctx.slot(0).at_level(level);
+    let denominator_ctx = ctx.slot(1).at_level(level).cramped();
     let numerator = layout_node(&frac.num, &numerator_ctx, 0.0, 0.0);
     let denominator = layout_node(&frac.den, &denominator_ctx, 0.0, 0.0);
 
@@ -1297,7 +1300,11 @@ fn layout_stacked_frac(frac: &Frac, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 
 /// A fraction written with a slash: `raised / lowered` when `stacked`, else `a/b` on one line.
 fn layout_slash_frac(frac: &Frac, ctx: &Ctx, ox: f64, oy: f64, stacked: bool) -> Laid {
-    let level = if stacked { ctx.level + 1 } else { ctx.level };
+    let level = if stacked {
+        ctx.level + 1 + u8::from(frac.small)
+    } else {
+        ctx.level + u8::from(frac.small)
+    };
     let numerator_ctx = ctx.slot(0).at_level(level);
     let denominator_ctx = ctx.slot(1).at_level(level);
     let numerator = layout_node(&frac.num, &numerator_ctx, 0.0, 0.0);
@@ -1455,7 +1462,14 @@ fn layout_scripts(scripts: &Scripts, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     } else {
         Anchor::Scripts
     };
-    attach_scripts(base, sub, sup, anchor, ctx, ox, oy)
+    attach_scripts(
+        ScriptSet { base, sub, sup },
+        anchor,
+        scripts.precedes,
+        ctx,
+        ox,
+        oy,
+    )
 }
 
 fn layout_limits(limits: &Limits, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
@@ -1525,7 +1539,141 @@ fn layout_big(big: &BigOp, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
             Some(ch) if is_integral_sign(ch) => Anchor::Edges,
             _ => Anchor::Scripts,
         };
-        attach_scripts(base, sub, sup, anchor, ctx, ox, oy)
+        attach_scripts(ScriptSet { base, sub, sup }, anchor, false, ctx, ox, oy)
+    }
+}
+
+/// Lay out an arrow carrying text above, below or on both sides.
+///
+/// The arrow is stretched to the widest label, as MathType's labeled arrow templates do, and its
+/// ink is centred on the math axis. The labels are set one level deeper, the way limits are.
+fn layout_labeled_arrow(arrow: &LabeledArrow, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
+    let level = ctx.level + 1;
+    let over = arrow
+        .over
+        .as_ref()
+        .map(|node| layout_node(node, &ctx.slot(0).at_level(level), 0.0, 0.0));
+    let under_slot = usize::from(arrow.over.is_some());
+    let under = arrow
+        .under
+        .as_ref()
+        .map(|node| layout_node(node, &ctx.slot(under_slot).at_level(level), 0.0, 0.0));
+    let spacing = &ctx.style.spacing;
+    let gap = ctx.em(spacing.accent_gap);
+    let labels = over
+        .as_ref()
+        .map_or(0.0, |laid| laid.w)
+        .max(under.as_ref().map_or(0.0, |laid| laid.w));
+    let width = labels.max(ctx.em(ARROW_MIN_WIDTH));
+    let shape = arrow_shape(arrow.arrow, ctx, width);
+    let axis = ctx.metrics.axis_height() * ctx.size();
+    // The tree's vertical axis points down: a glyph's ink runs from `-height` to `+depth` around
+    // its baseline. Put the arrow's centre on the math axis.
+    let shift = -axis + (shape.h - shape.d) / 2.0;
+    let top = shift - shape.h;
+    let bottom = shift + shape.d;
+
+    let mut items = Vec::new();
+    let mut height = -top;
+    let mut depth = bottom;
+    let mut shape_node = shape.node;
+    translate(&mut shape_node, ox, oy + shift);
+    items.push(shape_node);
+    if let Some(over) = over {
+        // The label's ink bottom sits one gap above the arrow's ink top.
+        let baseline = top - gap - over.d;
+        let mut node = over.node;
+        place(
+            &mut node,
+            &ctx.slot(0),
+            ox + (width - over.w) / 2.0,
+            oy + baseline,
+        );
+        height = height.max(over.h - baseline);
+        items.push(node);
+    }
+    if let Some(under) = under {
+        // The label's ink top sits one gap below the arrow's ink bottom.
+        let baseline = bottom + gap + under.h;
+        let mut node = under.node;
+        place(
+            &mut node,
+            &ctx.slot(under_slot),
+            ox + (width - under.w) / 2.0,
+            oy + baseline,
+        );
+        depth = depth.max(baseline + under.d);
+        items.push(node);
+    }
+    Laid::new(
+        Box::VBox {
+            items,
+            width,
+            height,
+            depth,
+        },
+        width,
+        height,
+        depth,
+    )
+}
+
+/// Draw the arrow of a labeled arrow template at `width`, with its baseline at zero.
+///
+/// The shapes that stand for two arrows are drawn as two glyphs of different sizes, which is how
+/// MathType draws the large-over-small and small-over-large pairs. The faces have one character
+/// for the other shapes.
+fn arrow_shape(kind: ArrowKind, ctx: &Ctx, width: f64) -> Laid {
+    let size = ctx.size();
+    let font = ctx.font_override.unwrap_or(Font::Upright);
+    let glyph = |ch: char, scale: f64, baseline: f64| {
+        let natural = ctx.metrics.advance(ch, font) * size * scale;
+        let xscale = if natural > 0.0 { width / natural } else { 1.0 };
+        let h = ctx.metrics.height(ch, font) * size * scale;
+        let d = ctx.metrics.depth(ch, font) * size * scale;
+        let node = Box::Glyph {
+            ch,
+            font,
+            x: 0.0,
+            y: baseline,
+            size: size * scale,
+            yscale: 1.0,
+            xscale,
+            variant: 0,
+        };
+        (node, h, d, baseline)
+    };
+    // The tree's vertical axis points down, so the arrow at baseline zero is the upper one.
+    let pair = |top: char, bottom: char, top_scale: f64, bottom_scale: f64| {
+        let (top_node, top_h, top_d, _) = glyph(top, top_scale, 0.0);
+        let bottom_h = ctx.metrics.height(bottom, font) * size * bottom_scale;
+        let baseline = top_d + ctx.em(ARROW_PAIR_GAP) + bottom_h;
+        let (bottom_node, _, bottom_d, _) = glyph(bottom, bottom_scale, baseline);
+        let height = top_h;
+        let depth = baseline + bottom_d;
+        let items = vec![top_node, bottom_node];
+        Laid::new(
+            Box::VBox {
+                items,
+                width,
+                height,
+                depth,
+            },
+            width,
+            height,
+            depth,
+        )
+    };
+    match kind {
+        ArrowKind::LargeOverSmall => pair('\u{2192}', '\u{2190}', 1.0, ARROW_SMALL_SCALE),
+        ArrowKind::SmallOverLarge => pair('\u{2192}', '\u{2190}', ARROW_SMALL_SCALE, 1.0),
+        ArrowKind::LargeOverSmallHarpoons => pair('\u{21C0}', '\u{21BC}', 1.0, ARROW_SMALL_SCALE),
+        ArrowKind::SmallOverLargeHarpoons => pair('\u{21C0}', '\u{21BC}', ARROW_SMALL_SCALE, 1.0),
+        _ => {
+            let ch = kind.glyph().unwrap_or('\u{2192}');
+            let (node, h, d, _) = glyph(ch, 1.0, 0.0);
+            Laid::new(node, width, h, d)
+        }
     }
 }
 
@@ -1567,15 +1715,21 @@ enum Anchor {
 /// subscript. With [`Anchor::Edges`] both limits are placed by the base's own edges instead.
 /// Scripts are laid out one level deeper and start [`SCRIPT_KERN`] after the base; a superscript
 /// starts one more italic correction further, so it clears ink that overhangs the base's advance.
-fn attach_scripts(
+struct ScriptSet {
     base: Laid,
     sub: Option<Laid>,
     sup: Option<Laid>,
+}
+
+fn attach_scripts(
+    scripts: ScriptSet,
     anchor: Anchor,
+    precedes: bool,
     ctx: &Ctx,
     ox: f64,
     oy: f64,
 ) -> Laid {
+    let ScriptSet { base, sub, sup } = scripts;
     let spacing = &ctx.style.spacing;
     let kern = ctx.em(spacing.script_kern);
     let offset = if ctx.cramped {
@@ -1608,38 +1762,62 @@ fn attach_scripts(
         }
     }
 
-    let script_x = ox + base.w + kern;
-    // A superscript keeps clear of ink that overhangs the base's advance. A correction never
-    // pulls it back over the base, so a face that states none, or a negative one, moves nothing.
-    let sup_shift = if sup.is_some() {
-        base.italic_correction.max(0.0)
-    } else {
-        0.0
-    };
     let widest = sub
         .as_ref()
         .map_or(0.0, |laid| laid.w)
         .max(sup.as_ref().map_or(0.0, |laid| laid.w));
-    let width = base.w + kern + sup_shift + widest;
+    // A superscript keeps clear of ink that overhangs the base's advance. A correction never
+    // pulls it back over the base, so a face that states none, or a negative one, moves nothing.
+    let sup_shift = if !precedes && sup.is_some() {
+        base.italic_correction.max(0.0)
+    } else {
+        0.0
+    };
+    // A pre-script puts the scripts to the left of the base, so the base starts after them.
+    let (script_x, base_x, width) = if precedes {
+        (ox, ox + widest + kern, widest + kern + base.w)
+    } else {
+        (ox + base.w + kern, ox, base.w + kern + sup_shift + widest)
+    };
     let mut height = base.h;
     let mut depth = base.d;
     let mut items = Vec::new();
-    let mut base_node = base.node;
-    place(&mut base_node, &ctx.slot(0), ox, oy);
-    items.push(base_node);
-    if let Some(sub) = sub {
-        let mut node = sub.node;
-        place(&mut node, &ctx.slot(1), script_x, oy + drop);
-        height = height.max(sub.h - drop);
-        depth = depth.max(drop + sub.d);
-        items.push(node);
-    }
-    if let Some(sup) = sup {
-        let mut node = sup.node;
-        place(&mut node, &ctx.slot(2), script_x + sup_shift, oy - raise);
-        height = height.max(raise + sup.h);
-        depth = depth.max(sup.d - raise);
-        items.push(node);
+    if precedes {
+        if let Some(sub) = sub {
+            let mut node = sub.node;
+            place(&mut node, &ctx.slot(1), script_x, oy + drop);
+            height = height.max(sub.h - drop);
+            depth = depth.max(drop + sub.d);
+            items.push(node);
+        }
+        if let Some(sup) = sup {
+            let mut node = sup.node;
+            place(&mut node, &ctx.slot(2), script_x, oy - raise);
+            height = height.max(raise + sup.h);
+            depth = depth.max(sup.d - raise);
+            items.push(node);
+        }
+        let mut base_node = base.node;
+        place(&mut base_node, &ctx.slot(0), base_x, oy);
+        items.push(base_node);
+    } else {
+        let mut base_node = base.node;
+        place(&mut base_node, &ctx.slot(0), base_x, oy);
+        items.push(base_node);
+        if let Some(sub) = sub {
+            let mut node = sub.node;
+            place(&mut node, &ctx.slot(1), script_x, oy + drop);
+            height = height.max(sub.h - drop);
+            depth = depth.max(drop + sub.d);
+            items.push(node);
+        }
+        if let Some(sup) = sup {
+            let mut node = sup.node;
+            place(&mut node, &ctx.slot(2), script_x + sup_shift, oy - raise);
+            height = height.max(raise + sup.h);
+            depth = depth.max(sup.d - raise);
+            items.push(node);
+        }
     }
     Laid::new(
         Box::HBox {
@@ -2886,6 +3064,90 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         accent_w = fit.advance;
         accent_lower = fit.lower;
         accent_upper = fit.upper;
+    } else if matches!(
+        accent.kind,
+        AccentKind::StrikeUp | AccentKind::StrikeDown | AccentKind::CrossStrike
+    ) {
+        // A diagonal cross-out runs through the base's ink, from one corner of its box to the
+        // opposite one. The X form draws both slashes.
+        let thickness = ctx.em(spacing.accent_rule_thickness);
+        let mut items = Vec::new();
+        if accent.kind != AccentKind::StrikeDown {
+            items.push(Box::Stroke {
+                points: vec![[0.0, oy + base.d], [base.w, oy - base.h]],
+                thickness,
+            });
+        }
+        if accent.kind != AccentKind::StrikeUp {
+            items.push(Box::Stroke {
+                points: vec![[0.0, oy - base.h], [base.w, oy + base.d]],
+                thickness,
+            });
+        }
+        accent_node = Box::HBox {
+            items,
+            width: base.w,
+            height: base.h,
+            depth: base.d,
+        };
+        accent_w = base.w;
+        accent_lower = -base.d;
+        accent_upper = base.h;
+    } else if accent.kind == AccentKind::Arc {
+        // MathType draws the arc itself: a half circle spanning the base.
+        let thickness = ctx.em(spacing.accent_rule_thickness);
+        let rise = ctx.em(ARC_RISE);
+        let width = base.w.max(ctx.em(ARC_MIN_WIDTH));
+        let top = -(base.h + gap);
+        let bottom = base.d + gap;
+        let mut points = Vec::with_capacity(17);
+        for step in 0..=16 {
+            let t = f64::from(step) / 16.0;
+            let y = if over {
+                top - rise * (std::f64::consts::PI * t).sin()
+            } else {
+                bottom + rise * (std::f64::consts::PI * t).sin()
+            };
+            points.push([width * t, oy + y]);
+        }
+        accent_node = Box::Stroke { points, thickness };
+        accent_w = width;
+        accent_lower = if over { 0.0 } else { -rise };
+        accent_upper = if over { rise } else { 0.0 };
+    } else if accent.kind == AccentKind::JointStatus {
+        // A rule with a short tick at its left end. MathType has no published drawing for this
+        // construct, so this is the shape the preview gives it.
+        let thickness = ctx.em(spacing.accent_rule_thickness);
+        let tick = ctx.em(JOINT_STATUS_TICK);
+        let y = if over { -(base.h + gap) } else { base.d + gap };
+        let rule = Box::Rule {
+            x: 0.0,
+            y: oy + y,
+            width: base.w,
+            height: thickness / 2.0,
+            depth: thickness / 2.0,
+            dashed: false,
+        };
+        let tick_points = if over {
+            vec![[0.0, oy + y], [0.0, oy + y - tick]]
+        } else {
+            vec![[0.0, oy + y], [0.0, oy + y + tick]]
+        };
+        accent_node = Box::HBox {
+            items: vec![
+                rule,
+                Box::Stroke {
+                    points: tick_points,
+                    thickness,
+                },
+            ],
+            width: base.w,
+            height: base.h,
+            depth: base.d,
+        };
+        accent_w = base.w;
+        accent_lower = if over { 0.0 } else { -tick - thickness / 2.0 };
+        accent_upper = if over { tick + thickness / 2.0 } else { 0.0 };
     } else {
         let ch = accent_glyph(accent.kind).unwrap_or('~');
         let natural = ctx.metrics.advance(ch, font) * size;
@@ -2898,6 +3160,9 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
                 | AccentKind::Vector
                 | AccentKind::ArrowRight
                 | AccentKind::ArrowLeft
+                | AccentKind::HarpoonRight
+                | AccentKind::HarpoonLeft
+                | AccentKind::DoubleArrow
         );
         let scale = if stretches {
             fit_scale(&ACCENT_SCALES, natural, base.w)
@@ -2930,7 +3195,13 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     }
     translate(&mut accent_node, ox + (base.w - accent_w) / 2.0, 0.0);
 
-    let strike = accent.kind == AccentKind::Strike;
+    let strike = matches!(
+        accent.kind,
+        AccentKind::Strike
+            | AccentKind::StrikeUp
+            | AccentKind::StrikeDown
+            | AccentKind::CrossStrike
+    );
     let ink = accent_upper - accent_lower;
     let height = if over && !strike {
         base.h + gap + ink

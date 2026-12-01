@@ -256,7 +256,7 @@ impl<'a> Parser<'a> {
 
     fn list_inner(&mut self) -> Result<Vec<Node>, MtefError> {
         let mut out: Vec<Node> = Vec::new();
-        let mut pending: Option<(Option<Node>, Option<Node>)> = None;
+        let mut pending: Option<(bool, Option<Node>, Option<Node>)> = None;
         // A run of scripts wraps the same node over and over, which the depth gate does not see.
         let mut chain = 0usize;
         // The size class and recorded size of the material after the last size record.
@@ -275,7 +275,7 @@ impl<'a> Parser<'a> {
         };
         let push = |out: &mut Vec<Node>, node: Node, pending: &mut Option<_>, wrap: Option<_>| {
             let node = match pending.take() {
-                Some((sub, sup)) => attach(node, sub, sup),
+                Some((precedes, sub, sup)) => attach_with(precedes, node, sub, sup),
                 None => node,
             };
             out.push(wrapped(node, wrap));
@@ -334,11 +334,7 @@ impl<'a> Parser<'a> {
                     };
                     out.push(node);
                 }
-                Item::Script {
-                    sub,
-                    sup,
-                    precedes: true,
-                } => pending = Some((sub, sup)),
+                Item::Script { sub, sup, precedes } => pending = Some((precedes, sub, sup)),
             }
         }
     }
@@ -780,9 +776,9 @@ impl<'a> Parser<'a> {
                 } => match lines.first_mut() {
                     Some((row, _)) => {
                         let base = slot(std::mem::take(row));
-                        *row = vec![attach(base, sub, sup)];
+                        *row = vec![attach_with(true, base, sub, sup)];
                     }
-                    None => lines.push((vec![attach(Node::empty(), sub, sup)], false)),
+                    None => lines.push((vec![attach_with(true, Node::empty(), sub, sup)], false)),
                 },
             }
         }
@@ -877,10 +873,27 @@ impl<'a> Parser<'a> {
                     num: slot(main),
                     den: slot(second),
                     kind,
+                    small: variation & 0x0001 != 0,
                 }))])
             }
             // Accents, horizontal braces and brackets.
-            12 | 13 | 14 | 24 | 25 | 31 | 32 | 33 | 34 | 36 => {
+            12 | 13 | 14 | 24 | 25 | 31 | 32 | 33 | 34 | 35 | 36 => {
+                if selector == 14 && variation & 0x000C != 0 {
+                    // An arrow template with a top or bottom slot is a labeled arrow. The slots
+                    // are written in the order the variation names: the upper text first.
+                    let top = variation & 0x0004 != 0;
+                    let bottom = variation & 0x0008 != 0;
+                    let over = top.then(|| slot(main.clone()));
+                    let under_row = if top { second.clone() } else { main.clone() };
+                    let under = bottom.then(|| slot(under_row));
+                    return Item::Nodes(vec![Node::LabeledArrow(Box::new(
+                        mt_core::LabeledArrow {
+                            arrow: arrow_of(variation, glyph(0)),
+                            over,
+                            under,
+                        },
+                    ))]);
+                }
                 let (mut kind, mut under) = accent_of_template(selector, variation);
                 if let Some((accent, accent_under)) = glyph(0).and_then(accent_of_glyph) {
                     kind = accent;
@@ -1069,8 +1082,8 @@ impl<'a> Parser<'a> {
                         spacings.push(None);
                     }
                     Item::Nodes(_) | Item::Size(_) => self.report.skipped += 1,
-                    Item::Script { sub, sup, .. } => {
-                        rows.push(vec![attach(Node::empty(), sub, sup)]);
+                    Item::Script { sub, sup, precedes } => {
+                        rows.push(vec![attach_with(precedes, Node::empty(), sub, sup)]);
                         spacings.push(None);
                     }
                 }
@@ -1181,8 +1194,8 @@ impl<'a> Parser<'a> {
                 Item::Nodes(nodes) if nodes.is_empty() => self.report.skipped += 1,
                 Item::Size(_) => self.report.skipped += 1,
                 Item::Nodes(nodes) => return Ok((nodes, None)),
-                Item::Script { sub, sup, .. } => {
-                    return Ok((vec![attach(Node::empty(), sub, sup)], None));
+                Item::Script { sub, sup, precedes } => {
+                    return Ok((vec![attach_with(precedes, Node::empty(), sub, sup)], None));
                 }
             }
         }
@@ -1241,6 +1254,33 @@ fn slot(row: Row) -> Node {
     }
 }
 
+/// The arrow shape a selector-14 variation names.
+fn arrow_of(variation: u32, glyph: Option<char>) -> mt_core::ArrowKind {
+    use mt_core::ArrowKind;
+    let double = variation & 0x0001 != 0;
+    let harpoon = variation & 0x0002 != 0;
+    let left = variation & 0x0010 != 0;
+    if double {
+        match (left, variation & 0x0020 != 0) {
+            (true, _) => ArrowKind::LargeOverSmall,
+            (false, true) => ArrowKind::SmallOverLarge,
+            (false, false) => ArrowKind::Double,
+        }
+    } else if harpoon {
+        match (left, variation & 0x0020 != 0) {
+            (true, _) => ArrowKind::LargeOverSmallHarpoons,
+            (false, true) => ArrowKind::SmallOverLargeHarpoons,
+            (false, false) => ArrowKind::Harpoons,
+        }
+    } else {
+        match glyph {
+            Some('\u{2194}') => ArrowKind::DoubleHeaded,
+            _ if left => ArrowKind::Left,
+            _ => ArrowKind::Right,
+        }
+    }
+}
+
 /// The value of an optional slot: absent when the line is empty.
 fn optional(row: Row) -> Option<Node> {
     if row.is_empty() {
@@ -1252,7 +1292,17 @@ fn optional(row: Row) -> Option<Node> {
 
 /// A node with scripts attached.
 fn attach(base: Node, sub: Option<Node>, sup: Option<Node>) -> Node {
-    Node::Scripts(Box::new(Scripts { base, sub, sup }))
+    attach_with(false, base, sub, sup)
+}
+
+/// A node with its scripts attached on the side `precedes` names.
+fn attach_with(precedes: bool, base: Node, sub: Option<Node>, sup: Option<Node>) -> Node {
+    Node::Scripts(Box::new(Scripts {
+        base,
+        sub,
+        sup,
+        precedes,
+    }))
 }
 
 /// A fence around `body`, folded into the table when the body is exactly one and the fence uses

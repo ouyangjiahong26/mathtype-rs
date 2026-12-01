@@ -26,8 +26,17 @@
 //!   it writes back as a plain sequence.
 //! * `m:d`'s `m:sepChr` has no field, and several `m:e` groups read as one body, so the separator
 //!   is read but dropped.
-//! * `m:sPre` keeps its pre-position in markup only; scripts read as a normal
-//!   [`mt_core::Node::Scripts`].
+//! * `m:sPre` keeps its pre-position: its scripts read as [`mt_core::Scripts`] with `precedes`
+//!   set, and write back as `m:sPre`.
+//! * A reduced-size fraction ([`mt_core::Frac::small`]) has no Office Math attribute. It is
+//!   written as a plain fraction and reads back full-size.
+//! * A [`mt_core::LabeledArrow`] has no element of its own. It is written as the arrow character
+//!   with `m:limUpp`/`m:limLow` labels, and reads back as [`mt_core::Limits`] rather than as a
+//!   labeled arrow.
+//! * [`mt_core::AccentKind::CrossStrike`] and [`mt_core::AccentKind::JointStatus`] have no
+//!   character of their own. The first is written as the upward slash and reads back as
+//!   [`mt_core::AccentKind::StrikeUp`], the second as the overbar and reads back as
+//!   [`mt_core::AccentKind::Bar`].
 //! * `m:m` cannot say what kind of table it is, and cannot draw cell rules: a
 //!   [`mt_core::Matrix`] reads back as [`mt_core::MatrixKind::Matrix`] with no partition lines
 //!   and its cells centred, except that `m:eqArr` reads as [`mt_core::MatrixKind::Aligned`], and
@@ -166,6 +175,16 @@ pub(crate) fn accent_char(kind: AccentKind) -> char {
         AccentKind::UnderParen => '\u{23DD}',
         AccentKind::ArrowRight => '\u{2192}',
         AccentKind::ArrowLeft => '\u{2190}',
+        AccentKind::HarpoonRight => '\u{21C0}',
+        AccentKind::HarpoonLeft => '\u{21BC}',
+        AccentKind::DoubleArrow => '\u{2194}',
+        AccentKind::Arc => '\u{0311}',
+        AccentKind::StrikeUp => '\u{0338}',
+        AccentKind::StrikeDown => '\u{0337}',
+        // Office Math has no X cross-out and no joint status mark. The upward slash and the
+        // overbar stand in for them, and both read back as the kind their character names.
+        AccentKind::CrossStrike => '\u{0338}',
+        AccentKind::JointStatus => '\u{00AF}',
     }
 }
 
@@ -183,7 +202,7 @@ pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
         ('\u{030A}', AccentKind::Circle),
         ('\u{030C}', AccentKind::Check),
     ];
-    const KINDS: [AccentKind; 25] = [
+    const KINDS: [AccentKind; 33] = [
         AccentKind::Hat,
         AccentKind::WideHat,
         AccentKind::Tilde,
@@ -209,6 +228,14 @@ pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
         AccentKind::UnderParen,
         AccentKind::ArrowRight,
         AccentKind::ArrowLeft,
+        AccentKind::HarpoonRight,
+        AccentKind::HarpoonLeft,
+        AccentKind::DoubleArrow,
+        AccentKind::Arc,
+        AccentKind::StrikeUp,
+        AccentKind::StrikeDown,
+        AccentKind::CrossStrike,
+        AccentKind::JointStatus,
     ];
     if ch == '\u{02C6}' {
         return Some(AccentKind::Hat);

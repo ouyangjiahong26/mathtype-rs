@@ -249,6 +249,8 @@ fn fraction(e: &Elem) -> Result<Node, ParseError> {
         num: required_argument(e, "num")?,
         den: required_argument(e, "den")?,
         kind,
+        // Office Math has no reduced-size fraction; such a fraction reads back full-size.
+        small: false,
     })))
 }
 
@@ -279,6 +281,7 @@ fn scripts(e: &Elem) -> Result<Node, ParseError> {
         base: required_argument(e, "e")?,
         sub: optional_argument(e, "sub")?,
         sup: optional_argument(e, "sup")?,
+        precedes: e.name.rsplit(':').next() == Some("sPre"),
     })))
 }
 

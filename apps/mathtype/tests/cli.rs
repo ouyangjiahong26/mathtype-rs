@@ -48,9 +48,11 @@ fn palette_sheet_writes_one_picture_per_greek_letter() {
     let dir = std::env::temp_dir().join(format!("mathtype-palette-sheet-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create the sheet directory");
-    // A picture a previous run wrote, with no panel entry behind it any more.
+    // Pictures a previous run wrote, with no panel entry behind them any more.
     let stale = dir.join("U+FFFF.png");
     std::fs::write(&stale, b"stale").expect("write the stale picture");
+    let stale_template = dir.join("T-99-999.png");
+    std::fs::write(&stale_template, b"stale").expect("write the stale template picture");
     let output = Command::new(BIN)
         .arg("palette-sheet")
         .arg(&dir)
@@ -61,12 +63,32 @@ fn palette_sheet_writes_one_picture_per_greek_letter() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let mut pictures: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+    let all: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
         .expect("read the sheet directory")
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| path.extension().is_some_and(|ext| ext == "png"))
         .collect();
+    let mut pictures: Vec<std::path::PathBuf> = all
+        .iter()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("U+"))
+        })
+        .cloned()
+        .collect();
     assert_eq!(pictures.len(), 52, "one picture per Greek letter");
+    let templates: Vec<&std::path::PathBuf> = all
+        .iter()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("T-"))
+        })
+        .collect();
+    // 34 fences, 9 fractions, 15 scripts, 5 sums, 26 integrals, 20 bars, 27 labeled arrows,
+    // 20 products and set operators and 12 matrix entries.
+    assert_eq!(templates.len(), 168, "one picture per template entry");
     pictures.sort();
     assert!(
         pictures[0].ends_with("U+0391.png"),
@@ -93,9 +115,19 @@ fn palette_sheet_writes_one_picture_per_greek_letter() {
         dir.join("font-report.txt").is_file(),
         "the sheet names the faces it drew with"
     );
+    let listing = std::fs::read_to_string(dir.join("templates.txt")).expect("read the listing");
+    assert_eq!(
+        listing.lines().count(),
+        169,
+        "the listing has a row per template entry"
+    );
     assert!(
         !stale.exists(),
         "a picture the panels no longer offer is gone"
+    );
+    assert!(
+        !stale_template.exists(),
+        "a template picture the panels no longer offer is gone"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

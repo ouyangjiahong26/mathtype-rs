@@ -37,6 +37,9 @@ MathType 的功能面与文档互通能力。
 | 面板 (palette) | 工具栏里成组的符号与模板条目 | `mt_edit::Palette` |
 | 符号面板 (symbol palette) | 手册 8.5.7 的十个面板：关系符、间距与省略号、装饰符、运算符、箭头、逻辑符、集合论、杂项、小写希腊、大写希腊。点一下插入一个原子，面板声明自己属于工具条第一行，装饰符这类带模板条目的面板也在符号行 | `mt_edit::PaletteKind` |
 | 模板面板 (template palette) | 手册 8.5.8 的面板，点一下插入带空槽的结构，排在工具条第二行 | `mt_edit::PaletteKind` |
+| 带标签箭头 (labeled arrow) | 箭头本体是模板画的，文字槽在上、下或两侧，箭头随标签宽度横向伸展。九种形状：右、左、双向、双、大压小、小压大、鱼叉、大压小鱼叉、小压大鱼叉。MTEF 里是箭头模板 selector 14，variation 区分形状与文字槽 | `mt_core::LabeledArrow`、`mt_core::ArrowKind` |
+| 前置上下标 (pre-script) | 画在基座左侧的上下标。槽位顺序与右侧上下标相同，`precedes` 决定画在哪一侧。MTEF 用脚本模板 selector 27 至 29 的 variation 0x0001，MathML 用 `mmultiscripts`，OMML 用 `sPre` | `mt_core::Scripts::precedes` |
+| 缩小分式 (reduced-size fraction) | 槽位按下一档字号排的分式，MathType 的 piece fraction。MTEF 的分式模板用 variation 0x0001 表示 | `mt_core::Frac::small` |
 | 分类面板 (category palette) | 代数、导数、统计、矩阵、集合、三角、几何七个面板，与符号、模板面板同在工具条上各占一个按钮 | `mt_edit::category_palettes` |
 | 显式间距 (explicit space) | 作者插入的横向空格。宽度按 em 记，两个例外：零宽空格宽度为零，1 磅空格按全尺寸字号解析成一磅。MTEF 用 spacing 面的私有码位记宽度，U+EF01 为零宽，1 磅空格没有确认过的码位，与负数空格同一处理写出，读回成 thin | `mt_core::Space` |
 | 显示全部 (Show All) | 画布上把显式空格与对齐点画成标记的开关，空格用灰色、对齐点用红色，取手册工作区偏好的默认色。标记只在画布上出现，导出、保存与打印都不带 | `apps/mathtype/src/main.rs` 的 `display_marks`、`draw_show_all` |

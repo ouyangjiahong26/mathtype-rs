@@ -421,6 +421,7 @@ mod tests {
             num: Node::variable('a'),
             den: Node::variable('b'),
             kind: FracKind::Bar,
+            small: false,
         })));
         let style = LayoutStyle::display(18.0);
         let tree = layout(&math, &ApproxMetrics, &style);

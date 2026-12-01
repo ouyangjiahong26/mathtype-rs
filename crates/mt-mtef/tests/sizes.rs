@@ -112,6 +112,7 @@ fn a_size_class_nested_in_a_script_keeps_its_own_size() {
         base: variable(),
         sub: None,
         sup: Some(sup),
+        precedes: false,
     }));
     round_trip(node);
 }
@@ -149,6 +150,7 @@ fn a_size_class_wrapping_scripts_covers_the_whole_construct() {
         base: variable(),
         sub: None,
         sup: Some(variable()),
+        precedes: false,
     }));
     let node = Node::Styled(Box::new(Styled {
         body,
@@ -229,6 +231,7 @@ fn a_symbol_class_wrapping_scripts_round_trips() {
         base: variable(),
         sub: None,
         sup: Some(variable()),
+        precedes: false,
     }));
     let node = Node::Styled(Box::new(Styled {
         body,
@@ -243,6 +246,7 @@ fn a_symbol_class_wrapping_scripts_round_trips() {
             base: variable(),
             sub: None,
             sup: Some(variable()),
+            precedes: false,
         }))]),
         style: MathStyle::Symbol,
         inline: false,
@@ -259,6 +263,7 @@ fn a_sub_symbol_class_wrapping_scripts_round_trips() {
         base: variable(),
         sub: None,
         sup: Some(variable()),
+        precedes: false,
     }));
     let node = Node::Styled(Box::new(Styled {
         body,
@@ -273,6 +278,7 @@ fn a_sub_symbol_class_wrapping_scripts_round_trips() {
             base: variable(),
             sub: None,
             sup: Some(variable()),
+            precedes: false,
         }))]),
         style: MathStyle::SubSymbol,
         inline: false,
