@@ -45,7 +45,7 @@ use mt_layout::{LayoutStyle, Spacing, StyleFonts};
 
 mod mtef;
 
-pub use mtef::{from_preferences, layout_style_from_sizes, to_preferences};
+pub use mtef::{from_preferences, layout_style_from_sizes, merge_preferences, to_preferences};
 
 // --------------------------------------------------------------------------- format
 

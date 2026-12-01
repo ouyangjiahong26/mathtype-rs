@@ -56,6 +56,7 @@ MathType 的功能面与文档互通能力。
 | 转换桥 (bridge) | 宿主与核心之间的回环 HTTP 接口，供不能启动进程的加载项调用，与命令行共用同一套转换实现 | `apps/mathtype/src/serve/mod.rs` |
 | 命令面 (command surface) | 加载项暴露给用户的命令全集。三个加载项共用一份，命令数量、标签措辞、分组顺序一致，入口形态随宿主 | `docs/adr/0007-addin-command-surface.md` |
 | 样式预设 (style preset) | 字号、间距、样式槽与对齐默认值的一整套样式，文本格式，可导入导出 | `mt-style-preset` |
+| 定义间距 (define spacing) | 格式菜单里改整条公式间距表的对话框，与只改光标所在行的行距对话框分开。按行与矩阵、分数、根号、上下标与限、括号与原子间距、重音分组，可用百分比（相对全尺寸字号）、磅、厘米、英寸、派卡输入。“用于新公式”把间距表存为新公式的默认值，“工厂设置”恢复默认间距表。写入 MTEF 时只有行距与矩阵行间距对应间距表的第 1、2 项（百分比），其余项编辑后仍保留流里原有的值 | `mt_layout::Spacing`、`mt_style_preset::merge_preferences` |
 | 样张版式 (document layout preset) | 文档级预设：页面与页边距、正文与五级标题、章节表格、页码、题注、公式编号、参考文献位置，文本格式，内置 `school-thesis` | `mt-docx-layout` |
 | 公式节 (equation section) | MathType 的编号分节标记：隐藏段里的 `MACROBUTTON MTEditEquationSection2` 字段，段内用 `SEQ MTChap \r`、`SEQ MTSec \r`、`SEQ MTEqn \r 0` 复位计数。MathType 7 的右编号按最近的公式节取章节号，样张版式在每章或每节起点写入 | `mt-numbering`、`mt-docx-layout` |
 | 样式 (style) | 手册的功能样式：数学、文本、函数、变量、希腊符号、向量矩阵、User 1、User 2。数学样式不固定字体，按字符种类在变量、函数、数字、符号之间自动分派，其余样式各对应一个样式槽 | `mt_layout::StyleFonts` |
