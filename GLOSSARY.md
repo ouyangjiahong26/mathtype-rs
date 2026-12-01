@@ -13,7 +13,7 @@ MathType 的功能面与文档互通能力。
 | 术语 | 含义 | 代码位置 |
 | --- | --- | --- |
 | 公式 (equation) | 一篇被排版的数学表达式，含一个根节点与字号预设 | `mt_core::Math` |
-| 内联公式 (inline equation) | 与正文同行的公式，随文字基线排布，不独立成段。公式自身的放置标记写进 MTEF 头部 equation options 的 bit 0。加载项命令「内联公式」只决定插入时对象在宿主文档里的位置，与这个标记各自独立 | `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin`；字段形状见 `docs/adr/0008-format-attributes-in-the-equation-tree.md`，尚未实现 |
+| 内联公式 (inline equation) | 与正文同行的公式，随文字基线排布，不独立成段。公式自身的放置标记写进 MTEF 头部 equation options 的 bit 0，MathML 写成 `display="inline"`。加载项命令「内联公式」只决定插入时对象在宿主文档里的位置，与这个标记各自独立 | `mt_core::Math::inline`、`mt_edit::Editor::set_inline`。加载项命令在 `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin`。字段形状见 `docs/adr/0008-format-attributes-in-the-equation-tree.md` |
 | 公式树 (equation tree) | 公式的树形表示：行、字符、模板 | `mt_core::Node` |
 | 行 (row) | 横向排列的一串项；空行即空槽位 | `mt_core::Node::Row` |
 | 槽位 (slot) | 模板按视觉顺序暴露的子位置，统一为整数下标 | `Node::slot` / `slot_count` |

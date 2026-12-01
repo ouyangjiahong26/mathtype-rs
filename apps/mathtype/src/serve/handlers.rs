@@ -588,6 +588,7 @@ fn locate_equation(
             item: target.item,
             compound,
             preferences: parsed.header.preferences,
+            inline: parsed.math.inline,
         },
         seed,
     ))
@@ -602,6 +603,8 @@ struct ObjectTarget {
     compound: bool,
     /// Preferences recovered from the stream, written back into it.
     preferences: mt_mtef::Preferences,
+    /// Whether the object was inline, written back into the rebuilt stream.
+    inline: bool,
 }
 
 /// Write one saved equation into the located object: the stream, the preview and the shape size.
@@ -610,7 +613,7 @@ fn rewrite_equation(
     target: &ObjectTarget,
     latex: &str,
 ) -> Result<(), Reply> {
-    let math = match mt_tex::parse(latex) {
+    let mut math = match mt_tex::parse(latex) {
         Ok(math) => math,
         Err(error) => {
             return Err(Reply::text(
@@ -622,6 +625,8 @@ fn rewrite_equation(
             ));
         }
     };
+    // The session hands back LaTeX, which carries no placement: keep the object's own.
+    math.inline = target.inline;
     let object_bytes = match document.part(&target.part) {
         Some(Ok(bytes)) => bytes,
         _ => {
@@ -2622,6 +2627,16 @@ exit 0
     }
 
     #[test]
+    fn a_live_save_keeps_the_object_inline() {
+        let saved = rewrite_save(&inline_ole_docx(), "a+b");
+        let document = mt_docx::Document::open(&saved).expect("the saved document opens");
+        let equations = document.equations();
+        let equation = equations.first().expect("the object survived the save");
+        let math = equation.math.as_ref().expect("the object parses");
+        assert!(math.inline, "the save keeps the object's placement");
+    }
+
+    #[test]
     fn each_save_starts_from_the_document_the_previous_save_left() {
         let first = rewrite_save(&ole_docx(), "a+b");
         let second = rewrite_save(&first, "c+d");
@@ -2658,6 +2673,32 @@ exit 0
     }
 
     /// A document whose one paragraph embeds a MathTypeRs equation object with a PNG preview.
+    /// The same document with the embedded equation marked inline.
+    fn inline_ole_docx() -> Vec<u8> {
+        let mut document = mt_docx::Document::open(&ole_docx()).expect("the document opens");
+        let equations = document.equations();
+        let equation = equations.first().expect("the document holds one equation");
+        let mt_docx::EquationKind::Ole {
+            part: Some(part), ..
+        } = &equation.kind
+        else {
+            panic!("the equation is an object")
+        };
+        let compound = document
+            .part(part)
+            .expect("the data part is in the package")
+            .expect("the data part reads");
+        let stream = mt_mtef::read_from_ole(&compound)
+            .expect("the compound file opens")
+            .expect("the compound file carries a stream");
+        let mut math = mt_mtef::parse(&stream).expect("the stream reads");
+        math.inline = true;
+        let rewritten = mt_mtef::ole::write_into_ole(&compound, &mt_mtef::write(&math))
+            .expect("the compound file is rewritten");
+        document.set_part(part, rewritten);
+        document.into_bytes().expect("the document is written")
+    }
+
     fn ole_docx() -> Vec<u8> {
         use std::io::Write;
         let math = mt_tex::parse("\\frac{a+b}{c}").expect("the object equation parses");

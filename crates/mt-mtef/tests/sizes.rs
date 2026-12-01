@@ -76,6 +76,7 @@ fn the_equation_class_survives() {
         let math = Math {
             body: Node::row([variable()]),
             style,
+            inline: false,
         };
         let bytes = write_bare(&math);
         let read = parse_bare(&bytes).expect("the stream parses");
@@ -244,6 +245,7 @@ fn a_symbol_class_wrapping_scripts_round_trips() {
             sup: Some(variable()),
         }))]),
         style: MathStyle::Symbol,
+        inline: false,
     };
     let bytes = write_bare(&math);
     let read = parse_bare(&bytes).expect("the stream parses");
@@ -273,6 +275,7 @@ fn a_sub_symbol_class_wrapping_scripts_round_trips() {
             sup: Some(variable()),
         }))]),
         style: MathStyle::SubSymbol,
+        inline: false,
     };
     let bytes = write_bare(&math);
     let read = parse_bare(&bytes).expect("the stream parses");

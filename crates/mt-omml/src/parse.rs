@@ -21,6 +21,7 @@ pub fn parse(xml: &str) -> Result<Math, ParseError> {
     Ok(Math {
         body,
         style: MathStyle::Full,
+        inline: false,
     })
 }
 

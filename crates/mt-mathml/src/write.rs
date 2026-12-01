@@ -21,11 +21,7 @@ pub fn write(math: &Math) -> String {
     out.push_str("<m:math xmlns:m=\"");
     out.push_str(NAMESPACE);
     out.push_str("\" display=\"");
-    out.push_str(if math.style == MathStyle::Full {
-        "block"
-    } else {
-        "inline"
-    });
+    out.push_str(if math.inline { "inline" } else { "block" });
     out.push_str("\">");
     match math.style {
         MathStyle::Script | MathStyle::ScriptScript => {
@@ -39,10 +35,14 @@ pub fn write(math: &Math) -> String {
             node(&mut out, &math.body);
             close(&mut out, "m:mstyle");
         }
+        MathStyle::Text => {
+            out.push_str("<m:mstyle scriptlevel=\"0\" displaystyle=\"false\">");
+            node(&mut out, &math.body);
+            close(&mut out, "m:mstyle");
+        }
         // The symbol and user classes name a size rather than a structure, and MathML keeps no
         // sizes of its own beyond the script levels: they write at full size.
         MathStyle::Full
-        | MathStyle::Text
         | MathStyle::Symbol
         | MathStyle::SubSymbol
         | MathStyle::User1

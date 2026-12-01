@@ -28,6 +28,7 @@ pub(crate) fn document(body: &[u8]) -> Result<Parsed, MtefError> {
     let mut math = Math {
         body: Node::Row(nodes),
         style: parser.style,
+        inline: parser.header.options & 1 != 0,
     };
     math.body.normalize();
     Ok(Parsed {

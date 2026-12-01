@@ -3,6 +3,8 @@
 //! [`parse`] turns a MathML 3 presentation document into an [`mt_core::Math`] tree, with or
 //! without the conventional `m:` namespace prefix; [`write`] turns a tree back into a MathML
 //! document that [`parse`] reads back to an equal tree, up to the canonical forms listed below.
+//! The `display` attribute of `math` carries [`mt_core::Math::inline`]; the size preset is
+//! written on an `mstyle` of its own.
 //!
 //! Every element and attribute decision lives in this crate; the atom classes a bare character
 //! carries come from `mt_core::faces`.

@@ -2105,3 +2105,13 @@ fn a_size_class_latex_cannot_spell_writes_at_full_size() {
         assert!(!latex.contains("\\scriptstyle"), "{style:?}: {latex}");
     }
 }
+
+#[test]
+fn the_placement_flag_does_not_change_the_latex() {
+    let display = parse("\\frac{a}{b}").unwrap();
+    let mut inline = display.clone();
+    inline.inline = true;
+    assert_eq!(to_latex(&inline), "\\frac{a}{b}");
+    assert_eq!(to_latex(&inline), to_latex(&display));
+    assert_eq!(to_latex_standard(&inline), to_latex_standard(&display));
+}

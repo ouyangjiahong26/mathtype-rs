@@ -590,6 +590,7 @@ fn a_non_full_size_preset_reads_back_as_full() {
         let document = write(&Math {
             body: variable('x'),
             style,
+            inline: false,
         });
         assert_eq!(parse(&document).unwrap().style, MathStyle::Full);
     }

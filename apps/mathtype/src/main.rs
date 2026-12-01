@@ -2154,6 +2154,65 @@ impl App {
         }
     }
 
+    /// Set whether the equation sits inline in the host document rather than on a line of its
+    /// own.
+    fn set_inline(&mut self, inline: bool) {
+        if self.editor.set_inline(inline) {
+            self.dirty = true;
+        }
+    }
+
+    /// The Format menu: table and stack alignment, then the inline placement checkbox.
+    fn format_choices(&mut self, ui: &mut egui::Ui) {
+        let current = self.editor.table_alignment();
+        for (label, hint, side) in [
+            ("左对齐 (Ctrl+Shift+L)", "行栈或矩阵整体左对齐", Side::Left),
+            ("居中 (Ctrl+Shift+J)", "行栈或矩阵整体居中", Side::Center),
+            ("右对齐 (Ctrl+Shift+R)", "行栈或矩阵整体右对齐", Side::Right),
+            (
+                "在等号处对齐",
+                "按行内第一个关系符分列，左段右对齐、右段左对齐",
+                Side::AtRelation,
+            ),
+            ("在小数点处对齐", "按行内第一个小数点分列", Side::AtDecimal),
+        ] {
+            let active = current.is_some_and(|(align, _)| align == side);
+            if ui
+                .selectable_label(active, label)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                self.align_matrix(side);
+                ui.close();
+            }
+        }
+        ui.separator();
+        for (label, hint, vertical) in [
+            ("顶部对齐", "顶线落在所在行的基线上", VerticalAlign::Top),
+            ("中部对齐", "中线落在所在行的基线上", VerticalAlign::Center),
+            ("底部对齐", "底线落在所在行的基线上", VerticalAlign::Bottom),
+        ] {
+            let active = current.is_some_and(|(_, align)| align == vertical);
+            if ui
+                .selectable_label(active, label)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                self.stack_align_matrix(vertical);
+                ui.close();
+            }
+        }
+        ui.separator();
+        let mut inline = self.editor.inline();
+        if ui
+            .checkbox(&mut inline, "行内公式")
+            .on_hover_text("勾选表示公式嵌在正文里，取消表示独立成行")
+            .changed()
+        {
+            self.set_inline(inline);
+        }
+    }
+
     /// Set how the table around the caret sits on its line.
     fn stack_align_matrix(&mut self, vertical: VerticalAlign) {
         if self.editor.set_stack_align(vertical) {
@@ -3347,48 +3406,7 @@ impl eframe::App for App {
                     });
                 });
                 ui.menu_button("格式", |ui| {
-                    let current = self.editor.table_alignment();
-                    for (label, hint, side) in [
-                        ("左对齐 (Ctrl+Shift+L)", "行栈或矩阵整体左对齐", Side::Left),
-                        ("居中 (Ctrl+Shift+J)", "行栈或矩阵整体居中", Side::Center),
-                        ("右对齐 (Ctrl+Shift+R)", "行栈或矩阵整体右对齐", Side::Right),
-                        (
-                            "在等号处对齐",
-                            "按行内第一个关系符分列，左段右对齐、右段左对齐",
-                            Side::AtRelation,
-                        ),
-                        (
-                            "在小数点处对齐",
-                            "按行内第一个小数点分列",
-                            Side::AtDecimal,
-                        ),
-                    ] {
-                        let active = current.is_some_and(|(align, _)| align == side);
-                        if ui
-                            .selectable_label(active, label)
-                            .on_hover_text(hint)
-                            .clicked()
-                        {
-                            self.align_matrix(side);
-                            ui.close();
-                        }
-                    }
-                    ui.separator();
-                    for (label, hint, vertical) in [
-                        ("顶部对齐", "顶线落在所在行的基线上", VerticalAlign::Top),
-                        ("中部对齐", "中线落在所在行的基线上", VerticalAlign::Center),
-                        ("底部对齐", "底线落在所在行的基线上", VerticalAlign::Bottom),
-                    ] {
-                        let active = current.is_some_and(|(_, align)| align == vertical);
-                        if ui
-                            .selectable_label(active, label)
-                            .on_hover_text(hint)
-                            .clicked()
-                        {
-                            self.stack_align_matrix(vertical);
-                            ui.close();
-                        }
-                    }
+                    self.format_choices(ui);
                 });
                 ui.menu_button("样式", |ui| {
                     self.style_choices(ui);
@@ -6531,6 +6549,85 @@ mod toolbar_tests {
         };
         let output = ctx.run_ui(input, |ui| app.show_define_dialog(ui.ctx()));
         output.drop_without_applying_deltas();
+    }
+
+    /// Run one frame of the Format menu with `events` fed to the pointer, answering the shapes
+    /// it painted.
+    fn format_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| app.format_choices(ui));
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    /// Press and release the primary button at `pos`, one frame each.
+    fn format_click(ctx: &egui::Context, app: &mut App, pos: Pos2) {
+        format_frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        format_frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
+    }
+
+    #[test]
+    fn the_format_menu_toggles_the_placement_by_click() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let shapes = format_frame(&ctx, &mut app, vec![]);
+        let pos = label_center(&shapes, "行内公式").expect("the checkbox is drawn");
+        format_click(&ctx, &mut app, pos);
+        assert!(app.editor.inline(), "the check turns the equation inline");
+        assert!(app.dirty);
+
+        let shapes = format_frame(&ctx, &mut app, vec![]);
+        let pos = label_center(&shapes, "行内公式").expect("the checkbox is drawn");
+        format_click(&ctx, &mut app, pos);
+        assert!(!app.editor.inline(), "clearing the check turns it back");
+    }
+
+    #[test]
+    fn the_placement_menu_item_sets_the_inline_flag() {
+        let mut app = headless_app();
+        assert!(!app.editor.inline(), "a new equation is a display equation");
+        app.set_inline(true);
+        assert!(app.editor.inline());
+        assert!(app.dirty, "the change is pending a save");
+    }
+
+    #[test]
+    fn a_switched_placement_survives_the_stream() {
+        let mut app = headless_app();
+        app.editor.insert_char('x');
+        app.set_inline(true);
+        let parsed = mt_mtef::read(&mt_mtef::write(app.editor.math())).expect("the stream reads");
+        assert!(parsed.math.inline);
     }
 
     #[test]
