@@ -468,6 +468,47 @@ impl Editor {
         self.cursor = cursor;
     }
 
+    /// Select the whole equation as one range, the way Select All does.
+    ///
+    /// The root row is taken whole, so a template counts as one item and the selection never
+    /// reaches inside it. An equation with nothing in it has no range to select.
+    pub fn select_all(&mut self) {
+        let end = match self.math.node_at(&Path::root()) {
+            Some(Node::Row(row)) => row.len(),
+            _ => 0,
+        };
+        self.cursor = Cursor {
+            path: Path::root(),
+            index: end,
+        };
+        self.anchor = Some(Cursor {
+            path: Path::root(),
+            index: 0,
+        });
+    }
+
+    /// The selected items as an equation of their own, for the commands that act on a selection.
+    pub fn selected_math(&self) -> Option<Math> {
+        let (start, end) = self.selection()?;
+        let Some(Node::Row(row)) = self.math.node_at(&self.cursor.path) else {
+            return None;
+        };
+        Some(Math {
+            body: Node::row(row[start..end].to_vec()),
+            style: self.math.style,
+        })
+    }
+
+    /// Delete the selected items, reporting whether anything was removed.
+    pub fn delete_selection(&mut self) -> bool {
+        if self.selection().is_none() {
+            return false;
+        }
+        self.push_undo();
+        self.delete_selection_in_place();
+        true
+    }
+
     // ---- mutation ----------------------------------------------------------------------
 
     /// Insert a character, classifying it the way an author expects from a keyboard.
@@ -554,6 +595,36 @@ impl Editor {
             rules: false,
         };
         self.insert_raw(Node::Matrix(Box::new(matrix)));
+    }
+
+    /// Insert another equation's body at the caret as one undo step, replacing any selection.
+    ///
+    /// This is what a paste does (manual 6.9, 8.3.2): the clipboard's equation goes in at the
+    /// insertion point, so pasting twice yields two copies instead of replacing the equation.
+    /// Reports whether anything was inserted, which an empty clipboard equation is not.
+    pub fn insert_math(&mut self, math: &Math) -> bool {
+        let nodes: Vec<Node> = match &math.body {
+            Node::Row(row) => row.clone(),
+            other => vec![other.clone()],
+        };
+        if nodes.is_empty() {
+            return false;
+        }
+        self.push_undo();
+        self.delete_selection_in_place();
+        let index = self.cursor.index;
+        let Some(Node::Row(row)) = self.math.node_at_mut(&self.cursor.path) else {
+            self.pop_undo();
+            return false;
+        };
+        let index = index.min(row.len());
+        let count = nodes.len();
+        for (offset, node) in nodes.into_iter().enumerate() {
+            row.insert(index + offset, node);
+        }
+        self.cursor.index = index + count;
+        self.anchor = None;
+        true
     }
 
     /// Insert a template, put the caret in its entry slot and select the old selection into it.
@@ -1924,6 +1995,123 @@ mod tests {
             Node::row([Node::variable('a'), Node::variable('b')])
         );
         assert_eq!(editor.cursor().path.to_string(), "0.1.0");
+    }
+
+    #[test]
+    fn select_all_takes_the_whole_equation_as_one_selection() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        editor.insert_char('+');
+        editor.insert_template(Template::Fraction);
+        editor.insert_char('b');
+        editor.select_all();
+        assert_eq!(editor.selection(), Some((0, 3)));
+        assert_eq!(editor.cursor().path, Path::root());
+        assert_eq!(editor.cursor().index, 3);
+    }
+
+    #[test]
+    fn select_all_leaves_an_empty_equation_without_a_selection() {
+        let mut editor = Editor::new();
+        editor.select_all();
+        assert_eq!(editor.selection(), None);
+    }
+
+    #[test]
+    fn the_selection_reads_back_as_an_equation() {
+        let mut editor = Editor::new();
+        for ch in "a+b".chars() {
+            editor.insert_char(ch);
+        }
+        editor.cursor = Cursor {
+            path: Path::root(),
+            index: 3,
+        };
+        editor.anchor = Some(Cursor {
+            path: Path::root(),
+            index: 1,
+        });
+        let selected = editor.selected_math().expect("a selection");
+        assert_eq!(
+            selected.body,
+            Node::row([Node::symbol('+', Class::Bin), Node::variable('b')])
+        );
+        assert_eq!(selected.style, editor.math().style);
+    }
+
+    #[test]
+    fn no_selection_reads_back_as_no_equation() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        assert!(editor.selected_math().is_none());
+    }
+
+    #[test]
+    fn deleting_a_selection_is_one_undo_step() {
+        let mut editor = Editor::new();
+        for ch in "a+b".chars() {
+            editor.insert_char(ch);
+        }
+        editor.select_all();
+        assert!(editor.delete_selection());
+        assert_eq!(flat(&editor), Vec::<String>::new());
+        assert!(editor.undo());
+        assert_eq!(flat(&editor), ["a", "+", "b"]);
+        assert_eq!(editor.selection(), Some((0, 3)));
+    }
+
+    #[test]
+    fn deleting_without_a_selection_changes_nothing() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        assert!(!editor.delete_selection());
+        assert_eq!(flat(&editor), ["a"]);
+        // The only step on the stack is the typed character, so the refused delete added none.
+        assert!(editor.undo());
+        assert_eq!(flat(&editor), Vec::<String>::new());
+    }
+
+    #[test]
+    fn inserting_an_equation_puts_it_at_the_caret() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        let pasted = mt_core::Math::new(Node::row([
+            Node::variable('x'),
+            Node::symbol('+', Class::Bin),
+            Node::symbol('1', Class::Ord),
+        ]));
+        assert!(editor.insert_math(&pasted));
+        assert_eq!(flat(&editor), ["a", "x", "+", "1"]);
+        assert_eq!(editor.cursor().index, 4);
+        // 再粘一次得到第二份，撤销一步只撤掉这一次粘贴。
+        assert!(editor.insert_math(&pasted));
+        assert_eq!(flat(&editor), ["a", "x", "+", "1", "x", "+", "1"]);
+        assert!(editor.undo());
+        assert_eq!(flat(&editor), ["a", "x", "+", "1"]);
+    }
+
+    #[test]
+    fn pasting_over_a_selection_replaces_it() {
+        let mut editor = Editor::new();
+        for ch in "ab".chars() {
+            editor.insert_char(ch);
+        }
+        editor.select_all();
+        let pasted = mt_core::Math::new(Node::row([Node::variable('z')]));
+        assert!(editor.insert_math(&pasted));
+        assert_eq!(flat(&editor), ["z"]);
+    }
+
+    #[test]
+    fn an_empty_paste_inserts_nothing() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        let empty = mt_core::Math::new(Node::empty());
+        assert!(!editor.insert_math(&empty));
+        assert_eq!(flat(&editor), ["a"]);
+        // 没有插入就不该留下撤销步骤。
+        assert!(editor.undo());
+        assert_eq!(flat(&editor), Vec::<String>::new());
     }
 
     #[test]

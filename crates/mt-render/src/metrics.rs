@@ -877,6 +877,68 @@ impl Faces {
         self.slot(Slot::Cjk)
     }
 
+    /// The face `font` names, or `None` when neither the configured directory nor the machine has
+    /// it, so the main face covers the font.
+    fn face_of(&self, font: Font) -> Option<&Face<'static>> {
+        if let Some((slot, _, _)) = slot_of(font) {
+            return self.slot(slot);
+        }
+        match font {
+            Font::Symbol => self.slot(Slot::Symbol),
+            Font::Extra => self.slot(Slot::Extra),
+            _ => self.text_face(font).or_else(|| self.letter_face(font)),
+        }
+    }
+
+    /// The characters `font` can draw, in code point order.
+    ///
+    /// A text or definition face offers the code points its own character map places. A letter
+    /// face names its letters rather than placing them, so it offers the letters it draws. The
+    /// symbol-encoded faces place their glyphs at legacy code positions, so they offer the
+    /// characters of the MathType encodings the face carries a glyph for. A font whose face this
+    /// machine lacks offers what the main face draws, which is where the preview falls back to.
+    pub fn characters(&self, font: Font) -> Vec<char> {
+        let Some(face) = self.face_of(font) else {
+            // 这台机器没有这个名字的字体文件时，画布仍从主字面取字形，列出的也就是主字面能画的字符。
+            return code_points(&self.main);
+        };
+        let mut chars = if matches!(
+            font,
+            Font::Symbol
+                | Font::EuclidSymbol
+                | Font::EuclidSymbolItalic
+                | Font::EuclidSymbolBold
+                | Font::EuclidSymbolBoldItalic
+        ) {
+            let mut placed: Vec<char> = mt_core::faces::symbol_positions()
+                .iter()
+                .map(|(ch, _)| *ch)
+                .filter(|ch| symbol_glyph(face, *ch).is_some())
+                .collect();
+            placed.sort_unstable();
+            placed
+        } else if matches!(
+            font,
+            Font::Extra | Font::EuclidExtra | Font::EuclidExtraBold
+        ) {
+            let mut placed: Vec<char> = mt_core::faces::extra_positions()
+                .iter()
+                .map(|(ch, _)| *ch)
+                .filter(|ch| extra_glyph(face, *ch).is_some())
+                .collect();
+            placed.sort_unstable();
+            placed
+        } else {
+            code_points(face)
+        };
+        if self.letter_face(font).is_some() {
+            chars.extend(letters(face));
+        }
+        chars.sort_unstable();
+        chars.dedup();
+        chars
+    }
+
     /// The face and glyph `ch` is drawn with, or `None` when no face has ink for it.
     ///
     /// A CJK character is drawn from the CJK face, which MathType draws it with; that face
@@ -1160,6 +1222,35 @@ fn legacy_glyph(face: &Face<'_>, code: u8) -> Option<GlyphId> {
         }
     }
     macintosh
+}
+
+/// The code points a face places in its own character map.
+///
+/// Only codes with a glyph behind them count, so a code the map names without an outline is not
+/// offered.
+fn code_points(face: &Face<'_>) -> Vec<char> {
+    let mut chars = Vec::new();
+    let Some(cmap) = face.tables().cmap.as_ref() else {
+        return chars;
+    };
+    for subtable in cmap.subtables {
+        subtable.codepoints(|code| {
+            if let Some(ch) = char::from_u32(code) {
+                if face.glyph_index(ch).is_some() {
+                    chars.push(ch);
+                }
+            }
+        });
+    }
+    chars
+}
+
+/// The letters a MathType letter face draws, which it names by glyph name rather than by code.
+fn letters(face: &Face<'_>) -> Vec<char> {
+    ('a'..='z')
+        .chain('A'..='Z')
+        .filter(|ch| face.glyph_index_by_name(&ch.to_string()).is_some())
+        .collect()
 }
 
 /// Parse `data` as a face, rejecting data that reports no units per em.
@@ -1720,6 +1811,35 @@ mod tests {
                 }
             }
         };
+    }
+
+    #[test]
+    fn a_letter_face_offers_the_letters_it_draws() {
+        let dir = committed_letter_faces!();
+        let faces = Faces::from_dir(&dir).expect("the faces load");
+        let script = faces.letter_face(Font::Script).expect("the script face");
+        let chars = faces.characters(Font::Script);
+        // Euclid Math One names its capitals, so those are the letters it can be asked to draw.
+        assert!(chars.contains(&'A'), "the face draws A");
+        assert!(chars.contains(&'Z'));
+        for ch in &chars {
+            let (face, _) = faces.glyph(*ch, Font::Script).expect("a glyph");
+            assert!(
+                std::ptr::eq(face, script),
+                "{ch} draws from the script face"
+            );
+        }
+    }
+
+    #[test]
+    fn a_face_this_machine_lacks_offers_what_the_main_face_draws() {
+        let faces = Faces::latin_modern().expect("the bundled face parses");
+        // No text, symbol or letter face is configured here, and the preview still draws every
+        // one of these fonts from the main face.
+        for font in [Font::Upright, Font::Symbol, Font::Extra, Font::Script] {
+            let chars = faces.characters(font);
+            assert!(chars.contains(&'a'), "{font:?} 列出主字面画得出的字母");
+        }
     }
 
     #[test]
