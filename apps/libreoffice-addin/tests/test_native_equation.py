@@ -19,6 +19,11 @@ def first_object(doc):
     return doc.EmbeddedObjects.getByIndex(0)
 
 
+def lowering(obj):
+    """The object's vertical placement as the add-in left it: `(VertOrient, position)`."""
+    return (obj.getPropertyValue("VertOrient"), obj.getPropertyValue("VertOrientPosition"))
+
+
 def _portion_kinds(text):
     """The first paragraph's portions as `Type:text` strings, in document order."""
     return _portion_kinds_of(text.createEnumeration().nextElement())
@@ -90,6 +95,53 @@ class NativeInsertTests(SofficeCase):
         text.insertString(text.getEnd(), "head", False)
         self.writer.insert_native_equation(self.doc, self.bridge, "x^2", at=None)
         self.assertEqual(_portion_kinds(text), ["Text:head", "Frame:"])
+
+    def test_an_inline_object_is_lowered_by_its_preview_baseline(self):
+        # Writer ignores `w:position` on an object run and imports the object with its top on
+        # the line (VertOrient=TOP, position -height). The add-in switches to placement by
+        # position (VertOrient=NONE): the bottom edge on the baseline (-height), raised by the
+        # preview's baseline. 1/100 mm is 360 EMU: the baseline and the height each quantise to
+        # a whole unit on the way in, so the raise lands within two units of the measurement.
+        obj = self.writer.insert_native_equation(self.doc, self.bridge, "x=y")
+        _, baseline_emu = self.bridge.snippet("x=y")
+        orient, position = lowering(obj)
+        self.assertEqual(orient, 0, "placed by position, not by the importer's TOP")
+        height = obj.getPropertyValue("Height")
+        raise_in_100th_mm = position + height
+        self.assertAlmostEqual(raise_in_100th_mm, baseline_emu / 360.0, delta=2.0)
+        self.assertGreater(raise_in_100th_mm, 0, "the preview's baseline sits above its bottom edge")
+        # Writer keeps the placement across a layout: the values above are not merely stored,
+        # a refresh does not put the object back on the importer's TOP placement. The line's
+        # geometry itself is not readable through headless UNO, so the property surviving the
+        # layout pass is what this environment can check; where the ink lands is the visual
+        # check the brief leaves to a human.
+        self.doc.refresh()
+        self.assertEqual(lowering(obj), (orient, position), "the layout keeps the placement")
+
+    def test_an_inline_object_is_lowered_by_its_own_baseline_not_a_constant(self):
+        # Two formulas whose previews differ in height *and* in baseline: comparing the raw
+        # positions would also pass if the placement were "bottom edge on the baseline" with
+        # no raise at all, so compare the raise above the bottom edge against each measurement.
+        first = self.writer.insert_native_equation(self.doc, self.bridge, "x=y")
+        text = self.doc.getText()
+        text.insertString(text.getEnd(), " ", False)
+        second = self.writer.insert_native_equation(self.doc, self.bridge, "\\frac{a}{b}")
+        _, first_baseline = self.bridge.snippet("x=y")
+        _, second_baseline = self.bridge.snippet("\\frac{a}{b}")
+        self.assertNotEqual(
+            round(first_baseline / 360.0), round(second_baseline / 360.0),
+            "the two previews have different baselines",
+        )
+        for obj, baseline_emu in ((first, first_baseline), (second, second_baseline)):
+            raise_above_bottom = lowering(obj)[1] + obj.getPropertyValue("Height")
+            self.assertAlmostEqual(raise_above_bottom, baseline_emu / 360.0, delta=2.0)
+
+    def test_a_display_object_keeps_the_importer_placement(self):
+        # A display equation is centred by its box in a paragraph of its own: no lowering.
+        text = self.doc.getText()
+        self.writer.insert_display_equation(self.doc, self.bridge, "x=y", at=text.getEnd())
+        obj = first_object(self.doc)
+        self.assertEqual(lowering(obj), (1, -obj.getPropertyValue("Height")))
 
     def test_an_unsaved_document_answers_no_bytes(self):
         self.writer.insert_native_equation(self.doc, self.bridge, "\\frac{a}{b}")
@@ -296,6 +348,35 @@ class NativeRoundTripTests(SofficeCase):
         anchor_text = new.getAnchor().getText().getString()
         self.assertLessEqual(anchor_text.find("tail"), len(anchor_text.rstrip()))
 
+    def test_replacing_an_inline_object_keeps_it_inline(self):
+        # An inline object shares its paragraph with text, and a replacement keeps that form:
+        # the new object is lowered onto the text baseline like any other inline insert.
+        text = self.doc.getText()
+        text.insertString(text.getEnd(), "head ", False)
+        obj = self.writer.insert_native_equation(self.doc, self.bridge, "a+b")
+        text.insertString(text.getEnd(), " tail", False)
+
+        new = self.writer.replace_native_equation(self.doc, obj, self.bridge, "\\frac{c}{d}")
+
+        _, position = lowering(new)
+        self.assertGreater(position - (-new.getPropertyValue("Height")), 0,
+                           "the new object is raised above its own bottom edge")
+
+    def test_replacing_a_display_object_keeps_it_display(self):
+        # A display object owns its paragraph; replacing it must not lift it, which would
+        # break the centring the paragraph relies on.
+        text = self.doc.getText()
+        self.writer.insert_display_equation(self.doc, self.bridge, "a+b", at=text.getEnd())
+        obj = first_object(self.doc)
+
+        new = self.writer.replace_native_equation(self.doc, obj, self.bridge, "c+d")
+
+        self.assertEqual(
+            lowering(new),
+            (1, -new.getPropertyValue("Height")),
+            "the importer's placement survives, no lifting",
+        )
+
     @staticmethod
     def _filter(name):
         from com.sun.star.beans import PropertyValue
@@ -490,6 +571,141 @@ class DocumentConversionTests(SofficeCase):
         value.Name = "FilterName"
         value.Value = name
         return (value,)
+
+
+def _png_pixels(path):
+    """The rows of an 8-bit, non-interlaced PNG as `[(r, g, b), ...]` per row.
+
+    LibreOffice's PNG export is color type 2 (truecolour) at depth 8 with no interlace, so
+    the unfiltering here covers exactly that. A minimal decoder keeps the layout probe free
+    of an image library the CI image does not carry.
+    """
+    import struct
+    import zlib
+
+    data = path.read_bytes()
+    width = height = colour = None
+    idat = bytearray()
+    offset = 8
+    while offset < len(data):
+        length = struct.unpack(">I", data[offset : offset + 4])[0]
+        kind = data[offset + 4 : offset + 8]
+        payload = data[offset + 8 : offset + 8 + length]
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", payload)
+            if depth != 8 or colour != 2 or interlace != 0:
+                raise AssertionError("unexpected PNG shape: depth %d colour %d" % (depth, colour))
+        elif kind == b"IDAT":
+            idat.extend(payload)
+        elif kind == b"IEND":
+            break
+        offset += 12 + length
+    raw = zlib.decompress(bytes(idat))
+    stride = width * 3
+    rows = []
+    previous = bytearray(stride)
+    for y in range(height):
+        start = y * (stride + 1)
+        filter_kind = raw[start]
+        line = bytearray(raw[start + 1 : start + 1 + stride])
+        for i in range(stride):
+            left = line[i - 3] if i >= 3 else 0
+            up = previous[i]
+            if filter_kind == 0:
+                continue
+            if filter_kind == 1:
+                line[i] = (line[i] + left) & 0xFF
+            elif filter_kind == 2:
+                line[i] = (line[i] + up) & 0xFF
+            elif filter_kind == 3:
+                line[i] = (line[i] + (left + up) // 2) & 0xFF
+            elif filter_kind == 4:
+                upper_left = previous[i - 3] if i >= 3 else 0
+                estimate = left + up - upper_left
+                pa, pb, pc = abs(estimate - left), abs(estimate - up), abs(estimate - upper_left)
+                predictor = left if pa <= pb and pa <= pc else (up if pb <= pc else upper_left)
+                line[i] = (line[i] + predictor) & 0xFF
+            else:
+                raise AssertionError("unknown PNG filter %d" % filter_kind)
+        rows.append([tuple(line[i : i + 3]) for i in range(0, stride, 3)])
+        previous = line
+    return rows
+
+
+class BaselinePlacementTests(SofficeCase):
+    """Writer renders the object where the add-in's placement puts it, not merely stores it.
+
+    The property a test reads back says what was asked for; these render the page and measure
+    the ink. The object's preview sits right of the paragraph's text, so the ink columns split
+    the two, and the object's ink band moving down is the renderer honouring the placement.
+    """
+
+    TEXT = "前 Ax 后"
+    OBJECT_COLUMNS_FROM = 141
+
+    def setUp(self):
+        super().setUp()
+        skip_unless_uno(self)
+        from mathtyper.writer import WriterGlue
+
+        self.process, self.bridge = start_bridge()
+        self.addCleanup(self.process.stop)
+        self.writer = WriterGlue(self.ctx)
+
+    def _render(self, tag, vert_orient=None, position=None):
+        """The object's ink band `(top, bottom)` on a rendered page.
+
+        `vert_orient` None leaves the add-in's own placement in place; otherwise the placement
+        is overridden before rendering.
+        """
+        from com.sun.star.beans import PropertyValue
+
+        doc = self.new_writer_document()
+        text = doc.getText()
+        cursor = text.createTextCursor()
+        cursor.gotoStart(False)
+        text.insertString(cursor, self.TEXT, False)
+        obj = self.writer.insert_native_equation(doc, self.bridge, "x=y")
+        if vert_orient is not None:
+            obj.setPropertyValue("VertOrient", vert_orient)
+            obj.setPropertyValue("VertOrientPosition", position)
+        doc.refresh()
+        out = self.scratch / ("render-" + tag + ".png")
+        doc.storeToURL(
+            out.as_uri(),
+            (PropertyValue(Name="FilterName", Value="writer_png_Export"),),
+        )
+        doc.close(False)
+        rows = _png_pixels(out)
+        ink = [
+            y
+            for y, row in enumerate(rows)
+            for x, pixel in enumerate(row)
+            if x >= self.OBJECT_COLUMNS_FROM and sum(pixel) < 480
+        ]
+        self.assertTrue(ink, "the object's preview rendered at all")
+        return (min(ink), max(ink))
+
+    def test_a_larger_position_moves_the_objects_ink_down(self):
+        # Same document, same object: only the requested position changes, so the object's ink
+        # band moving down is the renderer honouring the placement.
+        above = self._render("above", vert_orient=0, position=-540)
+        below = self._render("below", vert_orient=0, position=-101)
+        self.assertGreater(
+            below[1], above[1], "the object's ink moves down: %s then %s" % (above, below)
+        )
+
+    def test_the_add_in_placement_puts_the_preview_lower_than_the_importer_does(self):
+        # What the add-in does for an inline insert, against Writer's own placement of the same
+        # snippet: the importer puts the preview's bottom edge on the baseline (TOP), so the
+        # padding under the equation lifts the ink; the add-in's placement moves it down.
+        imported = self._render("imported", vert_orient=1, position=-540)
+        placed = self._render("placed")
+        self.assertGreater(
+            placed[1],
+            imported[1],
+            "the placed preview sits lower: %s then %s" % (imported, placed),
+        )
 
 
 if __name__ == "__main__":

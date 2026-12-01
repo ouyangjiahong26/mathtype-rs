@@ -24,6 +24,9 @@ from mathtyper.bridge import BridgeFailure
 from mathtyper.commands import NumberedEquation
 
 PARAGRAPH_BREAK = uno.getConstantByName("com.sun.star.text.ControlCharacter.PARAGRAPH_BREAK")
+# `VertOrient` is a short: 0 NONE (placed by `VertOrientPosition`), 1 TOP, 2 CENTER, 3 BOTTOM
+# against the character line; the importer brings objects in as TOP.
+VERT_ORIENT_NONE = 0
 DOCX_FILTER = "MS Word 2007 XML"
 HEADING_STYLE = "Heading %d"
 
@@ -90,7 +93,7 @@ class WriterGlue:
         view_cursor = controller.getViewCursor()
         return view_cursor.getStart() if view_cursor is not None else None
 
-    def insert_native_equation(self, doc, bridge, latex, at=None):
+    def insert_native_equation(self, doc, bridge, latex, at=None, form="inline"):
         """Insert `latex` as a MathType OLE object at `at`, returning the new object.
 
         LibreOffice refuses unknown-CLSID objects through the UNO creator, but its own
@@ -101,8 +104,14 @@ class WriterGlue:
         since the object is anchored as a character, those paragraph breaks are
         tidied away afterwards so the equation sits inline where the user is typing
         (`at`, by way of `insertion_point`; the text end when None).
+
+        The importer puts the object's top on the line and ignores `w:position` on an
+        object run, so the equation's baseline is put on the text baseline here: the
+        object's bottom edge goes to the baseline and the preview's baseline (which the
+        bridge measures) raises it. `form="display"` leaves the importer's placement, a
+        paragraph of its own centres the object by its box.
         """
-        snippet = bridge.snippet(latex)
+        snippet, baseline_emu = bridge.snippet(latex, form=form)
         text = doc.getText()
         target = at if at is not None else text.getEnd()
         # Split the paragraph at the target so the import lands in a paragraph of its
@@ -123,7 +132,25 @@ class WriterGlue:
         if obj is None:
             raise InsertError("导入没有产生公式对象，插入失败")
         self._tidy_imported_paragraph(text, obj)
+        if form == "inline":
+            self._put_baseline_on_the_text_baseline(obj, baseline_emu)
         return obj
+
+    @staticmethod
+    def _put_baseline_on_the_text_baseline(obj, baseline_emu):
+        """Lower `obj` so its preview's baseline meets the text baseline.
+
+        Writer's docx importer places an as-character object with its top on the line
+        (`VertOrient` TOP) and drops `w:position` from the run, so a preview whose ink
+        sits above its bottom edge floats above the text. `VertOrient` NONE places the
+        object by `VertOrientPosition` alone, in 1/100 mm of the object's top against the
+        baseline, larger values further down. With the preview's bottom edge on the
+        baseline (`-height`), moving the object down by the preview's baseline (EMU, 360
+        per 1/100 mm) puts that baseline on the text baseline.
+        """
+        height = obj.getPropertyValue("Height")
+        obj.setPropertyValue("VertOrient", VERT_ORIENT_NONE)
+        obj.setPropertyValue("VertOrientPosition", -height + round(baseline_emu / 360.0))
 
     @staticmethod
     def _stream_name(obj):
@@ -212,9 +239,26 @@ class WriterGlue:
         anchor = obj.getAnchor()
         # Insert first, then remove the old content: removing first would move the anchor
         # the new object is to be placed at.
-        new = self.insert_native_equation(doc, bridge, latex, at=anchor)
+        new = self.insert_native_equation(
+            doc, bridge, latex, at=anchor, form=self._equation_form(obj)
+        )
         doc.getText().removeTextContent(obj)
         return new
+
+    @staticmethod
+    def _equation_form(obj):
+        """Whether `obj` is an inline equation: it shares its paragraph with text.
+
+        A display equation is alone in its paragraph (the add-in puts it there), so the
+        paragraph around the object decides, the same rule the batch converter applies to
+        a formula's carrier. A replacement keeps the form the old object had: lifting a
+        display object would break the centring its paragraph relies on.
+        """
+        anchor = obj.getAnchor()
+        paragraph = anchor.getText().createTextCursorByRange(anchor.getStart())
+        paragraph.gotoStartOfParagraph(False)
+        paragraph.gotoEndOfParagraph(True)
+        return "inline" if paragraph.getString().strip() else "display"
 
     # -- Reading the selection -------------------------------------------------
 
@@ -243,7 +287,7 @@ class WriterGlue:
         text = doc.getText()
         at = at if at is not None else self._insertion_point_or_end(doc)
         target, style = self._fresh_paragraph(text, at)
-        obj = self.insert_native_equation(doc, bridge, latex, at=target)
+        obj = self.insert_native_equation(doc, bridge, latex, at=target, form="display")
         anchor = obj.getAnchor()
         # First close the paragraph behind the equation, so whatever followed the
         # caret moves to the next one; then the tab in front, which jumps to the

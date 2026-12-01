@@ -45,6 +45,16 @@ LibreOffice 加载项改为存 MathType 原生对象。激活承接 ADR 0003 的
 6. 桥：复用 #151 的回环 HTTP 桥，按需启动随 !173 实施。新增三个端点：`/snippet`（LaTeX 到单段落
    docx）、`/object`（LaTeX 到复合文件与替换图）、`/equation-of`（复合文件到 LaTeX），与 `mt-docx`
    已有的 OLE 流读写共用 mt-mtef 的实现。
+7. 行内公式的基线由加载项在导入后补齐：Writer 的 docx 导入器丢掉对象 run 上的 `w:position`，
+   按 `VertOrient=TOP` 放置对象，预览图下方的留白因此把公式抬高（#203）。`/snippet` 把预览图
+   下沿到公式基线的距离以 `X-MathType-Baseline-EMU` 响应头带回，加载项改以 `VertOrient=NONE`
+   按 `VertOrientPosition` 放置对象（单位 1/100 mm，值是对象顶边相对基线的偏移，越大越靠下）。
+   行间公式由独占段落的居中按外框放置，不带上提。
+   探针结论（本机 LibreOffice 26.2.7.3，导出一页 PNG 后量墨迹行）：`VertOrientPosition` 在
+   as-character 锚定下生效，对象墨迹随它单调下移（从 −540 到 −101 下移 12 像素），每 1/100 mm
+   约 0.04 像素；行高会随对象下移增高，把同一段落里的文字一起推下，所以能落到文字基线上的下移量
+   小于按像素比换算的名义值。
+   对象替换图形在 PNG 导出里绘制，在 PDF 导出里不绘制。
 
 ## 后果
 

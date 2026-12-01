@@ -7,6 +7,8 @@
 //! GET  /health                            -> "ok"
 //! POST /convert?from=latex&to=omml   body -> converted text, or a message with status 400
 //! POST /svg?latex=...&size=18             -> svg document
+//! POST /snippet?latex=...[&form=inline|display] -> one-paragraph .docx with the equation as a
+//!     MathType object; `X-MathType-Baseline-EMU` carries the preview's baseline for the add-in
 //! POST /export-html?script=mathjax body=.docx -> one self-contained HTML page
 //! POST /batch?to=&mode=&dpi= body=.docx -> JSON report (+ base64 docx in replace mode)
 //! POST /format-equations?preset= body=.docx -> JSON report (+ base64 docx when rewritten)
@@ -401,6 +403,27 @@ mod tests {
              Connection: close\r\n\
              \r\n\
              ok"
+        );
+    }
+
+    /// A handler's own headers reach the connection between the fixed ones and the blank line
+    /// that ends the head, so a client reads them as ordinary response headers.
+    #[test]
+    fn a_handler_header_reaches_the_wire_before_the_blank_line() {
+        let response = exchange(
+            b"POST /snippet?latex=x&form=inline HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
+        );
+        let text = String::from_utf8_lossy(&response);
+        let head_end = text.find("\r\n\r\n").expect("the head ends");
+        let (head, body) = text.split_at(head_end);
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+        assert!(
+            head.contains("\r\nX-MathType-Baseline-EMU: "),
+            "the handler's header is in the head: {head}"
+        );
+        assert!(
+            !body.trim_start_matches("\r\n").is_empty(),
+            "the docx body follows the blank line"
         );
     }
 
