@@ -39,6 +39,9 @@ MathType 的功能面与文档互通能力。
 | 模板面板 (template palette) | 手册 8.5.8 的面板，点一下插入带空槽的结构，排在工具条第二行 | `mt_edit::PaletteKind` |
 | 分类面板 (category palette) | 代数、导数、统计、矩阵、集合、三角、几何七个面板，与符号、模板面板同在工具条上各占一个按钮 | `mt_edit::category_palettes` |
 | 显式间距 (explicit space) | 作者插入的横向空格。宽度按 em 记，两个例外：零宽空格宽度为零，1 磅空格按全尺寸字号解析成一磅。MTEF 用 spacing 面的私有码位记宽度，U+EF01 为零宽，1 磅空格没有确认过的码位，与负数空格同一处理写出，读回成 thin | `mt_core::Space` |
+| 显示全部 (Show All) | 画布上把显式空格与对齐点画成标记的开关，空格用灰色、对齐点用红色，取手册工作区偏好的默认色。标记只在画布上出现，导出、保存与打印都不带 | `apps/mathtype/src/main.rs` 的 `display_marks`、`draw_show_all` |
+| 嵌套视图 (Show Nesting) | 画布上给每个槽位行画灰色凹陷背景的开关，用来确认光标落在哪一层嵌套。布局只报告行的几何，槽位里只有一个节点时没有行，不画背景。背景只在画布上出现，导出不带 | `apps/mathtype/src/main.rs` 的 `draw_nesting` |
+| 标尺 (ruler) | 画布顶部按磅、英寸、厘米、派卡标注刻度，零刻度在公式左缘，刻度随画布倍率缩放，内部一律以磅计 | `apps/mathtype/src/main.rs` 的 `RulerUnit`、`ruler_ticks` |
 | 转换器 (translator) | 公式树与某外部格式之间的双向映射 | `mt-tex` / `mt-mathml` / `mt-omml` / `mt-mtef` |
 | 嵌入对象 (embedded object) | Word/WPS/LibreOffice 文档中以对象形式存的公式，带可重新编辑的数据流。Linux 宿主上落成 MathType 对象（`Equation.DSMT4`，数据为 OLE 复合文件），双击由加载项接管 | `mt-mtef` |
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS、LibreOffice）|

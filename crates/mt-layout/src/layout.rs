@@ -144,14 +144,24 @@ impl<'a> Ctx<'a> {
             path: tracking.path.clone(),
             origin: (ox, oy),
             offsets: Vec::new(),
+            advances: Vec::new(),
+            width: 0.0,
+            height: 0.0,
+            depth: 0.0,
         });
         Some(rows.len() - 1)
     }
 
-    /// Fill in the insertion offsets of a row reserved by [`Ctx::begin_row`].
-    fn finish_row(&self, anchor: Option<usize>, offsets: Vec<f64>) {
+    /// Fill in the geometry of a row reserved by [`Ctx::begin_row`].
+    fn finish_row(&self, anchor: Option<usize>, shape: RowShape) {
         if let (Some(anchor), Some(tracking)) = (anchor, self.tracking.as_ref()) {
-            tracking.recorder.rows.borrow_mut()[anchor].offsets = offsets;
+            let mut rows = tracking.recorder.rows.borrow_mut();
+            let row = &mut rows[anchor];
+            row.offsets = shape.offsets;
+            row.advances = shape.advances;
+            row.width = shape.width;
+            row.height = shape.height;
+            row.depth = shape.depth;
         }
     }
 
@@ -201,6 +211,31 @@ pub struct RowAnchor {
     /// left edge, offset `i` is the x where item `i` starts, the last entry is the row's right
     /// edge. Offsets are relative to `origin.0`.
     pub offsets: Vec<f64>,
+    /// One entry per item: the advance the item takes, without the inter-atom spacing on either
+    /// side of it. An empty row has no items and so no advances.
+    ///
+    /// The insertion offsets of a row cut at its alignment points jump over the column gaps, so
+    /// the width of an item cannot be read back from them. This list carries it.
+    pub advances: Vec<f64>,
+    /// Width of the row's own box in points, relative to `origin.0`.
+    ///
+    /// An empty row takes it from the placeholder it draws, which its single insertion offset
+    /// does not cover.
+    pub width: f64,
+    /// Extent of the row above the baseline in points.
+    pub height: f64,
+    /// Extent of the row below the baseline in points.
+    pub depth: f64,
+}
+
+/// The geometry of one laid-out row, gathered while it is laid out and recorded when it is done.
+#[derive(Default)]
+struct RowShape {
+    offsets: Vec<f64>,
+    advances: Vec<f64>,
+    width: f64,
+    height: f64,
+    depth: f64,
 }
 
 /// Lay `math` out, using `metrics` for glyph shapes and `style` for sizes.
@@ -339,7 +374,16 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
         // single insertion point: the row's left edge. Reporting a second one would name caret
         // index `1`, which is outside the `0..=row.len()` the caret accepts.
         offsets.push(0.0);
-        ctx.finish_row(anchor, offsets);
+        ctx.finish_row(
+            anchor,
+            RowShape {
+                offsets,
+                width: laid.w,
+                height: laid.h,
+                depth: laid.d,
+                ..Default::default()
+            },
+        );
         return laid;
     }
     let mut atom_index = Vec::new();
@@ -356,6 +400,7 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
 
     let size = ctx.size();
     let mut items: Vec<Box> = Vec::with_capacity(row.len());
+    let mut advances: Vec<f64> = Vec::with_capacity(row.len());
     let mut pen = ox;
     let mut height = 0.0_f64;
     let mut depth = 0.0_f64;
@@ -393,6 +438,7 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
         offsets.push(pen - ox);
         let laid = layout_node(child, &ctx.slot(first + index), pen, oy);
         pen += laid.w;
+        advances.push(laid.w);
         height = height.max(laid.h);
         depth = depth.max(laid.d);
         // A superscript on the row clears the material its items put above the baseline; an accent
@@ -405,7 +451,16 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
     }
     let width = pen - ox;
     offsets.push(width);
-    ctx.finish_row(anchor, offsets);
+    ctx.finish_row(
+        anchor,
+        RowShape {
+            offsets,
+            advances,
+            width,
+            height,
+            depth,
+        },
+    );
     let mut laid = Laid::new(
         Box::HBox {
             items,
@@ -2441,6 +2496,9 @@ fn merged_line_anchor(
     origin: (f64, f64),
 ) -> RowAnchor {
     let mut offsets = vec![f64::NAN; row_len + 1];
+    let mut advances = vec![0.0; row_len];
+    let mut height = 0.0_f64;
+    let mut depth = 0.0_f64;
     for (start, len, x, anchor) in parts {
         for (index, carried) in anchor.offsets.iter().enumerate().take(*len) {
             if let Some(offset) = offsets.get_mut(start + index) {
@@ -2450,6 +2508,15 @@ fn merged_line_anchor(
         if let Some(offset) = offsets.get_mut(*start + *len) {
             *offset = x + anchor.offsets[*len] - origin.0;
         }
+        // A column's items keep their own advances: the gap between two columns belongs to
+        // neither of them.
+        for (index, advance) in anchor.advances.iter().enumerate().take(*len) {
+            if let Some(slot) = advances.get_mut(start + index) {
+                *slot = *advance;
+            }
+        }
+        height = height.max(anchor.height);
+        depth = depth.max(anchor.depth);
     }
     let mut last = 0.0;
     for offset in &mut offsets {
@@ -2463,6 +2530,10 @@ fn merged_line_anchor(
         path,
         origin,
         offsets,
+        advances,
+        width: last,
+        height,
+        depth,
     }
 }
 

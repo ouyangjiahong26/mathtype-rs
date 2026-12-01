@@ -302,3 +302,75 @@ fn a_line_split_at_its_alignment_point_keeps_one_caret_row() {
     close(line.offsets[1], 5.0);
     close(line.offsets[2], 10.0);
 }
+
+#[test]
+fn a_row_reports_each_items_own_advance() {
+    let math = Math::new(Node::row([
+        Node::variable('x'),
+        Node::symbol('+', Class::Bin),
+        Node::variable('n'),
+    ]));
+    let (boxes, anchors) = layout_with_anchors(&math, &ApproxMetrics, &style());
+    let root = anchor(&anchors, &Path::root());
+    assert_eq!(root.advances.len(), 3, "one advance per item");
+    // An advance is the item's own width: the inter-atom kerns stay out of it.
+    close(root.advances[0], 5.0);
+    close(root.advances[1], 7.8);
+    close(root.advances[2], 5.0);
+    close(root.width, boxes.width());
+    let spacing: f64 = root.advances.iter().sum();
+    assert!(
+        root.width > spacing,
+        "the medium kerns around the operator add to the row's width"
+    );
+}
+
+#[test]
+fn a_row_reports_the_extent_of_its_material() {
+    let math = Math::new(Node::row([Node::variable('x'), Node::variable('g')]));
+    let (boxes, anchors) = layout_with_anchors(&math, &ApproxMetrics, &style());
+    let root = anchor(&anchors, &Path::root());
+    close(root.height, boxes.height());
+    close(root.depth, boxes.depth());
+    // The x reaches no lower than the baseline, the g does.
+    assert!(root.depth > 0.0);
+}
+
+#[test]
+fn an_empty_row_reports_the_placeholder_extent() {
+    let math = Math::new(Node::row([Node::empty()]));
+    let (_, anchors) = layout_with_anchors(&math, &ApproxMetrics, &style());
+    let empty = anchor(&anchors, &Path::root().child(0));
+    close(empty.width, c::EMPTY_SLOT_WIDTH * 10.0);
+    close(empty.height, c::EMPTY_SLOT_HEIGHT * 10.0);
+    close(empty.depth, c::EMPTY_SLOT_DEPTH * 10.0);
+    assert!(empty.advances.is_empty(), "an empty row has no items");
+}
+
+#[test]
+fn a_split_line_keeps_item_advances_out_of_the_column_gap() {
+    let mut matrix = Matrix::empty(2, 1);
+    matrix.kind = MatrixKind::Aligned;
+    matrix.delims = Some((Delim::None, Delim::None));
+    for (r, (left, right)) in [('x', '1'), ('y', '2')].into_iter().enumerate() {
+        matrix.rows[r][0] = Node::row([
+            Node::variable(left),
+            Node::Align,
+            Node::symbol('=', Class::Rel),
+            Node::variable(right),
+        ]);
+    }
+    let math = Math::new(Node::Matrix(Box::new(matrix)));
+    let (_, anchors) = layout_with_anchors(&math, &ApproxMetrics, &style());
+
+    let line = anchor(&anchors, &Path::root().child(0));
+    assert_eq!(line.advances.len(), 4, "one advance per row item");
+    close(line.advances[0], 5.0);
+    close(line.advances[1], 0.0);
+    close(line.advances[2], 7.8);
+    close(line.advances[3], 5.0);
+    // The column gap between the alignment mark and the material after it is no item's advance.
+    let gap = line.offsets[2] - line.offsets[1];
+    close(gap, 10.0 - 5.0);
+    close(line.width, line.offsets.last().copied().unwrap_or(f64::NAN));
+}
