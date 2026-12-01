@@ -980,6 +980,44 @@ fn execute(job: Job) -> Result<(), String> {
 /// The category tab the editor opens on: Trig, a middle tab with neighbours on both sides.
 const DEFAULT_CATEGORY: usize = 5;
 
+/// The three display sizes of the toolbar (manual 6.9, 8.4.30): the same panels at three
+/// scales. The default tier keeps the enlarged cells the toolbar shipped with, so switching
+/// the size only changes what the user asks to change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DisplaySize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl DisplaySize {
+    /// The tiers in the order the View menu lists them.
+    const ALL: [DisplaySize; 3] = [DisplaySize::Small, DisplaySize::Medium, DisplaySize::Large];
+
+    fn label(self) -> &'static str {
+        match self {
+            DisplaySize::Small => "小",
+            DisplaySize::Medium => "中",
+            DisplaySize::Large => "大",
+        }
+    }
+
+    /// How far the palette cells, buttons and the gaps between them scale.
+    fn scale(self) -> f32 {
+        match self {
+            DisplaySize::Small => 0.75,
+            DisplaySize::Medium => 1.0,
+            DisplaySize::Large => 1.25,
+        }
+    }
+}
+
+/// One toolbar length at the given display size.
+fn scaled(value: f32, display: DisplaySize) -> f32 {
+    value * display.scale()
+}
+
 struct App {
     editor: Editor,
     metrics: FaceMetrics,
@@ -990,6 +1028,14 @@ struct App {
     preset_index: usize,
     /// Whether the style/library side panel is open; closed by default so the canvas has the room.
     show_side_panel: bool,
+    /// Whether the toolbar shows its two palette button rows.
+    show_symbol_row: bool,
+    show_template_row: bool,
+    /// Whether the toolbar shows the category tabs and the selected category's bar.
+    show_category_tabs: bool,
+    show_category_bar: bool,
+    /// How large the toolbar draws its palette cells and buttons.
+    display_size: DisplaySize,
     /// The formula library the side panel searches and inserts from.
     library: library::Library,
     /// Name the next library save will use.
@@ -1369,6 +1415,11 @@ impl App {
             presets,
             preset_index: 0,
             show_side_panel: false,
+            show_symbol_row: true,
+            show_template_row: true,
+            show_category_tabs: true,
+            show_category_bar: true,
+            display_size: DisplaySize::default(),
             library,
             library_name: String::new(),
             library_query: String::new(),
@@ -2321,47 +2372,66 @@ impl App {
     /// a strip of tabs naming the categories; under the selected tab, that category's entries as
     /// one large bar. A palette button opens its grid in a popup.
     fn draw_toolbar(&mut self, ui: &mut egui::Ui) {
+        let display = self.display_size;
         let mut report = PaletteReport::default();
         let (symbol_palettes, template_palettes) = split_palettes(palettes());
-        ui.horizontal_wrapped(|ui| {
-            for palette in symbol_palettes {
-                report.and(self.palette_popup(ui, palette));
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            for palette in template_palettes {
-                report.and(self.palette_popup(ui, palette));
-            }
-        });
-        ui.separator();
+        let mut button_rows = false;
+        if self.show_symbol_row {
+            ui.horizontal_wrapped(|ui| {
+                for palette in symbol_palettes {
+                    report.and(self.palette_popup(ui, palette, display));
+                }
+            });
+            button_rows = true;
+        }
+        if self.show_template_row {
+            ui.horizontal_wrapped(|ui| {
+                for palette in template_palettes {
+                    report.and(self.palette_popup(ui, palette, display));
+                }
+            });
+            button_rows = true;
+        }
+        if button_rows && (self.show_category_tabs || self.show_category_bar) {
+            ui.separator();
+        }
         // Tabs: Algebra, Derivs, Statistics, Matrices, Sets, Trig, Geometry, the seven
         // category palettes. The selected one is navy with white text.
-        ui.horizontal_wrapped(|ui| {
-            for (index, palette) in category_palettes().iter().enumerate() {
-                if mathtype_tab(ui, palette.name, self.category == index).clicked() {
-                    self.category = index;
+        if self.show_category_tabs {
+            ui.horizontal_wrapped(|ui| {
+                for (index, palette) in category_palettes().iter().enumerate() {
+                    if mathtype_tab(ui, palette.name, self.category == index).clicked() {
+                        self.category = index;
+                    }
                 }
-            }
-        });
-        let categories = category_palettes();
-        let category = &categories[self.category.min(categories.len() - 1)];
-        let category_rows = palette_rows(
-            std::slice::from_ref(category),
-            Pos2::ZERO,
-            ui.available_width(),
-            PALETTE_ROW_GAP,
-        );
-        let category_height = palette_rows_height(&category_rows);
-        let mut category_report = PaletteReport::default();
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), category_height + 4.0),
-            egui::Layout::left_to_right(egui::Align::Min),
-            |ui| {
-                category_report =
-                    draw_palette_rows(ui, &category_rows, &self.metrics, &self.textures);
-            },
-        );
-        report.and(category_report);
+            });
+        }
+        if self.show_category_bar {
+            let categories = category_palettes();
+            let category = &categories[self.category.min(categories.len() - 1)];
+            let category_rows = palette_rows(
+                std::slice::from_ref(category),
+                Pos2::ZERO,
+                ui.available_width(),
+                display,
+            );
+            let category_height = palette_rows_height(&category_rows);
+            let mut category_report = PaletteReport::default();
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), category_height + 4.0),
+                egui::Layout::left_to_right(egui::Align::Min),
+                |ui| {
+                    category_report = draw_palette_rows(
+                        ui,
+                        &category_rows,
+                        &self.metrics,
+                        &self.textures,
+                        display,
+                    );
+                },
+            );
+            report.and(category_report);
+        }
         // A palette entry under the pointer speaks in the status bar until the pointer leaves.
         self.hover_hint = report.hovered;
         if let Some(item) = report.chosen {
@@ -2371,9 +2441,14 @@ impl App {
 
     /// One palette button with its popup grid, reporting the entry chosen in it and the entry
     /// under the pointer.
-    fn palette_popup(&self, ui: &mut egui::Ui, palette: &Palette) -> PaletteReport {
+    fn palette_popup(
+        &self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        display: DisplaySize,
+    ) -> PaletteReport {
         let mut report = PaletteReport::default();
-        let response = palette_button(ui, palette, &self.metrics, &self.textures);
+        let response = palette_button(ui, palette, &self.metrics, &self.textures, display);
         if response.hovered() {
             report.hovered = Some(palette.name.to_owned());
         }
@@ -2383,14 +2458,9 @@ impl App {
         // the grid is open, so laying the grid out stays an open-only cost.
         let mut grid = PaletteReport::default();
         popup.show(|ui| {
-            let width = palette_popup_width(ui.ctx().content_rect().width());
-            let rows = palette_rows(
-                std::slice::from_ref(palette),
-                Pos2::ZERO,
-                width,
-                PALETTE_ROW_GAP,
-            );
-            grid = draw_palette_rows(ui, &rows, &self.metrics, &self.textures);
+            let width = palette_popup_width(ui.ctx().content_rect().width(), display);
+            let rows = palette_rows(std::slice::from_ref(palette), Pos2::ZERO, width, display);
+            grid = draw_palette_rows(ui, &rows, &self.metrics, &self.textures, display);
         });
         report.and(grid);
         report
@@ -3235,6 +3305,46 @@ impl eframe::App for App {
                     {
                         ui.close();
                     }
+                    ui.separator();
+                    for (shown, label, hint) in [
+                        (
+                            &mut self.show_symbol_row,
+                            "符号面板行",
+                            "工具栏第一行：符号面板按钮",
+                        ),
+                        (
+                            &mut self.show_template_row,
+                            "模板面板行",
+                            "工具栏第二行：模板面板按钮",
+                        ),
+                        (
+                            &mut self.show_category_tabs,
+                            "分类标签",
+                            "代数、导数等七个分类的标签条",
+                        ),
+                        (
+                            &mut self.show_category_bar,
+                            "分类条",
+                            "当前分类的条目条",
+                        ),
+                    ] {
+                        if ui.checkbox(shown, label).on_hover_text(hint).clicked() {
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    ui.menu_button("显示尺寸", |ui| {
+                        for size in DisplaySize::ALL {
+                            if ui
+                                .selectable_label(self.display_size == size, size.label())
+                                .on_hover_text("工具栏面板格子与面板按钮的大小")
+                                .clicked()
+                            {
+                                self.display_size = size;
+                                ui.close();
+                            }
+                        }
+                    });
                 });
                 ui.menu_button("格式", |ui| {
                     let current = self.editor.table_alignment();
@@ -3664,6 +3774,7 @@ fn palette_button(
     palette: &Palette,
     metrics: &FaceMetrics,
     textures: &std::cell::RefCell<GlyphTextureRegistry>,
+    display: DisplaySize,
 ) -> egui::Response {
     // Two entries side by side is what reads at this size; three would crowd.
     const SHOWN: usize = 2;
@@ -3675,11 +3786,13 @@ fn palette_button(
         .collect();
     let cell_widths: Vec<f32> = shown
         .iter()
-        .map(|item| palette_button_cell_width(ui, *item))
+        .map(|item| palette_button_cell_width(ui, *item, display))
         .collect();
-    let width = cell_widths.iter().sum::<f32>() + 8.0;
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, PALETTE_BUTTON_CELL), egui::Sense::click());
+    let width = cell_widths.iter().sum::<f32>() + scaled(8.0, display);
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, scaled(PALETTE_BUTTON_CELL, display)),
+        egui::Sense::click(),
+    );
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&response);
         let pressed = response.is_pointer_button_down_on();
@@ -3690,11 +3803,12 @@ fn palette_button(
         } else {
             paint_bevel(ui.painter(), rect, MT_LIGHT, MT_SHADOW);
         }
-        let mut left = rect.left() + 4.0;
+        let pad = scaled(4.0, display);
+        let mut left = rect.left() + pad;
         for (item, cell_width) in shown.iter().zip(&cell_widths) {
             let cell = egui::Rect::from_min_max(
-                Pos2::new(left, rect.top() + 3.0),
-                Pos2::new(left + cell_width, rect.bottom() - 3.0),
+                Pos2::new(left, rect.top() + scaled(3.0, display)),
+                Pos2::new(left + cell_width, rect.bottom() - scaled(3.0, display)),
             );
             left += cell_width;
             draw_palette_item(
@@ -3704,6 +3818,7 @@ fn palette_button(
                 metrics,
                 visuals.text_color(),
                 textures,
+                display,
             );
         }
     }
@@ -3713,25 +3828,24 @@ fn palette_button(
 /// Width a palette entry needs in a button preview. Glyphs and templates read at a fixed cell;
 /// a space or alignment entry is drawn as its text label, so its cell takes the label's width
 /// instead and neighbouring labels stay apart.
-fn palette_button_cell_width(ui: &egui::Ui, item: PaletteItem) -> f32 {
-    const LABEL_MARGIN: f32 = 8.0;
+fn palette_button_cell_width(ui: &egui::Ui, item: PaletteItem, display: DisplaySize) -> f32 {
     match item {
         PaletteItem::Space(_) | PaletteItem::Align => {
             let galley = ui.painter().layout_no_wrap(
                 item.label(),
-                space_label_font(),
+                space_label_font(display),
                 egui::Color32::PLACEHOLDER,
             );
-            galley.size().x + LABEL_MARGIN
+            galley.size().x + scaled(8.0, display)
         }
-        _ => PALETTE_BUTTON_CELL,
+        _ => scaled(PALETTE_BUTTON_CELL, display),
     }
 }
 
 /// The face and size a space entry's label is drawn and measured with, so its preview cell and
 /// the text inside it use the same metrics.
-fn space_label_font() -> FontId {
-    FontId::new(11.0, FontFamily::Proportional)
+fn space_label_font(display: DisplaySize) -> FontId {
+    FontId::new(scaled(11.0, display), FontFamily::Proportional)
 }
 
 fn draw_palette_item(
@@ -3741,6 +3855,7 @@ fn draw_palette_item(
     metrics: &FaceMetrics,
     color: egui::Color32,
     textures: &std::cell::RefCell<GlyphTextureRegistry>,
+    display: DisplaySize,
 ) {
     let center = cell.center();
     let math_font = |size: f64| FontId::new(size as f32, FontFamily::Name(MATH_FAMILY.into()));
@@ -3775,7 +3890,7 @@ fn draw_palette_item(
                 center,
                 Align2::CENTER_CENTER,
                 item.label(),
-                space_label_font(),
+                space_label_font(display),
                 color,
             );
         }
@@ -3804,10 +3919,10 @@ const PALETTE_POPUP_MARGIN: f32 = 16.0;
 
 /// Room a popup grid gets: its own width, capped to the window so a narrow window wraps the
 /// grid onto more lines instead of clipping it, and never below one entry.
-fn palette_popup_width(screen_width: f32) -> f32 {
-    PALETTE_POPUP_WIDTH
+fn palette_popup_width(screen_width: f32, display: DisplaySize) -> f32 {
+    scaled(PALETTE_POPUP_WIDTH, display)
         .min(screen_width - PALETTE_POPUP_MARGIN)
-        .max(PALETTE_SPACE_CELL.x)
+        .max(scaled(PALETTE_SPACE_CELL.x, display))
 }
 
 /// One palette's grid laid out for a popup: the entry cells and the height they take.
@@ -3838,10 +3953,10 @@ impl PaletteReport {
 }
 
 /// The cell one entry is drawn in.
-fn palette_cell_size(item: PaletteItem) -> egui::Vec2 {
+fn palette_cell_size(item: PaletteItem, display: DisplaySize) -> egui::Vec2 {
     match item {
-        PaletteItem::Space(_) | PaletteItem::Align => PALETTE_SPACE_CELL,
-        _ => PALETTE_CELL,
+        PaletteItem::Space(_) | PaletteItem::Align => PALETTE_SPACE_CELL * display.scale(),
+        _ => PALETTE_CELL * display.scale(),
     }
 }
 
@@ -3857,9 +3972,17 @@ fn palette_rows_height(rows: &[PaletteRow]) -> f32 {
 /// Lay the palettes out as rows stacked down from `origin.y`. Each row keeps the palette's name
 /// at the left and flows its entries, column by column, to the right of the name, wrapping at
 /// the available width. Wrapping happens between entries, so a row can be several lines tall.
-fn palette_rows(palettes: &[Palette], origin: Pos2, width: f32, row_gap: f32) -> Vec<PaletteRow> {
+fn palette_rows(
+    palettes: &[Palette],
+    origin: Pos2,
+    width: f32,
+    display: DisplaySize,
+) -> Vec<PaletteRow> {
     let left = origin.x;
     let right = origin.x + width;
+    let gap = scaled(PALETTE_GAP, display);
+    let group_gap = scaled(PALETTE_GROUP_GAP, display);
+    let row_gap = scaled(PALETTE_ROW_GAP, display);
     let mut top = origin.y;
     let mut rows = Vec::new();
     for palette in palettes {
@@ -3870,28 +3993,28 @@ fn palette_rows(palettes: &[Palette], origin: Pos2, width: f32, row_gap: f32) ->
         let mut line_start = true;
         for (column_index, column) in palette.columns.iter().enumerate() {
             for (item_index, item) in column.iter().enumerate() {
-                let size = palette_cell_size(*item);
-                let mut gap = if line_start {
+                let size = palette_cell_size(*item, display);
+                let mut step = if line_start {
                     0.0
                 } else if item_index == 0 && column_index > 0 {
-                    PALETTE_GROUP_GAP
+                    group_gap
                 } else {
-                    PALETTE_GAP
+                    gap
                 };
-                if !line_start && x + gap + size.x > right {
-                    y += line_height + PALETTE_GAP;
+                if !line_start && x + step + size.x > right {
+                    y += line_height + gap;
                     x = left;
                     line_height = 0.0;
-                    gap = 0.0;
+                    step = 0.0;
                 }
-                let rect = egui::Rect::from_min_size(Pos2::new(x + gap, y), size);
+                let rect = egui::Rect::from_min_size(Pos2::new(x + step, y), size);
                 cells.push((*item, rect));
                 x = rect.right();
                 line_start = false;
                 line_height = line_height.max(size.y);
             }
         }
-        let height = (y + line_height - top).max(PALETTE_CELL.y);
+        let height = (y + line_height - top).max(scaled(PALETTE_CELL.y, display));
         rows.push(PaletteRow { top, height, cells });
         top += height + row_gap;
     }
@@ -3905,6 +4028,7 @@ fn draw_palette_rows(
     rows: &[PaletteRow],
     metrics: &FaceMetrics,
     textures: &std::cell::RefCell<GlyphTextureRegistry>,
+    display: DisplaySize,
 ) -> PaletteReport {
     let origin = ui.cursor().min;
     let offset = origin.to_vec2();
@@ -3917,7 +4041,10 @@ fn draw_palette_rows(
         .fold(0.0f32, f32::max);
     let content_height = palette_rows_height(rows);
     ui.allocate_exact_size(
-        egui::vec2(content_width.max(PALETTE_CELL.x), content_height),
+        egui::vec2(
+            content_width.max(scaled(PALETTE_CELL.x, display)),
+            content_height,
+        ),
         Sense::hover(),
     );
     let theme = ui.visuals().clone();
@@ -3945,6 +4072,7 @@ fn draw_palette_rows(
                 metrics,
                 visuals.text_color(),
                 textures,
+                display,
             );
             if response.clicked() {
                 report.chosen = Some(*item);
@@ -5787,7 +5915,14 @@ mod tests {
                 if click.is_none() {
                     click = Some(ui.cursor().min + at.to_vec2());
                 }
-                chosen = chosen.or(draw_palette_rows(ui, rows, &metrics, &textures).chosen);
+                chosen = chosen.or(draw_palette_rows(
+                    ui,
+                    rows,
+                    &metrics,
+                    &textures,
+                    DisplaySize::Medium,
+                )
+                .chosen);
             });
             output.drop_without_applying_deltas();
         }
@@ -5796,14 +5931,14 @@ mod tests {
 
     #[test]
     fn clicking_a_palette_cell_reports_its_entry() {
-        let rows = palette_rows(palettes(), Pos2::ZERO, 900.0, PALETTE_ROW_GAP);
+        let rows = palette_rows(palettes(), Pos2::ZERO, 900.0, DisplaySize::Medium);
         let (wanted, cell) = rows[0].cells[0];
         assert_eq!(click_palette_block(&rows, cell.center()), Some(wanted));
     }
 
     #[test]
     fn category_rows_lay_out_like_the_constant_ones() {
-        let rows = palette_rows(category_palettes(), Pos2::ZERO, 900.0, PALETTE_ROW_GAP);
+        let rows = palette_rows(category_palettes(), Pos2::ZERO, 900.0, DisplaySize::Medium);
         assert_eq!(rows.len(), category_palettes().len());
         for (row, palette) in rows.iter().zip(category_palettes()) {
             assert_eq!(row_items(row), palette_items(palette));
@@ -5822,7 +5957,7 @@ mod tests {
             &category_palettes()[3..4],
             Pos2::ZERO,
             900.0,
-            PALETTE_ROW_GAP,
+            DisplaySize::Medium,
         );
         let (wanted, cell) = rows[0].cells[0];
         let area = palette_rows_height(&rows);
@@ -5853,8 +5988,14 @@ mod tests {
                         if click.is_none() {
                             click = Some(ui.cursor().min + cell.center().to_vec2());
                         }
-                        chosen =
-                            chosen.or(draw_palette_rows(ui, &rows, &metrics, &textures).chosen);
+                        chosen = chosen.or(draw_palette_rows(
+                            ui,
+                            &rows,
+                            &metrics,
+                            &textures,
+                            DisplaySize::Medium,
+                        )
+                        .chosen);
                     },
                 );
             });
@@ -5923,7 +6064,7 @@ mod tests {
     #[test]
     fn each_palette_gets_its_own_row_in_toolbar_order() {
         let origin = Pos2::new(10.0, 20.0);
-        let rows = palette_rows(palettes(), origin, 1600.0, PALETTE_ROW_GAP);
+        let rows = palette_rows(palettes(), origin, 1600.0, DisplaySize::Medium);
         assert_eq!(rows.len(), palettes().len());
         for (row, palette) in rows.iter().zip(palettes()) {
             assert_eq!(
@@ -5945,7 +6086,7 @@ mod tests {
     #[test]
     fn palette_cells_offer_a_large_click_target() {
         // Thin strokes are easy to miss; both dimensions need slack.
-        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, PALETTE_ROW_GAP);
+        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, DisplaySize::Medium);
         for row in &rows {
             for (item, rect) in &row.cells {
                 assert!(
@@ -5961,7 +6102,7 @@ mod tests {
     #[test]
     fn a_click_near_a_cell_edge_still_selects_it() {
         // The click target is the cell itself, so a corner of the cell picks the entry.
-        let rows = palette_rows(palettes(), Pos2::ZERO, 900.0, PALETTE_ROW_GAP);
+        let rows = palette_rows(palettes(), Pos2::ZERO, 900.0, DisplaySize::Medium);
         let (wanted, cell) = rows[0].cells[0];
         let near_edge = cell.min + egui::vec2(2.0, 2.0);
         assert_eq!(click_palette_block(&rows, near_edge), Some(wanted));
@@ -5976,7 +6117,7 @@ mod tests {
                 std::slice::from_ref(palette),
                 Pos2::ZERO,
                 PALETTE_POPUP_WIDTH,
-                PALETTE_ROW_GAP,
+                DisplaySize::Medium,
             );
             let mut tops: Vec<i32> = rows[0]
                 .cells
@@ -5996,15 +6137,66 @@ mod tests {
 
     #[test]
     fn a_narrow_window_shrinks_the_popup_instead_of_clipping_it() {
-        assert_eq!(palette_popup_width(1200.0), PALETTE_POPUP_WIDTH);
-        assert_eq!(palette_popup_width(900.0), PALETTE_POPUP_WIDTH);
-        assert_eq!(palette_popup_width(600.0), 600.0 - PALETTE_POPUP_MARGIN);
-        assert_eq!(palette_popup_width(40.0), PALETTE_SPACE_CELL.x);
+        assert_eq!(
+            palette_popup_width(1200.0, DisplaySize::Medium),
+            PALETTE_POPUP_WIDTH
+        );
+        assert_eq!(
+            palette_popup_width(900.0, DisplaySize::Medium),
+            PALETTE_POPUP_WIDTH
+        );
+        assert_eq!(
+            palette_popup_width(600.0, DisplaySize::Medium),
+            600.0 - PALETTE_POPUP_MARGIN
+        );
+        assert_eq!(
+            palette_popup_width(40.0, DisplaySize::Medium),
+            PALETTE_SPACE_CELL.x
+        );
+    }
+
+    #[test]
+    fn the_display_sizes_scale_cells_spaces_and_buttons_by_one_factor() {
+        assert_eq!(DisplaySize::default(), DisplaySize::Medium);
+        assert_eq!(DisplaySize::ALL.map(DisplaySize::label), ["小", "中", "大"]);
+        let cell = |display: DisplaySize| palette_cell_size(PaletteItem::symbol('x'), display);
+        let space = |display: DisplaySize| palette_cell_size(PaletteItem::Align, display);
+        let button = |display: DisplaySize| scaled(PALETTE_BUTTON_CELL, display);
+        // The default tier is exactly the size the toolbar shipped with.
+        assert_eq!(cell(DisplaySize::Medium), PALETTE_CELL);
+        assert_eq!(space(DisplaySize::Medium), PALETTE_SPACE_CELL);
+        assert_eq!(button(DisplaySize::Medium), PALETTE_BUTTON_CELL);
+        for pair in DisplaySize::ALL.windows(2) {
+            let [smaller, larger] = pair else {
+                unreachable!("windows of two");
+            };
+            assert!(cell(*smaller).x < cell(*larger).x);
+            assert!(cell(*smaller).y < cell(*larger).y);
+            assert!(space(*smaller).x < space(*larger).x);
+            assert!(space(*smaller).y < space(*larger).y);
+            assert!(button(*smaller) < button(*larger));
+        }
+        let scale = DisplaySize::Large.scale();
+        assert_eq!(cell(DisplaySize::Large), PALETTE_CELL * scale);
+        assert_eq!(space(DisplaySize::Large), PALETTE_SPACE_CELL * scale);
+        assert_eq!(button(DisplaySize::Large), PALETTE_BUTTON_CELL * scale);
+    }
+
+    #[test]
+    fn the_popup_grows_with_the_display_size() {
+        assert_eq!(
+            palette_popup_width(2000.0, DisplaySize::Small),
+            PALETTE_POPUP_WIDTH * DisplaySize::Small.scale()
+        );
+        assert_eq!(
+            palette_popup_width(2000.0, DisplaySize::Large),
+            PALETTE_POPUP_WIDTH * DisplaySize::Large.scale()
+        );
     }
 
     #[test]
     fn a_wide_row_keeps_its_entries_on_one_line() {
-        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, PALETTE_ROW_GAP);
+        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, DisplaySize::Medium);
         for (index, row) in rows.iter().enumerate() {
             assert!(
                 row.cells.iter().all(|(_, rect)| rect.top() == row.top),
@@ -6019,7 +6211,7 @@ mod tests {
     fn a_narrow_row_wraps_inside_the_available_width() {
         let origin = Pos2::new(4.0, 6.0);
         let width = 180.0;
-        let rows = palette_rows(palettes(), origin, width, PALETTE_ROW_GAP);
+        let rows = palette_rows(palettes(), origin, width, DisplaySize::Medium);
         let row = rows.first().expect("a row");
         assert!(row.height > PALETTE_CELL.y, "宽度不足时应折行");
         for (item, rect) in &row.cells {
@@ -6035,7 +6227,7 @@ mod tests {
 
     #[test]
     fn space_entries_get_a_wider_cell() {
-        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, PALETTE_ROW_GAP);
+        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, DisplaySize::Medium);
         let mut saw_space = false;
         for row in &rows {
             for (item, rect) in &row.cells {
@@ -6054,7 +6246,7 @@ mod tests {
     #[test]
     fn a_row_reports_the_height_its_entries_use() {
         let origin = Pos2::ZERO;
-        let rows = palette_rows(palettes(), origin, 700.0, PALETTE_ROW_GAP);
+        let rows = palette_rows(palettes(), origin, 700.0, DisplaySize::Medium);
         for row in &rows {
             let bottom = row
                 .cells
@@ -6067,7 +6259,7 @@ mod tests {
 
     #[test]
     fn row_entries_start_at_the_row_origin() {
-        let rows = palette_rows(palettes(), Pos2::new(4.0, 6.0), 900.0, PALETTE_ROW_GAP);
+        let rows = palette_rows(palettes(), Pos2::new(4.0, 6.0), 900.0, DisplaySize::Medium);
         for row in &rows {
             for (_, rect) in &row.cells {
                 assert!(rect.left() >= 4.0, "条目压到行起点左侧");
@@ -6198,6 +6390,11 @@ mod test_support {
             presets,
             preset_index: 0,
             show_side_panel: false,
+            show_symbol_row: true,
+            show_template_row: true,
+            show_category_tabs: true,
+            show_category_bar: true,
+            display_size: DisplaySize::default(),
             library: library::Library {
                 path: library::default_path(),
                 ..Default::default()
@@ -6256,6 +6453,29 @@ mod test_support {
         shapes.iter().find_map(|clipped| find(&clipped.shape, text))
     }
 
+    /// The first rectangle filled with `color` at or below `top`, found by walking the painted
+    /// shapes.
+    pub(super) fn rect_with_fill(
+        shapes: &[egui::epaint::ClippedShape],
+        color: Color32,
+        top: f32,
+    ) -> Option<Rect> {
+        fn find(shape: &egui::epaint::Shape, color: Color32, top: f32) -> Option<Rect> {
+            match shape {
+                egui::epaint::Shape::Rect(rect) if rect.fill == color && rect.rect.top() >= top => {
+                    Some(rect.rect)
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().find_map(|shape| find(shape, color, top))
+                }
+                _ => None,
+            }
+        }
+        shapes
+            .iter()
+            .find_map(|clipped| find(&clipped.shape, color, top))
+    }
+
     /// The centre of the label `text` painted at or below `top`, for labels that appear both in
     /// the panels above and in the bar along the bottom.
     pub(super) fn label_center_below(
@@ -6297,7 +6517,9 @@ mod test_support {
 /// the pointer fed synthetic presses and releases.
 #[cfg(test)]
 mod toolbar_tests {
-    use super::test_support::{headless_app, headless_context, label_center, widget_rect};
+    use super::test_support::{
+        headless_app, headless_context, label_center, rect_with_fill, widget_rect,
+    };
     use super::*;
 
     /// Run one frame of the define dialog.
@@ -6489,6 +6711,90 @@ mod toolbar_tests {
         })
     }
 
+    /// Every palette button painted in the last frame, at the given display size.
+    fn palette_buttons(ctx: &egui::Context, display: DisplaySize) -> Vec<Rect> {
+        let height = scaled(PALETTE_BUTTON_CELL, display);
+        ctx.viewport(|v| {
+            v.this_pass
+                .widgets
+                .layers()
+                .filter(|(layer, _)| layer.order == egui::Order::Background)
+                .flat_map(|(_, widgets)| widgets)
+                .map(|widget| widget.rect)
+                // The wrapped rows register themselves full-width at the same height.
+                // Buttons are far narrower than the 900 px window.
+                .filter(|rect| rect.height() == height && rect.width() < 450.0)
+                .collect()
+        })
+    }
+
+    /// Every widget of exactly `size` on `order`'s layer.
+    fn widgets_of_size(ctx: &egui::Context, size: egui::Vec2, order: egui::Order) -> Vec<Rect> {
+        ctx.viewport(|v| {
+            v.this_pass
+                .widgets
+                .layers()
+                .filter(|(layer, _)| layer.order == order)
+                .flat_map(|(_, widgets)| widgets)
+                .map(|widget| widget.rect)
+                .filter(|rect| rect.size() == size)
+                .collect()
+        })
+    }
+
+    /// The topmost, then leftmost widget of exactly `size` on `order`'s layer.
+    fn first_widget(ctx: &egui::Context, size: egui::Vec2, order: egui::Order) -> Option<Rect> {
+        widgets_of_size(ctx, size, order)
+            .into_iter()
+            .min_by(|a, b| {
+                (a.top(), a.left())
+                    .partial_cmp(&(b.top(), b.left()))
+                    .expect("layout coordinates compare")
+            })
+    }
+
+    /// The button the toolbar draws first: topmost, then leftmost.
+    fn first_palette_button(ctx: &egui::Context, display: DisplaySize) -> Rect {
+        palette_buttons(ctx, display)
+            .into_iter()
+            .min_by(|a, b| {
+                (a.top(), a.left())
+                    .partial_cmp(&(b.top(), b.left()))
+                    .expect("layout coordinates compare")
+            })
+            .expect("工具栏画出面板按钮")
+    }
+
+    /// One frame of the whole window at `screen`, answering the shapes it painted.
+    fn app_shapes(
+        ctx: &egui::Context,
+        app: &mut App,
+        screen: egui::Vec2,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+            ..Default::default()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let output = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    /// One frame of the whole window, answering the white canvas sheet under the toolbar.
+    fn canvas_paper(ctx: &egui::Context, app: &mut App) -> Rect {
+        let shapes = app_shapes(ctx, app, egui::vec2(900.0, 600.0));
+        rect_with_fill(&shapes, MT_PAPER, 0.0).expect("画布的纸面")
+    }
+
+    fn settled_canvas(ctx: &egui::Context, app: &mut App) -> Rect {
+        for _ in 0..4 {
+            canvas_paper(ctx, app);
+        }
+        canvas_paper(ctx, app)
+    }
+
     /// The rectangles of every text shape whose content matches `keep`, wherever they were
     /// painted in the frame.
     fn text_rects(
@@ -6618,6 +6924,154 @@ mod toolbar_tests {
             "the opened grid must be the spacing palette's"
         );
     }
+
+    #[test]
+    fn each_view_toggle_hides_only_its_own_block() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        assert_eq!(
+            palette_buttons(&ctx, DisplaySize::Medium).len(),
+            17,
+            "两个面板行共 17 个按钮"
+        );
+
+        app.show_symbol_row = false;
+        settle(&ctx, &mut app);
+        assert_eq!(
+            palette_buttons(&ctx, DisplaySize::Medium).len(),
+            7,
+            "隐藏符号面板行后只剩模板行"
+        );
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert!(label_center(&shapes, "代数").is_some(), "分类标签还在");
+        assert!(
+            widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_some(),
+            "分类条还在"
+        );
+
+        app.show_symbol_row = true;
+        app.show_template_row = false;
+        settle(&ctx, &mut app);
+        assert_eq!(
+            palette_buttons(&ctx, DisplaySize::Medium).len(),
+            10,
+            "隐藏模板面板行后只剩符号行"
+        );
+
+        app.show_template_row = true;
+        app.show_category_tabs = false;
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert!(label_center(&shapes, "代数").is_none(), "分类标签隐藏");
+        assert!(
+            widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_some(),
+            "分类条仍显示当前分类"
+        );
+
+        app.show_category_tabs = true;
+        app.show_category_bar = false;
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        let tab = label_center(&shapes, "代数").expect("分类标签还在");
+        assert!(
+            widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_none(),
+            "分类条隐藏"
+        );
+        click(&ctx, &mut app, tab);
+        assert_eq!(app.category, 0, "分类条隐藏时分类标签仍能切换分类");
+    }
+
+    #[test]
+    fn hiding_every_toolbar_block_leaves_no_widgets() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.show_symbol_row = false;
+        app.show_template_row = false;
+        app.show_category_tabs = false;
+        app.show_category_bar = false;
+        settle(&ctx, &mut app);
+        assert!(palette_buttons(&ctx, DisplaySize::Medium).is_empty());
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert!(label_center(&shapes, "代数").is_none());
+        assert!(widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_none());
+    }
+
+    #[test]
+    fn hiding_the_toolbar_blocks_gives_their_height_to_the_canvas() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let full = settled_canvas(&ctx, &mut app);
+        app.show_symbol_row = false;
+        app.show_template_row = false;
+        app.show_category_tabs = false;
+        app.show_category_bar = false;
+        let hidden = settled_canvas(&ctx, &mut app);
+        assert!(
+            hidden.top() < full.top(),
+            "工具栏变矮后画布上移：{full:?} 到 {hidden:?}"
+        );
+        assert!(
+            hidden.height() > full.height(),
+            "画布拿到腾出的高度：{full:?} 到 {hidden:?}"
+        );
+    }
+
+    #[test]
+    fn a_larger_display_size_scales_the_toolbar_and_its_grids() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.display_size = DisplaySize::Large;
+        settle(&ctx, &mut app);
+        let button_height = scaled(PALETTE_BUTTON_CELL, DisplaySize::Large);
+        let buttons = palette_buttons(&ctx, DisplaySize::Large);
+        assert_eq!(buttons.len(), 17, "大档仍画出两个面板行的全部按钮");
+        assert!(buttons.iter().all(|rect| rect.height() == button_height));
+        let cell = palette_cell_size(PaletteItem::symbol('x'), DisplaySize::Large);
+        let category_cell =
+            first_widget(&ctx, cell, egui::Order::Background).expect("分类条格子用大档");
+        assert!(category_cell.right() <= 900.0, "分类条格子没有超出窗口");
+
+        let button = first_palette_button(&ctx, DisplaySize::Large);
+        click(&ctx, &mut app, button.center());
+        assert!(egui::Popup::is_any_open(&ctx), "大档下面板按钮仍能打开网格");
+        frame(&ctx, &mut app, vec![]);
+        let grid_cell =
+            first_widget(&ctx, cell, egui::Order::Foreground).expect("弹窗网格格子用大档");
+        click(&ctx, &mut app, grid_cell.center());
+        let body = &app.editor.math().body;
+        assert!(
+            matches!(body, mt_core::Node::Row(row)
+                if matches!(row.as_slice(), [mt_core::Node::Char(c)] if c.ch == '\u{2264}')),
+            "大档下网格条目仍可点入：{body:?}"
+        );
+    }
+
+    #[test]
+    fn the_large_size_fits_the_default_window() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.display_size = DisplaySize::Large;
+        let screen = egui::vec2(900.0, 560.0);
+        let screen_rect = Rect::from_min_size(Pos2::ZERO, screen);
+        for _ in 0..4 {
+            app_shapes(&ctx, &mut app, screen);
+        }
+        app_shapes(&ctx, &mut app, screen);
+        let buttons = palette_buttons(&ctx, DisplaySize::Large);
+        assert_eq!(buttons.len(), 17);
+        assert!(
+            buttons.iter().all(|rect| screen_rect.contains_rect(*rect)),
+            "大档下面板按钮完整落在默认窗口内"
+        );
+        let cell = palette_cell_size(PaletteItem::symbol('x'), DisplaySize::Large);
+        let cells = widgets_of_size(&ctx, cell, egui::Order::Background);
+        assert!(!cells.is_empty(), "分类条画出了格子");
+        assert!(
+            cells.iter().all(|rect| screen_rect.contains_rect(*rect)),
+            "大档下分类条格子完整落在默认窗口内"
+        );
+    }
 }
 
 /// The status bar as a user drives it: the bar laid out frame by frame on a headless context,
@@ -6625,7 +7079,8 @@ mod toolbar_tests {
 #[cfg(test)]
 mod status_bar_tests {
     use super::test_support::{
-        headless_app, headless_context, label_center, label_center_below, widget_rect,
+        headless_app, headless_context, label_center, label_center_below, rect_with_fill,
+        widget_rect,
     };
     use super::*;
 
@@ -6748,29 +7203,6 @@ mod status_bar_tests {
         let mut frame = eframe::Frame::_new_kittest();
         let output = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
         finish(output)
-    }
-
-    /// The first rectangle filled with `color` at or below `top`, found by walking the painted
-    /// shapes.
-    fn rect_with_fill(
-        shapes: &[egui::epaint::ClippedShape],
-        color: Color32,
-        top: f32,
-    ) -> Option<Rect> {
-        fn find(shape: &egui::epaint::Shape, color: Color32, top: f32) -> Option<Rect> {
-            match shape {
-                egui::epaint::Shape::Rect(rect) if rect.fill == color && rect.rect.top() >= top => {
-                    Some(rect.rect)
-                }
-                egui::epaint::Shape::Vec(shapes) => {
-                    shapes.iter().find_map(|shape| find(shape, color, top))
-                }
-                _ => None,
-            }
-        }
-        shapes
-            .iter()
-            .find_map(|clipped| find(&clipped.shape, color, top))
     }
 
     /// The first text shape whose galley starts with `prefix`.
