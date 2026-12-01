@@ -78,6 +78,25 @@ test:
   script:
     - cargo test --workspace --no-fail-fast
 
+# 面板希腊字母的字形对照图：同一字母经面板与键入两条路径各画一次，并附字体报告。
+# 本仓库没有浏览器可访问的预览环境，这张图与测试是产品验证的证据，见
+# docs/agents/issue-tracker.md 的产品验证一节。字体槽缺失时图为回退字形的结果，
+# font-report.txt 可判断证据强度。
+visual:palette:
+  stage: test
+  extends: .linux
+  needs: []
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - cargo run -q -p mathtype-rs -- palette-sheet target/visual
+  artifacts:
+    name: palette-sheet
+    paths:
+      - target/visual/
+    expire_in: 7 days
+    when: always
+
 # LibreOffice 加载项的纯逻辑测试。镜像用完整发行版（自带 git，
 # default.before_script 的 MR 合入步骤需要它）；UNO 测试需要 soffice 与
 # python3-uno，这个镜像里没有，它们在测试内部显式跳过（补包见 ci/README.md）。

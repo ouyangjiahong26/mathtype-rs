@@ -49,6 +49,16 @@ mathtype-rs --font-report
 
 字体运行时加载的设计取舍见 [ADR 0004](adr/0004-euclid-fonts-at-runtime.md)。
 
+## 面板字形对照
+
+```bash
+mathtype-rs palette-sheet target/visual
+```
+
+为希腊网格与统计面板的每个希腊字母写一张 PNG，文件名是码点（如 `U+03B1.png`）。一张图一行，依次是面板条目插入的字符、一个 quad 空格、手动键入的同一字符。两条路径应当画出同一字形。同目录另写 `README.txt` 与 `font-report.txt`，后者说明这份图用了哪些字面。输出目录里本命令写过的同名文件（`U+*.png`、`README.txt`、`font-report.txt`）会先被清掉，面板里删掉的字不留下旧图，其他文件不动。字体槽缺失或被替身填充时，图中的字形已回退 Latin Modern Math，只能作形状参考。
+
+MR 管线的 `visual:palette` 作业跑这条命令，把 PNG 与字体报告存进作业 artifacts。本仓库的产品验证方式见 [agents/issue-tracker.md](agents/issue-tracker.md) 的产品验证一节。
+
 ## 文档级批处理
 
 ```bash

@@ -1,0 +1,136 @@
+//! The palette sheet: one picture per Greek letter the panels offer, with the panel's entry and
+//! the same letter typed at the keyboard drawn side by side.
+//!
+//! The two insertion paths reach the canvas through different code, so a row holding both shows
+//! whether they draw the same face. The sheet is a review aid rather than a check: nothing here
+//! asserts that the two paths agree.
+
+use mt_core::{Char, Class, Font, Math, Node, Path, Space};
+use mt_edit::{Editor, PaletteItem, category_palettes, palettes};
+
+/// The panels whose Greek letters the sheet covers.
+const GREEK_PANELS: [&str; 2] = ["希腊字母", "统计"];
+
+/// Whether `ch` is a Greek letter the panels offer.
+///
+/// The hook theta `ϑ` counts as one: it sits in the Greek grid next to the letters.
+fn is_greek_letter(ch: char) -> bool {
+    matches!(ch as u32, 0x0391..=0x03A9 | 0x03B1..=0x03C9 | 0x03D1)
+}
+
+/// The Greek letters the panels offer, in panel order, once each.
+///
+/// The statistics palette repeats σ, μ and ρ from the Greek grid, so a letter reached twice keeps
+/// its first entry.
+fn greek_entries() -> Vec<(char, Class, Font)> {
+    let mut entries: Vec<(char, Class, Font)> = Vec::new();
+    for palette in palettes().iter().chain(category_palettes().iter()) {
+        if !GREEK_PANELS.contains(&palette.name) {
+            continue;
+        }
+        for column in palette.columns {
+            for item in *column {
+                let PaletteItem::Symbol { ch, class, font } = item else {
+                    continue;
+                };
+                if is_greek_letter(*ch) && !entries.iter().any(|(seen, ..)| seen == ch) {
+                    entries.push((*ch, *class, *font));
+                }
+            }
+        }
+    }
+    entries
+}
+
+/// `mathtype-rs palette-sheet <outdir>`: one PNG per Greek letter, with the panel entry, a quad
+/// space and the same letter typed at the keyboard in one row, plus `README.txt` and
+/// `font-report.txt`.
+pub(crate) fn run(args: &[String]) -> Result<(), String> {
+    let outdir = match args {
+        [outdir] if !outdir.starts_with("--") => std::path::PathBuf::from(outdir),
+        _ => return Err("usage: mathtype-rs palette-sheet <outdir>".to_owned()),
+    };
+    std::fs::create_dir_all(&outdir)
+        .map_err(|error| format!("cannot create {}: {error}", outdir.display()))?;
+    clear_previous_sheet(&outdir)?;
+    let style = mt_layout::LayoutStyle::display(18.0);
+    let entries = greek_entries();
+    for (ch, class, font) in &entries {
+        let mut typed = Editor::new();
+        typed.insert_char(*ch);
+        let typed_node = match typed.math().node_at(&Path::root()) {
+            Some(Node::Row(row)) => row.first().cloned(),
+            _ => None,
+        }
+        .ok_or_else(|| format!("typing {ch} inserted no character"))?;
+        let math = Math::new(Node::row([
+            Node::Char(Char {
+                ch: *ch,
+                class: *class,
+                font: *font,
+            }),
+            Node::Space(Space::Quad),
+            typed_node,
+        ]));
+        let png =
+            crate::write_math_with_style(&math, crate::Format::Png, &style, 3.0, crate::BLACK_INK)?;
+        let path = outdir.join(format!("U+{:04X}.png", *ch as u32));
+        std::fs::write(&path, png)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    }
+    let readme = outdir.join("README.txt");
+    std::fs::write(&readme, README)
+        .map_err(|error| format!("cannot write {}: {error}", readme.display()))?;
+    let report = outdir.join("font-report.txt");
+    std::fs::write(
+        &report,
+        mt_render::metrics::Faces::load().report().to_string(),
+    )
+    .map_err(|error| format!("cannot write {}: {error}", report.display()))?;
+    println!(
+        "{} Greek letters written to {}",
+        entries.len(),
+        outdir.display()
+    );
+    Ok(())
+}
+
+/// Remove the files a previous run wrote, so a picture the panels no longer offer does not linger
+/// in the directory.
+///
+/// Only the names this command writes are removed. Another file in the directory is left alone.
+fn clear_previous_sheet(outdir: &std::path::Path) -> Result<(), String> {
+    let entries = std::fs::read_dir(outdir)
+        .map_err(|error| format!("cannot read {}: {error}", outdir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("cannot read {}: {error}", outdir.display()))?;
+        let path = entry.path();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let written = (name.starts_with("U+") && name.ends_with(".png"))
+            || name == "README.txt"
+            || name == "font-report.txt";
+        if written {
+            std::fs::remove_file(&path)
+                .map_err(|error| format!("cannot remove {}: {error}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// What the sheet's files hold, in the terms a reviewer reads it in.
+const README: &str = "\
+面板希腊字母字形表
+
+每个希腊字母一张图，文件名是字符的码点，例如 U+03B1.png。
+
+图中一行三段：面板条目插入的字符，一个 quad 空格，手动键入的同一字符。两条
+路径应当画出同一字形。字形不同时，两段会明显不同。
+
+目录里本命令写过的同名文件（U+*.png、README.txt、font-report.txt）会先被清掉，面板里删掉的字不留下旧图，其他文件不动。
+
+字体来源见同目录 font-report.txt。标为替代或缺失的字体槽会让字形回退到
+Latin Modern Math，此时图中无法体现字面差异，这份表只能作形状参考。
+";
