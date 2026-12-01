@@ -670,13 +670,14 @@ mod tests {
     }
 
     #[test]
-    fn the_default_preset_keeps_the_engine_values() {
+    fn the_default_preset_scales_the_customary_ratios_to_the_engine_full_size() {
         let preset = &builtins()[0];
-        assert_eq!(preset.sizes.full, 18.0);
+        assert_eq!(preset.sizes.full, PresetSizes::default().full);
+        assert_eq!(preset.sizes.text, PresetSizes::default().text);
         assert_eq!(preset.spaces, Spacing::default());
         assert_eq!(preset.styles, StyleFonts::default());
         let style = preset.layout_style();
-        assert_eq!(style.size, 18.0);
+        assert_eq!(style.size, 12.0);
         assert!((style.script_scale - 0.7).abs() < 1e-12);
         assert!((style.script_script_scale - 0.5).abs() < 1e-12);
     }
