@@ -9,21 +9,21 @@ use mt_core::{Char, Class, Font, Math, Node, Path, Space};
 use mt_edit::{Editor, PaletteItem, category_palettes, palettes};
 
 /// The panels whose Greek letters the sheet covers. The lowercase and uppercase panels hold the
-/// grid; the statistics palette repeats three of them.
-const GREEK_PANELS: [&str; 3] = ["小写希腊", "大写希腊", "统计"];
+/// grid; the statistics and trigonometry palettes repeat letters from it.
+const GREEK_PANELS: [&str; 4] = ["小写希腊", "大写希腊", "统计", "三角"];
 
 /// Whether `ch` is a Greek letter the panels offer.
 ///
 /// The hook theta `ϑ` counts as one: it sits in the lowercase grid next to the letters. The
 /// hook upsilon `ϒ` the uppercase grid offers has no other spelling, so it counts too.
 fn is_greek_letter(ch: char) -> bool {
-    matches!(ch as u32, 0x0391..=0x03A9 | 0x03B1..=0x03C9 | 0x03D1 | 0x03D2)
+    matches!(ch as u32, 0x0391..=0x03A9 | 0x03B1..=0x03C9 | 0x03D1 | 0x03D2 | 0x03D5 | 0x03D6)
 }
 
 /// The Greek letters the panels offer, in panel order, once each.
 ///
-/// The statistics palette repeats σ, μ and ρ from the Greek grid, so a letter reached twice keeps
-/// its first entry.
+/// The statistics palette repeats σ, μ and ρ from the Greek grid and the trigonometry palette
+/// repeats π, so a letter reached twice keeps its first entry.
 fn greek_entries() -> Vec<(char, Class, Font)> {
     let mut entries: Vec<(char, Class, Font)> = Vec::new();
     for palette in palettes().iter().chain(category_palettes().iter()) {

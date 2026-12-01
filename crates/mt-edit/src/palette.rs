@@ -56,15 +56,6 @@ impl PaletteItem {
         }
     }
 
-    /// A symbol drawn from the Greek/symbol face.
-    pub const fn greek(ch: char) -> Self {
-        PaletteItem::Symbol {
-            ch,
-            class: class_of_char(ch),
-            font: Font::Symbol,
-        }
-    }
-
     /// A short human-readable description, used as the tooltip.
     pub fn label(self) -> String {
         match self {
@@ -396,42 +387,42 @@ static PALETTES: [Palette; 17] = [
         kind: PaletteKind::Symbols,
         columns: &[
             &[
-                PaletteItem::greek('\u{03B1}'),
-                PaletteItem::greek('\u{03B2}'),
-                PaletteItem::greek('\u{03C7}'),
-                PaletteItem::greek('\u{03B4}'),
-                PaletteItem::greek('\u{03B5}'),
-                PaletteItem::greek('\u{03D5}'),
+                PaletteItem::variable('\u{03B1}'),
+                PaletteItem::variable('\u{03B2}'),
+                PaletteItem::variable('\u{03C7}'),
+                PaletteItem::variable('\u{03B4}'),
+                PaletteItem::variable('\u{03B5}'),
+                PaletteItem::variable('\u{03D5}'),
             ],
             &[
-                PaletteItem::greek('\u{03C6}'),
-                PaletteItem::greek('\u{03B3}'),
-                PaletteItem::greek('\u{03B7}'),
-                PaletteItem::greek('\u{03B9}'),
-                PaletteItem::greek('\u{03BA}'),
-                PaletteItem::greek('\u{03BB}'),
+                PaletteItem::variable('\u{03C6}'),
+                PaletteItem::variable('\u{03B3}'),
+                PaletteItem::variable('\u{03B7}'),
+                PaletteItem::variable('\u{03B9}'),
+                PaletteItem::variable('\u{03BA}'),
+                PaletteItem::variable('\u{03BB}'),
             ],
             &[
-                PaletteItem::greek('\u{03BC}'),
-                PaletteItem::greek('\u{03BD}'),
-                PaletteItem::greek('\u{03BF}'),
-                PaletteItem::greek('\u{03C0}'),
-                PaletteItem::greek('\u{03D6}'),
-                PaletteItem::greek('\u{03B8}'),
+                PaletteItem::variable('\u{03BC}'),
+                PaletteItem::variable('\u{03BD}'),
+                PaletteItem::variable('\u{03BF}'),
+                PaletteItem::variable('\u{03C0}'),
+                PaletteItem::variable('\u{03D6}'),
+                PaletteItem::variable('\u{03B8}'),
             ],
             &[
-                PaletteItem::greek('\u{03D1}'),
-                PaletteItem::greek('\u{03C1}'),
-                PaletteItem::greek('\u{03C3}'),
-                PaletteItem::greek('\u{03C2}'),
-                PaletteItem::greek('\u{03C4}'),
-                PaletteItem::greek('\u{03C5}'),
+                PaletteItem::variable('\u{03D1}'),
+                PaletteItem::variable('\u{03C1}'),
+                PaletteItem::variable('\u{03C3}'),
+                PaletteItem::variable('\u{03C2}'),
+                PaletteItem::variable('\u{03C4}'),
+                PaletteItem::variable('\u{03C5}'),
             ],
             &[
-                PaletteItem::greek('\u{03C9}'),
-                PaletteItem::greek('\u{03BE}'),
-                PaletteItem::greek('\u{03C8}'),
-                PaletteItem::greek('\u{03B6}'),
+                PaletteItem::variable('\u{03C9}'),
+                PaletteItem::variable('\u{03BE}'),
+                PaletteItem::variable('\u{03C8}'),
+                PaletteItem::variable('\u{03B6}'),
             ],
         ],
     },
@@ -442,37 +433,37 @@ static PALETTES: [Palette; 17] = [
         kind: PaletteKind::Symbols,
         columns: &[
             &[
-                PaletteItem::greek('\u{0391}'),
-                PaletteItem::greek('\u{0392}'),
-                PaletteItem::greek('\u{03A7}'),
-                PaletteItem::greek('\u{0394}'),
-                PaletteItem::greek('\u{0395}'),
-                PaletteItem::greek('\u{03A6}'),
+                PaletteItem::variable('\u{0391}'),
+                PaletteItem::variable('\u{0392}'),
+                PaletteItem::variable('\u{03A7}'),
+                PaletteItem::variable('\u{0394}'),
+                PaletteItem::variable('\u{0395}'),
+                PaletteItem::variable('\u{03A6}'),
             ],
             &[
-                PaletteItem::greek('\u{0393}'),
-                PaletteItem::greek('\u{0397}'),
-                PaletteItem::greek('\u{0399}'),
-                PaletteItem::greek('\u{039A}'),
-                PaletteItem::greek('\u{039B}'),
-                PaletteItem::greek('\u{039C}'),
+                PaletteItem::variable('\u{0393}'),
+                PaletteItem::variable('\u{0397}'),
+                PaletteItem::variable('\u{0399}'),
+                PaletteItem::variable('\u{039A}'),
+                PaletteItem::variable('\u{039B}'),
+                PaletteItem::variable('\u{039C}'),
             ],
             &[
-                PaletteItem::greek('\u{039D}'),
-                PaletteItem::greek('\u{039F}'),
-                PaletteItem::greek('\u{03A0}'),
-                PaletteItem::greek('\u{0398}'),
-                PaletteItem::greek('\u{03A1}'),
-                PaletteItem::greek('\u{03A3}'),
+                PaletteItem::variable('\u{039D}'),
+                PaletteItem::variable('\u{039F}'),
+                PaletteItem::variable('\u{03A0}'),
+                PaletteItem::variable('\u{0398}'),
+                PaletteItem::variable('\u{03A1}'),
+                PaletteItem::variable('\u{03A3}'),
             ],
             &[
-                PaletteItem::greek('\u{03A4}'),
+                PaletteItem::variable('\u{03A4}'),
                 // MathType draws capital upsilon with a hook in place of the plain letter.
-                PaletteItem::greek('\u{03D2}'),
-                PaletteItem::greek('\u{03A9}'),
-                PaletteItem::greek('\u{039E}'),
-                PaletteItem::greek('\u{03A8}'),
-                PaletteItem::greek('\u{0396}'),
+                PaletteItem::variable('\u{03D2}'),
+                PaletteItem::variable('\u{03A9}'),
+                PaletteItem::variable('\u{039E}'),
+                PaletteItem::variable('\u{03A8}'),
+                PaletteItem::variable('\u{0396}'),
             ],
         ],
     },
@@ -758,9 +749,9 @@ static CATEGORY_PALETTES: [Palette; 7] = [
                 PaletteItem::Template(Template::Accent(AccentKind::Hat)),
             ],
             &[
-                PaletteItem::greek('\u{03C3}'),
-                PaletteItem::greek('\u{03BC}'),
-                PaletteItem::greek('\u{03C1}'),
+                PaletteItem::variable('\u{03C3}'),
+                PaletteItem::variable('\u{03BC}'),
+                PaletteItem::variable('\u{03C1}'),
             ],
             &[
                 PaletteItem::Template(Template::Fence(Delim::Paren, Delim::Paren)),
@@ -881,7 +872,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
             &[
                 PaletteItem::symbol('\u{2220}'),
                 PaletteItem::symbol('\u{00B0}'),
-                PaletteItem::greek('\u{03C0}'),
+                PaletteItem::variable('\u{03C0}'),
             ],
         ],
     },
@@ -928,6 +919,73 @@ pub fn spacing_commands() -> &'static [(&'static str, Space)] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Editor;
+    use mt_core::{Node, Path};
+
+    /// The panels whose Greek letters are drawn as variables.
+    const GREEK_PANELS: [&str; 4] = ["小写希腊", "大写希腊", "统计", "三角"];
+
+    /// Whether `ch` is one of the Greek letters the panels offer.
+    fn is_greek_letter(ch: char) -> bool {
+        matches!(ch as u32, 0x0391..=0x03A9 | 0x03B1..=0x03C9 | 0x03D1 | 0x03D2 | 0x03D5 | 0x03D6)
+    }
+
+    #[test]
+    fn palette_greek_letters_insert_the_node_typing_inserts() {
+        // 四个面板的希腊字母条目以键入结果为参考：同一个字符，同一个节点。
+        // ∂、∇ 等符号条目与导数面板的 ∆ 是正体符号，不在这份修复的范围里。
+        let in_scope = |palette: &Palette| GREEK_PANELS.contains(&palette.name);
+        let mut grid = Editor::new();
+        let mut typed = Editor::new();
+        let mut checked = 0;
+        for palette in palettes().iter().chain(category_palettes().iter()) {
+            if !in_scope(palette) {
+                continue;
+            }
+            for column in palette.columns {
+                for item in *column {
+                    let PaletteItem::Symbol { ch, class, font } = item else {
+                        continue;
+                    };
+                    if !is_greek_letter(*ch) {
+                        continue;
+                    }
+                    grid.insert_symbol(*ch, *class, *font);
+                    typed.insert_char(*ch);
+                    checked += 1;
+                }
+            }
+        }
+        let Node::Row(grid_row) = grid.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Row(typed_row) = typed.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(checked, 56, "四个面板的希腊字母条目都应核对");
+        assert_eq!(grid_row, typed_row, "面板插入的希腊字母应与键入的节点一致");
+    }
+
+    #[test]
+    fn no_palette_entry_keeps_the_symbol_face() {
+        // 面板条目不再走 Symbol 面。∂、∇、∆ 这些正体符号仍是 Upright，希腊字母是 Italic。
+        let mut upright_marks = 0;
+        for palette in palettes().iter().chain(category_palettes().iter()) {
+            for column in palette.columns {
+                for item in *column {
+                    let PaletteItem::Symbol { ch, font, .. } = item else {
+                        continue;
+                    };
+                    assert_ne!(*font, Font::Symbol, "{} 的 {ch} 仍走符号面", palette.name);
+                    if matches!(*ch, '\u{2202}' | '\u{2207}' | '\u{0394}') && *font == Font::Upright
+                    {
+                        upright_marks += 1;
+                    }
+                }
+            }
+        }
+        assert!(upright_marks >= 6, "∂、∇、∆ 的正体条目仍在");
+    }
 
     #[test]
     fn every_palette_has_a_distinct_short_label() {
@@ -1209,11 +1267,11 @@ mod tests {
             .iter()
             .flat_map(|column| column.iter().copied())
             .collect();
-        assert!(lowercase.contains(&PaletteItem::greek('\u{03B1}')));
-        assert!(!lowercase.contains(&PaletteItem::greek('\u{0391}')));
-        assert!(uppercase.contains(&PaletteItem::greek('\u{0391}')));
-        assert!(uppercase.contains(&PaletteItem::greek('\u{03D2}')));
-        assert!(!uppercase.contains(&PaletteItem::greek('\u{03B1}')));
+        assert!(lowercase.contains(&PaletteItem::variable('\u{03B1}')));
+        assert!(!lowercase.contains(&PaletteItem::variable('\u{0391}')));
+        assert!(uppercase.contains(&PaletteItem::variable('\u{0391}')));
+        assert!(uppercase.contains(&PaletteItem::variable('\u{03D2}')));
+        assert!(!uppercase.contains(&PaletteItem::variable('\u{03B1}')));
     }
 
     #[test]

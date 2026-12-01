@@ -42,8 +42,7 @@ fn help_names_the_command_by_the_new_name() {
 }
 
 /// The Greek sheet: one picture per letter the panels offer, plus the notes a reviewer reads it
-/// with. The letter count is the panels' own: 23 lower-case letters, the hook theta, and the ten
-/// capitals.
+/// with. The letter count is the panels' own: the lower-case and upper-case grids together.
 #[test]
 fn palette_sheet_writes_one_picture_per_greek_letter() {
     let dir = std::env::temp_dir().join(format!("mathtype-palette-sheet-{}", std::process::id()));
@@ -67,15 +66,15 @@ fn palette_sheet_writes_one_picture_per_greek_letter() {
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| path.extension().is_some_and(|ext| ext == "png"))
         .collect();
-    assert_eq!(pictures.len(), 50, "one picture per Greek letter");
+    assert_eq!(pictures.len(), 52, "one picture per Greek letter");
     pictures.sort();
     assert!(
         pictures[0].ends_with("U+0391.png"),
         "the sheet starts at capital alpha"
     );
     assert!(
-        pictures.last().unwrap().ends_with("U+03D2.png"),
-        "the sheet ends at the hook upsilon"
+        pictures.last().unwrap().ends_with("U+03D6.png"),
+        "the sheet ends at the varpi"
     );
     for picture in &pictures {
         let bytes = std::fs::read(picture).expect("read a picture");
