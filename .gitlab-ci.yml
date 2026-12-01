@@ -52,6 +52,9 @@ default:
     # 编译产物与锁内容、分支都相关。同一 Cargo.lock 下不同分支的源码不同，
     # cargo 按 mtime 判 Fresh，共享缓存会把别分支的 rmeta 带进来，编译报缺字段
     # 或缺分支（#197）。按分支分键后各分支自建产物，旧分支的缓存可手工清理。
+    # 同一分支内仍会过期：产物与检出源文件的 mtime 先后不确定，内容变了的包可能
+    # 被判 Fresh，旧 rlib 被下游链接（#204）。编译作业在构建前调用
+    # ci/clean-workspace-target.sh 删掉 workspace 各包的产物。
     - key:
         files:
           - Cargo.lock
@@ -66,10 +69,12 @@ fmt:
     - cargo fmt --all -- --check
 
 # 警告即失败，避免逐个放开又慢慢长回来。
+# 缓存里的 workspace 产物可能早于当前源码，构建前先删掉（#204）。
 clippy:
   stage: check
   extends: .linux
   script:
+    - bash ci/clean-workspace-target.sh
     - cargo clippy --workspace --all-targets -- -D warnings
 
 test:
@@ -78,6 +83,7 @@ test:
   # 与 check 阶段并行。clippy 与 test 的耗时接近，串行会让整条时间相加。
   needs: []
   script:
+    - bash ci/clean-workspace-target.sh
     - cargo test --workspace --no-fail-fast
 
 # 面板希腊字母的字形对照图：同一字母经面板与键入两条路径各画一次，并附字体报告。
@@ -91,6 +97,7 @@ visual:palette:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
+    - bash ci/clean-workspace-target.sh
     - cargo run -q -p mathtype-rs -- palette-sheet target/visual
   artifacts:
     name: palette-sheet
@@ -131,7 +138,8 @@ build-linux:
     - key: cargo-registry
       paths:
         - .cargo/registry/
-    # 镜像与检查作业不同，target 不能复用其他镜像编译的产物。同样按分支分键。
+    # 镜像与检查作业不同，target 不能复用其他镜像编译的产物。同样按分支分键，
+    # 同样在构建前删掉 workspace 各包的产物（#204）。
     - key:
         files:
           - Cargo.lock
@@ -145,6 +153,7 @@ build-linux:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
+    - bash ci/clean-workspace-target.sh
     - bash ci/release/package-linux.sh
   artifacts:
     name: mathtype-rs-linux-amd64

@@ -111,6 +111,10 @@ Linux 作业带 `mathtype-ci` 标签，只由本机注册的项目 runner 承接
 
 `target` 缓存的键带作业名与 `$CI_COMMIT_REF_SLUG`。同一 `Cargo.lock` 下不同分支的源码不同，共享一份 `target` 时 cargo 会按 mtime 把依赖判为 Fresh，把别分支的 `.rmeta` 带进编译，报缺字段或缺 match 分支（#197）。按分支分键后各分支自建产物，代价是缓存占用随分支数增长，旧分支的目录可手工删除，位置是卷内 `/cache/cislunarspace/mathtype-rs/` 下带分支后缀的目录。标签管线的缓存键取 tag 名，每个 tag 的作业都会冷编译一次，发布频率低，这个代价可以接受。
 
+同一分支内也会过期，原因是缓存档案里产物的 mtime 与检出源文件的 mtime 先后不确定。产物带上一次构建的时间，源文件的时间取决于 runner 工作区里上次写入它的作业（检出只重写内容变了的文件）。源文件比产物旧时，cargo 把内容已变的包判为 Fresh，旧 rlib 被下游链接，下游报缺方法。#204 就是这样让 `main` 上 `849b35b` 的 `test` 作业在 `mathtype-rs` 编译阶段失败的：缓存里的 `mt_edit` 是 `55a2fc4` 的产物，`crates/mt-edit/src/lib.rs` 变了却没重编。
+
+所以编译作业（`clippy`、`test`、`visual:palette`、`build-linux`）在构建前运行 `ci/clean-workspace-target.sh`，按 `cargo tree --workspace --depth 0` 列出的包逐个 `cargo clean --package`，dev 与 release 两个 profile 都删，只留第三方依赖。删除不依赖 mtime 的比较结果，内容变了就必然重编。`build-linux` 的归档步骤只核对 `--version` 与 GLIBC 符号版本，旧 rlib 链出的可执行文件会当作当前源码的产物通过，所以它同样要删。代价是每个作业重编 17 个 workspace 包，本地用同一份缓存档案运行时整条 `test` 约 24 秒、其中约 20 秒是这部分重编，相对第三方依赖的一次编译仍然小。
+
 runner 沿用组 runner 的 Docker 配置：镜像 `node:22-bookworm`、`ci-mtu` 网络、公共 DNS。没有这套配置时构建产物与网络行为会变。
 
 Windows 构建由组 runner `win-ci-vm` 承接，标签 `windows`，shell 执行器（Windows PowerShell 5.1），预装 cargo 与 git。作业用 `GIT_CLEAN_FLAGS` 在两次运行之间保留 `target` 与 `.cargo`。
