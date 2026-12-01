@@ -8,6 +8,9 @@
     add-in's entry from the local add-in manifests (jsplugins.xml, publish.xml,
     authaddin.json). Entries for other add-ins are left untouched; a manifest
     that ends up with no entries is removed altogether.
+
+    Also removes the logon entry install.ps1 wrote, the MathTypeRsBridge Run
+    value that starts the conversion bridge. Other Run values are left alone.
 #>
 [CmdletBinding()]
 param(
@@ -73,7 +76,16 @@ function Remove-PluginEntry([string]$Path) {
 Remove-PluginEntry (Join-Path $JsAddonsDir 'jsplugins.xml')
 Remove-PluginEntry (Join-Path $JsAddonsDir 'publish.xml')
 
-# --- 3. remove authaddin.json entry -----------------------------------------
+# --- 3. remove the logon entry ----------------------------------------------
+$RunKey       = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$RunEntryName = 'MathTypeRsBridge'
+$logon = Get-ItemProperty -Path $RunKey -Name $RunEntryName -ErrorAction SilentlyContinue
+if ($logon) {
+    Remove-ItemProperty -Path $RunKey -Name $RunEntryName
+    Write-Host "[uninstall] removed logon start '$RunEntryName'"
+}
+
+# --- 4. remove authaddin.json entry -----------------------------------------
 $AuthPath = Join-Path $JsAddonsDir 'authaddin.json'
 if (Test-Path -LiteralPath $AuthPath) {
     try {

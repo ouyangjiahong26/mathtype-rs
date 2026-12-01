@@ -25,12 +25,24 @@
     add-in is added or replaced. A manifest that exists but cannot be parsed is
     never overwritten — the script stops and asks you to fix or move it, so the
     other add-ins it lists are not lost.
+
+    The script also registers a logon entry that starts the conversion bridge on
+    8760 for the current user: a Run value named MathTypeRsBridge under
+    HKCU\Software\Microsoft\Windows\CurrentVersion\Run. WPS's embedded browser
+    cannot start processes, so the bridge has to run before the add-in needs it.
+    The entry needs no administrator rights and uninstall.ps1 removes it again.
+
+    The bridge executable is looked up like install-linux.sh does: next to the
+    apps/ directory in a release package, then target\release in a checkout.
+    Pass -Binary to name it explicitly. The install stops when it is missing,
+    because the logon entry would otherwise point nowhere.
 #>
 [CmdletBinding()]
 param(
     [string]$AddinName = 'MathTypeRs',
     [string]$Version   = '',
-    [string]$AddinType = 'wps'
+    [string]$AddinType = 'wps',
+    [string]$Binary    = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,6 +56,25 @@ $LinkName    = "${AddinName}_"
 $JsAddonsDir = Join-Path $env:APPDATA 'kingsoft\wps\jsaddons'
 
 if (-not (Test-Path -LiteralPath $ImagesDir)) { throw "missing add-in directory: $ImagesDir" }
+
+# The logon entry starts this executable, so it has to be there before anything
+# is written. A release package puts it next to apps/, a checkout under
+# target\release; -Binary overrides both.
+$RootDir = Split-Path -Parent (Split-Path -Parent $SourceDir)
+if (-not $Binary) {
+    foreach ($candidate in @((Join-Path $RootDir 'mathtype-rs.exe'), (Join-Path $RootDir 'target\release\mathtype-rs.exe'))) {
+        if (Test-Path -LiteralPath $candidate) { $Binary = $candidate; break }
+    }
+    if (-not $Binary) {
+        throw "mathtype-rs.exe not found: looked for $RootDir\mathtype-rs.exe and $RootDir\target\release\mathtype-rs.exe. Pass -Binary PATH."
+    }
+}
+if (-not (Test-Path -LiteralPath $Binary)) { throw "mathtype-rs.exe not found: $Binary" }
+$Binary = (Resolve-Path -LiteralPath $Binary).Path
+
+$RunKey        = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$RunEntryName  = 'MathTypeRsBridge'
+$RunEntryValue = '"' + $Binary + '" --serve 8760'
 
 $IndexHtml = "<!DOCTYPE html>`n<html>`n<meta charset='utf-8'>`n" +
              "<script type='text/javascript' src='js/main.js'></script>`n</html>"
@@ -69,6 +100,15 @@ function Set-AddinVersion([string]$Path, [string]$Value) {
     [IO.File]::WriteAllText($Path, $text.Replace($placeholder, $Value), (New-Object System.Text.UTF8Encoding($false)))
 }
 
+# The installed copy cannot tell which platform it runs on, so the platform that
+# chooses the bridge start-up steps travels in the code as well.
+function Set-AddinPlatform([string]$Path, [string]$Value) {
+    $placeholder = "'__MATHTYPE_RS_BRIDGE_PLATFORM__'"
+    $text = [IO.File]::ReadAllText($Path)
+    if (-not $text.Contains($placeholder)) { throw "main.js has no platform placeholder: $Path" }
+    [IO.File]::WriteAllText($Path, $text.Replace($placeholder, "'$Value'"), (New-Object System.Text.UTF8Encoding($false)))
+}
+
 # --- 1. copy the add-in files ------------------------------------------------
 foreach ($dirName in @($RealName, $LinkName)) {
     $dir = Join-Path $JsAddonsDir $dirName
@@ -82,9 +122,11 @@ foreach ($dirName in @($RealName, $LinkName)) {
     # WPS's generated index.html loads js/main.js.
     Copy-Item -LiteralPath (Join-Path $SourceDir 'main.js') -Destination (Join-Path $dir 'js\main.js') -Force
     # Both copies are entry points (WPS loads main.js directly or index.html -> js/main.js),
-    # so both carry the version the check-service dialog reports.
+    # so both carry the version the check-service dialog reports and the platform
+    # whose start-up steps the unreachable dialog shows.
     foreach ($copy in @((Join-Path $dir 'main.js'), (Join-Path $dir 'js\main.js'))) {
         Set-AddinVersion $copy $Version
+        Set-AddinPlatform $copy 'windows'
     }
     Copy-Item -LiteralPath $ImagesDir -Destination $dir -Recurse -Force
     [IO.File]::WriteAllText((Join-Path $dir 'index.html'), $IndexHtml)
@@ -147,4 +189,10 @@ Set-PluginEntry (Join-Path $JsAddonsDir 'publish.xml') @{
     type    = $AddinType
 }
 
+# --- 3. start the bridge at logon --------------------------------------------
+# A user-level Run value is enough: no service, no elevation, and the logon
+# entry points at the executable the browser host cannot start by itself.
+New-Item -Path $RunKey -Force | Out-Null
+Set-ItemProperty -Path $RunKey -Name $RunEntryName -Value $RunEntryValue
+Write-Host "[install] registered logon start '$RunEntryName' -> $RunEntryValue"
 Write-Host '[install] done'

@@ -88,6 +88,19 @@ open(path, 'w', encoding='utf-8').write(text.replace('__MATHTYPE_RS_VERSION__', 
 PY
 }
 
+# The installed copy cannot tell which platform it runs on, so the platform that
+# chooses the unreachable dialog's start-up steps travels in the code too.
+stamp_platform() {
+  local path=$1
+  grep -q '__MATHTYPE_RS_BRIDGE_PLATFORM__' "$path" || { echo "no platform placeholder in $path" >&2; exit 1; }
+  python3 - "$path" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path, encoding='utf-8').read()
+open(path, 'w', encoding='utf-8').write(text.replace("'__MATHTYPE_RS_BRIDGE_PLATFORM__'", "'linux'"))
+PY
+}
+
 # --- 1. copy the add-in files ---
 mkdir -p "$JSADDONS_DIR"
 for dir_name in "$REAL_NAME" "$LINK_NAME"; do
@@ -100,6 +113,8 @@ for dir_name in "$REAL_NAME" "$LINK_NAME"; do
   write_index_html "$dir/index.html"
   stamp_version "$dir/main.js" "$VERSION"
   stamp_version "$dir/js/main.js" "$VERSION"
+  stamp_platform "$dir/main.js"
+  stamp_platform "$dir/js/main.js"
   echo "[install] copied add-in into $dir"
 done
 

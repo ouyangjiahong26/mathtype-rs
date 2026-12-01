@@ -13,6 +13,30 @@ var BRIDGE_BASE = 'http://127.0.0.1:8760';
 // Command the user has to run when the bridge is not reachable.
 var BRIDGE_COMMAND = 'mathtype-rs --serve 8760';
 
+// The platform this copy was installed for. The install scripts replace the
+// placeholder; a copy WPS loads straight from the source tree keeps it and gets
+// the two-platform explanation below.
+var BRIDGE_PLATFORM = '__MATHTYPE_RS_BRIDGE_PLATFORM__';
+
+// Where the bridge comes from on each platform, and how to check that entry.
+// The unreachable message needs a next step, not just the manual command.
+var BRIDGE_START_HINTS = {
+  windows: '自启动项：HKCU 的 Run 键 MathTypeRsBridge，登录时启动转换桥。\n' +
+    '查询：Get-ItemProperty \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\' MathTypeRsBridge\n' +
+    '手工排查：' + BRIDGE_COMMAND,
+  linux: '自启动项：systemd 用户单元 mathtype-rs-bridge.service，登录时启动转换桥。\n' +
+    '查询：systemctl --user status mathtype-rs-bridge\n' +
+    '手工排查：' + BRIDGE_COMMAND
+};
+
+var BRIDGE_START_HINT_FALLBACK =
+  '自启动项：Windows 上是 HKCU 的 Run 键 MathTypeRsBridge，Linux 上是 systemd 用户单元 mathtype-rs-bridge.service。\n' +
+  '手工排查：' + BRIDGE_COMMAND;
+
+function bridgeStartHint() {
+  return BRIDGE_START_HINTS[BRIDGE_PLATFORM] || BRIDGE_START_HINT_FALLBACK;
+}
+
 // The add-in version. install.ps1 replaces the placeholder with the resolved
 // workspace version in the installed copies; the untouched source copy reports
 // itself as not installed.
@@ -32,7 +56,7 @@ function hostApp() {
 
 function bridgeUnreachableMessage(detail) {
   return '无法连接本地转换服务 ' + BRIDGE_BASE + '。\n' +
-    '请先运行：' + BRIDGE_COMMAND + '\n\n' +
+    bridgeStartHint() + '\n\n' +
     '详细信息：' + detail;
 }
 

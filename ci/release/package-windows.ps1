@@ -171,6 +171,21 @@ try {
             Write-Error "安装后的 main.js 没有写入版本 $version"
             exit 1
         }
+        if (-not $stamped.Contains("var BRIDGE_PLATFORM = 'windows';")) {
+            Write-Error '安装后的 main.js 没有写入 Windows 启动说明'
+            exit 1
+        }
+
+        # 安装脚本给当前用户写一条登录自启动项，指向包内的可执行文件。卸载要把它清掉：
+        # 这条检查在共享 Windows runner 上证明往返不残留，也证明路径解析正确。
+        $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        $expectedLogon = '"' + (Join-Path $tmp 'mathtype-rs.exe') + '" --serve 8760'
+        $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
+        if (-not $logon -or $logon.MathTypeRsBridge -ne $expectedLogon) {
+            Write-Error "install.ps1 未写自启动项 MathTypeRsBridge，或指向不对：$($logon.MathTypeRsBridge)"
+            exit 1
+        }
+
         try {
             & (Join-Path $addinSource 'uninstall.ps1') -AddinName MathTypeRs
         }
@@ -182,9 +197,16 @@ try {
             Write-Error "uninstall.ps1 未删除 $installed"
             exit 1
         }
+        $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
+        if ($logon) {
+            Write-Error 'uninstall.ps1 未删除自启动项 MathTypeRsBridge'
+            exit 1
+        }
     }
     finally {
         $env:APPDATA = $savedAppData
+        # 失败退出时也不能在共享 runner 上留下指向临时目录的自启动项。
+        Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
     }
 }
 finally {

@@ -4,11 +4,11 @@
     Acceptance test for the MathTypeRs WPS 文字 add-in.
 
 .DESCRIPTION
-    One command that installs the add-in, checks the installed files and
-    manifests, starts WPS 文字 as a plain process (no COM/VBA), waits for it to
-    load add-ins, and proves the add-in actually ran by finding the health probe
-    it issues on start-up in the conversion bridge log. Then it closes WPS and
-    uninstalls.
+    One command that installs the add-in, checks the installed files, the manifests
+    and the logon entry that starts the bridge, starts WPS 文字 as a plain process
+    (no COM/VBA), waits for it to load add-ins, and proves the add-in actually ran by
+    finding the health probe it issues on start-up in the conversion bridge log. Then
+    it closes WPS and uninstalls.
 
     Prints PASS or FAIL, and on FAIL prints the exact step that blocked.
 
@@ -134,13 +134,35 @@ if (Test-Path -LiteralPath $pub) {
     Fail "missing manifest: $pub"
 }
 
-# The installed code must report the same version the manifests declare.
+# The installed code must report the same version the manifests declare and choose
+# the Windows start-up steps; both travel in the code because the browser host gives
+# the add-in no way to ask for either.
 foreach ($stamped in @($mainjs, $jsmain)) {
     if (-not (Test-Path -LiteralPath $stamped)) { continue }
     $code = Get-Content -Raw -Encoding UTF8 -LiteralPath $stamped
     $marker = "var ADDIN_VERSION = '$Version';"
     if ($code.Contains($marker)) { Ok "version $Version stamped into $stamped" }
     else { Fail "version $Version not stamped into $stamped" }
+    if ($code.Contains("var BRIDGE_PLATFORM = 'windows';")) { Ok "Windows bridge hint stamped into $stamped" }
+    else { Fail "Windows bridge hint not stamped into $stamped" }
+}
+
+# The logon entry is what makes the bridge reachable after the next sign-in. Compare
+# it with the executable install.ps1 resolves, so a stale or foreign value fails here.
+$root = Split-Path -Parent (Split-Path -Parent $SourceDir)
+$bridgeCandidates = @(
+    (Join-Path $root 'mathtype-rs.exe'),
+    (Join-Path $root 'target\release\mathtype-rs.exe')
+)
+$bridge = @($bridgeCandidates | Where-Object { Test-Path -LiteralPath $_ }) | Select-Object -First 1
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
+if (-not $bridge) {
+    Fail 'mathtype-rs.exe not found: build it before running verify.ps1'
+} elseif ($logon -and $logon.MathTypeRsBridge -eq ('"' + $bridge + '" --serve 8760')) {
+    Ok "logon entry starts $bridge"
+} else {
+    Fail "logon entry MathTypeRsBridge is missing or wrong: $($logon.MathTypeRsBridge)"
 }
 
 $node = Get-Command node -ErrorAction SilentlyContinue
@@ -247,6 +269,10 @@ Start-Sleep -Seconds 2
 
 if (Test-Path -LiteralPath $TargetDir) { Fail "add-in directory still present after uninstall: $TargetDir" }
 else { Ok 'add-in directory removed' }
+
+$logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
+if ($logon) { Fail "logon entry MathTypeRsBridge still present after uninstall: $($logon.MathTypeRsBridge)" }
+else { Ok 'logon entry removed' }
 
 Write-Host ''
 if ($script:Failures.Count -eq 0) {
