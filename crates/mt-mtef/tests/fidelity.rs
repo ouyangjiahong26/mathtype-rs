@@ -7,8 +7,8 @@
 //! assert the read-back the format *can* express instead of the original tree.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
     VerticalAlign,
 };
 use mt_mtef::{parse, parse_bare, write, write_bare};
@@ -56,7 +56,12 @@ fn frac(num: Node, den: Node, kind: FracKind) -> Node {
 }
 
 fn fence(open: Delim, close: Delim, body: Node) -> Node {
-    Node::Fence(Box::new(Fence { open, close, body }))
+    Node::Fence(Box::new(Fence {
+        open,
+        close,
+        body,
+        align: FenceAlign::Axis,
+    }))
 }
 
 fn accent(kind: AccentKind, base: Node, under: bool) -> Node {
@@ -92,8 +97,10 @@ fn table(
     align: Side,
     rules: bool,
 ) -> Node {
+    let line_spacings = vec![None; rows.len()];
     Node::Matrix(Box::new(Matrix {
         rows,
+        line_spacings,
         delims,
         kind,
         align,
@@ -1487,6 +1494,7 @@ fn the_reported_state_vector_is_a_pile_with_centred_rows() {
                 Node::variable('e'),
                 Node::variable('f'),
             ]],
+            line_spacings: vec![None; 1],
             delims: None,
             kind: MatrixKind::Matrix,
             align: Side::Center,
@@ -1497,6 +1505,7 @@ fn the_reported_state_vector_is_a_pile_with_centred_rows() {
     };
     let math = Math::new(Node::Matrix(Box::new(Matrix {
         rows: vec![vec![row()], vec![row()]],
+        line_spacings: vec![None; 2],
         delims: None,
         kind: MatrixKind::Matrix,
         align: Side::Center,

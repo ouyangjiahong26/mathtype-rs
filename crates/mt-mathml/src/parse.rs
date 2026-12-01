@@ -7,8 +7,8 @@ use crate::{
     table_align_of_name,
 };
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Fence, Font, Frac, FracKind, Limits, Math, MathStyle,
-    Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled, TextRun,
+    Accent, AccentKind, BigOp, Char, Class, Fence, FenceAlign, Font, Frac, FracKind, Limits, Math,
+    MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled, TextRun,
 };
 
 /// Reads a MathML presentation document.
@@ -454,7 +454,12 @@ fn fenced(e: &Elem) -> Result<Node, ParseError> {
         ),
     };
     let (open, close) = delim_pair(open, close);
-    Ok(Node::Fence(Box::new(Fence { open, close, body })))
+    Ok(Node::Fence(Box::new(Fence {
+        open,
+        close,
+        body,
+        align: FenceAlign::Axis,
+    })))
 }
 
 /// One delimiter character of `mfenced`, where the empty string means "draw nothing".
@@ -532,10 +537,12 @@ fn table(e: &Elem) -> Result<Matrix, ParseError> {
         .attr("align")
         .and_then(table_align_of_name)
         .unwrap_or_default();
+    let line_spacings = vec![None; rows.len()];
     Ok(Matrix {
         rows,
         delims: None,
         kind,
+        line_spacings,
         align,
         columns,
         stack_align,

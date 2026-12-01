@@ -1,8 +1,8 @@
 //! Output fixtures: namespace declarations and escaping in what `write` emits.
 
 use mt_core::{
-    Char, Class, Delim, Fence, Font, Frac, FracKind, Math, MathStyle, Matrix, Node, Scripts, Sqrt,
-    TextRun,
+    Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Math, MathStyle, Matrix, Node,
+    Scripts, Sqrt, TextRun,
 };
 use mt_mathml::{parse, write};
 
@@ -25,6 +25,7 @@ fn sample() -> Math {
             open: Delim::Paren,
             close: Delim::Paren,
             body: Node::variable('z'),
+            align: FenceAlign::Axis,
         })),
     ]))
 }
@@ -120,6 +121,7 @@ fn attribute_values_are_escaped() {
         open: Delim::Custom('&'),
         close: Delim::Custom('"'),
         body: Node::variable('x'),
+        align: FenceAlign::Axis,
     })));
     let document = write(&equation);
     assert!(document.contains("open=\"&amp;\""), "{document}");

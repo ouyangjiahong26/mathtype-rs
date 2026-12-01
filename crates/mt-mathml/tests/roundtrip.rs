@@ -1,8 +1,8 @@
 //! Round-trip fixtures: `write` produces a document `parse` reads back to the same tree.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
 };
 use mt_mathml::{parse, write};
 
@@ -32,7 +32,12 @@ fn row(items: impl IntoIterator<Item = Node>) -> Node {
 }
 
 fn fenced(open: Delim, close: Delim, body: Node) -> Node {
-    Node::Fence(Box::new(Fence { open, close, body }))
+    Node::Fence(Box::new(Fence {
+        open,
+        close,
+        body,
+        align: FenceAlign::Axis,
+    }))
 }
 
 /// Writes `equation`, reads it back and asserts the trees agree after normalisation.
@@ -375,6 +380,7 @@ fn empty_tables_and_empty_rows_round_trip() {
     round_trip(&Math::new(Node::Matrix(Box::new(Matrix::empty(0, 0)))));
     let mut matrix = Matrix::empty(1, 0);
     matrix.rows.push(Row::new());
+    matrix.line_spacings.push(None);
     round_trip(&Math::new(Node::Matrix(Box::new(matrix))));
 }
 

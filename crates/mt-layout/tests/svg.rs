@@ -1,6 +1,6 @@
 //! Preview tests: the SVG `to_svg` emits.
 
-use mt_core::{Class, Delim, Fence, Font, Frac, Math, Matrix, Node, Scripts, Sqrt};
+use mt_core::{Class, Delim, Fence, FenceAlign, Font, Frac, Math, Matrix, Node, Scripts, Sqrt};
 use mt_layout::{
     ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, PieceFace, constants as c,
     layout, to_svg, view_box,
@@ -167,6 +167,7 @@ fn stretched_glyphs_carry_a_vertical_scale() {
         open: Delim::Paren,
         close: Delim::Paren,
         body: Node::Matrix(Box::new(matrix)),
+        align: FenceAlign::Axis,
     })));
     assert!(
         svg.contains("scale(1 6.3"),
@@ -219,6 +220,7 @@ fn a_variant_grown_glyph_keeps_its_base_size_in_the_text_svg() {
         open: Delim::Paren,
         close: Delim::None,
         body: Node::Matrix(Box::new(matrix)),
+        align: FenceAlign::Contents,
     })));
     let boxes = layout(&math, &VariantParens, &style());
     let svg = to_svg(&boxes, &style());
@@ -278,7 +280,12 @@ fn fenced(open: Delim, close: Delim, rows: usize) -> LBox {
     }
     let body = Node::Matrix(Box::new(matrix));
     layout(
-        &Math::new(Node::Fence(Box::new(Fence { open, close, body }))),
+        &Math::new(Node::Fence(Box::new(Fence {
+            open,
+            close,
+            body,
+            align: FenceAlign::Axis,
+        }))),
         &Pieces,
         &style(),
     )

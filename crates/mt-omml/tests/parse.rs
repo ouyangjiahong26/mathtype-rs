@@ -1,8 +1,8 @@
 //! Parse fixtures: each asserts the exact tree an OMML document produces.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
 };
 use mt_omml::parse;
 
@@ -363,7 +363,8 @@ fn delimiters_come_from_beg_chr_and_end_chr() {
         math(Node::Fence(Box::new(Fence {
             open: Delim::Bracket,
             close: Delim::Bracket,
-            body: variable('x')
+            body: variable('x'),
+            align: FenceAlign::Axis,
         })))
     );
     let markup = "<m:d><m:dPr><m:begChr m:val=\"\"/><m:endChr m:val=\"\"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>";
@@ -372,7 +373,8 @@ fn delimiters_come_from_beg_chr_and_end_chr() {
         math(Node::Fence(Box::new(Fence {
             open: Delim::None,
             close: Delim::None,
-            body: variable('x')
+            body: variable('x'),
+            align: FenceAlign::Axis,
         })))
     );
     let markup = "<m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>";
@@ -381,7 +383,8 @@ fn delimiters_come_from_beg_chr_and_end_chr() {
         math(Node::Fence(Box::new(Fence {
             open: Delim::Paren,
             close: Delim::Paren,
-            body: variable('x')
+            body: variable('x'),
+            align: FenceAlign::Axis,
         })))
     );
 }
@@ -395,6 +398,7 @@ fn several_arguments_between_delimiters_join_into_one_body() {
             open: Delim::Paren,
             close: Delim::Paren,
             body: row([variable('a'), variable('b')]),
+            align: FenceAlign::Axis,
         })))
     );
 }

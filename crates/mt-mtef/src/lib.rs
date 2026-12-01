@@ -283,7 +283,7 @@ pub fn read_bare(body: &[u8]) -> Result<Parsed, MtefError> {
 }
 
 /// What a parse recovered besides the tree.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Parsed {
     /// The equation.
     pub math: Math,

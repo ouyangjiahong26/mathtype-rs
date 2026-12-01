@@ -1,8 +1,8 @@
 //! Round trips of the equation tree through the equation byte stream.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, VerticalAlign,
+    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    Math, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, VerticalAlign,
 };
 use mt_mtef::{
     Dimension, Preferences, StyleDef, Unit, parse, parse_bare, read, write, write_bare,
@@ -86,7 +86,12 @@ fn frac(num: Node, den: Node, kind: FracKind) -> Node {
 }
 
 fn fence(open: Delim, close: Delim, body: Node) -> Node {
-    Node::Fence(Box::new(Fence { open, close, body }))
+    Node::Fence(Box::new(Fence {
+        open,
+        close,
+        body,
+        align: FenceAlign::Axis,
+    }))
 }
 
 fn accent(kind: AccentKind, base: Node, under: bool) -> Node {
@@ -100,8 +105,10 @@ fn table(
     align: Side,
     rules: bool,
 ) -> Node {
+    let line_spacings = vec![None; rows.len()];
     Node::Matrix(Box::new(Matrix {
         rows,
+        line_spacings,
         delims,
         kind,
         align,
@@ -617,4 +624,104 @@ fn a_stream_that_marks_the_equation_inline_reads_that_way() {
     // the equation options.
     bytes[11] |= 0x01;
     assert!(parse_bare(&bytes).expect("the stream reads").inline);
+}
+
+#[test]
+fn line_spacings_survive_the_stream() {
+    for kind in [MatrixKind::Matrix, MatrixKind::Pile] {
+        let mut matrix = Matrix::empty(3, 1);
+        for (row, ch) in matrix.rows.iter_mut().zip(['a', 'n', 'm']) {
+            row[0] = Node::variable(ch);
+        }
+        matrix.kind = kind;
+        matrix.delims = (kind == MatrixKind::Matrix).then_some((Delim::None, Delim::None));
+        matrix.line_spacings = vec![Some(1.5), None, Some(20.0)];
+        check(Node::Matrix(Box::new(matrix)), "a table with line spacings");
+    }
+}
+
+#[test]
+fn a_fence_around_a_table_keeps_its_alignment() {
+    let mut matrix = Matrix::empty(2, 1);
+    matrix.rows[0][0] = Node::variable('a');
+    matrix.rows[1][0] = Node::variable('n');
+    for align in [FenceAlign::Contents, FenceAlign::Centered] {
+        let node = Node::Fence(Box::new(Fence {
+            open: Delim::Brace,
+            close: Delim::None,
+            body: Node::Matrix(Box::new(matrix.clone())),
+            align,
+        }));
+        check(node, "a fence around a table");
+    }
+}
+
+#[test]
+fn the_line_spacing_field_is_thirty_seconds_of_a_point() {
+    let mut matrix = Matrix::empty(1, 1);
+    matrix.rows[0][0] = Node::variable('a');
+    matrix.delims = Some((Delim::None, Delim::None));
+    matrix.line_spacings = vec![Some(1.5)];
+    let math = Math::new(Node::Matrix(Box::new(matrix)));
+    let bytes = write_bare(&math);
+    let parsed = parse_bare(&bytes).expect("the stream parses");
+    let Node::Row(row) = &parsed.body else {
+        panic!("expected a row, got {:?}", parsed.body);
+    };
+    let [Node::Matrix(matrix)] = row.as_slice() else {
+        panic!("expected one table, got {row:?}");
+    };
+    assert_eq!(matrix.line_spacings, vec![Some(1.5)]);
+}
+
+#[test]
+fn fence_alignment_survives_the_stream() {
+    for align in [FenceAlign::Axis, FenceAlign::Contents, FenceAlign::Centered] {
+        let node = Node::Fence(Box::new(Fence {
+            open: Delim::Brace,
+            close: Delim::Brace,
+            body: Node::variable('x'),
+            align,
+        }));
+        check(node, "a fence with an alignment");
+    }
+}
+
+#[test]
+fn the_fence_template_options_byte_carries_the_alignment() {
+    let bytes = |align| {
+        write_bare(&Math::new(Node::Fence(Box::new(Fence {
+            open: Delim::Paren,
+            close: Delim::Paren,
+            body: Node::variable('x'),
+            align,
+        }))))
+    };
+    let axis = bytes(FenceAlign::Axis);
+    for (align, expected) in [(FenceAlign::Contents, 1), (FenceAlign::Centered, 2)] {
+        let stream = bytes(align);
+        assert_eq!(stream.len(), axis.len());
+        let changed: Vec<usize> = stream
+            .iter()
+            .zip(&axis)
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(changed.len(), 1, "only the options byte changes");
+        assert_eq!(stream[changed[0]], expected);
+    }
+}
+
+#[test]
+fn a_spaced_row_with_padded_cells_keeps_its_line_spacing() {
+    // The second row has fewer cells than the table is wide, so the writer pads it with absent
+    // lines. They carry the row's spacing too and must keep the field in step with the tag.
+    let mut matrix = Matrix::empty(2, 2);
+    matrix.rows[0][0] = Node::variable('a');
+    matrix.rows[0][1] = Node::variable('b');
+    matrix.rows[1][0] = Node::variable('c');
+    matrix.delims = Some((Delim::None, Delim::None));
+    matrix.line_spacings = vec![Some(24.0), None];
+    check(Node::Matrix(Box::new(matrix)), "a padded row with spacing");
 }

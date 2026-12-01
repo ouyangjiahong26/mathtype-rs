@@ -1,7 +1,7 @@
 //! Reading streams that are damaged or cut short: every one of them must come back as a value
 //! or an error, never as a panic.
 
-use mt_core::{Class, Delim, Fence, Font, Frac, FracKind, Math, Node, Sqrt};
+use mt_core::{Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Math, Node, Sqrt};
 use mt_mtef::{MtefError, parse_bare, read, read_bare, write_bare};
 
 /// An equation that uses most of the records the writer emits.
@@ -23,6 +23,7 @@ fn rich_equation() -> Math {
             open: Delim::Paren,
             close: Delim::Bracket,
             body: Node::row([variable('y'), Node::symbol('=', Class::Rel)]),
+            align: FenceAlign::Axis,
         })),
     ]))
 }

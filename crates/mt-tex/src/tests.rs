@@ -2,8 +2,8 @@
 //! serialiser, and the error paths.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun, VerticalAlign,
+    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    Math, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun, VerticalAlign,
 };
 
 use crate::{parse, to_latex, to_latex_fragment, to_latex_standard};
@@ -265,6 +265,7 @@ fn left_right_builds_a_fence() {
             open: Delim::Paren,
             close: Delim::Paren,
             body: v('x'),
+            align: FenceAlign::Axis,
         }))]),
     );
 }
@@ -277,6 +278,7 @@ fn missing_delimiter_side_is_none() {
             open: Delim::None,
             close: Delim::Abs,
             body: frac(v('a'), v('b'), FracKind::Bar),
+            align: FenceAlign::Axis,
         }))]),
     );
 }
@@ -546,6 +548,7 @@ fn binomial_is_a_delimited_rule_less_fraction() {
             open: Delim::Paren,
             close: Delim::Paren,
             body: frac(v('n'), v('k'), FracKind::NoBar),
+            align: FenceAlign::Axis,
         }))]),
     );
 }
@@ -618,6 +621,7 @@ fn pmatrix_becomes_a_fenced_matrix() {
         "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}",
         ro(vec![Node::Matrix(Box::new(Matrix {
             rows: vec![vec![v('a'), v('b')], vec![v('c'), v('d')]],
+            line_spacings: vec![None; 2],
             delims: Some((Delim::Paren, Delim::Paren)),
             kind: MatrixKind::Matrix,
             align: Side::Center,
@@ -632,6 +636,7 @@ fn pmatrix_becomes_a_fenced_matrix() {
 fn a_delimited_pile_keeps_its_delimiters() {
     let math = Math::new(Node::Matrix(Box::new(Matrix {
         rows: vec![vec![v('a')], vec![v('b')]],
+        line_spacings: vec![None; 2],
         delims: Some((Delim::Bracket, Delim::Bracket)),
         kind: MatrixKind::Pile,
         align: Side::Center,
@@ -649,6 +654,7 @@ fn a_delimited_pile_keeps_its_delimiters() {
 fn a_delimited_pile_falls_back_to_symbols_in_standard_latex() {
     let math = Math::new(Node::Matrix(Box::new(Matrix {
         rows: vec![vec![v('a')], vec![v('b')]],
+        line_spacings: vec![None; 2],
         delims: Some((Delim::Arrow, Delim::Arrow)),
         kind: MatrixKind::Pile,
         align: Side::Center,
@@ -667,6 +673,7 @@ fn a_delimited_pile_falls_back_to_symbols_in_standard_latex() {
 fn a_mixed_symbol_fence_keeps_both_sides_as_symbols() {
     let math = Math::new(Node::Matrix(Box::new(Matrix {
         rows: vec![vec![v('a')], vec![v('b')]],
+        line_spacings: vec![None; 2],
         delims: Some((Delim::Paren, Delim::Arrow)),
         kind: MatrixKind::Pile,
         align: Side::Center,
@@ -687,6 +694,7 @@ fn cases_use_a_left_brace() {
         "\\begin{cases} a & b \\end{cases}",
         ro(vec![Node::Matrix(Box::new(Matrix {
             rows: vec![vec![v('a'), v('b')]],
+            line_spacings: vec![None; 1],
             delims: Some((Delim::Brace, Delim::None)),
             kind: MatrixKind::Cases,
             align: Side::Left,
@@ -703,6 +711,7 @@ fn array_honours_the_column_spec() {
         "\\begin{array}{cc} a & b \\end{array}",
         ro(vec![Node::Matrix(Box::new(Matrix {
             rows: vec![vec![v('a'), v('b')]],
+            line_spacings: vec![None; 1],
             delims: None,
             kind: MatrixKind::Array,
             align: Side::Center,
@@ -724,6 +733,7 @@ fn aligned_marks_alignment_points() {
                 sym('=', Class::Rel),
                 v('b'),
             ])]],
+            line_spacings: vec![None; 1],
             delims: None,
             kind: MatrixKind::Aligned,
             align: Side::Center,
@@ -740,6 +750,7 @@ fn gathered_is_a_pile() {
         "\\begin{gathered} a \\\\ b \\end{gathered}",
         ro(vec![Node::Matrix(Box::new(Matrix {
             rows: vec![vec![v('a')], vec![v('b')]],
+            line_spacings: vec![None; 2],
             delims: None,
             kind: MatrixKind::Pile,
             align: Side::Center,
@@ -756,6 +767,7 @@ fn substack_is_a_pile() {
         "\\substack{a \\\\ b}",
         ro(vec![Node::Matrix(Box::new(Matrix {
             rows: vec![vec![v('a')], vec![v('b')]],
+            line_spacings: vec![None; 2],
             delims: None,
             kind: MatrixKind::Pile,
             align: Side::Center,
@@ -810,6 +822,7 @@ fn bare_char_script_base_round_trips() {
 fn bare_char_matrix_cell_and_fence_body_round_trip() {
     let matrix = Node::Matrix(Box::new(Matrix {
         rows: vec![vec![v('a'), v('b')]],
+        line_spacings: vec![None; 1],
         delims: Some((Delim::Paren, Delim::Paren)),
         kind: MatrixKind::Matrix,
         align: Side::Center,
@@ -826,6 +839,7 @@ fn bare_char_matrix_cell_and_fence_body_round_trip() {
         open: Delim::Paren,
         close: Delim::Paren,
         body: v('x'),
+        align: FenceAlign::Axis,
     }));
     assert_eq!(assert_round_trips(fence), "\\left(x\\right)");
 }
@@ -888,6 +902,7 @@ fn literal_backslash_round_trips() {
 fn backslash_inside_a_matrix_cell_survives() {
     let matrix = Node::Matrix(Box::new(Matrix {
         rows: vec![vec![sym('\\', Class::Ord), v('a')]],
+        line_spacings: vec![None; 1],
         delims: None,
         kind: MatrixKind::Matrix,
         align: Side::Center,
@@ -999,6 +1014,7 @@ fn arrow_delimiter_round_trips() {
         open: Delim::Arrow,
         close: Delim::Arrow,
         body: v('x'),
+        align: FenceAlign::Axis,
     }));
     assert_eq!(assert_round_trips(fence), "\\left→x\\right→");
 
@@ -1007,6 +1023,7 @@ fn arrow_delimiter_round_trips() {
         open: Delim::Arrow,
         close: Delim::Angle,
         body: v('x'),
+        align: FenceAlign::Axis,
     }));
     let latex = assert_round_trips(mixed);
     assert!(
@@ -1447,6 +1464,7 @@ fn align_writes_parseably_in_its_contexts() {
     // Inside an `aligned` cell the alignment point round trips.
     let matrix = Matrix {
         rows: vec![vec![ro(vec![v('a'), Node::Align, v('b')])]],
+        line_spacings: vec![None; 1],
         delims: None,
         kind: MatrixKind::Aligned,
         align: Side::Center,
@@ -1874,16 +1892,19 @@ fn standard_samples() -> Vec<Math> {
         open: Delim::Custom('°'),
         close: Delim::Custom('ο'),
         body: v('x'),
+        align: FenceAlign::Axis,
     }))));
     samples.push(Math::new(Node::Fence(Box::new(Fence {
         open: Delim::Bracket,
         close: Delim::Custom(')'),
         body: v('x'),
+        align: FenceAlign::Axis,
     }))));
     samples.push(Math::new(Node::Fence(Box::new(Fence {
         open: Delim::Custom('&'),
         close: Delim::Custom('&'),
         body: v('x'),
+        align: FenceAlign::Axis,
     }))));
     for kind in [AccentKind::OverBracket, AccentKind::UnderParen] {
         samples.push(Math::new(Node::Accent(Box::new(Accent {
@@ -2000,6 +2021,7 @@ fn standard_writes_fences_without_stretchy_delimiters_when_it_must() {
         open: Delim::Custom('°'),
         close: Delim::Custom('ο'),
         body: v('x'),
+        align: FenceAlign::Axis,
     })));
     let latex = to_latex_standard(&custom);
     assert_eq!(latex, "\\circ xo ");
@@ -2011,6 +2033,7 @@ fn standard_writes_fences_without_stretchy_delimiters_when_it_must() {
         open: Delim::Bracket,
         close: Delim::Custom(')'),
         body: v('x'),
+        align: FenceAlign::Axis,
     })));
     assert_eq!(to_latex_standard(&half_open), "\\left[x\\right)");
 
@@ -2018,6 +2041,7 @@ fn standard_writes_fences_without_stretchy_delimiters_when_it_must() {
         open: Delim::Custom('⟨'),
         close: Delim::Custom('⟩'),
         body: v('x'),
+        align: FenceAlign::Axis,
     })));
     assert_eq!(
         to_latex_standard(&angle),
@@ -2028,6 +2052,7 @@ fn standard_writes_fences_without_stretchy_delimiters_when_it_must() {
         open: Delim::Custom('&'),
         close: Delim::Custom('&'),
         body: v('x'),
+        align: FenceAlign::Axis,
     })));
     assert_eq!(to_latex_standard(&escaped), "\\&x\\&");
 }
