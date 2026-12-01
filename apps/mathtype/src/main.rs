@@ -20,6 +20,7 @@ mod palette_sheet;
 mod recent;
 mod serve;
 mod settings;
+mod shortcuts;
 mod small_bar;
 
 use std::sync::Arc;
@@ -559,38 +560,6 @@ fn detect_format(text: &str) -> Format {
     }
 }
 
-/// Take Ctrl+S from the input, wherever the keyboard focus is; saving is the app's shortcut.
-fn take_save_shortcut(ctx: &egui::Context) -> bool {
-    // Exact modifiers: Ctrl+Shift+S is Select Slot for the equation, not Save (manual 8.5.3).
-    consume_key_exact(ctx, egui::Modifiers::COMMAND, egui::Key::S)
-}
-
-/// Consume a key press only when the modifiers match exactly.
-///
-/// [`egui::InputState::consume_key`] ignores extra Shift and Alt, so a handler written for the
-/// plain chord would also answer its Ctrl+Shift form. The equation's own shortcuts check that
-/// form first (Select Slot before Save, Rotate Fence Alignment before Select All), which needs a
-/// matcher that does not fold the extra modifier away.
-fn consume_key_exact(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui::Key) -> bool {
-    let mut consumed = false;
-    ctx.input_mut(|input| {
-        input.events.retain(|event| {
-            let matches = matches!(
-                event,
-                egui::Event::Key {
-                    key: pressed_key,
-                    pressed: true,
-                    modifiers: pressed_modifiers,
-                    ..
-                } if *pressed_key == key && pressed_modifiers.matches_exact(modifiers)
-            );
-            consumed |= matches;
-            !matches
-        });
-    });
-    consumed
-}
-
 /// Who gets the keyboard this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct KeyboardRoute {
@@ -606,8 +575,8 @@ struct KeyboardRoute {
 ///
 /// Saving is answered first, so it survives a text field holding the keyboard; the file shortcuts
 /// take the keyboard only when no text field is editing, and the equation takes what is left.
-fn route_keyboard(ctx: &egui::Context) -> KeyboardRoute {
-    let save = take_save_shortcut(ctx);
+fn route_keyboard(ctx: &egui::Context, keymap: &shortcuts::Keymap) -> KeyboardRoute {
+    let save = shortcuts::take_command(ctx, keymap, shortcuts::Command::Save);
     let editing_text = ctx.egui_wants_keyboard_input();
     KeyboardRoute {
         save,
@@ -629,7 +598,7 @@ enum ClipboardCommand {
 /// The windowing layer turns the platform's clipboard shortcuts into clipboard events and drops
 /// the key itself, so the events are read first and the bare key second. One frame yields at most
 /// one command either way.
-fn clipboard_command(ctx: &egui::Context) -> Option<ClipboardCommand> {
+fn clipboard_command(ctx: &egui::Context, keymap: &shortcuts::Keymap) -> Option<ClipboardCommand> {
     let mut from_event = None;
     ctx.input_mut(|input| {
         input.events.retain(|event| match event {
@@ -651,108 +620,24 @@ fn clipboard_command(ctx: &egui::Context) -> Option<ClipboardCommand> {
     if from_event.is_some() {
         return from_event;
     }
-    for (key, command) in [
-        (egui::Key::X, ClipboardCommand::Cut),
-        (egui::Key::C, ClipboardCommand::Copy),
-        (egui::Key::V, ClipboardCommand::Paste),
+    for (key_command, command) in [
+        (shortcuts::Command::Cut, ClipboardCommand::Cut),
+        (shortcuts::Command::Copy, ClipboardCommand::Copy),
+        (shortcuts::Command::Paste, ClipboardCommand::Paste),
     ] {
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, key)) {
+        if let Some(chord) = keymap.command_chord(key_command)
+            && ctx.input_mut(|input| input.consume_key(chord.modifiers(), chord.key))
+        {
             return Some(command);
         }
     }
     None
 }
 
-/// Apply events to the equation, reporting whether it changed.
-///
-/// `nudge_step` is one micro adjustment in 32nds of a point, which the caller takes from the
-/// canvas zoom so a keypress moves the selection by one screen pixel (manual 8.5.1, 4.2.3).
+/// Apply events to the equation under the factory keys, reporting whether it changed.
+#[cfg(test)]
 fn apply_editor_keys(editor: &mut Editor, events: &[egui::Event], nudge_step: i32) -> bool {
-    let mut changed = false;
-    for event in events {
-        match event {
-            egui::Event::Text(text) => {
-                for ch in text.chars() {
-                    changed |= editor.insert_char(ch);
-                }
-            }
-            egui::Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } => {
-                let control = modifiers.command;
-                let extend = modifiers.shift;
-                let alt = modifiers.alt;
-                match key {
-                    egui::Key::Backspace => changed |= editor.backspace(),
-                    egui::Key::Delete => changed |= editor.delete(),
-                    egui::Key::ArrowLeft if control && extend => editor.extend_word_left(),
-                    egui::Key::ArrowLeft if control && !alt => {
-                        changed |= editor.nudge_selection(-nudge_step, 0);
-                    }
-                    egui::Key::ArrowLeft if extend => editor.extend_left(),
-                    egui::Key::ArrowLeft => editor.move_left(),
-                    egui::Key::ArrowRight if control && extend => editor.extend_word_right(),
-                    egui::Key::ArrowRight if control && !alt => {
-                        changed |= editor.nudge_selection(nudge_step, 0);
-                    }
-                    egui::Key::ArrowRight if extend => editor.extend_right(),
-                    egui::Key::ArrowRight => editor.move_right(),
-                    egui::Key::ArrowUp if control && !extend && !alt => {
-                        changed |= editor.nudge_selection(0, nudge_step);
-                    }
-                    egui::Key::ArrowUp => editor.move_vertical(true),
-                    egui::Key::ArrowDown if control && !extend && !alt => {
-                        changed |= editor.nudge_selection(0, -nudge_step);
-                    }
-                    egui::Key::ArrowDown => editor.move_vertical(false),
-                    egui::Key::Tab => editor.tab(!extend),
-                    egui::Key::Home => editor.move_line_start(),
-                    egui::Key::End => editor.move_line_end(),
-                    // Select Slot, which the manual puts on Ctrl+Shift+S and the double-click.
-                    egui::Key::S if control && extend && !alt => {
-                        editor.select_slot();
-                    }
-                    // Rotate Fence Alignment (manual 8.5.1).
-                    egui::Key::A if control && extend && !alt => {
-                        changed |= editor.rotate_fence_align();
-                    }
-                    // The one-shots of manual 8.5.4: the next character takes the style.
-                    egui::Key::G if control && !extend && !alt => {
-                        editor.set_one_shot(mt_edit::OneShot::GreekSymbol);
-                    }
-                    egui::Key::B if control && !extend && !alt => {
-                        editor.set_one_shot(mt_edit::OneShot::VectorMatrix);
-                    }
-                    egui::Key::U if control && alt && !extend => {
-                        editor.set_one_shot(mt_edit::OneShot::User2);
-                    }
-                    egui::Key::U if control && !alt && !extend => {
-                        editor.set_one_shot(mt_edit::OneShot::User1);
-                    }
-                    egui::Key::Z if control => {
-                        changed |= if extend { editor.redo() } else { editor.undo() };
-                    }
-                    egui::Key::Y if control => changed |= editor.redo(),
-                    // The three alignment shortcuts MathType puts on Ctrl+Shift.
-                    egui::Key::L if control && extend => {
-                        changed |= editor.set_align(Side::Left);
-                    }
-                    egui::Key::J if control && extend => {
-                        changed |= editor.set_align(Side::Center);
-                    }
-                    egui::Key::R if control && extend => {
-                        changed |= editor.set_align(Side::Right);
-                    }
-                    _ => {}
-                }
-            }
-            _ => {}
-        }
-    }
-    changed
+    shortcuts::apply_events(editor, &shortcuts::Keymap::factory(), events, nudge_step)
 }
 
 /// Apply a palette template: replace the selected template, insert a new one otherwise.
@@ -1206,6 +1091,8 @@ struct App {
     new_equation_path: std::path::PathBuf,
     /// The open page of the settings dialog, when it is up.
     settings_page: Option<SettingsPage>,
+    /// What the shortcuts page shows: the filter, the selected entry and a pending conflict.
+    shortcut_page: shortcuts::Page,
     /// The name the Functions Recognized page will add.
     function_input: String,
     /// Why the last function name was refused, if it was.
@@ -1493,36 +1380,38 @@ fn face_name(font: Font) -> &'static str {
 }
 
 /// Column alignment names and their menu hints, shared by the Format menu and the
-/// change-matrix dialog so the same value reads the same way in both places.
-const COLUMN_ALIGNMENTS: [(Side, &str, Option<&str>, &str); 5] = [
+/// change-matrix dialog so the same value reads the same way in both places. Every row names the
+/// command whose key the menu shows, whether or not the factory keymap binds one: a command
+/// without a factory key still shows the key the user assigns to it.
+const COLUMN_ALIGNMENTS: [(Side, &str, shortcuts::Command, &str); 5] = [
     (
         Side::Left,
         "左对齐",
-        Some("Ctrl+Shift+L"),
+        shortcuts::Command::AlignLeft,
         "行栈或矩阵整体左对齐",
     ),
     (
         Side::Center,
         "居中",
-        Some("Ctrl+Shift+J"),
+        shortcuts::Command::AlignCenter,
         "行栈或矩阵整体居中",
     ),
     (
         Side::Right,
         "右对齐",
-        Some("Ctrl+Shift+R"),
+        shortcuts::Command::AlignRight,
         "行栈或矩阵整体右对齐",
     ),
     (
         Side::AtRelation,
         "在等号处对齐",
-        None,
+        shortcuts::Command::AlignAtRelation,
         "按行内第一个关系符分列，左段右对齐、右段左对齐",
     ),
     (
         Side::AtDecimal,
         "在小数点处对齐",
-        None,
+        shortcuts::Command::AlignAtDecimal,
         "按行内第一个小数点分列",
     ),
 ];
@@ -1623,12 +1512,13 @@ enum DefineTab {
     OtherStyle,
 }
 
-/// The pages of the settings dialog. The keyboard page arrives with #200, after #182.
+/// The pages of the settings dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsPage {
     Functions,
     Workspace,
     Clipboard,
+    Shortcuts,
 }
 
 /// A size the define dialog edits.
@@ -1750,6 +1640,7 @@ impl App {
             settings_path,
             new_equation_path,
             settings_page: None,
+            shortcut_page: shortcuts::Page::default(),
             function_input: String::new(),
             function_message: None,
             clipboard_message: None,
@@ -2460,12 +2351,7 @@ impl App {
 
     fn apply_palette_item(&mut self, item: PaletteItem) {
         self.dirty = true;
-        match item {
-            PaletteItem::Symbol { ch, class, font } => self.editor.insert_symbol(ch, class, font),
-            PaletteItem::Template(template) => apply_palette_template(&mut self.editor, template),
-            PaletteItem::Space(space) => self.editor.insert_space(space),
-            PaletteItem::Align => self.editor.insert_align(),
-        }
+        shortcuts::apply_item(&mut self.editor, item);
     }
 
     /// The equation's bytes in `format`, following the active preset.
@@ -2597,7 +2483,8 @@ impl App {
     /// Apply events to the equation.
     fn apply_events(&mut self, events: &[egui::Event]) {
         let step = self.nudge_step();
-        self.dirty |= apply_editor_keys(&mut self.editor, events, step);
+        self.dirty |=
+            shortcuts::apply_events(&mut self.editor, &self.settings.shortcuts, events, step);
     }
 
     /// One micro adjustment in 32nds of a point: a screen pixel at the canvas zoom.
@@ -2609,33 +2496,28 @@ impl App {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        let route = route_keyboard(ctx);
+        let route = route_keyboard(ctx, &self.settings.shortcuts);
         if route.save {
             self.save();
         }
         if route.file {
-            // The View menu's keys go first: `Ctrl+Shift+N` must not open a window.
-            self.take_view_shortcuts(ctx);
-            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) {
-                self.new_window();
-            }
-            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
-                self.guard(Pending::OpenDialog);
-            }
-            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::P)) {
-                self.print();
+            for command in
+                shortcuts::take_commands(ctx, &self.settings.shortcuts, shortcuts::Scope::Window)
+            {
+                self.run_window_command(command);
             }
         }
         if !route.equation || self.toolbar_has_focus {
             return;
         }
         // The clipboard and selection shortcuts belong to the equation, so a text field that holds
-        // the keyboard keeps its own. The exact match leaves Ctrl+Shift+A to Rotate Fence
-        // Alignment.
-        if consume_key_exact(ctx, egui::Modifiers::COMMAND, egui::Key::A) {
-            self.select_all();
+        // the keyboard keeps its own.
+        for command in
+            shortcuts::take_commands(ctx, &self.settings.shortcuts, shortcuts::Scope::Canvas)
+        {
+            self.run_canvas_command(command);
         }
-        match clipboard_command(ctx) {
+        match clipboard_command(ctx, &self.settings.shortcuts) {
             Some(ClipboardCommand::Cut) => self.cut(),
             Some(ClipboardCommand::Copy) => self.copy(),
             Some(ClipboardCommand::Paste) => self.paste(),
@@ -2673,30 +2555,28 @@ impl App {
                 ctx.memory_mut(|memory| memory.request_focus(target.id));
             }
         };
-        let mut moved = false;
-        if consume_plain_key(ctx, egui::Key::F2) || consume_plain_key(ctx, egui::Key::F5) {
-            focus_first(&targets.symbols);
-            moved = true;
+        let keymap = &self.settings.shortcuts;
+        let mut tab_shortcut = self.tab_shortcut;
+        for command in shortcuts::take_commands(ctx, keymap, shortcuts::Scope::Toolbar) {
+            let bar = match command {
+                shortcuts::Command::FocusSymbols | shortcuts::Command::FocusSymbolsAlt => {
+                    Some(&targets.symbols)
+                }
+                shortcuts::Command::FocusTemplates => Some(&targets.templates),
+                shortcuts::Command::FocusSmallBar => Some(&targets.small_bar),
+                shortcuts::Command::FocusCategoryBar => Some(&targets.category),
+                _ => None,
+            };
+            match bar {
+                Some(bar) => {
+                    focus_first(bar);
+                    // A bar shortcut cancels a half-finished Ctrl+F10.
+                    tab_shortcut = false;
+                }
+                None => tab_shortcut = true,
+            }
         }
-        if consume_plain_key(ctx, egui::Key::F6) {
-            focus_first(&targets.templates);
-            moved = true;
-        }
-        if consume_plain_key(ctx, egui::Key::F7) {
-            focus_first(&targets.small_bar);
-            moved = true;
-        }
-        if consume_plain_key(ctx, egui::Key::F8) {
-            focus_first(&targets.category);
-            moved = true;
-        }
-        if moved {
-            // A bar shortcut cancels a half-finished Ctrl+F10.
-            self.tab_shortcut = false;
-        }
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F10)) {
-            self.tab_shortcut = true;
-        }
+        self.tab_shortcut = tab_shortcut;
         if self.tab_shortcut {
             let digits = [
                 egui::Key::Num1,
@@ -2823,35 +2703,6 @@ impl App {
         self.zoom_custom = clamped;
     }
 
-    /// Take this frame's View menu shortcuts.
-    ///
-    /// They belong to the canvas, so a widget that holds the keyboard keeps its own keys, which
-    /// is what the caller's `route.file` already reports. The shifted combinations go first,
-    /// because egui also matches a bare `Ctrl+N` for `Ctrl+Shift+N`.
-    fn take_view_shortcuts(&mut self, ctx: &egui::Context) {
-        let consumed = |modifiers: egui::Modifiers, key: egui::Key| {
-            ctx.input_mut(|input| input.consume_key(modifiers, key))
-        };
-        let shifted = egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT);
-        if consumed(shifted, egui::Key::N) {
-            self.show_nesting = !self.show_nesting;
-        }
-        if consumed(shifted, egui::Key::Y) {
-            self.show_all = !self.show_all;
-        }
-        if consumed(
-            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
-            egui::Key::R,
-        ) {
-            self.show_ruler = !self.show_ruler;
-        }
-        for (key, (zoom, _)) in ZOOM_KEYS.into_iter().zip(ZOOM_PRESETS) {
-            if consumed(egui::Modifiers::COMMAND, key) {
-                self.set_zoom(zoom);
-            }
-        }
-    }
-
     /// Record a failure for the status bar's message area.
     fn fail(&mut self, message: String) {
         self.message = Some(StatusMessage {
@@ -2887,11 +2738,8 @@ impl App {
     /// The Format menu: table and stack alignment, then the inline placement checkbox.
     fn format_choices(&mut self, ui: &mut egui::Ui) {
         let current = self.editor.table_alignment();
-        for (side, label, shortcut, hint) in COLUMN_ALIGNMENTS {
-            let text = match shortcut {
-                Some(keys) => format!("{label} ({keys})"),
-                None => label.to_owned(),
-            };
+        for (side, label, command, hint) in COLUMN_ALIGNMENTS {
+            let text = self.settings.shortcuts.labelled(label, command);
             let active = current.is_some_and(|(align, _)| align == side);
             if ui
                 .selectable_label(active, text)
@@ -3014,7 +2862,11 @@ impl App {
         let has_selection = self.editor.selection().is_some();
         ui.add_enabled_ui(has_selection, |ui| {
             if ui
-                .button("重置微调")
+                .button(
+                    self.settings
+                        .shortcuts
+                        .labelled("重置微调", shortcuts::Command::ResetNudge),
+                )
                 .on_hover_text("清除选中项的位置微调，不影响其他项")
                 .clicked()
             {
@@ -3672,8 +3524,8 @@ impl App {
             });
     }
 
-    /// The settings dialog: functions recognised, workspace appearance and clipboard formats.
-    /// A page other than the keyboard page is reached from its own menu item.
+    /// The settings dialog: functions recognised, workspace appearance, clipboard formats and
+    /// custom shortcuts. Each page is reached from its own menu item.
     fn show_settings_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut page) = self.settings_page else {
             return;
@@ -3690,6 +3542,7 @@ impl App {
                         (SettingsPage::Functions, "函数识别"),
                         (SettingsPage::Workspace, "工作区外观"),
                         (SettingsPage::Clipboard, "剪切与复制"),
+                        (SettingsPage::Shortcuts, "自定义快捷键"),
                     ] {
                         if ui.selectable_label(page == value, label).clicked() {
                             page = value;
@@ -3701,6 +3554,7 @@ impl App {
                     SettingsPage::Functions => self.settings_functions_page(ui),
                     SettingsPage::Workspace => self.settings_workspace_page(ui),
                     SettingsPage::Clipboard => self.settings_clipboard_page(ui),
+                    SettingsPage::Shortcuts => self.settings_shortcuts_page(ui),
                 }
             });
         self.settings_page = open.then_some(page);
@@ -4690,7 +4544,7 @@ impl eframe::App for App {
             ui.horizontal_wrapped(|ui| {
                 ui.menu_button("文件", |ui| {
                     if ui
-                        .button("新建 (Ctrl+N)")
+                        .button(self.settings.shortcuts.labelled("新建", shortcuts::Command::New))
                         .on_hover_text("打开一个新的公式窗口，当前公式留在原窗口")
                         .clicked()
                     {
@@ -4698,7 +4552,7 @@ impl eframe::App for App {
                         ui.close();
                     }
                     if ui
-                        .button("打开… (Ctrl+O)")
+                        .button(self.settings.shortcuts.labelled("打开…", shortcuts::Command::Open))
                         .on_hover_text("打开已有的公式文件")
                         .clicked()
                     {
@@ -4707,15 +4561,27 @@ impl eframe::App for App {
                     }
                     ui.separator();
                     if ui
-                        .button("保存 (Ctrl+S)")
-                        .on_hover_text("写入公式文件（Ctrl+S）")
+                        .button(
+                            self.settings
+                                .shortcuts
+                                .labelled("保存", shortcuts::Command::Save),
+                        )
+                        .on_hover_text(
+                            self.settings
+                                .shortcuts
+                                .noted("写入公式文件", shortcuts::Command::Save),
+                        )
                         .clicked()
                     {
                         self.save();
                         ui.close();
                     }
                     if ui
-                        .button("另存为…")
+                        .button(
+                            self.settings
+                                .shortcuts
+                                .labelled("另存为…", shortcuts::Command::SaveAs),
+                        )
                         .on_hover_text("换个路径或格式写一份，之后保存写回新文件")
                         .clicked()
                     {
@@ -4723,7 +4589,7 @@ impl eframe::App for App {
                         ui.close();
                     }
                     if ui
-                        .button("打印 (Ctrl+P)")
+                        .button(self.settings.shortcuts.labelled("打印", shortcuts::Command::Print))
                         .on_hover_text("排成 PostScript 交给系统打印命令 lp")
                         .clicked()
                     {
@@ -4787,18 +4653,39 @@ impl eframe::App for App {
                     }
                 });
                 ui.menu_button("编辑", |ui| {
-                    if ui.button("撤销 (Ctrl+Z)").clicked() {
+                    if ui
+                        .button(
+                            self.settings
+                                .shortcuts
+                                .labelled("撤销", shortcuts::Command::Undo),
+                        )
+                        .clicked()
+                    {
                         self.editor.undo();
                         ui.close();
                     }
-                    if ui.button("重做 (Ctrl+Y)").clicked() {
+                    if ui
+                        .button(
+                            self.settings
+                                .shortcuts
+                                .labelled("重做", shortcuts::Command::Redo),
+                        )
+                        .clicked()
+                    {
                         self.editor.redo();
                         ui.close();
                     }
                     ui.separator();
                     let has_selection = self.editor.selection().is_some();
                     if ui
-                        .add_enabled(has_selection, egui::Button::new("剪切 (Ctrl+X)"))
+                        .add_enabled(
+                            has_selection,
+                            egui::Button::new(
+                                self.settings
+                                    .shortcuts
+                                    .labelled("剪切", shortcuts::Command::Cut),
+                            ),
+                        )
                         .on_hover_text("选中的内容进剪贴板并从公式删除")
                         .clicked()
                     {
@@ -4806,7 +4693,7 @@ impl eframe::App for App {
                         ui.close();
                     }
                     if ui
-                        .button("复制 (Ctrl+C)")
+                        .button(self.settings.shortcuts.labelled("复制", shortcuts::Command::Copy))
                         .on_hover_text("选中的内容，没有选区时是整个公式。四种格式同时进剪贴板")
                         .clicked()
                     {
@@ -4814,7 +4701,7 @@ impl eframe::App for App {
                         ui.close();
                     }
                     if ui
-                        .button("粘贴 (Ctrl+V)")
+                        .button(self.settings.shortcuts.labelled("粘贴", shortcuts::Command::Paste))
                         .on_hover_text(
                             "从剪贴板按 MTEF / MathML / 文本顺序识别并在光标处插入，表格文本插入成矩阵",
                         )
@@ -4824,7 +4711,14 @@ impl eframe::App for App {
                         ui.close();
                     }
                     if ui
-                        .add_enabled(has_selection, egui::Button::new("清空"))
+                        .add_enabled(
+                            has_selection,
+                            egui::Button::new(
+                                self.settings
+                                    .shortcuts
+                                    .labelled("清空", shortcuts::Command::Clear),
+                            ),
+                        )
                         .on_hover_text("删除选中的内容，不进剪贴板")
                         .clicked()
                     {
@@ -4833,7 +4727,11 @@ impl eframe::App for App {
                     }
                     ui.separator();
                     if ui
-                        .button("插入符号…")
+                        .button(
+                            self.settings
+                                .shortcuts
+                                .labelled("插入符号…", shortcuts::Command::InsertSymbols),
+                        )
                         .on_hover_text("按字面浏览并插入字符")
                         .clicked()
                     {
@@ -4841,7 +4739,11 @@ impl eframe::App for App {
                         ui.close();
                     }
                     if ui
-                        .button("全选 (Ctrl+A)")
+                        .button(
+                            self.settings
+                                .shortcuts
+                                .labelled("全选", shortcuts::Command::SelectAll),
+                        )
                         .on_hover_text("选中整个公式")
                         .clicked()
                     {
@@ -4862,10 +4764,11 @@ impl eframe::App for App {
                 });
                 ui.menu_button("视图", |ui| {
                     ui.menu_button("缩放", |ui| {
-                        for (zoom, name) in ZOOM_PRESETS {
+                        for (zoom, name, command) in ZOOM_PRESETS {
                             let active = (self.zoom - zoom).abs() < 1e-4;
+                            let text = self.settings.shortcuts.labelled(name, command);
                             if ui
-                                .selectable_label(active, name)
+                                .selectable_label(active, text)
                                 .on_hover_text("只放大画布显示，导出仍按公式字号")
                                 .clicked()
                             {
@@ -4891,14 +4794,24 @@ impl eframe::App for App {
                     });
                     ui.separator();
                     if ui
-                        .checkbox(&mut self.show_all, "显示全部 (Ctrl+Shift+Y)")
+                        .checkbox(
+                            &mut self.show_all,
+                            self.settings
+                                .shortcuts
+                                .labelled("显示全部", shortcuts::Command::ToggleShowAll),
+                        )
                         .on_hover_text("把显式空格画成灰标记，对齐点画成红标记")
                         .clicked()
                     {
                         ui.close();
                     }
                     if ui
-                        .checkbox(&mut self.show_nesting, "嵌套视图 (Ctrl+Shift+N)")
+                        .checkbox(
+                            &mut self.show_nesting,
+                            self.settings
+                                .shortcuts
+                                .labelled("嵌套视图", shortcuts::Command::ToggleNesting),
+                        )
                         .on_hover_text("给每个槽位画灰色凹陷背景，便于看清光标所在位置")
                         .clicked()
                     {
@@ -4906,7 +4819,12 @@ impl eframe::App for App {
                     }
                     ui.separator();
                     if ui
-                        .checkbox(&mut self.show_ruler, "标尺 (Ctrl+Alt+R)")
+                        .checkbox(
+                            &mut self.show_ruler,
+                            self.settings
+                                .shortcuts
+                                .labelled("标尺", shortcuts::Command::ToggleRuler),
+                        )
                         .on_hover_text("画布顶部的标尺")
                         .clicked()
                     {
@@ -5095,6 +5013,14 @@ impl eframe::App for App {
                         self.settings_page = Some(SettingsPage::Clipboard);
                         ui.close();
                     }
+                    if ui
+                        .button("自定义快捷键…")
+                        .on_hover_text("给命令、符号和模板分配键盘快捷键")
+                        .clicked()
+                    {
+                        self.settings_page = Some(SettingsPage::Shortcuts);
+                        ui.close();
+                    }
                 });
                 ui.menu_button("帮助", |ui| {
                     if ui
@@ -5122,14 +5048,22 @@ impl eframe::App for App {
                 ui.separator();
                 if ui
                     .button("撤销")
-                    .on_hover_text("撤销上一步（Ctrl+Z）")
+                    .on_hover_text(
+                        self.settings
+                            .shortcuts
+                            .noted("撤销上一步", shortcuts::Command::Undo),
+                    )
                     .clicked()
                 {
                     self.editor.undo();
                 }
                 if ui
                     .button("重做")
-                    .on_hover_text("重做被撤销的一步（Ctrl+Y）")
+                    .on_hover_text(
+                        self.settings
+                            .shortcuts
+                            .noted("重做被撤销的一步", shortcuts::Command::Redo),
+                    )
                     .clicked()
                 {
                     self.editor.redo();
@@ -5431,14 +5365,13 @@ fn canvas_origin(plot: Rect, ascent: f32) -> Pos2 {
         plot.top() + CANVAS_MARGIN + ascent,
     )
 }
-/// The zoom levels the View menu jumps to, in percent of the printed size (manual 8.3.4).
-const ZOOM_PRESETS: [(f32, &str); 4] = [(1.0, "100%"), (2.0, "200%"), (4.0, "400%"), (8.0, "800%")];
-/// The key each preset answers to, in the same order.
-const ZOOM_KEYS: [egui::Key; 4] = [
-    egui::Key::Num1,
-    egui::Key::Num2,
-    egui::Key::Num4,
-    egui::Key::Num8,
+/// The zoom levels the View menu jumps to, in percent of the printed size (manual 8.3.4), with the
+/// command whose key the menu shows beside each level.
+const ZOOM_PRESETS: [(f32, &str, shortcuts::Command); 4] = [
+    (1.0, "100%", shortcuts::Command::Zoom100),
+    (2.0, "200%", shortcuts::Command::Zoom200),
+    (4.0, "400%", shortcuts::Command::Zoom400),
+    (8.0, "800%", shortcuts::Command::Zoom800),
 ];
 /// Smallest zoom the custom level accepts, in percent of the printed size.
 const ZOOM_MIN: f32 = 0.25;
@@ -7956,7 +7889,7 @@ mod tests {
         };
         let mut route = None;
         let output = context.run_ui(input, |ui| {
-            route = Some(route_keyboard(ui.ctx()));
+            route = Some(route_keyboard(ui.ctx(), &shortcuts::Keymap::factory()));
         });
         output.drop_without_applying_deltas();
         assert_eq!(
@@ -8353,7 +8286,13 @@ mod tests {
                 ..Default::default()
             };
             let mut answered = false;
-            let output = ctx.run_ui(input, |ui| answered = take_save_shortcut(ui.ctx()));
+            let output = ctx.run_ui(input, |ui| {
+                answered = shortcuts::take_command(
+                    ui.ctx(),
+                    &shortcuts::Keymap::factory(),
+                    shortcuts::Command::Save,
+                );
+            });
             output.drop_without_applying_deltas();
             answered
         };
@@ -8381,7 +8320,11 @@ mod tests {
             };
             let mut answered = false;
             let output = ctx.run_ui(input, |ui| {
-                answered = consume_key_exact(ui.ctx(), egui::Modifiers::COMMAND, egui::Key::A);
+                answered = shortcuts::take_command(
+                    ui.ctx(),
+                    &shortcuts::Keymap::factory(),
+                    shortcuts::Command::SelectAll,
+                );
             });
             output.drop_without_applying_deltas();
             answered
@@ -9205,6 +9148,7 @@ mod test_support {
             settings_path: std::path::PathBuf::new(),
             new_equation_path: std::path::PathBuf::new(),
             settings_page: None,
+            shortcut_page: shortcuts::Page::default(),
             function_input: String::new(),
             function_message: None,
             clipboard_message: None,
@@ -12303,7 +12247,7 @@ mod command_tests {
                     events,
                     ..Default::default()
                 },
-                |ui| found = clipboard_command(ui.ctx()),
+                |ui| found = clipboard_command(ui.ctx(), &shortcuts::Keymap::factory()),
             );
             output.drop_without_applying_deltas();
             found
@@ -12793,9 +12737,9 @@ mod view_tests {
 
     #[test]
     fn the_zoom_presets_are_the_manual_levels() {
-        let labels: Vec<&str> = ZOOM_PRESETS.iter().map(|(_, name)| *name).collect();
+        let labels: Vec<&str> = ZOOM_PRESETS.iter().map(|(_, name, _)| *name).collect();
         assert_eq!(labels, ["100%", "200%", "400%", "800%"]);
-        let levels: Vec<f32> = ZOOM_PRESETS.iter().map(|(zoom, _)| *zoom).collect();
+        let levels: Vec<f32> = ZOOM_PRESETS.iter().map(|(zoom, _, _)| *zoom).collect();
         assert_eq!(levels, [1.0, 2.0, 4.0, 8.0]);
     }
 
@@ -12803,10 +12747,19 @@ mod view_tests {
     fn a_zoom_preset_sets_the_canvas_scale() {
         let mut app = headless_app();
         let size = app.style.size;
-        for (zoom, _) in ZOOM_PRESETS {
+        for (zoom, _, _) in ZOOM_PRESETS {
             app.set_zoom(zoom);
             assert_eq!(app.zoom, zoom);
             assert!((app.canvas_style().size - size * f64::from(zoom)).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn every_zoom_command_reaches_the_level_its_menu_shows() {
+        for (zoom, name, command) in ZOOM_PRESETS {
+            let mut app = headless_app();
+            app.run_window_command(command);
+            assert_eq!(app.zoom, zoom, "{name} 落到菜单所示的那一档");
         }
     }
 
@@ -13299,5 +13252,139 @@ mod view_tests {
                 "缺少 {label} 菜单项"
             );
         }
+    }
+
+    /// The shapes of the menu named `title`, opened by clicking its button.
+    ///
+    /// A menu stays open until it is closed, so an earlier frame's menu is put away with Escape
+    /// first, or clicking this frame's button would only close that one.
+    fn opened_menu(
+        ctx: &egui::Context,
+        app: &mut App,
+        title: &str,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        app_frame(ctx, app, vec![]);
+        app_frame(
+            ctx,
+            app,
+            vec![key_event(egui::Key::Escape, egui::Modifiers::NONE)],
+        );
+        let menu = label_center(&app_frame(ctx, app, vec![]), title)
+            .unwrap_or_else(|| panic!("{title}菜单"));
+        click(ctx, app, menu);
+        app_frame(ctx, app, vec![])
+    }
+
+    #[test]
+    fn the_zoom_menu_shows_the_keys_from_the_table() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let shapes = opened_menu(&ctx, &mut app, "视图");
+        let zoom = label_center(&shapes, "缩放").expect("缩放子菜单");
+        click(&ctx, &mut app, zoom);
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        for level in [
+            "100% (Ctrl+1)",
+            "200% (Ctrl+2)",
+            "400% (Ctrl+4)",
+            "800% (Ctrl+8)",
+        ] {
+            assert!(label_center(&shapes, level).is_some(), "缺少“{level}”");
+        }
+        app.settings
+            .shortcuts
+            .set(
+                shortcuts::entries()
+                    .iter()
+                    .position(|entry| entry.id == "zoom.200")
+                    .expect("zoom.200 在表里"),
+                Some(shortcuts::Chord::parse("Ctrl+K").expect("a chord")),
+                false,
+            )
+            .expect("the chord is free");
+        let shapes = opened_menu(&ctx, &mut app, "视图");
+        let zoom = label_center(&shapes, "缩放").expect("缩放子菜单");
+        click(&ctx, &mut app, zoom);
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        assert!(
+            label_center(&shapes, "200% (Ctrl+K)").is_some(),
+            "改键位后缩放菜单跟着变"
+        );
+        assert!(label_center(&shapes, "200% (Ctrl+2)").is_none());
+    }
+
+    #[test]
+    fn the_menus_hint_the_keys_assigned_to_commands_without_a_factory_key() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        // (menu, item, ID, chord assigned to it)
+        let items = [
+            ("文件", "另存为…", "file.save-as", "Ctrl+Alt+S"),
+            ("编辑", "清空", "edit.clear", "Ctrl+Alt+E"),
+            ("编辑", "插入符号…", "edit.insert-symbols", "Ctrl+Alt+I"),
+            (
+                "格式",
+                "在等号处对齐",
+                "format.align-at-relation",
+                "Ctrl+Alt+Q",
+            ),
+            (
+                "格式",
+                "在小数点处对齐",
+                "format.align-at-decimal",
+                "Ctrl+Alt+D",
+            ),
+            ("格式", "重置微调", "nudge.reset", "Ctrl+Alt+N"),
+        ];
+        for menu in ["文件", "编辑", "格式"] {
+            let shapes = opened_menu(&ctx, &mut app, menu);
+            for (item_menu, item, ..) in items {
+                if item_menu == menu {
+                    assert!(
+                        label_center(&shapes, item).is_some(),
+                        "{item} 不带键位时只有名称"
+                    );
+                }
+            }
+        }
+        let entry = |id: &str| {
+            shortcuts::entries()
+                .iter()
+                .position(|entry| entry.id == id)
+                .unwrap_or_else(|| panic!("{id} 在表里"))
+        };
+        for (.., id, chord) in items {
+            let chord = shortcuts::Chord::parse(chord).expect("a chord");
+            app.settings
+                .shortcuts
+                .set(entry(id), Some(chord), false)
+                .expect("the chord is free");
+        }
+        for menu in ["文件", "编辑", "格式"] {
+            let shapes = opened_menu(&ctx, &mut app, menu);
+            for (item_menu, item, _, chord) in items {
+                if item_menu != menu {
+                    continue;
+                }
+                let hint = format!("{item} ({chord})");
+                assert!(
+                    label_center(&shapes, &hint).is_some(),
+                    "分配后 {menu} 菜单应显示“{hint}”"
+                );
+                assert!(
+                    label_center(&shapes, item).is_none(),
+                    "不该再有裸名称“{item}”"
+                );
+            }
+        }
+        app.settings
+            .shortcuts
+            .set(entry("nudge.reset"), None, false)
+            .expect("removing is free");
+        let shapes = opened_menu(&ctx, &mut app, "格式");
+        assert!(
+            label_center(&shapes, "重置微调").is_some(),
+            "移除键位后只剩名称"
+        );
     }
 }
