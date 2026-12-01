@@ -100,12 +100,44 @@ fn node(out: &mut String, value: &Node) {
             }
         },
         Node::Scripts(scripts) => {
+            if scripts.precedes {
+                open(out, "m:mmultiscripts", &[]);
+                node(out, &scripts.base);
+                // The post-script slots are empty; the pre scripts follow `<mprescripts/>`.
+                out.push_str("<m:none/><m:none/><m:mprescripts/>");
+                match &scripts.sub {
+                    Some(sub) => node(out, sub),
+                    None => out.push_str("<m:none/>"),
+                }
+                match &scripts.sup {
+                    Some(sup) => node(out, sup),
+                    None => out.push_str("<m:none/>"),
+                }
+                close(out, "m:mmultiscripts");
+            } else {
+                attached(
+                    out,
+                    &scripts.base,
+                    scripts.sub.as_ref(),
+                    scripts.sup.as_ref(),
+                    false,
+                    &[],
+                );
+            }
+        }
+        Node::LabeledArrow(arrow) => {
+            let base = Node::Char(mt_core::Char {
+                style_ref: None,
+                ch: arrow.arrow.glyph().unwrap_or('\u{2192}'),
+                class: mt_core::Class::Rel,
+                font: mt_core::Font::Upright,
+            });
             attached(
                 out,
-                &scripts.base,
-                scripts.sub.as_ref(),
-                scripts.sup.as_ref(),
-                false,
+                &base,
+                arrow.under.as_ref(),
+                arrow.over.as_ref(),
+                true,
                 &[],
             );
         }

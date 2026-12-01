@@ -168,6 +168,7 @@ fn every_fraction_kind_round_trips() {
             num: digit('1'),
             den: variable('x'),
             kind,
+            small: false,
         }))));
     }
 }
@@ -202,6 +203,7 @@ fn scripts_round_trip_in_every_combination() {
             base: base(),
             sub,
             sup,
+            precedes: false,
         }))));
     }
 }
@@ -526,6 +528,7 @@ fn a_nested_expression_round_trips_as_a_whole() {
                 limits: true,
             })),
             kind: FracKind::Bar,
+            small: false,
         })),
         Node::Scripts(Box::new(Scripts {
             base: fenced(
@@ -535,6 +538,7 @@ fn a_nested_expression_round_trips_as_a_whole() {
             ),
             sub: Some(digit('2')),
             sup: None,
+            precedes: false,
         })),
         Node::Text(Box::new(TextRun {
             text: "where a < b".to_owned(),
@@ -596,4 +600,42 @@ fn a_text_base_with_limits_stays_a_large_operator() {
         over: Some(digit('2')),
         align: Side::Center,
     }))));
+}
+
+#[test]
+fn pre_scripts_round_trip_through_mmultiscripts() {
+    for (sub, sup) in [
+        (Some(variable('i')), None),
+        (None, Some(digit('2'))),
+        (Some(variable('i')), Some(digit('2'))),
+    ] {
+        round_trip(&Math::new(Node::Scripts(Box::new(Scripts {
+            base: variable('x'),
+            sub,
+            sup,
+            precedes: true,
+        }))));
+    }
+}
+
+#[test]
+fn labeled_arrows_round_trip_through_over_under_material() {
+    use mt_core::ArrowKind;
+    for arrow in [
+        ArrowKind::Right,
+        ArrowKind::Left,
+        ArrowKind::DoubleHeaded,
+        ArrowKind::Double,
+        ArrowKind::Harpoons,
+    ] {
+        for (over, under) in [(true, false), (false, true), (true, true)] {
+            round_trip(&Math::new(Node::LabeledArrow(Box::new(
+                mt_core::LabeledArrow {
+                    arrow,
+                    over: over.then(|| variable('u')),
+                    under: under.then(|| variable('l')),
+                },
+            ))));
+        }
+    }
 }

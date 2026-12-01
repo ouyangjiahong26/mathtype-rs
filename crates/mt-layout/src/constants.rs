@@ -159,6 +159,27 @@ pub const ACCENT_HAT_HEIGHT: f64 = 0.18;
 /// the default presets, and it replaces the heavy wedge a text face carries for U+02C6.
 pub const ACCENT_HAT_THICKNESS: f64 = 0.04;
 
+/// Shortest arrow a labeled arrow template draws, in em.
+///
+/// A label wider than this stretches the arrow to cover it; a narrow label leaves the shortest
+/// shaft MathType draws.
+pub const ARROW_MIN_WIDTH: f64 = 0.9;
+
+/// Gap between the two arrows of a large-over-small or small-over-large pair, in em.
+pub const ARROW_PAIR_GAP: f64 = 0.14;
+
+/// Font scale of the smaller arrow in a size pair, relative to the larger one.
+pub const ARROW_SMALL_SCALE: f64 = 0.72;
+
+/// Height of the half circle an arc accent draws, in em.
+pub const ARC_RISE: f64 = 0.28;
+
+/// Shortest arc an arc accent draws, in em.
+pub const ARC_MIN_WIDTH: f64 = 0.5;
+
+/// Length of the tick at the left end of the joint status rule, in em.
+pub const JOINT_STATUS_TICK: f64 = 0.35;
+
 // ---------------------------------------------------------------------------------------------
 // Matrices
 // ---------------------------------------------------------------------------------------------

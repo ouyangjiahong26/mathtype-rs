@@ -154,6 +154,7 @@ fn item(out: &mut String, node: &Node) {
                             base: other.clone(),
                             sub: big.sub.clone(),
                             sup: big.sup.clone(),
+                            precedes: false,
                         },
                     );
                 }
@@ -162,6 +163,15 @@ fn item(out: &mut String, node: &Node) {
         Node::Fence(fence) => delimiter_element(out, fence.open, fence.close, &fence.body),
         Node::Matrix(matrix) => matrix_element(out, matrix),
         Node::Accent(accent) => accent_element(out, accent),
+        // Office Math has no labeled arrow element. The arrow becomes a relation character and
+        // the labels become over/under material around it.
+        Node::LabeledArrow(arrow) => {
+            let base = Node::row([Node::symbol(
+                arrow.arrow.glyph().unwrap_or('\u{2192}'),
+                Class::Rel,
+            )]);
+            limits_element(out, &base, arrow.under.as_ref(), arrow.over.as_ref());
+        }
         Node::Styled(styled) => styled_element(out, styled),
         Node::Align => out.push_str("<m:r><m:rPr><m:aln m:val=\"1\"/></m:rPr><m:t></m:t></m:r>"),
         // Office Math has no error element, so the text is written literally.
@@ -190,20 +200,31 @@ fn run(out: &mut String, text: &str, font: Font, normal: bool) {
 
 /// Writes attached scripts, choosing the element that records which slots are filled.
 fn scripts_element(out: &mut String, scripts: &Scripts) {
-    let name = match (&scripts.sub, &scripts.sup) {
-        (Some(_), Some(_)) => "m:sSubSup",
-        (None, Some(_)) => "m:sSup",
-        _ => "m:sSub",
+    let name = if scripts.precedes {
+        "m:sPre"
+    } else {
+        match (&scripts.sub, &scripts.sup) {
+            (Some(_), Some(_)) => "m:sSubSup",
+            (None, Some(_)) => "m:sSup",
+            _ => "m:sSub",
+        }
     };
     out.push('<');
     out.push_str(name);
     out.push('>');
-    argument(out, "m:e", &scripts.base);
-    if name != "m:sSup" {
+    if scripts.precedes {
+        // `m:sPre` lists the scripts before the base.
         argument_or_empty(out, "m:sub", scripts.sub.as_ref());
-    }
-    if name != "m:sSub" {
         argument_or_empty(out, "m:sup", scripts.sup.as_ref());
+        argument(out, "m:e", &scripts.base);
+    } else {
+        argument(out, "m:e", &scripts.base);
+        if name != "m:sSup" {
+            argument_or_empty(out, "m:sub", scripts.sub.as_ref());
+        }
+        if name != "m:sSub" {
+            argument_or_empty(out, "m:sup", scripts.sup.as_ref());
+        }
     }
     close(out, name);
 }

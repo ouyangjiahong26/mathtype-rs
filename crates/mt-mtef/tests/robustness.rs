@@ -17,6 +17,7 @@ fn rich_equation() -> Math {
                 font: Font::Bold,
             }),
             kind: FracKind::Bar,
+            small: false,
         })),
         Node::Sqrt(Box::new(Sqrt::nth(variable('n'), variable('x')))),
         Node::Fence(Box::new(Fence {

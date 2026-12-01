@@ -30,6 +30,7 @@ fn frac(numerator: Node, denominator: Node, kind: FracKind) -> Node {
         num: numerator,
         den: denominator,
         kind,
+        small: false,
     }))
 }
 
@@ -120,6 +121,7 @@ fn superscript_only() {
             base: v('x'),
             sub: None,
             sup: Some(sym('2', Class::Ord)),
+            precedes: false,
         }))]),
     );
 }
@@ -132,6 +134,7 @@ fn subscript_and_superscript() {
             base: v('x'),
             sub: Some(v('b')),
             sup: Some(v('a')),
+            precedes: false,
         }))]),
     );
 }
@@ -144,6 +147,7 @@ fn multi_item_argument_stays_a_row() {
             base: v('x'),
             sub: None,
             sup: Some(ro(vec![v('a'), sym('+', Class::Bin), v('b')])),
+            precedes: false,
         }))]),
     );
 }
@@ -156,6 +160,7 @@ fn single_item_group_is_canonicalised_to_its_item() {
             base: v('x'),
             sub: None,
             sup: Some(sym('2', Class::Ord)),
+            precedes: false,
         }))]),
     );
 }
@@ -467,7 +472,7 @@ fn not_is_a_strike_accent() {
     check(
         "\\not=",
         ro(vec![Node::Accent(Box::new(Accent {
-            kind: AccentKind::Strike,
+            kind: AccentKind::StrikeUp,
             base: sym('=', Class::Rel),
             under: false,
         }))]),
@@ -813,6 +818,7 @@ fn bare_scripts_radicand_is_braced() {
         base: v('x'),
         sub: Some(v('i')),
         sup: Some(sym('2', Class::Ord)),
+        precedes: false,
     }));
     let node = Node::Sqrt(Box::new(Sqrt {
         index: None,
@@ -827,6 +833,7 @@ fn bare_char_script_base_round_trips() {
         base: v('x'),
         sub: Some(v('i')),
         sup: Some(sym('2', Class::Ord)),
+        precedes: false,
     }));
     assert_eq!(assert_round_trips(node), "x_i^2");
 }
@@ -890,7 +897,9 @@ fn nested_scripts_round_trip() {
             base: v('b'),
             sub: None,
             sup: Some(v('c')),
+            precedes: false,
         }))),
+        precedes: false,
     }));
     assert_eq!(assert_round_trips(nested), "a^{b^c}");
 }
@@ -1455,6 +1464,7 @@ fn styled_bodies_keep_their_class() {
             base: v('x'),
             sub: None,
             sup: Some(sym('2', Class::Ord)),
+            precedes: false,
         })),
         style: None,
         font: None,
@@ -1828,6 +1838,8 @@ const STANDARD_MACROS: &[&str] = &[
     "rightarrow",
     "leftarrow",
     "leftrightarrow",
+    "rightleftarrows",
+    "rightleftharpoons",
     "Rightarrow",
     "Leftarrow",
     "Leftrightarrow",
@@ -1920,6 +1932,21 @@ fn standard_samples() -> Vec<Math> {
             under: false,
         }))));
     }
+    samples.push(Math::new(Node::LabeledArrow(Box::new(
+        mt_core::LabeledArrow {
+            arrow: mt_core::ArrowKind::Right,
+            over: Some(v('u')),
+            under: Some(v('l')),
+        },
+    ))));
+    samples.push(Math::new(Node::row([
+        Node::LabeledArrow(Box::new(mt_core::LabeledArrow {
+            arrow: mt_core::ArrowKind::Right,
+            over: None,
+            under: None,
+        })),
+        v('x'),
+    ])));
     for font in [
         Font::BoldScript,
         Font::BoldFraktur,
@@ -2135,5 +2162,60 @@ fn a_size_class_latex_cannot_spell_writes_at_full_size() {
         let latex = crate::to_latex(&mt_core::Math::new(node));
         assert!(latex.contains("\\displaystyle"), "{style:?}: {latex}");
         assert!(!latex.contains("\\scriptstyle"), "{style:?}: {latex}");
+    }
+}
+
+#[test]
+fn labeled_arrows_parse_through_the_x_macros() {
+    use mt_core::ArrowKind;
+    for (input, arrow, over, under) in [
+        ("\\xrightarrow{u}", ArrowKind::Right, Some('u'), None),
+        (
+            "\\xrightarrow[l]{u}",
+            ArrowKind::Right,
+            Some('u'),
+            Some('l'),
+        ),
+        ("\\xleftarrow{u}", ArrowKind::Left, Some('u'), None),
+        (
+            "\\xleftrightarrow{u}",
+            ArrowKind::DoubleHeaded,
+            Some('u'),
+            None,
+        ),
+        ("\\xrightleftarrows{u}", ArrowKind::Double, Some('u'), None),
+        (
+            "\\xrightleftharpoons[l]{u}",
+            ArrowKind::Harpoons,
+            Some('u'),
+            Some('l'),
+        ),
+    ] {
+        check(
+            input,
+            ro(vec![Node::LabeledArrow(Box::new(mt_core::LabeledArrow {
+                arrow,
+                over: over.map(v),
+                under: under.map(v),
+            }))]),
+        );
+    }
+}
+
+#[test]
+fn labeled_arrows_round_trip_through_the_dialect() {
+    use mt_core::ArrowKind;
+    for arrow in [
+        ArrowKind::Right,
+        ArrowKind::Left,
+        ArrowKind::DoubleHeaded,
+        ArrowKind::Double,
+        ArrowKind::Harpoons,
+    ] {
+        assert_round_trips(Node::LabeledArrow(Box::new(mt_core::LabeledArrow {
+            arrow,
+            over: Some(v('u')),
+            under: Some(v('l')),
+        })));
     }
 }

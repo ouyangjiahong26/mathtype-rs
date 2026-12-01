@@ -35,7 +35,7 @@ const LARGE_OPS: &[char] = &[
 /// The integral signs, the large operators whose limits MathType sets against the ends of the
 /// sign instead of at the script positions.
 const INTEGRALS: &[char] = &[
-    '\u{222B}', '\u{222C}', '\u{222D}', '\u{222E}', '\u{222F}', '\u{2230}',
+    '\u{222B}', '\u{222C}', '\u{222D}', '\u{222E}', '\u{222F}', '\u{2230}', '\u{2232}', '\u{2233}',
 ];
 
 const BINARY: &[char] = &[
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn integral_signs_are_told_apart_from_other_large_operators() {
-        for ch in "\u{222B}\u{222C}\u{222D}\u{222E}\u{222F}\u{2230}".chars() {
+        for ch in "\u{222B}\u{222C}\u{222D}\u{222E}\u{222F}\u{2230}\u{2232}\u{2233}".chars() {
             assert!(is_integral_sign(ch) && is_large_op_with(ch, Convention::MathType));
         }
         assert!(!is_integral_sign('\u{2211}'));

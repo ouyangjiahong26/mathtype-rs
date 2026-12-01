@@ -171,6 +171,7 @@ fn node_of(e: &Elem) -> Result<Node, ParseError> {
         "mroot" => radical(e),
         "msub" | "msup" => script(e, e.name == "msup"),
         "msubsup" => subscript_superscript(e),
+        "mmultiscripts" => multi_scripts(e),
         "munder" | "mover" | "munderover" => under_over(e),
         "mfenced" => fenced(e),
         "mtable" => Ok(Node::Matrix(Box::new(table(e)?))),
@@ -300,6 +301,8 @@ fn fraction(e: &Elem) -> Result<Node, ParseError> {
         num: node_of(children[0])?,
         den: node_of(children[1])?,
         kind,
+        // MathML has no reduced-size fraction marker; such a fraction reads back full-size.
+        small: false,
     })))
 }
 
@@ -344,6 +347,59 @@ fn subscript_superscript(e: &Elem) -> Result<Node, ParseError> {
     ))
 }
 
+/// `mmultiscripts`: post scripts, then `<mprescripts/>` and the pre scripts.
+fn multi_scripts(e: &Elem) -> Result<Node, ParseError> {
+    let children = child_elements(e);
+    if children.len() < 3 {
+        return Err(ParseError::Structure(format!(
+            "<{}> needs a base and two script slots, found {} child element(s)",
+            e.name,
+            children.len()
+        )));
+    }
+    let mut base = node_of(children[0])?;
+    let sub = none_or_node(children[1])?;
+    let sup = none_or_node(children[2])?;
+    if sub.is_some() || sup.is_some() {
+        base = Node::Scripts(Box::new(Scripts {
+            base,
+            sub,
+            sup,
+            precedes: false,
+        }));
+    }
+    let mut index = 3;
+    if children
+        .get(index)
+        .is_some_and(|child| child.name == "mprescripts")
+    {
+        index += 1;
+        let pre_sub = children
+            .get(index)
+            .map_or(Ok(None), |child| none_or_node(child))?;
+        let pre_sup = children
+            .get(index + 1)
+            .map_or(Ok(None), |child| none_or_node(child))?;
+        if pre_sub.is_some() || pre_sup.is_some() {
+            base = Node::Scripts(Box::new(Scripts {
+                base,
+                sub: pre_sub,
+                sup: pre_sup,
+                precedes: true,
+            }));
+        }
+    }
+    Ok(base)
+}
+
+/// One mmultiscripts slot: `<none/>` is absent, and an empty row is absent as well.
+fn none_or_node(e: &Elem) -> Result<Option<Node>, ParseError> {
+    if e.name == "none" {
+        return Ok(None);
+    }
+    Ok(optional(node_of(e)?))
+}
+
 /// A scripted or limited base: a large operator with limits becomes [`Node::Big`].
 fn attached(base: Node, sub: Option<Node>, sup: Option<Node>, limits: bool) -> Node {
     // A text base (`\lim` and friends) is only scripted as a large operator: the writer spells
@@ -356,13 +412,34 @@ fn attached(base: Node, sub: Option<Node>, sup: Option<Node>, limits: bool) -> N
             limits,
         }))
     } else {
-        Node::Scripts(Box::new(Scripts { base, sub, sup }))
+        Node::Scripts(Box::new(Scripts {
+            base,
+            sub,
+            sup,
+            precedes: false,
+        }))
     }
 }
 
 /// Whether the node is a large operator, which the tree spells as [`Node::Big`] once scripted.
 fn large_operator(node: &Node) -> bool {
     matches!(node, Node::Char(Char { ch, class: Class::Op, .. }) if is_large_op(*ch))
+}
+
+/// The arrow kind a base character names, for a labeled arrow written as over/under material.
+fn arrow_base(node: &Node) -> Option<mt_core::ArrowKind> {
+    use mt_core::ArrowKind;
+    let Node::Char(Char { ch, .. }) = node else {
+        return None;
+    };
+    Some(match ch {
+        '\u{2192}' => ArrowKind::Right,
+        '\u{2190}' => ArrowKind::Left,
+        '\u{2194}' => ArrowKind::DoubleHeaded,
+        '\u{21C4}' => ArrowKind::Double,
+        '\u{21CC}' => ArrowKind::Harpoons,
+        _ => return None,
+    })
 }
 
 /// `munder`/`mover`/`munderover`: an accent when the markup says so, otherwise limits.
@@ -392,6 +469,13 @@ fn under_over(e: &Elem) -> Result<Node, ParseError> {
                 under: under.is_some(),
             })));
         }
+    }
+    if let Some(arrow) = arrow_base(&base) {
+        return Ok(Node::LabeledArrow(Box::new(mt_core::LabeledArrow {
+            arrow,
+            over,
+            under,
+        })));
     }
     if large_operator(&base) {
         return Ok(Node::Big(Box::new(BigOp {

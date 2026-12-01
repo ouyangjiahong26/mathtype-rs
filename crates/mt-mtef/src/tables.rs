@@ -759,7 +759,17 @@ pub(crate) fn accent_of_template(selector: u8, variation: u32) -> (AccentKind, b
         31 => (AccentKind::Vector, variation & 0x0004 != 0),
         32 => (AccentKind::Tilde, false),
         33 => (AccentKind::Hat, false),
-        34 => (AccentKind::OverParen, false),
+        34 => (AccentKind::Arc, false),
+        35 => (AccentKind::JointStatus, false),
+        36 => (
+            match variation & 0x0007 {
+                0x0002 => AccentKind::StrikeUp,
+                0x0004 => AccentKind::StrikeDown,
+                0x0006 => AccentKind::CrossStrike,
+                _ => AccentKind::Strike,
+            },
+            false,
+        ),
         _ => (AccentKind::Strike, false),
     }
 }
@@ -783,6 +793,12 @@ pub(crate) fn accent_of_glyph(glyph: char) -> Option<(AccentKind, bool)> {
         '\u{20D7}' => (AccentKind::Vector, false),
         '\u{2192}' => (AccentKind::ArrowRight, false),
         '\u{2190}' => (AccentKind::ArrowLeft, false),
+        '\u{21C0}' => (AccentKind::HarpoonRight, false),
+        '\u{21BC}' => (AccentKind::HarpoonLeft, false),
+        '\u{2194}' => (AccentKind::DoubleArrow, false),
+        '\u{0311}' => (AccentKind::Arc, false),
+        '\u{0338}' => (AccentKind::StrikeUp, false),
+        '\u{0337}' => (AccentKind::StrikeDown, false),
         '\u{23DC}' | '\u{2322}' => (AccentKind::OverParen, false),
         '\u{23DD}' | '\u{2323}' => (AccentKind::UnderParen, true),
         '\u{23DE}' => (AccentKind::OverBrace, false),
@@ -826,8 +842,24 @@ pub(crate) fn template_of_accent(kind: AccentKind, under: bool) -> (u8, u32, Opt
             None,
         ),
         AccentKind::OverParen | AccentKind::UnderParen => (34, 0, glyph),
+        AccentKind::Arc => (34, 0, None),
+        AccentKind::JointStatus => (35, 0, None),
         AccentKind::Vector => (31, 0x0002 | if under { 0x0004 } else { 0 }, glyph),
         AccentKind::Strike => (36, 0x0001, None),
+        AccentKind::StrikeUp => (36, 0x0002, None),
+        AccentKind::StrikeDown => (36, 0x0004, None),
+        AccentKind::CrossStrike => (36, 0x0006, None),
+        AccentKind::HarpoonRight | AccentKind::HarpoonLeft | AccentKind::DoubleArrow if !under => (
+            14,
+            if kind == AccentKind::HarpoonRight {
+                0x0002 | 0x0020
+            } else if kind == AccentKind::HarpoonLeft {
+                0x0002 | 0x0010
+            } else {
+                0x0000
+            },
+            glyph,
+        ),
         AccentKind::ArrowRight | AccentKind::ArrowLeft if !under => (
             14,
             if kind == AccentKind::ArrowLeft {

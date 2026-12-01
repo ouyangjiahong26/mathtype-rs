@@ -7,6 +7,11 @@
 ### 编辑器与桥
 
 - 新增 `format-equations` 子命令：按样式预设重设文档里每个嵌入式公式对象的字号、样式与间距。只改写对象复合文件里的 `Equation Native` 流，预览、尺寸、ProgID、文档 XML 与其他部件保持原样，Office Math 公式与不含公式流的嵌入对象不动。公式树不保存颜色与标尺记录，这类记录重写时不写回，逐项结果给出跳过条数。逐项记录失败，有失败时退出码为 1，报告格式与批量转换一致。转换桥新增 `/format-equations?preset=`（#188）
+- 模板面板按 MathType 6.9 手册 8.5.8.2 至 8.5.8.10 重排为九组：括号 34 项、分式与根式 9 项、上下标 15 项、求和 5 项、积分 26 项、上下划线 20 项、带标签箭头 27 项、乘积与集合论 20 项、矩阵模板 12 项。原先合在一起的求和与积分拆开，括号与上下划线也各自独立。函数面板的名字并入“三角”分类面板，分类面板另补余切、正割、余割、对数、自然对数与指数。区间括号、bra-ket、开口括号、横括与横方括号、九种带标签箭头、乘积与集合论的交并条目、面积与体积与顺逆时针环积分都补进面板（#173）
+- 编辑器新增前置上下标、带标签箭头、缩小分式与八种重音模板：弧、联合状态、左右鱼叉、双头箭头、三种对角删除线。带标签箭头的箭头按标签宽度横向伸展，大压小与小压大的成对箭头按两种字号绘制（#173）
+- `palette-sheet` 现在除希腊字母外，还为每个模板条目出一张图，槽位填入样例字母，`templates.txt` 列出面板与模板名。MR 管线的 `visual:palette` 作业产物因此覆盖九个模板面板（#173）
+- 上下划线模板的删除线按方向区分：中线删除线、左低右高、左高右低与交叉删除线。TeX 的 `\not` 改为左低右高的斜线（#173）
+- 行内斜杠分式与斜线分式分开：面板的“斜杠分式”现在是 `a/b` 的行内形式，“全尺寸斜分式”与“缩小斜分式”是带斜线的堆叠分式。TeX 的 `\tfrac` 读作缩小分式，写回也用 `\tfrac`（#173）
 - 文件菜单补齐新建、打开、另存为、打印与最近文件，窗口也接收拖入的公式文件。新建打开一个新的公式窗口，当前公式留在原窗口。打开与最近文件按文件内容识别格式，MathType 对象与 MTEF 流这类二进制文件能直接读回。另存为可选 MathType 对象、MTEF 流、LaTeX、MathML 与 OMML，换格式时文件名后缀跟着换，写完会话就保存回新文件，在文档里打开的公式只写副本，状态栏写出落地的绝对路径。打印把公式排成 PostScript 交给系统打印命令 `lp`，命令失败在状态栏说明。最近文件最多四条，存在公式库所在的用户数据目录，按住 Alt 点击从列表移除（#179）
 - 编辑菜单补齐剪切、清空、全选与插入符号对话框，剪切、复制、粘贴都带 Ctrl+X、Ctrl+C、Ctrl+V，平台把它们折成剪贴板事件时同样生效。复制改为只复制选中的内容，没有选区时仍是整个公式，剪切与清空在没有选区时置灰。粘贴改为在插入点插入剪贴板的公式，可以连续粘贴多次，有选区时替换选区。插入符号对话框按字面浏览本机可取到的字符，每页 128 个，点选后按该字符键入时的原子类与所选字面插入（#179）
 - 样式菜单按 MathType 6.9 手册 8.3.8 换成十个功能样式：数学、文本、函数、变量、希腊符号、向量矩阵、User 1、User 2、其他、定义，字体名退到“其他样式”对话框。大小菜单按手册 8.3.9 换成七档字号，加其他、更小、更大、恢复原大小与定义。定义对话框一处四页签：字号、样式、其他字号、其他样式。改样式槽带动整篇公式，User 1 与 User 2 随槽重定义走（#181）
@@ -55,6 +60,10 @@
 - `mt_core::Matrix` 增加 `line_spacings`，`mt_core::Fence` 增加 `align`，新增 `mt_core::FenceAlign`。`mt_layout::Spacing` 增加 `line_spacing` 与 `matrix_row_spacing`，`mt_layout::constants::LINE_STACK_SPACING` 拆成 `LINE_SPACING` 与 `MATRIX_ROW_SPACING`。按字段构造这些类型或引用旧常量的地方要补字段、换常量名。括号的默认对齐由内容居中改为数学轴居中，含定界符的公式预览会有垂直位移。公式树里的 `f64` 行距使 `Math`、`Node` 等类型不再实现 `Eq`，要求 `Eq` 的泛型边界要改（#192）
 - `mt_core::Side` 增加 `AtRelation` 与 `AtDecimal`，新增 `mt_core::VerticalAlign`，`mt_core::Matrix` 增加 `stack_align`。下游对 `Side` 穷举匹配的地方要补分支，按字段构造 `Matrix` 的地方要补这个字段。矩阵与行栈的默认垂直落位由数学轴居中改为中线基线，含矩阵或行栈的公式预览会有小幅位移（#190）
 
+
+- `mt_core::Scripts` 增加 `precedes`（脚本画在基座左侧），`mt_core::Frac` 增加 `small`（槽位按下一档字号排），`mt_core::AccentKind` 增加 `HarpoonRight`、`HarpoonLeft`、`DoubleArrow`、`Arc`、`JointStatus`、`StrikeUp`、`StrikeDown`、`CrossStrike`。按字段构造这几个类型的地方要补字段，对 `AccentKind` 穷举匹配的地方要补分支（#173）
+- 新增 `mt_core::Node::LabeledArrow`、`mt_core::LabeledArrow` 与 `mt_core::ArrowKind`。对 `Node` 穷举匹配的地方要补分支（#173）
+- `mt_edit::Template` 的 `Sum`、`Product`、`Coproduct`、`Integral`、`DoubleIntegral`、`TripleIntegral`、`ContourIntegral` 换成 `BigOp { operator, limits, sub, sup }`，运算符由新的 `mt_edit::BigOperator` 命名。`Template::SlashFraction` 从带斜线的堆叠分式改为行内 `a/b` 分式。下游对 `Template` 穷举匹配或构造这些变体的地方要跟着改（#173）
 
 ## v0.5.1
 

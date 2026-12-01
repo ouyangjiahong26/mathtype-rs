@@ -27,6 +27,7 @@ fn superscript(base: Node, sup: Node) -> Node {
         base,
         sub: None,
         sup: Some(sup),
+        precedes: false,
     }))
 }
 

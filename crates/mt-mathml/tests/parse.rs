@@ -218,7 +218,8 @@ fn a_fraction_holds_numerator_and_denominator() {
         math(Node::Frac(Box::new(Frac {
             num: digit('1'),
             den: digit('2'),
-            kind: FracKind::Bar
+            kind: FracKind::Bar,
+            small: false,
         })))
     );
 }
@@ -240,7 +241,8 @@ fn fraction_attributes_select_the_rule() {
             math(Node::Frac(Box::new(Frac {
                 num: variable('a'),
                 den: variable('b'),
-                kind
+                kind,
+                small: false,
             }))),
             "{document}"
         );
@@ -268,6 +270,7 @@ fn sub_and_superscripts_attach_to_the_base() {
             base: variable('x'),
             sub: Some(digit('1')),
             sup: Some(digit('2')),
+            precedes: false,
         })))
     );
     assert_eq!(
@@ -275,7 +278,8 @@ fn sub_and_superscripts_attach_to_the_base() {
         math(Node::Scripts(Box::new(Scripts {
             base: variable('x'),
             sub: Some(variable('i')),
-            sup: None
+            sup: None,
+            precedes: false,
         })))
     );
     assert_eq!(
@@ -283,7 +287,8 @@ fn sub_and_superscripts_attach_to_the_base() {
         math(Node::Scripts(Box::new(Scripts {
             base: variable('x'),
             sub: None,
-            sup: Some(digit('2'))
+            sup: Some(digit('2')),
+            precedes: false,
         })))
     );
 }
@@ -654,13 +659,15 @@ fn a_full_document_keeps_every_construct() {
             Node::Frac(Box::new(Frac {
                 num: row([digit('1')]),
                 den: digit('2'),
-                kind: FracKind::Bar
+                kind: FracKind::Bar,
+                small: false,
             })),
             Node::Sqrt(Box::new(Sqrt::square(variable('y')))),
             Node::Scripts(Box::new(Scripts {
                 base: variable('a'),
                 sub: Some(variable('i')),
-                sup: None
+                sup: None,
+                precedes: false,
             })),
             text_run,
         ]))

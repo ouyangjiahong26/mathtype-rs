@@ -36,6 +36,18 @@
 //!   both as an empty `mrow`. Only the *empty* form collapses this way.
 //! * A `Styled` node that carries only a style is lifted to [`mt_core::Math::style`] when it is
 //!   the only child of `math`, which is how `write` records a size preset above full size.
+//! * A reduced-size fraction ([`mt_core::Frac::small`]) has no markup attribute. It is written as
+//!   a plain fraction and reads back full-size.
+//! * A pre-script ([`mt_core::Scripts::precedes`]) is written as `mmultiscripts` with
+//!   `mprescripts`, and reads back on the same side.
+//! * A [`mt_core::LabeledArrow`] is written as `mover`, `munder` or `munderover` over the arrow
+//!   character, and reads back as the labeled arrow when the base is one of the arrow characters
+//!   `write` names. The large-over-small and small-over-large pairs have one character, so they
+//!   read back as the plain pair.
+//! * [`mt_core::AccentKind::CrossStrike`] has no single combining mark; it is written as the
+//!   upward slash and reads back as [`mt_core::AccentKind::StrikeUp`].
+//!   [`mt_core::AccentKind::JointStatus`] has no mark either and is written as the overbar, which
+//!   reads back as [`mt_core::AccentKind::Bar`].
 //! * Scripts, limits and accents whose base is a large operator character read as
 //!   [`mt_core::Node::Big`], since that is the tree's spelling for an operator with limits.
 //! * Fences, Euclid Symbol and Euclid Extra have no `mathvariant` value and no marker of their
@@ -344,12 +356,22 @@ pub(crate) fn accent_char(kind: AccentKind) -> char {
         AccentKind::UnderParen => '\u{23DD}',
         AccentKind::ArrowRight => '\u{2192}',
         AccentKind::ArrowLeft => '\u{2190}',
+        AccentKind::HarpoonRight => '\u{21C0}',
+        AccentKind::HarpoonLeft => '\u{21BC}',
+        AccentKind::DoubleArrow => '\u{2194}',
+        AccentKind::Arc => '\u{0311}',
+        AccentKind::StrikeUp => '\u{0338}',
+        AccentKind::StrikeDown => '\u{0337}',
+        // MathML has no X cross-out and no joint status mark. The upward slash and the overbar
+        // stand in for them, and both read back as the kind their character names.
+        AccentKind::CrossStrike => '\u{0338}',
+        AccentKind::JointStatus => '\u{00AF}',
     }
 }
 
 /// Inverse of [`accent_char`], also accepting the plain caret for a hat.
 pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
-    const KINDS: [AccentKind; 25] = [
+    const KINDS: [AccentKind; 33] = [
         AccentKind::Hat,
         AccentKind::WideHat,
         AccentKind::Tilde,
@@ -375,6 +397,14 @@ pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
         AccentKind::UnderParen,
         AccentKind::ArrowRight,
         AccentKind::ArrowLeft,
+        AccentKind::HarpoonRight,
+        AccentKind::HarpoonLeft,
+        AccentKind::DoubleArrow,
+        AccentKind::Arc,
+        AccentKind::StrikeUp,
+        AccentKind::StrikeDown,
+        AccentKind::CrossStrike,
+        AccentKind::JointStatus,
     ];
     if ch == '\u{02C6}' {
         return Some(AccentKind::Hat);
