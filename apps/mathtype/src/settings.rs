@@ -21,7 +21,14 @@
 //! html = true
 //! latex = true
 //! png = true
+//!
+//! [shortcuts]
+//! zoom.200 = Ctrl+K
+//! file.print = none
 //! ```
+//!
+//! The `[shortcuts]` section lists only the entries whose keys differ from the factory ones,
+//! under the IDs of [`crate::shortcuts`]; `none` leaves an entry without a key.
 //!
 //! Every section and key is optional. A missing file means the defaults, and a file that cannot
 //! be parsed falls back to the defaults at the caller. The default location follows the XDG
@@ -29,6 +36,8 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+
+use crate::shortcuts::Keymap;
 
 /// Longest function name the dialog accepts, as the manual sets for the Functions Recognized
 /// dialog (8.4.12).
@@ -127,12 +136,14 @@ impl ClipboardFormats {
     }
 }
 
-/// Everything the editor saves outside the equation: functions, workspace and clipboard.
+/// Everything the editor saves outside the equation: functions, workspace, clipboard and
+/// shortcuts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub functions: Vec<String>,
     pub workspace: Workspace,
     pub clipboard: ClipboardFormats,
+    pub shortcuts: Keymap,
 }
 
 impl Default for Settings {
@@ -141,6 +152,7 @@ impl Default for Settings {
             functions: factory_functions(),
             workspace: Workspace::default(),
             clipboard: ClipboardFormats::default(),
+            shortcuts: Keymap::factory(),
         }
     }
 }
@@ -237,6 +249,8 @@ impl Settings {
         out.push_str(&format!("html = {}\n", self.clipboard.html));
         out.push_str(&format!("latex = {}\n", self.clipboard.latex));
         out.push_str(&format!("png = {}\n", self.clipboard.png));
+        out.push_str("\n[shortcuts]\n");
+        out.push_str(&self.shortcuts.to_text());
         out
     }
 }
@@ -252,12 +266,14 @@ enum Section {
     Functions,
     Workspace,
     Clipboard,
+    Shortcuts,
 }
 
 fn parse_settings(text: &str) -> Result<Settings, SettingsError> {
     let mut settings = Settings::default();
     let mut section = Section::None;
     let mut seen = Vec::new();
+    let mut shortcuts = Vec::new();
     for (index, raw) in text.lines().enumerate() {
         let line = index + 1;
         let trimmed = raw.trim();
@@ -273,6 +289,7 @@ fn parse_settings(text: &str) -> Result<Settings, SettingsError> {
                 "functions" => Section::Functions,
                 "workspace" => Section::Workspace,
                 "clipboard" => Section::Clipboard,
+                "shortcuts" => Section::Shortcuts,
                 other => {
                     return Err(error(line, format!("unknown section [{other}]")));
                 }
@@ -327,6 +344,10 @@ fn parse_settings(text: &str) -> Result<Settings, SettingsError> {
                     }
                 }
             }
+            Section::Shortcuts => {
+                let (key, value) = split_key(line, trimmed)?;
+                shortcuts.push((line, key, value));
+            }
             Section::Clipboard => {
                 let (key, value) = split_key(line, trimmed)?;
                 let selected = boolean(line, key, value)?;
@@ -347,6 +368,8 @@ fn parse_settings(text: &str) -> Result<Settings, SettingsError> {
             }
         }
     }
+    settings.shortcuts =
+        Keymap::from_overrides(&shortcuts).map_err(|(line, message)| error(line, message))?;
     if settings.clipboard.count() == 0 {
         return Err(error(0, "no clipboard format is selected".to_owned()));
     }
@@ -520,6 +543,82 @@ mod tests {
         assert!(parse_settings("[functions]\nsin\n[functions]\ncos\n").is_err());
         assert!(parse_settings("[clipboard]\nxml = true\n").is_err());
         assert!(parse_settings("sin\n").is_err());
+    }
+
+    fn with_shortcut(id: &str, chord: Option<&str>) -> Settings {
+        let mut settings = Settings::default();
+        let index = crate::shortcuts::entries()
+            .iter()
+            .position(|entry| entry.id == id)
+            .expect("a known entry");
+        let chord = chord.map(|text| crate::shortcuts::Chord::parse(text).expect("a chord"));
+        settings
+            .shortcuts
+            .set(index, chord, false)
+            .expect("the chord is free");
+        settings
+    }
+
+    #[test]
+    fn the_shortcuts_section_lists_only_the_changed_entries() {
+        let text = Settings::default().to_text();
+        assert!(text.ends_with("\n[shortcuts]\n"), "{text}");
+        let text = with_shortcut("zoom.200", Some("Ctrl+K")).to_text();
+        assert!(text.ends_with("[shortcuts]\nzoom.200 = Ctrl+K\n"), "{text}");
+        let text = with_shortcut("file.print", None).to_text();
+        assert!(text.ends_with("[shortcuts]\nfile.print = none\n"), "{text}");
+    }
+
+    #[test]
+    fn the_shortcuts_round_trip_and_survive_a_save() {
+        let path = scratch("shortcuts.txt");
+        for settings in [
+            with_shortcut("zoom.200", Some("Ctrl+K")),
+            with_shortcut("file.print", None),
+            with_shortcut("symbol:U+2264:upright", Some("Ctrl+Alt+L")),
+        ] {
+            assert_eq!(
+                parse_settings(&settings.to_text()).expect("the written form parses"),
+                settings
+            );
+            settings.save(&path).expect("the settings save");
+            assert_eq!(Settings::load(&path).expect("the settings load"), settings);
+        }
+    }
+
+    #[test]
+    fn a_file_without_the_shortcuts_section_keeps_the_factory_keys() {
+        let settings = parse_settings("[clipboard]\nmtef = true\n").expect("an older file");
+        assert_eq!(settings.shortcuts, Keymap::factory());
+        let settings = parse_settings("[shortcuts]\n").expect("an empty section");
+        assert_eq!(settings.shortcuts, Keymap::factory());
+    }
+
+    #[test]
+    fn a_bad_shortcut_line_is_rejected_with_its_one_based_line() {
+        for (text, line, expected) in [
+            ("[shortcuts]\nno.such = Ctrl+K\n", 2, "未知的条目 ID"),
+            (
+                "# 说明\n\n[shortcuts]\nzoom.200 = Ctrl+Banana\n",
+                4,
+                "不认识的键",
+            ),
+            ("[shortcuts]\nzoom.200 = K\n", 2, "需要配合 Ctrl 或 Alt"),
+            ("[shortcuts]\nzoom.200\n", 2, "no '='"),
+            ("[shortcuts]\nzoom.200 =\n", 2, "is empty"),
+            (
+                "[shortcuts]\nzoom.200 = Ctrl+K\nzoom.200 = Ctrl+L\n",
+                3,
+                "第 2 行已经写过",
+            ),
+            ("[shortcuts]\nzoom.200 = Ctrl+P\n", 2, "同时分配给"),
+            ("[shortcuts]\nedit.copy = Ctrl+K\n", 2, "由平台固定"),
+            ("[shortcuts]\n[shortcuts]\n", 2, "duplicate section"),
+        ] {
+            let error = parse_settings(text).expect_err("the file is rejected");
+            assert_eq!(error.line, line, "{text:?}：{error}");
+            assert!(error.message.contains(expected), "{text:?}：{error}");
+        }
     }
 
     #[test]
