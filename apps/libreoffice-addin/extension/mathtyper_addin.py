@@ -108,6 +108,10 @@ def export_png(*args):
     _run_command("export_png")
 
 
+def format_equations(*args):
+    _run_command("format_equations")
+
+
 def batch_convert(*args):
     _run_command("batch_convert")
 
@@ -293,7 +297,7 @@ COMMAND_ENTRIES = (
     insert_inline_equation, insert_display_equation, insert_numbered_right, insert_numbered_left,
     insert_chapter_break, insert_section_break, insert_cross_reference, numbering_settings,
     edit_equation, copy_equation, latex_to_equation, equation_to_latex, toggle_tex, export_png,
-    batch_convert, export_html, check_service,
+    format_equations, batch_convert, export_html, check_service,
 )
 
 g_exportedScripts = COMMAND_ENTRIES + (

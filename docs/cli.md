@@ -69,6 +69,15 @@ mathtype-rs batch-convert doc.docx --to ole --mode replace
 
 `--mode` 取 `report`（默认，只出清单与统计，不改文档）、`export`（逐项产出文件，不改文档）、`replace`（文档内替换，默认写 `<名>-converted.docx`）。`--to` 取 `latex`、`mathml`、`omath`、`png`、`ole`。`ole` 把公式写成 MathType 嵌入对象，只适用于 `report` 与 `replace`。新建对象使用 `Equation.DSMT4`，按当前样式与 DPI 渲染 PNG 预览，并写入形状尺寸。行内对象所在的 run 按公式基线偏移下移，与行内图片一致。原位置已是嵌入对象时保留原预览、尺寸与垂直位置。`--dpi`（默认 300）与 `--size`（默认 12 磅）设预览图的分辨率与排版磅值。`--out` 在 `replace` 下是输出 docx 路径，在 `report` 与 `export` 下是输出目录（默认 `<名>-batch`）。`--dry-run` 只打印预览统计，`--json` 额外写出机器可读的 `report.json`。单条公式失败只逐项记录并回调，不中断整篇。
 
+## 重设公式首选项
+
+```bash
+mathtype-rs format-equations doc.docx --preset compact
+mathtype-rs format-equations doc.docx --preset 紧凑 --out out.docx --json
+```
+
+`--preset` 取四个内置预设的 id（`default`、`classic`、`compact`、`large-print`）或名称（默认、经典 MathType、紧凑、大字号），也可给预设文件路径。命令读入文档，把每个嵌入式公式对象的 `Equation Native` 流按公式树与预设的首选项重写，再放回原复合文件。对象的其他流、预览、尺寸、ProgID、文档 XML、其他包部件都不变。公式树不保存颜色与标尺记录，这类记录重写时不会写回，逐项结果给出跳过条数。Office Math 公式与不含公式流的嵌入对象不动。默认写 `<名>-formatted.docx`，`--out` 改路径。`report.txt` 与 `--json` 时的 `report.json` 记逐项结果，失败项只记录不中断整次运行，有失败时退出码为 1。文档里没有公式对象时不写出文档，退出码为 0。转换桥的 `/format-equations?preset=` 提供同一操作。
+
 ## LaTeX 到 docx
 
 完整教程见 <https://mathtype-rs-ffc9f2.pages.jihulab.net>，源文件是 [tutorial/latex-to-docx.html](tutorial/latex-to-docx.html)。站点访问级别为 private，打开需要登录有仓库权限的极狐账号。教程讲四个阶段的分工、产物结构、字体来源与当前边界，参数与预设键仍以本节为准。

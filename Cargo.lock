@@ -1193,6 +1193,7 @@ dependencies = [
  "mt-numbering",
  "mt-omml",
  "mt-render",
+ "mt-style-preset",
  "mt-tex",
  "windows",
  "windows-core",
@@ -1247,6 +1248,7 @@ dependencies = [
 name = "mt-batch"
 version = "0.5.1"
 dependencies = [
+ "cfb",
  "mt-core",
  "mt-docx",
  "mt-layout",

@@ -230,6 +230,7 @@ var RIBBON_ICONS = {
   btnLatexToEquation: 'images/to_equation.png',
   btnToggleTex: 'images/toggle.png',
   btnExportPng: 'images/export_png.png',
+  btnFormatEquations: 'images/format_equations.png',
   btnBatchConvert: 'images/batch_convert.png',
   btnExportHtml: 'images/export_html.png',
   btnCheckBridge: 'images/check_bridge.png'
@@ -1419,6 +1420,18 @@ function confirmDiskVersion(doc, action) {
   }
 }
 
+// The failure lines of a document-level report, each prefixed with its ordinal
+// and position. `limit` cuts the list short; without it every failure is
+// listed. An empty list gives the empty string.
+function formatFailureLines(failures, limit) {
+  var count = limit === undefined ? failures.length : Math.min(limit, failures.length);
+  var lines = '';
+  for (var i = 0; i < count; i++) {
+    lines += '\n  #' + failures[i].index + ' ' + failures[i].location + '：' + failures[i].error;
+  }
+  return lines;
+}
+
 // Ask for one of `choices`; null means the user cancelled. A host without prompt,
 // or an answer outside the list, keeps the fallback.
 function promptChoice(question, fallback, choices) {
@@ -1482,6 +1495,67 @@ function OnNumberEquations(control) {
   });
 }
 
+// Ribbon entry: reset every embedded equation object's preferences to a style
+// preset, into a separate copy. Objects without an equation stream are skipped
+// by the bridge; one that cannot be read is listed in the answer's failures.
+function OnFormatEquations(control) {
+  if (busyWithDocument('重设公式首选项')) return;
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
+    alert('请先保存文档，再执行“重设公式首选项”。');
+    return;
+  }
+  var preset = promptChoice(
+    '样式预设：default（默认）/ classic（经典 MathType）/ compact（紧凑）/ large-print（大字号）',
+    'default',
+    ['default', 'classic', 'compact', 'large-print']
+  );
+  if (preset === null) return;
+  if (!confirmDiskVersion(doc, '重设公式首选项')) return;
+  var data;
+  try {
+    data = readDocumentBytes(app, doc);
+  } catch (e) {
+    alert('读取文档失败：' + (e && e.message ? e.message : e));
+    return;
+  }
+  var outPath = documentOutputPath(doc, '-formatted.docx');
+  bridgePostDocument('/format-equations?preset=' + preset, data, false,
+    function (err, text) {
+    if (err) { alert(bridgeFailureMessage(err)); return; }
+    var answer;
+    try {
+      answer = JSON.parse(text);
+    } catch (e) {
+      alert('重设公式首选项返回了无法解析的结果：' + (e && e.message ? e.message : e));
+      return;
+    }
+    var report = answer.report || {};
+    var failures = report.failures || [];
+    if (typeof answer.docx !== 'string') {
+      var headline = (report.total || 0) === 0
+        ? '文档里没有公式对象，未写出文档。'
+        : '没有可写出的公式对象，全部 ' + report.total + ' 个失败。';
+      alert(headline + formatFailureLines(failures));
+      return;
+    }
+    try {
+      writeBinaryFile(outPath, base64ToBinary(answer.docx));
+    } catch (e) {
+      alert('写入重设后的文档失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
+      return;
+    }
+    var reopened = reopenDocument(app, outPath);
+    var summary = '重设公式首选项完成：共 ' + (report.total || 0) + ' 个，成功 ' +
+      (report.succeeded || 0) + '，失败 ' + failures.length + '。\n' +
+      '已另存为：' + outPath + formatFailureLines(failures) +
+      (reopened ? '\n副本已在新窗口打开。' : '\n无法自动打开副本，请手动打开：' + outPath) +
+      '\n原文档未被修改。';
+    alert(summary);
+  });
+}
+
 // Ribbon entry: convert every equation of the document into a separate copy.
 function OnBatchConvert(control) {
   if (busyWithDocument('批量转换')) return;
@@ -1530,10 +1604,7 @@ function OnBatchConvert(control) {
     var failures = report.failures || [];
     var summary = '批量转换完成：共 ' + (report.total || 0) + ' 个，成功 ' +
       (report.succeeded || 0) + '，失败 ' + failures.length + '。\n' +
-      '已另存为：' + outPath;
-    for (var i = 0; i < failures.length && i < 5; i++) {
-      summary += '\n  #' + failures[i].index + ' ' + failures[i].location + '：' + failures[i].error;
-    }
+      '已另存为：' + outPath + formatFailureLines(failures, 5);
     if (failures.length > 5) summary += '\n  …（其余见转换服务日志）';
     summary += '\n注意：整篇文档级转换。原文档未被修改。';
     alert(summary);

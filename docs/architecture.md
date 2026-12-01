@@ -111,7 +111,7 @@ sequenceDiagram
 
 桌面编辑器的工具条是 18 个面板按钮（11 个符号与模板面板、7 个分类面板），每个按钮按下弹出该面板的网格。画布直接编辑并带标尺，画布下方有 LaTeX 输入行与状态栏，另附公式库。桌面编辑器、Word 加载项与 WPS 加载项共用同一份核心。
 
-Word 一侧是原生 COM Ribbon 加载项，只编译于 Windows。三个加载项共用一套 17 条的命令面（分组、措辞与顺序见 [ADR 0007](adr/0007-addin-command-surface.md)），入口形态随宿主：Word 与 WPS 是功能区标签页，LibreOffice 是工具条加菜单。公式界面只有 `apps/mathtype` 一份实现，加载项经桥拉起同一个可执行文件，不自己造界面。
+Word 一侧是原生 COM Ribbon 加载项，只编译于 Windows。三个加载项共用一套 18 条的命令面（分组、措辞与顺序见 [ADR 0007](adr/0007-addin-command-surface.md)），入口形态随宿主：Word 与 WPS 是功能区标签页，LibreOffice 是工具条加菜单。公式界面只有 `apps/mathtype` 一份实现，加载项经桥拉起同一个可执行文件，不自己造界面。
 
 ## 对象里存了什么
 

@@ -404,6 +404,28 @@ class BridgeDocumentTests(unittest.TestCase):
         self.assertEqual(answer["report"]["succeeded"], 2)
         self.assertEqual(answer["docx"], b"CONVERTED")
 
+    def test_format_equations_posts_the_preset_and_decodes_the_answer(self):
+        seen = {}
+
+        def case(handler):
+            seen["path"] = urlparse(handler.path)
+            seen["body"] = read_body(handler)
+            payload = json.dumps({
+                "report": {"preset": "紧凑", "total": 1, "succeeded": 1, "failures": []},
+                "docx": "Rk9STUFUVEVE",
+            }).encode()
+            reply(handler, 200, payload, "application/json")
+
+        with BridgeServer(case) as server:
+            bridge = Bridge(f"http://127.0.0.1:{server.port}")
+            answer = bridge.format_equations(b"<docx>", "compact")
+
+        self.assertEqual(seen["path"].path, "/format-equations")
+        self.assertEqual(seen["path"].query, "preset=compact")
+        self.assertEqual(seen["body"], b"<docx>")
+        self.assertEqual(answer["report"]["succeeded"], 1)
+        self.assertEqual(answer["docx"], b"FORMATTED")
+
     def test_export_html_returns_the_page_bytes(self):
         seen = {}
 

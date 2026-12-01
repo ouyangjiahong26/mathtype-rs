@@ -27,6 +27,16 @@ class SettingsResultTests(unittest.TestCase):
         self.assertEqual(dialogs.settings_result(-1, "1", "section", 1), ("section", 1))
 
 
+class PresetResultTests(unittest.TestCase):
+    def test_the_selected_position_picks_its_preset_id(self):
+        presets = [("default", "默认"), ("compact", "紧凑")]
+        self.assertEqual(dialogs.preset_result(1, presets), "compact")
+
+    def test_nothing_selected_picks_nothing(self):
+        self.assertIsNone(dialogs.preset_result(-1, [("default", "默认")]))
+        self.assertIsNone(dialogs.preset_result(0, []))
+
+
 class PickedEntryTests(unittest.TestCase):
     def test_the_selected_position_picks_its_entry(self):
         entries = [NumberedEquation("1", "a", "ZEqnNum000001"), NumberedEquation("2", "b", "ZEqnNum000002")]
@@ -69,6 +79,11 @@ class DialogBuildTests(SofficeCase):
     def test_the_reference_dialog_builds_and_disposes(self):
         entries = [NumberedEquation("1", "x^2", "ZEqnNum000001"), NumberedEquation("2", "", "ZEqnNum000002")]
         self.assertIsNone(self.windows.choose_equation(self.ctx, self.doc, entries))
+
+    def test_the_preset_dialog_builds_and_disposes(self):
+        from mathtyper.commands import STYLE_PRESETS
+
+        self.assertIsNone(self.windows.ask_style_preset(self.ctx, self.doc, STYLE_PRESETS))
 
 
 if __name__ == "__main__":

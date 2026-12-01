@@ -319,6 +319,14 @@ class WriterGlue:
 
         return ask_numbering_settings(self.ctx, doc, style, start)
 
+    def ask_style_preset(self, doc):
+        """The style preset dialog (`dialog_windows.ask_style_preset`): the
+        chosen preset id, or None when it is dismissed."""
+        from mathtyper.commands import STYLE_PRESETS
+        from mathtyper.dialog_windows import ask_style_preset
+
+        return ask_style_preset(self.ctx, doc, STYLE_PRESETS)
+
     def insert_heading(self, doc, at=None, level=1):
         """Open an empty heading of `level` at `at` and put the caret in it.
 

@@ -904,6 +904,99 @@ pub fn numbering_settings(application: &Object, style: mt_numbering::NumberStyle
     ))
 }
 
+/// Resets every embedded equation object's preferences to a built-in style preset (ADR 0007's
+/// 重设公式首选项) through the shared `mt-batch` operation, writing `<名>-formatted.docx` beside
+/// the saved document and opening it.
+///
+/// The preset comes from the ribbon menu (`FormatEquationsDefault` and its siblings): Word's
+/// object model has no input box to ask for it with. The operation runs on the saved file, which
+/// is saved first when the host reports unsaved changes; the open document stays untouched, as
+/// on the WPS side, where the same request goes to the bridge.
+pub fn format_equations(application: &Object, preset_id: &str) -> Outcome {
+    let document =
+        word::active_document(application).map_err(|error| format!("读取当前文档失败：{error}"))?;
+    let path = document
+        .get_string("FullName")
+        .map_err(|error| format!("读取文档路径失败：{error}"))?;
+    if !path.contains(['/', '\\']) {
+        return Err("请先保存文档，再执行“重设公式首选项”。".to_string());
+    }
+    let preset = mt_style_preset::builtins()
+        .iter()
+        .find(|candidate| mt_style_preset::builtin_id(candidate) == Some(preset_id))
+        .cloned()
+        .ok_or_else(|| format!("未知的样式预设：{preset_id}"))?;
+    let saved = document
+        .get("Saved")
+        .and_then(|value| value.number())
+        .map(|value| value != 0.0)
+        .unwrap_or(false);
+    if !saved {
+        document
+            .call("Save", Vec::new())
+            .map_err(|error| format!("保存文档失败：{error}"))?;
+    }
+    let input = PathBuf::from(&path);
+    let stem = input
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("document");
+    let out = input.with_file_name(format!("{stem}-formatted.docx"));
+    let report_path = input.with_file_name(format!("{stem}-formatted-report.txt"));
+    let bytes = std::fs::read(&input).map_err(|error| format!("读取 {path} 失败：{error}"))?;
+    let preferences = mt_style_preset::to_preferences(&preset);
+    let outcome = mt_batch::format_equations(&bytes, &preferences, &preset.name, &mut |_| true)
+        .map_err(|error| format!("重设公式首选项失败：{error}"))?;
+    let report = &outcome.report;
+    std::fs::write(&report_path, report.to_text())
+        .map_err(|error| format!("写不出 {}：{error}", report_path.display()))?;
+    let Some(docx) = &outcome.docx else {
+        if report.total == 0 {
+            return Ok(format!(
+                "文档里没有公式对象，未写出 {}，报告 {}",
+                out.display(),
+                report_path.display()
+            ));
+        }
+        let mut message = format!(
+            "没有可写出的公式对象，全部 {} 个失败，报告 {}",
+            report.total,
+            report_path.display()
+        );
+        message.push_str(&failure_lines(&report.failures));
+        return Ok(message);
+    };
+    std::fs::write(&out, docx).map_err(|error| format!("写不出 {}：{error}", out.display()))?;
+    application
+        .get_object("Documents")
+        .and_then(|documents| {
+            documents.call_object("Open", vec![Variant::bstr(&out.to_string_lossy())])
+        })
+        .map_err(|error| format!("打开重设后的副本失败：{error}"))?;
+    let mut message = format!(
+        "重设公式首选项完成：共 {} 个，成功 {}，失败 {}，另存为 {}，报告 {}",
+        report.total,
+        report.succeeded,
+        report.failures.len(),
+        out.display(),
+        report_path.display()
+    );
+    message.push_str(&failure_lines(&report.failures));
+    Ok(message)
+}
+
+/// The per-failure lines of a report, one per failure.
+fn failure_lines(failures: &[mt_batch::Failure]) -> String {
+    let mut lines = String::new();
+    for failure in failures {
+        lines.push_str(&format!(
+            "\n  #{} {}: {}",
+            failure.index, failure.location, failure.error
+        ));
+    }
+    lines
+}
+
 /// Reports the two services the Word commands rest on (ADR 0007's 检查转换服务): the object
 /// server that opens equations on double-click, and the local conversion bridge the other
 /// add-ins use.
@@ -1040,6 +1133,14 @@ pub enum Command {
     Toggle,
     /// `ExportSelectionPng`: the selected LaTeX is rendered next to the document.
     ExportPng,
+    /// `FormatEquationsDefault`: every equation object's preferences become the default preset.
+    FormatEquationsDefault,
+    /// `FormatEquationsClassic`: the same, with the classic MathType preset.
+    FormatEquationsClassic,
+    /// `FormatEquationsCompact`: the same, with the compact preset.
+    FormatEquationsCompact,
+    /// `FormatEquationsLargePrint`: the same, with the large-print preset.
+    FormatEquationsLargePrint,
     /// `BatchConvertDocument`: every formula of the document (or selection) becomes Office Math.
     BatchConvert,
     /// `ExportDocumentHtml`: the document becomes a web page directory next to itself.
@@ -1050,9 +1151,9 @@ pub enum Command {
 
 impl Command {
     /// Every command, in the ribbon's order, for the name and member id lookups. The four
-    /// numbering styles are the children of one settings menu, so the surface stays the seventeen
-    /// commands of ADR 0007.
-    const ALL: [Self; 20] = [
+    /// numbering styles and the four style presets are the children of two menus, so the surface
+    /// stays the eighteen commands of ADR 0007.
+    const ALL: [Self; 24] = [
         Self::InsertInlineEquation,
         Self::InsertDisplayEquation,
         Self::InsertNumberedRightEquation,
@@ -1070,6 +1171,10 @@ impl Command {
         Self::ToLatex,
         Self::Toggle,
         Self::ExportPng,
+        Self::FormatEquationsDefault,
+        Self::FormatEquationsClassic,
+        Self::FormatEquationsCompact,
+        Self::FormatEquationsLargePrint,
         Self::BatchConvert,
         Self::ExportHtml,
         Self::CheckService,
@@ -1095,6 +1200,10 @@ impl Command {
             Self::ToLatex => "ConvertSelectionToLatex",
             Self::Toggle => "TeXToggle",
             Self::ExportPng => "ExportSelectionPng",
+            Self::FormatEquationsDefault => "FormatEquationsDefault",
+            Self::FormatEquationsClassic => "FormatEquationsClassic",
+            Self::FormatEquationsCompact => "FormatEquationsCompact",
+            Self::FormatEquationsLargePrint => "FormatEquationsLargePrint",
             Self::ExportHtml => "ExportDocumentHtml",
             Self::BatchConvert => "BatchConvertDocument",
             Self::CheckService => "CheckService",
@@ -1121,6 +1230,10 @@ impl Command {
             Self::ToLatex => 102,
             Self::Toggle => 103,
             Self::ExportPng => 104,
+            Self::FormatEquationsDefault => 121,
+            Self::FormatEquationsClassic => 122,
+            Self::FormatEquationsCompact => 123,
+            Self::FormatEquationsLargePrint => 124,
             Self::ExportHtml => 105,
             Self::BatchConvert => 106,
             Self::CheckService => 116,
@@ -1169,6 +1282,10 @@ impl Command {
             Self::ToLatex => to_latex(application),
             Self::Toggle => toggle(application),
             Self::ExportPng => export_png(application),
+            Self::FormatEquationsDefault => format_equations(application, "default"),
+            Self::FormatEquationsClassic => format_equations(application, "classic"),
+            Self::FormatEquationsCompact => format_equations(application, "compact"),
+            Self::FormatEquationsLargePrint => format_equations(application, "large-print"),
             Self::ExportHtml => export_html(application),
             Self::BatchConvert => batch_convert(application),
             Self::CheckService => check_service(application),

@@ -6,7 +6,10 @@
 
 use std::io::{Read, Write};
 
-use crate::{Entry, Failure, Mode, Options, PlanStats, Progress, Report, TargetFormat, plan, run};
+use crate::{
+    Entry, Failure, Mode, Options, PlanStats, Progress, Report, TargetFormat, format_equations,
+    plan, run,
+};
 use mt_core::{AccentKind, Node};
 use mt_docx::Document;
 
@@ -1525,4 +1528,244 @@ fn inline_pictures_carry_no_horizontal_margin() {
         "{before} and {after} transparent columns in {width}x{height}, padding is {pad}"
     );
     drop(dir);
+}
+
+// ------------------------------------------------------------------ preference reset
+
+/// The preferences the 紧凑 built-in preset stands for.
+fn compact_preferences() -> mt_mtef::Preferences {
+    let preset = mt_style_preset::builtins()
+        .iter()
+        .find(|preset| preset.name == "紧凑")
+        .expect("the compact built-in");
+    mt_style_preset::to_preferences(preset)
+}
+
+/// A container: `objects` are `(rel id, ProgID)` embedded-object paragraphs, `parts` the
+/// embedding parts they name, `omath` the Office Math sources in front of them.
+fn objects_fixture(objects: &[(&str, &str)], parts: &[(&str, &[u8])], omath: &[&str]) -> Vec<u8> {
+    let mut xml = documents_open();
+    for source in omath {
+        xml.push_str("<w:p>");
+        xml.push_str(&mt_omml::write(&mt_tex::parse(source).unwrap()));
+        xml.push_str("</w:p>");
+    }
+    for (rel_id, prog_id) in objects {
+        xml.push_str(&format!(
+            "<w:p><w:r><w:object><o:OLEObject Type=\"Embed\" ProgID=\"{prog_id}\" \
+             ShapeID=\"_s{rel_id}\" DrawAspect=\"Content\" ObjectID=\"_o{rel_id}\" \
+             r:id=\"{rel_id}\"/></w:object></w:r></w:p>"
+        ));
+    }
+    xml.push_str("</w:body></w:document>");
+    let mut rels = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+    );
+    for (rel_id, _) in objects {
+        rels.push_str(&format!(
+            "<Relationship Id=\"{rel_id}\" \
+             Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject\" \
+             Target=\"embeddings/{rel_id}.bin\"/>"
+        ));
+    }
+    rels.push_str("</Relationships>");
+    pack(&xml, &rels, parts)
+}
+
+/// The bytes of one stream in a compound file.
+fn stream_contents(compound: &[u8], name: &str) -> Vec<u8> {
+    use std::io::Read;
+    let mut file =
+        cfb::CompoundFile::open(std::io::Cursor::new(compound.to_vec())).expect("a compound file");
+    let mut contents = Vec::new();
+    file.open_stream(name)
+        .expect("the stream")
+        .read_to_end(&mut contents)
+        .expect("readable");
+    contents
+}
+
+/// A compound file with no equation stream, as an embedded workbook would be.
+fn compound_without_equation() -> Vec<u8> {
+    use std::io::Write as _;
+    let mut file =
+        cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).expect("a fresh compound file");
+    file.create_stream("Data")
+        .expect("a stream")
+        .write_all(b"not an equation")
+        .expect("writable");
+    file.flush().expect("flushed");
+    file.into_inner().into_inner()
+}
+
+#[test]
+fn formatting_rewrites_each_equation_object_to_the_preset() {
+    let math = mt_tex::parse("\\sqrt{2}").unwrap();
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
+    let bytes = objects_fixture(
+        &[("rIdObj1", "Equation.DSMT4")],
+        &[("word/embeddings/rIdObj1.bin", &ole)],
+        &["x^2"],
+    );
+    let outcome =
+        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    assert_eq!(outcome.report.total, 1);
+    assert_eq!(outcome.report.succeeded, 1);
+    assert!(outcome.report.failures.is_empty());
+
+    let docx = outcome.docx.expect("a rewritten container");
+    // Office Math and the document markup are untouched.
+    let before = Document::open(&bytes).unwrap();
+    let after = Document::open(&docx).unwrap();
+    assert_eq!(after.document_xml(), before.document_xml());
+
+    // The equation stream carries the preset's preferences and the same tree.
+    let part = after
+        .part("word/embeddings/rIdObj1.bin")
+        .expect("the object part")
+        .expect("readable");
+    let stream = mt_mtef::read_from_ole(&part)
+        .expect("readable")
+        .expect("a compound file");
+    let parsed = mt_mtef::read(&stream).expect("a parseable stream");
+    assert_eq!(parsed.math, math);
+    assert_eq!(parsed.header.preferences, compact_preferences());
+    assert_eq!(
+        stream,
+        mt_mtef::write_with_preferences(&math, &compact_preferences())
+    );
+
+    // The object's other streams keep their contents.
+    for name in ["\u{1}Ole", "\u{1}CompObj", "\u{3}ObjInfo"] {
+        assert_eq!(
+            stream_contents(&part, name),
+            stream_contents(&ole, name),
+            "{name} changed"
+        );
+    }
+}
+
+#[test]
+fn formatting_skips_objects_without_an_equation_stream() {
+    let math = mt_tex::parse("\\frac{a}{b}").unwrap();
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
+    let data = compound_without_equation();
+    let raw = b"not a compound file".as_slice();
+    let bytes = objects_fixture(
+        &[
+            ("rIdWorkbook", "Excel.Sheet.12"),
+            ("rIdRaw", "Some.Object"),
+            ("rIdObj1", "Equation.3"),
+        ],
+        &[
+            ("word/embeddings/rIdWorkbook.bin", &data),
+            ("word/embeddings/rIdRaw.bin", raw),
+            ("word/embeddings/rIdObj1.bin", &ole),
+        ],
+        &[],
+    );
+    let outcome =
+        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    assert_eq!(outcome.report.total, 1);
+    assert_eq!(outcome.report.succeeded, 1);
+
+    let docx = outcome.docx.expect("a rewritten container");
+    let after = Document::open(&docx).unwrap();
+    for (name, before) in [
+        ("word/embeddings/rIdWorkbook.bin", data.as_slice()),
+        ("word/embeddings/rIdRaw.bin", raw),
+    ] {
+        let kept = after
+            .part(name)
+            .expect("the skipped part")
+            .expect("readable");
+        assert_eq!(kept, before, "the non-equation object {name} was rewritten");
+    }
+}
+
+#[test]
+fn formatting_records_a_broken_object_and_keeps_going() {
+    let broken = mt_mtef::create_ole(&[0xde, 0xad, 0xbe, 0xef]).unwrap();
+    let math = mt_tex::parse("x^2").unwrap();
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
+    let bytes = objects_fixture(
+        &[
+            ("rIdBroken", "Equation.DSMT4"),
+            ("rIdObj1", "Equation.DSMT4"),
+        ],
+        &[
+            ("word/embeddings/rIdBroken.bin", &broken),
+            ("word/embeddings/rIdObj1.bin", &ole),
+        ],
+        &[],
+    );
+    let outcome =
+        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    assert_eq!(outcome.report.total, 2);
+    assert_eq!(outcome.report.succeeded, 1);
+    assert_eq!(outcome.report.failures.len(), 1);
+    let failure = &outcome.report.failures[0];
+    assert_eq!(failure.index, 1);
+    assert!(
+        failure.location.contains("Equation.DSMT4"),
+        "{}",
+        failure.location
+    );
+
+    let report = outcome.report.to_text();
+    assert!(report.contains("失败项:"), "{report}");
+    assert!(
+        report.contains(&format!("  #1 {}: ", failure.location)),
+        "{report}"
+    );
+    let json = outcome.report.to_json();
+    assert!(
+        json.contains(&format!(
+            "\"index\":1,\"location\":\"{}\"",
+            failure.location
+        )),
+        "{json}"
+    );
+
+    // The broken part is left as it was.
+    let docx = outcome.docx.expect("a rewritten container");
+    let after = Document::open(&docx).unwrap();
+    assert_eq!(
+        after
+            .part("word/embeddings/rIdBroken.bin")
+            .expect("the broken part")
+            .expect("readable"),
+        broken
+    );
+}
+
+#[test]
+fn formatting_reports_the_records_the_tree_does_not_keep() {
+    let ole = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../mt-mtef/tests/data/ruler-line.ole"
+    ))
+    .expect("the reference object");
+    let bytes = objects_fixture(
+        &[("rIdRuler", "Equation.DSMT4")],
+        &[("word/embeddings/rIdRuler.bin", &ole)],
+        &[],
+    );
+    let outcome =
+        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    assert_eq!(outcome.report.succeeded, 1);
+    let output = &outcome.report.entries[0].output;
+    assert!(output.contains("未写回"), "{output}");
+    assert!(output.contains("跳过"), "{output}");
+}
+
+#[test]
+fn formatting_a_document_without_objects_writes_no_container() {
+    let bytes = one_display_fixture("x^2");
+    let outcome =
+        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    assert_eq!(outcome.report.total, 0);
+    assert_eq!(outcome.report.succeeded, 0);
+    assert!(outcome.docx.is_none());
 }

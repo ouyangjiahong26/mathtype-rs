@@ -113,3 +113,236 @@ fn palette_sheet_without_a_directory_prints_its_usage() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// A container with one embedded object paragraph per part and, when `omath` is set, an Office
+/// Math paragraph in front of them. Part names are full container names (`word/embeddings/...`).
+fn objects_docx(parts: &[(&str, &[u8])], omath: bool) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut document = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
+         xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" \
+         xmlns:o=\"urn:schemas-microsoft-com:office:office\" \
+         xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:body>",
+    );
+    if omath {
+        let math = mt_tex::parse("x^2").expect("the fixture equation parses");
+        document.push_str("<w:p>");
+        document.push_str(&mt_omml::write(&math));
+        document.push_str("</w:p>");
+    }
+    let mut rels = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+    );
+    for (index, (part, _)) in parts.iter().enumerate() {
+        let id = format!("rIdObj{}", index + 1);
+        let target = part.strip_prefix("word/").expect("a word/ part");
+        document.push_str(&format!(
+            "<w:p><w:r><w:object><o:OLEObject Type=\"Embed\" ProgID=\"MathTypeRs.Equation.1\" \
+             ShapeID=\"_s{id}\" DrawAspect=\"Content\" ObjectID=\"_o{id}\" r:id=\"{id}\"/>\
+             </w:object></w:r></w:p>"
+        ));
+        rels.push_str(&format!(
+            "<Relationship Id=\"{id}\" \
+             Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject\" \
+             Target=\"{target}\"/>"
+        ));
+    }
+    document.push_str("</w:body></w:document>");
+    rels.push_str("</Relationships>");
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    writer
+        .start_file("word/document.xml", options)
+        .expect("start part");
+    writer.write_all(document.as_bytes()).expect("write part");
+    writer
+        .start_file("word/_rels/document.xml.rels", options)
+        .expect("start part");
+    writer.write_all(rels.as_bytes()).expect("write part");
+    for (name, data) in parts {
+        writer.start_file(*name, options).expect("start part");
+        writer.write_all(data).expect("write part");
+    }
+    writer.finish().expect("close the container").into_inner()
+}
+
+/// A container with one embedded equation object, the shape `format-equations` rewrites.
+fn equation_object_docx() -> Vec<u8> {
+    let math = mt_tex::parse("\\sqrt{2}").expect("the fixture equation parses");
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).expect("the compound file");
+    objects_docx(&[("word/embeddings/oleObject1.bin", ole.as_slice())], false)
+}
+
+#[test]
+fn format_equations_rewrites_the_objects_and_writes_the_report() {
+    let dir = std::env::temp_dir().join(format!("mathtype-format-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the test directory");
+    let input = dir.join("doc.docx");
+    let output = dir.join("out.docx");
+    std::fs::write(&input, equation_object_docx()).expect("write the input");
+
+    let run = Command::new(BIN)
+        .arg("format-equations")
+        .arg(&input)
+        .arg("--preset")
+        .arg("compact")
+        .arg("--out")
+        .arg(&output)
+        .arg("--json")
+        .output()
+        .expect("run the command line");
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(output.is_file(), "the rewritten document was written");
+    assert!(
+        dir.join("report.txt").is_file(),
+        "the text report was written"
+    );
+    assert!(
+        dir.join("report.json").is_file(),
+        "the JSON report was written"
+    );
+    let report = std::fs::read_to_string(dir.join("report.json")).expect("read the report");
+    assert!(report.contains("\"total\":1"), "{report}");
+    assert!(report.contains("\"succeeded\":1"), "{report}");
+
+    let rewritten = mt_docx::Document::open(&std::fs::read(&output).expect("read the output"))
+        .expect("the output opens");
+    let part = rewritten
+        .part("word/embeddings/oleObject1.bin")
+        .expect("the object part")
+        .expect("readable");
+    let stream = mt_mtef::read_from_ole(&part)
+        .expect("readable")
+        .expect("a compound file");
+    let parsed = mt_mtef::read(&stream).expect("a parseable stream");
+    let preset = mt_style_preset::builtins()
+        .iter()
+        .find(|preset| preset.name == "紧凑")
+        .expect("the compact preset");
+    assert_eq!(
+        parsed.header.preferences,
+        mt_style_preset::to_preferences(preset)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn format_equations_rejects_an_unknown_preset_without_writing() {
+    let dir = std::env::temp_dir().join(format!("mathtype-format-cli-bad-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the test directory");
+    let input = dir.join("doc.docx");
+    let output = dir.join("out.docx");
+    std::fs::write(&input, equation_object_docx()).expect("write the input");
+
+    let run = Command::new(BIN)
+        .arg("format-equations")
+        .arg(&input)
+        .arg("--preset")
+        .arg("no-such-preset")
+        .arg("--out")
+        .arg(&output)
+        .output()
+        .expect("run the command line");
+    assert_eq!(run.status.code(), Some(2));
+    assert!(!output.exists(), "no document is written");
+    assert!(!dir.join("report.txt").exists(), "no report is written");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn format_equations_records_a_broken_object_and_keeps_going() {
+    let broken = mt_mtef::create_ole(&[0xde, 0xad, 0xbe, 0xef]).expect("the compound file");
+    let math = mt_tex::parse("x^2").expect("the fixture equation parses");
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).expect("the compound file");
+    let dir =
+        std::env::temp_dir().join(format!("mathtype-format-cli-mixed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the test directory");
+    let input = dir.join("doc.docx");
+    let output = dir.join("out.docx");
+    std::fs::write(
+        &input,
+        objects_docx(
+            &[
+                ("word/embeddings/broken.bin", broken.as_slice()),
+                ("word/embeddings/oleObject1.bin", ole.as_slice()),
+            ],
+            false,
+        ),
+    )
+    .expect("write the input");
+
+    let run = Command::new(BIN)
+        .arg("format-equations")
+        .arg(&input)
+        .arg("--preset")
+        .arg("compact")
+        .arg("--out")
+        .arg(&output)
+        .arg("--json")
+        .output()
+        .expect("run the command line");
+    assert_eq!(run.status.code(), Some(1), "a failure makes the run fail");
+    assert!(output.is_file(), "the readable object is still rewritten");
+    let report = std::fs::read_to_string(dir.join("report.json")).expect("read the report");
+    assert!(report.contains("\"total\":2"), "{report}");
+    assert!(report.contains("\"succeeded\":1"), "{report}");
+    assert!(report.contains("\"failures\":[{\"index\":1"), "{report}");
+
+    let rewritten = mt_docx::Document::open(&std::fs::read(&output).expect("read the output"))
+        .expect("the output opens");
+    let part = rewritten
+        .part("word/embeddings/oleObject1.bin")
+        .expect("the object part")
+        .expect("readable");
+    let stream = mt_mtef::read_from_ole(&part)
+        .expect("readable")
+        .expect("a compound file");
+    let parsed = mt_mtef::read(&stream).expect("a parseable stream");
+    let preset = mt_style_preset::builtins()
+        .iter()
+        .find(|preset| preset.name == "紧凑")
+        .expect("the compact preset");
+    assert_eq!(
+        parsed.header.preferences,
+        mt_style_preset::to_preferences(preset)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn format_equations_without_objects_writes_no_document() {
+    let dir = std::env::temp_dir().join(format!("mathtype-format-cli-none-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the test directory");
+    let input = dir.join("doc.docx");
+    let output = dir.join("out.docx");
+    std::fs::write(&input, objects_docx(&[], true)).expect("write the input");
+
+    let run = Command::new(BIN)
+        .arg("format-equations")
+        .arg(&input)
+        .arg("--preset")
+        .arg("compact")
+        .arg("--out")
+        .arg(&output)
+        .output()
+        .expect("run the command line");
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(!output.exists(), "no document is written");
+    let report = std::fs::read_to_string(dir.join("report.txt")).expect("read the report");
+    assert!(report.contains("公式总数: 0"), "{report}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

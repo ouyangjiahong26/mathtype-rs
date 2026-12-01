@@ -36,6 +36,10 @@ use mt_layout::layout;
 use mt_render::RenderOptions;
 use mt_render::metrics::FaceMetrics;
 
+mod format;
+
+pub use format::{FormatOutcome, FormatReport, format_equations};
+
 /// The form every formula is converted into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetFormat {
@@ -395,26 +399,8 @@ impl Report {
             self.failures.len(),
             if self.aborted { "是" } else { "否" }
         );
-        if !self.failures.is_empty() {
-            let _ = writeln!(out, "失败项:");
-            for failure in &self.failures {
-                let _ = writeln!(
-                    out,
-                    "  #{} {}: {}",
-                    failure.index, failure.location, failure.error
-                );
-            }
-        }
-        if !self.entries.is_empty() {
-            let _ = writeln!(out, "逐项结果:");
-            for entry in &self.entries {
-                let _ = writeln!(
-                    out,
-                    "  #{} {}: {}",
-                    entry.index, entry.location, entry.output
-                );
-            }
-        }
+        append_failures_text(&mut out, &self.failures);
+        append_entries_text(&mut out, &self.entries);
         out
     }
 
@@ -430,35 +416,77 @@ impl Report {
             self.succeeded,
             self.aborted
         );
-        out.push_str(",\"failures\":[");
-        for (position, failure) in self.failures.iter().enumerate() {
-            if position > 0 {
-                out.push(',');
-            }
-            let _ = write!(
-                out,
-                "{{\"index\":{},\"location\":\"{}\",\"error\":\"{}\"}}",
-                failure.index,
-                json_escape(&failure.location),
-                json_escape(&failure.error)
-            );
-        }
-        out.push_str("],\"entries\":[");
-        for (position, entry) in self.entries.iter().enumerate() {
-            if position > 0 {
-                out.push(',');
-            }
-            let _ = write!(
-                out,
-                "{{\"index\":{},\"location\":\"{}\",\"output\":\"{}\"}}",
-                entry.index,
-                json_escape(&entry.location),
-                json_escape(&entry.output)
-            );
-        }
-        out.push_str("]}");
+        append_failures_json(&mut out, &self.failures);
+        append_entries_json(&mut out, &self.entries);
+        out.push('}');
         out
     }
+}
+
+/// Appends the failure section of a text report, when there are failures.
+pub(crate) fn append_failures_text(out: &mut String, failures: &[Failure]) {
+    if failures.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "失败项:");
+    for failure in failures {
+        let _ = writeln!(
+            out,
+            "  #{} {}: {}",
+            failure.index, failure.location, failure.error
+        );
+    }
+}
+
+/// Appends the entry section of a text report, when there are entries.
+pub(crate) fn append_entries_text(out: &mut String, entries: &[Entry]) {
+    if entries.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "逐项结果:");
+    for entry in entries {
+        let _ = writeln!(
+            out,
+            "  #{} {}: {}",
+            entry.index, entry.location, entry.output
+        );
+    }
+}
+
+/// Appends the `failures` array of a JSON report.
+pub(crate) fn append_failures_json(out: &mut String, failures: &[Failure]) {
+    out.push_str(",\"failures\":[");
+    for (position, failure) in failures.iter().enumerate() {
+        if position > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"index\":{},\"location\":\"{}\",\"error\":\"{}\"}}",
+            failure.index,
+            json_escape(&failure.location),
+            json_escape(&failure.error)
+        );
+    }
+    out.push(']');
+}
+
+/// Appends the `entries` array of a JSON report.
+pub(crate) fn append_entries_json(out: &mut String, entries: &[Entry]) {
+    out.push_str(",\"entries\":[");
+    for (position, entry) in entries.iter().enumerate() {
+        if position > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"index\":{},\"location\":\"{}\",\"output\":\"{}\"}}",
+            entry.index,
+            json_escape(&entry.location),
+            json_escape(&entry.output)
+        );
+    }
+    out.push(']');
 }
 
 /// What a run produced.
@@ -957,7 +985,7 @@ fn pixels_to_emu(width: u32, height: u32, dpi: f64) -> (u32, u32) {
 }
 
 /// Escapes a string for the hand-written JSON report.
-fn json_escape(text: &str) -> String {
+pub(crate) fn json_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for character in text.chars() {
         match character {

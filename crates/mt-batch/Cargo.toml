@@ -21,3 +21,6 @@ mt-tex.workspace = true
 [dev-dependencies]
 zip = { version = "9.0", default-features = false, features = ["deflate"] }
 png = "0.18"
+# The tests build a compound file without an equation stream, standing in for an
+# embedded workbook, to prove the reset skips it.
+cfb = "0.15"

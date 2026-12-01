@@ -147,6 +147,15 @@
           </node>
           <node oor:name="m15" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">重设公式首选项…</value>
+              <value xml:lang="en">Reset Equation Preferences…</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$format_equations?language=Python&amp;location=user:uno_packages</value>
+            </prop>
+          </node>
+          <node oor:name="m16" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
               <value xml:lang="zh-CN">批量转换…</value>
               <value xml:lang="en">Batch Convert…</value>
             </prop>
@@ -154,7 +163,7 @@
               <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$batch_convert?language=Python&amp;location=user:uno_packages</value>
             </prop>
           </node>
-          <node oor:name="m16" oor:op="fuse">
+          <node oor:name="m17" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
               <value xml:lang="zh-CN">导出网页</value>
               <value xml:lang="en">Export Web Page</value>
@@ -163,7 +172,7 @@
               <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$export_html?language=Python&amp;location=user:uno_packages</value>
             </prop>
           </node>
-          <node oor:name="m17" oor:op="fuse">
+          <node oor:name="m18" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
               <value xml:lang="zh-CN">检查转换服务</value>
               <value xml:lang="en">Check Conversion Service</value>
@@ -172,12 +181,12 @@
               <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$check_service?language=Python&amp;location=user:uno_packages</value>
             </prop>
           </node>
-          <node oor:name="m18" oor:op="replace">
+          <node oor:name="m19" oor:op="replace">
             <prop oor:name="URL">
               <value>private:separator</value>
             </prop>
           </node>
-          <node oor:name="m19" oor:op="fuse">
+          <node oor:name="m20" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
               <value xml:lang="zh-CN">转换本文档公式</value>
               <value xml:lang="en">Convert This Document's Equations</value>
@@ -186,7 +195,7 @@
               <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$convert_document_equations?language=Python&amp;location=user:uno_packages</value>
             </prop>
           </node>
-          <node oor:name="m20" oor:op="fuse">
+          <node oor:name="m21" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
               <value xml:lang="zh-CN">插入引用</value>
               <value xml:lang="en">Insert Reference</value>
@@ -427,6 +436,21 @@
         </node>
         <node oor:name="m18" oor:op="replace">
           <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$format_equations?language=Python&amp;location=user:uno_packages</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">重设公式首选项…</value>
+            <value xml:lang="en">Reset Equation Preferences…</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m19" oor:op="replace">
+          <prop oor:name="URL">
             <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$batch_convert?language=Python&amp;location=user:uno_packages</value>
           </prop>
           <prop oor:name="Title">
@@ -440,7 +464,7 @@
             <value>com.sun.star.text.TextDocument</value>
           </prop>
         </node>
-        <node oor:name="m19" oor:op="replace">
+        <node oor:name="m20" oor:op="replace">
           <prop oor:name="URL">
             <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$export_html?language=Python&amp;location=user:uno_packages</value>
           </prop>
@@ -455,12 +479,12 @@
             <value>com.sun.star.text.TextDocument</value>
           </prop>
         </node>
-        <node oor:name="m20" oor:op="replace">
+        <node oor:name="m21" oor:op="replace">
           <prop oor:name="URL">
             <value>private:separator</value>
           </prop>
         </node>
-        <node oor:name="m21" oor:op="replace">
+        <node oor:name="m22" oor:op="replace">
           <prop oor:name="URL">
             <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$check_service?language=Python&amp;location=user:uno_packages</value>
           </prop>
@@ -657,6 +681,19 @@
           </prop>
           <prop oor:name="ImageBigURL">
             <value>%origin%/images/export_png.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.format_equations" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$format_equations?language=Python&amp;location=user:uno_packages</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/format_equations.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/format_equations.png</value>
           </prop>
         </node>
       </node>

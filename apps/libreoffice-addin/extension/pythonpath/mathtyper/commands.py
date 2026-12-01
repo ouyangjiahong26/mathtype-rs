@@ -17,9 +17,10 @@ that bookmark. The numbering style and start value live in the document's
 user-defined properties. The names are shared with the Word side
 (`mt-numbering`) so a docx Writer exports still reads as MathType numbering.
 
-Document-level commands (batch convert, export HTML) hand the bridge a docx
-copy of the open document: the bridge reads and writes docx, and LibreOffice's
-own save keeps MathType objects intact (ADR 0005), unlike WPS (ADR 0003).
+Document-level commands (reset equation preferences, batch convert, export
+HTML) hand the bridge a docx copy of the open document: the bridge reads and
+writes docx, and LibreOffice's own save keeps MathType objects intact
+(ADR 0005), unlike WPS (ADR 0003).
 """
 
 import typing
@@ -347,6 +348,46 @@ def check_service_flow(doc, bridge, writer):
     writer.show_message(doc, "本地转换服务已启动（%s）。" % BRIDGE_BASE)
 
 
+def format_equations_flow(doc, bridge, writer):
+    """Reset every embedded equation object's preferences to a built-in preset.
+
+    The bridge works on a docx copy of the open document and answers with the
+    rewritten docx and the per-item report. The copy is written beside the
+    original as `<名>-formatted.docx` and opened; the original stays as it is.
+    A document whose objects hold no equation stream has nothing to rewrite,
+    so no copy is written.
+    """
+    preset = writer.ask_style_preset(doc)
+    if preset is None:
+        return
+    path = _output_path(doc, writer, "-formatted.docx", "重设公式首选项")
+    answer = bridge.format_equations(writer.docx_bytes(doc), preset)
+    report = answer.get("report", {})
+    failures = report.get("failures", [])
+    if "docx" not in answer:
+        if not report.get("total", 0):
+            writer.show_message(doc, "文档里没有公式对象，未写出文档。")
+        else:
+            writer.show_message(doc, _failure_lines(
+                "没有可写出的公式对象，全部 %d 个失败。" % report["total"], failures))
+        return
+    writer.write_file(path, answer["docx"])
+    writer.open_document(path)
+    writer.show_message(doc, _failure_lines(
+        "已重设 %d 个公式对象的首选项，失败 %d 个，结果：%s"
+        % (report.get("succeeded", 0), len(failures), path), failures))
+
+
+def _failure_lines(headline, failures):
+    """A message headline followed by one line per failure, each with its
+    ordinal, position and reason."""
+    message = headline
+    for failure in failures:
+        message += "\n  #%s %s：%s" % (
+            failure.get("index"), failure.get("location"), failure.get("error"))
+    return message
+
+
 # The command surface: every command's script entry name, its label in the
 # toolbar and menu, and its flow. The entry module exports the flows under the
 # entry names, and Addons.xcu binds the same names, so this list is what the
@@ -366,18 +407,28 @@ COMMANDS = [
     Command("equation_to_latex", "转为 LaTeX", equation_to_latex_flow),
     Command("toggle_tex", "智能切换", toggle_tex_flow),
     Command("export_png", "导出 PNG", export_png_flow),
+    Command("format_equations", "重设公式首选项…", format_equations_flow),
     Command("batch_convert", "批量转换…", batch_convert_flow),
     Command("export_html", "导出网页", export_html_flow),
     Command("check_service", "检查转换服务", check_service_flow),
 ]
+
+# The built-in style presets the reset command offers: the bridge's ids and the
+# labels the dialog lists. The bridge owns the presets themselves.
+STYLE_PRESETS = (
+    ("default", "默认"),
+    ("classic", "经典 MathType"),
+    ("compact", "紧凑"),
+    ("large-print", "大字号"),
+)
 
 # The same commands in their toolbar and menu groups, in order.
 GROUPED_COMMANDS = [
     ("插入公式", [c for c in COMMANDS[0:4]]),
     ("编号", [c for c in COMMANDS[4:8]]),
     ("编辑与转换", [c for c in COMMANDS[8:14]]),
-    ("文档", [c for c in COMMANDS[14:16]]),
-    ("服务", [c for c in COMMANDS[16:17]]),
+    ("文档", [c for c in COMMANDS[14:17]]),
+    ("服务", [c for c in COMMANDS[17:18]]),
 ]
 
 # Commands only this host offers, after the shared surface in the menu: a Math
@@ -404,6 +455,7 @@ ENGLISH = {
     "转为 LaTeX": "Convert to LaTeX",
     "智能切换": "Toggle TeX",
     "导出 PNG": "Export PNG",
+    "重设公式首选项…": "Reset Equation Preferences…",
     "批量转换…": "Batch Convert…",
     "导出网页": "Export Web Page",
     "检查转换服务": "Check Conversion Service",
@@ -427,6 +479,7 @@ ICONS = {
     "equation_to_latex": "to_latex.png",
     "toggle_tex": "toggle.png",
     "export_png": "export_png.png",
+    "format_equations": "format_equations.png",
     "batch_convert": "batch_convert.png",
     "export_html": "export_html.png",
     "check_service": "check_bridge.png",

@@ -72,6 +72,10 @@
                   supertip="把选区中的公式排版渲染为 PNG，写到文档所在目录。"/>
         </group>
         <group id="MathTypeRsDocumentGroup" label="文档">
+          <button id="btnFormatEquations" label="重设公式首选项…"
+                  onAction="OnFormatEquations" getImage="GetImage"
+                  screentip="重设已有公式对象的首选项"
+                  supertip="选择样式预设，把文档里每个公式对象的字号、样式与间距换成该预设。读取失败的公式对象跳过并记录。结果另存为 &lt;名&gt;-formatted.docx，原文档不变。"/>
           <button id="btnBatchConvert" label="批量转换…"
                   onAction="OnBatchConvert" getImage="GetImage"
                   screentip="整篇文档的公式批量转换"

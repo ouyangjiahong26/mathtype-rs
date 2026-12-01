@@ -184,6 +184,47 @@ pub(crate) fn batch(request: Request) -> Reply {
     Reply::json(200, json)
 }
 
+/// POST /format-equations?preset=<id|name|file>, body a .docx container: every embedded
+/// equation object's preferences reset to the style preset (#188), the same work
+/// `mathtype-rs format-equations` does.
+///
+/// The answer is JSON like /batch in replace mode: `{"report":{...},"docx":"<base64>"}` when at
+/// least one object was rewritten, `{"report":{...}}` otherwise. The preset is a built-in id or
+/// Chinese name, or a preset file on the bridge's machine.
+pub(crate) fn format_equations(request: Request) -> Reply {
+    let Some(value) = request.param("preset") else {
+        return Reply::text(
+            400,
+            "?preset= is required: a built-in id or name, or a preset file",
+        );
+    };
+    let preset = match crate::format_equations::load_preset(&value) {
+        Ok(preset) => preset,
+        Err(message) => return Reply::text(400, &message),
+    };
+    let preferences = mt_style_preset::to_preferences(&preset);
+    let outcome =
+        mt_batch::format_equations(&request.body, &preferences, &preset.name, &mut |progress| {
+            // The bridge's own log is where a host watches the run go by.
+            println!(
+                "format-equations {}/{} {}",
+                progress.index, progress.total, progress.location
+            );
+            true
+        });
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(message) => return Reply::text(400, &message),
+    };
+    let json = match outcome.docx {
+        Some(bytes) => Json::object()
+            .raw("report", &outcome.report.to_json())
+            .string("docx", &base64(&bytes)),
+        None => Json::object().raw("report", &outcome.report.to_json()),
+    };
+    Reply::json(200, json)
+}
+
 /// POST /number?style=plain|chapter|section|paragraph&side=right|left[&at=N], body a .docx
 /// container: equation numbering (#11), the same work `mathtype-rs number` does.
 ///
@@ -1445,6 +1486,58 @@ mod tests {
             document.equations().is_empty(),
             "the one formula became text"
         );
+    }
+
+    #[test]
+    fn format_equations_rewrites_the_objects_and_returns_the_container() {
+        let reply = call("POST", "/format-equations?preset=compact", &ole_docx());
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let json = text(&reply);
+        assert!(json.contains("\"total\":1"), "{json}");
+        assert!(json.contains("\"succeeded\":1"), "{json}");
+        let document = mt_docx::Document::open(&base64_decode(&json_field(&json, "docx")))
+            .expect("the returned container opens");
+        let part = document
+            .part("word/embeddings/oleObject1.bin")
+            .expect("the object part")
+            .expect("readable");
+        let stream = mt_mtef::read_from_ole(&part)
+            .expect("readable")
+            .expect("a compound file");
+        let parsed = mt_mtef::read(&stream).expect("a parseable stream");
+        let preset = crate::format_equations::load_preset("compact").expect("the compact preset");
+        assert_eq!(
+            parsed.header.preferences,
+            mt_style_preset::to_preferences(&preset)
+        );
+        // The preview picture is not part of the reset.
+        assert_eq!(
+            document
+                .part("word/media/image1.png")
+                .expect("the preview part")
+                .expect("readable"),
+            b"not a picture yet"
+        );
+    }
+
+    #[test]
+    fn format_equations_rejects_an_unknown_preset() {
+        let reply = call(
+            "POST",
+            "/format-equations?preset=no-such-preset",
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains("no-such-preset"), "{}", text(&reply));
+    }
+
+    #[test]
+    fn format_equations_without_objects_reports_zero_and_no_docx() {
+        let reply = call("POST", "/format-equations?preset=compact", &tiny_docx());
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let json = text(&reply);
+        assert!(json.contains("\"total\":0"), "{json}");
+        assert!(!json.contains("\"docx\""), "{json}");
     }
 
     #[test]
