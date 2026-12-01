@@ -940,6 +940,30 @@ fn explicit_spaces_add_to_the_automatic_kerns() {
     close(back.height(), float(0.45));
 }
 
+#[test]
+fn the_zero_width_space_takes_no_room_and_the_point_space_takes_one_point() {
+    let zero = lay(Node::Space(Space::ZeroWidth));
+    close(zero.width(), 0.0);
+    // At the ten point setting one point is a tenth of an em, which is one unit here.
+    let point = lay(Node::Space(Space::OnePoint));
+    close(point.width(), 1.0);
+    // The width is a point whatever the setting size, so a smaller size still takes one unit.
+    let smaller = layout(
+        &Math::new(Node::Space(Space::OnePoint)),
+        &ApproxMetrics,
+        &LayoutStyle::display(5.0),
+    );
+    close(smaller.width(), 1.0);
+    // Around text the zero-width space leaves the width the letters take on their own.
+    let letters = lay(Node::row([Node::variable('x'), Node::variable('y')]));
+    let spaced = lay(Node::row([
+        Node::variable('x'),
+        Node::Space(Space::ZeroWidth),
+        Node::variable('y'),
+    ]));
+    close(spaced.width(), letters.width());
+}
+
 // -------------------------------------------------------------------------------------------
 // CJK/Latin spacing
 // -------------------------------------------------------------------------------------------

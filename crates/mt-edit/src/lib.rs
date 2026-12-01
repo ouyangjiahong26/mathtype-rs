@@ -21,7 +21,7 @@ use mt_core::{
     Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
 };
 
-pub use palette::{Palette, PaletteItem, category_palettes, palettes};
+pub use palette::{Palette, PaletteItem, PaletteKind, category_palettes, palettes};
 
 /// Number of undo steps kept.
 const HISTORY_LIMIT: usize = 256;
@@ -106,6 +106,8 @@ pub enum Template {
     },
     /// Accent over a base.
     Accent(AccentKind),
+    /// Accent drawn under a base, such as the under-dot group.
+    UnderAccent(AccentKind),
     /// Upright function name followed by an empty argument.
     Function(&'static str),
     /// Vertical stack of rows, centred.
@@ -218,6 +220,7 @@ impl Template {
                 vec![0],
             ),
             Template::Accent(kind) => (accent(kind, false), vec![0]),
+            Template::UnderAccent(kind) => (accent(kind, true), vec![0]),
             Template::Function(name) => (
                 Node::row([
                     Node::Text(Box::new(TextRun {
@@ -275,6 +278,7 @@ impl Template {
             Template::Fence(..) => "fence",
             Template::Matrix { .. } => "matrix",
             Template::Accent(_) => "accent",
+            Template::UnderAccent(_) => "under accent",
             Template::Function(_) => "function",
             Template::Pile => "pile",
         }
@@ -468,6 +472,11 @@ impl Editor {
     /// Insert an explicit space of the given kind.
     pub fn insert_space(&mut self, space: Space) {
         self.insert_node(Node::Space(space));
+    }
+
+    /// Insert an alignment point at the caret.
+    pub fn insert_align(&mut self) {
+        self.insert_node(Node::Align);
     }
 
     /// Insert a node at the caret and move past it.
@@ -1136,6 +1145,25 @@ mod tests {
             unreachable!()
         };
         assert_eq!(row[1], Node::Space(Space::Medium));
+    }
+
+    #[test]
+    fn the_spacing_and_alignment_entries_insert_what_they_name() {
+        let mut editor = Editor::new();
+        editor.insert_space(Space::ZeroWidth);
+        editor.insert_space(Space::OnePoint);
+        editor.insert_align();
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(
+            row,
+            &vec![
+                Node::Space(Space::ZeroWidth),
+                Node::Space(Space::OnePoint),
+                Node::Align,
+            ]
+        );
     }
 
     #[test]

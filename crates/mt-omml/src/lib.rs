@@ -150,6 +150,7 @@ pub(crate) fn accent_char(kind: AccentKind) -> char {
         AccentKind::Dot => '\u{02D9}',
         AccentKind::DoubleDot => '\u{00A8}',
         AccentKind::TripleDot => '\u{20DB}',
+        AccentKind::QuadDot => '\u{20DC}',
         AccentKind::Breve => '\u{02D8}',
         AccentKind::Check => '\u{02C7}',
         AccentKind::Acute => '\u{00B4}',
@@ -180,7 +181,7 @@ pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
         ('\u{030A}', AccentKind::Circle),
         ('\u{030C}', AccentKind::Check),
     ];
-    const KINDS: [AccentKind; 24] = [
+    const KINDS: [AccentKind; 25] = [
         AccentKind::Hat,
         AccentKind::WideHat,
         AccentKind::Tilde,
@@ -192,6 +193,7 @@ pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
         AccentKind::Dot,
         AccentKind::DoubleDot,
         AccentKind::TripleDot,
+        AccentKind::QuadDot,
         AccentKind::Breve,
         AccentKind::Check,
         AccentKind::Acute,
@@ -259,6 +261,10 @@ pub(crate) fn space_text(space: Space) -> &'static str {
         Space::Sixteenth => "\u{2004}",
         Space::Quad => "\u{2003}",
         Space::DoubleQuad => "\u{2003}\u{2003}",
+        // Office Math has no spacing element, so the nearest space character stands in. The
+        // hair space is the narrowest one, and the six-per-em space is the nearest to a point.
+        Space::ZeroWidth => "\u{200A}",
+        Space::OnePoint => "\u{2006}",
         Space::NegativeThin => "\u{200B}",
         Space::NegativeMedium => "\u{200B}\u{200B}",
         Space::NegativeThick => "\u{200B}\u{200B}\u{200B}",
@@ -275,6 +281,8 @@ pub(crate) fn space_of_text(text: &str) -> Option<Space> {
         "\u{2005}" => Space::Medium,
         "\u{2008}" => Space::Thick,
         "\u{2004}" => Space::Sixteenth,
+        "\u{200A}" => Space::ZeroWidth,
+        "\u{2006}" => Space::OnePoint,
         "\u{2001}" | "\u{2003}" => Space::Quad,
         "\u{2001}\u{2001}" | "\u{2003}\u{2003}" => Space::DoubleQuad,
         "\u{200B}" => Space::NegativeThin,

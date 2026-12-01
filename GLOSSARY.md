@@ -28,7 +28,10 @@ MathType 的功能面与文档互通能力。
 | 字号表 (typesize table) | 公式的字号来源：全尺寸、一级脚本、二级脚本、符号，MathType 默认 12/7/5/18 pt。表里另有符号下标一项，预览不用。预览的脚本比例与大运算符字形比例取这张表，MTEF 的 `EQN_PREFS` 声明同一张表，两侧不各自维护比例 | `mt_layout::LayoutStyle`、`mt_mtef::Preferences` |
 | 光标 (cursor) | 所在行 + 行内插入位置 | `mt_edit::Cursor` |
 | 面板 (palette) | 工具栏里成组的符号与模板条目 | `mt_edit::Palette` |
+| 符号面板 (symbol palette) | 手册 8.5.7 的十个面板：关系符、间距与省略号、装饰符、运算符、箭头、逻辑符、集合论、杂项、小写希腊、大写希腊。点一下插入一个原子，面板声明自己属于工具条第一行，装饰符这类带模板条目的面板也在符号行 | `mt_edit::PaletteKind` |
+| 模板面板 (template palette) | 手册 8.5.8 的面板，点一下插入带空槽的结构，排在工具条第二行 | `mt_edit::PaletteKind` |
 | 分类面板 (category palette) | 代数、导数、统计、矩阵、集合、三角、几何七个面板，与符号、模板面板同在工具条上各占一个按钮 | `mt_edit::category_palettes` |
+| 显式间距 (explicit space) | 作者插入的横向空格。宽度按 em 记，两个例外：零宽空格宽度为零，1 磅空格按全尺寸字号解析成一磅。MTEF 用 spacing 面的私有码位记宽度，U+EF01 为零宽，1 磅空格没有确认过的码位，与负数空格同一处理写出，读回成 thin | `mt_core::Space` |
 | 转换器 (translator) | 公式树与某外部格式之间的双向映射 | `mt-tex` / `mt-mathml` / `mt-omml` / `mt-mtef` |
 | 嵌入对象 (embedded object) | Word/WPS/LibreOffice 文档中以对象形式存的公式，带可重新编辑的数据流。Linux 宿主上落成 MathType 对象（`Equation.DSMT4`，数据为 OLE 复合文件），双击由加载项接管 | `mt-mtef` |
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS、LibreOffice）|

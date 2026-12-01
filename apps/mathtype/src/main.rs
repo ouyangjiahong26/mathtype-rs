@@ -27,7 +27,7 @@ use eframe::egui::{
     Stroke, Vec2, ViewportCommand,
 };
 use mt_core::{Font, MathStyle, Side};
-use mt_edit::{Cursor, Editor, Palette, PaletteItem, category_palettes, palettes};
+use mt_edit::{Cursor, Editor, Palette, PaletteItem, PaletteKind, category_palettes, palettes};
 use mt_layout::{Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
 use mt_render::{RenderOptions, image_bounds, render as render_image};
@@ -1283,6 +1283,7 @@ impl App {
             PaletteItem::Symbol { ch, class, font } => self.editor.insert_symbol(ch, class, font),
             PaletteItem::Template(template) => apply_palette_template(&mut self.editor, template),
             PaletteItem::Space(space) => self.editor.insert_space(space),
+            PaletteItem::Align => self.editor.insert_align(),
         }
     }
 
@@ -2240,23 +2241,16 @@ fn draw_ruler(painter: &egui::Painter, rect: Rect, visuals: &egui::Visuals) {
 }
 
 /// Split the palettes the way MathType's two rows do: the first row holds symbols (single
-/// characters a click inserts), the second holds templates (structures with slots). A palette
-/// is a template palette when any of its entries is a template.
+/// characters a click inserts), the second holds templates (structures with slots). Each palette
+/// declares its row, because a symbol panel may hold template entries: the embellishment panel
+/// decorates a base exactly as the accent templates do.
 fn split_palettes(all: &[Palette]) -> (Vec<&Palette>, Vec<&Palette>) {
-    let is_template = |palette: &Palette| {
-        palette.columns.iter().any(|column| {
-            column
-                .iter()
-                .any(|item| matches!(item, PaletteItem::Template(_)))
-        })
-    };
     let mut symbols = Vec::new();
     let mut templates = Vec::new();
     for palette in all {
-        if is_template(palette) {
-            templates.push(palette);
-        } else {
-            symbols.push(palette);
+        match palette.kind {
+            PaletteKind::Symbols => symbols.push(palette),
+            PaletteKind::Templates => templates.push(palette),
         }
     }
     (symbols, templates)
@@ -2316,12 +2310,12 @@ fn palette_button(
 }
 
 /// Width a palette entry needs in a button preview. Glyphs and templates read at a fixed cell;
-/// a space entry is drawn as its text label, so its cell takes the label's width instead and
-/// neighbouring labels stay apart.
+/// a space or alignment entry is drawn as its text label, so its cell takes the label's width
+/// instead and neighbouring labels stay apart.
 fn palette_button_cell_width(ui: &egui::Ui, item: PaletteItem) -> f32 {
     const LABEL_MARGIN: f32 = 8.0;
     match item {
-        PaletteItem::Space(_) => {
+        PaletteItem::Space(_) | PaletteItem::Align => {
             let galley = ui.painter().layout_no_wrap(
                 item.label(),
                 space_label_font(),
@@ -2375,7 +2369,7 @@ fn draw_palette_item(
             );
             draw_boxes(painter, &boxes, origin, metrics, color, textures);
         }
-        PaletteItem::Space(_) => {
+        PaletteItem::Space(_) | PaletteItem::Align => {
             painter.text(
                 center,
                 Align2::CENTER_CENTER,
@@ -2445,7 +2439,7 @@ impl PaletteReport {
 /// The cell one entry is drawn in.
 fn palette_cell_size(item: PaletteItem) -> egui::Vec2 {
     match item {
-        PaletteItem::Space(_) => PALETTE_SPACE_CELL,
+        PaletteItem::Space(_) | PaletteItem::Align => PALETTE_SPACE_CELL,
         _ => PALETTE_CELL,
     }
 }
@@ -4492,7 +4486,7 @@ mod tests {
         for row in &rows {
             for (item, rect) in &row.cells {
                 match item {
-                    PaletteItem::Space(_) => {
+                    PaletteItem::Space(_) | PaletteItem::Align => {
                         assert_eq!(rect.width(), PALETTE_SPACE_CELL.x);
                         saw_space = true;
                     }
@@ -4529,29 +4523,38 @@ mod tests {
 }
 
 #[test]
-fn template_palettes_go_to_the_template_row_by_any_template_entry() {
-    // A palette lands in the template row when any entry is a template, even if its
-    // first entries are symbols; the row is decided by content, not by order.
+fn palettes_land_on_the_row_they_declare() {
+    // The embellishment panel holds template entries and still sits on the symbol row, because
+    // it decorates a base the way the accent templates do and MathType groups it with the
+    // symbols. The row follows the declaration, not the content.
     let all = palettes();
     let (symbols, templates) = split_palettes(all);
     assert!(
-        symbols.iter().all(|p| !p.columns.iter().any(|c| {
-            c.iter()
-                .any(|item| matches!(item, PaletteItem::Template(_)))
-        })),
-        "symbol row holds no template palette"
+        symbols.iter().all(|p| p.kind == PaletteKind::Symbols),
+        "symbol row holds a palette declared for the template row"
     );
     assert!(
-        templates.iter().all(|p| p.columns.iter().any(|c| {
-            c.iter()
-                .any(|item| matches!(item, PaletteItem::Template(_)))
-        })),
-        "template row holds only template palettes"
+        templates.iter().all(|p| p.kind == PaletteKind::Templates),
+        "template row holds a palette declared for the symbol row"
     );
     assert_eq!(
         symbols.len() + templates.len(),
         all.len(),
         "every palette is placed"
+    );
+    let embellishments = all
+        .iter()
+        .find(|palette| palette.name == "装饰符")
+        .expect("装饰符面板存在");
+    assert!(
+        symbols.iter().any(|palette| palette.name == "装饰符"),
+        "装饰符面板在符号行"
+    );
+    assert!(
+        embellishments.columns.iter().any(|column| column
+            .iter()
+            .any(|item| matches!(item, PaletteItem::Template(_)))),
+        "装饰符面板确实带模板条目"
     );
 }
 
@@ -4809,8 +4812,8 @@ mod toolbar_tests {
         let body = &app.editor.math().body;
         assert!(
             matches!(body, mt_core::Node::Row(row)
-                if matches!(row.as_slice(), [mt_core::Node::Char(c)] if c.ch == '×')),
-            "the grid's first entry is the first palette's ×, and it lands in the equation: {body:?}"
+                if matches!(row.as_slice(), [mt_core::Node::Char(c)] if c.ch == '\u{2264}')),
+            "the grid's first entry is the relations panel's ≤, and it lands in the equation: {body:?}"
         );
     }
 
@@ -4826,18 +4829,21 @@ mod toolbar_tests {
     }
 
     #[test]
-    fn the_space_palette_preview_keeps_its_labels_apart() {
+    fn the_spacing_palette_preview_keeps_its_labels_apart() {
         let ctx = headless_context();
         let mut app = headless_app();
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
-        // The preview shows the first two entries of the spacing palette, whose labels are the
-        // only ones ending in " space".
-        let labels = text_rects(&shapes, |text| text.ends_with(" space"));
+        // The preview shows the first two entries of the spacing palette: the alignment mark
+        // drawn as its label, then the zero-width space. Both are label cells, and each takes
+        // the width its label needs.
+        let labels = text_rects(&shapes, |text| {
+            text.ends_with(" space") || text == "alignment mark"
+        });
         assert_eq!(
             labels.len(),
             2,
-            "the spacing palette button previews two space entries: {labels:?}"
+            "the spacing palette button previews the alignment mark and a space: {labels:?}"
         );
         let (first, second) = (&labels[0], &labels[1]);
         assert!(
@@ -5313,7 +5319,7 @@ mod status_bar_tests {
             vec![egui::Event::PointerMoved(cell.center())],
         );
         assert!(
-            label_center_below(&shapes, "×", BAR_TOP).is_some(),
+            label_center_below(&shapes, "\u{2264}", BAR_TOP).is_some(),
             "悬停弹窗网格的条目时状态栏写出条目描述"
         );
         assert!(

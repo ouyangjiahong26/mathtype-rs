@@ -1039,6 +1039,7 @@ fn accent_macro(name: &str) -> Option<(AccentKind, bool)> {
         "dot" => (AccentKind::Dot, false),
         "ddot" => (AccentKind::DoubleDot, false),
         "dddot" => (AccentKind::TripleDot, false),
+        "ddddot" => (AccentKind::QuadDot, false),
         "tilde" => (AccentKind::Tilde, false),
         "widetilde" => (AccentKind::WideTilde, false),
         "check" => (AccentKind::Check, false),
@@ -1117,6 +1118,10 @@ fn parse_column_spec(spec: &str, start: usize) -> Result<Vec<Side>, ParseError> 
     Ok(columns)
 }
 
+/// Size the parser assumes when it has to turn an em fraction back into a [`Space`], which only
+/// the point-sized space needs. It is the size MathType sets new equations in.
+const REFERENCE_SIZE: f64 = 12.0;
+
 /// Parse a TeX length and round it to the nearest representable [`Space`].
 fn parse_length(spec: &str) -> Result<Space, String> {
     let spec = spec.trim();
@@ -1137,6 +1142,8 @@ fn parse_length(spec: &str) -> Result<Space, String> {
         other => return Err(format!("unsupported unit `{other}` in length")),
     };
     const SPACES: &[Space] = &[
+        Space::ZeroWidth,
+        Space::OnePoint,
         Space::Thin,
         Space::Medium,
         Space::Thick,
@@ -1150,8 +1157,8 @@ fn parse_length(spec: &str) -> Result<Space, String> {
     Ok(*SPACES
         .iter()
         .min_by(|a, b| {
-            let da = (a.em() - em).abs();
-            let db = (b.em() - em).abs();
+            let da = (a.em(REFERENCE_SIZE) - em).abs();
+            let db = (b.em(REFERENCE_SIZE) - em).abs();
             da.partial_cmp(&db).unwrap()
         })
         .unwrap())

@@ -458,6 +458,8 @@ fn wrappers_round_trip() {
 #[test]
 fn every_space_width_round_trips() {
     for space in [
+        Space::ZeroWidth,
+        Space::OnePoint,
         Space::Thin,
         Space::Medium,
         Space::Thick,

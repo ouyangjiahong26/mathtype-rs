@@ -205,6 +205,8 @@ fn a_run_holding_a_space_character_is_a_space_node() {
         ("\u{2005}", Space::Medium),
         ("\u{2008}", Space::Thick),
         ("\u{2004}", Space::Sixteenth),
+        ("\u{200A}", Space::ZeroWidth),
+        ("\u{2006}", Space::OnePoint),
         ("\u{2001}", Space::Quad),
         ("\u{2001}\u{2001}", Space::DoubleQuad),
         ("\u{2003}", Space::Quad),
