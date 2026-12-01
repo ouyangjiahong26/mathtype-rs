@@ -2,7 +2,8 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled,
+    TextRun,
 };
 use mt_mathml::{parse, write};
 
@@ -348,7 +349,8 @@ fn matrices_round_trip_with_delimiters_alignment_and_rules() {
     round_trip(&Math::new(Node::Matrix(Box::new(matrix.clone()))));
 
     matrix.columns = vec![Side::Left, Side::Center];
-    matrix.rules = true;
+    matrix.row_lines = vec![LineStyle::None, LineStyle::Solid, LineStyle::Dashed];
+    matrix.col_lines = vec![LineStyle::Dotted, LineStyle::Solid, LineStyle::Solid];
     round_trip(&Math::new(Node::Matrix(Box::new(matrix.clone()))));
 
     matrix.columns = Vec::new();
@@ -381,6 +383,7 @@ fn empty_tables_and_empty_rows_round_trip() {
     let mut matrix = Matrix::empty(1, 0);
     matrix.rows.push(Row::new());
     matrix.line_spacings.push(None);
+    matrix.row_lines.push(LineStyle::None);
     round_trip(&Math::new(Node::Matrix(Box::new(matrix))));
 }
 

@@ -6,8 +6,9 @@ use crate::{
     font_of_properties, group_character_kind, is_group_character, side_of_name, space_of_text,
 };
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Fence, FenceAlign, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled, VerticalAlign,
+    Accent, AccentKind, BigOp, Char, Class, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled,
+    VerticalAlign,
 };
 
 /// Reads an `<m:oMath>` or `<m:oMathPara>` fragment.
@@ -576,6 +577,8 @@ fn table(e: &Elem) -> Result<Matrix, ParseError> {
         .unwrap_or_default();
     let line_spacings = vec![None; rows.len()];
     Ok(Matrix {
+        row_lines: vec![LineStyle::None; rows.len() + 1],
+        col_lines: vec![LineStyle::None; width + 1],
         rows,
         delims: None,
         kind: MatrixKind::Matrix,
@@ -583,7 +586,7 @@ fn table(e: &Elem) -> Result<Matrix, ParseError> {
         align,
         columns,
         stack_align,
-        rules: false,
+        cell_align: VerticalAlign::Center,
     })
 }
 
@@ -652,6 +655,8 @@ fn equation_array(e: &Elem) -> Result<Node, ParseError> {
     }
     let line_spacings = vec![None; rows.len()];
     Ok(Node::Matrix(Box::new(Matrix {
+        row_lines: vec![LineStyle::None; rows.len() + 1],
+        col_lines: vec![LineStyle::None; 2],
         rows,
         delims: None,
         kind: MatrixKind::Aligned,
@@ -659,7 +664,7 @@ fn equation_array(e: &Elem) -> Result<Node, ParseError> {
         align: Side::Center,
         columns: Vec::new(),
         stack_align: VerticalAlign::Center,
-        rules: false,
+        cell_align: VerticalAlign::Center,
     })))
 }
 

@@ -166,8 +166,14 @@ pub const ACCENT_HAT_THICKNESS: f64 = 0.04;
 /// Minimum space between two matrix columns.
 pub const MATRIX_COL_SEPARATION: f64 = 0.5;
 
-/// Thickness of the rules drawn when a matrix requests them.
+/// Thickness of a matrix partition line, in em.
 pub const MATRIX_RULE_THICKNESS: f64 = 0.04;
+
+/// Length of one dash of a dashed matrix partition line, in em.
+pub const MATRIX_LINE_DASH: f64 = 0.15;
+
+/// Gap between the dashes or the dots of a matrix partition line, in em.
+pub const MATRIX_LINE_GAP: f64 = 0.1;
 
 /// Minimum baseline-to-baseline distance between the rows of a line stack, in em.
 ///

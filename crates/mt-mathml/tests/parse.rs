@@ -2,7 +2,8 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled,
+    TextRun,
 };
 use mt_mathml::parse;
 
@@ -431,7 +432,26 @@ fn table_alignment_and_rules_come_from_the_attributes() {
         *cell = digit('2');
     }
     matrix.columns = vec![Side::Left, Side::Center];
-    matrix.rules = true;
+    // One value repeats over every boundary, the two outer edges included.
+    matrix.col_lines = vec![LineStyle::Solid; 3];
+    assert_eq!(
+        parse(document).unwrap(),
+        math(Node::Matrix(Box::new(matrix)))
+    );
+}
+
+#[test]
+fn row_and_column_lines_are_read_per_boundary() {
+    let document = "<math><mtable rowlines=\"none solid dashed\" columnlines=\"dotted solid\"><mtr><mtd><mn>1</mn></mtd><mtd><mn>2</mn></mtd></mtr><mtr><mtd><mn>3</mn></mtd><mtd><mn>4</mn></mtd></mtr></mtable></math>";
+    let mut matrix = Matrix::empty(2, 2);
+    for (index, ch) in ['1', '2', '3', '4'].into_iter().enumerate() {
+        if let Some(cell) = matrix.cell_at_mut(index) {
+            *cell = digit(ch);
+        }
+    }
+    matrix.row_lines = vec![LineStyle::None, LineStyle::Solid, LineStyle::Dashed];
+    // The column list repeats its last value over the right edge.
+    matrix.col_lines = vec![LineStyle::Dotted, LineStyle::Solid, LineStyle::Solid];
     assert_eq!(
         parse(document).unwrap(),
         math(Node::Matrix(Box::new(matrix)))

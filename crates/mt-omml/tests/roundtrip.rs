@@ -5,7 +5,8 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled,
+    TextRun,
 };
 use mt_omml::{parse, write, write_paragraph};
 
@@ -639,9 +640,11 @@ fn cell_rules_have_no_spelling_and_read_back_off() {
     if let Some(cell) = matrix.cell_at_mut(0) {
         *cell = digit('1');
     }
-    matrix.rules = true;
+    matrix.row_lines = vec![LineStyle::Solid; 2];
+    matrix.col_lines = vec![LineStyle::Solid; 2];
     let mut expected = matrix.clone();
-    expected.rules = false;
+    expected.row_lines = vec![LineStyle::None; 2];
+    expected.col_lines = vec![LineStyle::None; 2];
     let document = write(&Math::new(Node::Matrix(Box::new(matrix))));
     assert_eq!(
         parse(&document).unwrap().body,
@@ -651,8 +654,7 @@ fn cell_rules_have_no_spelling_and_read_back_off() {
 
 #[test]
 fn a_row_with_no_cells_reads_back_as_one_empty_cell() {
-    let mut expected = Matrix::empty(2, 0);
-    expected.rows = vec![vec![Row::new().into()], vec![Row::new().into()]];
+    let expected = Matrix::empty(2, 1);
     let document = write(&Math::new(Node::Matrix(Box::new(Matrix::empty(2, 0)))));
     assert_eq!(
         parse(&document).unwrap().body,

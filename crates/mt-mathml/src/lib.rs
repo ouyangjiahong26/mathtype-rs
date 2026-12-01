@@ -23,6 +23,8 @@
 //! * A [`mt_core::Node::Fence`] whose body is directly a [`mt_core::Node::Matrix`] is written as
 //!   a table inside delimiters and reads back as a `Matrix` carrying those delimiters, which is
 //!   the same construct spelled the other way round.
+//! * A table's cell alignment is not written: `rowalign` is not mapped, so a table reads back
+//!   with its cells centred on the baseline.
 //! * `mfrac` attributes other than `bevelled`/`linethickness` (`numalign`, `denalign`) and
 //!   `mo`'s `stretchy` have no field in the tree and are read but dropped.
 //! * `mphantom`, `mpadded` and `menclose` have no node of their own; they read as a
@@ -64,7 +66,7 @@ pub use parse::parse;
 pub use write::write;
 
 use mt_core::{
-    AccentKind, Class, Convention, Delim, Font, MatrixKind, Side, Space, VerticalAlign,
+    AccentKind, Class, Convention, Delim, Font, LineStyle, MatrixKind, Side, Space, VerticalAlign,
     class_of_char_with, is_large_op_with,
 };
 
@@ -440,6 +442,30 @@ pub(crate) fn side_of_name(name: &str) -> Option<Side> {
         "left" => Some(Side::Left),
         "right" => Some(Side::Right),
         _ => None,
+    }
+}
+
+/// Partition line style as MathML writes it.
+///
+/// MathML names solid and dashed lines only. `dotted` is written for the tree's dotted style so
+/// that a table this crate writes reads back with all four styles; a reader that does not know
+/// the value draws no line.
+pub(crate) fn line_name(style: LineStyle) -> &'static str {
+    match style {
+        LineStyle::None => "none",
+        LineStyle::Solid => "solid",
+        LineStyle::Dashed => "dashed",
+        LineStyle::Dotted => "dotted",
+    }
+}
+
+/// Inverse of [`line_name`]. A value this crate cannot draw names no line.
+pub(crate) fn line_of_name(name: &str) -> LineStyle {
+    match name.trim() {
+        "solid" => LineStyle::Solid,
+        "dashed" => LineStyle::Dashed,
+        "dotted" => LineStyle::Dotted,
+        _ => LineStyle::None,
     }
 }
 

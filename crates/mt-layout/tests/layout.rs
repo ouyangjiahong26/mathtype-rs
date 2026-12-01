@@ -1,9 +1,9 @@
 //! Geometry tests: concrete numbers and relations for every construct layout implements.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Size, Space, Sqrt, StyleRef, Styled,
-    VerticalAlign,
+    Accent, AccentKind, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Size, Space, Sqrt,
+    StyleRef, Styled, VerticalAlign,
 };
 use mt_layout::{
     ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, PieceFace, constants as c,
@@ -2473,37 +2473,107 @@ fn a_table_draws_its_explicit_delimiters() {
 }
 
 #[test]
-fn matrix_rules_are_drawn_when_asked_for() {
+fn matrix_partition_lines_follow_their_boundaries() {
     let mut matrix = Matrix::empty(2, 2);
-    matrix.rules = true;
     matrix.delims = Some((Delim::None, Delim::None));
-    let boxes = lay(Node::Matrix(Box::new(matrix)));
-    let rules: Vec<Rule> = rules(&boxes)
+    matrix.row_lines = vec![LineStyle::Solid; 3];
+    matrix.col_lines = vec![LineStyle::Solid; 3];
+    let boxes = lay(Node::Matrix(Box::new(matrix.clone())));
+    let solid: Vec<Rule> = rules(&boxes)
         .into_iter()
         .filter(|rule| !rule.dashed)
         .collect();
     assert_eq!(
-        rules.len(),
-        2,
-        "one rule between the rows and one between the columns"
+        solid.len(),
+        6,
+        "three row boundaries and three column boundaries"
     );
-    let horizontal = rules
+    let thickness = c::MATRIX_RULE_THICKNESS * 10.0;
+    let horizontal: Vec<&Rule> = solid
         .iter()
-        .find(|rule| rule.width > rule.height)
-        .expect("a row rule");
-    let vertical = rules
+        .filter(|rule| rule.width > rule.height)
+        .collect();
+    let vertical: Vec<&Rule> = solid
         .iter()
-        .find(|rule| rule.height > rule.width)
-        .expect("a column rule");
-    close(
-        horizontal.height + horizontal.depth,
-        c::MATRIX_RULE_THICKNESS * 10.0,
-    );
-    close(vertical.width, c::MATRIX_RULE_THICKNESS * 10.0);
-    close(vertical.y, 0.0);
+        .filter(|rule| rule.height > rule.width)
+        .collect();
+    assert_eq!(horizontal.len(), 3, "top, middle and bottom row lines");
+    assert_eq!(vertical.len(), 3, "left, middle and right column lines");
+    for rule in &horizontal {
+        close(rule.height + rule.depth, thickness);
+    }
+    for rule in &vertical {
+        close(rule.width, thickness);
+        assert!(
+            rule.height > rule.width,
+            "the column line spans the whole table"
+        );
+    }
+    let mut xs: Vec<f64> = vertical.iter().map(|rule| rule.x).collect();
+    xs.sort_by(f64::total_cmp);
     assert!(
-        vertical.height > vertical.width,
-        "the column rule spans the whole table"
+        xs[0] < xs[1] && xs[1] < xs[2],
+        "the three column lines sit on distinct boundaries"
+    );
+
+    // A dashed boundary is a run of short rules, so a table with one draws more than one piece.
+    matrix.row_lines = vec![LineStyle::None, LineStyle::Dashed, LineStyle::None];
+    matrix.col_lines = vec![LineStyle::None; 3];
+    let boxes = lay(Node::Matrix(Box::new(matrix)));
+    let dashes: Vec<Rule> = rules(&boxes)
+        .into_iter()
+        .filter(|rule| !rule.dashed)
+        .collect();
+    assert!(
+        dashes.len() > 1,
+        "a dashed boundary is drawn in several pieces"
+    );
+    for dash in &dashes {
+        close(dash.height + dash.depth, thickness);
+    }
+}
+
+#[test]
+fn a_line_stack_draws_its_column_lines_on_the_table_edges() {
+    // Alignment points split the line into visual segments, but the table still has one
+    // column; its column lines belong on the left and right edges.
+    let mut matrix = Matrix::empty(1, 1);
+    matrix.kind = MatrixKind::Aligned;
+    matrix.delims = Some((Delim::None, Delim::None));
+    matrix.rows[0][0] = Node::Row(vec![Node::variable('a'), Node::Align, Node::variable('b')]);
+    matrix.col_lines = vec![LineStyle::Solid, LineStyle::Solid];
+    let boxes = lay(Node::Matrix(Box::new(matrix)));
+    let vertical: Vec<Rule> = rules(&boxes)
+        .into_iter()
+        .filter(|rule| !rule.dashed && rule.height > rule.width)
+        .collect();
+    assert_eq!(vertical.len(), 2, "the left and right column lines");
+    let mut xs: Vec<f64> = vertical.iter().map(|rule| rule.x).collect();
+    xs.sort_by(f64::total_cmp);
+    close(xs[0], 0.0);
+    close(xs[1] + c::MATRIX_RULE_THICKNESS * 10.0, boxes.width());
+}
+
+#[test]
+fn cell_alignment_places_a_short_cell_against_the_row_edge() {
+    let matrix_with = |align: VerticalAlign| {
+        let mut matrix = Matrix::empty(1, 2);
+        matrix.delims = Some((Delim::None, Delim::None));
+        matrix.cell_align = align;
+        matrix.rows[0][0] = frac_of(Node::variable('a'), Node::variable('b'));
+        matrix.rows[0][1] = Node::variable('x');
+        lay(Node::Matrix(Box::new(matrix)))
+    };
+    let baseline = glyph(&matrix_with(VerticalAlign::Center), 'x').y;
+    let top = glyph(&matrix_with(VerticalAlign::Top), 'x').y;
+    let bottom = glyph(&matrix_with(VerticalAlign::Bottom), 'x').y;
+    assert!(
+        top < baseline,
+        "a top-aligned short cell moves above its baseline: {top} vs {baseline}"
+    );
+    assert!(
+        bottom > baseline,
+        "a bottom-aligned short cell moves below its baseline: {bottom} vs {baseline}"
     );
 }
 

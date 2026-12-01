@@ -153,16 +153,22 @@ impl Paste {
     pub fn into_math(self) -> Math {
         match self {
             Paste::Equation(math) => math,
-            Paste::Table(rows) => Math::new(Node::Matrix(Box::new(Matrix {
-                line_spacings: vec![None; rows.len()],
-                rows,
-                delims: None,
-                kind: MatrixKind::Matrix,
-                align: Side::Center,
-                columns: Vec::new(),
-                stack_align: mt_core::VerticalAlign::Center,
-                rules: false,
-            }))),
+            Paste::Table(rows) => {
+                let row_count = rows.len();
+                let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
+                Math::new(Node::Matrix(Box::new(Matrix {
+                    line_spacings: vec![None; row_count],
+                    row_lines: vec![mt_core::LineStyle::None; row_count + 1],
+                    col_lines: vec![mt_core::LineStyle::None; column_count + 1],
+                    rows,
+                    delims: None,
+                    kind: MatrixKind::Matrix,
+                    align: Side::Center,
+                    columns: Vec::new(),
+                    stack_align: mt_core::VerticalAlign::Center,
+                    cell_align: mt_core::VerticalAlign::Center,
+                })))
+            }
         }
     }
 }

@@ -29,10 +29,10 @@
 //! * `m:sPre` keeps its pre-position in markup only; scripts read as a normal
 //!   [`mt_core::Node::Scripts`].
 //! * `m:m` cannot say what kind of table it is, and cannot draw cell rules: a
-//!   [`mt_core::Matrix`] reads back as [`mt_core::MatrixKind::Matrix`] with `rules` false, except
-//!   that `m:eqArr` reads as [`mt_core::MatrixKind::Aligned`], and a `&` in one of its lines
-//!   reads as [`mt_core::Node::Align`] the way pandoc writes the alignment point. `m:baseJc`
-//!   and `m:plcHide` have no field and are read but dropped.
+//!   [`mt_core::Matrix`] reads back as [`mt_core::MatrixKind::Matrix`] with no partition lines
+//!   and its cells centred, except that `m:eqArr` reads as [`mt_core::MatrixKind::Aligned`], and
+//!   a `&` in one of its lines reads as [`mt_core::Node::Align`] the way pandoc writes the
+//!   alignment point. `m:baseJc` and `m:plcHide` have no field and are read but dropped.
 //! * [`mt_core::Limits`] alignment has no spelling; it reads back centred.
 //! * A brace-like accent is drawn on the side its kind names, so `OverBrace`/`OverBracket`/
 //!   `OverParen` read back above the base and their `Under…` variants below it; a kind that

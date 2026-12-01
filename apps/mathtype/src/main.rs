@@ -29,7 +29,7 @@ use eframe::egui::{
     self, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Sense,
     Stroke, Vec2, ViewportCommand,
 };
-use mt_core::{Class, Font, MathStyle, Side, StyleRef, VerticalAlign};
+use mt_core::{Class, Font, LineStyle, MathStyle, Side, StyleRef, VerticalAlign};
 use mt_edit::{Cursor, Editor, Palette, PaletteItem, PaletteKind, category_palettes, palettes};
 use mt_layout::{
     Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors, math_variant,
@@ -1129,6 +1129,15 @@ struct App {
     pending: Option<Pending>,
     /// True while the prompt asking about unsaved changes is up.
     unsaved_prompt: bool,
+    /// True while the change-matrix dialog is up.
+    matrix_dialog: bool,
+    /// Row and column counts the change-matrix dialog edits before applying them.
+    matrix_rows_input: u32,
+    matrix_columns_input: u32,
+    /// Shape the dialog's counts were last synced with, so a change from elsewhere resyncs them.
+    matrix_input_shape: (usize, usize),
+    /// Table the dialog's counts belong to, so moving to another table discards a pending edit.
+    matrix_input_path: Option<mt_core::Path>,
     /// True while the insert-symbol dialog is up, with the face it browses and its page.
     symbol_dialog: bool,
     symbol_face: Font,
@@ -1309,6 +1318,86 @@ fn face_name(font: Font) -> &'static str {
         .iter()
         .find_map(|(candidate, name)| (*candidate == font).then_some(*name))
         .unwrap_or("字面")
+}
+
+/// Column alignment names and their menu hints, shared by the Format menu and the
+/// change-matrix dialog so the same value reads the same way in both places.
+const COLUMN_ALIGNMENTS: [(Side, &str, Option<&str>, &str); 5] = [
+    (
+        Side::Left,
+        "左对齐",
+        Some("Ctrl+Shift+L"),
+        "行栈或矩阵整体左对齐",
+    ),
+    (
+        Side::Center,
+        "居中",
+        Some("Ctrl+Shift+J"),
+        "行栈或矩阵整体居中",
+    ),
+    (
+        Side::Right,
+        "右对齐",
+        Some("Ctrl+Shift+R"),
+        "行栈或矩阵整体右对齐",
+    ),
+    (
+        Side::AtRelation,
+        "在等号处对齐",
+        None,
+        "按行内第一个关系符分列，左段右对齐、右段左对齐",
+    ),
+    (
+        Side::AtDecimal,
+        "在小数点处对齐",
+        None,
+        "按行内第一个小数点分列",
+    ),
+];
+
+/// The name of a partition line style.
+fn line_style_name(style: LineStyle) -> &'static str {
+    match style {
+        LineStyle::None => "无",
+        LineStyle::Solid => "实线",
+        LineStyle::Dashed => "虚线",
+        LineStyle::Dotted => "点线",
+    }
+}
+
+/// The style one click on a boundary button moves to.
+fn next_line_style(style: LineStyle) -> LineStyle {
+    match style {
+        LineStyle::None => LineStyle::Solid,
+        LineStyle::Solid => LineStyle::Dashed,
+        LineStyle::Dashed => LineStyle::Dotted,
+        LineStyle::Dotted => LineStyle::None,
+    }
+}
+
+/// Label of one row boundary button: the top edge, a gap between two rows, or the bottom edge.
+fn row_boundary_label(boundary: usize, rows: usize, style: LineStyle) -> String {
+    let name = if boundary == 0 {
+        "上边".to_owned()
+    } else if boundary == rows {
+        "下边".to_owned()
+    } else {
+        format!("行间 {boundary}")
+    };
+    format!("{name}：{}", line_style_name(style))
+}
+
+/// Label of one column boundary button: the left edge, a gap between two columns, or the right
+/// edge.
+fn column_boundary_label(boundary: usize, columns: usize, style: LineStyle) -> String {
+    let name = if boundary == 0 {
+        "左边".to_owned()
+    } else if boundary == columns {
+        "右边".to_owned()
+    } else {
+        format!("列间 {boundary}")
+    };
+    format!("{name}：{}", line_style_name(style))
 }
 
 /// One page of the insert-symbol grid: 128 cells in 8 columns, the way MathType lays it out.
@@ -1495,6 +1584,11 @@ impl App {
             recent: recent::Recent::load_default(),
             pending: None,
             unsaved_prompt: false,
+            matrix_dialog: false,
+            matrix_rows_input: 1,
+            matrix_columns_input: 1,
+            matrix_input_shape: (0, 0),
+            matrix_input_path: None,
             symbol_dialog: false,
             symbol_face: Font::Upright,
             symbol_faces: Vec::new(),
@@ -2413,20 +2507,14 @@ impl App {
     /// The Format menu: table and stack alignment, then the inline placement checkbox.
     fn format_choices(&mut self, ui: &mut egui::Ui) {
         let current = self.editor.table_alignment();
-        for (label, hint, side) in [
-            ("左对齐 (Ctrl+Shift+L)", "行栈或矩阵整体左对齐", Side::Left),
-            ("居中 (Ctrl+Shift+J)", "行栈或矩阵整体居中", Side::Center),
-            ("右对齐 (Ctrl+Shift+R)", "行栈或矩阵整体右对齐", Side::Right),
-            (
-                "在等号处对齐",
-                "按行内第一个关系符分列，左段右对齐、右段左对齐",
-                Side::AtRelation,
-            ),
-            ("在小数点处对齐", "按行内第一个小数点分列", Side::AtDecimal),
-        ] {
+        for (side, label, shortcut, hint) in COLUMN_ALIGNMENTS {
+            let text = match shortcut {
+                Some(keys) => format!("{label} ({keys})"),
+                None => label.to_owned(),
+            };
             let active = current.is_some_and(|(align, _)| align == side);
             if ui
-                .selectable_label(active, label)
+                .selectable_label(active, text)
                 .on_hover_text(hint)
                 .clicked()
             {
@@ -2450,6 +2538,72 @@ impl App {
                 ui.close();
             }
         }
+        ui.separator();
+        let in_table = self.editor.table().is_some();
+        ui.add_enabled_ui(in_table, |ui| {
+            ui.menu_button("矩阵", |ui| {
+                for (label, hint, above) in [
+                    (
+                        "在上方插入行",
+                        "在光标所在行的上方插入一行，光标进入新行",
+                        true,
+                    ),
+                    (
+                        "在下方插入行",
+                        "在光标所在行的下方插入一行，光标进入新行",
+                        false,
+                    ),
+                ] {
+                    if ui.button(label).on_hover_text(hint).clicked() {
+                        self.insert_matrix_row(above);
+                        ui.close();
+                    }
+                }
+                for (label, hint, left) in [
+                    (
+                        "在左侧插入列",
+                        "在光标所在列的左侧插入一列，光标进入新列",
+                        true,
+                    ),
+                    (
+                        "在右侧插入列",
+                        "在光标所在列的右侧插入一列，光标进入新列",
+                        false,
+                    ),
+                ] {
+                    if ui.button(label).on_hover_text(hint).clicked() {
+                        self.insert_matrix_column(left);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui
+                    .button("删除行")
+                    .on_hover_text("删除光标所在的行，矩阵至少留一行")
+                    .clicked()
+                {
+                    self.delete_matrix_row();
+                    ui.close();
+                }
+                if ui
+                    .button("删除列")
+                    .on_hover_text("删除光标所在的列，矩阵至少留一列")
+                    .clicked()
+                {
+                    self.delete_matrix_column();
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .button("修改矩阵…")
+                    .on_hover_text("列对齐、行列数与分隔线")
+                    .clicked()
+                {
+                    self.open_matrix_dialog();
+                    ui.close();
+                }
+            });
+        });
         ui.separator();
         if ui
             .button("行距...")
@@ -2484,6 +2638,76 @@ impl App {
             self.dirty = true;
         } else {
             self.report("光标不在行栈或矩阵里".to_owned());
+        }
+    }
+
+    /// Insert an empty row above or below the row holding the caret.
+    fn insert_matrix_row(&mut self, above: bool) {
+        if self.editor.insert_row(above) {
+            self.dirty = true;
+        } else {
+            self.report("光标不在矩阵里".to_owned());
+        }
+    }
+
+    /// Insert an empty column left or right of the column holding the caret.
+    fn insert_matrix_column(&mut self, left: bool) {
+        if self.editor.insert_column(left) {
+            self.dirty = true;
+        } else {
+            self.report("光标不在矩阵里".to_owned());
+        }
+    }
+
+    /// Delete the row holding the caret.
+    fn delete_matrix_row(&mut self) {
+        if self.editor.delete_row() {
+            self.dirty = true;
+        } else if self.editor.table().is_none() {
+            self.report("光标不在矩阵里".to_owned());
+        } else {
+            self.report("矩阵至少要留一行".to_owned());
+        }
+    }
+
+    /// Delete the column holding the caret.
+    fn delete_matrix_column(&mut self) {
+        if self.editor.delete_column() {
+            self.dirty = true;
+        } else if self.editor.table().is_none() {
+            self.report("光标不在矩阵里".to_owned());
+        } else {
+            self.report("矩阵至少要留一列".to_owned());
+        }
+    }
+
+    /// Bring up the change-matrix dialog for the table around the caret.
+    fn open_matrix_dialog(&mut self) {
+        let Some(matrix) = self.editor.table() else {
+            self.report("光标不在矩阵里".to_owned());
+            return;
+        };
+        let rows = matrix.row_count();
+        let columns = matrix.col_count();
+        self.matrix_rows_input = rows as u32;
+        self.matrix_columns_input = columns as u32;
+        self.matrix_input_shape = (rows, columns);
+        self.matrix_input_path = self.editor.table_path();
+        self.matrix_dialog = true;
+    }
+
+    /// Apply a row and column count chosen in the change-matrix dialog.
+    fn resize_matrix(&mut self, rows: usize, columns: usize) {
+        let before = self
+            .editor
+            .table()
+            .map(|matrix| (matrix.row_count(), matrix.col_count()));
+        if self.editor.set_matrix_size(rows, columns) {
+            if before != Some((rows, columns)) {
+                self.dirty = true;
+            }
+        } else {
+            self.report("矩阵至少要留一行一列".to_owned());
         }
     }
 
@@ -3471,6 +3695,175 @@ impl App {
         }
     }
 
+    /// The change-matrix dialog: column alignment, row and column counts, cell alignment and
+    /// the partition line of every boundary.
+    fn show_matrix_dialog(&mut self, ctx: &egui::Context) {
+        let Some(matrix) = self.editor.table() else {
+            let mut close = false;
+            egui::Window::new("修改矩阵")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.label("光标不在矩阵里。");
+                    if ui.button("关闭").clicked() {
+                        close = true;
+                    }
+                });
+            if close {
+                self.matrix_dialog = false;
+            }
+            return;
+        };
+        let rows = matrix.row_count();
+        let columns = matrix.col_count();
+        let align = matrix.align;
+        let cell_align = matrix.cell_align;
+        let single_line_stack = matches!(
+            matrix.kind,
+            mt_core::MatrixKind::Aligned | mt_core::MatrixKind::Pile
+        ) && columns <= 1;
+        let row_lines: Vec<LineStyle> = (0..=rows)
+            .map(|boundary| matrix.row_lines.get(boundary).copied().unwrap_or_default())
+            .collect();
+        let col_lines: Vec<LineStyle> = (0..=columns)
+            .map(|boundary| matrix.col_lines.get(boundary).copied().unwrap_or_default())
+            .collect();
+        // A structural change from outside the dialog, or the caret moving to another table,
+        // resyncs the counts. A pending edit belongs to the table it was typed in, so it is
+        // dropped rather than applied to the table now under the caret.
+        let table_path = self.editor.table_path();
+        let mut pending_discarded = false;
+        if self.matrix_input_path != table_path || self.matrix_input_shape != (rows, columns) {
+            self.matrix_rows_input = rows as u32;
+            self.matrix_columns_input = columns as u32;
+            self.matrix_input_shape = (rows, columns);
+            self.matrix_input_path = table_path;
+            pending_discarded = true;
+        }
+        let mut chosen_align = align;
+        let mut align_clicked = false;
+        let mut chosen_cell_align = cell_align;
+        let mut commit_size = false;
+        let mut close = false;
+        egui::Window::new("修改矩阵")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("列对齐");
+                    for (side, label, _, _) in COLUMN_ALIGNMENTS {
+                        if ui.selectable_label(chosen_align == side, label).clicked() {
+                            chosen_align = side;
+                            align_clicked = true;
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!single_line_stack, |ui| {
+                        ui.label("单元格对齐");
+                        for (label, vertical) in [
+                            ("顶", VerticalAlign::Top),
+                            ("基线", VerticalAlign::Center),
+                            ("底", VerticalAlign::Bottom),
+                        ] {
+                            ui.selectable_value(&mut chosen_cell_align, vertical, label);
+                        }
+                    });
+                    if single_line_stack {
+                        ui.label("行栈每行只有一个单元格，单元格对齐不适用");
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("行数");
+                    let rows_field = ui.add(
+                        egui::DragValue::new(&mut self.matrix_rows_input)
+                            .range(1..=255)
+                            .clamp_existing_to_range(false),
+                    );
+                    ui.label("列数");
+                    let columns_field = ui.add(
+                        egui::DragValue::new(&mut self.matrix_columns_input)
+                            .range(1..=255)
+                            .clamp_existing_to_range(false),
+                    );
+                    // Typing commits on Enter or focus loss, dragging on release, a scroll or an
+                    // arrow step at once; shrinking the table on every intermediate value would
+                    // discard cells and fill the history with steps.
+                    let released = |response: &egui::Response| {
+                        response.drag_stopped()
+                            || response.lost_focus()
+                            || (response.changed() && !response.has_focus() && !response.dragged())
+                    };
+                    if released(&rows_field) || released(&columns_field) {
+                        commit_size = true;
+                    }
+                });
+                ui.separator();
+                ui.label("行分隔线");
+                ui.horizontal_wrapped(|ui| {
+                    for (boundary, style) in row_lines.iter().copied().enumerate() {
+                        if ui
+                            .button(row_boundary_label(boundary, rows, style))
+                            .clicked()
+                        {
+                            self.editor.set_row_line(boundary, next_line_style(style));
+                            self.dirty = true;
+                        }
+                    }
+                });
+                ui.label("列分隔线");
+                ui.horizontal_wrapped(|ui| {
+                    for (boundary, style) in col_lines.iter().copied().enumerate() {
+                        if ui
+                            .button(column_boundary_label(boundary, columns, style))
+                            .clicked()
+                        {
+                            self.editor.set_col_line(boundary, next_line_style(style));
+                            self.dirty = true;
+                        }
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("关闭").clicked() {
+                        close = true;
+                    }
+                    ui.label("点分隔线按钮在无、实线、虚线、点线之间切换。");
+                });
+            });
+        if align_clicked {
+            // Choosing a whole-table alignment also drops the per-column rules, even when the
+            // chosen value is the one already shown.
+            self.editor.set_align(chosen_align);
+            self.dirty = true;
+        }
+        if chosen_cell_align != cell_align {
+            self.editor.set_cell_align(chosen_cell_align);
+            self.dirty = true;
+        }
+        if (commit_size || close) && !pending_discarded {
+            let new_rows = self.matrix_rows_input as usize;
+            let new_columns = self.matrix_columns_input as usize;
+            if new_rows != rows || new_columns != columns {
+                self.resize_matrix(new_rows, new_columns);
+            }
+            // The resize may have been clamped or refused, so the fields follow the table.
+            if let Some(matrix) = self.editor.table() {
+                let rows = matrix.row_count();
+                let columns = matrix.col_count();
+                self.matrix_rows_input = rows as u32;
+                self.matrix_columns_input = columns as u32;
+                self.matrix_input_shape = (rows, columns);
+                self.matrix_input_path = self.editor.table_path();
+            }
+        }
+        if close {
+            self.matrix_dialog = false;
+        }
+    }
+
     /// Save As: where the equation goes and in which format. The first save of a composed
     /// equation comes here too, the way an untitled equation does.
     fn show_save_as_dialog(&mut self, ctx: &egui::Context) {
@@ -3622,6 +4015,9 @@ impl eframe::App for App {
         }
         if self.unsaved_prompt {
             self.show_unsaved_prompt(ui.ctx());
+        }
+        if self.matrix_dialog {
+            self.show_matrix_dialog(ui.ctx());
         }
         if self.symbol_dialog {
             self.show_symbol_dialog(ui.ctx());
@@ -6442,6 +6838,7 @@ mod tests {
         );
     }
 
+    use super::test_support::{headless_app, headless_context};
     use super::*;
     use mt_core::{Math, Node};
 
@@ -6850,6 +7247,65 @@ mod tests {
             &[key_event(egui::Key::L, control_shift)]
         ));
         assert_eq!(mt_tex::to_latex(editor.math()), "a");
+    }
+
+    #[test]
+    fn the_matrix_commands_reach_the_table_around_the_caret() {
+        let mut app = headless_app();
+        app.insert_matrix_row(true);
+        assert!(
+            !app.matrix_dialog && !app.dirty,
+            "no table means the commands do nothing"
+        );
+        assert!(
+            app.message
+                .as_ref()
+                .is_some_and(|message| message.text.contains("光标不在矩阵里"))
+        );
+
+        app.editor.insert_template(mt_edit::Template::Matrix {
+            rows: 2,
+            cols: 2,
+            kind: mt_core::MatrixKind::Matrix,
+            delims: None,
+        });
+        app.insert_matrix_row(true);
+        assert_eq!(app.editor.table().unwrap().row_count(), 3);
+        assert!(app.dirty);
+        app.insert_matrix_column(false);
+        assert_eq!(app.editor.table().unwrap().col_count(), 3);
+        app.delete_matrix_row();
+        assert_eq!(app.editor.table().unwrap().row_count(), 2);
+        app.delete_matrix_column();
+        assert_eq!(app.editor.table().unwrap().col_count(), 2);
+        app.resize_matrix(1, 1);
+        assert_eq!(app.editor.table().unwrap().row_count(), 1);
+        assert_eq!(app.editor.table().unwrap().col_count(), 1);
+    }
+
+    #[test]
+    fn the_change_matrix_dialog_opens_only_inside_a_table() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.open_matrix_dialog();
+        assert!(!app.matrix_dialog, "no table around the caret");
+
+        app.editor.insert_template(mt_edit::Template::Matrix {
+            rows: 2,
+            cols: 2,
+            kind: mt_core::MatrixKind::Matrix,
+            delims: None,
+        });
+        app.open_matrix_dialog();
+        assert!(app.matrix_dialog);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| app.show_matrix_dialog(ui.ctx()));
+        output.drop_without_applying_deltas();
+        assert!(app.matrix_dialog, "the dialog stays up until it is closed");
+        assert!(app.editor.table().is_some(), "the equation is untouched");
     }
 
     /// The table around the caret, which the shortcut tests put at the start of the equation.
@@ -7713,6 +8169,11 @@ mod test_support {
             recent: recent::Recent::default(),
             pending: None,
             unsaved_prompt: false,
+            matrix_dialog: false,
+            matrix_rows_input: 1,
+            matrix_columns_input: 1,
+            matrix_input_shape: (0, 0),
+            matrix_input_path: None,
             symbol_dialog: false,
             symbol_face: Font::Upright,
             symbol_faces: Vec::new(),

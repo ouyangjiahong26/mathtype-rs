@@ -140,15 +140,23 @@
 //!   their spacing together. A table that draws cell rules reads back as
 //!   [`mt_core::MatrixKind::Array`]. A table that carries only a left brace and is left aligned
 //!   reads back as [`mt_core::MatrixKind::Cases`]. A one-column
-//!   [`mt_core::MatrixKind::Aligned`] that draws no cell rules, with or without delimiters, and
-//!   an undelimited one-column [`mt_core::MatrixKind::Matrix`] that draws no cell rules are
-//!   written as the pile MathType uses for gathered material and read back as
-//!   [`mt_core::MatrixKind::Pile`], except for that left-brace form. A delimited one-column
-//!   [`mt_core::MatrixKind::Matrix`] keeps its table, and any other aligned table reads back as
-//!   [`mt_core::MatrixKind::Matrix`]. A long division without a quotient row reads back with an
-//!   empty one.
-//! * The vertical alignment fields of a pile and a table are written as the values MathType 7
-//!   writes, centred on the baseline of the centre line, and are not read back.
+//!   [`mt_core::MatrixKind::Aligned`] that draws no cell rules and centres its cells on the
+//!   baseline, with or without delimiters, and an undelimited one-column
+//!   [`mt_core::MatrixKind::Matrix`] with the same rules and alignment are written as the pile
+//!   MathType uses for gathered material and read back as [`mt_core::MatrixKind::Pile`], except
+//!   for that left-brace form. A delimited one-column [`mt_core::MatrixKind::Matrix`] keeps its
+//!   table, and any other aligned table reads back as [`mt_core::MatrixKind::Matrix`]. A pile
+//!   that draws a partition line or whose cells do not take the baseline alignment is written
+//!   as a table record instead, because a pile record can carry neither. A long division
+//!   without a quotient row reads back with an empty one.
+//! * The vertical alignment fields carry the tree's alignments: a pile's valign is
+//!   [`mt_core::Matrix::stack_align`], and a table's valign and v_just are its `stack_align` and
+//!   `cell_align`. The v_just field defines the three cell alignments only, so the table's other
+//!   two alignments are written as the baseline. All of them read back unchanged.
+//! * A table written before partition lines were per-boundary filled every boundary byte with
+//!   `0xFF` when it drew lines. The two-bit encoding reads those bytes as dotted, which is what
+//!   MathType reads from them, so such a stream now shows dotted lines instead of the solid
+//!   lines the old reader assumed.
 //! * A large operator template takes a single operator glyph, so a [`mt_core::Big`] whose base
 //!   spells more — a function name like `lim` — is written as the limits template with its
 //!   scripts as under/over material when it carries any, and as the text it spells when it

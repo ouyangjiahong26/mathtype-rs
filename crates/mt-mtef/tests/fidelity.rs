@@ -8,8 +8,8 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
-    VerticalAlign,
+    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled,
+    TextRun, VerticalAlign,
 };
 use mt_mtef::{parse, parse_bare, write, write_bare};
 
@@ -98,7 +98,16 @@ fn table(
     rules: bool,
 ) -> Node {
     let line_spacings = vec![None; rows.len()];
+    let row_count = rows.len();
+    let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let style = if rules {
+        LineStyle::Solid
+    } else {
+        LineStyle::None
+    };
     Node::Matrix(Box::new(Matrix {
+        row_lines: vec![style; row_count + 1],
+        col_lines: vec![style; column_count + 1],
         rows,
         line_spacings,
         delims,
@@ -106,7 +115,7 @@ fn table(
         align,
         columns: Vec::new(),
         stack_align: VerticalAlign::Center,
-        rules,
+        cell_align: VerticalAlign::Center,
     }))
 }
 
@@ -1377,6 +1386,58 @@ fn a_delimited_one_column_matrix_keeps_its_table() {
 }
 
 #[test]
+fn a_table_carries_its_cell_alignment_and_partition_lines() {
+    let mut matrix = Matrix::empty(1, 2);
+    matrix.rows[0][0] = Node::variable('a');
+    matrix.rows[0][1] = Node::variable('b');
+    matrix.cell_align = VerticalAlign::Bottom;
+    // Boundary 0 and 1: solid then dotted. The first boundary is in the low two bits.
+    matrix.row_lines = vec![LineStyle::Solid, LineStyle::Dotted];
+    // Boundary 0, 1 and 2: none, dashed then solid.
+    matrix.col_lines = vec![LineStyle::None, LineStyle::Dashed, LineStyle::Solid];
+    let bytes = write_bare(&Math::new(Node::Matrix(Box::new(matrix))));
+    let record = [
+        // tag, options, valign, h_just, v_just, rows, cols, row parts, column parts
+        0x05, 0x00, 0x01, 0x02, 0x02, 0x01, 0x02, 0x0D, 0x18,
+    ];
+    assert!(
+        holds(&bytes, &record),
+        "the table carries its cell alignment and packed partition lines: {bytes:02x?}"
+    );
+}
+
+#[test]
+fn an_old_all_solid_table_reads_back_as_dotted() {
+    // Before partition lines were per-boundary, a ruled table wrote 0xFF in every boundary
+    // byte. The two-bit encoding reads that as dotted, which is what MathType reads from those
+    // bytes, so the reader keeps the encoding instead of special-casing the old output.
+    let mut matrix = Matrix::empty(1, 1);
+    matrix.kind = MatrixKind::Array;
+    matrix.rows[0][0] = Node::variable('a');
+    matrix.row_lines = vec![LineStyle::Solid; 2];
+    matrix.col_lines = vec![LineStyle::Solid; 2];
+    let mut bytes = write_bare(&Math::new(Node::Matrix(Box::new(matrix))));
+    let header = [0x05, 0x00, 0x01, 0x02, 0x01, 0x01, 0x01];
+    let start = bytes
+        .windows(header.len() + 2)
+        .position(|window| {
+            window[..header.len()] == header && window[7] == 0x05 && window[8] == 0x05
+        })
+        .expect("the table record");
+    bytes[start + header.len()] = 0xFF;
+    bytes[start + header.len() + 1] = 0xFF;
+    let read = parse_bare(&bytes).expect("the patched stream reads");
+    let Node::Row(body) = read.body else {
+        panic!("a row")
+    };
+    let [Node::Matrix(matrix)] = body.as_slice() else {
+        panic!("a table: {body:?}")
+    };
+    assert_eq!(matrix.row_lines, vec![LineStyle::Dotted; 2]);
+    assert_eq!(matrix.col_lines, vec![LineStyle::Dotted; 2]);
+}
+
+#[test]
 fn a_matrix_carries_math_types_vertical_alignment() {
     for (side, horizontal) in [
         (Side::Center, 0x02),
@@ -1500,7 +1561,9 @@ fn the_reported_state_vector_is_a_pile_with_centred_rows() {
             align: Side::Center,
             columns: Vec::new(),
             stack_align: VerticalAlign::Center,
-            rules: false,
+            cell_align: VerticalAlign::Center,
+            row_lines: vec![LineStyle::None; 2],
+            col_lines: vec![LineStyle::None; 7],
         }))
     };
     let math = Math::new(Node::Matrix(Box::new(Matrix {
@@ -1511,7 +1574,9 @@ fn the_reported_state_vector_is_a_pile_with_centred_rows() {
         align: Side::Center,
         columns: Vec::new(),
         stack_align: VerticalAlign::Center,
-        rules: false,
+        cell_align: VerticalAlign::Center,
+        row_lines: vec![LineStyle::None; 3],
+        col_lines: vec![LineStyle::None; 2],
     })));
     let bytes = write_bare(&math);
 

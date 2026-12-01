@@ -4,9 +4,9 @@
 //! offset of the offending token.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
-    VerticalAlign,
+    Accent, AccentKind, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled,
+    TextRun, VerticalAlign,
 };
 
 use crate::symbols;
@@ -672,6 +672,8 @@ impl Parser {
         }
         let line_spacings = vec![None; rows.len()];
         Ok(Node::Matrix(Box::new(Matrix {
+            row_lines: vec![LineStyle::None; rows.len() + 1],
+            col_lines: vec![LineStyle::None; 2],
             rows,
             delims: None,
             kind: MatrixKind::Pile,
@@ -679,7 +681,7 @@ impl Parser {
             align: Side::Center,
             columns: Vec::new(),
             stack_align: VerticalAlign::Center,
-            rules: false,
+            cell_align: VerticalAlign::Center,
         })))
     }
 
@@ -750,7 +752,16 @@ impl Parser {
         };
         let rows = self.parse_environment_body(&name, kind)?;
         let line_spacings = vec![None; rows.len()];
+        let row_count = rows.len();
+        let column_count = rows.iter().map(Row::len).max().unwrap_or(0);
+        let style = if rules {
+            LineStyle::Solid
+        } else {
+            LineStyle::None
+        };
         Ok(Node::Matrix(Box::new(Matrix {
+            row_lines: vec![style; row_count + 1],
+            col_lines: vec![style; column_count + 1],
             rows,
             delims,
             kind,
@@ -758,7 +769,7 @@ impl Parser {
             align,
             columns,
             stack_align: VerticalAlign::Center,
-            rules,
+            cell_align: VerticalAlign::Center,
         })))
     }
 

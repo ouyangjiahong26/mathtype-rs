@@ -8,9 +8,11 @@
 
 use crate::{
     NAMESPACE, accent_char, class_marker, class_of, delim_chars, font_marker, kind_marker,
-    side_name, space_width, table_align_name, variant_of,
+    line_name, side_name, space_width, table_align_name, variant_of,
 };
-use mt_core::{Char, Class, Font, FracKind, Math, MathStyle, Matrix, Node, Side, Styled};
+use mt_core::{
+    Char, Class, Font, FracKind, LineStyle, Math, MathStyle, Matrix, Node, Side, Styled,
+};
 
 /// Writes a MathML presentation document.
 ///
@@ -303,13 +305,17 @@ fn matrix_node(out: &mut String, matrix: &Matrix) {
             .join(" ")
     };
     let kind = kind_marker(matrix.kind);
+    let rowlines = line_list(&matrix.row_lines, matrix.row_count());
+    let columnlines = line_list(&matrix.col_lines, matrix.col_count());
     let mut attrs: Vec<(&str, &str)> = Vec::new();
     if !columns.is_empty() {
         attrs.push(("columnalign", columns.as_str()));
     }
-    if matrix.rules {
-        attrs.push(("rowlines", "solid"));
-        attrs.push(("columnlines", "solid"));
+    if let Some(rowlines) = rowlines.as_deref() {
+        attrs.push(("rowlines", rowlines));
+    }
+    if let Some(columnlines) = columnlines.as_deref() {
+        attrs.push(("columnlines", columnlines));
     }
     attrs.push(("align", table_align_name(matrix.stack_align)));
     if let Some(marker) = kind {
@@ -374,6 +380,21 @@ fn styled_node(out: &mut String, styled: &Styled) {
     open(out, "m:mstyle", &attrs);
     node(out, &styled.body);
     close(out, "m:mstyle");
+}
+
+/// The `rowlines` or `columnlines` value of a table, when it draws any line.
+///
+/// The list names one style per boundary, the outer edges included, so a table this crate writes
+/// reads back with the same per-boundary styles.
+fn line_list(lines: &[LineStyle], count: usize) -> Option<String> {
+    let names: Vec<&str> = (0..=count)
+        .map(|index| line_name(lines.get(index).copied().unwrap_or_default()))
+        .collect();
+    if names.iter().all(|name| *name == "none") {
+        None
+    } else {
+        Some(names.join(" "))
+    }
 }
 
 /// Writes an opening tag.

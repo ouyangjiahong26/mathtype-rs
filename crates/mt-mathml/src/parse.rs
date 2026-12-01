@@ -3,12 +3,13 @@
 use crate::dom::{self, Elem};
 use crate::{
     ParseError, accent_kind, class_of, class_of_marker, delim_pair, fence_class, fold_columns,
-    font_of_marker, font_of_variant, is_large_op, kind_of_marker, side_of_name, space_of_width,
-    table_align_of_name,
+    font_of_marker, font_of_variant, is_large_op, kind_of_marker, line_of_name, side_of_name,
+    space_of_width, table_align_of_name,
 };
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Fence, FenceAlign, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled, TextRun,
+    Accent, AccentKind, BigOp, Char, Class, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled,
+    TextRun, VerticalAlign,
 };
 
 /// Reads a MathML presentation document.
@@ -527,9 +528,6 @@ fn table(e: &Elem) -> Result<Matrix, ParseError> {
         }
     }
     let (align, columns) = fold_columns(columns);
-    let rules = e
-        .attr("columnlines")
-        .is_some_and(|value| value.split_whitespace().any(|line| line == "solid"));
     let kind = markers(e)
         .find_map(kind_of_marker)
         .unwrap_or(MatrixKind::Matrix);
@@ -539,6 +537,8 @@ fn table(e: &Elem) -> Result<Matrix, ParseError> {
         .unwrap_or_default();
     let line_spacings = vec![None; rows.len()];
     Ok(Matrix {
+        row_lines: partition_lines(e.attr("rowlines"), rows.len() + 1),
+        col_lines: partition_lines(e.attr("columnlines"), width + 1),
         rows,
         delims: None,
         kind,
@@ -546,8 +546,26 @@ fn table(e: &Elem) -> Result<Matrix, ParseError> {
         align,
         columns,
         stack_align,
-        rules,
+        cell_align: VerticalAlign::Center,
     })
+}
+
+/// A `rowlines` or `columnlines` list as one style per boundary.
+///
+/// MathML repeats the last value over the remaining boundaries and draws no line when the
+/// attribute is absent. The table has one boundary per row or column plus each outer edge.
+fn partition_lines(value: Option<&str>, boundaries: usize) -> Vec<LineStyle> {
+    let mut styles: Vec<LineStyle> = value
+        .map(|value| value.split_whitespace().map(line_of_name).collect())
+        .unwrap_or_default();
+    match styles.last().copied() {
+        None => vec![LineStyle::None; boundaries],
+        Some(last) => {
+            styles.resize(boundaries, last);
+            styles.truncate(boundaries);
+            styles
+        }
+    }
 }
 
 /// `mstyle`: a style, font or class wrapper.

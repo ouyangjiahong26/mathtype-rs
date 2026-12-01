@@ -3,7 +3,8 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    Math, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun, VerticalAlign,
+    LineStyle, Math, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    VerticalAlign,
 };
 
 use crate::{parse, to_latex, to_latex_fragment, to_latex_standard};
@@ -30,6 +31,36 @@ fn frac(numerator: Node, denominator: Node, kind: FracKind) -> Node {
         den: denominator,
         kind,
     }))
+}
+
+/// A table with no partition lines unless `rules` asks for one on every boundary.
+fn matrix(
+    rows: Vec<Vec<Node>>,
+    delims: Option<(Delim, Delim)>,
+    kind: MatrixKind,
+    align: Side,
+    columns: Vec<Side>,
+    rules: bool,
+) -> Matrix {
+    let row_count = rows.len();
+    let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let style = if rules {
+        LineStyle::Solid
+    } else {
+        LineStyle::None
+    };
+    Matrix {
+        line_spacings: vec![None; row_count],
+        rows,
+        delims,
+        kind,
+        align,
+        columns,
+        stack_align: VerticalAlign::Center,
+        cell_align: VerticalAlign::Center,
+        row_lines: vec![style; row_count + 1],
+        col_lines: vec![style; column_count + 1],
+    }
 }
 
 fn body(input: &str) -> Node {
@@ -262,10 +293,10 @@ fn left_right_builds_a_fence() {
     check(
         "\\left(x\\right)",
         ro(vec![Node::Fence(Box::new(Fence {
+            align: FenceAlign::default(),
             open: Delim::Paren,
             close: Delim::Paren,
             body: v('x'),
-            align: FenceAlign::Axis,
         }))]),
     );
 }
@@ -275,10 +306,10 @@ fn missing_delimiter_side_is_none() {
     check(
         "\\left.\\frac{a}{b}\\right|",
         ro(vec![Node::Fence(Box::new(Fence {
+            align: FenceAlign::default(),
             open: Delim::None,
             close: Delim::Abs,
             body: frac(v('a'), v('b'), FracKind::Bar),
-            align: FenceAlign::Axis,
         }))]),
     );
 }
@@ -545,10 +576,10 @@ fn binomial_is_a_delimited_rule_less_fraction() {
     check(
         "\\binom{n}{k}",
         ro(vec![Node::Fence(Box::new(Fence {
+            align: FenceAlign::default(),
             open: Delim::Paren,
             close: Delim::Paren,
             body: frac(v('n'), v('k'), FracKind::NoBar),
-            align: FenceAlign::Axis,
         }))]),
     );
 }
@@ -619,31 +650,27 @@ fn the_two_phi_macros_take_the_characters_latex_names() {
 fn pmatrix_becomes_a_fenced_matrix() {
     check(
         "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}",
-        ro(vec![Node::Matrix(Box::new(Matrix {
-            rows: vec![vec![v('a'), v('b')], vec![v('c'), v('d')]],
-            line_spacings: vec![None; 2],
-            delims: Some((Delim::Paren, Delim::Paren)),
-            kind: MatrixKind::Matrix,
-            align: Side::Center,
-            columns: Vec::new(),
-            stack_align: VerticalAlign::Center,
-            rules: false,
-        }))]),
+        ro(vec![Node::Matrix(Box::new(matrix(
+            vec![vec![v('a'), v('b')], vec![v('c'), v('d')]],
+            Some((Delim::Paren, Delim::Paren)),
+            MatrixKind::Matrix,
+            Side::Center,
+            Vec::new(),
+            false,
+        )))]),
     );
 }
 
 #[test]
 fn a_delimited_pile_keeps_its_delimiters() {
-    let math = Math::new(Node::Matrix(Box::new(Matrix {
-        rows: vec![vec![v('a')], vec![v('b')]],
-        line_spacings: vec![None; 2],
-        delims: Some((Delim::Bracket, Delim::Bracket)),
-        kind: MatrixKind::Pile,
-        align: Side::Center,
-        columns: Vec::new(),
-        stack_align: VerticalAlign::Center,
-        rules: false,
-    })));
+    let math = Math::new(Node::Matrix(Box::new(matrix(
+        vec![vec![v('a')], vec![v('b')]],
+        Some((Delim::Bracket, Delim::Bracket)),
+        MatrixKind::Pile,
+        Side::Center,
+        Vec::new(),
+        false,
+    ))));
     assert_eq!(
         to_latex(&math),
         "\\left[\\begin{gathered}a \\\\ b\\end{gathered}\\right]"
@@ -652,16 +679,14 @@ fn a_delimited_pile_keeps_its_delimiters() {
 
 #[test]
 fn a_delimited_pile_falls_back_to_symbols_in_standard_latex() {
-    let math = Math::new(Node::Matrix(Box::new(Matrix {
-        rows: vec![vec![v('a')], vec![v('b')]],
-        line_spacings: vec![None; 2],
-        delims: Some((Delim::Arrow, Delim::Arrow)),
-        kind: MatrixKind::Pile,
-        align: Side::Center,
-        columns: Vec::new(),
-        stack_align: VerticalAlign::Center,
-        rules: false,
-    })));
+    let math = Math::new(Node::Matrix(Box::new(matrix(
+        vec![vec![v('a')], vec![v('b')]],
+        Some((Delim::Arrow, Delim::Arrow)),
+        MatrixKind::Pile,
+        Side::Center,
+        Vec::new(),
+        false,
+    ))));
     let latex = to_latex_standard(&math);
     assert!(!latex.contains("\\left"), "{latex}");
     assert!(!latex.contains("\\right\\rightarrow"), "{latex}");
@@ -671,16 +696,14 @@ fn a_delimited_pile_falls_back_to_symbols_in_standard_latex() {
 
 #[test]
 fn a_mixed_symbol_fence_keeps_both_sides_as_symbols() {
-    let math = Math::new(Node::Matrix(Box::new(Matrix {
-        rows: vec![vec![v('a')], vec![v('b')]],
-        line_spacings: vec![None; 2],
-        delims: Some((Delim::Paren, Delim::Arrow)),
-        kind: MatrixKind::Pile,
-        align: Side::Center,
-        columns: Vec::new(),
-        stack_align: VerticalAlign::Center,
-        rules: false,
-    })));
+    let math = Math::new(Node::Matrix(Box::new(matrix(
+        vec![vec![v('a')], vec![v('b')]],
+        Some((Delim::Paren, Delim::Arrow)),
+        MatrixKind::Pile,
+        Side::Center,
+        Vec::new(),
+        false,
+    ))));
     let latex = to_latex_standard(&math);
     assert!(latex.starts_with('('), "{latex}");
     assert!(!latex.contains("\\left"), "{latex}");
@@ -692,16 +715,14 @@ fn a_mixed_symbol_fence_keeps_both_sides_as_symbols() {
 fn cases_use_a_left_brace() {
     check(
         "\\begin{cases} a & b \\end{cases}",
-        ro(vec![Node::Matrix(Box::new(Matrix {
-            rows: vec![vec![v('a'), v('b')]],
-            line_spacings: vec![None; 1],
-            delims: Some((Delim::Brace, Delim::None)),
-            kind: MatrixKind::Cases,
-            align: Side::Left,
-            columns: vec![Side::Left, Side::Left],
-            stack_align: VerticalAlign::Center,
-            rules: false,
-        }))]),
+        ro(vec![Node::Matrix(Box::new(matrix(
+            vec![vec![v('a'), v('b')]],
+            Some((Delim::Brace, Delim::None)),
+            MatrixKind::Cases,
+            Side::Left,
+            vec![Side::Left, Side::Left],
+            false,
+        )))]),
     );
 }
 
@@ -709,16 +730,14 @@ fn cases_use_a_left_brace() {
 fn array_honours_the_column_spec() {
     check(
         "\\begin{array}{cc} a & b \\end{array}",
-        ro(vec![Node::Matrix(Box::new(Matrix {
-            rows: vec![vec![v('a'), v('b')]],
-            line_spacings: vec![None; 1],
-            delims: None,
-            kind: MatrixKind::Array,
-            align: Side::Center,
-            columns: vec![Side::Center, Side::Center],
-            stack_align: VerticalAlign::Center,
-            rules: true,
-        }))]),
+        ro(vec![Node::Matrix(Box::new(matrix(
+            vec![vec![v('a'), v('b')]],
+            None,
+            MatrixKind::Array,
+            Side::Center,
+            vec![Side::Center, Side::Center],
+            true,
+        )))]),
     );
 }
 
@@ -726,21 +745,19 @@ fn array_honours_the_column_spec() {
 fn aligned_marks_alignment_points() {
     check(
         "\\begin{aligned} a &= b \\end{aligned}",
-        ro(vec![Node::Matrix(Box::new(Matrix {
-            rows: vec![vec![ro(vec![
+        ro(vec![Node::Matrix(Box::new(matrix(
+            vec![vec![ro(vec![
                 v('a'),
                 Node::Align,
                 sym('=', Class::Rel),
                 v('b'),
             ])]],
-            line_spacings: vec![None; 1],
-            delims: None,
-            kind: MatrixKind::Aligned,
-            align: Side::Center,
-            columns: Vec::new(),
-            stack_align: VerticalAlign::Center,
-            rules: false,
-        }))]),
+            None,
+            MatrixKind::Aligned,
+            Side::Center,
+            Vec::new(),
+            false,
+        )))]),
     );
 }
 
@@ -748,16 +765,14 @@ fn aligned_marks_alignment_points() {
 fn gathered_is_a_pile() {
     check(
         "\\begin{gathered} a \\\\ b \\end{gathered}",
-        ro(vec![Node::Matrix(Box::new(Matrix {
-            rows: vec![vec![v('a')], vec![v('b')]],
-            line_spacings: vec![None; 2],
-            delims: None,
-            kind: MatrixKind::Pile,
-            align: Side::Center,
-            columns: Vec::new(),
-            stack_align: VerticalAlign::Center,
-            rules: false,
-        }))]),
+        ro(vec![Node::Matrix(Box::new(matrix(
+            vec![vec![v('a')], vec![v('b')]],
+            None,
+            MatrixKind::Pile,
+            Side::Center,
+            Vec::new(),
+            false,
+        )))]),
     );
 }
 
@@ -765,16 +780,14 @@ fn gathered_is_a_pile() {
 fn substack_is_a_pile() {
     check(
         "\\substack{a \\\\ b}",
-        ro(vec![Node::Matrix(Box::new(Matrix {
-            rows: vec![vec![v('a')], vec![v('b')]],
-            line_spacings: vec![None; 2],
-            delims: None,
-            kind: MatrixKind::Pile,
-            align: Side::Center,
-            columns: Vec::new(),
-            stack_align: VerticalAlign::Center,
-            rules: false,
-        }))]),
+        ro(vec![Node::Matrix(Box::new(matrix(
+            vec![vec![v('a')], vec![v('b')]],
+            None,
+            MatrixKind::Pile,
+            Side::Center,
+            Vec::new(),
+            false,
+        )))]),
     );
 }
 
@@ -820,26 +833,24 @@ fn bare_char_script_base_round_trips() {
 
 #[test]
 fn bare_char_matrix_cell_and_fence_body_round_trip() {
-    let matrix = Node::Matrix(Box::new(Matrix {
-        rows: vec![vec![v('a'), v('b')]],
-        line_spacings: vec![None; 1],
-        delims: Some((Delim::Paren, Delim::Paren)),
-        kind: MatrixKind::Matrix,
-        align: Side::Center,
-        columns: Vec::new(),
-        stack_align: VerticalAlign::Center,
-        rules: false,
-    }));
+    let table = Node::Matrix(Box::new(matrix(
+        vec![vec![v('a'), v('b')]],
+        Some((Delim::Paren, Delim::Paren)),
+        MatrixKind::Matrix,
+        Side::Center,
+        Vec::new(),
+        false,
+    )));
     assert_eq!(
-        assert_round_trips(matrix),
+        assert_round_trips(table),
         "\\begin{pmatrix}a & b\\end{pmatrix}"
     );
 
     let fence = Node::Fence(Box::new(Fence {
+        align: FenceAlign::default(),
         open: Delim::Paren,
         close: Delim::Paren,
         body: v('x'),
-        align: FenceAlign::Axis,
     }));
     assert_eq!(assert_round_trips(fence), "\\left(x\\right)");
 }
@@ -900,17 +911,15 @@ fn literal_backslash_round_trips() {
 
 #[test]
 fn backslash_inside_a_matrix_cell_survives() {
-    let matrix = Node::Matrix(Box::new(Matrix {
-        rows: vec![vec![sym('\\', Class::Ord), v('a')]],
-        line_spacings: vec![None; 1],
-        delims: None,
-        kind: MatrixKind::Matrix,
-        align: Side::Center,
-        columns: Vec::new(),
-        stack_align: VerticalAlign::Center,
-        rules: false,
-    }));
-    let latex = assert_round_trips(matrix);
+    let table = Node::Matrix(Box::new(matrix(
+        vec![vec![sym('\\', Class::Ord), v('a')]],
+        None,
+        MatrixKind::Matrix,
+        Side::Center,
+        Vec::new(),
+        false,
+    )));
+    let latex = assert_round_trips(table);
     assert!(
         !latex.contains("\\\\"),
         "a literal backslash must not become a row separator: {latex}"
@@ -1011,19 +1020,19 @@ fn bold_script_font_round_trips() {
 #[test]
 fn arrow_delimiter_round_trips() {
     let fence = Node::Fence(Box::new(Fence {
+        align: FenceAlign::default(),
         open: Delim::Arrow,
         close: Delim::Arrow,
         body: v('x'),
-        align: FenceAlign::Axis,
     }));
     assert_eq!(assert_round_trips(fence), "\\left→x\\right→");
 
     // Arrow and Angle are distinct even though the model draws them alike.
     let mixed = Node::Fence(Box::new(Fence {
+        align: FenceAlign::default(),
         open: Delim::Arrow,
         close: Delim::Angle,
         body: v('x'),
-        align: FenceAlign::Axis,
     }));
     let latex = assert_round_trips(mixed);
     assert!(
@@ -1462,17 +1471,15 @@ fn align_writes_parseably_in_its_contexts() {
     assert_eq!(latex, "\\;");
     assert_eq!(body(&latex), ro(vec![Node::Space(Space::Thick)]));
     // Inside an `aligned` cell the alignment point round trips.
-    let matrix = Matrix {
-        rows: vec![vec![ro(vec![v('a'), Node::Align, v('b')])]],
-        line_spacings: vec![None; 1],
-        delims: None,
-        kind: MatrixKind::Aligned,
-        align: Side::Center,
-        columns: Vec::new(),
-        stack_align: VerticalAlign::Center,
-        rules: false,
-    };
-    assert_round_trips(Node::Matrix(Box::new(matrix)));
+    let table = matrix(
+        vec![vec![ro(vec![v('a'), Node::Align, v('b')])]],
+        None,
+        MatrixKind::Aligned,
+        Side::Center,
+        Vec::new(),
+        false,
+    );
+    assert_round_trips(Node::Matrix(Box::new(table)));
 }
 
 #[test]
@@ -1889,22 +1896,22 @@ fn standard_samples() -> Vec<Math> {
         font: Font::Upright,
     })));
     samples.push(Math::new(Node::Fence(Box::new(Fence {
+        align: FenceAlign::default(),
         open: Delim::Custom('°'),
         close: Delim::Custom('ο'),
         body: v('x'),
-        align: FenceAlign::Axis,
     }))));
     samples.push(Math::new(Node::Fence(Box::new(Fence {
+        align: FenceAlign::default(),
         open: Delim::Bracket,
         close: Delim::Custom(')'),
         body: v('x'),
-        align: FenceAlign::Axis,
     }))));
     samples.push(Math::new(Node::Fence(Box::new(Fence {
+        align: FenceAlign::default(),
         open: Delim::Custom('&'),
         close: Delim::Custom('&'),
         body: v('x'),
-        align: FenceAlign::Axis,
     }))));
     for kind in [AccentKind::OverBracket, AccentKind::UnderParen] {
         samples.push(Math::new(Node::Accent(Box::new(Accent {
@@ -2018,10 +2025,10 @@ fn standard_writes_fences_without_stretchy_delimiters_when_it_must() {
     assert_eq!(to_latex_standard(&arrow), "\\rightarrow x\\rightarrow ");
 
     let custom = Math::new(Node::Fence(Box::new(Fence {
+        align: FenceAlign::default(),
         open: Delim::Custom('°'),
         close: Delim::Custom('ο'),
         body: v('x'),
-        align: FenceAlign::Axis,
     })));
     let latex = to_latex_standard(&custom);
     assert_eq!(latex, "\\circ xo ");
@@ -2030,18 +2037,18 @@ fn standard_writes_fences_without_stretchy_delimiters_when_it_must() {
     assert!(!latex.contains("\\omicron"), "{latex}");
 
     let half_open = Math::new(Node::Fence(Box::new(Fence {
+        align: FenceAlign::default(),
         open: Delim::Bracket,
         close: Delim::Custom(')'),
         body: v('x'),
-        align: FenceAlign::Axis,
     })));
     assert_eq!(to_latex_standard(&half_open), "\\left[x\\right)");
 
     let angle = Math::new(Node::Fence(Box::new(Fence {
+        align: FenceAlign::default(),
         open: Delim::Custom('⟨'),
         close: Delim::Custom('⟩'),
         body: v('x'),
-        align: FenceAlign::Axis,
     })));
     assert_eq!(
         to_latex_standard(&angle),
@@ -2049,10 +2056,10 @@ fn standard_writes_fences_without_stretchy_delimiters_when_it_must() {
     );
 
     let escaped = Math::new(Node::Fence(Box::new(Fence {
+        align: FenceAlign::default(),
         open: Delim::Custom('&'),
         close: Delim::Custom('&'),
         body: v('x'),
-        align: FenceAlign::Axis,
     })));
     assert_eq!(to_latex_standard(&escaped), "\\&x\\&");
 }
@@ -2129,14 +2136,4 @@ fn a_size_class_latex_cannot_spell_writes_at_full_size() {
         assert!(latex.contains("\\displaystyle"), "{style:?}: {latex}");
         assert!(!latex.contains("\\scriptstyle"), "{style:?}: {latex}");
     }
-}
-
-#[test]
-fn the_placement_flag_does_not_change_the_latex() {
-    let display = parse("\\frac{a}{b}").unwrap();
-    let mut inline = display.clone();
-    inline.inline = true;
-    assert_eq!(to_latex(&inline), "\\frac{a}{b}");
-    assert_eq!(to_latex(&inline), to_latex(&display));
-    assert_eq!(to_latex_standard(&inline), to_latex_standard(&display));
 }

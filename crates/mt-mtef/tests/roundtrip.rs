@@ -2,7 +2,7 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    Math, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, VerticalAlign,
+    LineStyle, Math, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, VerticalAlign,
 };
 use mt_mtef::{
     Dimension, Preferences, StyleDef, Unit, parse, parse_bare, read, write, write_bare,
@@ -106,7 +106,16 @@ fn table(
     rules: bool,
 ) -> Node {
     let line_spacings = vec![None; rows.len()];
+    let row_count = rows.len();
+    let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let style = if rules {
+        LineStyle::Solid
+    } else {
+        LineStyle::None
+    };
     Node::Matrix(Box::new(Matrix {
+        row_lines: vec![style; row_count + 1],
+        col_lines: vec![style; column_count + 1],
         rows,
         line_spacings,
         delims,
@@ -114,7 +123,7 @@ fn table(
         align,
         columns: Vec::new(),
         stack_align: VerticalAlign::Center,
-        rules,
+        cell_align: VerticalAlign::Center,
     }))
 }
 
@@ -574,6 +583,75 @@ fn a_stack_keeps_both_of_its_alignments() {
             check(Node::Matrix(Box::new(pile)), "a pile with both alignments");
         }
     }
+}
+
+#[test]
+fn a_table_keeps_its_cell_alignment_and_partition_lines() {
+    for align in [
+        VerticalAlign::Top,
+        VerticalAlign::Center,
+        VerticalAlign::Bottom,
+    ] {
+        let mut matrix = Matrix::empty(1, 1);
+        matrix.rows[0][0] = Node::variable('a');
+        matrix.delims = Some((Delim::None, Delim::None));
+        matrix.cell_align = align;
+        check(Node::Matrix(Box::new(matrix)), "cell alignment");
+    }
+
+    // Without delimiters a one-column table is normally written as a pile. A non-baseline cell
+    // alignment keeps it a table, because a pile record carries no cell alignment.
+    let mut matrix = Matrix::empty(1, 1);
+    matrix.rows[0][0] = Node::variable('a');
+    matrix.cell_align = VerticalAlign::Top;
+    check(
+        Node::Matrix(Box::new(matrix)),
+        "one-column cell alignment keeps the table",
+    );
+
+    // A table with every line style on a boundary of its own: two rows and two columns, so
+    // three row boundaries and three column boundaries.
+    let mut matrix = Matrix::empty(2, 2);
+    matrix.kind = MatrixKind::Array;
+    matrix.rows[0][0] = Node::variable('a');
+    matrix.rows[0][1] = Node::variable('b');
+    matrix.rows[1][0] = Node::variable('c');
+    matrix.rows[1][1] = Node::variable('d');
+    matrix.row_lines = vec![LineStyle::Solid, LineStyle::None, LineStyle::Dashed];
+    matrix.col_lines = vec![LineStyle::Dotted, LineStyle::Dashed, LineStyle::Solid];
+    check(
+        Node::Matrix(Box::new(matrix)),
+        "table with per-boundary partition lines",
+    );
+
+    // Five rows and columns give six boundaries each, so the packed styles cross a byte.
+    let mut matrix = Matrix::empty(5, 5);
+    matrix.kind = MatrixKind::Array;
+    for (index, ch) in "abcdefghijklmnopqrstuvwxy".chars().enumerate() {
+        let row = index / 5;
+        let column = index % 5;
+        matrix.rows[row][column] = Node::variable(ch);
+    }
+    matrix.row_lines = vec![
+        LineStyle::Solid,
+        LineStyle::Dashed,
+        LineStyle::Dotted,
+        LineStyle::None,
+        LineStyle::Solid,
+        LineStyle::Dashed,
+    ];
+    matrix.col_lines = vec![
+        LineStyle::None,
+        LineStyle::Solid,
+        LineStyle::Dotted,
+        LineStyle::Dashed,
+        LineStyle::Solid,
+        LineStyle::Dotted,
+    ];
+    check(
+        Node::Matrix(Box::new(matrix)),
+        "table with partition lines across a byte",
+    );
 }
 
 #[test]

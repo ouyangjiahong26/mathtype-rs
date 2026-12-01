@@ -4,8 +4,8 @@
 //! that uses records this crate does not map to the tree still reads on to the end.
 
 use mt_core::{
-    Accent, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits, Math, MathStyle,
-    Matrix, MatrixKind, Node, Row, Scripts, Side, Size, Sqrt, Styled, VerticalAlign,
+    Accent, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits, LineStyle, Math,
+    MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Size, Sqrt, Styled, VerticalAlign,
 };
 
 use crate::tables::*;
@@ -964,7 +964,9 @@ impl<'a> Parser<'a> {
                 line_spacings: vec![None; 2],
                 columns: Vec::new(),
                 stack_align: VerticalAlign::Center,
-                rules: false,
+                cell_align: VerticalAlign::Center,
+                row_lines: vec![LineStyle::None; 3],
+                col_lines: vec![LineStyle::None; 2],
             }))]),
             // Scripts: the base is the neighbouring record, the slots are sub then superscript.
             27..=29 => Item::Script {
@@ -1025,6 +1027,9 @@ impl<'a> Parser<'a> {
             self.report.skipped += 1;
         }
         let (rows, line_spacings) = self.rows()?;
+        let columns = rows.iter().map(Row::len).max().unwrap_or(0);
+        let row_lines = vec![LineStyle::None; rows.len() + 1];
+        let col_lines = vec![LineStyle::None; columns + 1];
         Ok(Item::Nodes(vec![Node::Matrix(Box::new(Matrix {
             rows,
             delims: None,
@@ -1033,7 +1038,9 @@ impl<'a> Parser<'a> {
             align: side_of(horizontal),
             columns: Vec::new(),
             stack_align: vertical_of(vertical),
-            rules: false,
+            cell_align: VerticalAlign::Center,
+            row_lines,
+            col_lines,
         }))]))
     }
 
@@ -1082,19 +1089,23 @@ impl<'a> Parser<'a> {
         }
         let vertical = self.reader.u8()?;
         let horizontal = self.reader.u8()?;
-        let _column_vertical = self.reader.u8()?;
+        let cell_vertical = self.reader.u8()?;
         let row_count = usize::from(self.reader.u8()?);
         let column_count = usize::from(self.reader.u8()?);
         let row_parts = self.reader.bytes((row_count + 1).div_ceil(4))?.to_vec();
         let column_parts = self.reader.bytes((column_count + 1).div_ceil(4))?.to_vec();
-        let rules =
-            row_parts.iter().any(|&byte| byte != 0) || column_parts.iter().any(|&byte| byte != 0);
-        let (rows, line_spacings) = self.cells(row_count, column_count)?;
-        let kind = if rules {
+        let row_lines = Self::partition_lines(&row_parts, row_count);
+        let col_lines = Self::partition_lines(&column_parts, column_count);
+        let kind = if row_lines
+            .iter()
+            .chain(&col_lines)
+            .any(|style| *style != LineStyle::None)
+        {
             MatrixKind::Array
         } else {
             MatrixKind::Matrix
         };
+        let (rows, line_spacings) = self.cells(row_count, column_count)?;
         Ok(Item::Nodes(vec![Node::Matrix(Box::new(Matrix {
             rows,
             delims: None,
@@ -1103,8 +1114,23 @@ impl<'a> Parser<'a> {
             align: side_of(horizontal),
             columns: Vec::new(),
             stack_align: vertical_of(vertical),
-            rules,
+            cell_align: cell_align_of(cell_vertical),
+            row_lines,
+            col_lines,
         }))]))
+    }
+
+    /// Partition line styles, packed two bits per boundary in the table record.
+    ///
+    /// The first boundary sits in the low two bits of the first byte; the table has `count + 1`
+    /// boundaries, one per row or column plus the two outer edges.
+    fn partition_lines(bytes: &[u8], count: usize) -> Vec<LineStyle> {
+        (0..=count)
+            .map(|index| {
+                let byte = bytes.get(index / 4).copied().unwrap_or(0);
+                line_of(byte >> (2 * (index % 4)))
+            })
+            .collect()
     }
 
     /// Read a table's cells: the object list holds one line per cell, in row-major order. The
