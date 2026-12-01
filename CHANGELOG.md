@@ -70,6 +70,7 @@
 - `mt_core::Scripts` 增加 `precedes`（脚本画在基座左侧），`mt_core::Frac` 增加 `small`（槽位按下一档字号排），`mt_core::AccentKind` 增加 `HarpoonRight`、`HarpoonLeft`、`DoubleArrow`、`Arc`、`JointStatus`、`StrikeUp`、`StrikeDown`、`CrossStrike`。按字段构造这几个类型的地方要补字段，对 `AccentKind` 穷举匹配的地方要补分支（#173）
 - 新增 `mt_core::Node::LabeledArrow`、`mt_core::LabeledArrow` 与 `mt_core::ArrowKind`。对 `Node` 穷举匹配的地方要补分支（#173）
 - `mt_edit::Template` 的 `Sum`、`Product`、`Coproduct`、`Integral`、`DoubleIntegral`、`TripleIntegral`、`ContourIntegral` 换成 `BigOp { operator, limits, sub, sup }`，运算符由新的 `mt_edit::BigOperator` 命名。`Template::SlashFraction` 从带斜线的堆叠分式改为行内 `a/b` 分式。下游对 `Template` 穷举匹配或构造这些变体的地方要跟着改（#173）
+- 从 crates.io 安装的 14 个库 crate 升到 0.6.0，依赖声明里的 `mt-*` 版本从 0.5 改为 0.6。
 
 ## v0.5.1
 
