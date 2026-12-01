@@ -1392,6 +1392,18 @@ mod tests {
         assert_eq!(reply.status, 400, "{}", text(&reply));
     }
 
+    #[test]
+    fn convert_answers_emf_as_a_binary_metafile() {
+        let reply = call("POST", "/convert?from=latex&to=emf", b"x^2");
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        assert_eq!(reply.content_type, "application/octet-stream");
+        assert_eq!(
+            &reply.body[..4],
+            &1u32.to_le_bytes(),
+            "the file opens with an EMR_HEADER record"
+        );
+    }
+
     /// A one-paragraph .docx holding one Office Math formula, zipped like a real container.
     fn tiny_docx() -> Vec<u8> {
         tiny_docx_with("")

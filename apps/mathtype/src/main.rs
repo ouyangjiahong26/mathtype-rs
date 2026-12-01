@@ -70,6 +70,7 @@ pub(crate) enum Format {
     Mtef,
     Svg,
     Png,
+    Emf,
     Eps,
 }
 
@@ -82,6 +83,7 @@ impl Format {
             "mtef" | "eqn" => Some(Format::Mtef),
             "svg" => Some(Format::Svg),
             "png" => Some(Format::Png),
+            "emf" => Some(Format::Emf),
             "eps" => Some(Format::Eps),
             _ => None,
         }
@@ -95,6 +97,7 @@ impl Format {
             Format::Mtef => "mtef",
             Format::Svg => "svg",
             Format::Png => "png",
+            Format::Emf => "emf",
             Format::Eps => "eps",
         }
     }
@@ -108,13 +111,14 @@ impl Format {
             Format::Mtef => "MTEF",
             Format::Svg => "SVG",
             Format::Png => "PNG",
+            Format::Emf => "EMF",
             Format::Eps => "EPS",
         }
     }
 
     /// Whether the format's bytes are not text, so a text clipboard cannot carry it.
     fn is_binary(self) -> bool {
-        matches!(self, Format::Mtef | Format::Png)
+        matches!(self, Format::Mtef | Format::Png | Format::Emf)
     }
 }
 
@@ -432,7 +436,7 @@ fn usage() {
     println!(
         "mathtype-rs [options] [<text>]\n\
          \n\
-         Formats: latex, mathml, omml, svg, png, eps\n\
+         Formats: latex, mathml, omml, mtef, svg, png, emf, eps\n\
          \n\
          --version        print the version and exit\n\
          --from <format>  input format; inferred from the text when omitted\n\
@@ -721,7 +725,7 @@ pub(crate) fn read_math(bytes: &[u8], from: Format) -> Result<mt_core::Math, Str
         Format::Mtef => {
             mt_mtef::parse(bytes).map_err(|error| format!("equation stream error: {error}"))
         }
-        Format::Svg | Format::Png | Format::Eps => {
+        Format::Svg | Format::Png | Format::Emf | Format::Eps => {
             Err(format!("{} cannot be read as an equation", from.name()))
         }
     }
@@ -782,6 +786,18 @@ fn render_image_with_style(
             check_render_pixels(width, height)?;
             mt_render::render_png(&boxes, style, metrics.faces(), &options)
                 .map_err(|error| format!("cannot rasterise: {error}"))
+        }
+        Format::Emf => {
+            let options = mt_render::RenderOptions {
+                foreground,
+                ..Default::default()
+            };
+            Ok(mt_render::render_emf(
+                &boxes,
+                style,
+                metrics.faces(),
+                &options,
+            ))
         }
         Format::Eps => {
             let options = mt_render::RenderOptions {
@@ -865,7 +881,7 @@ pub(crate) fn write_math_with_style(
         Format::MathMl => mt_mathml::write(math).into_bytes(),
         Format::Omml => mt_omml::write(math).into_bytes(),
         Format::Mtef => mt_mtef::write(math),
-        Format::Svg | Format::Png | Format::Eps => {
+        Format::Svg | Format::Png | Format::Emf | Format::Eps => {
             render_image_with_style(math, to, style, scale, foreground)?
         }
     })
@@ -927,7 +943,7 @@ fn equation_save_bytes(
         }
         // Images are not loadable, so this shape never occurs; a save treats them as new.
         SaveShape::File {
-            format: Format::Svg | Format::Png | Format::Eps,
+            format: Format::Svg | Format::Png | Format::Emf | Format::Eps,
             ..
         }
         | SaveShape::New => {
@@ -1778,7 +1794,7 @@ impl App {
                 }
             }
             SaveShape::File {
-                format: Format::Svg | Format::Png | Format::Eps,
+                format: Format::Svg | Format::Png | Format::Emf | Format::Eps,
                 ..
             }
             | SaveShape::New => SaveFormat::Object,
@@ -2837,7 +2853,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("颜色");
             ui.color_edit_button_srgba(&mut self.ink)
-                .on_hover_text("公式的颜色；画布与 PNG、EPS 导出跟着变");
+                .on_hover_text("公式的颜色，画布与 SVG、PNG、EMF、EPS 导出跟着变");
         });
     }
 
@@ -4094,7 +4110,7 @@ impl eframe::App for App {
                         ui.close();
                     }
                     ui.separator();
-                    for format in [Format::Svg, Format::Png, Format::Eps] {
+                    for format in [Format::Svg, Format::Png, Format::Emf, Format::Eps] {
                         if ui
                             .button(format!("导出 {}", format.label()))
                             .on_hover_text("按当前样式预设渲染成图片文件")
@@ -6871,6 +6887,18 @@ mod tests {
     }
 
     #[test]
+    fn emf_is_an_output_format_only() {
+        let job = parse_job(&args(&["--to", "emf", "x"]))
+            .expect("parses")
+            .expect("is a job");
+        assert_eq!(job.to, Format::Emf);
+        assert_eq!(Format::parse("EMF"), Some(Format::Emf));
+        assert_eq!(job.to.name(), "emf");
+        assert!(job.to.is_binary(), "a text clipboard cannot carry it");
+        assert!(read_math(b"\x01\x00\x00\x00", Format::Emf).is_err());
+    }
+
+    #[test]
     fn help_returns_no_job() {
         assert!(parse_job(&args(&["--help"])).expect("parses").is_none());
         assert!(parse_job(&args(&["-h"])).expect("parses").is_none());
@@ -6946,6 +6974,18 @@ mod tests {
         let math = Math::new(Node::variable('x'));
         let bytes = write_math(&math, Format::Png, 18.0, 3.0).expect("renders");
         assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn an_equation_exports_as_emf() {
+        let math = Math::new(Node::variable('x'));
+        let bytes = write_math(&math, Format::Emf, 18.0, 3.0).expect("renders");
+        assert!(bytes.len() > 100, "the metafile carries the picture");
+        assert_eq!(
+            &bytes[..4],
+            &1u32.to_le_bytes(),
+            "the file opens with an EMR_HEADER record"
+        );
     }
 
     /// The tuple [`drag_fixture`] returns.
@@ -7765,7 +7805,7 @@ mod tests {
         let math = mt_tex::parse("x").unwrap();
         let style = LayoutStyle::display(18.0);
         let red = [255, 0, 0, 255];
-        for format in [Format::Png, Format::Eps] {
+        for format in [Format::Png, Format::Emf, Format::Eps] {
             let black = write_math_with_style(&math, format, &style, 3.0, BLACK_INK).unwrap();
             let tinted = write_math_with_style(&math, format, &style, 3.0, red).unwrap();
             assert_ne!(black, tinted, "{} 没有用上给定的颜色", format.name());
@@ -11073,7 +11113,8 @@ mod command_tests {
     }
 }
 
-/// The View menu: zoom levels, Show All, Show Nesting, the ruler and its units.
+/// The menus and view options: the File menu's picture exports, zoom levels, Show All,
+/// Show Nesting, the ruler and its units.
 #[cfg(test)]
 mod view_tests {
     use super::test_support::{
@@ -11569,5 +11610,21 @@ mod view_tests {
         click(&ctx, &mut app, item);
         assert!(app.show_all);
         let _ = app_frame(&ctx, &mut app, vec![]);
+    }
+
+    #[test]
+    fn the_file_menu_offers_every_picture_export() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app_frame(&ctx, &mut app, vec![]);
+        let menu = label_center(&app_frame(&ctx, &mut app, vec![]), "文件").expect("文件菜单");
+        click(&ctx, &mut app, menu);
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        for label in ["导出 SVG", "导出 PNG", "导出 EMF", "导出 EPS"] {
+            assert!(
+                label_center(&shapes, label).is_some(),
+                "缺少 {label} 菜单项"
+            );
+        }
     }
 }

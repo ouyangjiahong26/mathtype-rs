@@ -14,7 +14,7 @@
 | --- | --- |
 | 公式模型与编辑内核（`mt-core`、`mt-edit`） | 公式树、槽位模型、路径导航、模板插入、二维光标与撤销历史，`mt-core` 是全部 crate 的共同契约。 |
 | 格式互通（`mt-tex`、`mt-mathml`、`mt-omml`、`mt-mtef`） | LaTeX、Presentation MathML、Office 原生公式（OMML）、MTEF 四种格式与公式树双向转换。 |
-| 排版与绘制（`mt-layout`、`mt-render`） | 公式树排成带位置的盒子树，再输出屏幕、PNG、SVG、EPS 与宿主预览用的 EMF。 |
+| 排版与绘制（`mt-layout`、`mt-render`） | 公式树排成带位置的盒子树，再输出屏幕、PNG、SVG、EMF、EPS，EMF 也供宿主预览。 |
 | 文档读写（`mt-docx`） | .docx 轻索引定位段落、公式、嵌入对象与图片，只改需要的部件，其余原样写回。 |
 | 样张版式（`mt-docx-layout`） | 按 INI 预设把 pandoc 产物排成学校样张，内置 `school-thesis`。 |
 | 批量转换（`mt-batch`） | 清单、导出、替换三种模式，目标为 LaTeX、MathML、Office Math、PNG 或嵌入对象，失败逐项记录。 |

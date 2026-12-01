@@ -22,13 +22,28 @@ mathtype-rs '\sqrt{x^2+1}' --to mathml
 <m:math xmlns:m="http://www.w3.org/1998/Math/MathML" display="block"><m:mrow><m:msqrt><m:mrow><m:msup><m:mi>x</m:mi><m:mn>2</m:mn></m:msup><m:mo>+</m:mo><m:mn>1</m:mn></m:mrow></m:msqrt></m:mrow></m:math>
 ```
 
-`--to` 接受 `latex`、`mathml`、`omml`、`mtef`、`svg`、`png`、`eps`，省略时默认 `svg`。`--from` 省略时按输入推断，`--in` 与 `--out` 从文件读写。`--size` 设全尺寸点数（默认 18），`--scale` 设 PNG 的每点设备像素（默认 3）：
+`--to` 接受 `latex`、`mathml`、`omml`、`mtef`、`svg`、`png`、`emf`、`eps`，省略时默认 `svg`。`--from` 省略时按输入推断，`--in` 与 `--out` 从文件读写。`--size` 设全尺寸点数（默认 18），`--scale` 设 PNG 的每点设备像素（默认 3）：
 
 ```bash
 mathtype-rs '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 ```
 
 18 磅、每点 3 设备像素时，PNG 的像素尺寸随本机可用的预览字体变化。`--help` 打印完整用法。`svg` 与 `png`、`emf`、`eps` 一样以字形轮廓输出，不含 `<text>` 文本节点，依赖文本节点的下游脚本需要调整。
+
+各输出格式的用途：
+
+| 格式 | 用途 |
+| --- | --- |
+| `latex` | 公式源码，便于再编辑与比对 |
+| `mathml` | 网页与标记语言流程 |
+| `omml` | Word 原生公式，嵌进 OOXML |
+| `mtef` | MathType 公式流，供 MathType 再编辑 |
+| `svg` | 矢量图，网页与打印 |
+| `png` | 位图，按 `--scale` 取设备像素 |
+| `emf` | Windows 矢量图元文件，宿主按对象尺寸缩放 |
+| `eps` | 印刷与 LaTeX 流程 |
+
+`emf` 输出 Enhanced Metafile，Word 与 LibreOffice 都把它当矢量图片缩放。MathType 6.9 手册的图片格式另有 WMF、GIF、TIFF，本侧有意不实现。WMF 由 EMF 覆盖，EMF 是它的后继，宿主同时接受两者时导出 EMF。GIF、TIFF 由 PNG 覆盖。两者都是位图，常规用途用 PNG 即可，其中 TIFF 在手册里只作为 EPS 的预览图选项，MathType 本身也不能直接保存。手册 7.2.7 的公式图片文件读取也不实现，7.2.8 用图片的替代文本还原公式，这条路在 Rust 桌面程序里价值有限，交换公式请用 `mtef` 或 `omml`。图片格式只用于输出，`--from` 不接受 `svg`、`png`、`emf`、`eps`。
 
 ## 字体与字形来源
 
