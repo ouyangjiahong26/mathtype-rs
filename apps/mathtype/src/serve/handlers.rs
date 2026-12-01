@@ -565,10 +565,17 @@ fn locate_equation(
         _ => return Err(format!("the object part {part} cannot be read")),
     };
     // A real embedded object is a compound file around the equation stream; the bridge also
-    // accepts the bare stream, and hands back whichever shape it was given.
+    // accepts the bare stream, and hands back whichever shape it was given. Bytes that are not a
+    // compound file are a bare stream; a compound file without an equation is an error.
     let (equation_bytes, compound) = match mt_mtef::ole::read_from_ole(&object_bytes) {
         Ok(Some(stream)) => (stream, true),
-        _ => (object_bytes, false),
+        Ok(None) => (object_bytes, false),
+        Err(error @ mt_mtef::MtefError::NoEquationStream) => return Err(error.to_string()),
+        Err(error) => {
+            return Err(format!(
+                "the object's compound file cannot be read: {error}"
+            ));
+        }
     };
     let parsed = mt_mtef::read(&equation_bytes)
         .map_err(|error| format!("the object's equation stream is unreadable: {error}"))?;
@@ -689,10 +696,10 @@ pub(crate) fn equation_of(request: Request) -> Reply {
     let equation = match mt_mtef::read_from_ole(&request.body) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => {
-            return Reply::text(400, "the compound file holds no equation stream");
+            return Reply::text(400, "the body is not a compound file");
         }
         Err(error) => {
-            return Reply::text(400, &format!("not a compound file: {error}"));
+            return Reply::text(400, &format!("the compound file cannot be read: {error}"));
         }
     };
     let math = match mt_mtef::parse(&equation) {
@@ -1786,6 +1793,27 @@ mod tests {
         assert_eq!(reply.status, 400, "{}", text(&reply));
     }
 
+    /// The object a host wrapped in a `package` stream reads like an unwrapped one.
+    #[test]
+    fn equation_of_reads_through_a_package_wrapper() {
+        let document = mt_docx::Document::open(&ole_docx()).expect("the document opens");
+        let equations = document.equations();
+        let mt_docx::EquationKind::Ole {
+            part: Some(part), ..
+        } = &equations[0].kind
+        else {
+            panic!("expected an object");
+        };
+        let object = document
+            .part(part)
+            .expect("the object part exists")
+            .expect("the object part reads");
+
+        let reply = call("POST", "/equation-of", &wrap_in_package(&object));
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        assert!(text(&reply).contains("\\frac"), "{}", text(&reply));
+    }
+
     #[test]
     fn export_html_rejects_a_broken_container() {
         let reply = call("POST", "/export-html", b"abc");
@@ -1944,6 +1972,73 @@ exit 0
         assert_eq!(reply.status, 500, "{} — {}", reply.status, text(&reply));
         assert!(text(&reply).contains("exited"), "{}", text(&reply));
         unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+    }
+
+    /// An object a host wrapped in a `package` stream stays wrapped after an edit: editing in a
+    /// host that re-saves objects does not silently change the shape the host expects.
+    #[cfg(unix)]
+    #[test]
+    fn activate_edits_a_package_wrapped_object_in_place() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut document = mt_docx::Document::open(&ole_docx()).expect("the document opens");
+        let equations = document.equations();
+        let mt_docx::EquationKind::Ole {
+            part: Some(part), ..
+        } = &equations[0].kind
+        else {
+            panic!("expected an object");
+        };
+        let part = part.clone();
+        let object = document
+            .part(&part)
+            .expect("the object part exists")
+            .expect("the object part reads");
+        document.set_part(&part, wrap_in_package(&object));
+        let bytes = document.into_bytes().expect("the document writes");
+
+        unsafe { std::env::set_var("MATHTYPE_RS_EDITOR", fake_editor("a+b")) };
+        let reply = call("POST", "/activate?index=1", &bytes);
+        assert_eq!(reply.status, 200, "{} — {}", reply.status, text(&reply));
+        unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+
+        let json = text(&reply);
+        let encoded = json
+            .rsplit_once("\"docx\":\"")
+            .expect("a docx field")
+            .1
+            .split('"')
+            .next()
+            .expect("the value ends");
+        let decoded = base64_decode(encoded);
+        let document = mt_docx::Document::open(&decoded).expect("the returned document opens");
+        let bin = document
+            .part(&part)
+            .expect("the object part exists")
+            .expect("the object part reads");
+
+        let outer =
+            cfb::CompoundFile::open(std::io::Cursor::new(bin.clone())).expect("a compound file");
+        let mut names: Vec<String> = outer
+            .walk()
+            .filter(|entry| entry.is_stream())
+            .map(|entry| entry.name().to_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["\u{3}ObjInfo", "package"],
+            "the object keeps the wrapper the host saved"
+        );
+
+        let stream = mt_mtef::ole::read_from_ole(&bin)
+            .expect("the wrapper reads")
+            .expect("it holds an equation");
+        assert_eq!(
+            mt_tex::to_latex(&mt_mtef::read(&stream).expect("stream reads").math),
+            "a+b"
+        );
     }
 
     #[cfg(unix)]
@@ -2540,6 +2635,26 @@ exit 0
             .expect_err("an unparsable save is rejected");
         assert_eq!(error.status, 400, "{error:?}");
         assert!(text(&error).contains("does not parse"), "{error:?}");
+    }
+
+    /// An object wrapped the way WPS saves one: `\x03ObjInfo` and a `package` stream at the top
+    /// level, the package itself a compound file holding the original object.
+    fn wrap_in_package(object: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut file =
+            cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).expect("a compound file");
+        let streams: [(&str, &[u8]); 2] = [
+            ("\u{3}ObjInfo", &[0x00, 0x00, 0x03, 0x00, 0x04, 0x00]),
+            ("package", object),
+        ];
+        for (name, data) in streams {
+            let mut stream = file
+                .create_stream(std::path::Path::new(name))
+                .expect("a stream");
+            stream.write_all(data).expect("the stream is written");
+        }
+        file.flush().expect("the compound file is flushed");
+        file.into_inner().into_inner()
     }
 
     /// A document whose one paragraph embeds a MathTypeRs equation object with a PNG preview.

@@ -129,6 +129,8 @@ flowchart TB
 
 对象的归属由 ProgID 决定。新建对象默认写 `Equation.3`，传 `Equation.DSMT4` 就写成 MathType 自己的对象，MathType 用户可以照常双击编辑。两个流写的是同一棵公式树，所以与 MathType 用户协作不需要转换。
 
+WPS 打开并保存文档后会把对象再包一层：外层复合文件只剩 `\x03ObjInfo` 与 `package` 两个流，`package` 本身是复合文件，公式流在内层。读写路径会下钻到公式流所在的那一层，回写时只替换那一层并保留包装形态，下钻层数有上限。
+
 ## crate 地图
 
 | crate | 职责 |
