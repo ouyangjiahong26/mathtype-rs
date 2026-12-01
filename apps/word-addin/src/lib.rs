@@ -12,6 +12,8 @@
 // spelling of the Office object model rather than Rust's.
 #![allow(non_snake_case)]
 
+mod browse;
+mod browse_word;
 mod clipboard;
 mod com;
 mod commands;
@@ -277,6 +279,12 @@ impl Addin_Impl {
         if dispid == ribbon::dispid::GET_IMAGE {
             return self.get_image(parameters);
         }
+        if dispid == ribbon::dispid::BROWSE_CONTENT {
+            return self.browse_content(parameters);
+        }
+        if dispid == ribbon::dispid::BROWSE_JUMP || dispid == ribbon::dispid::BROWSE_STEP {
+            return Ok(Variant::bstr(&self.browse_action(parameters)));
+        }
         match dispid {
             ribbon::dispid::ON_CONNECTION => {
                 let application =
@@ -315,6 +323,44 @@ impl Addin_Impl {
             .map_err(|error| Error::new(E_FAIL, format!("ribbon control has no Id: {error}")))?;
         let picture = icons::picture(&id)?;
         Ok(Variant::dispatch(&picture))
+    }
+
+    /// Answers `getContent="BrowseContent"`: the content of the browse menu being opened.
+    fn browse_content(&self, parameters: *const DISPPARAMS) -> Result<Variant> {
+        let control = argument_object(parameters, 0).ok_or_else(|| Error::from(E_POINTER))?;
+        let control = Object::from_dispatch(control);
+        let content = match self.application() {
+            Some(application) => browse_word::content(&application, &control),
+            None => {
+                let category = control
+                    .get_string("Id")
+                    .ok()
+                    .and_then(|id| browse::Category::from_control_id(&id))
+                    .unwrap_or(browse::Category::Equations);
+                browse::unavailable_menu_xml(category)
+            }
+        };
+        // The documented COM signature returns the content through the dispatch result. A host
+        // that binds the callback with a ByRef result slot gets the same content written there.
+        com::write_string_argument(parameters, 1, &content);
+        Ok(Variant::bstr(&content))
+    }
+
+    /// Runs the browse entry or step a clicked menu item names, reporting in the status bar.
+    fn browse_action(&self, parameters: *const DISPPARAMS) -> String {
+        let Some(application) = self.application() else {
+            return "公式: the add-in is not connected to Word".to_string();
+        };
+        let outcome = argument_object(parameters, 0)
+            .map(Object::from_dispatch)
+            .ok_or_else(|| "the browse entry could not be read".to_string())
+            .and_then(|control| browse_word::act(&application, &control));
+        let message = match outcome {
+            Ok(message) => message,
+            Err(reason) => format!("公式: {reason}"),
+        };
+        let _ = application.put_string("StatusBar", &message);
+        message
     }
 }
 

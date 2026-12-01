@@ -48,12 +48,17 @@ def wps_groups():
     return ribbon_groups(WPS_RIBBON.read_text(encoding="utf-8"))
 
 
-def word_groups():
+def word_markup():
     # The markup is a raw string literal in the source; only that literal is read, so the
     # tests in the same file (which also mention `<group`) do not count.
     source = WORD_RIBBON.read_text(encoding="utf-8")
-    markup = re.search(r'r#"(.*?)"#', source, re.S).group(1)
-    return ribbon_groups(markup)
+    return re.search(r'r#"(.*?)"#', source, re.S).group(1)
+
+
+def word_groups():
+    # The 浏览 group is document navigation, not a command (ADR 0007): it lists the
+    # document's own objects and selects them, so the shared surface leaves it out.
+    return [group for group in ribbon_groups(word_markup()) if group[0] != "浏览"]
 
 
 def libreoffice_groups():
@@ -82,6 +87,18 @@ class CommandSurfaceParityTests(unittest.TestCase):
 
     def test_the_word_ribbon_is_the_command_surface(self):
         self.assertEqual(word_groups(), self.expected)
+
+    def test_the_word_browse_group_is_navigation_not_a_command(self):
+        markup = word_markup()
+        groups = dict(ribbon_groups(markup))
+        self.assertEqual(groups.get("浏览"), [])
+        group = re.search(
+            r'<group id="MathTypeRsBrowseGroup".*?</group>', markup, re.S
+        ).group(0)
+        menus = re.findall(r"<dynamicMenu\b[^>]*/>", group)
+        self.assertEqual(len(menus), 3)
+        for menu in menus:
+            self.assertIn('getContent="BrowseContent"', menu)
 
     def test_the_libreoffice_toolbar_is_the_command_surface(self):
         toolbar = libreoffice_groups()

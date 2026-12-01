@@ -13,8 +13,8 @@ use windows::Win32::System::Com::{
     IDispatch,
 };
 use windows::Win32::System::Variant::{
-    VARENUM, VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_BOOL, VT_BSTR, VT_DISPATCH,
-    VT_EMPTY, VT_ERROR, VT_I2, VT_I4, VT_NULL, VT_R4, VT_R8, VariantClear,
+    VARENUM, VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_BOOL, VT_BSTR, VT_BYREF,
+    VT_DISPATCH, VT_EMPTY, VT_ERROR, VT_I2, VT_I4, VT_NULL, VT_R4, VT_R8, VariantClear,
 };
 use windows::core::{BSTR, Error, GUID, Interface, PCWSTR, Result};
 
@@ -183,6 +183,45 @@ pub(crate) fn borrowed_object(raw: &VARIANT) -> Option<IDispatch> {
     }
     // SAFETY: the discriminant is `VT_DISPATCH`, so `pdispVal` is the live arm.
     unsafe { object_of(variant_payload(raw)) }
+}
+
+/// Writes `value` into the ByRef string slot the host passed at positional `index`, if any.
+///
+/// Office documents two bindings for a callback that produces a value: the COM add-in form puts
+/// it in the dispatch result (`[out, retval]`), while the VBA form hands the callback a ByRef
+/// slot. A host that binds the callback the second way passes the slot in the parameter block;
+/// filling it here lets one implementation answer either binding. The caller still returns the
+/// value for the first form.
+pub(crate) fn write_string_argument(
+    parameters: *const DISPPARAMS,
+    index: usize,
+    value: &str,
+) -> bool {
+    if parameters.is_null() {
+        return false;
+    }
+    // SAFETY: the host supplies a parameter block that lives for the whole call.
+    let parameters = unsafe { &*parameters };
+    if index >= parameters.cArgs as usize || parameters.rgvarg.is_null() {
+        return false;
+    }
+    // Arguments arrive in reverse order, so the first parameter is the last entry.
+    // SAFETY: `rgvarg` holds exactly `cArgs` entries, and `index` is in range.
+    let argument = unsafe { &mut *parameters.rgvarg.add(parameters.cArgs as usize - 1 - index) };
+    if variant_type(argument) != (VT_BSTR | VT_BYREF) {
+        return false;
+    }
+    // SAFETY: the discriminant says the arm is the BSTR pointer the host passed by reference.
+    let slot = unsafe { variant_payload(argument).pbstrVal };
+    if slot.is_null() {
+        return false;
+    }
+    // SAFETY: the host offered the slot and takes the string back, so the assignment replaces
+    // the host's string with ours and frees the one it held, as an in/out string requires.
+    unsafe {
+        *slot = BSTR::from(value);
+    }
+    true
 }
 
 /// Takes a reference to the interface a payload arm holds.

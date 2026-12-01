@@ -77,6 +77,7 @@ MathType 的功能面与文档互通能力。
 | 行间公式 (display equation) | 独占一段、居中排布的公式，与内联公式相对，两者由 `mt_core::Math::inline` 区分。加载项命令「行间公式」插入这种形态，「右编号公式」「左编号公式」是带编号的行间公式。不用「显示公式」作命令名：中文里首先是动词，会被读成把已有公式展示出来，与「编辑公式」混淆 | `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin` |
 | 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，更新字段即重排。Word 里是 SEQ 域：域码分两条路径，加载项按 `label_field_codes` 插真实域，公式计数域自行递增；文档级 XML 先写隐藏索引 `SEQ MTEqn \h`，可见域用 `\c` 重复该计数；`mathtype docx` 的版式阶段用后者，按预设的样式与起始值编号，`\tag` 保留为字面编号。Writer 里是 `MTEqn` 编号范围字段（ADR 0006），样式（`plain`、`chapter`、`section`）与起始值存进文档的用户定义属性，按章、按节复位由字段主控的章节级别配合文档的章节编号规则完成 | `mt-numbering`、`mt-docx-layout`、`apps/libreoffice-addin` |
 | 章节断点 (break) | 复位计数器的隐藏域段落：MTChap/MTSec 计数加一、MTEqn 清零。版式阶段把复位写进 MathType 公式节，加载项写纯复位域段落 | `mt-numbering` |
+| 浏览 (browse) | Word 功能区上的文档导航界面，按公式、公式编号与章节断点三类对象列出正文条目并前后定位。条目按文档位置排序，选择即跳转并选中，断点浏览时打开隐藏文字显示。它是界面而不是命令，不进三个加载项共用的命令面，页眉页脚与文本框不在遍历范围 | `apps/word-addin/src/browse.rs`、`apps/word-addin/src/browse_word.rs`、`mt_numbering::field_kind` |
 | 交叉引用 (cross-reference) | 指向编号书签的引用，编号变化后更新字段同步。书签名是 `ZEqnNum` 加六位数字，两个宿主同名。Word 里是 REF 域（`\h` 超链接），书签位于 `MACROBUTTON MTPlaceRef` 域显示内、包住可见编号与圆括号，MathType 更新公式编号时只在这个范围内恢复书签。Writer 里是 `GetReference` 引用字段，书签包住编号范围字段（ADR 0006） | `mt-numbering`、`apps/libreoffice-addin` |
 
 ## 相关文档
