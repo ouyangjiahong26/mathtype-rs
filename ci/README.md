@@ -109,6 +109,8 @@ Linux 作业带 `mathtype-ci` 标签，只由本机注册的项目 runner 承接
 
 该 runner 的 `/cache` 挂命名卷 `mathtype-ci-cache`。组 runner 的 `/cache` 是每个并发槽位一个卷，缓存档案只落在槽位卷里，作业换到别的槽位就找不到，命中与否取决于调度。共享命名卷让所有槽位读写同一份缓存，缓存档案仍按项目与缓存键分目录存放。
 
+`target` 缓存的键带作业名与 `$CI_COMMIT_REF_SLUG`。同一 `Cargo.lock` 下不同分支的源码不同，共享一份 `target` 时 cargo 会按 mtime 把依赖判为 Fresh，把别分支的 `.rmeta` 带进编译，报缺字段或缺 match 分支（#197）。按分支分键后各分支自建产物，代价是缓存占用随分支数增长，旧分支的目录可手工删除，位置是卷内 `/cache/cislunarspace/mathtype-rs/` 下带分支后缀的目录。标签管线的缓存键取 tag 名，每个 tag 的作业都会冷编译一次，发布频率低，这个代价可以接受。
+
 runner 沿用组 runner 的 Docker 配置：镜像 `node:22-bookworm`、`ci-mtu` 网络、公共 DNS。没有这套配置时构建产物与网络行为会变。
 
 Windows 构建由组 runner `win-ci-vm` 承接，标签 `windows`，shell 执行器（Windows PowerShell 5.1），预装 cargo 与 git。作业用 `GIT_CLEAN_FLAGS` 在两次运行之间保留 `target` 与 `.cargo`。

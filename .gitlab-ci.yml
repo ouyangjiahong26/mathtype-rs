@@ -49,11 +49,13 @@ default:
     - key: cargo-registry
       paths:
         - .cargo/registry/
-    # 编译产物与锁内容相关，按作业分键，检查产物与测试产物互不覆盖。
+    # 编译产物与锁内容、分支都相关。同一 Cargo.lock 下不同分支的源码不同，
+    # cargo 按 mtime 判 Fresh，共享缓存会把别分支的 rmeta 带进来，编译报缺字段
+    # 或缺分支（#197）。按分支分键后各分支自建产物，旧分支的缓存可手工清理。
     - key:
         files:
           - Cargo.lock
-        prefix: cargo-target-$CI_JOB_NAME
+        prefix: cargo-target-$CI_JOB_NAME-$CI_COMMIT_REF_SLUG
       paths:
         - target/
 
@@ -129,11 +131,11 @@ build-linux:
     - key: cargo-registry
       paths:
         - .cargo/registry/
-    # 镜像与检查作业不同，target 不能复用其他镜像编译的产物。
+    # 镜像与检查作业不同，target 不能复用其他镜像编译的产物。同样按分支分键。
     - key:
         files:
           - Cargo.lock
-        prefix: cargo-target-build-linux-bookworm
+        prefix: cargo-target-build-linux-bookworm-$CI_COMMIT_REF_SLUG
       paths:
         - target/
   needs:
