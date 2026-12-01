@@ -3360,7 +3360,7 @@ impl App {
         );
     }
 
-    /// Cover the selected span of the caret's row with a translucent highlight rectangle.
+    /// 用半透明矩形盖住选区归约后的目标行区间。
     fn draw_selection(
         &self,
         painter: &egui::Painter,
@@ -6449,18 +6449,43 @@ fn apply_pointer(
     }
 }
 
-/// The rectangle the canvas selection covers, when a selection exists.
+/// 节点里是否含有模板。
+///
+/// 模板是自带槽位的构造，行与字符不算。`Styled` 的槽位数也是 1，路径可以穿过它到达里面的节点，
+/// 但它只是给里面的节点加样式或偏移：微调过的字符包在里面仍然不是模板，微调过的分式包在里面
+/// 仍然是，所以顺着 `Styled` 往里看。
+fn holds_template(node: &mt_core::Node) -> bool {
+    match node {
+        mt_core::Node::Row(row) => row.iter().any(holds_template),
+        mt_core::Node::Styled(styled) => holds_template(&styled.body),
+        _ => node.slot_count() > 0,
+    }
+}
+
+/// 画布上选区覆盖的矩形，没有选区时为 `None`。
+///
+/// 矩形落在选区归约后的目标行上。区间里含模板（分式、矩阵、嵌套槽位）时，竖向取这一行
+/// 排版出的真实高度与深度，保证整块模板都在高亮之内，否则取字号推出的行高。
 fn selection_span(editor: &Editor, anchors: &[RowAnchor], origin: Pos2, size: f32) -> Option<Rect> {
-    let (start, end) = editor.selection()?;
-    let cursor = editor.cursor();
-    let anchor = anchors.iter().find(|anchor| anchor.path == cursor.path)?;
+    let (path, start, end) = editor.selection_target()?;
+    let anchor = anchors.iter().find(|anchor| anchor.path == path)?;
     let last = anchor.offsets.len().saturating_sub(1);
     let x0 = origin.x + (anchor.origin.0 + anchor.offsets[start.min(last)]) as f32;
     let x1 = origin.x + (anchor.origin.0 + anchor.offsets[end.min(last)]) as f32;
     let baseline = origin.y + anchor.origin.1 as f32;
+    let with_template = matches!(
+        editor.math().node_at(&path),
+        Some(mt_core::Node::Row(row))
+            if row.get(start..end).is_some_and(|nodes| nodes.iter().any(holds_template))
+    );
+    let (mut above, mut below) = (size * 0.85, size * 0.25);
+    if with_template {
+        above = above.max(anchor.height as f32);
+        below = below.max(anchor.depth as f32);
+    }
     Some(Rect::from_min_max(
-        Pos2::new(x0, baseline - size * 0.85),
-        Pos2::new(x1, baseline + size * 0.25),
+        Pos2::new(x0, baseline - above),
+        Pos2::new(x1, baseline + below),
     ))
 }
 
@@ -6491,8 +6516,8 @@ fn node_font(node: &mt_core::Node) -> Option<Font> {
 /// Font the style panel should highlight: the first selected node's when a selection exists,
 /// otherwise the font the next keystroke will use.
 fn current_font(editor: &Editor) -> Font {
-    if let Some((start, _)) = editor.selection() {
-        if let Some(mt_core::Node::Row(row)) = editor.math().node_at(&editor.cursor().path) {
+    if let Some((path, start, _)) = editor.selection_target() {
+        if let Some(mt_core::Node::Row(row)) = editor.math().node_at(&path) {
             if let Some(font) = row.get(start).and_then(node_font) {
                 return font;
             }
@@ -6503,8 +6528,8 @@ fn current_font(editor: &Editor) -> Font {
 
 /// The functional style the caret or the selection is in.
 fn current_style(editor: &Editor) -> Option<StyleItem> {
-    if let Some((start, _)) = editor.selection() {
-        if let Some(mt_core::Node::Row(row)) = editor.math().node_at(&editor.cursor().path) {
+    if let Some((path, start, _)) = editor.selection_target() {
+        if let Some(mt_core::Node::Row(row)) = editor.math().node_at(&path) {
             if let Some(item) = row.get(start).and_then(node_style) {
                 return Some(item);
             }
@@ -13386,5 +13411,399 @@ mod view_tests {
             label_center(&shapes, "重置微调").is_some(),
             "移除键位后只剩名称"
         );
+    }
+}
+
+#[cfg(test)]
+mod cross_slot_tests {
+    use super::test_support::{headless_app, key_event};
+    use super::*;
+    use mt_core::{Node, Path};
+
+    const SIZE: f32 = 18.0;
+    const NUDGE_STEP: i32 = 32;
+
+    fn shift() -> egui::Modifiers {
+        egui::Modifiers::SHIFT
+    }
+
+    fn anchors_of(editor: &Editor) -> Vec<RowAnchor> {
+        let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("font parses");
+        let style = LayoutStyle::display(f64::from(SIZE));
+        layout_with_anchors(editor.math(), &metrics, &style).1
+    }
+
+    fn anchor_at<'a>(anchors: &'a [RowAnchor], path: &Path) -> &'a RowAnchor {
+        anchors
+            .iter()
+            .find(|anchor| anchor.path == *path)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{path} is not anchored among {:?}",
+                    anchors
+                        .iter()
+                        .map(|a| a.path.to_string())
+                        .collect::<Vec<_>>()
+                )
+            })
+    }
+
+    /// 根行是 `x`、分式（分子 `ab`，分母 `cd`）、`y`，光标在分子行尾。
+    fn fraction_editor() -> Editor {
+        let mut editor = Editor::from_math(mt_tex::parse("x\\frac{ab}{cd}y").expect("parses"));
+        editor.set_cursor(Cursor {
+            path: Path::root().child(1).child(0),
+            index: 2,
+        });
+        editor
+    }
+
+    fn press(editor: &mut Editor, key: egui::Key, modifiers: egui::Modifiers) -> bool {
+        apply_editor_keys(editor, &[key_event(key, modifiers)], NUDGE_STEP)
+    }
+
+    #[test]
+    fn shift_down_and_up_grow_and_shrink_the_selection_across_a_fraction() {
+        let mut editor = fraction_editor();
+        press(&mut editor, egui::Key::ArrowDown, shift());
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        press(&mut editor, egui::Key::ArrowUp, shift());
+        assert_eq!(editor.selection(), None);
+    }
+
+    #[test]
+    fn the_plain_and_control_bindings_of_the_arrows_keep_their_meaning() {
+        let mut editor = fraction_editor();
+        press(&mut editor, egui::Key::ArrowDown, egui::Modifiers::NONE);
+        assert_eq!(editor.cursor().path, Path::root().child(1).child(1));
+        assert_eq!(editor.selection(), None, "a plain arrow clears the anchor");
+
+        let mut editor = fraction_editor();
+        press(&mut editor, egui::Key::ArrowDown, shift());
+        assert!(press(
+            &mut editor,
+            egui::Key::ArrowDown,
+            egui::Modifiers::COMMAND
+        ));
+        let Some(Node::Row(root)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        assert!(
+            matches!(&root[1], Node::Styled(styled) if styled.nudge.is_some()),
+            "Ctrl+Down nudges the selected fraction"
+        );
+    }
+
+    #[test]
+    fn the_highlight_covers_the_whole_tall_fraction() {
+        let mut editor = fraction_editor();
+        press(&mut editor, egui::Key::ArrowDown, shift());
+        let anchors = anchors_of(&editor);
+        let span = selection_span(&editor, &anchors, Pos2::ZERO, SIZE).expect("a span");
+        let root = anchor_at(&anchors, &Path::root());
+        assert!(span.width() > 0.0 && span.height() > 0.0);
+        let baseline = root.origin.1 as f32;
+        assert!(
+            span.top() <= baseline - root.height as f32 + 0.01,
+            "{span:?} {root:?}"
+        );
+        assert!(
+            span.bottom() >= baseline + root.depth as f32 - 0.01,
+            "{span:?} {root:?}"
+        );
+        let (left, right) = (
+            (root.origin.0 + root.offsets[1]) as f32,
+            (root.origin.0 + root.offsets[2]) as f32,
+        );
+        assert!((span.left() - left).abs() < 0.01 && (span.right() - right).abs() < 0.01);
+        assert!(
+            span.height() > SIZE * 1.1,
+            "taller than a line of text: {}",
+            span.height()
+        );
+    }
+
+    #[test]
+    fn an_in_row_selection_keeps_the_text_line_highlight() {
+        let mut editor = fraction_editor();
+        editor.set_cursor(Cursor {
+            path: Path::root(),
+            index: 2,
+        });
+        editor.extend_to(Cursor {
+            path: Path::root(),
+            index: 3,
+        });
+        let anchors = anchors_of(&editor);
+        let span = selection_span(&editor, &anchors, Pos2::ZERO, SIZE).expect("a span");
+        let root = anchor_at(&anchors, &Path::root());
+        let baseline = root.origin.1 as f32;
+        assert_eq!(span.top(), baseline - SIZE * 0.85);
+        assert_eq!(span.bottom(), baseline + SIZE * 0.25);
+    }
+
+    /// `x` 加一个分式加 `y`，在根行里选中 `start..end` 并用 Ctrl 加下方向键微调它。
+    fn nudged_in_row(start: usize, end: usize) -> Editor {
+        let mut editor = Editor::from_math(mt_tex::parse("x\\frac{ab}{cd}y").expect("parses"));
+        editor.set_cursor(Cursor {
+            path: Path::root(),
+            index: start,
+        });
+        editor.extend_to(Cursor {
+            path: Path::root(),
+            index: end,
+        });
+        assert!(press(
+            &mut editor,
+            egui::Key::ArrowDown,
+            egui::Modifiers::COMMAND
+        ));
+        assert_eq!(editor.selection(), Some((start, end)));
+        editor
+    }
+
+    #[test]
+    fn an_in_row_selection_of_a_nudged_character_keeps_the_text_line_highlight() {
+        let editor = nudged_in_row(0, 1);
+        let anchors = anchors_of(&editor);
+        let span = selection_span(&editor, &anchors, Pos2::ZERO, SIZE).expect("a span");
+        let root = anchor_at(&anchors, &Path::root());
+        let baseline = root.origin.1 as f32;
+        assert_eq!(span.top(), baseline - SIZE * 0.85);
+        assert_eq!(span.bottom(), baseline + SIZE * 0.25);
+    }
+
+    #[test]
+    fn the_highlight_of_a_nudged_fraction_still_covers_it() {
+        let editor = nudged_in_row(1, 2);
+        let anchors = anchors_of(&editor);
+        let span = selection_span(&editor, &anchors, Pos2::ZERO, SIZE).expect("a span");
+        let root = anchor_at(&anchors, &Path::root());
+        let baseline = root.origin.1 as f32;
+        assert!(span.top() <= baseline - root.height as f32 + 0.01);
+        assert!(span.bottom() >= baseline + root.depth as f32 - 0.01);
+    }
+
+    /// 某一行的第 `index` 个插入点在画布上的位置。
+    fn caret_point(anchors: &[RowAnchor], path: &Path, index: usize) -> Pos2 {
+        let anchor = anchor_at(anchors, path);
+        Pos2::new(
+            (anchor.origin.0 + anchor.offsets[index]) as f32,
+            anchor.origin.1 as f32,
+        )
+    }
+
+    #[test]
+    fn dragging_from_a_numerator_into_the_denominator_selects_the_fraction() {
+        let mut editor = fraction_editor();
+        let anchors = anchors_of(&editor);
+        let numerator = Path::root().child(1).child(0);
+        let denominator = Path::root().child(1).child(1);
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            caret_point(&anchors, &numerator, 1),
+            PointerPhase::Press,
+        );
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            caret_point(&anchors, &denominator, 2),
+            PointerPhase::Drag,
+        );
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        assert!(selection_span(&editor, &anchors, Pos2::ZERO, SIZE).is_some());
+
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            caret_point(&anchors, &numerator, 2),
+            PointerPhase::Drag,
+        );
+        assert_eq!(
+            editor.selection(),
+            Some((1, 2)),
+            "back inside the numerator"
+        );
+        assert_eq!(editor.selection_target().unwrap().0, numerator);
+    }
+
+    #[test]
+    fn a_cross_slot_selection_can_be_carried_to_the_small_bar() {
+        let mut editor = fraction_editor();
+        let anchors = anchors_of(&editor);
+        let numerator = Path::root().child(1).child(0);
+        let denominator = Path::root().child(1).child(1);
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            caret_point(&anchors, &numerator, 0),
+            PointerPhase::Press,
+        );
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            caret_point(&anchors, &denominator, 2),
+            PointerPhase::Drag,
+        );
+        let span = selection_span(&editor, &anchors, Pos2::ZERO, SIZE).expect("a span");
+        let carried = selection_at_press(&editor, &anchors, Pos2::ZERO, SIZE, span.center())
+            .expect("a press on the highlight carries the selection");
+        assert_eq!(mt_tex::to_latex(&carried), "\\frac{ab}{cd}");
+        assert!(
+            selection_at_press(
+                &editor,
+                &anchors,
+                Pos2::ZERO,
+                SIZE,
+                Pos2::new(9000.0, 9000.0)
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_drag_between_matrix_cells_highlights_the_whole_matrix() {
+        let mut editor = Editor::from_math(
+            mt_tex::parse("p\\begin{matrix}a&b\\\\c&d\\end{matrix}").expect("parses"),
+        );
+        let anchors = anchors_of(&editor);
+        let first = Path::root().child(1).child(0);
+        let last = Path::root().child(1).child(3);
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            caret_point(&anchors, &first, 0),
+            PointerPhase::Press,
+        );
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            caret_point(&anchors, &last, 1),
+            PointerPhase::Drag,
+        );
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        let span = selection_span(&editor, &anchors, Pos2::ZERO, SIZE).expect("a span");
+        let root = anchor_at(&anchors, &Path::root());
+        assert!(span.width() > 0.0);
+        assert!(span.top() <= root.origin.1 as f32 - root.height as f32 + 0.01);
+        assert!(span.bottom() >= root.origin.1 as f32 + root.depth as f32 - 0.01);
+        // 两行单元格的内容都在高亮之内。
+        for cell in 0..4 {
+            let path = Path::root().child(1).child(cell);
+            assert!(span.contains(caret_point(&anchors, &path, 0) + egui::vec2(0.5, 0.0)));
+        }
+    }
+
+    #[test]
+    fn a_drag_between_nested_slots_highlights_the_row_that_holds_both() {
+        let mut editor =
+            Editor::from_math(mt_tex::parse("\\frac{a\\frac{bb}{cc}}{dd}").expect("parses"));
+        let anchors = anchors_of(&editor);
+        let outer_numerator = Path::root().child(0).child(0);
+        let inner_numerator = outer_numerator.child(1).child(0);
+        let outer_denominator = Path::root().child(0).child(1);
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            caret_point(&anchors, &inner_numerator, 0),
+            PointerPhase::Press,
+        );
+        let inner_denominator = outer_numerator.child(1).child(1);
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            caret_point(&anchors, &inner_denominator, 1),
+            PointerPhase::Drag,
+        );
+        assert_eq!(
+            editor.selection_target(),
+            Some((outer_numerator.clone(), 1, 2))
+        );
+        let span = selection_span(&editor, &anchors, Pos2::ZERO, SIZE).expect("a span");
+        let row = anchor_at(&anchors, &outer_numerator);
+        assert!(span.top() <= row.origin.1 as f32 - row.height as f32 + 0.01);
+        assert!(span.bottom() >= row.origin.1 as f32 + row.depth as f32 - 0.01);
+
+        apply_pointer(
+            &mut editor,
+            &anchors,
+            Pos2::ZERO,
+            caret_point(&anchors, &outer_denominator, 1),
+            PointerPhase::Drag,
+        );
+        assert_eq!(editor.selection_target(), Some((Path::root(), 0, 1)));
+        assert!(selection_span(&editor, &anchors, Pos2::ZERO, SIZE).is_some());
+    }
+
+    fn selected_app() -> App {
+        let mut app = headless_app();
+        app.editor = fraction_editor();
+        press(&mut app.editor, egui::Key::ArrowDown, shift());
+        app.dirty = false;
+        app
+    }
+
+    #[test]
+    fn copying_a_cross_slot_selection_takes_the_whole_template() {
+        let mut app = selected_app();
+        let copied = std::cell::RefCell::new(String::new());
+        app.copy_to(|math| {
+            *copied.borrow_mut() = mt_tex::to_latex(math);
+            Ok(())
+        });
+        assert_eq!(*copied.borrow(), "\\frac{ab}{cd}");
+        assert!(!app.dirty);
+    }
+
+    #[test]
+    fn cutting_a_cross_slot_selection_leaves_the_text_around_it() {
+        let mut app = selected_app();
+        let cut = std::cell::RefCell::new(String::new());
+        app.cut_to(|math| {
+            *cut.borrow_mut() = mt_tex::to_latex(math);
+            Ok(())
+        });
+        assert_eq!(*cut.borrow(), "\\frac{ab}{cd}");
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "xy");
+        assert!(app.dirty);
+        assert!(app.editor.undo());
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "x\\frac{ab}{cd}y");
+        assert!(app.editor.redo());
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "xy");
+    }
+
+    #[test]
+    fn clearing_a_cross_slot_selection_deletes_it_without_the_clipboard() {
+        let mut app = selected_app();
+        app.clear();
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "xy");
+        assert!(app.dirty);
+    }
+
+    #[test]
+    fn the_style_size_and_nudge_commands_act_on_a_cross_slot_selection() {
+        let mut app = selected_app();
+        app.apply_style_item(StyleItem::VectorMatrix);
+        assert!(app.dirty, "a selection makes the style a document change");
+        assert_eq!(current_font(&app.editor), Font::Bold);
+        assert!(apply_font_choice(&mut app.editor, Font::Upright));
+        assert_eq!(current_font(&app.editor), Font::Upright);
+        assert!(apply_style_choice(&mut app.editor, MathStyle::Script));
+
+        app.dirty = false;
+        assert!(app.editor.nudge_selection(4, 2));
+        app.reset_nudge_selection();
+        assert!(app.dirty);
+        assert!(app.editor.selection().is_some(), "the selection survives");
     }
 }

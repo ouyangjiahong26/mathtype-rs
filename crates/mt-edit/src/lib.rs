@@ -555,6 +555,16 @@ pub enum OneShot {
     User2,
 }
 
+/// 归约到一行之内的选区，见 [`Editor::selection_target`]。
+struct Reduced {
+    /// 目标行的路径。
+    path: Path,
+    start: usize,
+    end: usize,
+    /// 光标是否在锚点之后。
+    forward: bool,
+}
+
 /// What the fence alignment command acts on.
 enum FenceTarget {
     /// A fence template node.
@@ -705,17 +715,97 @@ impl Editor {
         }
     }
 
-    /// Selected index range inside the caret's row, when a selection exists.
+    /// 选区在目标行内的下标区间，没有选区时为 `None`。
+    ///
+    /// 目标行由 [`Editor::selection_target`] 给出。锚点与光标在同一行时就是这一行内的区间，
+    /// 跨槽位时是最近公共祖先行里覆盖两端的区间，见 [`Editor::selection_target`]。
     pub fn selection(&self) -> Option<(usize, usize)> {
+        self.selection_target().map(|(_, start, end)| (start, end))
+    }
+
+    /// 选区归约后的目标：所在行的路径，以及该行内的半开区间 `start..end`。
+    ///
+    /// 编辑器保留真实的锚点与光标，继续拖动或回缩时端点按原样还原。选区本身按下面的规则
+    /// 归约成一段连续的节点。
+    ///
+    /// 锚点与光标在同一行时，目标行就是这一行，区间是两个下标之间的部分。路径不同时，
+    /// 取两条路径的最近公共祖先行为目标行，把每个端点映射到该行内：端点就在目标行里时取
+    /// 它的下标，端点在目标行某个子节点之内时取整个子节点。区间覆盖两端映射的并集，所以
+    /// 跨越某个模板的选区总是把这个模板整块选中，不会选到半截模板。
+    ///
+    /// 删除、剪切、复制、样式、字号、微调、重置微调、替换模板与包裹模板，以及键入、粘贴、
+    /// 插入模板等替换选区的操作，都作用在这个归约后的区间上。删除与剪切之后光标落在目标行
+    /// 的区间起点，选区消失。样式、字号与微调写到区间内每个节点上，区间内的模板整体受影响。
+    /// 复制得到的公式以区间内的节点为主体。这些操作各自是一步撤销，撤销与重做同时还原锚点与光标。
+    /// 样式、字号与微调之后选区保持不变，跨槽位的锚点与光标收到目标行的区间两端。
+    pub fn selection_target(&self) -> Option<(Path, usize, usize)> {
+        self.reduced_selection()
+            .map(|reduced| (reduced.path, reduced.start, reduced.end))
+    }
+
+    fn reduced_selection(&self) -> Option<Reduced> {
         let anchor = self.anchor.as_ref()?;
-        if anchor.path != self.cursor.path {
-            return None;
+        let cursor = &self.cursor;
+        if anchor.path == cursor.path {
+            let (start, end) = (
+                anchor.index.min(cursor.index),
+                anchor.index.max(cursor.index),
+            );
+            return (start != end).then(|| Reduced {
+                path: cursor.path.clone(),
+                start,
+                end,
+                forward: cursor.index > anchor.index,
+            });
         }
-        let (start, end) = (
-            anchor.index.min(self.cursor.index),
-            anchor.index.max(self.cursor.index),
-        );
-        (start != end).then_some((start, end))
+        let (a, b) = (anchor.path.as_slice(), cursor.path.as_slice());
+        let mut depth = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        let (path, row) = loop {
+            let path: Path = a[..depth].iter().copied().collect();
+            if let Some(Node::Row(row)) = self.math.node_at(&path) {
+                break (path, row);
+            }
+            depth = depth.checked_sub(1)?;
+        };
+        let bounds = |end: &Cursor| -> Option<(usize, usize)> {
+            match end.path.as_slice().get(depth) {
+                None => (end.index <= row.len()).then_some((end.index, end.index)),
+                Some(&child) => (child < row.len()).then_some((child, child + 1)),
+            }
+        };
+        let (a, b) = (bounds(anchor)?, bounds(cursor)?);
+        Some(Reduced {
+            path,
+            start: a.0.min(b.0),
+            end: a.1.max(b.1),
+            forward: b >= a,
+        })
+    }
+
+    /// 修改了选区内的节点之后，把跨路径的锚点与光标收到目标行的区间两端。
+    ///
+    /// 样式与微调会把节点包进新的外层，原先指向模板内部槽位的路径随之失效。收到目标行里
+    /// 的端点仍然是良构的位置，选区保持不变，方向也保持。同一行内的选区原样不动。
+    fn settle_selection(&mut self, reduced: &Reduced) {
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|anchor| anchor.path != self.cursor.path)
+        {
+            let (from, to) = if reduced.forward {
+                (reduced.start, reduced.end)
+            } else {
+                (reduced.end, reduced.start)
+            };
+            self.anchor = Some(Cursor {
+                path: reduced.path.clone(),
+                index: from,
+            });
+            self.cursor = Cursor {
+                path: reduced.path.clone(),
+                index: to,
+            };
+        }
     }
 
     /// Drop the selection anchor.
@@ -769,8 +859,8 @@ impl Editor {
 
     /// The selected items as an equation of their own, for the commands that act on a selection.
     pub fn selected_math(&self) -> Option<Math> {
-        let (start, end) = self.selection()?;
-        let Some(Node::Row(row)) = self.math.node_at(&self.cursor.path) else {
+        let (path, start, end) = self.selection_target()?;
+        let Some(Node::Row(row)) = self.math.node_at(&path) else {
             return None;
         };
         Some(Math {
@@ -1104,11 +1194,11 @@ impl Editor {
 
     /// Path of the template a replacement should target, if any.
     fn template_to_replace(&self) -> Option<Path> {
-        if let Some((start, end)) = self.selection() {
+        if let Some((row, start, end)) = self.selection_target() {
             if end != start + 1 {
                 return None;
             }
-            let path = self.cursor.path.child(start);
+            let path = row.child(start);
             return self
                 .math
                 .node_at(&path)
@@ -1124,22 +1214,21 @@ impl Editor {
 
     /// Typing that replaces the selection, returning the removed nodes.
     fn take_selection(&mut self) -> Option<Vec<Node>> {
-        let (start, end) = self.selection()?;
-        let path = self.cursor.path.clone();
+        let (path, start, end) = self.selection_target()?;
         let removed = match self.math.node_at_mut(&path) {
             Some(Node::Row(row)) => row.drain(start..end).collect::<Vec<_>>(),
             _ => return None,
         };
-        self.cursor = self.cursor.at(start);
+        self.cursor = Cursor { path, index: start };
         self.anchor = None;
         Some(removed)
     }
 
     fn delete_selection_in_place(&mut self) {
-        if let Some((start, end)) = self.selection() {
-            if let Some(Node::Row(row)) = self.math.node_at_mut(&self.cursor.path) {
+        if let Some((path, start, end)) = self.selection_target() {
+            if let Some(Node::Row(row)) = self.math.node_at_mut(&path) {
                 row.drain(start..end);
-                self.cursor.index = start;
+                self.cursor = Cursor { path, index: start };
             }
             self.anchor = None;
         }
@@ -1233,12 +1322,13 @@ impl Editor {
         self.step_left();
     }
 
-    /// Move one position left, keeping the selection anchor.
+    /// 光标左移一个位置并保留选区锚点。
     ///
-    /// A template counts as one item: extending the selection across it selects it whole rather
-    /// than stepping into one of its slots, so the selection stays in the caret's row.
+    /// 模板算一项：越过它时整块选中，不进入它的槽位。光标在槽位行首时越出槽位，落在槽位所属
+    /// 模板左侧，锚点留在原处，选区按 [`Editor::selection_target`] 归约成覆盖该模板的区间。
     pub fn extend_left(&mut self) {
         if self.cursor.index == 0 {
+            self.extend_out_of_slot(true);
             return;
         }
         let before = self.cursor.clone();
@@ -1246,10 +1336,11 @@ impl Editor {
         self.anchor.get_or_insert(before);
     }
 
-    /// Move one position right, keeping the selection anchor.
+    /// 光标右移一个位置并保留选区锚点。光标在槽位行尾时越出槽位，落在所属模板右侧。
     pub fn extend_right(&mut self) {
         let len = self.row().map_or(0, Row::len);
         if self.cursor.index >= len {
+            self.extend_out_of_slot(false);
             return;
         }
         let before = self.cursor.clone();
@@ -1257,13 +1348,10 @@ impl Editor {
         self.anchor.get_or_insert(before);
     }
 
-    /// Skip to the start of the previous word, keeping the selection anchor.
-    ///
-    /// At the start of the caret's row there is no word left to select: the command leaves the
-    /// slot like the plain skip does, and the selection cannot follow into another row.
+    /// 光标跳到上一个词的词首并保留选区锚点。光标在行首时越出槽位，同 [`Editor::extend_left`]。
     pub fn extend_word_left(&mut self) {
         if self.cursor.index == 0 {
-            self.move_word_left();
+            self.extend_out_of_slot(true);
             return;
         }
         let before = self.cursor.clone();
@@ -1271,17 +1359,54 @@ impl Editor {
         self.anchor.get_or_insert(before);
     }
 
-    /// Skip to the end of the next word, keeping the selection anchor.
-    ///
-    /// At the end of the caret's row the command leaves the slot like the plain skip does.
+    /// 光标跳到下一个词的词尾并保留选区锚点。光标在行尾时越出槽位，同 [`Editor::extend_right`]。
     pub fn extend_word_right(&mut self) {
         let len = self.row().map_or(0, Row::len);
         if self.cursor.index >= len {
-            self.move_word_right();
+            self.extend_out_of_slot(false);
             return;
         }
         let before = self.cursor.clone();
         self.step_word_right();
+        self.anchor.get_or_insert(before);
+    }
+
+    /// 垂直扩选：光标移到相邻槽位并保留选区锚点，没有锚点时以移动前的光标为锚点。
+    ///
+    /// 选区按 [`Editor::selection_target`] 归约，所以从分子扩到分母选中整个分式。光标回到
+    /// 锚点所在的槽位时回到锚点的位置，选区随之收缩为空。光标没有可去的相邻槽位时什么也不做。
+    pub fn extend_vertical(&mut self, up: bool) {
+        let before = self.cursor.clone();
+        self.step_vertical(up);
+        if self.cursor == before {
+            return;
+        }
+        let anchor = self.anchor.get_or_insert(before);
+        if anchor.path == self.cursor.path {
+            self.cursor.index = anchor.index;
+        }
+    }
+
+    /// 光标越出当前槽位，落在所属模板的左侧或右侧，同时保留选区锚点。
+    ///
+    /// 光标所在行的祖先里最近的一行是模板所在的行，光标落在这一行里该模板之前或之后。
+    /// 已在最外层行时什么也不做。
+    fn extend_out_of_slot(&mut self, left: bool) {
+        let mut path = self.cursor.path.clone();
+        let (row, child) = loop {
+            let Some((parent, child)) = path.split_last() else {
+                return;
+            };
+            if matches!(self.math.node_at(&parent), Some(Node::Row(_))) {
+                break (parent, child);
+            }
+            path = parent;
+        };
+        let before = self.cursor.clone();
+        self.cursor = Cursor {
+            path: row,
+            index: if left { child } else { child + 1 },
+        };
         self.anchor.get_or_insert(before);
     }
 
@@ -1478,6 +1603,11 @@ impl Editor {
     /// Move between the stacked parts of the construct the caret is inside.
     pub fn move_vertical(&mut self, up: bool) {
         self.anchor = None;
+        self.step_vertical(up);
+    }
+
+    /// 在所处模板的堆叠部分之间移动光标，不动选区锚点。
+    fn step_vertical(&mut self, up: bool) {
         let Some((parent_path, slot)) = self.cursor.path.split_last() else {
             return;
         };
@@ -1630,16 +1760,17 @@ impl Editor {
             // position gives it, so a character in a script moves from the script size.
             None => Size::Delta(delta),
         });
-        let Some((start, end)) = self.selection() else {
+        let Some(selection) = self.reduced_selection() else {
             return;
         };
         self.push_undo();
-        let path = self.cursor.path.clone();
-        if let Some(Node::Row(row)) = self.math.node_at_mut(&path) {
+        let (start, end) = (selection.start, selection.end);
+        if let Some(Node::Row(row)) = self.math.node_at_mut(&selection.path) {
             for node in row.iter_mut().take(end).skip(start) {
                 change_size(node, delta);
             }
         }
+        self.settle_selection(&selection);
     }
 
     /// Drop the recorded size on the selection, returning it to its class.
@@ -1658,15 +1789,16 @@ impl Editor {
         if dx == 0 && dy == 0 {
             return false;
         }
-        let Some((start, end)) = self.selection() else {
+        let Some(selection) = self.reduced_selection() else {
             return false;
         };
         self.push_undo();
-        let path = self.cursor.path.clone();
-        if let Some(Node::Row(row)) = self.math.node_at_mut(&path) {
+        let (start, end) = (selection.start, selection.end);
+        if let Some(Node::Row(row)) = self.math.node_at_mut(&selection.path) {
             for node in row.iter_mut().take(end).skip(start) {
                 nudge_node(node, dx, dy);
             }
+            self.settle_selection(&selection);
             true
         } else {
             self.pop_undo();
@@ -1679,10 +1811,11 @@ impl Editor {
     /// A wrapper that carried only the offset is removed, so the item reads as it did before it
     /// was nudged. Returns whether anything changed.
     pub fn reset_nudge(&mut self) -> bool {
-        let Some((start, end)) = self.selection() else {
+        let Some(selection) = self.reduced_selection() else {
             return false;
         };
-        let path = self.cursor.path.clone();
+        let (start, end) = (selection.start, selection.end);
+        let path = selection.path.clone();
         let Some(Node::Row(row)) = self.math.node_at(&path) else {
             return false;
         };
@@ -1698,21 +1831,23 @@ impl Editor {
                 clear_nudge(node);
             }
         }
+        self.settle_selection(&selection);
         true
     }
 
     /// Apply one change to every selected node.
     fn restyle_selection(&mut self, change: impl Fn(Restyle) -> Restyle) {
-        let Some((start, end)) = self.selection() else {
+        let Some(selection) = self.reduced_selection() else {
             return;
         };
         self.push_undo();
-        let path = self.cursor.path.clone();
-        if let Some(Node::Row(row)) = self.math.node_at_mut(&path) {
+        let (start, end) = (selection.start, selection.end);
+        if let Some(Node::Row(row)) = self.math.node_at_mut(&selection.path) {
             for node in row.iter_mut().take(end).skip(start) {
                 restyle(node, change(Restyle::default()));
             }
         }
+        self.settle_selection(&selection);
     }
 
     // ---- table formatting --------------------------------------------------------------
@@ -2187,11 +2322,11 @@ impl Editor {
 
     /// The selected item, when the selection is exactly one fence or one delimited table.
     fn selected_fence_target(&self) -> Option<FenceTarget> {
-        let (start, end) = self.selection()?;
+        let (row, start, end) = self.selection_target()?;
         if end != start + 1 {
             return None;
         }
-        let path = self.cursor.path.child(start);
+        let path = row.child(start);
         match self.math.node_at(&path) {
             Some(Node::Fence(_)) => Some(FenceTarget::Fence(path)),
             Some(Node::Matrix(matrix)) if matrix.delims.is_some() => {
@@ -5033,23 +5168,20 @@ mod keyboard_tests {
         let numerator = Path::root().child(0).child(0);
         assert_eq!(editor.cursor().path, numerator);
 
-        // The row end crosses out of the slot like the plain skip; a selection cannot follow
-        // into another row.
-        let mut plain = editor.clone();
-        plain.move_word_right();
+        // 行尾越出槽位，落在分式右侧，选区覆盖整个分式。
         editor.extend_word_right();
-        assert_eq!(editor.cursor(), plain.cursor());
-        assert_eq!(editor.selection(), None);
+        assert_eq!(editor.cursor().path, Path::root());
+        assert_eq!(editor.cursor().index, 1);
+        assert_eq!(editor.selection_target(), Some((Path::root(), 0, 1)));
 
+        editor.clear_selection();
         editor.set_cursor(Cursor {
             path: numerator,
             index: 0,
         });
-        let mut plain = editor.clone();
-        plain.move_word_left();
         editor.extend_word_left();
-        assert_eq!(editor.cursor(), plain.cursor());
-        assert_eq!(editor.selection(), None);
+        assert_eq!(editor.cursor(), &Cursor::start());
+        assert_eq!(editor.selection_target(), Some((Path::root(), 0, 1)));
     }
 
     #[test]
@@ -5280,5 +5412,501 @@ mod keyboard_tests {
             &row[1],
             Node::Char(character) if character.style_ref.is_none()
         ));
+    }
+}
+
+#[cfg(test)]
+mod cross_slot_tests {
+    use super::*;
+
+    fn type_str(editor: &mut Editor, text: &str) {
+        for ch in text.chars() {
+            editor.insert_char(ch);
+        }
+    }
+
+    /// 根行里依次是 `x`、分式（分子 `ab`，分母 `cd`）、`y`，光标在分子行尾。
+    fn fraction_between_letters() -> Editor {
+        let mut editor = Editor::new();
+        editor.insert_char('x');
+        editor.insert_template(Template::Fraction);
+        type_str(&mut editor, "ab");
+        editor.move_vertical(false);
+        type_str(&mut editor, "cd");
+        editor.set_cursor(Cursor {
+            path: Path::root(),
+            index: 2,
+        });
+        editor.insert_char('y');
+        editor.set_cursor(Cursor {
+            path: Path::root().child(1).child(0),
+            index: 2,
+        });
+        editor
+    }
+
+    fn root_len(editor: &Editor) -> usize {
+        editor.row_len(&Path::root())
+    }
+
+    fn selected_nodes(editor: &Editor) -> Vec<Node> {
+        match editor.selected_math().map(|math| math.body) {
+            Some(Node::Row(row)) => row,
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn shift_down_from_the_numerator_selects_the_whole_fraction() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        assert_eq!(editor.cursor().path, Path::root().child(1).child(1));
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        assert_eq!(editor.selection(), Some((1, 2)));
+        let nodes = selected_nodes(&editor);
+        assert_eq!(nodes.len(), 1);
+        assert!(matches!(nodes[0], Node::Frac(_)));
+    }
+
+    #[test]
+    fn shift_up_returns_to_the_anchor_and_shrinks_the_selection() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        assert!(editor.selection().is_some());
+        editor.extend_vertical(true);
+        assert_eq!(editor.cursor().path, Path::root().child(1).child(0));
+        assert_eq!(editor.cursor().index, 2, "back at the anchor");
+        assert_eq!(editor.selection(), None);
+        assert_eq!(editor.selected_math(), None);
+    }
+
+    #[test]
+    fn shift_up_from_the_denominator_selects_the_whole_fraction() {
+        let mut editor = fraction_between_letters();
+        editor.move_vertical(false);
+        editor.extend_vertical(true);
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        editor.extend_vertical(false);
+        assert_eq!(editor.selection(), None);
+    }
+
+    #[test]
+    fn extending_vertically_without_a_neighbour_slot_changes_nothing() {
+        let mut editor = Editor::new();
+        type_str(&mut editor, "ab");
+        editor.extend_vertical(false);
+        editor.extend_vertical(true);
+        assert_eq!(editor.selection(), None);
+        assert_eq!(editor.cursor().index, 2);
+    }
+
+    #[test]
+    fn extending_vertically_keeps_an_existing_in_row_anchor() {
+        let mut editor = fraction_between_letters();
+        editor.set_cursor(Cursor {
+            path: Path::root().child(1).child(0),
+            index: 0,
+        });
+        editor.extend_right();
+        assert_eq!(editor.selection(), Some((0, 1)));
+        editor.extend_vertical(false);
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        editor.extend_vertical(true);
+        assert_eq!(
+            editor.selection(),
+            None,
+            "the move back lands on the anchor"
+        );
+    }
+
+    #[test]
+    fn horizontal_extension_leaves_the_slot_and_selects_the_template() {
+        let mut editor = fraction_between_letters();
+        editor.extend_right();
+        assert_eq!(
+            editor.cursor(),
+            &Cursor {
+                path: Path::root(),
+                index: 2
+            }
+        );
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        editor.extend_right();
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 3)));
+
+        let mut editor = fraction_between_letters();
+        editor.set_cursor(Cursor {
+            path: Path::root().child(1).child(1),
+            index: 0,
+        });
+        editor.extend_left();
+        assert_eq!(
+            editor.cursor(),
+            &Cursor {
+                path: Path::root(),
+                index: 1
+            }
+        );
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        editor.extend_left();
+        assert_eq!(editor.selection_target(), Some((Path::root(), 0, 2)));
+    }
+
+    #[test]
+    fn the_root_row_has_no_slot_to_leave() {
+        let mut editor = Editor::new();
+        type_str(&mut editor, "ab");
+        editor.set_cursor(Cursor::start());
+        editor.extend_left();
+        assert_eq!(editor.selection(), None);
+        editor.set_cursor(Cursor {
+            path: Path::root(),
+            index: 2,
+        });
+        editor.extend_right();
+        assert_eq!(editor.selection(), None);
+    }
+
+    #[test]
+    fn dragging_across_slots_keeps_the_true_endpoints_and_follows_them_back() {
+        let mut editor = fraction_between_letters();
+        let numerator = Path::root().child(1).child(0);
+        let denominator = Path::root().child(1).child(1);
+        editor.set_cursor(Cursor {
+            path: numerator.clone(),
+            index: 1,
+        });
+        editor.extend_to(Cursor {
+            path: denominator,
+            index: 1,
+        });
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        editor.extend_to(Cursor {
+            path: numerator.clone(),
+            index: 2,
+        });
+        assert_eq!(
+            editor.selection(),
+            Some((1, 2)),
+            "inside the numerator again"
+        );
+        assert_eq!(editor.selection_target(), Some((numerator, 1, 2)));
+        editor.extend_to(Cursor {
+            path: Path::root(),
+            index: 3,
+        });
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 3)));
+    }
+
+    #[test]
+    fn a_drag_between_two_cells_selects_the_whole_matrix() {
+        let mut editor = Editor::new();
+        editor.insert_char('p');
+        editor.insert_template(Template::Matrix {
+            rows: 2,
+            cols: 2,
+            kind: MatrixKind::Matrix,
+            delims: None,
+        });
+        let cell = |index: usize| Path::root().child(1).child(index);
+        editor.set_cursor(Cursor {
+            path: cell(0),
+            index: 0,
+        });
+        editor.extend_to(Cursor {
+            path: cell(3),
+            index: 0,
+        });
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        let nodes = selected_nodes(&editor);
+        assert!(matches!(nodes[..], [Node::Matrix(_)]));
+
+        editor.set_cursor(Cursor {
+            path: cell(1),
+            index: 0,
+        });
+        editor.extend_to(Cursor {
+            path: cell(2),
+            index: 0,
+        });
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+
+        editor.set_cursor(Cursor {
+            path: cell(0),
+            index: 0,
+        });
+        editor.extend_vertical(false);
+        assert_eq!(editor.cursor().path, cell(2));
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        editor.extend_vertical(true);
+        assert_eq!(editor.selection(), None);
+    }
+
+    /// 根行里是一个外层分式，分子里有 `a` 和一个内层分式（分子 `b`，分母 `c`），分母是 `d`。
+    fn nested_fractions() -> Editor {
+        let mut editor = Editor::new();
+        editor.insert_template(Template::Fraction);
+        editor.insert_char('a');
+        editor.insert_template(Template::Fraction);
+        editor.insert_char('b');
+        editor.move_vertical(false);
+        editor.insert_char('c');
+        editor.set_cursor(Cursor {
+            path: Path::root().child(0).child(1),
+            index: 0,
+        });
+        editor.insert_char('d');
+        editor
+    }
+
+    #[test]
+    fn a_drag_between_nested_slots_lifts_to_the_nearest_common_row() {
+        let mut editor = nested_fractions();
+        let outer_numerator = Path::root().child(0).child(0);
+        let inner_numerator = outer_numerator.child(1).child(0);
+        let inner_denominator = outer_numerator.child(1).child(1);
+        let outer_denominator = Path::root().child(0).child(1);
+
+        editor.set_cursor(Cursor {
+            path: inner_numerator.clone(),
+            index: 0,
+        });
+        editor.extend_to(Cursor {
+            path: inner_denominator,
+            index: 1,
+        });
+        assert_eq!(
+            editor.selection_target(),
+            Some((outer_numerator.clone(), 1, 2)),
+            "the inner fraction, not half of it"
+        );
+
+        editor.extend_to(Cursor {
+            path: outer_numerator.clone(),
+            index: 0,
+        });
+        assert_eq!(
+            editor.selection_target(),
+            Some((outer_numerator, 0, 2)),
+            "the endpoint inside the inner fraction counts the whole fraction"
+        );
+
+        editor.extend_to(Cursor {
+            path: outer_denominator,
+            index: 0,
+        });
+        assert_eq!(
+            editor.selection_target(),
+            Some((Path::root(), 0, 1)),
+            "the outer fraction"
+        );
+
+        editor.extend_to(Cursor {
+            path: inner_numerator,
+            index: 0,
+        });
+        assert_eq!(editor.selection(), None, "back at the anchor");
+    }
+
+    #[test]
+    fn a_stale_anchor_selects_nothing() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        editor.anchor = Some(Cursor {
+            path: Path::root().child(7).child(0),
+            index: 0,
+        });
+        assert_eq!(editor.selection(), None);
+        assert!(!editor.delete_selection());
+    }
+
+    #[test]
+    fn deleting_a_cross_slot_selection_removes_the_whole_template() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        assert!(editor.delete_selection());
+        assert_eq!(root_len(&editor), 2);
+        assert_eq!(
+            editor.cursor(),
+            &Cursor {
+                path: Path::root(),
+                index: 1
+            }
+        );
+        assert_eq!(editor.selection(), None);
+    }
+
+    #[test]
+    fn backspace_delete_and_typing_replace_a_cross_slot_selection() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        assert!(editor.backspace());
+        assert_eq!(root_len(&editor), 2);
+
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        assert!(editor.delete());
+        assert_eq!(root_len(&editor), 2);
+
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        editor.insert_char('z');
+        assert_eq!(root_len(&editor), 3);
+        assert_eq!(editor.cursor().index, 2);
+        assert_eq!(editor.selection(), None);
+    }
+
+    #[test]
+    fn pasting_over_a_cross_slot_selection_replaces_the_template() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        let clip = Math::new(Node::row([Node::variable('q'), Node::variable('r')]));
+        assert!(editor.insert_math(&clip));
+        assert_eq!(root_len(&editor), 4);
+        assert_eq!(editor.cursor().index, 3);
+    }
+
+    #[test]
+    fn wrapping_a_cross_slot_selection_puts_the_whole_template_into_the_new_one() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        editor.wrap_with(Template::SquareRoot);
+        assert_eq!(root_len(&editor), 3);
+        let Some(Node::Sqrt(sqrt)) = editor.math().node_at(&Path::root().child(1)) else {
+            panic!("expected a radical");
+        };
+        let Node::Row(radicand) = &sqrt.radicand else {
+            panic!("expected a row");
+        };
+        assert!(matches!(radicand[..], [Node::Frac(_)]));
+    }
+
+    #[test]
+    fn replacing_the_template_of_a_cross_slot_selection_works() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        assert!(editor.replace_template(Template::SmallFraction));
+    }
+
+    #[test]
+    fn restyling_a_cross_slot_selection_reaches_the_whole_template() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        editor.apply_font(Font::Bold);
+        let Some(Node::Row(root)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        let mut faces = Vec::new();
+        root[1].walk(&mut |node| {
+            if let Node::Char(Char { font, .. }) = node {
+                faces.push(*font);
+            }
+        });
+        assert_eq!(faces, [Font::Bold; 4], "numerator and denominator both");
+        assert_eq!(
+            root[0],
+            Node::variable('x').clone(),
+            "the letters outside stay as typed"
+        );
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+    }
+
+    #[test]
+    fn sizing_a_cross_slot_selection_keeps_it_selected() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        editor.adjust_size(2.0);
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        let Some(Node::Row(root)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        assert!(matches!(&root[1], Node::Styled(styled) if styled.size.is_some()));
+        editor.apply_size(14.0);
+        editor.reset_size();
+        assert_eq!(editor.selection(), Some((1, 2)));
+    }
+
+    #[test]
+    fn nudging_a_cross_slot_selection_moves_the_whole_template_and_resets() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        assert!(editor.nudge_selection(3, -2));
+        let Some(Node::Row(root)) = editor.math().node_at(&Path::root()) else {
+            panic!("expected a row");
+        };
+        assert!(
+            matches!(&root[1], Node::Styled(styled) if styled.nudge == Some(Nudge { dx: 3, dy: -2 }))
+        );
+        assert!(!matches!(&root[0], Node::Styled(_)));
+        assert!(!matches!(&root[2], Node::Styled(_)));
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        assert!(
+            editor.nudge_selection(1, 0),
+            "a second nudge adds to the first"
+        );
+        assert!(editor.reset_nudge());
+        assert!(matches!(
+            editor.math().node_at(&Path::root().child(1)),
+            Some(Node::Frac(_))
+        ));
+        assert!(!editor.reset_nudge());
+    }
+
+    #[test]
+    fn undo_and_redo_restore_a_cross_slot_selection_and_its_edit() {
+        let mut editor = fraction_between_letters();
+        editor.extend_vertical(false);
+        let before = editor.math().clone();
+        assert!(editor.delete_selection());
+        assert!(editor.undo());
+        assert_eq!(editor.math(), &before);
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+        assert!(editor.redo());
+        assert_eq!(root_len(&editor), 2);
+
+        assert!(editor.undo());
+        assert!(editor.nudge_selection(1, 1));
+        assert!(editor.undo());
+        assert_eq!(editor.math(), &before);
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 2)));
+    }
+
+    #[test]
+    fn an_in_row_selection_behaves_as_before() {
+        let mut editor = Editor::new();
+        type_str(&mut editor, "abc");
+        editor.set_cursor(Cursor {
+            path: Path::root(),
+            index: 1,
+        });
+        editor.extend_right();
+        editor.extend_right();
+        assert_eq!(editor.selection(), Some((1, 3)));
+        assert_eq!(editor.selection_target(), Some((Path::root(), 1, 3)));
+        assert_eq!(selected_nodes(&editor).len(), 2);
+        assert!(editor.delete_selection());
+        assert_eq!(root_len(&editor), 1);
+        assert_eq!(editor.cursor().index, 1);
+    }
+
+    #[test]
+    fn an_in_slot_selection_stays_inside_its_slot() {
+        let mut editor = fraction_between_letters();
+        let numerator = Path::root().child(1).child(0);
+        editor.set_cursor(Cursor {
+            path: numerator.clone(),
+            index: 0,
+        });
+        editor.extend_right();
+        assert_eq!(editor.selection_target(), Some((numerator.clone(), 0, 1)));
+        assert!(editor.delete_selection());
+        assert_eq!(
+            editor.cursor(),
+            &Cursor {
+                path: numerator,
+                index: 0
+            }
+        );
+        assert_eq!(root_len(&editor), 3);
     }
 }
