@@ -1049,9 +1049,19 @@ struct App {
     /// Which category tab is showing, as an index into `category_palettes` (Algebra through
     /// Geometry); the default is Trig, a middle tab, so both neighbours are visible.
     category: usize,
-    /// Display zoom of the canvas, driven by the "公式放大" slider in the Size menu; exports
-    /// keep the preset size.
+    /// Display zoom of the canvas, from the View menu's Zoom submenu or the Size menu's slider.
+    /// Exports keep the preset size.
     zoom: f32,
+    /// The level the custom zoom field edits before it is applied to the canvas.
+    zoom_custom: f32,
+    /// Whether spaces and alignment points are marked on the canvas (View > Show All).
+    show_all: bool,
+    /// Whether every slot wears a recessed background (View > Show Nesting).
+    show_nesting: bool,
+    /// Whether the ruler is drawn along the top of the canvas (View > Ruler).
+    show_ruler: bool,
+    /// The units the ruler's graduations are labelled in.
+    ruler_unit: RulerUnit,
     /// Ink colour of the equation, on the canvas and in raster exports.
     ink: Color32,
     /// Admission order of the canvas glyph textures. Interior-mutable because the palette
@@ -1428,6 +1438,11 @@ impl App {
             // Trig first: a middle tab leaves its neighbours visible.
             category: DEFAULT_CATEGORY,
             zoom: 1.0,
+            zoom_custom: 1.0,
+            show_all: false,
+            show_nesting: false,
+            show_ruler: true,
+            ruler_unit: RulerUnit::Point,
             ink: cc.egui_ctx.global_style().visuals.text_color(),
             textures: std::cell::RefCell::default(),
             message: None,
@@ -2099,6 +2114,8 @@ impl App {
             self.save();
         }
         if route.file {
+            // The View menu's keys go first: `Ctrl+Shift+N` must not open a window.
+            self.take_view_shortcuts(ctx);
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) {
                 self.new_window();
             }
@@ -2135,6 +2152,47 @@ impl App {
     /// The layout style the canvas draws with, zoom included.
     fn canvas_style(&self) -> LayoutStyle {
         zoomed_style(&self.style, self.zoom)
+    }
+
+    /// Set the canvas zoom, keeping it inside the range the View menu's custom level accepts.
+    fn set_zoom(&mut self, zoom: f32) {
+        let clamped = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        if (clamped - zoom).abs() > f32::EPSILON {
+            self.report(format!(
+                "倍率超出 {ZOOM_MIN:.2} 到 {ZOOM_MAX:.2}，取 {clamped:.2}"
+            ));
+        }
+        self.zoom = clamped;
+        self.zoom_custom = clamped;
+    }
+
+    /// Take this frame's View menu shortcuts.
+    ///
+    /// They belong to the canvas, so a widget that holds the keyboard keeps its own keys, which
+    /// is what the caller's `route.file` already reports. The shifted combinations go first,
+    /// because egui also matches a bare `Ctrl+N` for `Ctrl+Shift+N`.
+    fn take_view_shortcuts(&mut self, ctx: &egui::Context) {
+        let consumed = |modifiers: egui::Modifiers, key: egui::Key| {
+            ctx.input_mut(|input| input.consume_key(modifiers, key))
+        };
+        let shifted = egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT);
+        if consumed(shifted, egui::Key::N) {
+            self.show_nesting = !self.show_nesting;
+        }
+        if consumed(shifted, egui::Key::Y) {
+            self.show_all = !self.show_all;
+        }
+        if consumed(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::R,
+        ) {
+            self.show_ruler = !self.show_ruler;
+        }
+        for (key, (zoom, _)) in ZOOM_KEYS.into_iter().zip(ZOOM_PRESETS) {
+            if consumed(egui::Modifiers::COMMAND, key) {
+                self.set_zoom(zoom);
+            }
+        }
     }
 
     /// Record a failure for the status bar's message area.
@@ -3357,6 +3415,74 @@ impl eframe::App for App {
                     }
                 });
                 ui.menu_button("视图", |ui| {
+                    ui.menu_button("缩放", |ui| {
+                        for (zoom, name) in ZOOM_PRESETS {
+                            let active = (self.zoom - zoom).abs() < 1e-4;
+                            if ui
+                                .selectable_label(active, name)
+                                .on_hover_text("只放大画布显示，导出仍按公式字号")
+                                .clicked()
+                            {
+                                self.set_zoom(zoom);
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        ui.label("自定倍率");
+                        // The field takes any number: `set_zoom` puts it back in range and
+                        // says so, which a widget-clamped value never gets to do.
+                        let custom = ui.add(
+                            egui::DragValue::new(&mut self.zoom_custom)
+                                .speed(0.05)
+                                .max_decimals(2),
+                        );
+                        if custom.changed() {
+                            self.set_zoom(self.zoom_custom);
+                        }
+                        ui.label(format!(
+                            "{ZOOM_MIN:.2} 到 {ZOOM_MAX:.2}，只影响画布"
+                        ));
+                    });
+                    ui.separator();
+                    if ui
+                        .checkbox(&mut self.show_all, "显示全部 (Ctrl+Shift+Y)")
+                        .on_hover_text("把显式空格画成灰标记，对齐点画成红标记")
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    if ui
+                        .checkbox(&mut self.show_nesting, "嵌套视图 (Ctrl+Shift+N)")
+                        .on_hover_text("给每个槽位画灰色凹陷背景，便于看清光标所在位置")
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .checkbox(&mut self.show_ruler, "标尺 (Ctrl+Alt+R)")
+                        .on_hover_text("画布顶部的标尺")
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    ui.menu_button("标尺单位", |ui| {
+                        for unit in [
+                            RulerUnit::Point,
+                            RulerUnit::Inch,
+                            RulerUnit::Centimetre,
+                            RulerUnit::Pica,
+                        ] {
+                            if ui
+                                .selectable_label(self.ruler_unit == unit, unit.name())
+                                .clicked()
+                            {
+                                self.ruler_unit = unit;
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.separator();
                     if ui
                         .checkbox(&mut self.show_side_panel, "样式与库")
                         .on_hover_text("右侧的样式预设与公式库面板")
@@ -3415,18 +3541,21 @@ impl eframe::App for App {
                     self.size_choices(ui);
                     ui.separator();
                     ui.label("公式放大");
-                    ui.add(
-                        egui::Slider::new(&mut self.zoom, 0.5..=3.0)
+                    let slider = ui.add(
+                        egui::Slider::new(&mut self.zoom, ZOOM_MIN..=ZOOM_MAX)
                             .text("画布倍率")
                             .fixed_decimals(2),
-                    )
-                    .on_hover_text("只放大画布上的显示，不改公式字号与导出结果；1.00 为原大");
+                    );
+                    if slider.changed() {
+                        self.zoom_custom = self.zoom;
+                    }
+                    slider.on_hover_text("只放大画布上的显示，不改公式字号与导出结果；1.00 为原大");
                     if ui
                         .button("恢复 1.00")
                         .on_hover_text("画布倍率回到原大")
                         .clicked()
                     {
-                        self.zoom = 1.0;
+                        self.set_zoom(1.0);
                     }
                 });
                 ui.menu_button("预置", |ui| {
@@ -3533,12 +3662,16 @@ impl eframe::App for App {
                 paint_bevel(&painter, rect, MT_SHADOW, MT_LIGHT);
                 // The ruler takes the top edge of the canvas; the equation is drawn in what is
                 // left, so the two never sit on top of one another.
-                let plot =
-                    Rect::from_min_max(Pos2::new(rect.left(), rect.top() + RULER_HEIGHT), rect.max);
-                draw_ruler(&painter, rect, ui.visuals());
+                let plot = canvas_plot(rect, self.show_ruler);
+                if self.show_ruler {
+                    draw_ruler(&painter, rect, ui.visuals(), self.ruler_unit, self.zoom);
+                }
                 let color = self.ink;
                 let (boxes, anchors) = self.geometry();
                 let origin = canvas_origin(plot, boxes.height() as f32);
+                if self.show_nesting {
+                    draw_nesting(&painter, &anchors, origin);
+                }
                 self.draw_selection(&painter, origin, &anchors, ui.visuals().selection.bg_fill);
                 draw_boxes(
                     &painter,
@@ -3548,6 +3681,15 @@ impl eframe::App for App {
                     color,
                     &self.textures,
                 );
+                if self.show_all {
+                    draw_show_all(
+                        &painter,
+                        self.editor.math(),
+                        &anchors,
+                        origin,
+                        self.canvas_style().size as f32,
+                    );
+                }
                 self.draw_caret(&painter, origin, &anchors, color);
 
                 let phase = if response.drag_started() {
@@ -3713,10 +3855,76 @@ fn canvas_origin(plot: Rect, ascent: f32) -> Pos2 {
         plot.top() + CANVAS_MARGIN + ascent,
     )
 }
-/// Spaces between two minor ruler ticks, in points.
-const RULER_MINOR: f32 = 10.0;
-/// Minor ticks between two labelled ticks.
-const RULER_MAJOR_EVERY: usize = 5;
+/// The zoom levels the View menu jumps to, in percent of the printed size (manual 8.3.4).
+const ZOOM_PRESETS: [(f32, &str); 4] = [(1.0, "100%"), (2.0, "200%"), (4.0, "400%"), (8.0, "800%")];
+/// The key each preset answers to, in the same order.
+const ZOOM_KEYS: [egui::Key; 4] = [
+    egui::Key::Num1,
+    egui::Key::Num2,
+    egui::Key::Num4,
+    egui::Key::Num8,
+];
+/// Smallest zoom the custom level accepts, in percent of the printed size.
+const ZOOM_MIN: f32 = 0.25;
+/// Largest zoom the custom level accepts.
+const ZOOM_MAX: f32 = 8.0;
+
+/// The units the ruler's graduations are labelled in (manual 8.4.23). 磅 are points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RulerUnit {
+    Point,
+    Inch,
+    Centimetre,
+    Pica,
+}
+
+impl RulerUnit {
+    /// The label the View menu shows for this unit.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Point => "磅",
+            Self::Inch => "英寸",
+            Self::Centimetre => "厘米",
+            Self::Pica => "派卡",
+        }
+    }
+
+    /// Points in one of this unit: a pica is 12 points, an inch 72, a centimetre 72/2.54. A point
+    /// is the 磅 this repository names the unit of a 12 磅 text in.
+    fn points(self) -> f32 {
+        match self {
+            Self::Point => 1.0,
+            Self::Inch => 72.0,
+            Self::Centimetre => 72.0 / 2.54,
+            Self::Pica => 12.0,
+        }
+    }
+
+    /// Distance between two minor ticks and between two labelled ticks, in points.
+    ///
+    /// The minor step keeps neighbouring ticks ten points or so apart whatever the unit, so a
+    /// switch of unit changes what the marks mean, not how crowded they are.
+    fn steps(self) -> (f32, f32) {
+        match self {
+            Self::Point => (10.0, 50.0),
+            // A tenth of an inch, labelled twice an inch.
+            Self::Inch => (7.2, 36.0),
+            // A fifth of a centimetre, labelled every centimetre.
+            Self::Centimetre => (self.points() / 5.0, self.points()),
+            // Half a pica, labelled every pica.
+            Self::Pica => (6.0, 12.0),
+        }
+    }
+}
+
+/// One graduation of the ruler: where it sits across the canvas, and its label when it has one.
+#[derive(Clone, Debug, PartialEq)]
+struct RulerTick {
+    /// Distance from the ruler's zero, in screen points.
+    x: f32,
+    /// The value the tick marks, in `unit`, when it carries one.
+    label: Option<String>,
+}
 
 /// The style the canvas draws with. Zoom is a display setting: exports keep the preset size.
 fn zoomed_style(style: &LayoutStyle, zoom: f32) -> LayoutStyle {
@@ -3725,11 +3933,37 @@ fn zoomed_style(style: &LayoutStyle, zoom: f32) -> LayoutStyle {
     zoomed
 }
 
-/// Tick offsets across a ruler `width` points wide, paired with whether the tick carries a label.
-fn ruler_ticks(width: f32) -> Vec<(f32, bool)> {
-    let count = (width / RULER_MINOR).floor().max(0.0) as usize;
+/// The part of the canvas the equation is drawn in: the ruler takes the top edge when it is on.
+fn canvas_plot(rect: Rect, show_ruler: bool) -> Rect {
+    let top = if show_ruler {
+        rect.top() + RULER_HEIGHT
+    } else {
+        rect.top()
+    };
+    Rect::from_min_max(Pos2::new(rect.left(), top), rect.max)
+}
+
+/// Graduations across a ruler `width` screen points wide, in `unit`, at canvas `zoom`.
+///
+/// The canvas draws at `zoom` times the layout size, so a tick marking ten points of the equation
+/// sits ten times the zoom apart on screen. The labels count layout points, not screen ones.
+fn ruler_ticks(unit: RulerUnit, zoom: f32, width: f32) -> Vec<RulerTick> {
+    let (minor, major) = unit.steps();
+    let zoom = zoom.max(f32::EPSILON);
+    let step = minor * zoom;
+    let count = (width / step).floor().max(0.0) as usize;
+    let labelled_every = ((major / minor).round() as usize).max(1);
     (0..=count)
-        .map(|index| (index as f32 * RULER_MINOR, index % RULER_MAJOR_EVERY == 0))
+        .map(|index| RulerTick {
+            x: index as f32 * step,
+            // The label counts whole major steps, so a centimetre reads 1 rather than 0.9999999.
+            label: (index % labelled_every == 0).then(|| {
+                format!(
+                    "{}",
+                    (index / labelled_every) as f32 * major / unit.points()
+                )
+            }),
+        })
         .collect()
 }
 
@@ -3738,8 +3972,14 @@ fn ink_rgba(color: Color32) -> [u8; 4] {
     color.to_srgba_unmultiplied()
 }
 
-/// Draw the horizontal ruler along the top of the canvas, marked in points.
-fn draw_ruler(painter: &egui::Painter, rect: Rect, visuals: &egui::Visuals) {
+/// Draw the horizontal ruler along the top of the canvas, marked in `unit` and following `zoom`.
+fn draw_ruler(
+    painter: &egui::Painter,
+    rect: Rect,
+    visuals: &egui::Visuals,
+    unit: RulerUnit,
+    zoom: f32,
+) {
     let band = Rect::from_min_size(rect.min, egui::vec2(rect.width(), RULER_HEIGHT));
     painter.rect_filled(band, 0.0, visuals.faint_bg_color);
     let ink = visuals.weak_text_color();
@@ -3747,9 +3987,9 @@ fn draw_ruler(painter: &egui::Painter, rect: Rect, visuals: &egui::Visuals) {
     // The ruler's zero sits where the equation starts (CANVAS_MARGIN), so a tick reads as
     // the distance from the formula's left edge.
     let origin_x = rect.left() + CANVAS_MARGIN;
-    for (offset, major) in ruler_ticks(rect.width() - CANVAS_MARGIN - 4.0) {
-        let x = origin_x + offset;
-        let length = if major { 8.0 } else { 4.0 };
+    for tick in ruler_ticks(unit, zoom, rect.width() - CANVAS_MARGIN - 4.0) {
+        let x = origin_x + tick.x;
+        let length = if tick.label.is_some() { 8.0 } else { 4.0 };
         painter.line_segment(
             [
                 Pos2::new(x, band.bottom() - length),
@@ -3757,15 +3997,127 @@ fn draw_ruler(painter: &egui::Painter, rect: Rect, visuals: &egui::Visuals) {
             ],
             stroke,
         );
-        if major {
+        if let Some(label) = tick.label {
             painter.text(
                 Pos2::new(x + 2.0, band.top() + 1.0),
                 Align2::LEFT_TOP,
-                format!("{offset:.0}"),
+                label,
                 FontId::new(9.0, FontFamily::Proportional),
                 ink,
             );
         }
+    }
+}
+
+/// Marker colours the manual gives the workspace: spaces in grey, alignment points and tabs in
+/// red (8.4.30). They are the defaults, since this editor has no workspace preferences yet.
+const MT_SPACE_MARK: Color32 = Color32::from_rgb(150, 150, 150);
+const MT_ALIGN_MARK: Color32 = Color32::from_rgb(200, 0, 0);
+/// The background a slot wears in nesting view.
+const MT_NESTING: Color32 = Color32::from_rgb(224, 224, 224);
+/// Narrowest an explicit space's marker gets, so a zero-width or negative space stays visible.
+const SPACE_MARK_MIN_WIDTH: f32 = 2.0;
+
+/// One of the normally invisible items Show All makes visible.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DisplayMark {
+    /// An explicit space: the horizontal range it occupies, on its row's baseline.
+    Space { start: f32, end: f32, baseline: f32 },
+    /// An alignment point: the x it sits at, on its row's baseline.
+    Align { x: f32, baseline: f32 },
+}
+
+/// The marks Show All draws for `math`, in root-box points.
+///
+/// Every row reports its items' own advances, so a space's range stays exact even in a row that
+/// was cut at its alignment points: the column gap is no item's width.
+fn display_marks(math: &mt_core::Math, anchors: &[RowAnchor]) -> Vec<DisplayMark> {
+    let mut marks = Vec::new();
+    for anchor in anchors {
+        let Some(mt_core::Node::Row(row)) = math.node_at(&anchor.path) else {
+            continue;
+        };
+        // Rows recorded whole report one advance per item and one insertion point more than
+        // that, and so does a row cut into columns. Anything else is not ours to draw.
+        if row.len() != anchor.advances.len() || anchor.offsets.len() != row.len() + 1 {
+            continue;
+        }
+        let baseline = anchor.origin.1 as f32;
+        for (index, item) in row.iter().enumerate() {
+            let start = (anchor.origin.0 + anchor.offsets[index]) as f32;
+            match item {
+                mt_core::Node::Space(_) => marks.push(DisplayMark::Space {
+                    start,
+                    end: start + anchor.advances[index] as f32,
+                    baseline,
+                }),
+                mt_core::Node::Align => marks.push(DisplayMark::Align { x: start, baseline }),
+                _ => {}
+            }
+        }
+    }
+    marks
+}
+
+/// Paint the Show All marks: explicit spaces as grey bands, alignment points as red ticks.
+fn draw_show_all(
+    painter: &egui::Painter,
+    math: &mt_core::Math,
+    anchors: &[RowAnchor],
+    origin: Pos2,
+    size: f32,
+) {
+    for mark in display_marks(math, anchors) {
+        match mark {
+            DisplayMark::Space {
+                start,
+                end,
+                baseline,
+            } => {
+                let left = origin.x + start;
+                let right = (origin.x + end).max(left + SPACE_MARK_MIN_WIDTH);
+                let band = Rect::from_min_max(
+                    Pos2::new(left, origin.y + baseline - size * 0.3),
+                    Pos2::new(right, origin.y + baseline - size * 0.12),
+                );
+                painter.rect_filled(band, 0.0, MT_SPACE_MARK);
+            }
+            DisplayMark::Align { x, baseline } => {
+                let x = origin.x + x;
+                painter.line_segment(
+                    [
+                        Pos2::new(x, origin.y + baseline - size * 0.9),
+                        Pos2::new(x, origin.y + baseline + size * 0.3),
+                    ],
+                    Stroke::new(1.0, MT_ALIGN_MARK),
+                );
+            }
+        }
+    }
+}
+
+/// Paint the nesting view: a recessed grey background behind every slot of the equation.
+///
+/// The root row is the whole equation rather than one of its slots, so it keeps the paper. The
+/// layout reports the geometry of rows: a slot holding a single node, as a parsed `\frac{a}{b}`
+/// gives its denominator, has no row of its own and so gets no background.
+fn draw_nesting(painter: &egui::Painter, anchors: &[RowAnchor], origin: Pos2) {
+    for anchor in anchors {
+        if anchor.path.as_slice().is_empty() {
+            continue;
+        }
+        let rect = Rect::from_min_max(
+            Pos2::new(
+                origin.x + anchor.origin.0 as f32,
+                origin.y + (anchor.origin.1 - anchor.height) as f32,
+            ),
+            Pos2::new(
+                origin.x + (anchor.origin.0 + anchor.width) as f32,
+                origin.y + (anchor.origin.1 + anchor.depth) as f32,
+            ),
+        );
+        painter.rect_filled(rect, 0.0, MT_NESTING);
+        paint_bevel(painter, rect, MT_SHADOW, MT_LIGHT);
     }
 }
 
@@ -4757,6 +5109,8 @@ fn dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
 
 #[cfg(test)]
 mod tests {
+    use super::test_support::key_event;
+
     /// Draw box trees through `draw_boxes` on a headless context and report the shapes painted.
     fn drawn_shapes(trees: &[super::LayoutBox], metrics: &FaceMetrics) -> Vec<egui::epaint::Shape> {
         let context = egui::Context::default();
@@ -4830,11 +5184,7 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
             ..Default::default()
         };
-        let anchor = mt_layout::RowAnchor {
-            path: mt_core::Path::root(),
-            origin: (0.0, 20.0),
-            offsets: vec![0.0, 10.0],
-        };
+        let anchor = caret_anchor(vec![0.0, 10.0]);
         let output = context.run_ui(input, |ui| {
             paint_caret(
                 ui.painter(),
@@ -5110,11 +5460,7 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
             ..Default::default()
         };
-        let anchor = mt_layout::RowAnchor {
-            path: mt_core::Path::root(),
-            origin: (0.0, 20.0),
-            offsets: vec![0.0, 10.0],
-        };
+        let anchor = caret_anchor(vec![0.0, 10.0]);
         let paint = |context: &egui::Context, time: f64, index: usize| {
             let painted = context.run_ui(input(time), |ui| {
                 paint_caret(
@@ -5516,13 +5862,17 @@ mod tests {
         assert!(latex.contains("scriptstyle"), "{latex}");
     }
 
-    fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
-        egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
+    /// A row anchor of the equation's own row, for the caret and marker tests.
+    fn caret_anchor(offsets: Vec<f64>) -> mt_layout::RowAnchor {
+        let width = offsets.last().copied().unwrap_or(0.0);
+        mt_layout::RowAnchor {
+            path: mt_core::Path::root(),
+            origin: (0.0, 20.0),
+            offsets,
+            advances: Vec::new(),
+            width,
+            height: 14.0,
+            depth: 4.0,
         }
     }
 
@@ -6035,14 +6385,38 @@ mod tests {
 
     #[test]
     fn ruler_ticks_step_in_points_and_label_every_fifth() {
-        let ticks = ruler_ticks(100.0);
+        let ticks = ruler_ticks(RulerUnit::Point, 1.0, 100.0);
         assert_eq!(ticks.len(), 11);
-        assert_eq!(ticks[0], (0.0, true));
-        assert_eq!(ticks[1], (10.0, false));
-        assert_eq!(ticks[5], (50.0, true));
-        assert_eq!(ticks[10], (100.0, true));
-        assert_eq!(ruler_ticks(0.0), vec![(0.0, true)]);
-        assert_eq!(ruler_ticks(-4.0), vec![(0.0, true)]);
+        assert_eq!(
+            ticks[0],
+            RulerTick {
+                x: 0.0,
+                label: Some("0".to_owned())
+            }
+        );
+        assert_eq!(
+            ticks[1],
+            RulerTick {
+                x: 10.0,
+                label: None
+            }
+        );
+        assert_eq!(
+            ticks[5],
+            RulerTick {
+                x: 50.0,
+                label: Some("50".to_owned())
+            }
+        );
+        assert_eq!(
+            ticks[10],
+            RulerTick {
+                x: 100.0,
+                label: Some("100".to_owned())
+            }
+        );
+        assert_eq!(ruler_ticks(RulerUnit::Point, 1.0, 0.0).len(), 1);
+        assert_eq!(ruler_ticks(RulerUnit::Point, 1.0, -4.0).len(), 1);
     }
 
     #[test]
@@ -6424,6 +6798,11 @@ mod test_support {
             library_path: library::default_path().display().to_string(),
             category: DEFAULT_CATEGORY,
             zoom: 1.0,
+            zoom_custom: 1.0,
+            show_all: false,
+            show_nesting: false,
+            show_ruler: true,
+            ruler_unit: RulerUnit::Point,
             ink: Color32::BLACK,
             textures: std::cell::RefCell::default(),
             message: None,
@@ -6455,6 +6834,51 @@ mod test_support {
             define: None,
             other_size_pt: 12.0,
         }
+    }
+
+    /// One frame of the whole editor as `eframe::App::ui` lays it out, canvas and menus included.
+    pub(super) fn app_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        painted(ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame)))
+    }
+
+    /// The shapes a finished frame painted. A headless frame's texture uploads have no backend to
+    /// apply them, so they are dropped.
+    pub(super) fn painted(output: egui::FullOutput) -> Vec<egui::epaint::ClippedShape> {
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    /// A key press event, for the shortcuts.
+    pub(super) fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    /// Whether the status bar shows a failure rather than a report.
+    pub(super) fn refused(app: &App) -> bool {
+        matches!(
+            app.message,
+            Some(StatusMessage {
+                kind: MessageKind::Failure,
+                ..
+            })
+        )
     }
 
     /// The centre of the label `text` as `shapes` painted it. Tabs carry no fixed size, so their
@@ -7177,8 +7601,8 @@ mod toolbar_tests {
 #[cfg(test)]
 mod status_bar_tests {
     use super::test_support::{
-        headless_app, headless_context, label_center, label_center_below, rect_with_fill,
-        widget_rect,
+        app_frame, headless_app, headless_context, label_center, label_center_below, painted,
+        rect_with_fill, widget_rect,
     };
     use super::*;
 
@@ -7201,7 +7625,7 @@ mod status_bar_tests {
                 .exact_size(STATUS_BAR_HEIGHT)
                 .show(ui, |ui| app.draw_status_bar(ui));
         });
-        finish(output)
+        painted(output)
     }
 
     /// One frame of the bar under the toolbar, the way the window stacks them.
@@ -7221,14 +7645,7 @@ mod status_bar_tests {
                 .exact_size(STATUS_BAR_HEIGHT)
                 .show(ui, |ui| app.draw_status_bar(ui));
         });
-        finish(output)
-    }
-
-    fn finish(output: egui::FullOutput) -> Vec<egui::epaint::ClippedShape> {
-        let shapes = output.shapes.clone();
-        // The texture uploads of a headless frame have no backend to apply them.
-        output.drop_without_applying_deltas();
-        shapes
+        painted(output)
     }
 
     /// Run frames until the bar has settled: a panel clips its contents to the height it had on
@@ -7285,22 +7702,6 @@ mod status_bar_tests {
     /// Press and release the primary button at `pos` on the toolbar and the bar.
     fn click_window(ctx: &egui::Context, app: &mut App, pos: Pos2) {
         click_with(window_frame, ctx, app, pos);
-    }
-
-    /// One frame of the whole editor as `eframe::App::ui` lays it out, canvas included.
-    fn app_frame(
-        ctx: &egui::Context,
-        app: &mut App,
-        events: Vec<egui::Event>,
-    ) -> Vec<egui::epaint::ClippedShape> {
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
-            events,
-            ..Default::default()
-        };
-        let mut frame = eframe::Frame::_new_kittest();
-        let output = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
-        finish(output)
     }
 
     /// The first text shape whose galley starts with `prefix`.
@@ -7605,23 +8006,12 @@ mod status_bar_tests {
 /// and write.
 #[cfg(test)]
 mod command_tests {
-    use super::test_support::{headless_app, headless_context};
+    use super::test_support::{headless_app, headless_context, refused};
     use super::*;
 
     /// The text the status bar shows, whatever its tone.
     fn last_message(app: &App) -> Option<&str> {
         app.message.as_ref().map(|message| message.text.as_str())
-    }
-
-    /// Whether the bar shows a failure rather than a report.
-    fn refused(app: &App) -> bool {
-        matches!(
-            app.message,
-            Some(StatusMessage {
-                kind: MessageKind::Failure,
-                ..
-            })
-        )
     }
 
     /// A scratch directory for the file commands, emptied of this test's files first.
@@ -8078,5 +8468,504 @@ mod command_tests {
             assert!(listed.contains(ch), "{ch:?} 不在该字面里");
             assert!(!ch.is_whitespace() && !ch.is_control());
         }
+    }
+}
+
+/// The View menu: zoom levels, Show All, Show Nesting, the ruler and its units.
+#[cfg(test)]
+mod view_tests {
+    use super::test_support::{
+        app_frame, headless_app, headless_context, key_event, label_center, refused,
+    };
+    use super::*;
+    use mt_core::{Math, Node, Space};
+
+    /// Press and release the primary button at `pos`, one frame each.
+    fn click(ctx: &egui::Context, app: &mut App, pos: Pos2) {
+        app_frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        app_frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
+    }
+
+    /// Every rectangle filled with `color`, wherever it was painted.
+    fn rects_filled(shapes: &[egui::epaint::ClippedShape], color: Color32) -> Vec<Rect> {
+        fn collect(shape: &egui::epaint::Shape, color: Color32, found: &mut Vec<Rect>) {
+            match shape {
+                egui::epaint::Shape::Rect(rect) if rect.fill == color => found.push(rect.rect),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| collect(shape, color, found));
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for clipped in shapes {
+            collect(&clipped.shape, color, &mut found);
+        }
+        found
+    }
+
+    /// Every line segment stroked with `color`.
+    fn segments_stroked(shapes: &[egui::epaint::ClippedShape], color: Color32) -> Vec<[Pos2; 2]> {
+        fn collect(shape: &egui::epaint::Shape, color: Color32, found: &mut Vec<[Pos2; 2]>) {
+            match shape {
+                egui::epaint::Shape::LineSegment { points, stroke } if stroke.color == color => {
+                    found.push(*points);
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| collect(shape, color, found));
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for clipped in shapes {
+            collect(&clipped.shape, color, &mut found);
+        }
+        found
+    }
+
+    /// A row with an explicit space and an alignment point, for the Show All tests.
+    fn marked_row() -> Math {
+        let mut matrix = mt_core::Matrix::empty(2, 1);
+        matrix.kind = mt_core::MatrixKind::Aligned;
+        matrix.delims = Some((mt_core::Delim::None, mt_core::Delim::None));
+        for (row, (left, right)) in [('a', 'b'), ('c', 'd')].into_iter().enumerate() {
+            matrix.rows[row][0] = Node::row([
+                Node::variable(left),
+                Node::Space(Space::Thick),
+                Node::Align,
+                Node::symbol('=', Class::Rel),
+                Node::variable(right),
+            ]);
+        }
+        Math::new(Node::Matrix(Box::new(matrix)))
+    }
+
+    #[test]
+    fn the_zoom_presets_are_the_manual_levels() {
+        let labels: Vec<&str> = ZOOM_PRESETS.iter().map(|(_, name)| *name).collect();
+        assert_eq!(labels, ["100%", "200%", "400%", "800%"]);
+        let levels: Vec<f32> = ZOOM_PRESETS.iter().map(|(zoom, _)| *zoom).collect();
+        assert_eq!(levels, [1.0, 2.0, 4.0, 8.0]);
+    }
+
+    #[test]
+    fn a_zoom_preset_sets_the_canvas_scale() {
+        let mut app = headless_app();
+        let size = app.style.size;
+        for (zoom, _) in ZOOM_PRESETS {
+            app.set_zoom(zoom);
+            assert_eq!(app.zoom, zoom);
+            assert!((app.canvas_style().size - size * f64::from(zoom)).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_custom_zoom_outside_the_range_is_clamped_and_reported() {
+        let mut app = headless_app();
+        app.set_zoom(0.1);
+        assert_eq!(app.zoom, ZOOM_MIN);
+        assert!(!refused(&app), "越界是提示，不是失败");
+        assert!(app.status_line(Color32::BLACK).0.contains("0.25"));
+        app.set_zoom(12.0);
+        assert_eq!(app.zoom, ZOOM_MAX);
+        assert!(app.status_line(Color32::BLACK).0.contains("8.00"));
+        app.set_zoom(1.5);
+        assert_eq!(app.zoom, 1.5);
+    }
+
+    #[test]
+    fn the_zoom_shortcuts_set_the_canvas_scale() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        for (key, zoom) in [
+            (egui::Key::Num1, 1.0),
+            (egui::Key::Num2, 2.0),
+            (egui::Key::Num4, 4.0),
+            (egui::Key::Num8, 8.0),
+        ] {
+            app.set_zoom(1.5);
+            app_frame(
+                &ctx,
+                &mut app,
+                vec![key_event(key, egui::Modifiers::COMMAND)],
+            );
+            assert_eq!(app.zoom, zoom, "{key:?} 没有设成 {zoom}");
+        }
+    }
+
+    #[test]
+    fn a_focused_widget_keeps_the_view_shortcuts() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("probe")));
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![key_event(egui::Key::Num4, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(app.zoom, 1.0, "焦点在输入控件上时快捷键不生效");
+        ctx.memory_mut(|memory| memory.surrender_focus(egui::Id::new("probe")));
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![key_event(egui::Key::Num4, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(app.zoom, 4.0);
+    }
+
+    #[test]
+    fn the_view_shortcuts_toggle_the_canvas_flags() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        assert!(app.show_ruler);
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![key_event(
+                egui::Key::Y,
+                egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            )],
+        );
+        assert!(app.show_all);
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![key_event(
+                egui::Key::N,
+                egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            )],
+        );
+        assert!(app.show_nesting, "Ctrl+Shift+N 不打开新窗口");
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![key_event(
+                egui::Key::R,
+                egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            )],
+        );
+        assert!(!app.show_ruler);
+        assert!(app.show_all && app.show_nesting, "各开关独立");
+    }
+
+    #[test]
+    fn show_all_keeps_ctrl_shift_y_away_from_redo() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor.insert_char('a');
+        app.editor.undo();
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "");
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![key_event(
+                egui::Key::Y,
+                egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            )],
+        );
+        assert!(app.show_all);
+        assert_eq!(mt_tex::to_latex(app.editor.math()), "", "重做没有跟着发生");
+    }
+
+    #[test]
+    fn display_marks_cover_spaces_and_alignment_points() {
+        let math = marked_row();
+        let (_, anchors) = layout_with_anchors(&math, &app_metrics(), &LayoutStyle::display(12.0));
+        let marks = display_marks(&math, &anchors);
+        assert_eq!(marks.len(), 4, "每行一个空格与一个对齐点");
+        let space = marks
+            .iter()
+            .find(|mark| matches!(mark, DisplayMark::Space { .. }))
+            .expect("a space mark");
+        let row = anchors
+            .iter()
+            .find(|anchor| !anchor.path.as_slice().is_empty())
+            .expect("a cell row");
+        let DisplayMark::Space { start, end, .. } = *space else {
+            unreachable!()
+        };
+        assert!((f64::from(start) - row.origin.0 - row.offsets[1]).abs() < 1e-3);
+        assert!((f64::from(end - start) - row.advances[1]).abs() < 1e-3);
+        // The alignment marks of both rows sit on the same column cut.
+        let xs: Vec<f32> = marks
+            .iter()
+            .filter_map(|mark| match mark {
+                DisplayMark::Align { x, .. } => Some(*x),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(xs.len(), 2);
+        assert!((xs[0] - xs[1]).abs() < 1e-3);
+    }
+
+    /// A root row anchor with the given insertion offsets and item advances.
+    fn root_anchor(offsets: Vec<f64>, advances: Vec<f64>) -> RowAnchor {
+        RowAnchor {
+            path: mt_core::Path::root(),
+            origin: (0.0, 0.0),
+            offsets,
+            advances,
+            width: 8.0,
+            height: 8.0,
+            depth: 2.0,
+        }
+    }
+
+    #[test]
+    fn display_marks_skip_a_row_the_anchor_does_not_describe_whole() {
+        let math = Math::new(Node::row([Node::variable('a'), Node::Space(Space::Thick)]));
+        // One advance short of the row's two items.
+        let anchor = root_anchor(vec![0.0, 5.0, 8.0], vec![5.0]);
+        assert!(display_marks(&math, std::slice::from_ref(&anchor)).is_empty());
+        // One insertion point short of the two items.
+        let anchor = root_anchor(vec![0.0, 5.0], vec![5.0, 3.0]);
+        assert!(display_marks(&math, std::slice::from_ref(&anchor)).is_empty());
+        // A row described whole gives its one space a mark.
+        let anchor = root_anchor(vec![0.0, 5.0, 8.0], vec![5.0, 3.0]);
+        assert_eq!(display_marks(&math, std::slice::from_ref(&anchor)).len(), 1);
+    }
+
+    #[test]
+    fn nesting_view_leaves_the_root_row_on_the_paper() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        // The body is the root row itself: its anchor is the one the nesting view has to pass
+        // over, so dropping that rule would grey the whole canvas and fail here.
+        app.editor = Editor::from_math(Math::new(Node::row([
+            Node::variable('a'),
+            Node::symbol('+', Class::Bin),
+            Node::variable('b'),
+        ])));
+        app.show_nesting = true;
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        assert!(
+            rects_filled(&shapes, MT_NESTING).is_empty(),
+            "根行是整条公式，不画槽位背景"
+        );
+    }
+
+    #[test]
+    fn a_zero_width_space_still_gets_a_visible_mark() {
+        let math = Math::new(Node::row([
+            Node::variable('a'),
+            Node::Space(Space::ZeroWidth),
+            Node::variable('b'),
+        ]));
+        let (_, anchors) = layout_with_anchors(&math, &app_metrics(), &LayoutStyle::display(12.0));
+        let marks = display_marks(&math, &anchors);
+        assert_eq!(marks.len(), 1);
+        let DisplayMark::Space { start, end, .. } = marks[0] else {
+            panic!("expected a space mark");
+        };
+        assert_eq!(start, end, "零宽空格没有推进");
+
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(math);
+        app.show_all = true;
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        let bands = rects_filled(&shapes, MT_SPACE_MARK);
+        assert_eq!(bands.len(), 1);
+        assert!(bands[0].width() >= SPACE_MARK_MIN_WIDTH, "记号仍可见");
+    }
+
+    #[test]
+    fn every_kind_of_explicit_space_gets_a_visible_mark() {
+        let ctx = headless_context();
+        for space in [
+            Space::ZeroWidth,
+            Space::NegativeThin,
+            Space::OnePoint,
+            Space::Thick,
+        ] {
+            let math = Math::new(Node::row([
+                Node::variable('a'),
+                Node::Space(space),
+                Node::variable('b'),
+            ]));
+            let mut app = headless_app();
+            app.editor = Editor::from_math(math);
+            app.show_all = true;
+            let shapes = app_frame(&ctx, &mut app, vec![]);
+            let bands = rects_filled(&shapes, MT_SPACE_MARK);
+            assert_eq!(bands.len(), 1, "{space:?} 应有且只有一个标记");
+            assert!(
+                bands[0].width() >= SPACE_MARK_MIN_WIDTH,
+                "{space:?} 的标记不可见"
+            );
+        }
+    }
+
+    fn app_metrics() -> FaceMetrics {
+        headless_app().metrics
+    }
+
+    #[test]
+    fn the_canvas_paints_the_show_all_marks_only_when_asked() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(marked_row());
+        app.show_all = true;
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        assert_eq!(rects_filled(&shapes, MT_SPACE_MARK).len(), 2);
+        assert_eq!(segments_stroked(&shapes, MT_ALIGN_MARK).len(), 2);
+
+        app.show_all = false;
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        assert!(rects_filled(&shapes, MT_SPACE_MARK).is_empty());
+        assert!(segments_stroked(&shapes, MT_ALIGN_MARK).is_empty());
+    }
+
+    #[test]
+    fn the_canvas_paints_a_background_for_every_slot_in_nesting_view() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(mt_tex::parse("\\frac{a+b}{c+d}").expect("parses"));
+        app.show_nesting = true;
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        assert_eq!(
+            rects_filled(&shapes, MT_NESTING).len(),
+            2,
+            "分子行与分母行各一块背景"
+        );
+
+        app.show_nesting = false;
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        assert!(rects_filled(&shapes, MT_NESTING).is_empty());
+    }
+
+    #[test]
+    fn turning_the_ruler_off_gives_the_canvas_the_band_back() {
+        let rect = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 600.0));
+        assert_eq!(canvas_plot(rect, true).top(), RULER_HEIGHT);
+        assert_eq!(canvas_plot(rect, false).top(), 0.0);
+        // The equation keeps its inset from the canvas's own top edge.
+        let plotted = canvas_plot(rect, false);
+        assert_eq!(
+            canvas_origin(plotted, 20.0).y,
+            plotted.top() + CANVAS_MARGIN + 20.0
+        );
+    }
+
+    #[test]
+    fn the_ruler_labels_count_its_unit() {
+        let names: Vec<&str> = [
+            RulerUnit::Point,
+            RulerUnit::Inch,
+            RulerUnit::Centimetre,
+            RulerUnit::Pica,
+        ]
+        .into_iter()
+        .map(RulerUnit::name)
+        .collect();
+        assert_eq!(names, ["磅", "英寸", "厘米", "派卡"]);
+
+        let points = ruler_ticks(RulerUnit::Point, 1.0, 100.0);
+        assert_eq!(points[5].label.as_deref(), Some("50"));
+
+        let inches = ruler_ticks(RulerUnit::Inch, 1.0, 200.0);
+        assert!((inches[5].x - 36.0).abs() < 1e-3);
+        assert_eq!(inches[5].label.as_deref(), Some("0.5"));
+        assert!((inches[10].x - 72.0).abs() < 1e-3);
+        assert_eq!(inches[10].label.as_deref(), Some("1"));
+
+        let centimetres = ruler_ticks(RulerUnit::Centimetre, 1.0, 100.0);
+        let one = centimetres
+            .iter()
+            .find(|tick| tick.label.as_deref() == Some("1"))
+            .expect("1 厘米处有标签");
+        assert!((one.x - 72.0 / 2.54).abs() < 1e-3);
+
+        let picas = ruler_ticks(RulerUnit::Pica, 1.0, 100.0);
+        let one = picas
+            .iter()
+            .find(|tick| tick.label.as_deref() == Some("1"))
+            .expect("1 派卡处有标签");
+        assert!((one.x - 12.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_ruler_follows_the_canvas_zoom() {
+        let plain = ruler_ticks(RulerUnit::Point, 1.0, 200.0);
+        let doubled = ruler_ticks(RulerUnit::Point, 2.0, 200.0);
+        assert!((doubled[1].x - plain[1].x * 2.0).abs() < 1e-3);
+        assert_eq!(doubled[1].x, 20.0);
+        // The labels count layout points, so doubling the zoom leaves them alone.
+        assert_eq!(doubled[5].label.as_deref(), Some("50"));
+        assert_eq!(plain[5].label.as_deref(), Some("50"));
+    }
+
+    #[test]
+    fn nesting_view_shades_empty_slots_too() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(mt_tex::parse("\\frac{}{}").expect("parses"));
+        app.show_nesting = true;
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        assert_eq!(rects_filled(&shapes, MT_NESTING).len(), 2, "空槽位也画背景");
+    }
+
+    #[test]
+    fn show_all_reaches_the_slots_of_a_template() {
+        let math = mt_tex::parse("\\frac{a\\quad b}{c}").expect("parses");
+        let (_, anchors) = layout_with_anchors(&math, &app_metrics(), &LayoutStyle::display(12.0));
+        let marks = display_marks(&math, &anchors);
+        assert_eq!(marks.len(), 1, "分子行里的 quad 空格");
+        let DisplayMark::Space { baseline, .. } = marks[0] else {
+            panic!("expected a space mark");
+        };
+        assert!(baseline < 0.0, "分子的基線在根行基线之上");
+    }
+
+    #[test]
+    fn the_view_settings_stay_out_of_the_exports() {
+        let mut app = headless_app();
+        app.editor = Editor::from_math(marked_row());
+        let svg = app.preset_bytes(Format::Svg).expect("svg");
+        let png = app.preset_bytes(Format::Png).expect("png");
+        app.show_all = true;
+        app.show_nesting = true;
+        app.set_zoom(4.0);
+        assert_eq!(app.preset_bytes(Format::Svg).expect("svg"), svg);
+        assert_eq!(app.preset_bytes(Format::Png).expect("png"), png);
+    }
+
+    #[test]
+    fn the_view_menu_toggles_show_all() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app_frame(&ctx, &mut app, vec![]);
+        let menu = label_center(&app_frame(&ctx, &mut app, vec![]), "视图").expect("视图菜单");
+        click(&ctx, &mut app, menu);
+        let item = label_center(
+            &app_frame(&ctx, &mut app, vec![]),
+            "显示全部 (Ctrl+Shift+Y)",
+        )
+        .expect("显示全部菜单项");
+        click(&ctx, &mut app, item);
+        assert!(app.show_all);
+        let _ = app_frame(&ctx, &mut app, vec![]);
     }
 }
