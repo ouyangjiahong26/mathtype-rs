@@ -1072,6 +1072,15 @@ struct App {
     /// Label of the palette entry under the pointer, which the message area shows in place of
     /// `message` while the pointer rests on it.
     hover_hint: Option<String>,
+    /// True while a toolbar palette button, tab or entry holds the keyboard focus, so the
+    /// equation does not also act on the keys.
+    toolbar_has_focus: bool,
+    /// The toolbar control that held the keyboard focus at the end of the last frame. Egui
+    /// clears the focus when Esc is pressed, before the toolbar draws, so the previous frame's
+    /// focus is the only way to tell whether the popup had the keyboard.
+    last_toolbar_focus: Option<egui::Id>,
+    /// True between Ctrl+F10 and the number that names the category tab to focus.
+    tab_shortcut: bool,
     /// True while the exit-confirmation prompt is up.
     exit_prompt: bool,
     /// File the equation is read from and written back to, when opened from a document object.
@@ -1447,6 +1456,9 @@ impl App {
             textures: std::cell::RefCell::default(),
             message: None,
             hover_hint: None,
+            toolbar_has_focus: false,
+            last_toolbar_focus: None,
+            tab_shortcut: false,
             path: None,
             dirty: false,
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -2126,7 +2138,7 @@ impl App {
                 self.print();
             }
         }
-        if !route.equation {
+        if !route.equation || self.toolbar_has_focus {
             return;
         }
         // The clipboard and selection shortcuts belong to the equation, so a text field that holds
@@ -2142,6 +2154,157 @@ impl App {
         }
         let events = ctx.input(|input| input.events.clone());
         self.apply_events(&events);
+    }
+
+    /// Give the keyboard to the toolbar: the manual's focus shortcuts, then the arrow keys and
+    /// Enter while one of its controls holds the focus (manual 6.9, 8.5.5 and 8.6.2).
+    fn handle_toolbar_keys(&mut self, ctx: &egui::Context, targets: &ToolbarTargets) {
+        if ctx.egui_wants_keyboard_input() {
+            self.tab_shortcut = false;
+        } else {
+            self.toolbar_focus_shortcuts(ctx, targets);
+        }
+        if let Some(id) = ctx.memory(|memory| memory.focused())
+            && let Some((area, index)) = targets.area_of(id)
+        {
+            self.move_toolbar_focus(ctx, targets, id, area, index);
+        }
+        self.last_toolbar_focus = ctx.memory(|memory| memory.focused());
+        self.toolbar_has_focus = self
+            .last_toolbar_focus
+            .is_some_and(|id| targets.area_of(id).is_some());
+    }
+
+    /// The manual's focus shortcuts: F2 or F5 to the symbol buttons, F6 to the template
+    /// buttons, F8 to the category bar, and Ctrl+F10 followed by a digit to a category tab.
+    fn toolbar_focus_shortcuts(&mut self, ctx: &egui::Context, targets: &ToolbarTargets) {
+        let focus_first = |targets: &[ToolbarTarget]| {
+            if let Some(target) = targets.first() {
+                ctx.memory_mut(|memory| memory.request_focus(target.id));
+            }
+        };
+        let mut moved = false;
+        if consume_plain_key(ctx, egui::Key::F2) || consume_plain_key(ctx, egui::Key::F5) {
+            focus_first(&targets.symbols);
+            moved = true;
+        }
+        if consume_plain_key(ctx, egui::Key::F6) {
+            focus_first(&targets.templates);
+            moved = true;
+        }
+        if consume_plain_key(ctx, egui::Key::F8) {
+            focus_first(&targets.category);
+            moved = true;
+        }
+        if moved {
+            // A bar shortcut cancels a half-finished Ctrl+F10.
+            self.tab_shortcut = false;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F10)) {
+            self.tab_shortcut = true;
+        }
+        if self.tab_shortcut {
+            let digits = [
+                egui::Key::Num1,
+                egui::Key::Num2,
+                egui::Key::Num3,
+                egui::Key::Num4,
+                egui::Key::Num5,
+                egui::Key::Num6,
+                egui::Key::Num7,
+            ];
+            if let Some(index) = digits.iter().position(|key| consume_plain_key(ctx, *key)) {
+                if let Some(target) = targets.tabs.get(index) {
+                    ctx.memory_mut(|memory| memory.request_focus(target.id));
+                }
+                self.tab_shortcut = false;
+            } else if any_key_pressed(ctx) || ctx.input(|input| input.pointer.any_click()) {
+                // Any other key or click cancels the half-finished Ctrl+F10.
+                self.tab_shortcut = false;
+            }
+        }
+    }
+
+    /// Move the focus inside the bar holding it, and act on Enter.
+    fn move_toolbar_focus(
+        &mut self,
+        ctx: &egui::Context,
+        targets: &ToolbarTargets,
+        focused: egui::Id,
+        area: ToolbarArea<'_>,
+        index: usize,
+    ) {
+        // egui turns Enter on a focused control into a click, which already opened a palette
+        // popup, inserted an entry or switched a category while the toolbar drew. The key is
+        // taken here so nothing else acts on it, and the focus moves where the click left off.
+        let activated = consume_plain_key(ctx, egui::Key::Enter);
+        // Enter on a palette button opens its popup. Once the popup is open, its first cell
+        // takes the focus, whether the popup was opened by key or taken over from the pointer.
+        if let Some(popup) = targets
+            .popup
+            .as_ref()
+            .filter(|popup| popup.button_id == focused)
+            && let Some(first) = popup.cells.first()
+        {
+            ctx.memory_mut(|memory| memory.request_focus(first.id));
+            // The focus moves into the popup here; an arrow pressed on the same frame must not
+            // also move it by egui's own geometric search.
+            for key in [
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+                egui::Key::ArrowUp,
+                egui::Key::ArrowDown,
+            ] {
+                consume_plain_key(ctx, key);
+            }
+            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+            return;
+        }
+        let direction = if consume_plain_key(ctx, egui::Key::ArrowLeft) {
+            Some(FocusStep::Left)
+        } else if consume_plain_key(ctx, egui::Key::ArrowRight) {
+            Some(FocusStep::Right)
+        } else if consume_plain_key(ctx, egui::Key::ArrowUp) {
+            Some(FocusStep::Up)
+        } else if consume_plain_key(ctx, egui::Key::ArrowDown) {
+            Some(FocusStep::Down)
+        } else {
+            None
+        };
+        if let Some(direction) = direction {
+            let next = match area {
+                ToolbarArea::Buttons(targets) | ToolbarArea::Tabs(targets) => {
+                    step_index(targets, index, direction)
+                }
+                ToolbarArea::Cells(targets) => neighbour_cell(targets, index, direction),
+            };
+            if let Some(next) = next {
+                ctx.memory_mut(|memory| memory.request_focus(next));
+            }
+            // The move is settled here; egui must not also move the focus by its own
+            // geometric search.
+            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        }
+        if activated {
+            let action = match area {
+                ToolbarArea::Buttons(targets) | ToolbarArea::Tabs(targets) => targets[index].action,
+                ToolbarArea::Cells(targets) => targets[index].action,
+            };
+            match action {
+                // The click toggled the popup; the rule above or the next frame moves the
+                // focus into it.
+                ToolbarAction::Palette => {}
+                // The click inserted the entry; the keyboard goes back to the equation.
+                ToolbarAction::Item => {
+                    if let Some(popup) = targets.popup_of(focused) {
+                        egui::Popup::close_id(ctx, popup.popup_id);
+                    }
+                    clear_keyboard_focus(ctx);
+                }
+                // The click switched the category; the tab keeps the focus.
+                ToolbarAction::Category => {}
+            }
+        }
     }
 
     /// Lay the current equation out once per frame; drawing and hit testing share the result.
@@ -2487,16 +2650,26 @@ impl App {
     /// The palette toolbar inside the top panel, MathType's own (manual 6.9, 8.6.1): two rows
     /// of palette buttons, each button showing a few of the glyphs its palette holds; under them
     /// a strip of tabs naming the categories; under the selected tab, that category's entries as
-    /// one large bar. A palette button opens its grid in a popup.
+    /// one large bar. A palette button opens its grid in a popup. The keyboard reaches every
+    /// button, tab and entry, the way the manual's focus shortcuts do (8.5.5 and 8.6.2).
     fn draw_toolbar(&mut self, ui: &mut egui::Ui) {
         let display = self.display_size;
+        // Enter is the activation key here, not Space (manual 6.9, 8.6.2). Taking Space before
+        // the controls are drawn keeps egui from reading it as a click on the focused one.
+        if self.toolbar_has_focus {
+            consume_plain_key(ui.ctx(), egui::Key::Space);
+        }
         let mut report = PaletteReport::default();
+        let mut targets = ToolbarTargets::default();
         let (symbol_palettes, template_palettes) = split_palettes(palettes());
         let mut button_rows = false;
         if self.show_symbol_row {
             ui.horizontal_wrapped(|ui| {
                 for palette in symbol_palettes {
-                    report.and(self.palette_popup(ui, palette, display));
+                    let (button, grid) = self.palette_popup(ui, palette, display);
+                    targets.symbols.push(button_target(&button));
+                    collect_popup(&mut targets, &button, &grid, ui.ctx());
+                    report.and(grid);
                 }
             });
             button_rows = true;
@@ -2504,7 +2677,10 @@ impl App {
         if self.show_template_row {
             ui.horizontal_wrapped(|ui| {
                 for palette in template_palettes {
-                    report.and(self.palette_popup(ui, palette, display));
+                    let (button, grid) = self.palette_popup(ui, palette, display);
+                    targets.templates.push(button_target(&button));
+                    collect_popup(&mut targets, &button, &grid, ui.ctx());
+                    report.and(grid);
                 }
             });
             button_rows = true;
@@ -2517,7 +2693,13 @@ impl App {
         if self.show_category_tabs {
             ui.horizontal_wrapped(|ui| {
                 for (index, palette) in category_palettes().iter().enumerate() {
-                    if mathtype_tab(ui, palette.name, self.category == index).clicked() {
+                    let response = mathtype_tab(ui, palette.name, self.category == index);
+                    targets.tabs.push(ToolbarTarget {
+                        id: response.id,
+                        rect: response.rect,
+                        action: ToolbarAction::Category,
+                    });
+                    if response.clicked() {
                         self.category = index;
                     }
                 }
@@ -2547,6 +2729,15 @@ impl App {
                     );
                 },
             );
+            targets.category = category_report
+                .cells
+                .iter()
+                .map(|cell| ToolbarTarget {
+                    id: cell.id,
+                    rect: cell.rect,
+                    action: ToolbarAction::Item,
+                })
+                .collect();
             report.and(category_report);
         }
         // A palette entry under the pointer speaks in the status bar until the pointer leaves.
@@ -2554,6 +2745,7 @@ impl App {
         if let Some(item) = report.chosen {
             self.apply_palette_item(item);
         }
+        self.handle_toolbar_keys(ui.ctx(), &targets);
     }
 
     /// One palette button with its popup grid, reporting the entry chosen in it and the entry
@@ -2563,13 +2755,16 @@ impl App {
         ui: &mut egui::Ui,
         palette: &Palette,
         display: DisplaySize,
-    ) -> PaletteReport {
+    ) -> (egui::Response, PaletteReport) {
         let mut report = PaletteReport::default();
         let response = palette_button(ui, palette, &self.metrics, &self.textures, display);
         if response.hovered() {
             report.hovered = Some(palette.name.to_owned());
         }
         let popup = egui::Popup::from_toggle_button_response(&response).gap(4.0);
+        let was_open =
+            egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+        let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
         // The click's toggle is applied inside `show`, so the popup must be shown every
         // frame: one that never reaches `show` can never open. The closure runs only while
         // the grid is open, so laying the grid out stays an open-only cost.
@@ -2579,8 +2774,20 @@ impl App {
             let rows = palette_rows(std::slice::from_ref(palette), Pos2::ZERO, width, display);
             grid = draw_palette_rows(ui, &rows, &self.metrics, &self.textures, display);
         });
+        // Esc closes an open grid. When the popup had the keyboard, the focus goes back to the
+        // button that opened it, so a second Esc can hand it to the equation (manual 6.9,
+        // 8.6.2). A popup opened with the pointer never took the keyboard, so closing it leaves
+        // the equation the keys.
+        let popup_had_focus = self
+            .last_toolbar_focus
+            .is_some_and(|id| id == response.id || grid.cells.iter().any(|cell| cell.id == id));
+        if was_open && escape && popup_had_focus {
+            ui.ctx()
+                .memory_mut(|memory| memory.request_focus(response.id));
+        }
+        report.cells = std::mem::take(&mut grid.cells);
         report.and(grid);
-        report
+        (response, report)
     }
 
     /// Draw the insertion point where the caret currently sits, blinking on the frame clock.
@@ -3813,11 +4020,15 @@ fn mathtype_tab(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Respons
     } else {
         (MT_FACE, egui::Color32::BLACK, MT_SHADOW)
     };
-    ui.add(
+    let response = ui.add(
         egui::Button::new(egui::RichText::new(label).color(text))
             .fill(fill)
             .stroke(egui::Stroke::new(1.0, edge)),
-    )
+    );
+    if response.has_focus() {
+        paint_focus_ring(ui.painter(), response.rect);
+    }
+    response
 }
 
 /// A two-tone 1 px bevel: `edge` along the top and left, `opposite` along bottom and right.
@@ -3835,6 +4046,23 @@ fn paint_bevel(
     painter.line_segment([tl, bl], Stroke::new(1.0, edge));
     painter.line_segment([tr, br], Stroke::new(1.0, opposite));
     painter.line_segment([bl, br], Stroke::new(1.0, opposite));
+}
+
+/// The outline a keyboard-focused toolbar control wears. Blue keeps it apart from both the grey
+/// chrome and the navy selected tab.
+const FOCUS_RING: egui::Color32 = egui::Color32::from_rgb(0, 90, 200);
+
+/// Outline `rect` as the control holding the keyboard focus. The ring stays fully opaque while
+/// a popup fades in, so the focus is visible from the first frame.
+fn paint_focus_ring(painter: &egui::Painter, rect: egui::Rect) {
+    let mut painter = painter.clone();
+    painter.set_opacity(1.0);
+    painter.rect_stroke(
+        rect.shrink(1.0),
+        2.0,
+        Stroke::new(2.0, FOCUS_RING),
+        egui::StrokeKind::Inside,
+    );
 }
 
 const RULER_HEIGHT: f32 = 18.0;
@@ -4137,6 +4365,121 @@ fn split_palettes(all: &[Palette]) -> (Vec<&Palette>, Vec<&Palette>) {
     (symbols, templates)
 }
 
+/// The keyboard target of a palette button.
+fn button_target(response: &egui::Response) -> ToolbarTarget {
+    ToolbarTarget {
+        id: response.id,
+        rect: response.rect,
+        action: ToolbarAction::Palette,
+    }
+}
+
+/// Record the popup a palette button opened, when its grid was laid out this frame.
+fn collect_popup(
+    targets: &mut ToolbarTargets,
+    button: &egui::Response,
+    grid: &PaletteReport,
+    ctx: &egui::Context,
+) {
+    let popup_id = egui::Popup::default_response_id(button);
+    if egui::Popup::is_id_open(ctx, popup_id) && !grid.cells.is_empty() {
+        targets.popup = Some(PopupTargets {
+            button_id: button.id,
+            popup_id,
+            cells: grid
+                .cells
+                .iter()
+                .map(|cell| ToolbarTarget {
+                    id: cell.id,
+                    rect: cell.rect,
+                    action: ToolbarAction::Item,
+                })
+                .collect(),
+        });
+    }
+}
+
+/// A direction the arrow keys move the toolbar focus in.
+#[derive(Clone, Copy)]
+enum FocusStep {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// Take a bare, unmodified press of `key` from this frame's input.
+fn consume_plain_key(ctx: &egui::Context, key: egui::Key) -> bool {
+    ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
+}
+
+/// Whether this frame carries any key press at all.
+fn any_key_pressed(ctx: &egui::Context) -> bool {
+    ctx.input(|input| {
+        input
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
+    })
+}
+
+/// Return the keyboard to the equation.
+fn clear_keyboard_focus(ctx: &egui::Context) {
+    if let Some(id) = ctx.memory(|memory| memory.focused()) {
+        ctx.memory_mut(|memory| memory.surrender_focus(id));
+    }
+}
+
+/// The next button of a row in `direction`, or none at either end.
+fn step_index(targets: &[ToolbarTarget], index: usize, direction: FocusStep) -> Option<egui::Id> {
+    let next = match direction {
+        FocusStep::Left => index.checked_sub(1)?,
+        FocusStep::Right => index + 1,
+        FocusStep::Up | FocusStep::Down => return None,
+    };
+    targets.get(next).map(|target| target.id)
+}
+
+/// Whether two cells sit on the same line of a wrapped grid.
+fn same_line(a: egui::Rect, b: egui::Rect) -> bool {
+    a.top() < b.bottom() && b.top() < a.bottom()
+}
+
+/// The nearest cell of a wrapped grid in `direction`, or none at its edge.
+fn neighbour_cell(
+    targets: &[ToolbarTarget],
+    index: usize,
+    direction: FocusStep,
+) -> Option<egui::Id> {
+    let current = targets.get(index)?.rect;
+    let mut best: Option<(egui::Vec2, egui::Id)> = None;
+    for (other_index, target) in targets.iter().enumerate() {
+        if other_index == index {
+            continue;
+        }
+        let dx = target.rect.center().x - current.center().x;
+        let dy = target.rect.center().y - current.center().y;
+        let score = match direction {
+            FocusStep::Left if dx < 0.0 && same_line(current, target.rect) => {
+                egui::vec2(-dx, dy.abs())
+            }
+            FocusStep::Right if dx > 0.0 && same_line(current, target.rect) => {
+                egui::vec2(dx, dy.abs())
+            }
+            FocusStep::Up if dy < 0.0 => egui::vec2(dy.abs(), dx.abs()),
+            FocusStep::Down if dy > 0.0 => egui::vec2(dy.abs(), dx.abs()),
+            _ => continue,
+        };
+        let closer = best.is_none_or(|(best_score, _)| {
+            score.x < best_score.x || (score.x == best_score.x && score.y < best_score.y)
+        });
+        if closer {
+            best = Some((score, target.id));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
 /// A palette button the way MathType draws one: a raised square showing two of the palette's
 /// entries side by side in the math font. Hovering names the palette; pressing opens the grid.
 fn palette_button(
@@ -4192,7 +4535,11 @@ fn palette_button(
             );
         }
     }
-    response.on_hover_text(palette.name)
+    let response = response.on_hover_text(palette.name);
+    if response.has_focus() {
+        paint_focus_ring(ui.painter(), response.rect);
+    }
+    response
 }
 
 /// Width a palette entry needs in a button preview. Glyphs and templates read at a fixed cell;
@@ -4302,16 +4649,18 @@ struct PaletteRow {
     cells: Vec<(PaletteItem, egui::Rect)>,
 }
 
-/// What one frame of a palette block reports: the entry clicked, and the entry or palette button
-/// under the pointer whose description the status bar shows.
+/// What one frame of a palette block reports: the entry clicked, the entry or palette button
+/// under the pointer whose description the status bar shows, and the entry cells painted.
 #[derive(Default)]
 struct PaletteReport {
     chosen: Option<PaletteItem>,
     hovered: Option<String>,
+    cells: Vec<PaletteCell>,
 }
 
 impl PaletteReport {
-    /// Fold `later`'s findings in; what this report already knows wins.
+    /// Fold `later`'s chosen entry and hover text in; what this report already knows wins. The
+    /// cells stay with the block that painted them, because each bar keeps its own targets.
     fn and(&mut self, later: Self) {
         if self.chosen.is_none() {
             self.chosen = later.chosen;
@@ -4319,6 +4668,91 @@ impl PaletteReport {
         if self.hovered.is_none() {
             self.hovered = later.hovered;
         }
+    }
+}
+
+/// One entry cell a palette block painted, kept so the keyboard can focus it.
+#[derive(Clone, Copy)]
+struct PaletteCell {
+    id: egui::Id,
+    rect: egui::Rect,
+}
+
+/// A toolbar control the keyboard can focus.
+#[derive(Clone, Copy)]
+struct ToolbarTarget {
+    id: egui::Id,
+    rect: egui::Rect,
+    action: ToolbarAction,
+}
+
+/// The kind of control a toolbar focus target is. egui turns Enter on a focused control into a
+/// click, so this only decides what happens to the focus after the click.
+#[derive(Clone, Copy)]
+enum ToolbarAction {
+    /// A palette button, whose click opens or closes its popup.
+    Palette,
+    /// An entry, whose click inserts it.
+    Item,
+    /// A category tab, whose click shows its category.
+    Category,
+}
+
+/// Every keyboard focus target one toolbar frame painted, grouped by the bar it belongs to.
+#[derive(Default)]
+struct ToolbarTargets {
+    symbols: Vec<ToolbarTarget>,
+    templates: Vec<ToolbarTarget>,
+    tabs: Vec<ToolbarTarget>,
+    /// The entries of the shown category bar.
+    category: Vec<ToolbarTarget>,
+    /// The open popup, when one is open.
+    popup: Option<PopupTargets>,
+}
+
+/// The open palette popup: its button, its popup id, and its entry cells.
+struct PopupTargets {
+    button_id: egui::Id,
+    popup_id: egui::Id,
+    cells: Vec<ToolbarTarget>,
+}
+
+/// The bar a focus target belongs to, which decides how the arrow keys move between targets.
+enum ToolbarArea<'a> {
+    /// A row of palette buttons, moved through in index order.
+    Buttons(&'a [ToolbarTarget]),
+    /// The category tabs, moved through in index order.
+    Tabs(&'a [ToolbarTarget]),
+    /// A wrapped grid of entries, moved through by their positions.
+    Cells(&'a [ToolbarTarget]),
+}
+
+impl ToolbarTargets {
+    /// The bar holding `id` and the target's index in it.
+    fn area_of(&self, id: egui::Id) -> Option<(ToolbarArea<'_>, usize)> {
+        let find = |targets: &'_ [ToolbarTarget]| targets.iter().position(|target| target.id == id);
+        if let Some(index) = find(&self.symbols) {
+            return Some((ToolbarArea::Buttons(&self.symbols), index));
+        }
+        if let Some(index) = find(&self.templates) {
+            return Some((ToolbarArea::Buttons(&self.templates), index));
+        }
+        if let Some(index) = find(&self.tabs) {
+            return Some((ToolbarArea::Tabs(&self.tabs), index));
+        }
+        if let Some(index) = find(&self.category) {
+            return Some((ToolbarArea::Cells(&self.category), index));
+        }
+        self.popup.as_ref().and_then(|popup| {
+            find(&popup.cells).map(|index| (ToolbarArea::Cells(&popup.cells), index))
+        })
+    }
+
+    /// The open popup holding `id`.
+    fn popup_of(&self, id: egui::Id) -> Option<&PopupTargets> {
+        self.popup
+            .as_ref()
+            .filter(|popup| popup.cells.iter().any(|cell| cell.id == id))
     }
 }
 
@@ -4444,13 +4878,20 @@ fn draw_palette_rows(
                 textures,
                 display,
             );
+            if response.has_focus() {
+                paint_focus_ring(ui.painter(), rect);
+            }
             if response.clicked() {
                 report.chosen = Some(*item);
             }
             if response.hovered() {
                 report.hovered = Some(item.label());
             }
-            response.on_hover_text(item.label());
+            let response = response.on_hover_text(item.label());
+            report.cells.push(PaletteCell {
+                id: response.id,
+                rect,
+            });
         }
     }
     report
@@ -6807,6 +7248,9 @@ mod test_support {
             textures: std::cell::RefCell::default(),
             message: None,
             hover_hint: None,
+            toolbar_has_focus: false,
+            last_toolbar_focus: None,
+            tab_shortcut: false,
             path: None,
             dirty: false,
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -7191,6 +7635,30 @@ mod toolbar_tests {
         }
     }
 
+    /// Run one frame of the whole editor, the way the window lays it out.
+    fn app_frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let output = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
+        output.drop_without_applying_deltas();
+    }
+
+    /// How many focus rings the frame painted.
+    fn focus_rings(shapes: &[egui::epaint::ClippedShape]) -> usize {
+        fn count(shape: &egui::epaint::Shape) -> usize {
+            match shape {
+                egui::epaint::Shape::Rect(rect) if rect.stroke.color == FOCUS_RING => 1,
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().map(count).sum(),
+                _ => 0,
+            }
+        }
+        shapes.iter().map(|clipped| count(&clipped.shape)).sum()
+    }
+
     /// Press and release the primary button at `pos`, one frame each.
     fn click(ctx: &egui::Context, app: &mut App, pos: Pos2) {
         frame(
@@ -7415,6 +7883,551 @@ mod toolbar_tests {
             second.0,
             second.1
         );
+    }
+
+    /// Press `key` once, as one frame of the toolbar.
+    fn press(ctx: &egui::Context, app: &mut App, key: egui::Key, modifiers: egui::Modifiers) {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+        );
+    }
+
+    #[test]
+    fn f8_then_enter_inserts_the_first_category_entry() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        // The Algebra bar opens on its stacked fraction, whatever the default tab is.
+        app.category = 0;
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F8, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let Some(mt_core::Node::Row(row)) = app.editor.math().node_at(&mt_core::Path::root())
+        else {
+            panic!("the equation root is a row");
+        };
+        assert!(
+            matches!(row.as_slice(), [mt_core::Node::Frac(frac)] if frac.kind == mt_core::FracKind::Bar),
+            "F8 then Enter inserts the Algebra bar once: {row:?}"
+        );
+    }
+
+    #[test]
+    fn f2_or_f5_then_enter_opens_the_first_symbol_palette() {
+        for key in [egui::Key::F2, egui::Key::F5] {
+            let ctx = headless_context();
+            let mut app = headless_app();
+            settle(&ctx, &mut app);
+            press(&ctx, &mut app, key, egui::Modifiers::NONE);
+            settle(&ctx, &mut app);
+            press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+            settle(&ctx, &mut app);
+            assert!(
+                egui::Popup::is_any_open(&ctx),
+                "Enter after {key:?} opens the first symbol palette"
+            );
+        }
+    }
+
+    #[test]
+    fn enter_in_a_symbol_popup_inserts_its_focused_entry() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F2, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let body = &app.editor.math().body;
+        assert!(
+            matches!(body, mt_core::Node::Row(row)
+                if matches!(row.as_slice(), [mt_core::Node::Char(c)] if c.ch == '\u{2264}')),
+            "Enter in the relations popup inserts its first entry ≤: {body:?}"
+        );
+    }
+
+    #[test]
+    fn f6_then_enter_inserts_the_first_template_palette_entry() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F6, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let Some(mt_core::Node::Row(row)) = app.editor.math().node_at(&mt_core::Path::root())
+        else {
+            panic!("the equation root is a row");
+        };
+        assert!(
+            matches!(row.as_slice(), [mt_core::Node::Frac(frac)] if frac.kind == mt_core::FracKind::Bar),
+            "F6 then Enter inserts the fractions palette's first entry once: {row:?}"
+        );
+    }
+
+    #[test]
+    fn arrow_right_in_a_popup_moves_to_the_next_entry() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F2, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let body = &app.editor.math().body;
+        assert!(
+            matches!(body, mt_core::Node::Row(row)
+                if matches!(row.as_slice(), [mt_core::Node::Char(c)] if c.ch == '\u{2265}')),
+            "Right moves the popup focus from ≤ to ≥: {body:?}"
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_popup_and_returns_focus_to_its_button() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F2, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        assert!(egui::Popup::is_any_open(&ctx));
+        press(&ctx, &mut app, egui::Key::Escape, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        assert!(
+            !egui::Popup::is_any_open(&ctx),
+            "Esc closes the open palette"
+        );
+        assert!(
+            app.toolbar_has_focus,
+            "the first Esc hands the focus back to the palette button"
+        );
+        assert!(
+            matches!(&app.editor.math().body, mt_core::Node::Row(row) if row.is_empty()),
+            "closing the popup inserts nothing"
+        );
+        press(&ctx, &mut app, egui::Key::Escape, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        assert!(
+            !app.toolbar_has_focus,
+            "a second Esc hands the focus back to the equation"
+        );
+    }
+
+    #[test]
+    fn ctrl_f10_then_a_digit_focuses_that_category_tab() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F10, egui::Modifiers::COMMAND);
+        press(&ctx, &mut app, egui::Key::Num3, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        assert_eq!(
+            app.category, 2,
+            "Ctrl+F10 then 3 focuses the third tab, Statistics"
+        );
+    }
+
+    #[test]
+    fn the_arrow_keys_move_between_category_tabs() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F10, egui::Modifiers::COMMAND);
+        press(&ctx, &mut app, egui::Key::Num3, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        assert_eq!(
+            app.category, 3,
+            "Right moves from the third tab to Matrices"
+        );
+    }
+
+    #[test]
+    fn keyboard_focus_wears_a_ring_in_every_bar() {
+        // A palette button.
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F2, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert_eq!(
+            focus_rings(&shapes),
+            1,
+            "the focused palette button wears a ring"
+        );
+
+        // A category bar entry.
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F8, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert_eq!(
+            focus_rings(&shapes),
+            1,
+            "the focused category entry wears a ring"
+        );
+
+        // A category tab.
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F10, egui::Modifiers::COMMAND);
+        press(&ctx, &mut app, egui::Key::Num3, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert_eq!(
+            focus_rings(&shapes),
+            1,
+            "the focused category tab wears a ring"
+        );
+
+        // A popup entry.
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F2, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert_eq!(
+            focus_rings(&shapes),
+            1,
+            "the focused popup entry wears a ring"
+        );
+    }
+
+    #[test]
+    fn right_moves_from_one_palette_button_to_the_next() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F2, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        assert!(
+            widget_rect(&ctx, PALETTE_SPACE_CELL, egui::Order::Foreground).is_some(),
+            "Right moves from the relations button to the spacing palette's 96 px cells"
+        );
+    }
+
+    #[test]
+    fn right_moves_along_the_category_bar() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.category = 0;
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F8, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let Some(mt_core::Node::Row(row)) = app.editor.math().node_at(&mt_core::Path::root())
+        else {
+            panic!("the equation root is a row");
+        };
+        assert!(
+            matches!(row.as_slice(), [mt_core::Node::Frac(frac)] if frac.kind == mt_core::FracKind::Slash),
+            "Right moves from the bar fraction to the slashed fraction: {row:?}"
+        );
+    }
+
+    #[test]
+    fn down_moves_to_the_next_line_of_a_wrapped_popup() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F2, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::ArrowDown, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let body = &app.editor.math().body;
+        assert!(
+            matches!(body, mt_core::Node::Row(row)
+                if matches!(row.as_slice(), [mt_core::Node::Char(c)] if c.ch == '\u{2259}')),
+            "Down moves from the first line's ≤ to the second line's ≙: {body:?}"
+        );
+    }
+
+    #[test]
+    fn the_toolbar_holds_the_keyboard_until_escape_gives_it_back() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        for _ in 0..4 {
+            app_frame(&ctx, &mut app, vec![]);
+        }
+        app.editor.insert_char('a');
+        app.editor.insert_char('b');
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::F2,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        app_frame(&ctx, &mut app, vec![]);
+        let before = app.editor.cursor().clone();
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowLeft,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert_eq!(
+            app.editor.cursor(),
+            &before,
+            "the arrow key stays in the toolbar while it holds the focus"
+        );
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        app_frame(&ctx, &mut app, vec![egui::Event::Text("c".to_owned())]);
+        let Some(mt_core::Node::Row(row)) = app.editor.math().node_at(&mt_core::Path::root())
+        else {
+            panic!("the equation root is a row");
+        };
+        assert!(
+            matches!(row.as_slice(), [mt_core::Node::Char(a), mt_core::Node::Char(b), mt_core::Node::Char(c)]
+                if a.ch == 'a' && b.ch == 'b' && c.ch == 'c'),
+            "typing continues in the equation after Esc: {row:?}"
+        );
+    }
+
+    #[test]
+    fn typing_continues_after_a_keyboard_insert() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        for _ in 0..4 {
+            app_frame(&ctx, &mut app, vec![]);
+        }
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        app_frame(&ctx, &mut app, vec![key(egui::Key::F2)]);
+        app_frame(&ctx, &mut app, vec![key(egui::Key::Enter)]);
+        app_frame(&ctx, &mut app, vec![key(egui::Key::Enter)]);
+        app_frame(&ctx, &mut app, vec![egui::Event::Text("x".to_owned())]);
+        let Some(mt_core::Node::Row(row)) = app.editor.math().node_at(&mt_core::Path::root())
+        else {
+            panic!("the equation root is a row");
+        };
+        assert!(
+            matches!(row.as_slice(), [mt_core::Node::Char(a), mt_core::Node::Char(b)]
+                if a.ch == '\u{2264}' && b.ch == 'x'),
+            "the character after a keyboard insert lands in the equation: {row:?}"
+        );
+    }
+
+    #[test]
+    fn ctrl_f10_reaches_every_category_tab() {
+        for (key, category) in [
+            (egui::Key::Num1, 0),
+            (egui::Key::Num2, 1),
+            (egui::Key::Num3, 2),
+            (egui::Key::Num4, 3),
+            (egui::Key::Num5, 4),
+            (egui::Key::Num6, 5),
+            (egui::Key::Num7, 6),
+        ] {
+            let ctx = headless_context();
+            let mut app = headless_app();
+            settle(&ctx, &mut app);
+            press(&ctx, &mut app, egui::Key::F10, egui::Modifiers::COMMAND);
+            press(&ctx, &mut app, key, egui::Modifiers::NONE);
+            settle(&ctx, &mut app);
+            press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+            settle(&ctx, &mut app);
+            assert_eq!(
+                app.category, category,
+                "Ctrl+F10 then {key:?} reaches its category"
+            );
+        }
+    }
+
+    #[test]
+    fn left_at_the_start_of_a_row_stays_on_the_first_button() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F2, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::ArrowLeft, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        let body = &app.editor.math().body;
+        assert!(
+            matches!(body, mt_core::Node::Row(row)
+                if matches!(row.as_slice(), [mt_core::Node::Char(c)] if c.ch == '\u{2264}')),
+            "Left at the first button keeps the relations palette focused: {body:?}"
+        );
+    }
+
+    #[test]
+    fn space_does_not_activate_a_focused_toolbar_entry() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.category = 0;
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F8, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::Space, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        assert!(
+            matches!(&app.editor.math().body, mt_core::Node::Row(row) if row.is_empty()),
+            "Space is not a toolbar activation key"
+        );
+    }
+
+    #[test]
+    fn escape_on_a_mouse_opened_popup_leaves_the_keyboard_in_the_equation() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        for _ in 0..4 {
+            app_frame(&ctx, &mut app, vec![]);
+        }
+        let button = palette_buttons(&ctx, DisplaySize::default())
+            .into_iter()
+            .min_by(|a, b| {
+                a.top()
+                    .total_cmp(&b.top())
+                    .then(a.left().total_cmp(&b.left()))
+            })
+            .expect("the symbol row's palette buttons");
+        let at = button.center();
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
+        assert!(
+            egui::Popup::is_any_open(&ctx),
+            "the click opens the palette grid"
+        );
+        assert!(
+            ctx.memory(|memory| memory.focused()).is_none(),
+            "the pointer does not focus the palette button"
+        );
+        app_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(
+            !app.toolbar_has_focus,
+            "closing a pointer-opened grid leaves the keyboard in the equation"
+        );
+        app_frame(&ctx, &mut app, vec![egui::Event::Text("x".to_owned())]);
+        let body = &app.editor.math().body;
+        assert!(
+            matches!(body, mt_core::Node::Row(row)
+                if matches!(row.as_slice(), [mt_core::Node::Char(c)] if c.ch == 'x')),
+            "typing continues after a pointer-opened grid closes: {body:?}"
+        );
+    }
+
+    #[test]
+    fn a_hidden_bar_has_no_keyboard_target() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.show_symbol_row = false;
+        app.show_category_bar = false;
+        app.show_category_tabs = false;
+        settle(&ctx, &mut app);
+        press(&ctx, &mut app, egui::Key::F2, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        assert!(!app.toolbar_has_focus, "a hidden symbol row takes no focus");
+        press(&ctx, &mut app, egui::Key::F8, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        assert!(
+            !app.toolbar_has_focus,
+            "a hidden category bar takes no focus"
+        );
+        press(&ctx, &mut app, egui::Key::F10, egui::Modifiers::COMMAND);
+        press(&ctx, &mut app, egui::Key::Num3, egui::Modifiers::NONE);
+        settle(&ctx, &mut app);
+        assert!(!app.toolbar_has_focus, "hidden tabs take no focus");
     }
 
     #[test]
