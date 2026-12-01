@@ -2,7 +2,9 @@
 
 本项目的显著变更记录在此文件中。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。发布说明取对应版本小节的正文，末尾由发布作业追加两个平台的解压与放入 PATH 的步骤。
 
-## 未发布
+## v0.6.0
+
+工作区 14 个库 crate 与 3 个应用 crate 升到 0.6.0。本轮按 MathType 6.9 手册把编辑器的菜单、面板与工具栏补齐：文件、编辑、格式、视图、样式与大小菜单，九组模板面板与十个符号面板，工具栏尺寸、显隐、键盘焦点与小条，偏好设置与快捷键。另新增 EMF 导出、文档级重设公式首选项、Word 加载项的浏览组。mt-core、mt-layout、mt-edit、mt-mtef 有破坏性变更，见升级须知。
 
 ### 编辑器与桥
 
@@ -65,8 +67,6 @@
 - `mt_core::Styled` 增加 `nudge`（位置偏移，单位 1/32 pt，纵轴向上，`None` 表示不偏移），`mt_core` 新增 `Nudge`。下游按字段构造 `Styled` 的地方要补这个字段（#182）
 - `mt_core::Matrix` 增加 `line_spacings`，`mt_core::Fence` 增加 `align`，新增 `mt_core::FenceAlign`。`mt_layout::Spacing` 增加 `line_spacing` 与 `matrix_row_spacing`，`mt_layout::constants::LINE_STACK_SPACING` 拆成 `LINE_SPACING` 与 `MATRIX_ROW_SPACING`。按字段构造这些类型或引用旧常量的地方要补字段、换常量名。括号的默认对齐由内容居中改为数学轴居中，含定界符的公式预览会有垂直位移。公式树里的 `f64` 行距使 `Math`、`Node` 等类型不再实现 `Eq`，要求 `Eq` 的泛型边界要改（#192）
 - `mt_core::Side` 增加 `AtRelation` 与 `AtDecimal`，新增 `mt_core::VerticalAlign`，`mt_core::Matrix` 增加 `stack_align`。下游对 `Side` 穷举匹配的地方要补分支，按字段构造 `Matrix` 的地方要补这个字段。矩阵与行栈的默认垂直落位由数学轴居中改为中线基线，含矩阵或行栈的公式预览会有小幅位移（#190）
-
-
 - `mt_core::Scripts` 增加 `precedes`（脚本画在基座左侧），`mt_core::Frac` 增加 `small`（槽位按下一档字号排），`mt_core::AccentKind` 增加 `HarpoonRight`、`HarpoonLeft`、`DoubleArrow`、`Arc`、`JointStatus`、`StrikeUp`、`StrikeDown`、`CrossStrike`。按字段构造这几个类型的地方要补字段，对 `AccentKind` 穷举匹配的地方要补分支（#173）
 - 新增 `mt_core::Node::LabeledArrow`、`mt_core::LabeledArrow` 与 `mt_core::ArrowKind`。对 `Node` 穷举匹配的地方要补分支（#173）
 - `mt_edit::Template` 的 `Sum`、`Product`、`Coproduct`、`Integral`、`DoubleIntegral`、`TripleIntegral`、`ContourIntegral` 换成 `BigOp { operator, limits, sub, sup }`，运算符由新的 `mt_edit::BigOperator` 命名。`Template::SlashFraction` 从带斜线的堆叠分式改为行内 `a/b` 分式。下游对 `Template` 穷举匹配或构造这些变体的地方要跟着改（#173）
