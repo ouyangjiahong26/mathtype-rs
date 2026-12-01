@@ -7,8 +7,8 @@
 //! encoding.
 
 use mt_core::{
-    Char, Class, Delim, Fence, FenceAlign, Font, FracKind, Math, MathStyle, Matrix, MatrixKind,
-    Node, Scripts, Side, Size, Styled, TextRun,
+    Char, Class, Delim, Fence, FenceAlign, Font, FracKind, LineStyle, Math, MathStyle, Matrix,
+    MatrixKind, Node, Scripts, Side, Size, Styled, TextRun, VerticalAlign,
 };
 
 use crate::tables::*;
@@ -235,6 +235,25 @@ fn count_alignments(node: &Node) -> usize {
 /// preferences.
 pub(crate) fn stream_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
     with_preamble(document_with_preferences(math, preferences))
+}
+
+/// Pack the line styles of `count + 1` boundaries, two bits each, low boundary first.
+///
+/// A table record names one boundary per row or column plus the two outer edges. Missing entries
+/// read as no line; extra entries are ignored.
+fn packed_lines(lines: &[LineStyle], count: usize) -> Vec<u8> {
+    let mut packed = vec![0_u8; (count + 1).div_ceil(4)];
+    for (index, byte) in packed.iter_mut().enumerate() {
+        for slot in 0..4 {
+            let boundary = index * 4 + slot;
+            if boundary > count {
+                break;
+            }
+            let style = lines.get(boundary).copied().unwrap_or_default();
+            *byte |= line_value(style) << (2 * slot);
+        }
+    }
+    packed
 }
 
 /// One slot of a template: a line, or a line that is not drawn.
@@ -691,10 +710,17 @@ impl Writer<'_> {
         // may sit on the table itself or on a fence around it.
         let delims = matrix.delims.or(outer);
         let cases_like = matrix.align == Side::Left && delims == Some((Delim::Brace, Delim::None));
+        // A pile record carries neither partition lines nor a cell alignment, so a table with
+        // either keeps a matrix record.
+        let baseline_cells = matrix.cell_align == VerticalAlign::Center;
         let stacked = match matrix.kind {
-            MatrixKind::Pile => !cases_like,
-            MatrixKind::Aligned => matrix.col_count() == 1 && !matrix.rules && !cases_like,
-            MatrixKind::Matrix => matrix.col_count() == 1 && delims.is_none() && !matrix.rules,
+            MatrixKind::Pile => !cases_like && !matrix.has_lines() && baseline_cells,
+            MatrixKind::Aligned => {
+                matrix.col_count() == 1 && !matrix.has_lines() && !cases_like && baseline_cells
+            }
+            MatrixKind::Matrix => {
+                matrix.col_count() == 1 && delims.is_none() && !matrix.has_lines() && baseline_cells
+            }
             _ => false,
         };
         if stacked {
@@ -737,26 +763,22 @@ impl Writer<'_> {
 
     /// A table record, whose cell lines carry the writer's font definitions.
     ///
-    /// MathType 7 centres a table and its columns on the baseline of the centre line, writing 1
-    /// in both vertical fields. The reader drops them, so they only matter to MathType. The
-    /// middle field is the column alignment the tree carries.
+    /// The vertical fields hold the table's alignment on its line and the cell alignment within
+    /// each row; the middle field is the column alignment the tree carries.
     fn matrix_record(&self, matrix: &Matrix) -> Vec<u8> {
+        let rows = matrix.row_count();
         let columns = matrix.col_count();
         let mut out = vec![
             TAG_MATRIX,
             0,
             vertical_value(matrix.stack_align),
             side_value(matrix.align),
-            1,
-            matrix.row_count().min(255) as u8,
+            cell_align_value(matrix.cell_align),
+            rows.min(255) as u8,
             columns.min(255) as u8,
         ];
-        let partition = if matrix.rules { 0xFF } else { 0x00 };
-        out.extend(std::iter::repeat_n(
-            partition,
-            (matrix.row_count() + 1).div_ceil(4),
-        ));
-        out.extend(std::iter::repeat_n(partition, (columns + 1).div_ceil(4)));
+        out.extend(packed_lines(&matrix.row_lines, rows));
+        out.extend(packed_lines(&matrix.col_lines, columns));
         let mut cells = self.blank();
         for (r, row) in matrix.rows.iter().enumerate() {
             let spacing = row_spacing(matrix, r);
@@ -1570,7 +1592,9 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
             align: matrix.align,
             columns: matrix.columns.clone(),
             stack_align: matrix.stack_align,
-            rules: matrix.rules,
+            cell_align: matrix.cell_align,
+            row_lines: matrix.row_lines.clone(),
+            col_lines: matrix.col_lines.clone(),
         })),
         Node::Accent(accent) => Node::Accent(Box::new(mt_core::Accent {
             kind: accent.kind,

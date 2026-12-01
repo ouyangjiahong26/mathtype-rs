@@ -5,7 +5,9 @@
 //! the writer cannot drift apart. A character's atom class and whether MathType draws it from
 //! the Symbol face are shared with the preview, so they live in [`mt_core::faces`].
 
-use mt_core::{AccentKind, Class, Delim, Font, MathStyle, Side, Space, StyleRef, VerticalAlign};
+use mt_core::{
+    AccentKind, Class, Delim, Font, LineStyle, MathStyle, Side, Space, StyleRef, VerticalAlign,
+};
 
 use crate::Unit;
 
@@ -650,6 +652,47 @@ pub(crate) fn side_value(side: Side) -> u8 {
         Side::AtRelation => 4,
         Side::AtDecimal => 5,
         Side::Center => 2,
+    }
+}
+
+/// Partition line style from an MTEF two-bit value.
+pub(crate) fn line_of(value: u8) -> LineStyle {
+    match value & 0x03 {
+        1 => LineStyle::Solid,
+        2 => LineStyle::Dashed,
+        3 => LineStyle::Dotted,
+        _ => LineStyle::None,
+    }
+}
+
+/// MTEF two-bit value for a partition line style.
+pub(crate) fn line_value(style: LineStyle) -> u8 {
+    match style {
+        LineStyle::None => 0,
+        LineStyle::Solid => 1,
+        LineStyle::Dashed => 2,
+        LineStyle::Dotted => 3,
+    }
+}
+
+/// Cell alignment from an MTEF v_just value.
+///
+/// A table record defines only the three cell alignments: top, baseline and bottom. The other
+/// two values of [`VerticalAlign`] describe a whole table and fall back to the baseline.
+pub(crate) fn cell_align_of(value: u8) -> VerticalAlign {
+    match value {
+        0 => VerticalAlign::Top,
+        2 => VerticalAlign::Bottom,
+        _ => VerticalAlign::Center,
+    }
+}
+
+/// MTEF v_just value for a cell alignment.
+pub(crate) fn cell_align_value(align: VerticalAlign) -> u8 {
+    match align {
+        VerticalAlign::Top => 0,
+        VerticalAlign::Bottom => 2,
+        _ => 1,
     }
 }
 

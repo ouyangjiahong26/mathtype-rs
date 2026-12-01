@@ -23,6 +23,7 @@
 - 选中一个模板再点模板面板的条目，把选中的模板换成另一种，槽位内容按顺序迁移，一次撤销可退回（#187）
 - 粘贴制表符分隔的多行文本时插入矩阵：至少两行、每行至少两列且各行列数一致才判为表格，Word 与 Excel 表格的 HTML 剪贴板不再抢在纯文本前面（#187）
 - 新增「格式」菜单：左、中、右三种水平对齐，按行内第一个关系符与小数点分列的两种对齐，顶部、中部、底部三种垂直对齐（顶线、中线或底线落在所在行基线上）。菜单标出当前对齐，水平对齐接 Ctrl+Shift+L、J、R（#190）
+- 格式菜单新增「矩阵」子菜单：上方或下方插入行、左侧或右侧插入列、删除行、删除列与修改矩阵，增删以整行整列为单位，光标进入新行或新列的空槽位，一次撤销可退回。修改矩阵对话框给列对齐五档、行数与列数、单元格对齐三档与每条边界的行、列分隔线，分隔线取无、实线、虚线、点线，行列数在字段释放时提交一次。矩阵的整表 `rules` 换成 `cell_align`、`row_lines`、`col_lines`，MTEF 的 v_just 与两组边界样式原样往返，MathML 的 rowlines、columnlines 与逐边界样式互转，OMML 读入按无分隔线处理（#191）
 - 「格式」菜单补「行内公式」勾选项：勾选表示公式嵌在正文里，取消表示独立成行，切换进入撤销历史，新公式默认行间。放置标记写进 MTEF 头部 equation options 的 bit 0，读回一致。MathML 的 `display` 改由这个标记决定，正文尺寸的行间公式不再错标成 inline。加载项经 LaTeX 的编辑会话保存时保留对象原有的放置标记，在该会话里用菜单切换不会写回对象流。加载项插入的新对象仍按宿主段落放置，写出的对象流为行间，属于本次范围之外（#193）
 - 格式菜单新增行距与括号对齐对话框。行距对话框只改光标所在行的值，按本行基线到下一行基线计，画布立即更新，工厂设置清回默认。括号对齐对话框三档，改光标所在或选中的定界符。默认行距与矩阵行间距分别从样式预设的 `line-spacing`、`matrix-row-spacing` 读取，缺省 150%（#192）
 - MTEF 读写补齐两项：LINE 记录的 LSPACE 按 1/32 磅原样往返，fence 模板的 template-specific options 按三档括号对齐写读 0、1、2。此前两者读出即丢、写出写死（#192）
@@ -49,6 +50,7 @@
 - `mt_mtef::MtefError` 增加 `NoEquationStream`，下游对该枚举的穷举匹配要补分支。`mt_mtef::ole::read_from_ole` 对复合文件里找不到公式流的结果从 `Ok(None)` 改为 `Err(MtefError::NoEquationStream)`，`Ok(None)` 现在只表示输入不是复合文件，调用方要按裸流读取时落在这个分支（#194）
 - `mt_core::Math` 增加 `inline`，下游按字段构造 `Math` 的地方要补这个字段。`mt_mtef` 写出的 equation options 不再固定为 1，`mt_mathml` 写出的 `display` 改由这个字段决定，`mt_core::MathStyle::Text` 在 MathML 根节点上改用 `mstyle` 写出（#193）
 - `mt_layout::RowAnchor` 增加 `advances`（每项自身的推进）、`width`、`height`、`depth`。手工构造这个类型的地方要补四个字段；行被对齐点切开时，`advances` 不把列缝算进任何一项（#180）
+- `mt_core::Matrix` 移除 `rules`，增加 `cell_align`、`row_lines`、`col_lines`，新增 `mt_core::LineStyle`。`row_lines` 与 `col_lines` 的长度分别为行数加一与列数加一，逐边界取无、实线、虚线、点线。按字段构造 `Matrix` 或读取 `rules` 的地方要跟着改。旧版本在整表有分隔线时把每个边界字节写成 `0xFF`，按两位编码现在读成点线，MathType 读同一字节也是点线；这类旧流需要在修改矩阵对话框里逐边界改回实线（#191）
 - `mt_core::Matrix` 增加 `line_spacings`，`mt_core::Fence` 增加 `align`，新增 `mt_core::FenceAlign`。`mt_layout::Spacing` 增加 `line_spacing` 与 `matrix_row_spacing`，`mt_layout::constants::LINE_STACK_SPACING` 拆成 `LINE_SPACING` 与 `MATRIX_ROW_SPACING`。按字段构造这些类型或引用旧常量的地方要补字段、换常量名。括号的默认对齐由内容居中改为数学轴居中，含定界符的公式预览会有垂直位移。公式树里的 `f64` 行距使 `Math`、`Node` 等类型不再实现 `Eq`，要求 `Eq` 的泛型边界要改（#192）
 - `mt_core::Side` 增加 `AtRelation` 与 `AtDecimal`，新增 `mt_core::VerticalAlign`，`mt_core::Matrix` 增加 `stack_align`。下游对 `Side` 穷举匹配的地方要补分支，按字段构造 `Matrix` 的地方要补这个字段。矩阵与行栈的默认垂直落位由数学轴居中改为中线基线，含矩阵或行栈的公式预览会有小幅位移（#190）
 

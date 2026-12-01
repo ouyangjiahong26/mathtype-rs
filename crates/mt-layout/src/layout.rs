@@ -20,8 +20,8 @@ use std::cell::RefCell;
 use mt_core::faces::{SYMBOL_RADICAL, is_integral_sign};
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    Math, MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Size, Sqrt, Styled, TextRun,
-    VerticalAlign, is_cjk,
+    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Size, Sqrt, Styled,
+    TextRun, VerticalAlign, is_cjk,
 };
 
 use crate::constants::*;
@@ -1868,10 +1868,16 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     if rows == 0 {
         return zero_box();
     }
-    let line_stack = matches!(matrix.kind, MatrixKind::Aligned | MatrixKind::Pile);
+    // A line stack holds one cell per line. A stack that gained a second column is laid out as
+    // the table it has become, which is also the form its stream reads back as.
+    let line_stack =
+        matches!(matrix.kind, MatrixKind::Aligned | MatrixKind::Pile) && matrix.col_count() <= 1;
     let mut row_h = vec![0.0_f64; rows];
     let mut row_d = vec![0.0_f64; rows];
     let mut cells: Vec<Vec<Cell>> = Vec::new();
+    // Each cell's own extents, which decide where top- and bottom-aligned rows put it.
+    let mut cell_h: Vec<Vec<f64>> = Vec::new();
+    let mut cell_d: Vec<Vec<f64>> = Vec::new();
     let mut lines: Vec<Line> = Vec::new();
     let mut left_w = vec![0.0_f64; matrix.col_count()];
     let mut right_w = vec![0.0_f64; matrix.col_count()];
@@ -1902,6 +1908,8 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         let split = matches!(matrix.align, Side::AtRelation | Side::AtDecimal);
         if cols > 0 {
             cells = Vec::with_capacity(rows);
+            cell_h = vec![vec![0.0_f64; cols]; rows];
+            cell_d = vec![vec![0.0_f64; cols]; rows];
             let mut flat = 0_usize;
             for (r, cells_row) in matrix.rows.iter().enumerate() {
                 let mut laid_row = Vec::with_capacity(cols);
@@ -1959,10 +1967,44 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
                             Cell::Whole(laid)
                         }
                     };
+                    let (h, d) = match &entry {
+                        Cell::Whole(laid) => (laid.h, laid.d),
+                        Cell::Split { left, right, .. } => {
+                            (left.h.max(right.h), left.d.max(right.d))
+                        }
+                    };
+                    cell_h[r][c] = h;
+                    cell_d[r][c] = d;
                     laid_row.push(entry);
                 }
                 flat += cells_row.len();
                 cells.push(laid_row);
+            }
+            // A baseline-aligned row keeps the tallest height and the deepest depth, which the
+            // cell layout already accumulated. Top and bottom alignment move every cell to one
+            // edge, so the row's extents come from the union of the moved cells instead.
+            for r in 0..rows {
+                match matrix.cell_align {
+                    VerticalAlign::Top => {
+                        let height = row_h[r];
+                        row_d[r] = cell_h[r]
+                            .iter()
+                            .zip(&cell_d[r])
+                            .map(|(h, d)| h + d)
+                            .fold(0.0_f64, f64::max)
+                            - height;
+                    }
+                    VerticalAlign::Bottom => {
+                        let depth = row_d[r];
+                        row_h[r] = cell_h[r]
+                            .iter()
+                            .zip(&cell_d[r])
+                            .map(|(h, d)| h + d)
+                            .fold(0.0_f64, f64::max)
+                            - depth;
+                    }
+                    _ => {}
+                }
             }
             if split {
                 for c in 0..cols {
@@ -2104,7 +2146,12 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
             let filled = matrix.rows[r].len();
             for c in 0..cols {
                 let x = body_x + col_x[c];
-                let y = top + row_y[r];
+                let offset = match matrix.cell_align {
+                    VerticalAlign::Top => cell_h[r][c] - row_h[r],
+                    VerticalAlign::Bottom => row_d[r] - cell_d[r][c],
+                    _ => 0.0,
+                };
+                let y = top + row_y[r] + offset;
                 match &mut cells[r][c] {
                     Cell::Whole(laid) => {
                         let offset = match column_side(matrix, c) {
@@ -2202,31 +2249,61 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         height: table_h,
         depth: table_d,
     });
-    if matrix.rules {
-        let thickness = ctx.em(spacing.matrix_rule_thickness);
-        for r in 1..rows {
-            let boundary = (row_y[r - 1] + row_d[r - 1] + row_y[r] - row_h[r]) / 2.0;
-            let rule = Box::Rule {
-                x: body_x,
-                y: oy + shift + boundary,
-                width: table_width,
-                height: thickness / 2.0,
-                depth: thickness / 2.0,
-                dashed: false,
+    let thickness = ctx.em(spacing.matrix_rule_thickness);
+    let dash = ctx.em(MATRIX_LINE_DASH);
+    let gap = ctx.em(MATRIX_LINE_GAP);
+    let top_edge = oy - table_h;
+    let bottom_edge = oy + table_d;
+    // A table whose rows carry no ink has no area to put a line on; drawing one would put the
+    // bottom edge above the top edge.
+    if bottom_edge > top_edge {
+        for boundary in 0..=rows {
+            let style = matrix.row_lines.get(boundary).copied().unwrap_or_default();
+            let y = if boundary == 0 {
+                top_edge
+            } else if boundary == rows {
+                bottom_edge - thickness
+            } else {
+                let middle = (row_y[boundary - 1] + row_d[boundary - 1] + row_y[boundary]
+                    - row_h[boundary])
+                    / 2.0;
+                oy + shift + middle - thickness / 2.0
             };
-            items.push(leaf(rule, table_width, thickness / 2.0, thickness / 2.0).node);
+            PartitionLine {
+                start: body_x,
+                position: y,
+                span: table_width,
+                thickness,
+                horizontal: true,
+                dash,
+                gap,
+            }
+            .draw(&mut items, style);
         }
-        for c in 1..cols {
-            let boundary = (col_x[c - 1] + col_w[c - 1] + col_x[c]) / 2.0;
-            let rule = Box::Rule {
-                x: body_x + boundary,
-                y: oy,
-                width: thickness,
-                height: table_h,
-                depth: table_d,
-                dashed: false,
+        // A line stack is one table column. Its alignment points split the line into visual
+        // segments, which are not the table's columns, so its column boundaries are the edges
+        // of the table rather than the segment gaps.
+        let columns = if line_stack { matrix.col_count() } else { cols };
+        for boundary in 0..=columns {
+            let style = matrix.col_lines.get(boundary).copied().unwrap_or_default();
+            let x = if boundary == 0 {
+                body_x
+            } else if boundary == columns {
+                body_x + table_width - thickness
+            } else {
+                let middle = (col_x[boundary - 1] + col_w[boundary - 1] + col_x[boundary]) / 2.0;
+                body_x + middle - thickness / 2.0
             };
-            items.push(leaf(rule, thickness, table_h, table_d).node);
+            PartitionLine {
+                start: x,
+                position: top_edge,
+                span: bottom_edge - top_edge,
+                thickness,
+                horizontal: false,
+                dash,
+                gap,
+            }
+            .draw(&mut items, style);
         }
     }
     if let Some(close) = &close {
@@ -2245,6 +2322,75 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         height,
         depth,
     )
+}
+
+/// Geometry of one partition line: a horizontal or vertical stroke inside the table.
+///
+/// `start` is the line's start along its length and `span` that length. The line lies inside
+/// the table: `position` is the top of a horizontal stroke and the left of a vertical one, so
+/// an outer edge does not stick out past the table's extent.
+struct PartitionLine {
+    start: f64,
+    position: f64,
+    span: f64,
+    thickness: f64,
+    horizontal: bool,
+    dash: f64,
+    gap: f64,
+}
+
+impl PartitionLine {
+    /// Draw the line in `style` as a solid rule or a run of dashes or dots.
+    fn draw(&self, items: &mut Vec<Box>, style: LineStyle) {
+        let mut emit = |offset: f64, length: f64| {
+            let rule = if self.horizontal {
+                Box::Rule {
+                    x: self.start + offset,
+                    y: self.position + self.thickness / 2.0,
+                    width: length,
+                    height: self.thickness / 2.0,
+                    depth: self.thickness / 2.0,
+                    dashed: false,
+                }
+            } else {
+                Box::Rule {
+                    x: self.start,
+                    y: self.position + offset + length / 2.0,
+                    width: self.thickness,
+                    height: length / 2.0,
+                    depth: length / 2.0,
+                    dashed: false,
+                }
+            };
+            items.push(rule);
+        };
+        match style {
+            LineStyle::None => {}
+            LineStyle::Solid => emit(0.0, self.span),
+            LineStyle::Dashed => {
+                if self.dash <= 0.0 || self.gap < 0.0 {
+                    emit(0.0, self.span);
+                    return;
+                }
+                let mut offset = 0.0;
+                while offset < self.span {
+                    emit(offset, self.dash.min(self.span - offset));
+                    offset += self.dash + self.gap;
+                }
+            }
+            LineStyle::Dotted => {
+                if self.thickness <= 0.0 || self.gap < 0.0 {
+                    emit(0.0, self.span);
+                    return;
+                }
+                let mut offset = 0.0;
+                while offset < self.span {
+                    emit(offset, self.thickness.min(self.span - offset));
+                    offset += self.thickness + self.gap;
+                }
+            }
+        }
+    }
 }
 
 /// One cell of a table, split in two when the table aligns at its relations or decimal points.

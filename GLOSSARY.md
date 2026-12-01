@@ -25,10 +25,10 @@ MathType 的功能面与文档互通能力。
 | 行距 (line spacing) | 相邻两行基线之间的距离，逐行可设，未设时取行的默认值，默认 150%。MathType 的行距对话框只改光标所在行，Define Spacing 改整条公式的默认值。MTEF 的行记录用绝对长度（1/32 磅）写这一行自己的行距，默认值在样式预设的 `line-spacing` 项，单位是 em。行内墨迹更高时按上一行深度、下一行高度、半个满尺寸的间隙撑开 | `mt_core::Matrix::line_spacings`、`mt_layout::Spacing::line_spacing` |
 | 矩阵行间距 (matrix row spacing) | 矩阵相邻行之间的间隔，与行距是两个独立参数，默认同为 150%。行栈用行距，矩阵与表格用这一项，样式预设的 `matrix-row-spacing` 项按 em 记 | `mt_layout::Spacing::matrix_row_spacing` |
 | 行栈对齐 (stack alignment) | 行栈或矩阵整体与所在行的垂直关系，五档：顶线基线、中线基线、底线基线、垂直居中、数学轴对齐。界面只暴露前三档，后两档读入时保留、写回原值。MTEF 里是 PILE 记录与 MATRIX 记录的 valign 字节 | `mt_core::VerticalAlign`、`mt_core::Matrix::stack_align` |
-| 单元格对齐 (cell alignment) | 矩阵单元格内容在行内的垂直对齐，三档：顶、基线、底。与行栈对齐是两件事。MTEF 里是 MATRIX 记录的 v_just 字节 | `docs/adr/0008-format-attributes-in-the-equation-tree.md`，尚未实现 |
+| 单元格对齐 (cell alignment) | 矩阵单元格内容在行内的垂直对齐，三档：顶、基线、底。与行栈对齐是两件事。MTEF 里是 MATRIX 记录的 v_just 字节 | `mt_core::Matrix::cell_align`、`mt_layout::layout` |
 | 列对齐 (column alignment) | 矩阵元素按列对齐的方式，五档：左、中、右、关系符、小数点，整表一个值。关系符一档实际对齐到行内任一关系符，与对齐点不是同一回事。MathType 当前版本不能逐列设，逐列规则只在 MathML 与 OMML 互通里出现，整表设值即清空 | `mt_core::Side`、`mt_core::Matrix::align` |
 | 括号对齐 (fence alignment) | 定界符与所在行的垂直关系，三档：括号居中到数学轴而内容数学轴对齐所在行，括号居中到内容而内容数学轴对齐所在行，括号与内容都居中。MTEF 里是 fence 模板的 template-specific options 字节，取值 0、1、2 | `mt_core::FenceAlign`、`mt_core::Fence::align` |
-| 分隔线 (partition line) | 矩阵单元格之间的线，每条边界单独设样式：无、实线、虚线、点线。MTEF 的矩阵记录按行边界与列边界各存一组两位值 | `docs/adr/0008-format-attributes-in-the-equation-tree.md`，尚未实现 |
+| 分隔线 (partition line) | 矩阵单元格之间的线，每条边界单独设样式：无、实线、虚线、点线。MTEF 的矩阵记录按行边界与列边界各存一组两位值 | `mt_core::Matrix::row_lines`、`mt_core::Matrix::col_lines`、`mt_core::LineStyle`、`mt_layout::layout`、`mt-mtef`、`mt-mathml` |
 | 字体 (font) | 变量体、正体、粗体、粗斜体、无衬线四种、等宽、花体、花体粗体、哥特体、哥特体粗体、双线体等具体字面 | `mt_core::Font` |
 | 字号预设 (size preset) | 手册七档加本侧正文档共八项：全尺寸、正文、下标、二级下标、符号、符号下标、User 1、User 2。字符按档位身份记字号，改档位定义带动所有用到该档的字符 | `mt_core::MathStyle` |
 | 尺寸覆盖 (size override) | 字符在档位之外的尺寸调整。相对档位的磅值偏移由 Smaller、Larger 产生，复位即清掉。绝对磅值由 Other Size 产生，取代档位 | `mt_core::Styled` |

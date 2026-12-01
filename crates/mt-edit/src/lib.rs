@@ -17,9 +17,9 @@
 pub mod palette;
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Math,
-    MathStyle, Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Size, Space, Sqrt, StyleRef,
-    Styled, TextRun, VerticalAlign,
+    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind,
+    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Size, Space,
+    Sqrt, StyleRef, Styled, TextRun, VerticalAlign,
 };
 
 pub use palette::{Palette, PaletteItem, PaletteKind, category_palettes, palettes};
@@ -209,19 +209,18 @@ impl Template {
                 cols,
                 kind,
                 delims,
-            } => (
-                Node::Matrix(Box::new(Matrix {
-                    rows: vec![vec![Node::empty(); cols.max(1)]; rows.max(1)],
-                    line_spacings: vec![None; rows.max(1)],
-                    delims,
-                    kind,
-                    align: default_alignment(kind),
-                    columns: Vec::new(),
-                    stack_align: VerticalAlign::Center,
-                    rules: matches!(kind, MatrixKind::Array),
-                })),
-                vec![0],
-            ),
+            } => {
+                let mut matrix = Matrix::empty(rows.max(1), cols.max(1));
+                matrix.delims = delims;
+                matrix.kind = kind;
+                matrix.align = default_alignment(kind);
+                // An array template draws its cells' lines, as it always has.
+                if kind == MatrixKind::Array {
+                    matrix.row_lines.fill(LineStyle::Solid);
+                    matrix.col_lines.fill(LineStyle::Solid);
+                }
+                (Node::Matrix(Box::new(matrix)), vec![0])
+            }
             Template::Accent(kind) => (accent(kind, false), vec![0]),
             Template::UnderAccent(kind) => (accent(kind, true), vec![0]),
             Template::Function(name) => (
@@ -239,19 +238,11 @@ impl Template {
                 ]),
                 vec![1, 0],
             ),
-            Template::Pile => (
-                Node::Matrix(Box::new(Matrix {
-                    rows: vec![vec![Node::empty()], vec![Node::empty()]],
-                    line_spacings: vec![None; 2],
-                    delims: None,
-                    kind: MatrixKind::Pile,
-                    align: Side::Center,
-                    columns: Vec::new(),
-                    stack_align: VerticalAlign::Center,
-                    rules: false,
-                })),
-                vec![0],
-            ),
+            Template::Pile => {
+                let mut matrix = Matrix::empty(2, 1);
+                matrix.kind = MatrixKind::Pile;
+                (Node::Matrix(Box::new(matrix)), vec![0])
+            }
         }
     }
 
@@ -620,17 +611,10 @@ impl Editor {
 
     /// Insert a table of cells as a matrix at the caret, replacing any selection.
     pub fn insert_matrix(&mut self, rows: Vec<Vec<Node>>) {
-        let line_spacings = vec![None; rows.len()];
-        let matrix = Matrix {
-            rows,
-            line_spacings,
-            delims: None,
-            kind: MatrixKind::Matrix,
-            align: Side::Center,
-            columns: Vec::new(),
-            stack_align: VerticalAlign::Center,
-            rules: false,
-        };
+        let row_count = rows.len();
+        let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
+        let mut matrix = Matrix::empty(row_count, column_count);
+        matrix.rows = rows;
         self.insert_raw(Node::Matrix(Box::new(matrix)));
     }
 
@@ -1167,6 +1151,12 @@ impl Editor {
     /// A per-column rule would override the whole-table one, so setting it drops those rules and
     /// every column follows the new value. Returns `false` when the caret is not in a table.
     pub fn set_align(&mut self, side: Side) -> bool {
+        let Some(matrix) = self.table() else {
+            return false;
+        };
+        if matrix.align == side && matrix.columns.is_empty() {
+            return true;
+        }
         self.change_matrix(|matrix| {
             matrix.align = side;
             matrix.columns.clear();
@@ -1185,6 +1175,272 @@ impl Editor {
     /// Set how the innermost table around the caret sits on the line that holds it.
     pub fn set_stack_align(&mut self, align: VerticalAlign) -> bool {
         self.change_matrix(|matrix| matrix.stack_align = align)
+    }
+
+    /// Set how the cells of the innermost table sit within their rows.
+    ///
+    /// Only the three cell alignments have a field in the format; the other two values are
+    /// table alignment only and report `false`.
+    pub fn set_cell_align(&mut self, align: VerticalAlign) -> bool {
+        if !matches!(
+            align,
+            VerticalAlign::Top | VerticalAlign::Center | VerticalAlign::Bottom
+        ) {
+            return false;
+        }
+        let Some(matrix) = self.table() else {
+            return false;
+        };
+        // A line stack holds one cell per line, so there is no other cell in the row to place
+        // this one against.
+        if matches!(matrix.kind, MatrixKind::Pile | MatrixKind::Aligned) && matrix.col_count() <= 1
+        {
+            return false;
+        }
+        self.change_matrix(|matrix| matrix.cell_align = align)
+    }
+
+    /// The innermost table around the caret, when there is one.
+    pub fn table(&self) -> Option<&Matrix> {
+        let path = self.enclosing_matrix()?;
+        match self.math.node_at(&path) {
+            Some(Node::Matrix(matrix)) => Some(matrix),
+            _ => None,
+        }
+    }
+
+    /// Path of the innermost table around the caret, when there is one.
+    pub fn table_path(&self) -> Option<Path> {
+        self.enclosing_matrix()
+    }
+
+    /// Row and column of the cell the caret sits in, within the innermost table.
+    pub fn table_cell(&self) -> Option<(usize, usize)> {
+        let path = self.enclosing_matrix()?;
+        let Some(Node::Matrix(matrix)) = self.math.node_at(&path) else {
+            return None;
+        };
+        let cell = *self.cursor.path.as_slice().get(path.len())?;
+        matrix.cell_position(cell)
+    }
+
+    /// Set the style of one row boundary, counting the top edge as boundary 0.
+    pub fn set_row_line(&mut self, boundary: usize, style: LineStyle) -> bool {
+        let Some(matrix) = self.table() else {
+            return false;
+        };
+        if boundary > matrix.row_count() {
+            return false;
+        }
+        if matrix.row_lines.get(boundary) == Some(&style) {
+            return true;
+        }
+        self.change_matrix(|matrix| {
+            let boundaries = matrix.rows.len() + 1;
+            matrix.row_lines.resize(boundaries, LineStyle::None);
+            matrix.row_lines[boundary] = style;
+        })
+    }
+
+    /// Set the style of one column boundary, counting the left edge as boundary 0.
+    pub fn set_col_line(&mut self, boundary: usize, style: LineStyle) -> bool {
+        let Some(matrix) = self.table() else {
+            return false;
+        };
+        if boundary > matrix.col_count() {
+            return false;
+        }
+        if matrix.col_lines.get(boundary) == Some(&style) {
+            return true;
+        }
+        self.change_matrix(|matrix| {
+            let columns = matrix.col_count();
+            matrix.col_lines.resize(columns + 1, LineStyle::None);
+            matrix.col_lines[boundary] = style;
+        })
+    }
+
+    /// Insert an empty row above or below the row holding the caret.
+    ///
+    /// The row takes the caret's column and the caret moves into its empty cell. Reports
+    /// whether the caret was in a table.
+    pub fn insert_row(&mut self, above: bool) -> bool {
+        let Some(matrix_path) = self.enclosing_matrix() else {
+            return false;
+        };
+        let Some((row, column)) = self.table_cell() else {
+            return false;
+        };
+        let target = if above { row } else { row + 1 };
+        let mut flat = 0;
+        let changed = self.change_matrix(|matrix| {
+            let columns = normalize_cells(matrix);
+            matrix.rows.insert(target, vec![Node::empty(); columns]);
+            matrix.line_spacings.insert(target, None);
+            add_row_boundary(matrix, target);
+            flat = target * columns + column;
+        });
+        self.move_to_cell(&matrix_path, flat, changed)
+    }
+
+    /// Insert an empty column left or right of the column holding the caret.
+    ///
+    /// Every row gets a cell at that position; the caret moves into the new cell of its row.
+    pub fn insert_column(&mut self, left: bool) -> bool {
+        let Some(matrix_path) = self.enclosing_matrix() else {
+            return false;
+        };
+        let Some((row, column)) = self.table_cell() else {
+            return false;
+        };
+        let target = if left { column } else { column + 1 };
+        let mut flat = 0;
+        let changed = self.change_matrix(|matrix| {
+            normalize_cells(matrix);
+            for cells in &mut matrix.rows {
+                cells.insert(target, Node::empty());
+            }
+            let side = default_column_side(matrix);
+            if !matrix.columns.is_empty() {
+                matrix.columns.insert(target, side);
+            }
+            add_column_boundary(matrix, target);
+            flat = row * matrix.col_count() + target;
+        });
+        self.move_to_cell(&matrix_path, flat, changed)
+    }
+
+    /// Delete the row holding the caret, moving the caret into the row that takes its place.
+    ///
+    /// A table keeps at least one row, so a one-row table reports `false`.
+    pub fn delete_row(&mut self) -> bool {
+        let Some(matrix_path) = self.enclosing_matrix() else {
+            return false;
+        };
+        let Some((row, column)) = self.table_cell() else {
+            return false;
+        };
+        let table = self.table().expect("the caret is in a table");
+        if table.row_count() <= 1 {
+            return false;
+        }
+        let mut flat = 0;
+        let changed = self.change_matrix(|matrix| {
+            normalize_cells(matrix);
+            matrix.rows.remove(row);
+            if row < matrix.line_spacings.len() {
+                matrix.line_spacings.remove(row);
+            }
+            remove_row_boundary(matrix, row);
+            let columns = matrix.col_count();
+            let row = row.min(matrix.rows.len() - 1);
+            flat = row * columns + column.min(columns - 1);
+        });
+        self.move_to_cell(&matrix_path, flat, changed)
+    }
+
+    /// Delete the column holding the caret, moving the caret into the column that takes its
+    /// place. A table keeps at least one column.
+    pub fn delete_column(&mut self) -> bool {
+        let Some(matrix_path) = self.enclosing_matrix() else {
+            return false;
+        };
+        let Some((row, column)) = self.table_cell() else {
+            return false;
+        };
+        let table = self.table().expect("the caret is in a table");
+        if table.col_count() <= 1 {
+            return false;
+        }
+        let mut flat = 0;
+        let changed = self.change_matrix(|matrix| {
+            normalize_cells(matrix);
+            for cells in &mut matrix.rows {
+                cells.remove(column);
+            }
+            if !matrix.columns.is_empty() {
+                matrix.columns.remove(column);
+            }
+            remove_column_boundary(matrix, column);
+            let columns = matrix.col_count();
+            let column = column.min(columns - 1);
+            flat = row * columns + column;
+        });
+        self.move_to_cell(&matrix_path, flat, changed)
+    }
+
+    /// Set the row and column counts of the innermost table, keeping its top-left block.
+    ///
+    /// Cells dropped by a smaller count are discarded with their content. Reports whether the
+    /// caret was in a table; a count of zero is refused, and an unchanged count is a no-op.
+    pub fn set_matrix_size(&mut self, rows: usize, columns: usize) -> bool {
+        if rows == 0 || columns == 0 {
+            return false;
+        }
+        let Some(matrix_path) = self.enclosing_matrix() else {
+            return false;
+        };
+        let Some((row, column)) = self.table_cell() else {
+            return false;
+        };
+        let table = self.table().expect("the caret is in a table");
+        if table.row_count() == rows && table.col_count() == columns {
+            return true;
+        }
+        let mut flat = 0;
+        let changed = self.change_matrix(|matrix| {
+            normalize_cells(matrix);
+            while matrix.rows.len() < rows {
+                let at = matrix.rows.len();
+                let columns = matrix.col_count();
+                matrix.rows.push(vec![Node::empty(); columns]);
+                matrix.line_spacings.push(None);
+                add_row_boundary(matrix, at);
+            }
+            while matrix.rows.len() > rows {
+                let at = matrix.rows.len() - 1;
+                matrix.rows.pop();
+                matrix.line_spacings.pop();
+                remove_row_boundary(matrix, at);
+            }
+            while matrix.col_count() < columns {
+                let at = matrix.col_count();
+                for cells in &mut matrix.rows {
+                    cells.push(Node::empty());
+                }
+                let side = default_column_side(matrix);
+                if !matrix.columns.is_empty() {
+                    matrix.columns.push(side);
+                }
+                add_column_boundary(matrix, at);
+            }
+            while matrix.col_count() > columns {
+                let at = matrix.col_count() - 1;
+                for cells in &mut matrix.rows {
+                    cells.pop();
+                }
+                if !matrix.columns.is_empty() {
+                    matrix.columns.pop();
+                }
+                remove_column_boundary(matrix, at);
+            }
+            let row = row.min(rows - 1);
+            let column = column.min(columns - 1);
+            flat = row * columns + column;
+        });
+        self.move_to_cell(&matrix_path, flat, changed)
+    }
+
+    /// Put the caret in the cell at `flat` of the table, when the edit went through.
+    fn move_to_cell(&mut self, matrix_path: &Path, flat: usize, changed: bool) -> bool {
+        if changed {
+            self.cursor = Cursor {
+                path: matrix_path.child(flat),
+                index: 0,
+            };
+            self.anchor = None;
+        }
+        changed
     }
 
     /// Apply `change` to the innermost table around the caret, as one undoable step.
@@ -1465,6 +1721,97 @@ impl Editor {
     /// Replace the equation, resetting history.
     pub fn set_math(&mut self, math: Math) {
         *self = Self::from_math(math);
+    }
+}
+
+/// The alignment a column takes when the table carries no rule for it.
+fn default_column_side(matrix: &Matrix) -> Side {
+    match matrix.kind {
+        MatrixKind::Cases | MatrixKind::Aligned => Side::Left,
+        MatrixKind::LongDivision => Side::Right,
+        _ => matrix.align,
+    }
+}
+
+/// Pad every row to the table's widest row and return the column count, at least one.
+///
+/// A cell holds a row of its own, so a table the editor works on has an addressable cell in
+/// every position. The boundary lists are extended with no line. Per-column rules, when the
+/// table carries any, are extended over the same columns so a column change stays aligned with
+/// the material.
+fn normalize_cells(matrix: &mut Matrix) -> usize {
+    let columns = matrix.col_count().max(1);
+    for cell_row in &mut matrix.rows {
+        while cell_row.len() < columns {
+            cell_row.push(Node::empty());
+        }
+    }
+    matrix
+        .row_lines
+        .resize(matrix.rows.len() + 1, LineStyle::None);
+    matrix.col_lines.resize(columns + 1, LineStyle::None);
+    matrix.line_spacings.resize(matrix.rows.len(), None);
+    if !matrix.columns.is_empty() {
+        let side = default_column_side(matrix);
+        matrix.columns.resize(columns, side);
+    }
+    columns
+}
+
+/// Add the boundary a new row brings, keeping the table's outer edges on the outside.
+fn add_row_boundary(matrix: &mut Matrix, at: usize) {
+    let rows = matrix.rows.len();
+    add_boundary(&mut matrix.row_lines, rows, at);
+}
+
+/// Drop the boundary a removed row takes with it, keeping the table's outer edges.
+fn remove_row_boundary(matrix: &mut Matrix, at: usize) {
+    let rows = matrix.rows.len();
+    remove_boundary(&mut matrix.row_lines, rows, at);
+}
+
+/// Add the boundary a new column brings, keeping the table's outer edges on the outside.
+fn add_column_boundary(matrix: &mut Matrix, at: usize) {
+    let columns = matrix.col_count();
+    add_boundary(&mut matrix.col_lines, columns, at);
+}
+
+/// Drop the boundary a removed column takes with it, keeping the table's outer edges.
+fn remove_column_boundary(matrix: &mut Matrix, at: usize) {
+    let columns = matrix.col_count();
+    remove_boundary(&mut matrix.col_lines, columns, at);
+}
+
+/// Add the boundary a new row or column brings.
+///
+/// `count` is the number of rows or columns after the insert, and the new one sits at `at`. The
+/// boundary is placed so the table keeps its outer edges on the outside.
+fn add_boundary(lines: &mut Vec<LineStyle>, count: usize, at: usize) {
+    let index = if at == 0 {
+        1
+    } else if at == count - 1 {
+        at
+    } else {
+        at + 1
+    };
+    lines.insert(index.min(lines.len()), LineStyle::None);
+}
+
+/// Drop the boundary a removed row or column takes with it.
+///
+/// `count` is the number of rows or columns still there, and the one removed was at `at`. The
+/// boundary dropped is the one [`add_boundary`] would have added, so inserting a row and deleting
+/// it again restores the lines.
+fn remove_boundary(lines: &mut Vec<LineStyle>, count: usize, at: usize) {
+    let index = if at == 0 {
+        1
+    } else if at == count {
+        at
+    } else {
+        at + 1
+    };
+    if index < lines.len() {
+        lines.remove(index);
     }
 }
 
@@ -3103,6 +3450,404 @@ mod tests {
         assert!(!editor.inline());
         assert!(editor.redo());
         assert!(editor.inline());
+    }
+
+    /// A two-by-two table of single letters, with the caret in its first cell.
+    fn letter_table() -> Editor {
+        let mut editor = Editor::new();
+        editor.insert_matrix(vec![
+            vec![
+                Node::row([Node::variable('a')]),
+                Node::row([Node::variable('b')]),
+            ],
+            vec![
+                Node::row([Node::variable('c')]),
+                Node::row([Node::variable('d')]),
+            ],
+        ]);
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(0),
+            index: 0,
+        };
+        editor
+    }
+
+    /// The table at the start of the equation.
+    fn table_of(editor: &Editor) -> &Matrix {
+        let Some(Node::Row(row)) = editor.math().node_at(&Path::root()) else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &row[0] else {
+            panic!("the equation starts with a table: {row:?}")
+        };
+        matrix
+    }
+
+    fn letter(ch: char) -> Node {
+        Node::row([Node::variable(ch)])
+    }
+
+    #[test]
+    fn inserting_a_row_adds_an_empty_row_and_moves_the_caret_into_it() {
+        let mut editor = letter_table();
+        assert!(editor.insert_row(true));
+        let table = table_of(&editor);
+        assert_eq!(table.row_count(), 3);
+        assert_eq!(table.col_count(), 2);
+        assert_eq!(table.rows[0], vec![Node::empty(); 2]);
+        assert_eq!(table.rows[1][0], letter('a'));
+        assert_eq!(
+            editor.table_cell(),
+            Some((0, 0)),
+            "the caret is in the new row"
+        );
+        assert_eq!(editor.cursor().index, 0, "in the empty slot");
+
+        assert!(editor.undo());
+        let table = table_of(&editor);
+        assert_eq!(table.row_count(), 2);
+        assert_eq!(table.rows[0][0], letter('a'));
+        assert_eq!(table.rows[1][1], letter('d'));
+    }
+
+    #[test]
+    fn inserting_a_row_below_puts_the_caret_in_the_new_row_and_keeps_the_content() {
+        let mut editor = letter_table();
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(2),
+            index: 0,
+        };
+        assert!(editor.insert_row(false));
+        let table = table_of(&editor);
+        assert_eq!(table.row_count(), 3);
+        assert_eq!(table.rows[0][0], letter('a'));
+        assert_eq!(table.rows[1][0], letter('c'));
+        assert_eq!(table.rows[2], vec![Node::empty(); 2]);
+        assert_eq!(editor.table_cell(), Some((2, 0)));
+    }
+
+    #[test]
+    fn inserting_a_column_adds_a_cell_to_every_row() {
+        let mut editor = letter_table();
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(1),
+            index: 0,
+        };
+        assert!(editor.insert_column(false));
+        let table = table_of(&editor);
+        assert_eq!(table.col_count(), 3);
+        assert_eq!(table.rows[0], vec![letter('a'), letter('b'), Node::empty()]);
+        assert_eq!(table.rows[1], vec![letter('c'), letter('d'), Node::empty()]);
+        assert_eq!(
+            editor.table_cell(),
+            Some((0, 2)),
+            "the caret is in the new column"
+        );
+
+        assert!(editor.undo());
+        let table = table_of(&editor);
+        assert_eq!(table.col_count(), 2);
+        assert_eq!(table.rows[1], vec![letter('c'), letter('d')]);
+    }
+
+    #[test]
+    fn inserting_a_column_to_the_left_puts_the_caret_in_the_new_column() {
+        let mut editor = letter_table();
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(1),
+            index: 0,
+        };
+        assert!(editor.insert_column(true));
+        let table = table_of(&editor);
+        assert_eq!(table.col_count(), 3);
+        assert_eq!(table.rows[0], vec![letter('a'), Node::empty(), letter('b')]);
+        assert_eq!(editor.table_cell(), Some((0, 1)));
+    }
+
+    #[test]
+    fn deleting_a_row_or_column_discards_it_and_undo_restores_it() {
+        let mut editor = letter_table();
+        assert!(editor.delete_row());
+        let table = table_of(&editor);
+        assert_eq!(table.row_count(), 1);
+        assert_eq!(table.rows[0], vec![letter('c'), letter('d')]);
+        assert_eq!(editor.table_cell(), Some((0, 0)));
+        assert!(editor.undo());
+        let table = table_of(&editor);
+        assert_eq!(table.row_count(), 2);
+        assert_eq!(table.rows[0], vec![letter('a'), letter('b')]);
+        assert_eq!(table.rows[1], vec![letter('c'), letter('d')]);
+
+        let mut editor = letter_table();
+        assert!(editor.delete_column());
+        let table = table_of(&editor);
+        assert_eq!(table.col_count(), 1);
+        assert_eq!(table.rows[0], vec![letter('b')]);
+        assert_eq!(table.rows[1], vec![letter('d')]);
+        assert!(editor.undo());
+        let table = table_of(&editor);
+        assert_eq!(table.col_count(), 2);
+        assert_eq!(table.rows[0], vec![letter('a'), letter('b')]);
+        assert_eq!(table.rows[1], vec![letter('c'), letter('d')]);
+    }
+
+    #[test]
+    fn table_commands_refuse_a_caret_outside_a_table_and_a_zero_shape() {
+        let mut editor = Editor::new();
+        editor.insert_char('x');
+        assert!(!editor.insert_row(true));
+        assert!(!editor.insert_column(false));
+        assert!(!editor.delete_row());
+        assert!(!editor.delete_column());
+        assert!(!editor.set_matrix_size(2, 2));
+        assert!(!editor.set_row_line(0, LineStyle::Solid));
+        assert!(!editor.set_col_line(0, LineStyle::Solid));
+        assert!(!editor.set_cell_align(VerticalAlign::Top));
+
+        let mut editor = letter_table();
+        assert!(!editor.set_matrix_size(0, 2));
+        assert!(!editor.set_matrix_size(2, 0));
+    }
+
+    /// Replace the table's per-column rules with `columns`.
+    fn set_columns(editor: &mut Editor, columns: Vec<Side>) {
+        let Some(Node::Row(row)) = editor.math.node_at(&Path::root()) else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &row[0] else {
+            unreachable!()
+        };
+        let mut matrix = matrix.as_ref().clone();
+        matrix.columns = columns;
+        editor.math.body = Node::row([Node::Matrix(Box::new(matrix))]);
+    }
+
+    #[test]
+    fn per_column_rules_follow_the_columns() {
+        let mut editor = letter_table();
+        set_columns(&mut editor, vec![Side::Left, Side::Right]);
+        assert!(editor.delete_column());
+        assert_eq!(table_of(&editor).columns, vec![Side::Right]);
+        assert!(editor.undo());
+        assert_eq!(table_of(&editor).columns, vec![Side::Left, Side::Right]);
+
+        let mut editor = letter_table();
+        set_columns(&mut editor, vec![Side::Left, Side::Right]);
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(1),
+            index: 0,
+        };
+        assert!(editor.insert_column(false));
+        assert_eq!(
+            table_of(&editor).columns,
+            vec![Side::Left, Side::Right, Side::Center]
+        );
+        assert!(editor.undo());
+        assert_eq!(table_of(&editor).columns, vec![Side::Left, Side::Right]);
+
+        let mut editor = letter_table();
+        set_columns(&mut editor, vec![Side::Left, Side::Right]);
+        assert!(editor.set_matrix_size(2, 1));
+        assert_eq!(table_of(&editor).columns, vec![Side::Left]);
+        assert!(editor.set_matrix_size(2, 3));
+        assert_eq!(
+            table_of(&editor).columns,
+            vec![Side::Left, Side::Center, Side::Center]
+        );
+    }
+
+    #[test]
+    fn choosing_the_current_alignment_still_clears_the_per_column_rules() {
+        let mut editor = letter_table();
+        set_columns(&mut editor, vec![Side::Center, Side::Center]);
+        assert_eq!(table_of(&editor).align, Side::Center);
+        assert!(editor.set_align(Side::Center));
+        assert!(table_of(&editor).columns.is_empty());
+    }
+
+    #[test]
+    fn row_edits_move_the_per_row_line_spacings_with_their_rows() {
+        let mut editor = letter_table();
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(2),
+            index: 0,
+        };
+        assert!(editor.set_line_spacing(Some(24.0)));
+        assert_eq!(table_of(&editor).line_spacings, vec![None, Some(24.0)]);
+        assert!(editor.insert_row(true));
+        assert_eq!(
+            table_of(&editor).line_spacings,
+            vec![None, None, Some(24.0)]
+        );
+        assert!(editor.delete_row());
+        assert_eq!(table_of(&editor).line_spacings, vec![None, Some(24.0)]);
+        assert!(editor.set_matrix_size(1, 2));
+        assert_eq!(table_of(&editor).line_spacings, vec![None]);
+        assert!(editor.undo());
+        assert_eq!(table_of(&editor).line_spacings, vec![None, Some(24.0)]);
+    }
+
+    #[test]
+    fn a_line_stack_has_no_cell_alignment() {
+        let mut pile = Editor::new();
+        pile.insert_template(Template::Matrix {
+            rows: 2,
+            cols: 1,
+            kind: MatrixKind::Pile,
+            delims: None,
+        });
+        assert!(
+            !pile.set_cell_align(VerticalAlign::Top),
+            "a stack holds one cell per line"
+        );
+        let mut aligned = Editor::new();
+        aligned.insert_template(Template::Matrix {
+            rows: 2,
+            cols: 1,
+            kind: MatrixKind::Aligned,
+            delims: None,
+        });
+        assert!(!aligned.set_cell_align(VerticalAlign::Top));
+        // A stack that gained a column is laid out as a table and takes the alignment.
+        assert!(aligned.insert_column(false));
+        assert!(aligned.set_cell_align(VerticalAlign::Top));
+    }
+
+    #[test]
+    fn inserting_a_row_and_deleting_it_restores_its_partition_lines() {
+        let mut editor = letter_table();
+        assert!(editor.set_row_line(0, LineStyle::Solid));
+        assert!(editor.set_row_line(1, LineStyle::Dashed));
+        assert!(editor.set_row_line(2, LineStyle::Dotted));
+        assert!(editor.insert_row(false));
+        assert!(editor.delete_row());
+        assert_eq!(
+            table_of(&editor).row_lines,
+            vec![LineStyle::Solid, LineStyle::Dashed, LineStyle::Dotted,]
+        );
+    }
+
+    #[test]
+    fn the_last_row_and_column_cannot_be_deleted() {
+        let mut editor = letter_table();
+        assert!(editor.delete_row());
+        assert!(!editor.delete_row(), "one row is the minimum");
+        let mut editor = letter_table();
+        assert!(editor.delete_column());
+        assert!(!editor.delete_column(), "one column is the minimum");
+    }
+
+    #[test]
+    fn resizing_the_table_drops_the_cells_outside_the_new_shape() {
+        let mut editor = letter_table();
+        assert!(editor.set_matrix_size(1, 1));
+        let table = table_of(&editor);
+        assert_eq!(table.row_count(), 1);
+        assert_eq!(table.col_count(), 1);
+        assert_eq!(table.rows[0], vec![letter('a')]);
+        assert!(editor.undo());
+        let table = table_of(&editor);
+        assert_eq!(table.row_count(), 2);
+        assert_eq!(table.rows[1][1], letter('d'));
+
+        assert!(editor.set_matrix_size(3, 3));
+        let table = table_of(&editor);
+        assert_eq!(table.row_count(), 3);
+        assert_eq!(table.col_count(), 3);
+        assert_eq!(table.rows[0][0], letter('a'));
+        assert_eq!(table.rows[2][0], Node::empty());
+        assert!(editor.undo());
+        assert_eq!(table_of(&editor).row_count(), 2);
+    }
+
+    #[test]
+    fn cell_alignment_and_partition_lines_are_settable_on_the_table() {
+        let mut editor = letter_table();
+        assert!(editor.set_cell_align(VerticalAlign::Bottom));
+        assert_eq!(table_of(&editor).cell_align, VerticalAlign::Bottom);
+        assert!(
+            !editor.set_cell_align(VerticalAlign::Axis),
+            "only the three cell alignments have a field"
+        );
+        assert!(editor.set_row_line(0, LineStyle::Dashed));
+        assert!(editor.set_col_line(2, LineStyle::Dotted));
+        let table = table_of(&editor);
+        assert_eq!(table.row_lines[0], LineStyle::Dashed);
+        assert_eq!(table.col_lines[2], LineStyle::Dotted);
+        assert!(
+            !editor.set_row_line(3, LineStyle::Solid),
+            "past the last boundary"
+        );
+        assert!(!editor.set_col_line(3, LineStyle::Solid));
+    }
+
+    #[test]
+    fn column_edits_keep_the_outer_partition_lines_on_the_outside() {
+        let mut editor = letter_table();
+        assert!(editor.set_col_line(0, LineStyle::Solid));
+        assert!(editor.set_col_line(2, LineStyle::Dotted));
+        assert!(editor.insert_column(true));
+        assert_eq!(
+            table_of(&editor).col_lines,
+            vec![
+                LineStyle::Solid,
+                LineStyle::None,
+                LineStyle::None,
+                LineStyle::Dotted,
+            ]
+        );
+        assert!(editor.delete_column());
+        assert_eq!(
+            table_of(&editor).col_lines,
+            vec![LineStyle::Solid, LineStyle::None, LineStyle::Dotted]
+        );
+    }
+
+    #[test]
+    fn inserting_a_column_and_deleting_it_restores_its_partition_lines() {
+        let mut editor = letter_table();
+        assert!(editor.set_col_line(0, LineStyle::Solid));
+        assert!(editor.set_col_line(1, LineStyle::Dashed));
+        assert!(editor.set_col_line(2, LineStyle::Dotted));
+        assert!(editor.insert_column(false));
+        assert!(editor.delete_column());
+        assert_eq!(
+            table_of(&editor).col_lines,
+            vec![LineStyle::Solid, LineStyle::Dashed, LineStyle::Dotted,]
+        );
+    }
+
+    #[test]
+    fn inserting_a_row_keeps_the_outer_partition_lines_on_the_outside() {
+        let mut editor = letter_table();
+        assert!(editor.set_row_line(0, LineStyle::Solid));
+        assert!(editor.set_row_line(2, LineStyle::Dashed));
+        assert!(editor.insert_row(true));
+        assert_eq!(
+            table_of(&editor).row_lines,
+            vec![
+                LineStyle::Solid,
+                LineStyle::None,
+                LineStyle::None,
+                LineStyle::Dashed,
+            ]
+        );
+        // Appending keeps the bottom edge at the bottom.
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(4),
+            index: 0,
+        };
+        assert!(editor.insert_row(false));
+        assert_eq!(
+            table_of(&editor).row_lines,
+            vec![
+                LineStyle::Solid,
+                LineStyle::None,
+                LineStyle::None,
+                LineStyle::None,
+                LineStyle::Dashed,
+            ]
+        );
     }
 }
 

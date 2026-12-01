@@ -728,6 +728,17 @@ pub enum VerticalAlign {
     Axis,
 }
 
+/// Style of a partition line between or around the cells of a table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LineStyle {
+    /// No line is drawn.
+    #[default]
+    None,
+    Solid,
+    Dashed,
+    Dotted,
+}
+
 /// Delimiter shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Delim {
@@ -825,8 +836,14 @@ pub struct Matrix {
     pub columns: Vec<Side>,
     /// How the table sits on the line that contains it.
     pub stack_align: VerticalAlign,
-    /// Draws the horizontal and vertical cell rules of an array.
-    pub rules: bool,
+    /// How a cell's material sits within its row: top, baseline or bottom.
+    pub cell_align: VerticalAlign,
+    /// Style of the line above each row, from the top edge to the bottom edge; `row_count + 1`
+    /// entries.
+    pub row_lines: Vec<LineStyle>,
+    /// Style of the line left of each column, from the left edge to the right edge;
+    /// `col_count + 1` entries.
+    pub col_lines: Vec<LineStyle>,
 }
 
 impl Matrix {
@@ -840,8 +857,18 @@ impl Matrix {
             align: Side::Center,
             columns: Vec::new(),
             stack_align: VerticalAlign::Center,
-            rules: false,
+            cell_align: VerticalAlign::Center,
+            row_lines: vec![LineStyle::None; rows + 1],
+            col_lines: vec![LineStyle::None; cols + 1],
         }
+    }
+
+    /// Whether any partition line is drawn.
+    pub fn has_lines(&self) -> bool {
+        self.row_lines
+            .iter()
+            .chain(&self.col_lines)
+            .any(|style| *style != LineStyle::None)
     }
 
     /// Number of rows.
@@ -854,7 +881,8 @@ impl Matrix {
         self.rows.iter().map(Row::len).max().unwrap_or(0)
     }
 
-    fn cell_position(&self, index: usize) -> Option<(usize, usize)> {
+    /// Row and column of the cell addressed by a flat slot index, row-major.
+    pub fn cell_position(&self, index: usize) -> Option<(usize, usize)> {
         let mut remaining = index;
         for (row, cells) in self.rows.iter().enumerate() {
             if remaining < cells.len() {
