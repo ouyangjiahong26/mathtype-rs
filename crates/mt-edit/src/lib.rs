@@ -17,9 +17,9 @@
 pub mod palette;
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Math, MathStyle,
-    Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Size, Space, Sqrt, StyleRef, Styled,
-    TextRun, VerticalAlign,
+    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Math,
+    MathStyle, Matrix, MatrixKind, Node, Path, Row, Scripts, Side, Size, Space, Sqrt, StyleRef,
+    Styled, TextRun, VerticalAlign,
 };
 
 pub use palette::{Palette, PaletteItem, PaletteKind, category_palettes, palettes};
@@ -212,6 +212,7 @@ impl Template {
             } => (
                 Node::Matrix(Box::new(Matrix {
                     rows: vec![vec![Node::empty(); cols.max(1)]; rows.max(1)],
+                    line_spacings: vec![None; rows.max(1)],
                     delims,
                     kind,
                     align: default_alignment(kind),
@@ -233,6 +234,7 @@ impl Template {
                         open: Delim::None,
                         close: Delim::None,
                         body: Node::empty(),
+                        align: FenceAlign::Axis,
                     })),
                 ]),
                 vec![1, 0],
@@ -240,6 +242,7 @@ impl Template {
             Template::Pile => (
                 Node::Matrix(Box::new(Matrix {
                     rows: vec![vec![Node::empty()], vec![Node::empty()]],
+                    line_spacings: vec![None; 2],
                     delims: None,
                     kind: MatrixKind::Pile,
                     align: Side::Center,
@@ -310,6 +313,7 @@ fn fence(open: Delim, close: Delim) -> Node {
         open,
         close,
         body: Node::empty(),
+        align: FenceAlign::Axis,
     }))
 }
 
@@ -338,6 +342,14 @@ pub struct Editor {
     typing_style_ref: Option<StyleRef>,
     /// Atom class forced on the next characters typed, as the function style does.
     typing_class: Option<Class>,
+}
+
+/// What the fence alignment command acts on.
+enum FenceTarget {
+    /// A fence template node.
+    Fence(Path),
+    /// A table whose delimiters sit on `Matrix::delims`.
+    Matrix(Path),
 }
 
 #[derive(Clone, Debug)]
@@ -608,8 +620,10 @@ impl Editor {
 
     /// Insert a table of cells as a matrix at the caret, replacing any selection.
     pub fn insert_matrix(&mut self, rows: Vec<Vec<Node>>) {
+        let line_spacings = vec![None; rows.len()];
         let matrix = Matrix {
             rows,
+            line_spacings,
             delims: None,
             kind: MatrixKind::Matrix,
             align: Side::Center,
@@ -1185,6 +1199,201 @@ impl Editor {
         };
         change(matrix);
         true
+    }
+
+    /// The explicit line spacing of the row holding the caret, in points.
+    ///
+    /// `Some(None)` means the row uses the style's default, `None` means the caret is not in a
+    /// table row.
+    pub fn line_spacing(&self) -> Option<Option<f64>> {
+        let (path, row) = self.enclosing_matrix_row()?;
+        let Some(Node::Matrix(matrix)) = self.math.node_at(&path) else {
+            return None;
+        };
+        Some(matrix.line_spacings.get(row).copied().flatten())
+    }
+
+    /// Whether the row holding the caret takes its default from the matrix row spacing.
+    ///
+    /// Line stacks ([`MatrixKind::Aligned`], [`MatrixKind::Pile`]) use the style's line spacing,
+    /// matrices and tables its matrix row spacing. `None` means the caret is not in a table row.
+    pub fn row_uses_matrix_row_spacing(&self) -> Option<bool> {
+        let (path, _) = self.enclosing_matrix_row()?;
+        let Some(Node::Matrix(matrix)) = self.math.node_at(&path) else {
+            return None;
+        };
+        Some(!matches!(
+            matrix.kind,
+            MatrixKind::Aligned | MatrixKind::Pile
+        ))
+    }
+
+    /// Set the line spacing of the row holding the caret, in points, as one undoable step.
+    ///
+    /// The distance runs from this row's baseline to the next row's. `None` returns the row to
+    /// the style's default. Returns `false` when the caret is not in a table row or the value is
+    /// not a distance.
+    pub fn set_line_spacing(&mut self, points: Option<f64>) -> bool {
+        if points.is_some_and(|value| !value.is_finite() || value < 0.0) {
+            return false;
+        }
+        let Some((path, row)) = self.enclosing_matrix_row() else {
+            return false;
+        };
+        if self.line_spacing() == Some(points) {
+            return false;
+        }
+        self.push_undo();
+        let Some(Node::Matrix(matrix)) = self.math.node_at_mut(&path) else {
+            self.pop_undo();
+            return false;
+        };
+        matrix.line_spacings.resize(matrix.rows.len(), None);
+        matrix.line_spacings[row] = points;
+        true
+    }
+
+    /// The alignment of the fence around the caret, or of the selected fence template.
+    ///
+    /// A table that carries its delimiters on `Matrix::delims` reads as the default alignment.
+    pub fn fence_align(&self) -> Option<FenceAlign> {
+        match self.fence_target()? {
+            FenceTarget::Fence(path) => match self.math.node_at(&path) {
+                Some(Node::Fence(fence)) => Some(fence.align),
+                _ => None,
+            },
+            FenceTarget::Matrix(_) => Some(FenceAlign::Axis),
+        }
+    }
+
+    /// Set the alignment of the fence around the caret, or of the selected fence template, as one
+    /// undoable step. Returns `false` when no fence is in reach or it already uses `align`.
+    ///
+    /// A table whose delimiters sit on `Matrix::delims` has no alignment field of its own. Giving
+    /// it a non-default alignment moves the delimiters into a [`Fence`] around the table, which
+    /// is the shape a stream with that option reads back as.
+    pub fn set_fence_align(&mut self, align: FenceAlign) -> bool {
+        let Some(target) = self.fence_target() else {
+            return false;
+        };
+        match target {
+            FenceTarget::Fence(path) => {
+                if matches!(self.math.node_at(&path), Some(Node::Fence(fence)) if fence.align == align)
+                {
+                    return false;
+                }
+                self.push_undo();
+                let Some(Node::Fence(fence)) = self.math.node_at_mut(&path) else {
+                    self.pop_undo();
+                    return false;
+                };
+                fence.align = align;
+                true
+            }
+            FenceTarget::Matrix(path) => {
+                if align == FenceAlign::Axis {
+                    return false;
+                }
+                self.push_undo();
+                let Some(Node::Matrix(mut matrix)) =
+                    self.math.body.replace_at(&path, Node::empty())
+                else {
+                    self.pop_undo();
+                    return false;
+                };
+                let Some((open, close)) = matrix.delims.take() else {
+                    self.pop_undo();
+                    return false;
+                };
+                // Cases draws its left brace from the kind when no delimiters are stored, so the
+                // fence would draw a second one. The kind a stream reads back has the same
+                // delimiters on an ordinary table, which is that shape.
+                if matrix.kind == MatrixKind::Cases {
+                    matrix.kind = MatrixKind::Matrix;
+                }
+                let fence = Node::Fence(Box::new(Fence {
+                    open,
+                    close,
+                    body: Node::Matrix(matrix),
+                    align,
+                }));
+                self.math.body.replace_at(&path, fence);
+                self.descend_into_fence(&path);
+                true
+            }
+        }
+    }
+
+    /// The fence at the caret or in the selection: a fence template, or a table whose
+    /// delimiters it carries.
+    fn fence_target(&self) -> Option<FenceTarget> {
+        if let Some(target) = self.selected_fence_target() {
+            return Some(target);
+        }
+        let mut path = self.cursor.path.clone();
+        loop {
+            match self.math.node_at(&path) {
+                Some(Node::Fence(_)) => return Some(FenceTarget::Fence(path)),
+                Some(Node::Matrix(matrix)) if matrix.delims.is_some() => {
+                    return Some(FenceTarget::Matrix(path));
+                }
+                _ => {}
+            }
+            path = path.parent()?;
+        }
+    }
+
+    /// The selected item, when the selection is exactly one fence or one delimited table.
+    fn selected_fence_target(&self) -> Option<FenceTarget> {
+        let (start, end) = self.selection()?;
+        if end != start + 1 {
+            return None;
+        }
+        let path = self.cursor.path.child(start);
+        match self.math.node_at(&path) {
+            Some(Node::Fence(_)) => Some(FenceTarget::Fence(path)),
+            Some(Node::Matrix(matrix)) if matrix.delims.is_some() => {
+                Some(FenceTarget::Matrix(path))
+            }
+            _ => None,
+        }
+    }
+
+    /// Move the caret and selection one level deeper when the node at `path` became a fence.
+    fn descend_into_fence(&mut self, path: &Path) {
+        let descend = |cursor: &mut Cursor| {
+            let indices = cursor.path.as_slice();
+            if indices.len() > path.len() && indices.starts_with(path.as_slice()) {
+                let mut moved = indices.to_vec();
+                moved.insert(path.len(), 0);
+                cursor.path = moved.into_iter().collect();
+            }
+        };
+        descend(&mut self.cursor);
+        if let Some(anchor) = self.anchor.as_mut() {
+            descend(anchor);
+        }
+    }
+
+    /// Path of the innermost table around the caret and the row holding the caret.
+    fn enclosing_matrix_row(&self) -> Option<(Path, usize)> {
+        let mut path = self.cursor.path.clone();
+        let mut cell = None;
+        loop {
+            if let Some(Node::Matrix(matrix)) = self.math.node_at(&path) {
+                let cell = cell?;
+                let mut start = 0;
+                for (row, cells) in matrix.rows.iter().enumerate() {
+                    if cell < start + cells.len() {
+                        return Some((path, row));
+                    }
+                    start += cells.len();
+                }
+                return None;
+            }
+            cell = path.last();
+            path = path.parent()?;
+        }
     }
 
     /// Path of the innermost table the caret sits in.
@@ -2497,6 +2706,220 @@ mod tests {
             editor.table_alignment(),
             Some((Side::Center, VerticalAlign::Bottom))
         );
+    }
+
+    #[test]
+    fn the_line_spacing_command_reaches_the_row_holding_the_caret() {
+        let mut matrix = Matrix::empty(3, 1);
+        for (row, ch) in matrix.rows.iter_mut().zip(['a', 'n', 'm']) {
+            row[0] = Node::row([Node::variable(ch)]);
+        }
+        let mut editor = Editor::from_math(Math::new(Node::Matrix(Box::new(matrix))));
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(1),
+            index: 0,
+        };
+        assert_eq!(
+            editor.line_spacing(),
+            Some(None),
+            "the row uses the default"
+        );
+        assert!(editor.set_line_spacing(Some(30.0)));
+        assert_eq!(editor.line_spacing(), Some(Some(30.0)));
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &row[0] else {
+            unreachable!()
+        };
+        assert_eq!(
+            matrix.line_spacings,
+            vec![None, Some(30.0), None],
+            "only the caret's row takes the value"
+        );
+
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(2),
+            index: 0,
+        };
+        assert!(editor.set_line_spacing(Some(18.0)));
+        assert_eq!(editor.line_spacing(), Some(Some(18.0)));
+        assert!(editor.undo());
+        assert_eq!(editor.line_spacing(), Some(None), "the value is undoable");
+
+        assert!(editor.set_line_spacing(Some(18.0)));
+        assert!(editor.set_line_spacing(None));
+        assert_eq!(
+            editor.line_spacing(),
+            Some(None),
+            "None returns to the default"
+        );
+        assert!(!editor.set_line_spacing(Some(-1.0)));
+        assert!(!editor.set_line_spacing(Some(f64::NAN)));
+    }
+
+    #[test]
+    fn the_line_spacing_command_needs_a_table_row() {
+        let mut editor = Editor::new();
+        editor.insert_char('x');
+        assert_eq!(editor.line_spacing(), None);
+        assert!(!editor.set_line_spacing(Some(20.0)));
+    }
+
+    #[test]
+    fn the_fence_alignment_command_reaches_the_fence_around_the_caret() {
+        let fence = || {
+            Node::Fence(Box::new(Fence {
+                open: Delim::Paren,
+                close: Delim::Paren,
+                body: Node::row([Node::variable('x')]),
+                align: FenceAlign::Axis,
+            }))
+        };
+        let mut editor = Editor::from_math(Math::new(fence()));
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(0),
+            index: 0,
+        };
+        assert_eq!(editor.fence_align(), Some(FenceAlign::Axis));
+        assert!(editor.set_fence_align(FenceAlign::Contents));
+        assert_eq!(editor.fence_align(), Some(FenceAlign::Contents));
+        assert!(editor.undo());
+        assert_eq!(editor.fence_align(), Some(FenceAlign::Axis));
+
+        // Selecting the whole template reaches it from the row that holds it.
+        editor.cursor = Cursor {
+            path: Path::root(),
+            index: 1,
+        };
+        editor.anchor = Some(Cursor {
+            path: Path::root(),
+            index: 0,
+        });
+        assert_eq!(editor.fence_align(), Some(FenceAlign::Axis));
+        assert!(editor.set_fence_align(FenceAlign::Centered));
+        assert!(!editor.set_fence_align(FenceAlign::Centered), "no change");
+        let Node::Row(row) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Fence(fence) = &row[0] else {
+            unreachable!()
+        };
+        assert_eq!(fence.align, FenceAlign::Centered);
+    }
+
+    #[test]
+    fn a_delimited_table_takes_a_fence_alignment_by_gaining_a_fence() {
+        let mut matrix = Matrix::empty(2, 1);
+        matrix.rows[0][0] = Node::variable('a');
+        matrix.rows[1][0] = Node::variable('n');
+        matrix.delims = Some((Delim::Paren, Delim::Paren));
+        let mut editor = Editor::from_math(Math::new(Node::Matrix(Box::new(matrix))));
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(0),
+            index: 0,
+        };
+        assert_eq!(editor.fence_align(), Some(FenceAlign::Axis));
+        assert!(!editor.set_fence_align(FenceAlign::Axis), "no change");
+
+        assert!(editor.set_fence_align(FenceAlign::Contents));
+        let Node::Row(root) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Fence(fence) = &root[0] else {
+            panic!("the table is wrapped in a fence: {:?}", root[0]);
+        };
+        assert_eq!(fence.open, Delim::Paren);
+        assert_eq!(fence.close, Delim::Paren);
+        assert_eq!(fence.align, FenceAlign::Contents);
+        let Node::Matrix(matrix) = &fence.body else {
+            panic!("the fence holds the table: {:?}", fence.body);
+        };
+        assert_eq!(matrix.delims, None, "the delimiters moved to the fence");
+        assert_eq!(
+            editor.cursor().path.to_string(),
+            "0.0.0",
+            "the caret stays in its cell one level deeper"
+        );
+        assert_eq!(editor.fence_align(), Some(FenceAlign::Contents));
+        assert!(editor.insert_char('x'), "the caret still edits the cell");
+
+        assert!(editor.undo(), "the typed character");
+        assert!(editor.undo(), "the wrapping");
+        assert_eq!(editor.fence_align(), Some(FenceAlign::Axis));
+        let Node::Row(root) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &root[0] else {
+            unreachable!()
+        };
+        assert_eq!(matrix.delims, Some((Delim::Paren, Delim::Paren)));
+    }
+
+    #[test]
+    fn a_cases_table_moves_its_implicit_brace_into_the_fence() {
+        let mut matrix = Matrix::empty(1, 1);
+        matrix.rows[0][0] = Node::variable('a');
+        matrix.kind = MatrixKind::Cases;
+        matrix.delims = Some((Delim::Brace, Delim::None));
+        matrix.align = Side::Left;
+        let mut editor = Editor::from_math(Math::new(Node::Matrix(Box::new(matrix))));
+        editor.cursor = Cursor {
+            path: Path::root().child(0).child(0),
+            index: 0,
+        };
+        assert!(editor.set_fence_align(FenceAlign::Contents));
+        let Node::Row(root) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Fence(fence) = &root[0] else {
+            unreachable!()
+        };
+        let Node::Matrix(matrix) = &fence.body else {
+            unreachable!()
+        };
+        assert_eq!(matrix.delims, None);
+        assert_eq!(
+            matrix.kind,
+            MatrixKind::Matrix,
+            "the kind no longer draws a brace of its own"
+        );
+        assert_eq!(fence.open, Delim::Brace);
+        assert_eq!(fence.close, Delim::None);
+    }
+
+    #[test]
+    fn selecting_a_delimited_table_reaches_its_delimiters() {
+        let mut matrix = Matrix::empty(1, 1);
+        matrix.rows[0][0] = Node::variable('a');
+        matrix.delims = Some((Delim::Bracket, Delim::Bracket));
+        let mut editor = Editor::from_math(Math::new(Node::Matrix(Box::new(matrix))));
+        editor.cursor = Cursor {
+            path: Path::root(),
+            index: 1,
+        };
+        editor.anchor = Some(Cursor {
+            path: Path::root(),
+            index: 0,
+        });
+        assert_eq!(editor.fence_align(), Some(FenceAlign::Axis));
+        assert!(editor.set_fence_align(FenceAlign::Centered));
+        let Node::Row(root) = editor.math().node_at(&Path::root()).unwrap() else {
+            unreachable!()
+        };
+        let Node::Fence(fence) = &root[0] else {
+            unreachable!()
+        };
+        assert_eq!(fence.align, FenceAlign::Centered);
+        assert_eq!(editor.selection(), Some((0, 1)));
+    }
+
+    #[test]
+    fn the_fence_alignment_command_needs_a_fence() {
+        let mut editor = Editor::new();
+        editor.insert_char('x');
+        assert_eq!(editor.fence_align(), None);
+        assert!(!editor.set_fence_align(FenceAlign::Centered));
     }
 
     #[test]

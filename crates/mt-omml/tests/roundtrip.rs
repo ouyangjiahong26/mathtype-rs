@@ -4,8 +4,8 @@
 //! equation always reads back at full size.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
 };
 use mt_omml::{parse, write, write_paragraph};
 
@@ -35,7 +35,12 @@ fn row(items: impl IntoIterator<Item = Node>) -> Node {
 }
 
 fn fenced(open: Delim, close: Delim, body: Node) -> Node {
-    Node::Fence(Box::new(Fence { open, close, body }))
+    Node::Fence(Box::new(Fence {
+        open,
+        close,
+        body,
+        align: FenceAlign::Axis,
+    }))
 }
 
 fn text(text: &str, font: Font) -> Node {

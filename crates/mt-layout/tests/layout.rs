@@ -1,8 +1,9 @@
 //! Geometry tests: concrete numbers and relations for every construct layout implements.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math, MathStyle,
-    Matrix, MatrixKind, Node, Scripts, Side, Size, Space, Sqrt, StyleRef, Styled, VerticalAlign,
+    Accent, AccentKind, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits, Math,
+    MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Size, Space, Sqrt, StyleRef, Styled,
+    VerticalAlign,
 };
 use mt_layout::{
     ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, PieceFace, constants as c,
@@ -551,6 +552,7 @@ fn a_superscript_on_an_ordinary_base_keeps_the_standard_raise() {
         open: Delim::Paren,
         close: Delim::Paren,
         body: Node::variable('x'),
+        align: FenceAlign::Contents,
     }));
     let boxes = lay(Node::Scripts(Box::new(Scripts::attach(
         base,
@@ -742,6 +744,7 @@ fn a_paren_fence_past_the_threshold_anchors_its_superscript() {
         open: Delim::Paren,
         close: Delim::Paren,
         body: Node::variable('A'),
+        align: FenceAlign::Contents,
     }));
     let plain = lay(base.clone());
     close(plain.height(), 8.5);
@@ -1206,6 +1209,7 @@ fn a_fence_edge_takes_no_cjk_gap() {
             open,
             close,
             body: Node::variable('a'),
+            align: FenceAlign::Contents,
         }))
     };
     // `( a )为` and `为( a )`: a delimiter is not an ordinary atom, so no CJK gap follows it.
@@ -1258,6 +1262,7 @@ fn fences_stretch_and_kern_towards_the_body() {
         open: Delim::Paren,
         close: Delim::Paren,
         body: Node::variable('x'),
+        align: FenceAlign::Contents,
     })));
     assert_eq!(glyphs(&fenced).len(), 3);
     let open = glyph(&fenced, '(');
@@ -1282,6 +1287,7 @@ fn delimiters_absent_from_the_model_take_no_space() {
         open: Delim::None,
         close: Delim::None,
         body: Node::variable('x'),
+        align: FenceAlign::Contents,
     })));
     close(plain.width(), 5.0);
     assert_eq!(glyphs(&plain).len(), 1);
@@ -1290,6 +1296,7 @@ fn delimiters_absent_from_the_model_take_no_space() {
         open: Delim::Brace,
         close: Delim::None,
         body: Node::variable('x'),
+        align: FenceAlign::Contents,
     })));
     close(one_sided.width(), float(0.5) - c::FENCE_KERN * 10.0 + 5.0);
     close(glyph(&one_sided, '{').x, 0.0);
@@ -1308,6 +1315,7 @@ fn delimiters_grow_by_stretching_without_enlarging_the_font() {
             open: Delim::Bracket,
             close: Delim::Bracket,
             body: Node::Matrix(Box::new(matrix)),
+            align: FenceAlign::Contents,
         })));
         let delimiter = glyph(&fenced, '[');
         // The font size never grows, so the stroke keeps its weight however tall the body is.
@@ -1380,6 +1388,7 @@ fn a_growing_delimiter_uses_the_first_variant_that_covers_the_body() {
                 open: Delim::Paren,
                 close: Delim::Paren,
                 body: Node::Matrix(Box::new(matrix)),
+                align: FenceAlign::Contents,
             })),
             &GrowingDelimiters,
         )
@@ -1544,7 +1553,70 @@ fn fenced_body(delim: Delim, rows: usize) -> Node {
         open: delim,
         close: delim,
         body: table_body(rows),
+        align: FenceAlign::Contents,
     }))
+}
+
+#[test]
+fn fence_alignment_places_the_fence_and_contents_three_ways() {
+    // Four rows are tall enough to need brace pieces, and the table's ink centre sits away from
+    // the math axis, so the three alignments land in visibly different places.
+    let body = table_body(4);
+    let laid_body = lay_with(body.clone(), &Pieces);
+    let axis = FontMetrics::axis_height(&Pieces) * 10.0;
+    let build = |align| {
+        lay_with(
+            Node::Fence(Box::new(Fence {
+                open: Delim::Brace,
+                close: Delim::Brace,
+                body: body.clone(),
+                align,
+            })),
+            &Pieces,
+        )
+    };
+    let on_axis = build(FenceAlign::Axis);
+    let on_contents = build(FenceAlign::Contents);
+    let centred = build(FenceAlign::Centered);
+    let ink = |laid: &LBox| stack_ink(&opening_pieces(laid), &Pieces, PieceFace::Symbol);
+    let (axis_top, axis_bottom) = ink(&on_axis);
+    let (contents_top, contents_bottom) = ink(&on_contents);
+    let (centred_top, centred_bottom) = ink(&centred);
+
+    // Axis: the contents stay on the baseline and the fence is centred on the math axis.
+    close(glyph(&on_axis, 'a').y, glyph(&on_contents, 'a').y);
+    close((axis_top + axis_bottom) / 2.0, -axis);
+    close(axis_top + axis_bottom, -2.0 * axis);
+    // The fence grows symmetrically until both the height above the axis and the depth below it
+    // fit inside.
+    let half = (laid_body.height() - axis).max(laid_body.depth() + axis);
+    close(axis_bottom - axis_top, 2.0 * half);
+
+    // Contents: the contents stay on the baseline and the fence hugs them.
+    close(glyph(&on_contents, 'a').y, glyph(&on_axis, 'a').y);
+    close(
+        (contents_top + contents_bottom) / 2.0,
+        (laid_body.depth() - laid_body.height()) / 2.0,
+    );
+    close(
+        contents_bottom - contents_top,
+        laid_body.height() + laid_body.depth(),
+    );
+    assert!(
+        (axis_top - contents_top).abs() > 1e-9,
+        "the fence sits differently when centred on the axis"
+    );
+
+    // Centered: the contents move until their centre meets the math axis, and the fence follows
+    // them.
+    let body_y = (laid_body.height() - laid_body.depth()) / 2.0 - axis;
+    close(glyph(&centred, 'a').y - glyph(&on_contents, 'a').y, body_y);
+    close((centred_top + centred_bottom) / 2.0, -axis);
+    close(
+        centred_bottom - centred_top,
+        laid_body.height() + laid_body.depth(),
+    );
+    close(glyph(&centred, 'a').y - glyph(&on_contents, 'a').y, body_y);
 }
 
 #[test]
@@ -1869,6 +1941,7 @@ fn a_custom_angle_bracket_is_drawn_with_two_strokes() {
             open: Delim::Custom('\u{27E8}'),
             close: Delim::Custom('|'),
             body: table_body(3),
+            align: FenceAlign::Contents,
         })),
         &Pieces,
     );
@@ -2233,8 +2306,53 @@ fn matrix_columns_are_separated_and_rows_follow_the_line_spacing() {
     ));
     close(
         glyph(&stacked, 'n').y - glyph(&stacked, 'x').y,
-        c::LINE_STACK_SPACING * 10.0,
+        c::MATRIX_ROW_SPACING * 10.0,
     );
+}
+
+#[test]
+fn a_rows_own_line_spacing_replaces_the_default_step() {
+    let mut matrix = Matrix::empty(3, 1);
+    for (row, ch) in matrix.rows.iter_mut().zip(['a', 'm', 'c']) {
+        row[0] = Node::variable(ch);
+    }
+    matrix.delims = Some((Delim::None, Delim::None));
+    matrix.line_spacings[0] = Some(30.0);
+    let boxes = lay(Node::Matrix(Box::new(matrix)));
+    close(glyph(&boxes, 'm').y - glyph(&boxes, 'a').y, 30.0);
+    // The row without its own value keeps the matrix row spacing.
+    close(
+        glyph(&boxes, 'c').y - glyph(&boxes, 'm').y,
+        c::MATRIX_ROW_SPACING * 10.0,
+    );
+}
+
+#[test]
+fn line_spacing_and_matrix_row_spacing_are_separate_defaults() {
+    let mut style = style();
+    style.spacing.line_spacing = 2.0;
+    style.spacing.matrix_row_spacing = 1.2;
+    let stack = line_stack(
+        MatrixKind::Pile,
+        vec![vec![Node::variable('a')], vec![Node::variable('m')]],
+    );
+    let laid_stack = layout(&Math::new(stack), &ApproxMetrics, &style);
+    close(glyph(&laid_stack, 'm').y - glyph(&laid_stack, 'a').y, 20.0);
+    let matrix = table(vec![Node::variable('a'), Node::variable('m')], Side::Center);
+    let laid_table = layout(&Math::new(matrix), &ApproxMetrics, &style);
+    close(glyph(&laid_table, 'm').y - glyph(&laid_table, 'a').y, 12.0);
+
+    // Changing one default leaves the other where it was.
+    style.spacing.line_spacing = 1.7;
+    let stack = line_stack(
+        MatrixKind::Pile,
+        vec![vec![Node::variable('a')], vec![Node::variable('m')]],
+    );
+    let laid_stack = layout(&Math::new(stack), &ApproxMetrics, &style);
+    close(glyph(&laid_stack, 'm').y - glyph(&laid_stack, 'a').y, 17.0);
+    let matrix = table(vec![Node::variable('a'), Node::variable('m')], Side::Center);
+    let laid_table = layout(&Math::new(matrix), &ApproxMetrics, &style);
+    close(glyph(&laid_table, 'm').y - glyph(&laid_table, 'a').y, 12.0);
 }
 
 #[test]
@@ -2255,8 +2373,8 @@ fn a_tall_matrix_row_is_kept_clear_of_the_next_row() {
         Side::Center,
     ));
     let tall = inner_laid.depth() + float(0.45) + c::LINE_STACK_GAP * 10.0;
-    let expected = tall.max(c::LINE_STACK_SPACING * 10.0);
-    assert!(tall > c::LINE_STACK_SPACING * 10.0);
+    let expected = tall.max(c::MATRIX_ROW_SPACING * 10.0);
+    assert!(tall > c::MATRIX_ROW_SPACING * 10.0);
     close(glyph(&outer, 'a').y - glyph(&outer, 'z').y, expected);
 }
 
@@ -3439,6 +3557,7 @@ fn an_assembled_delimiter_is_fitted_to_the_height_it_covers() {
             open: Delim::Paren,
             close: Delim::Paren,
             body,
+            align: FenceAlign::Contents,
         })),
         &Pieces,
     );
@@ -3474,6 +3593,7 @@ fn every_assembled_delimiter_is_fitted_to_the_height_it_covers() {
                 open: delim,
                 close: delim,
                 body: body.clone(),
+                align: FenceAlign::Contents,
             })),
             &Pieces,
         );
@@ -3496,6 +3616,7 @@ fn a_fitted_assembly_keeps_its_pieces_joined() {
             open: Delim::Brace,
             close: Delim::Brace,
             body,
+            align: FenceAlign::Contents,
         })),
         &Pieces,
     );
@@ -3748,16 +3869,19 @@ fn a_short_grown_fence_draws_its_base_glyph_stretched() {
     // em. Assembling it would close the joint almost completely and leave the hooks detached.
     let math =
         mt_tex::parse(r"\left(gh_{p}+v_{0}^{2}+\sqrt{\Delta}\right)").expect("the formula parses");
-    let fence = match &math.body {
+    let mut root = math.body.clone();
+    let fence = match &mut root {
         Node::Fence(fence) => fence,
-        Node::Row(row) => match row.as_slice() {
+        Node::Row(row) => match row.as_mut_slice() {
             [Node::Fence(fence)] => fence,
             other => panic!("expected one fence, got {other:?}"),
         },
         other => panic!("expected a fence, got {other:?}"),
     };
+    // The fit under test covers exactly the body, which is the contents-aligned case.
+    fence.align = FenceAlign::Contents;
     let body = lay_with(fence.body.clone(), &Pieces);
-    let laid = lay_with(math.body.clone(), &Pieces);
+    let laid = lay_with(root, &Pieces);
     assert!(
         opening_pieces(&laid).is_empty(),
         "a {:.2} pt fence is drawn as one glyph, not pieces: {:?}",

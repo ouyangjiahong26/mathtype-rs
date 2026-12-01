@@ -1,8 +1,8 @@
 //! Parse fixtures: each asserts the exact tree a MathML document produces.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled, TextRun,
 };
 use mt_mathml::parse;
 
@@ -382,7 +382,8 @@ fn a_fence_takes_its_delimiters_from_the_attributes() {
         math(Node::Fence(Box::new(Fence {
             open: Delim::Brace,
             close: Delim::Brace,
-            body: variable('x')
+            body: variable('x'),
+            align: FenceAlign::Axis,
         })))
     );
     assert_eq!(
@@ -390,7 +391,8 @@ fn a_fence_takes_its_delimiters_from_the_attributes() {
         math(Node::Fence(Box::new(Fence {
             open: Delim::None,
             close: Delim::None,
-            body: variable('x')
+            body: variable('x'),
+            align: FenceAlign::Axis,
         })))
     );
     assert_eq!(
@@ -398,7 +400,8 @@ fn a_fence_takes_its_delimiters_from_the_attributes() {
         math(Node::Fence(Box::new(Fence {
             open: Delim::Paren,
             close: Delim::Paren,
-            body: variable('x')
+            body: variable('x'),
+            align: FenceAlign::Axis,
         })))
     );
 }

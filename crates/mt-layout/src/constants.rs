@@ -169,13 +169,20 @@ pub const MATRIX_COL_SEPARATION: f64 = 0.5;
 /// Thickness of the rules drawn when a matrix requests them.
 pub const MATRIX_RULE_THICKNESS: f64 = 0.04;
 
-/// Minimum baseline-to-baseline distance between the rows of a table or line stack, in em.
+/// Minimum baseline-to-baseline distance between the rows of a line stack, in em.
 ///
 /// MathType measures line spacing from the baseline of one row to the baseline of the next and
-/// writes a factory setting of 150% of the full typesize for both line spacing and matrix row
-/// spacing, which this keeps as a distance in em. A tall row pushes its neighbours past this
-/// distance so that their ink stays apart by [`LINE_STACK_GAP`].
-pub const LINE_STACK_SPACING: f64 = 1.5;
+/// writes a factory setting of 150% of the full typesize. A tall row pushes its neighbours past
+/// this distance so that their ink stays apart by [`LINE_STACK_GAP`]. A style preset overrides
+/// the distance through the `line-spacing` key of [`crate::Spacing`].
+pub const LINE_SPACING: f64 = 1.5;
+
+/// Minimum baseline-to-baseline distance between the rows of a matrix or table, in em.
+///
+/// This is MathType's matrix row spacing, a setting separate from the line spacing above even
+/// though both start at 150%. A style preset overrides it through the `matrix-row-spacing` key
+/// of [`crate::Spacing`].
+pub const MATRIX_ROW_SPACING: f64 = 1.5;
 
 /// Clear space kept between the ink of two rows of a table or line stack, in em.
 ///

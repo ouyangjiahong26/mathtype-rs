@@ -7,7 +7,7 @@
 //! recurse over the same slot list.
 
 /// A complete equation together with the size preset it is laid out at.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Math {
     pub body: Node,
     pub style: MathStyle,
@@ -89,7 +89,7 @@ pub type Row = Vec<Node>;
 /// One item of an equation.
 ///
 /// Template variants are boxed so that a `Node` stays pointer sized.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Node {
     /// Horizontal sequence of items; an empty row is an empty argument slot.
     Row(Row),
@@ -610,7 +610,7 @@ impl Space {
 }
 
 /// Fraction, with or without a rule, drawn stacked or inline.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Frac {
     pub num: Node,
     pub den: Node,
@@ -642,7 +642,7 @@ pub enum FracKind {
 }
 
 /// Radical, with an optional index for higher roots.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sqrt {
     /// Root index; `None` is a square root.
     pub index: Option<Node>,
@@ -666,7 +666,7 @@ impl Sqrt {
 }
 
 /// Subscript and superscript attached to a base.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Scripts {
     pub base: Node,
     pub sub: Option<Node>,
@@ -684,7 +684,7 @@ impl Scripts {
 }
 
 /// Over/under material that is not an accent.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Limits {
     pub base: Node,
     pub under: Option<Node>,
@@ -787,20 +787,38 @@ impl Delim {
     }
 }
 
+/// How a fence's delimiters sit vertically against the line that holds them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FenceAlign {
+    /// The fence is centred on the line's math axis, the contents' math axis on the same axis,
+    /// and the fence grows symmetrically until it covers the contents.
+    #[default]
+    Axis,
+    /// The fence is centred on the contents, whose math axis stays on the line's math axis.
+    Contents,
+    /// The fence is centred on the contents, and the two are centred on the line's math axis.
+    Centered,
+}
+
 /// Delimiters around a body.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Fence {
     pub open: Delim,
     pub close: Delim,
     pub body: Node,
+    /// How the delimiters sit vertically against the surrounding line.
+    pub align: FenceAlign,
 }
 
 /// Table of cells with optional delimiters.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Matrix {
     pub rows: Vec<Row>,
     pub delims: Option<(Delim, Delim)>,
     pub kind: MatrixKind,
+    /// Baseline-to-baseline distance from each row to the one below it, in points. `None` uses
+    /// the style's line or matrix-row spacing. The vector has one entry per row.
+    pub line_spacings: Vec<Option<f64>>,
     /// Alignment applied to every column; per-column rules come from [`Matrix::columns`].
     pub align: Side,
     /// Optional per-column alignment overriding [`Matrix::align`].
@@ -818,6 +836,7 @@ impl Matrix {
             rows: vec![vec![Node::empty(); cols]; rows],
             delims: None,
             kind: MatrixKind::Matrix,
+            line_spacings: vec![None; rows],
             align: Side::Center,
             columns: Vec::new(),
             stack_align: VerticalAlign::Center,
@@ -877,7 +896,7 @@ pub enum MatrixKind {
 }
 
 /// Accent drawn over or under a base.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Accent {
     pub kind: AccentKind,
     pub base: Node,
@@ -950,7 +969,7 @@ impl AccentKind {
 }
 
 /// Large operator with optional limits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BigOp {
     pub base: Node,
     pub sub: Option<Node>,
@@ -960,7 +979,7 @@ pub struct BigOp {
 }
 
 /// Style, font, class or size override applied to a subtree.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Styled {
     pub body: Node,
     pub style: Option<MathStyle>,

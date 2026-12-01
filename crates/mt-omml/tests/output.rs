@@ -1,6 +1,8 @@
 //! Output fixtures: namespace declarations and escaping in what the writers emit.
 
-use mt_core::{Char, Class, Delim, Fence, Font, Frac, FracKind, Math, Node, Scripts, Sqrt};
+use mt_core::{
+    Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Math, Node, Scripts, Sqrt,
+};
 use mt_omml::{parse, write, write_paragraph};
 
 /// An expression using most of the tree.
@@ -22,6 +24,7 @@ fn sample() -> Math {
             open: Delim::Paren,
             close: Delim::Paren,
             body: Node::variable('z'),
+            align: FenceAlign::Axis,
         })),
     ]))
 }
@@ -101,6 +104,7 @@ fn attribute_values_are_escaped() {
         open: Delim::Custom('&'),
         close: Delim::Custom('"'),
         body: Node::variable('x'),
+        align: FenceAlign::Axis,
     })));
     let document = write(&equation);
     assert!(

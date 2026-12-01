@@ -154,6 +154,7 @@ impl Paste {
         match self {
             Paste::Equation(math) => math,
             Paste::Table(rows) => Math::new(Node::Matrix(Box::new(Matrix {
+                line_spacings: vec![None; rows.len()],
                 rows,
                 delims: None,
                 kind: MatrixKind::Matrix,

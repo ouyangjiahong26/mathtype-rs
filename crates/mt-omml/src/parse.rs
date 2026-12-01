@@ -6,8 +6,8 @@ use crate::{
     font_of_properties, group_character_kind, is_group_character, side_of_name, space_of_text,
 };
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Fence, Font, Frac, FracKind, Limits, Math, MathStyle,
-    Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled, VerticalAlign,
+    Accent, AccentKind, BigOp, Char, Class, Fence, FenceAlign, Font, Frac, FracKind, Limits, Math,
+    MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled, VerticalAlign,
 };
 
 /// Reads an `<m:oMath>` or `<m:oMathPara>` fragment.
@@ -311,6 +311,7 @@ fn delimiter(e: &Elem) -> Result<Node, ParseError> {
         open,
         close,
         body: sequenced(items),
+        align: FenceAlign::Axis,
     })))
 }
 
@@ -573,10 +574,12 @@ fn table(e: &Elem) -> Result<Matrix, ParseError> {
         .and_then(|value| value.attr("val"))
         .and_then(base_jc_of_name)
         .unwrap_or_default();
+    let line_spacings = vec![None; rows.len()];
     Ok(Matrix {
         rows,
         delims: None,
         kind: MatrixKind::Matrix,
+        line_spacings,
         align,
         columns,
         stack_align,
@@ -647,10 +650,12 @@ fn equation_array(e: &Elem) -> Result<Node, ParseError> {
     if rows.is_empty() {
         return Err(missing(e, "e"));
     }
+    let line_spacings = vec![None; rows.len()];
     Ok(Node::Matrix(Box::new(Matrix {
         rows,
         delims: None,
         kind: MatrixKind::Aligned,
+        line_spacings,
         align: Side::Center,
         columns: Vec::new(),
         stack_align: VerticalAlign::Center,

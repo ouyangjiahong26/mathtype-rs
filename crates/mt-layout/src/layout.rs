@@ -19,8 +19,8 @@ use std::cell::RefCell;
 
 use mt_core::faces::{SYMBOL_RADICAL, is_integral_sign};
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math,
-    MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Size, Sqrt, Styled, TextRun,
+    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    Math, MathStyle, Matrix, MatrixKind, Node, Path, Scripts, Side, Size, Sqrt, Styled, TextRun,
     VerticalAlign, is_cjk,
 };
 
@@ -1743,13 +1743,30 @@ fn stack_limits(limits: StackLimits, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 // -------------------------------------------------------------------------------------------
 
 /// Delimiters stretched to the body and kerned back towards it.
+///
+/// The three alignments follow manual 8.4.11. With [`FenceAlign::Axis`] the contents stay on the
+/// baseline so their math axis meets the line's, and the fence is centred on that axis and grows
+/// symmetrically until it covers them. [`FenceAlign::Contents`] keeps the contents on the
+/// baseline but centres the fence on them. [`FenceAlign::Centered`] centres the contents on the
+/// line's math axis and keeps the fence centred on the contents.
 fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let body = layout_node(&fence.body, &ctx.slot(0), 0.0, 0.0);
     let font = ctx.font_override.unwrap_or(Font::Upright);
     let spacing = &ctx.style.spacing;
     let kern = ctx.em(spacing.fence_kern);
-    let need = body.h + body.d;
-    let centre = (body.d - body.h) / 2.0;
+    let axis = ctx.metrics.axis_height() * ctx.size();
+    let (body_y, centre, need) = match fence.align {
+        FenceAlign::Axis => {
+            let above = (body.h - axis).max(0.0);
+            let below = (body.d + axis).max(0.0);
+            (0.0, -axis, 2.0 * above.max(below))
+        }
+        FenceAlign::Contents => (0.0, (body.d - body.h) / 2.0, body.h + body.d),
+        FenceAlign::Centered => {
+            let body_y = (body.h - body.d) / 2.0 - axis;
+            (body_y, -axis, body.h + body.d)
+        }
+    };
     let open = fence.open.open().map(|ch| {
         delimiter(
             ctx,
@@ -1791,8 +1808,8 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let width = open_part + body.w + close_part;
 
     let mut items = Vec::new();
-    let mut height = body.h;
-    let mut depth = body.d;
+    let mut height = body.h - body_y;
+    let mut depth = body.d + body_y;
     if let Some(open) = open {
         for mut item in open.items {
             translate(&mut item, ox, 0.0);
@@ -1802,7 +1819,7 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         depth = depth.max(open.depth);
     }
     let mut body_node = body.node;
-    place(&mut body_node, &ctx.slot(0), body_x, oy);
+    place(&mut body_node, &ctx.slot(0), body_x, oy + body_y);
     items.push(body_node);
     if let Some(close) = close {
         for mut item in close.items {
@@ -1834,9 +1851,12 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 /// Columns are separated by at least [`MATRIX_COL_SEPARATION`] em. Where the table sits on its
 /// line comes from [`Matrix::stack_align`]: the first, middle or last baseline on the line's
 /// baseline, the whole table centred, or its centre on the math axis. The delimiters are fitted
-/// around the placed table. Rows follow MathType's 150% matrix row spacing: baselines keep at
-/// least [`LINE_STACK_SPACING`] apart, and a row tall enough to close that gap pushes its
-/// neighbours until the ink of the two keeps [`LINE_STACK_GAP`] between them.
+/// around the placed table. Rows follow MathType's matrix row spacing: baselines keep at least
+/// [`MATRIX_ROW_SPACING`] apart, and a row tall enough to close that gap pushes its neighbours
+/// until the ink of the two keeps [`LINE_STACK_GAP`] between them. A line stack
+/// ([`MatrixKind::Aligned`], [`MatrixKind::Pile`]) uses the line spacing instead. Either default
+/// comes from [`Spacing`], and a row's own [`Matrix::line_spacings`] entry replaces it for the
+/// step from that row to the next.
 ///
 /// A line stack ([`MatrixKind::Aligned`], [`MatrixKind::Pile`]) splits a row into alignment
 /// columns at each [`Node::Align`] it carries, or at its first relation or decimal point when
@@ -1976,11 +1996,22 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         .iter()
         .any(|line| line.segments.iter().any(|segment| segment.split));
     let mut row_y = vec![0.0_f64; rows];
-    let step = ctx.em(LINE_STACK_SPACING);
+    let default_step = if line_stack {
+        ctx.em(spacing.line_spacing)
+    } else {
+        ctx.em(spacing.matrix_row_spacing)
+    };
     let gap = ctx.em(LINE_STACK_GAP);
     for r in 1..rows {
-        // A row taller than a full typesize pushes the next baseline down, so the ink of the two
-        // rows keeps `gap` between them; otherwise the fixed 150% step stands.
+        // A row's own line spacing replaces the style's default for the step below it. A row
+        // taller than that step pushes the next baseline down, so the ink of the two rows keeps
+        // `gap` between them.
+        let step = matrix
+            .line_spacings
+            .get(r - 1)
+            .copied()
+            .flatten()
+            .unwrap_or(default_step);
         let advance = (row_d[r - 1] + row_h[r] + gap).max(step);
         row_y[r] = row_y[r - 1] + advance;
     }

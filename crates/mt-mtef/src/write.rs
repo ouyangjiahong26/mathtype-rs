@@ -7,8 +7,8 @@
 //! encoding.
 
 use mt_core::{
-    Char, Class, Delim, Font, FracKind, Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side,
-    Size, Styled, TextRun,
+    Char, Class, Delim, Fence, FenceAlign, Font, FracKind, Math, MathStyle, Matrix, MatrixKind,
+    Node, Scripts, Side, Size, Styled, TextRun,
 };
 
 use crate::tables::*;
@@ -505,7 +505,7 @@ impl Writer<'_> {
                     self.limits(&limits.base, limits.under.as_ref(), limits.over.as_ref());
                 }
             }
-            Node::Fence(fence) => self.fenced(fence.open, fence.close, &fence.body),
+            Node::Fence(fence) => self.fenced(fence),
             Node::Matrix(matrix) => self.matrix(matrix),
             Node::Accent(_) => {
                 // An accent on a single character is written the way MathType writes it, as an
@@ -622,27 +622,33 @@ impl Writer<'_> {
     }
 
     /// Write a fence whose body may be a table that the reader folds the delimiters into.
-    fn fenced(&mut self, open: Delim, close: Delim, body: &Node) {
-        if let Node::Matrix(matrix) = body {
+    fn fenced(&mut self, fence: &Fence) {
+        let (open, close) = (fence.open, fence.close);
+        if let Node::Matrix(matrix) = &fence.body {
             if matrix.delims.is_none() {
                 let records = self.matrix_records(matrix, Some((open, close)));
-                self.fence(open, close, Slot::Ordered(&records));
+                self.fence_with_align(open, close, Slot::Ordered(&records), fence.align);
                 return;
             }
         }
-        self.fence(open, close, Slot::Node(body));
+        self.fence_with_align(open, close, Slot::Node(&fence.body), fence.align);
+    }
+
+    /// Write a fence around a slot with the default alignment, as a table's own delimiters do.
+    fn fence(&mut self, open: Delim, close: Delim, body: Slot<'_>) {
+        self.fence_with_align(open, close, body, FenceAlign::Axis);
     }
 
     /// Write a fence around a slot. A fence that draws nothing is written as a box.
-    fn fence(&mut self, open: Delim, close: Delim, body: Slot<'_>) {
+    fn fence_with_align(&mut self, open: Delim, close: Delim, body: Slot<'_>, align: FenceAlign) {
         if open == Delim::None && close == Delim::None {
-            self.template(37, 0, &[body], &[]);
+            self.template_with_options(37, 0, fence_options(align), &[body], &[]);
             return;
         }
         let left = open != Delim::None;
         let right = close != Delim::None;
         let (selector, variation, glyphs) = fence_template(open, close, left, right);
-        self.template(selector, variation, &[body], &glyphs);
+        self.template_with_options(selector, variation, fence_options(align), &[body], &glyphs);
     }
 
     fn matrix(&mut self, matrix: &Matrix) {
@@ -708,9 +714,9 @@ impl Writer<'_> {
                 .map(|row| line_alignments(row))
                 .max()
                 .unwrap_or(0);
-            for row in &matrix.rows {
+            for (r, row) in matrix.rows.iter().enumerate() {
                 let padding = points - line_alignments(row);
-                writer.write_line_with(&Slot::Row(row), padding);
+                writer.write_line_with(&Slot::Row(row), padding, row_spacing(matrix, r));
             }
             writer.out.push(TAG_END);
             return writer.out;
@@ -752,12 +758,13 @@ impl Writer<'_> {
         ));
         out.extend(std::iter::repeat_n(partition, (columns + 1).div_ceil(4)));
         let mut cells = self.blank();
-        for row in &matrix.rows {
+        for (r, row) in matrix.rows.iter().enumerate() {
+            let spacing = row_spacing(matrix, r);
             for cell in row {
-                cells.write_line(&Slot::Node(cell));
+                cells.write_line_with(&Slot::Node(cell), 0, spacing);
             }
             for _ in row.len()..columns {
-                cells.write_line(&Slot::Absent);
+                cells.write_line_with(&Slot::Absent, 0, spacing);
             }
         }
         out.extend_from_slice(&cells.out);
@@ -817,16 +824,32 @@ impl Writer<'_> {
         lines: &[Slot<'_>],
         glyphs: &[Option<char>],
     ) {
-        self.template_sized(selector, variation, lines, glyphs, None);
+        self.template_with_options(selector, variation, 0, lines, glyphs);
+    }
+
+    /// Write a template record whose template-specific options byte carries `options`.
+    fn template_with_options(
+        &mut self,
+        selector: u8,
+        variation: u32,
+        options: u8,
+        lines: &[Slot<'_>],
+        glyphs: &[Option<char>],
+    ) {
+        self.template_sized(selector, variation, options, lines, glyphs, None);
     }
 
     /// Write a template record header: its tag, selector, variation and template options.
     fn template_header(&mut self, selector: u8, variation: u32) {
+        self.template_header_with_options(selector, variation, 0);
+    }
+
+    fn template_header_with_options(&mut self, selector: u8, variation: u32, options: u8) {
         self.out.push(TAG_TMPL);
         self.out.push(0);
         self.out.push(selector);
         self.push_variation(variation);
-        self.out.push(0);
+        self.out.push(options);
     }
 
     /// Write the symbol size record (`szSYM`, lsize 3), which MathType sets a large operator's
@@ -843,11 +866,12 @@ impl Writer<'_> {
         &mut self,
         selector: u8,
         variation: u32,
+        options: u8,
         lines: &[Slot<'_>],
         glyphs: &[Option<char>],
         size: Option<MathStyle>,
     ) {
-        self.template_header(selector, variation);
+        self.template_header_with_options(selector, variation, options);
         if let Some(size) = size {
             self.size(size);
         }
@@ -865,7 +889,7 @@ impl Writer<'_> {
     fn script_template(&mut self, selector: u8, variation: u32, lines: &[Slot<'_>]) {
         let outer = self.style;
         self.style = outer.smaller();
-        self.template_sized(selector, variation, lines, &[], Some(self.style));
+        self.template_sized(selector, variation, 0, lines, &[], Some(self.style));
         self.style = outer;
         self.size(outer);
     }
@@ -955,32 +979,38 @@ impl Writer<'_> {
 
     /// Write a line record. [`Slot::Absent`] writes a line that is not drawn.
     fn write_line(&mut self, contents: &Slot<'_>) {
-        self.write_line_with(contents, 0);
+        self.write_line_with(contents, 0, None);
     }
 
     /// Write a line record followed by `padding` alignment points.
     ///
     /// The points are written at the end of the line, so they open empty columns after the
-    /// line's own material. A line that is not drawn carries none of them.
-    fn write_line_with(&mut self, contents: &Slot<'_>, padding: usize) {
+    /// line's own material. A line that is not drawn carries none of them. `spacing` is the
+    /// baseline-to-baseline distance the line records, in points.
+    fn write_line_with(&mut self, contents: &Slot<'_>, padding: usize, spacing: Option<f64>) {
         self.out.push(TAG_LINE);
+        let encoded = spacing.map(encode_spacing);
+        let mut options = if encoded.is_some() {
+            OPT_LINE_LSPACE
+        } else {
+            0
+        };
+        let absent = matches!(contents, Slot::Absent);
+        if absent {
+            options |= OPT_LINE_NULL;
+        }
+        self.out.push(options);
+        if let Some(value) = encoded {
+            self.out.extend_from_slice(&value.to_le_bytes());
+        }
+        if absent {
+            return;
+        }
         match contents {
-            Slot::Absent => {
-                self.out.push(OPT_LINE_NULL);
-                return;
-            }
-            Slot::Node(node) => {
-                self.out.push(0);
-                self.node(node);
-            }
-            Slot::Row(row) => {
-                self.out.push(0);
-                self.row(row);
-            }
-            Slot::Ordered(records) => {
-                self.out.push(0);
-                self.out.extend_from_slice(records);
-            }
+            Slot::Absent => unreachable!("an absent line returned above"),
+            Slot::Node(node) => self.node(node),
+            Slot::Row(row) => self.row(row),
+            Slot::Ordered(records) => self.out.extend_from_slice(records),
         }
         for _ in 0..padding {
             self.node(&Node::Align);
@@ -1247,6 +1277,25 @@ fn embellishment_chain(node: &Node) -> Option<(&mt_core::Char, Vec<u8>)> {
     }
 }
 
+/// The template-specific options byte of a fence alignment.
+fn fence_options(align: FenceAlign) -> u8 {
+    match align {
+        FenceAlign::Axis => 0,
+        FenceAlign::Contents => 1,
+        FenceAlign::Centered => 2,
+    }
+}
+
+/// The line-spacing field of a matrix row, in 1/32-point units.
+fn encode_spacing(points: f64) -> u16 {
+    (points * 32.0).round().clamp(0.0, f64::from(u16::MAX)) as u16
+}
+
+/// The explicit line spacing of row `row`, if it has one.
+fn row_spacing(matrix: &Matrix, row: usize) -> Option<f64> {
+    matrix.line_spacings.get(row).copied().flatten()
+}
+
 /// The template selector, variation and decorative characters of a fence. A side only uses its
 /// family's template when it draws that family's own glyph on that side, so a custom delimiter
 /// pointing the wrong way falls through to the interval template.
@@ -1507,6 +1556,7 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
             open: fence.open,
             close: fence.close,
             body: apply(&fence.body),
+            align: fence.align,
         })),
         Node::Matrix(matrix) => Node::Matrix(Box::new(mt_core::Matrix {
             rows: matrix
@@ -1514,6 +1564,7 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
                 .iter()
                 .map(|row| row.iter().map(apply).collect())
                 .collect(),
+            line_spacings: matrix.line_spacings.clone(),
             delims: matrix.delims,
             kind: matrix.kind,
             align: matrix.align,

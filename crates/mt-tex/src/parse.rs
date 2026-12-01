@@ -4,8 +4,9 @@
 //! offset of the offending token.
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math, MathStyle,
-    Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun, VerticalAlign,
+    Accent, AccentKind, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits, Math,
+    MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    VerticalAlign,
 };
 
 use crate::symbols;
@@ -419,6 +420,7 @@ impl Parser {
                     open: Delim::Paren,
                     close: Delim::Paren,
                     body: frac,
+                    align: FenceAlign::Axis,
                 })))
             }
             "genfrac" => self.parse_genfrac(),
@@ -621,6 +623,7 @@ impl Parser {
                 open: open_delim,
                 close: close_delim,
                 body: node,
+                align: FenceAlign::Axis,
             }));
         }
         if let Some(style) = genfrac_style(&style) {
@@ -642,6 +645,7 @@ impl Parser {
             open,
             close,
             body: group_node(body),
+            align: FenceAlign::Axis,
         })))
     }
 
@@ -666,10 +670,12 @@ impl Parser {
             }
             return Err(self.err("expected `\\\\` or `}` in `\\substack`"));
         }
+        let line_spacings = vec![None; rows.len()];
         Ok(Node::Matrix(Box::new(Matrix {
             rows,
             delims: None,
             kind: MatrixKind::Pile,
+            line_spacings,
             align: Side::Center,
             columns: Vec::new(),
             stack_align: VerticalAlign::Center,
@@ -743,10 +749,12 @@ impl Parser {
             }
         };
         let rows = self.parse_environment_body(&name, kind)?;
+        let line_spacings = vec![None; rows.len()];
         Ok(Node::Matrix(Box::new(Matrix {
             rows,
             delims,
             kind,
+            line_spacings,
             align,
             columns,
             stack_align: VerticalAlign::Center,

@@ -4,8 +4,8 @@
 //! that uses records this crate does not map to the tree still reads on to the end.
 
 use mt_core::{
-    Accent, BigOp, Class, Delim, Fence, Font, Frac, FracKind, Limits, Math, MathStyle, Matrix,
-    MatrixKind, Node, Row, Scripts, Side, Size, Sqrt, Styled, VerticalAlign,
+    Accent, BigOp, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits, Math, MathStyle,
+    Matrix, MatrixKind, Node, Row, Scripts, Side, Size, Sqrt, Styled, VerticalAlign,
 };
 
 use crate::tables::*;
@@ -168,6 +168,8 @@ enum Item {
     Line {
         row: Row,
         null: bool,
+        /// The line's explicit baseline-to-baseline distance, in points.
+        spacing: Option<f64>,
     },
     /// A script template, whose base is the record next to it.
     Script {
@@ -459,9 +461,11 @@ impl<'a> Parser<'a> {
         if options & OPT_NUDGE != 0 {
             self.reader.nudge()?;
         }
-        if options & OPT_LINE_LSPACE != 0 {
-            self.reader.u16()?;
-        }
+        let spacing = if options & OPT_LINE_LSPACE != 0 {
+            Some(f64::from(self.reader.u16()?) / 32.0)
+        } else {
+            None
+        };
         if options & OPT_LP_RULER != 0 {
             self.ruler()?;
             self.report.records += 1;
@@ -472,6 +476,7 @@ impl<'a> Parser<'a> {
                 Item::Line {
                     row: Row::new(),
                     null: true,
+                    spacing,
                 }
             } else {
                 Item::Nodes(Vec::new())
@@ -482,6 +487,7 @@ impl<'a> Parser<'a> {
             Item::Line {
                 row: contents,
                 null: false,
+                spacing,
             }
         } else {
             Item::Nodes(contents)
@@ -737,13 +743,13 @@ impl<'a> Parser<'a> {
         } else {
             u32::from(first)
         };
-        let _template_options = self.reader.u8()?;
+        let template_options = self.reader.u8()?;
         let items = self.items()?;
         let mut lines: Vec<(Row, bool)> = Vec::new();
         let mut glyphs: Vec<Node> = Vec::new();
         for item in items {
             match item {
-                Item::Line { row, null } => lines.push((row, null)),
+                Item::Line { row, null, .. } => lines.push((row, null)),
                 Item::Nodes(nodes) => {
                     for node in nodes {
                         match node {
@@ -780,16 +786,18 @@ impl<'a> Parser<'a> {
                 },
             }
         }
-        Ok(self.build_template(selector, variation, lines, glyphs))
+        Ok(self.build_template(selector, variation, template_options, lines, glyphs))
     }
 
     fn build_template(
         &mut self,
         selector: u8,
         variation: u32,
+        template_options: u8,
         lines: Vec<(Row, bool)>,
         glyphs: Vec<Node>,
     ) -> Item {
+        let fence_align = fence_align_of(template_options);
         let glyph = |position: usize| {
             glyphs.get(position).and_then(|node| match node {
                 Node::Char(ch) => Some(ch.ch),
@@ -838,7 +846,7 @@ impl<'a> Parser<'a> {
                         close = refine_delim(close, ch, false);
                     }
                 }
-                Item::Nodes(vec![fence(open, close, slot(main))])
+                Item::Nodes(vec![fence(open, close, slot(main), fence_align)])
             }
             9 => {
                 let open = glyph(0).map_or_else(
@@ -849,7 +857,7 @@ impl<'a> Parser<'a> {
                     || interval_delim(variation, false),
                     |ch| refine_delim(interval_delim(variation, false), ch, false),
                 );
-                Item::Nodes(vec![fence(open, close, slot(main))])
+                Item::Nodes(vec![fence(open, close, slot(main), fence_align)])
             }
             // Radical.
             10 => {
@@ -953,6 +961,7 @@ impl<'a> Parser<'a> {
                 delims: None,
                 kind: MatrixKind::LongDivision,
                 align: Side::Center,
+                line_spacings: vec![None; 2],
                 columns: Vec::new(),
                 stack_align: VerticalAlign::Center,
                 rules: false,
@@ -983,10 +992,16 @@ impl<'a> Parser<'a> {
                     open,
                     close,
                     body: Node::Row(body),
+                    align: fence_align,
                 }))])
             }
             // Boxes.
-            37 => Item::Nodes(vec![fence(Delim::None, Delim::None, slot(main))]),
+            37 => Item::Nodes(vec![fence(
+                Delim::None,
+                Delim::None,
+                slot(main),
+                fence_align,
+            )]),
             // A template this crate does not know: keep its contents.
             _ => {
                 self.report.skipped += 1;
@@ -1009,11 +1024,12 @@ impl<'a> Parser<'a> {
             self.report.records += 1;
             self.report.skipped += 1;
         }
-        let rows = self.rows()?;
+        let (rows, line_spacings) = self.rows()?;
         Ok(Item::Nodes(vec![Node::Matrix(Box::new(Matrix {
             rows,
             delims: None,
             kind: MatrixKind::Pile,
+            line_spacings,
             align: side_of(horizontal),
             columns: Vec::new(),
             stack_align: vertical_of(vertical),
@@ -1022,27 +1038,33 @@ impl<'a> Parser<'a> {
     }
 
     /// Read one row per line until the next `END`, skipping records between the lines.
-    fn rows(&mut self) -> Result<Vec<Row>, MtefError> {
+    fn rows(&mut self) -> Result<(Vec<Row>, Vec<Option<f64>>), MtefError> {
         self.enter()?;
         let result = (|| {
             let mut rows = Vec::new();
+            let mut spacings = Vec::new();
             loop {
                 if self.reader.peek()? == TAG_END {
                     self.reader.u8()?;
                     self.report.records += 1;
-                    return Ok(rows);
+                    return Ok((rows, spacings));
                 }
                 match self.item(true)? {
                     // A pile line is a row of the tree, so its items read back in one cell.
                     // Reading them as one cell each would turn a line into a table row and lose
                     // the spacing and alignment points inside it.
-                    Item::Line { row, null } => {
-                        rows.push(if null { Vec::new() } else { vec![slot(row)] })
+                    Item::Line { row, null, spacing } => {
+                        rows.push(if null { Vec::new() } else { vec![slot(row)] });
+                        spacings.push(spacing);
                     }
-                    Item::Nodes(nodes) if !nodes.is_empty() => rows.push(vec![slot(nodes)]),
+                    Item::Nodes(nodes) if !nodes.is_empty() => {
+                        rows.push(vec![slot(nodes)]);
+                        spacings.push(None);
+                    }
                     Item::Nodes(_) | Item::Size(_) => self.report.skipped += 1,
                     Item::Script { sub, sup, .. } => {
                         rows.push(vec![attach(Node::empty(), sub, sup)]);
+                        spacings.push(None);
                     }
                 }
             }
@@ -1067,7 +1089,7 @@ impl<'a> Parser<'a> {
         let column_parts = self.reader.bytes((column_count + 1).div_ceil(4))?.to_vec();
         let rules =
             row_parts.iter().any(|&byte| byte != 0) || column_parts.iter().any(|&byte| byte != 0);
-        let rows = self.cells(row_count, column_count)?;
+        let (rows, line_spacings) = self.cells(row_count, column_count)?;
         let kind = if rules {
             MatrixKind::Array
         } else {
@@ -1077,6 +1099,7 @@ impl<'a> Parser<'a> {
             rows,
             delims: None,
             kind,
+            line_spacings,
             align: side_of(horizontal),
             columns: Vec::new(),
             stack_align: vertical_of(vertical),
@@ -1084,24 +1107,37 @@ impl<'a> Parser<'a> {
         }))]))
     }
 
-    /// Read a table's cells: the object list holds one line per cell, in row-major order.
-    fn cells(&mut self, row_count: usize, column_count: usize) -> Result<Vec<Row>, MtefError> {
+    /// Read a table's cells: the object list holds one line per cell, in row-major order. The
+    /// line spacing a row records is written on each of its cell lines, so the first one stands
+    /// for the row.
+    fn cells(
+        &mut self,
+        row_count: usize,
+        column_count: usize,
+    ) -> Result<(Vec<Row>, Vec<Option<f64>>), MtefError> {
         self.enter()?;
         let result = (|| {
             let mut rows = Vec::with_capacity(row_count.min(64));
+            let mut spacings = Vec::with_capacity(row_count.min(64));
             for _ in 0..row_count {
                 let mut row = Vec::with_capacity(column_count.min(64));
+                let mut spacing = None;
                 for _ in 0..column_count {
-                    row.push(slot(self.cell()?));
+                    let (cell, cell_spacing) = self.cell()?;
+                    if spacing.is_none() {
+                        spacing = cell_spacing;
+                    }
+                    row.push(slot(cell));
                 }
                 rows.push(row);
+                spacings.push(spacing);
             }
             // Anything else in the list is a record the table does not use.
             loop {
                 if self.reader.peek()? == TAG_END {
                     self.reader.u8()?;
                     self.report.records += 1;
-                    return Ok(rows);
+                    return Ok((rows, spacings));
                 }
                 self.item(true)?;
                 self.report.skipped += 1;
@@ -1112,15 +1148,15 @@ impl<'a> Parser<'a> {
     }
 
     /// Read one cell of a table, skipping the records that are not lines.
-    fn cell(&mut self) -> Result<Row, MtefError> {
+    fn cell(&mut self) -> Result<(Row, Option<f64>), MtefError> {
         loop {
             match self.item(true)? {
-                Item::Line { row, .. } => return Ok(row),
+                Item::Line { row, spacing, .. } => return Ok((row, spacing)),
                 Item::Nodes(nodes) if nodes.is_empty() => self.report.skipped += 1,
                 Item::Size(_) => self.report.skipped += 1,
-                Item::Nodes(nodes) => return Ok(nodes),
+                Item::Nodes(nodes) => return Ok((nodes, None)),
                 Item::Script { sub, sup, .. } => {
-                    return Ok(vec![attach(Node::empty(), sub, sup)]);
+                    return Ok((vec![attach(Node::empty(), sub, sup)], None));
                 }
             }
         }
@@ -1193,17 +1229,32 @@ fn attach(base: Node, sub: Option<Node>, sup: Option<Node>) -> Node {
     Node::Scripts(Box::new(Scripts { base, sub, sup }))
 }
 
-/// A fence around `body`, folded into the table when the body is exactly one.
-fn fence(open: Delim, close: Delim, body: Node) -> Node {
+/// A fence around `body`, folded into the table when the body is exactly one and the fence uses
+/// the default alignment.
+fn fence(open: Delim, close: Delim, body: Node, align: FenceAlign) -> Node {
     match body {
-        Node::Matrix(mut matrix) if matrix.delims.is_none() => {
+        Node::Matrix(mut matrix) if matrix.delims.is_none() && align == FenceAlign::Axis => {
             matrix.delims = Some((open, close));
             if open == Delim::Brace && close == Delim::None && matrix.align == Side::Left {
                 matrix.kind = MatrixKind::Cases;
             }
             Node::Matrix(matrix)
         }
-        body => Node::Fence(Box::new(Fence { open, close, body })),
+        body => Node::Fence(Box::new(Fence {
+            open,
+            close,
+            body,
+            align,
+        })),
+    }
+}
+
+/// The fence alignment a template-specific options byte records.
+fn fence_align_of(options: u8) -> FenceAlign {
+    match options {
+        1 => FenceAlign::Contents,
+        2 => FenceAlign::Centered,
+        _ => FenceAlign::Axis,
     }
 }
 

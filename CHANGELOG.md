@@ -23,6 +23,8 @@
 - 粘贴制表符分隔的多行文本时插入矩阵：至少两行、每行至少两列且各行列数一致才判为表格，Word 与 Excel 表格的 HTML 剪贴板不再抢在纯文本前面（#187）
 - 新增「格式」菜单：左、中、右三种水平对齐，按行内第一个关系符与小数点分列的两种对齐，顶部、中部、底部三种垂直对齐（顶线、中线或底线落在所在行基线上）。菜单标出当前对齐，水平对齐接 Ctrl+Shift+L、J、R（#190）
 - 「格式」菜单补「行内公式」勾选项：勾选表示公式嵌在正文里，取消表示独立成行，切换进入撤销历史，新公式默认行间。放置标记写进 MTEF 头部 equation options 的 bit 0，读回一致。MathML 的 `display` 改由这个标记决定，正文尺寸的行间公式不再错标成 inline。加载项经 LaTeX 的编辑会话保存时保留对象原有的放置标记，在该会话里用菜单切换不会写回对象流。加载项插入的新对象仍按宿主段落放置，写出的对象流为行间，属于本次范围之外（#193）
+- 格式菜单新增行距与括号对齐对话框。行距对话框只改光标所在行的值，按本行基线到下一行基线计，画布立即更新，工厂设置清回默认。括号对齐对话框三档，改光标所在或选中的定界符。默认行距与矩阵行间距分别从样式预设的 `line-spacing`、`matrix-row-spacing` 读取，缺省 150%（#192）
+- MTEF 读写补齐两项：LINE 记录的 LSPACE 按 1/32 磅原样往返，fence 模板的 template-specific options 按三档括号对齐写读 0、1、2。此前两者读出即丢、写出写死（#192）
 - 编辑器的重做接 Ctrl+Y，撤销与重做的菜单提示与快捷键一致（#190）
 - 视图菜单按手册 8.3.3、8.3.4 补齐五项。缩放子菜单给出 100%、200%、400%、800%、自定倍率，接 Ctrl+1、Ctrl+2、Ctrl+4、Ctrl+8，画布倍率的范围由 0.50 到 3.00 改为 0.25 到 8.00。显示全部把显式空格画成灰色标记，把对齐点画成红色标记，零宽空格、负数空格也留一个记号。嵌套视图给每个槽位行画灰色凹陷背景。标尺可按 Ctrl+Alt+R 显隐，单位在磅、英寸、厘米、派卡之间切换，刻度随画布倍率缩放（#180）
 - 导入的矩阵与粘贴的表格，单元格里现在能放下光标：单元格在树中补出所在行，命中测试与光标才有插入点。此前 `\begin{pmatrix}...\end{pmatrix}` 这类单字符单元格点不进去（#190）
@@ -43,6 +45,7 @@
 - `mt_mtef::MtefError` 增加 `NoEquationStream`，下游对该枚举的穷举匹配要补分支。`mt_mtef::ole::read_from_ole` 对复合文件里找不到公式流的结果从 `Ok(None)` 改为 `Err(MtefError::NoEquationStream)`，`Ok(None)` 现在只表示输入不是复合文件，调用方要按裸流读取时落在这个分支（#194）
 - `mt_core::Math` 增加 `inline`，下游按字段构造 `Math` 的地方要补这个字段。`mt_mtef` 写出的 equation options 不再固定为 1，`mt_mathml` 写出的 `display` 改由这个字段决定，`mt_core::MathStyle::Text` 在 MathML 根节点上改用 `mstyle` 写出（#193）
 - `mt_layout::RowAnchor` 增加 `advances`（每项自身的推进）、`width`、`height`、`depth`。手工构造这个类型的地方要补四个字段；行被对齐点切开时，`advances` 不把列缝算进任何一项（#180）
+- `mt_core::Matrix` 增加 `line_spacings`，`mt_core::Fence` 增加 `align`，新增 `mt_core::FenceAlign`。`mt_layout::Spacing` 增加 `line_spacing` 与 `matrix_row_spacing`，`mt_layout::constants::LINE_STACK_SPACING` 拆成 `LINE_SPACING` 与 `MATRIX_ROW_SPACING`。按字段构造这些类型或引用旧常量的地方要补字段、换常量名。括号的默认对齐由内容居中改为数学轴居中，含定界符的公式预览会有垂直位移。公式树里的 `f64` 行距使 `Math`、`Node` 等类型不再实现 `Eq`，要求 `Eq` 的泛型边界要改（#192）
 - `mt_core::Side` 增加 `AtRelation` 与 `AtDecimal`，新增 `mt_core::VerticalAlign`，`mt_core::Matrix` 增加 `stack_align`。下游对 `Side` 穷举匹配的地方要补分支，按字段构造 `Matrix` 的地方要补这个字段。矩阵与行栈的默认垂直落位由数学轴居中改为中线基线，含矩阵或行栈的公式预览会有小幅位移（#190）
 
 

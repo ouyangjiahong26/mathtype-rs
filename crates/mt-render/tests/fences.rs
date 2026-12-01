@@ -6,7 +6,8 @@
 //! tall the assembly is, and that a missing Symbol face falls back to the stretched glyph.
 
 use mt_core::{
-    Accent, AccentKind, Class, Delim, Fence, Font, Frac, Math, Matrix, Node, Scripts, Sqrt,
+    Accent, AccentKind, Class, Delim, Fence, FenceAlign, Font, Frac, Math, Matrix, Node, Scripts,
+    Sqrt,
 };
 use mt_layout::{Box as LBox, FontMetrics, LayoutStyle, PieceFace, layout};
 use mt_render::metrics::{FaceMetrics, MATH_FONT};
@@ -30,6 +31,7 @@ fn fenced(delim: Delim, rows: usize) -> Math {
         open: delim,
         close: delim,
         body: body(rows),
+        align: FenceAlign::Contents,
     })))
 }
 
@@ -130,6 +132,7 @@ fn reported_math() -> (Math, Node) {
             open: Delim::Paren,
             close: Delim::Paren,
             body: body.clone(),
+            align: FenceAlign::Axis,
         })),
     ]));
     (math, body)

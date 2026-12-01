@@ -1129,6 +1129,12 @@ struct App {
     define: Option<DefineTab>,
     /// The absolute point size the other-size page applies.
     other_size_pt: f64,
+    /// True while the line spacing dialog is up.
+    line_dialog: bool,
+    /// The line spacing the dialog edits, in points.
+    line_spacing_pt: f64,
+    /// True while the fence alignment dialog is up.
+    fence_dialog: bool,
 }
 
 /// What the editor does once the user has answered whether to save the equation first.
@@ -1485,6 +1491,9 @@ impl App {
             hand_off: false,
             define: None,
             other_size_pt: 12.0,
+            line_dialog: false,
+            line_spacing_pt: 12.0,
+            fence_dialog: false,
         }
     }
 
@@ -2424,6 +2433,23 @@ impl App {
             }
         }
         ui.separator();
+        if ui
+            .button("行距...")
+            .on_hover_text("改光标所在行的行距，不影响整条公式的默认值")
+            .clicked()
+        {
+            self.open_line_dialog();
+            ui.close();
+        }
+        if ui
+            .button("括号对齐...")
+            .on_hover_text("改光标所在的或选中的定界符与所在行的垂直关系")
+            .clicked()
+        {
+            self.open_fence_dialog();
+            ui.close();
+        }
+        ui.separator();
         let mut inline = self.editor.inline();
         if ui
             .checkbox(&mut inline, "行内公式")
@@ -2973,6 +2999,123 @@ impl App {
         }
     }
 
+    /// The default line spacing the row holding the caret lays out with, in points.
+    fn line_spacing_default_pt(&self) -> f64 {
+        let spacing = if self.editor.row_uses_matrix_row_spacing() == Some(true) {
+            self.style.spacing.matrix_row_spacing
+        } else {
+            self.style.spacing.line_spacing
+        };
+        spacing * self.style.size
+    }
+
+    /// Open the line spacing dialog on the row holding the caret.
+    fn open_line_dialog(&mut self) {
+        let Some(current) = self.editor.line_spacing() else {
+            self.report("光标不在行栈或矩阵里".to_owned());
+            return;
+        };
+        self.line_spacing_pt = current.unwrap_or(self.line_spacing_default_pt());
+        self.line_dialog = true;
+    }
+
+    /// The line spacing dialog: one value for the line holding the caret, applied as it changes.
+    fn show_line_dialog(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        egui::Window::new("行距")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label("从本行基线到下一行基线的距离，只改光标所在行，不改整条公式的默认值。");
+                ui.horizontal(|ui| {
+                    let changed = ui
+                        .add(
+                            egui::DragValue::new(&mut self.line_spacing_pt)
+                                .speed(0.5)
+                                .range(0.1..=500.0)
+                                .fixed_decimals(2)
+                                .suffix(" pt"),
+                        )
+                        .on_hover_text("本行基线到下一行基线的距离")
+                        .changed();
+                    if changed {
+                        self.dirty |= self.editor.set_line_spacing(Some(self.line_spacing_pt));
+                    }
+                });
+                if ui
+                    .button("工厂设置")
+                    .on_hover_text("清掉本行的值，沿用样式预设的默认行距")
+                    .clicked()
+                {
+                    self.restore_line_spacing_default();
+                }
+                ui.separator();
+                ui.label(match self.editor.line_spacing().flatten() {
+                    Some(points) => format!("本行当前 {points:.2} pt"),
+                    None => "本行沿用默认值".to_owned(),
+                });
+            });
+        self.line_dialog = open;
+    }
+
+    /// Clear the row's own line spacing and put the dialog back on the default it now uses.
+    fn restore_line_spacing_default(&mut self) {
+        self.dirty |= self.editor.set_line_spacing(None);
+        self.line_spacing_pt = self.line_spacing_default_pt();
+    }
+
+    /// Open the fence alignment dialog on the fence at the caret or in the selection.
+    fn open_fence_dialog(&mut self) {
+        if self.editor.fence_align().is_none() {
+            self.report("光标不在定界符里，也没有选中定界符".to_owned());
+            return;
+        }
+        self.fence_dialog = true;
+    }
+
+    /// The fence alignment dialog: three ways to place the delimiters against the line.
+    fn show_fence_dialog(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        egui::Window::new("括号对齐")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label("定界符与所在行的垂直关系，改光标所在的或选中的定界符。");
+                let current = self.editor.fence_align();
+                for (align, label, hint) in [
+                    (
+                        mt_core::FenceAlign::Axis,
+                        "括号居中到数学轴，内容数学轴对齐所在行",
+                        "括号在数学轴上居中，并对称撑大以覆盖内容",
+                    ),
+                    (
+                        mt_core::FenceAlign::Contents,
+                        "括号居中到内容，内容数学轴对齐所在行",
+                        "括号紧贴内容居中",
+                    ),
+                    (
+                        mt_core::FenceAlign::Centered,
+                        "括号与内容都居中",
+                        "内容居中到数学轴，括号跟着内容",
+                    ),
+                ] {
+                    if ui
+                        .radio(current == Some(align), label)
+                        .on_hover_text(hint)
+                        .clicked()
+                        && self.editor.set_fence_align(align)
+                    {
+                        self.dirty = true;
+                    }
+                }
+            });
+        self.fence_dialog = open;
+    }
+
     fn show_web_dialog(&mut self, ctx: &egui::Context) {
         egui::Window::new("导出网页")
             .collapsible(false)
@@ -3431,6 +3574,12 @@ impl eframe::App for App {
         }
         if self.define.is_some() {
             self.show_define_dialog(ui.ctx());
+        }
+        if self.line_dialog {
+            self.show_line_dialog(ui.ctx());
+        }
+        if self.fence_dialog {
+            self.show_fence_dialog(ui.ctx());
         }
         // A file dropped on the window opens the way the Open command does (manual 6.9, 5.7.1).
         // Only the first file of a multiple drop is taken, because the window holds one equation.
@@ -7277,6 +7426,9 @@ mod test_support {
             hand_off: false,
             define: None,
             other_size_pt: 12.0,
+            line_dialog: false,
+            line_spacing_pt: 12.0,
+            fence_dialog: false,
         }
     }
 
@@ -7496,6 +7648,72 @@ mod toolbar_tests {
         app.set_inline(true);
         let parsed = mt_mtef::read(&mt_mtef::write(app.editor.math())).expect("the stream reads");
         assert!(parsed.math.inline);
+    }
+
+    #[test]
+    fn the_line_spacing_dialog_opens_on_the_caret_row() {
+        let mut app = headless_app();
+        app.style.spacing.line_spacing = 2.0;
+        app.style.spacing.matrix_row_spacing = 1.2;
+        app.editor.insert_template(mt_edit::Template::Matrix {
+            rows: 2,
+            cols: 1,
+            kind: mt_core::MatrixKind::Matrix,
+            delims: None,
+        });
+        app.open_line_dialog();
+        assert!(app.line_dialog);
+        assert_eq!(
+            app.line_spacing_pt,
+            app.style.spacing.matrix_row_spacing * app.style.size,
+            "a table row starts the dialog on the matrix row spacing"
+        );
+        app.editor.insert_template(mt_edit::Template::Pile);
+        app.open_line_dialog();
+        assert_eq!(
+            app.line_spacing_pt,
+            app.style.spacing.line_spacing * app.style.size,
+            "a line stack starts the dialog on the line spacing"
+        );
+
+        // Factory settings clears the row's value and puts the box back on the default the row
+        // actually lays out with.
+        app.editor.insert_template(mt_edit::Template::Matrix {
+            rows: 2,
+            cols: 1,
+            kind: mt_core::MatrixKind::Matrix,
+            delims: None,
+        });
+        app.open_line_dialog();
+        app.line_spacing_pt = 30.0;
+        assert!(app.editor.set_line_spacing(Some(30.0)));
+        app.restore_line_spacing_default();
+        assert_eq!(app.editor.line_spacing(), Some(None));
+        assert_eq!(
+            app.line_spacing_pt,
+            app.style.spacing.matrix_row_spacing * app.style.size,
+            "the factory button puts a table row back on the matrix row spacing"
+        );
+        let ctx = headless_context();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| app.show_line_dialog(ui.ctx()));
+        output.drop_without_applying_deltas();
+        assert!(app.line_dialog);
+    }
+
+    #[test]
+    fn the_fence_alignment_dialog_opens_inside_a_fence() {
+        let mut app = headless_app();
+        app.editor.insert_template(mt_edit::Template::Fence(
+            mt_core::Delim::Paren,
+            mt_core::Delim::Paren,
+        ));
+        app.open_fence_dialog();
+        assert!(app.fence_dialog);
+        assert_eq!(app.editor.fence_align(), Some(mt_core::FenceAlign::Axis));
     }
 
     #[test]
