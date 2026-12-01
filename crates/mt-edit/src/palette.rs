@@ -2,9 +2,23 @@
 //!
 //! Groups are plain data so the windowing layer can render them without knowing what a template
 //! is, and so tests can walk them.
+//!
+//! The symbol palettes follow MathType's symbol toolbar (manual 6.9, 8.5.7): ten dropdown panels,
+//! in the order the manual lists them. The template palettes follow the template toolbar
+//! (8.5.8). A palette declares which row it belongs on, because a symbol panel may hold template
+//! entries: the embellishment panel decorates a base the same way the accent templates do.
 
 use crate::Template;
-use mt_core::{AccentKind, Class, Delim, Font, MatrixKind, Space};
+use mt_core::{AccentKind, Class, Delim, Font, MatrixKind, Space, class_of_char};
+
+/// Which row of the toolbar a palette sits in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaletteKind {
+    /// Entries insert an atom: a symbol, a space or an alignment point.
+    Symbols,
+    /// Entries insert a construct with empty slots.
+    Templates,
+}
 
 /// One entry of a palette.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,14 +29,20 @@ pub enum PaletteItem {
     Template(Template),
     /// Explicit horizontal space inserted at the caret.
     Space(Space),
+    /// An alignment point inserted at the caret.
+    Align,
 }
 
 impl PaletteItem {
-    /// A symbol drawn from the text face.
-    pub const fn symbol(ch: char, class: Class) -> Self {
+    /// A symbol drawn from the text face, in the class the character carries.
+    ///
+    /// The class comes from [`mt_core::faces`] rather than the palette entry, because MTEF,
+    /// MathML and OMML rebuild it from the character when they read a document back. A palette
+    /// entry that carried a different class would change the spacing of its row on reopen.
+    pub const fn symbol(ch: char) -> Self {
         PaletteItem::Symbol {
             ch,
-            class,
+            class: class_of_char(ch),
             font: Font::Upright,
         }
     }
@@ -40,7 +60,7 @@ impl PaletteItem {
     pub const fn greek(ch: char) -> Self {
         PaletteItem::Symbol {
             ch,
-            class: Class::Ord,
+            class: class_of_char(ch),
             font: Font::Symbol,
         }
     }
@@ -50,13 +70,19 @@ impl PaletteItem {
         match self {
             PaletteItem::Symbol { ch, .. } => ch.to_string(),
             PaletteItem::Template(template) => template.name().to_owned(),
-            PaletteItem::Space(space) => format!("{} space", space_em(space)),
+            PaletteItem::Space(space) => format!("{} space", space_width(space)),
+            PaletteItem::Align => "alignment mark".to_owned(),
         }
     }
 }
 
-fn space_em(space: Space) -> String {
-    let em = space.em();
+/// Width of a space as the tooltip spells it: an em fraction on the eighteen-unit grid, or the
+/// point width for the one space whose width is measured in points.
+fn space_width(space: Space) -> String {
+    if space == Space::OnePoint {
+        return "1 pt".to_owned();
+    }
+    let em = space.em(12.0);
     let sign = if em < 0.0 { "-" } else { "" };
     format!("{sign}{:.0}/18", em.abs() * 18.0)
 }
@@ -67,184 +93,394 @@ pub struct Palette {
     pub name: &'static str,
     /// Compact label for the palette bar's button; `name` stays in the tooltip.
     pub short: &'static str,
+    /// Row of the toolbar the palette belongs on. Only the toolbar palettes are split into the
+    /// two rows; the category palettes always draw as one bar.
+    pub kind: PaletteKind,
     pub columns: &'static [&'static [PaletteItem]],
 }
 
-/// Every palette of the editor toolbar, in toolbar order.
+/// Every palette of the editor toolbar, in toolbar order: the ten symbol panels first, then the
+/// seven template panels.
 pub fn palettes() -> &'static [Palette] {
     &PALETTES
 }
 
-static PALETTES: [Palette; 11] = [
-    // 1. operators, relations and set theory
+static PALETTES: [Palette; 17] = [
+    // 1. relations (manual 8.5.7.2)
     Palette {
-        name: "运算符与关系符",
-        short: "运算符",
+        name: "关系符",
+        short: "关系符",
+        kind: PaletteKind::Symbols,
         columns: &[
             &[
-                PaletteItem::symbol('\u{00D7}', Class::Bin),
-                PaletteItem::symbol('\u{00F7}', Class::Bin),
-                PaletteItem::symbol('\u{00B1}', Class::Bin),
-                PaletteItem::symbol('\u{2213}', Class::Bin),
-                PaletteItem::symbol('\u{22C5}', Class::Bin),
-                PaletteItem::symbol('\u{2217}', Class::Bin),
+                PaletteItem::symbol('\u{2264}'),
+                PaletteItem::symbol('\u{2265}'),
+                PaletteItem::symbol('\u{226A}'),
+                PaletteItem::symbol('\u{226B}'),
+                PaletteItem::symbol('\u{227A}'),
+                PaletteItem::symbol('\u{227B}'),
             ],
             &[
-                PaletteItem::symbol('\u{2264}', Class::Rel),
-                PaletteItem::symbol('\u{2265}', Class::Rel),
-                PaletteItem::symbol('\u{2260}', Class::Rel),
-                PaletteItem::symbol('\u{2248}', Class::Rel),
-                PaletteItem::symbol('\u{2261}', Class::Rel),
-                PaletteItem::symbol('\u{223C}', Class::Rel),
+                PaletteItem::symbol('\u{22B2}'),
+                PaletteItem::symbol('\u{22B3}'),
+                PaletteItem::symbol('\u{223C}'),
+                PaletteItem::symbol('\u{2248}'),
+                PaletteItem::symbol('\u{2243}'),
+                PaletteItem::symbol('\u{2245}'),
             ],
             &[
-                PaletteItem::symbol('\u{226A}', Class::Rel),
-                PaletteItem::symbol('\u{226B}', Class::Rel),
-                PaletteItem::symbol('\u{221D}', Class::Rel),
-                PaletteItem::symbol('\u{2245}', Class::Rel),
-                PaletteItem::symbol('\u{221E}', Class::Ord),
-                PaletteItem::symbol('\u{2205}', Class::Ord),
-            ],
-            &[
-                PaletteItem::symbol('\u{2282}', Class::Rel),
-                PaletteItem::symbol('\u{2283}', Class::Rel),
-                PaletteItem::symbol('\u{2286}', Class::Rel),
-                PaletteItem::symbol('\u{2287}', Class::Rel),
-                PaletteItem::symbol('\u{2208}', Class::Rel),
-                PaletteItem::symbol('\u{2209}', Class::Rel),
-            ],
-            &[
-                PaletteItem::symbol('\u{2229}', Class::Bin),
-                PaletteItem::symbol('\u{222A}', Class::Bin),
-                PaletteItem::symbol('\u{2227}', Class::Bin),
-                PaletteItem::symbol('\u{2228}', Class::Bin),
-                PaletteItem::symbol('\u{2200}', Class::Ord),
-                PaletteItem::symbol('\u{2203}', Class::Ord),
-            ],
-            &[
-                PaletteItem::symbol('\u{2234}', Class::Rel),
-                PaletteItem::symbol('\u{2235}', Class::Rel),
-                PaletteItem::symbol('\u{22A5}', Class::Rel),
-                PaletteItem::symbol('\u{2225}', Class::Rel),
-                PaletteItem::symbol('\u{2220}', Class::Ord),
-                PaletteItem::symbol('\u{2223}', Class::Rel),
+                PaletteItem::symbol('\u{2260}'),
+                PaletteItem::symbol('\u{2261}'),
+                PaletteItem::symbol('\u{225C}'),
+                PaletteItem::symbol('\u{2259}'),
+                PaletteItem::symbol('\u{2250}'),
+                PaletteItem::symbol('\u{221D}'),
             ],
         ],
     },
-    // 2. Greek letters
+    // 2. spaces and ellipses (manual 8.5.7.3)
     Palette {
-        name: "希腊字母",
-        short: "希腊",
+        name: "间距与省略号",
+        short: "间距",
+        kind: PaletteKind::Symbols,
+        columns: &[
+            &[
+                PaletteItem::Align,
+                PaletteItem::Space(Space::ZeroWidth),
+                PaletteItem::Space(Space::OnePoint),
+                PaletteItem::Space(Space::Thin),
+                PaletteItem::Space(Space::Thick),
+                PaletteItem::Space(Space::Quad),
+            ],
+            &[
+                PaletteItem::symbol('\u{2026}'),
+                PaletteItem::symbol('\u{22EF}'),
+                PaletteItem::symbol('\u{22EE}'),
+                PaletteItem::symbol('\u{22F0}'),
+                PaletteItem::symbol('\u{22F1}'),
+            ],
+        ],
+    },
+    // 3. embellishments (manual 8.5.7.4)
+    Palette {
+        name: "装饰符",
+        short: "装饰符",
+        kind: PaletteKind::Symbols,
+        columns: &[
+            &[
+                PaletteItem::symbol('\u{2032}'),
+                PaletteItem::symbol('\u{2033}'),
+                PaletteItem::symbol('\u{2034}'),
+                PaletteItem::symbol('\u{2035}'),
+                PaletteItem::symbol('\u{0338}'),
+                PaletteItem::Template(Template::Accent(AccentKind::Strike)),
+            ],
+            &[
+                PaletteItem::symbol('\u{20E5}'),
+                PaletteItem::symbol('\u{2571}'),
+                PaletteItem::symbol('\u{2572}'),
+                PaletteItem::Template(Template::Accent(AccentKind::Dot)),
+                PaletteItem::Template(Template::Accent(AccentKind::DoubleDot)),
+                PaletteItem::Template(Template::Accent(AccentKind::TripleDot)),
+            ],
+            &[
+                PaletteItem::Template(Template::Accent(AccentKind::QuadDot)),
+                PaletteItem::Template(Template::UnderAccent(AccentKind::Dot)),
+                PaletteItem::Template(Template::UnderAccent(AccentKind::DoubleDot)),
+                PaletteItem::Template(Template::UnderAccent(AccentKind::TripleDot)),
+                PaletteItem::Template(Template::UnderAccent(AccentKind::QuadDot)),
+                PaletteItem::Template(Template::OverBar),
+            ],
+            &[
+                PaletteItem::Template(Template::Accent(AccentKind::Tilde)),
+                PaletteItem::symbol('\u{0311}'),
+                PaletteItem::symbol('\u{0306}'),
+                PaletteItem::Template(Template::Accent(AccentKind::Hat)),
+                PaletteItem::Template(Template::UnderBar),
+                PaletteItem::Template(Template::UnderAccent(AccentKind::Tilde)),
+            ],
+            &[
+                PaletteItem::symbol('\u{032F}'),
+                PaletteItem::symbol('\u{032E}'),
+                PaletteItem::Template(Template::Accent(AccentKind::ArrowRight)),
+                PaletteItem::Template(Template::Accent(AccentKind::ArrowLeft)),
+                PaletteItem::symbol('\u{20E1}'),
+                PaletteItem::symbol('\u{20D1}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{20D0}'),
+                PaletteItem::Template(Template::UnderAccent(AccentKind::ArrowRight)),
+                PaletteItem::Template(Template::UnderAccent(AccentKind::ArrowLeft)),
+                PaletteItem::symbol('\u{20EC}'),
+                PaletteItem::symbol('\u{20ED}'),
+            ],
+        ],
+    },
+    // 4. operators (manual 8.5.7.5)
+    Palette {
+        name: "运算符",
+        short: "运算符",
+        kind: PaletteKind::Symbols,
+        columns: &[
+            &[
+                PaletteItem::symbol('\u{00B1}'),
+                PaletteItem::symbol('\u{2213}'),
+                PaletteItem::symbol('\u{00D7}'),
+                PaletteItem::symbol('\u{2217}'),
+                PaletteItem::symbol('\u{00F7}'),
+                PaletteItem::symbol('\u{2295}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{2297}'),
+                PaletteItem::symbol('\u{2299}'),
+                PaletteItem::symbol('\u{22C5}'),
+                PaletteItem::symbol('\u{2219}'),
+                PaletteItem::symbol('\u{2022}'),
+                PaletteItem::symbol('\u{2218}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{27E8}'),
+                PaletteItem::symbol('\u{27E9}'),
+                PaletteItem::symbol('\u{27E6}'),
+                PaletteItem::symbol('\u{27E7}'),
+            ],
+        ],
+    },
+    // 5. arrows (manual 8.5.7.6)
+    Palette {
+        name: "箭头",
+        short: "箭头",
+        kind: PaletteKind::Symbols,
+        columns: &[
+            &[
+                PaletteItem::symbol('\u{2194}'),
+                PaletteItem::symbol('\u{2192}'),
+                PaletteItem::symbol('\u{2190}'),
+                PaletteItem::symbol('\u{2195}'),
+                PaletteItem::symbol('\u{2191}'),
+                PaletteItem::symbol('\u{2193}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{21D4}'),
+                PaletteItem::symbol('\u{21D2}'),
+                PaletteItem::symbol('\u{21D0}'),
+                PaletteItem::symbol('\u{21D5}'),
+                PaletteItem::symbol('\u{21D1}'),
+                PaletteItem::symbol('\u{21D3}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{21D7}'),
+                PaletteItem::symbol('\u{2197}'),
+                PaletteItem::symbol('\u{2199}'),
+                PaletteItem::symbol('\u{21D8}'),
+                PaletteItem::symbol('\u{2198}'),
+                PaletteItem::symbol('\u{2196}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{21C4}'),
+                PaletteItem::symbol('\u{2942}'),
+                PaletteItem::symbol('\u{21C6}'),
+                PaletteItem::symbol('\u{21CC}'),
+                PaletteItem::symbol('\u{2968}'),
+                PaletteItem::symbol('\u{2966}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{21A6}'),
+                PaletteItem::symbol('\u{21B5}'),
+            ],
+        ],
+    },
+    // 6. logic (manual 8.5.7.7)
+    Palette {
+        name: "逻辑符",
+        short: "逻辑",
+        kind: PaletteKind::Symbols,
+        columns: &[
+            &[
+                PaletteItem::symbol('\u{2234}'),
+                PaletteItem::symbol('\u{2235}'),
+                PaletteItem::symbol('\u{220D}'),
+                PaletteItem::symbol('\u{2203}'),
+                PaletteItem::symbol('\u{2200}'),
+                PaletteItem::symbol('\u{00AC}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{2227}'),
+                PaletteItem::symbol('\u{2228}'),
+            ],
+        ],
+    },
+    // 7. set theory (manual 8.5.7.8)
+    Palette {
+        name: "集合论",
+        short: "集合论",
+        kind: PaletteKind::Symbols,
+        columns: &[
+            &[
+                PaletteItem::symbol('\u{2208}'),
+                PaletteItem::symbol('\u{2209}'),
+                PaletteItem::symbol('\u{222A}'),
+                PaletteItem::symbol('\u{2229}'),
+                PaletteItem::symbol('\u{22C3}'),
+                PaletteItem::symbol('\u{22C2}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{2282}'),
+                PaletteItem::symbol('\u{2283}'),
+                PaletteItem::symbol('\u{2286}'),
+                PaletteItem::symbol('\u{2287}'),
+                PaletteItem::symbol('\u{2284}'),
+                PaletteItem::symbol('\u{2205}'),
+            ],
+        ],
+    },
+    // 8. miscellaneous (manual 8.5.7.9)
+    Palette {
+        name: "杂项",
+        short: "杂项",
+        kind: PaletteKind::Symbols,
+        columns: &[
+            &[
+                PaletteItem::symbol('\u{2202}'),
+                PaletteItem::symbol('\u{2118}'),
+                PaletteItem::symbol('\u{2111}'),
+                PaletteItem::symbol('\u{211C}'),
+                PaletteItem::symbol('\u{2135}'),
+                PaletteItem::symbol('\u{210F}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{019B}'),
+                PaletteItem::symbol('\u{2113}'),
+                PaletteItem::symbol('\u{211D}'),
+                PaletteItem::symbol('\u{2124}'),
+                PaletteItem::symbol('\u{2102}'),
+                PaletteItem::symbol('\u{211A}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{2115}'),
+                PaletteItem::symbol('\u{221E}'),
+                PaletteItem::symbol('\u{03A9}'),
+                PaletteItem::symbol('\u{2127}'),
+                PaletteItem::symbol('\u{2020}'),
+                PaletteItem::symbol('\u{0394}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{2207}'),
+                PaletteItem::symbol('\u{22C4}'),
+                PaletteItem::symbol('\u{2211}'),
+                PaletteItem::symbol('\u{220F}'),
+                PaletteItem::symbol('\u{2210}'),
+                PaletteItem::symbol('\u{222B}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{00B0}'),
+                PaletteItem::symbol('\u{2220}'),
+                PaletteItem::symbol('\u{2221}'),
+                PaletteItem::symbol('\u{2222}'),
+                PaletteItem::symbol('\u{22A5}'),
+                PaletteItem::symbol('\u{2225}'),
+            ],
+            &[
+                PaletteItem::symbol('\u{25B3}'),
+                PaletteItem::symbol('\u{25A1}'),
+                PaletteItem::symbol('\u{25AD}'),
+                PaletteItem::symbol('\u{25B1}'),
+                PaletteItem::symbol('\u{25CB}'),
+            ],
+        ],
+    },
+    // 9. lowercase Greek (manual 8.5.7.10)
+    Palette {
+        name: "小写希腊",
+        short: "小写希腊",
+        kind: PaletteKind::Symbols,
         columns: &[
             &[
                 PaletteItem::greek('\u{03B1}'),
                 PaletteItem::greek('\u{03B2}'),
-                PaletteItem::greek('\u{03B3}'),
+                PaletteItem::greek('\u{03C7}'),
                 PaletteItem::greek('\u{03B4}'),
                 PaletteItem::greek('\u{03B5}'),
-                PaletteItem::greek('\u{03B6}'),
+                PaletteItem::greek('\u{03D5}'),
             ],
             &[
+                PaletteItem::greek('\u{03C6}'),
+                PaletteItem::greek('\u{03B3}'),
                 PaletteItem::greek('\u{03B7}'),
-                PaletteItem::greek('\u{03B8}'),
                 PaletteItem::greek('\u{03B9}'),
                 PaletteItem::greek('\u{03BA}'),
                 PaletteItem::greek('\u{03BB}'),
-                PaletteItem::greek('\u{03BC}'),
             ],
             &[
+                PaletteItem::greek('\u{03BC}'),
                 PaletteItem::greek('\u{03BD}'),
-                PaletteItem::greek('\u{03BE}'),
+                PaletteItem::greek('\u{03BF}'),
                 PaletteItem::greek('\u{03C0}'),
+                PaletteItem::greek('\u{03D6}'),
+                PaletteItem::greek('\u{03B8}'),
+            ],
+            &[
+                PaletteItem::greek('\u{03D1}'),
                 PaletteItem::greek('\u{03C1}'),
                 PaletteItem::greek('\u{03C3}'),
+                PaletteItem::greek('\u{03C2}'),
                 PaletteItem::greek('\u{03C4}'),
+                PaletteItem::greek('\u{03C5}'),
             ],
             &[
-                PaletteItem::greek('\u{03C5}'),
-                PaletteItem::greek('\u{03C6}'),
-                PaletteItem::greek('\u{03C7}'),
-                PaletteItem::greek('\u{03C8}'),
                 PaletteItem::greek('\u{03C9}'),
-                PaletteItem::greek('\u{03D1}'),
+                PaletteItem::greek('\u{03BE}'),
+                PaletteItem::greek('\u{03C8}'),
+                PaletteItem::greek('\u{03B6}'),
+            ],
+        ],
+    },
+    // 10. uppercase Greek (manual 8.5.7.11)
+    Palette {
+        name: "大写希腊",
+        short: "大写希腊",
+        kind: PaletteKind::Symbols,
+        columns: &[
+            &[
+                PaletteItem::greek('\u{0391}'),
+                PaletteItem::greek('\u{0392}'),
+                PaletteItem::greek('\u{03A7}'),
+                PaletteItem::greek('\u{0394}'),
+                PaletteItem::greek('\u{0395}'),
+                PaletteItem::greek('\u{03A6}'),
             ],
             &[
                 PaletteItem::greek('\u{0393}'),
-                PaletteItem::greek('\u{0394}'),
-                PaletteItem::greek('\u{0398}'),
+                PaletteItem::greek('\u{0397}'),
+                PaletteItem::greek('\u{0399}'),
+                PaletteItem::greek('\u{039A}'),
                 PaletteItem::greek('\u{039B}'),
-                PaletteItem::greek('\u{039E}'),
+                PaletteItem::greek('\u{039C}'),
+            ],
+            &[
+                PaletteItem::greek('\u{039D}'),
+                PaletteItem::greek('\u{039F}'),
                 PaletteItem::greek('\u{03A0}'),
-            ],
-            &[
+                PaletteItem::greek('\u{0398}'),
+                PaletteItem::greek('\u{03A1}'),
                 PaletteItem::greek('\u{03A3}'),
-                PaletteItem::greek('\u{03A6}'),
-                PaletteItem::greek('\u{03A8}'),
+            ],
+            &[
+                PaletteItem::greek('\u{03A4}'),
+                // MathType draws capital upsilon with a hook in place of the plain letter.
+                PaletteItem::greek('\u{03D2}'),
                 PaletteItem::greek('\u{03A9}'),
-                PaletteItem::symbol('\u{2202}', Class::Ord),
-                PaletteItem::symbol('\u{2207}', Class::Ord),
+                PaletteItem::greek('\u{039E}'),
+                PaletteItem::greek('\u{03A8}'),
+                PaletteItem::greek('\u{0396}'),
             ],
         ],
     },
-    // 3. arrows and miscellaneous symbols
-    Palette {
-        name: "箭头与其它符号",
-        short: "箭头",
-        columns: &[
-            &[
-                PaletteItem::symbol('\u{2192}', Class::Rel),
-                PaletteItem::symbol('\u{2190}', Class::Rel),
-                PaletteItem::symbol('\u{2194}', Class::Rel),
-                PaletteItem::symbol('\u{21D2}', Class::Rel),
-                PaletteItem::symbol('\u{21D0}', Class::Rel),
-                PaletteItem::symbol('\u{21D4}', Class::Rel),
-            ],
-            &[
-                PaletteItem::symbol('\u{2191}', Class::Rel),
-                PaletteItem::symbol('\u{2193}', Class::Rel),
-                PaletteItem::symbol('\u{2195}', Class::Rel),
-                PaletteItem::symbol('\u{21D1}', Class::Rel),
-                PaletteItem::symbol('\u{21D3}', Class::Rel),
-                PaletteItem::symbol('\u{21A6}', Class::Rel),
-            ],
-            &[
-                PaletteItem::symbol('\u{2032}', Class::Ord),
-                PaletteItem::symbol('\u{2033}', Class::Ord),
-                PaletteItem::symbol('\u{210F}', Class::Ord),
-                PaletteItem::symbol('\u{2113}', Class::Ord),
-                PaletteItem::symbol('\u{211C}', Class::Ord),
-                PaletteItem::symbol('\u{2111}', Class::Ord),
-            ],
-            &[
-                PaletteItem::symbol('\u{2135}', Class::Ord),
-                PaletteItem::symbol('\u{2218}', Class::Bin),
-                PaletteItem::symbol('\u{2295}', Class::Bin),
-                PaletteItem::symbol('\u{2297}', Class::Bin),
-                PaletteItem::symbol('\u{2299}', Class::Bin),
-                PaletteItem::symbol('\u{2216}', Class::Bin),
-            ],
-            &[
-                PaletteItem::symbol('\u{2026}', Class::Ord),
-                PaletteItem::symbol('\u{22EF}', Class::Ord),
-                PaletteItem::symbol('\u{22EE}', Class::Ord),
-                PaletteItem::symbol('\u{22F1}', Class::Ord),
-                PaletteItem::symbol('\u{2212}', Class::Bin),
-                PaletteItem::symbol('\u{2032}', Class::Ord),
-            ],
-            &[
-                PaletteItem::symbol('\u{00A7}', Class::Ord),
-                PaletteItem::symbol('\u{00B6}', Class::Ord),
-                PaletteItem::symbol('\u{2020}', Class::Ord),
-                PaletteItem::symbol('\u{2021}', Class::Ord),
-                PaletteItem::symbol('\u{00AC}', Class::Ord),
-                PaletteItem::symbol('\u{2205}', Class::Ord),
-            ],
-        ],
-    },
-    // 4. fractions and radicals
+    // 11. fractions and radicals
     Palette {
         name: "分式与根式",
         short: "分式",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::Template(Template::Fraction),
@@ -257,10 +493,11 @@ static PALETTES: [Palette; 11] = [
             ],
         ],
     },
-    // 5. scripts and limits
+    // 12. scripts and limits
     Palette {
         name: "上下标与极限",
         short: "上下标",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::Template(Template::SubSuperscript),
@@ -273,10 +510,11 @@ static PALETTES: [Palette; 11] = [
             ],
         ],
     },
-    // 6. large operators
+    // 13. large operators
     Palette {
         name: "求和与积分",
         short: "求和积分",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::Template(Template::Sum),
@@ -294,10 +532,11 @@ static PALETTES: [Palette; 11] = [
             ],
         ],
     },
-    // 7. bars, braces and accents
+    // 14. bars, braces and accents
     Palette {
         name: "上下划线、括号与重音",
         short: "线与重音",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::Template(Template::OverBar),
@@ -325,10 +564,11 @@ static PALETTES: [Palette; 11] = [
             ],
         ],
     },
-    // 8. fences
+    // 15. fences
     Palette {
         name: "括号",
         short: "括号",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::Template(Template::Fence(Delim::Paren, Delim::Paren)),
@@ -350,10 +590,11 @@ static PALETTES: [Palette; 11] = [
             ],
         ],
     },
-    // 9. matrices and cases
+    // 16. matrices and cases
     Palette {
         name: "矩阵与分段函数",
         short: "矩阵模板",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::Template(Template::Matrix {
@@ -408,10 +649,11 @@ static PALETTES: [Palette; 11] = [
             ],
         ],
     },
-    // 10. function names
+    // 17. function names
     Palette {
         name: "函数",
         short: "函数",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::Template(Template::Function("sin")),
@@ -440,25 +682,7 @@ static PALETTES: [Palette; 11] = [
             ],
         ],
     },
-    // 11. explicit spacing
-    Palette {
-        name: "间距",
-        short: "间距",
-        columns: &[
-            &[
-                PaletteItem::Space(Space::Thin),
-                PaletteItem::Space(Space::Medium),
-                PaletteItem::Space(Space::Thick),
-            ],
-            &[
-                PaletteItem::Space(Space::Quad),
-                PaletteItem::Space(Space::DoubleQuad),
-                PaletteItem::Space(Space::NegativeThin),
-            ],
-        ],
-    },
 ];
-
 /// The seven category palettes (Algebra through Geometry): further families of templates
 /// and symbols, each behind its own toolbar button beside the symbol and template ones.
 pub fn category_palettes() -> &'static [Palette] {
@@ -470,6 +694,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     Palette {
         name: "代数",
         short: "代数",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::Template(Template::Fraction),
@@ -495,14 +720,15 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     Palette {
         name: "导数",
         short: "导数",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::variable('d'),
-                PaletteItem::symbol('\u{2202}', Class::Ord),
-                PaletteItem::symbol('\u{2032}', Class::Ord),
-                PaletteItem::symbol('\u{2033}', Class::Ord),
-                PaletteItem::symbol('\u{0394}', Class::Ord),
-                PaletteItem::symbol('\u{2207}', Class::Ord),
+                PaletteItem::symbol('\u{2202}'),
+                PaletteItem::symbol('\u{2032}'),
+                PaletteItem::symbol('\u{2033}'),
+                PaletteItem::symbol('\u{0394}'),
+                PaletteItem::symbol('\u{2207}'),
             ],
             &[
                 PaletteItem::Template(Template::Fraction),
@@ -519,6 +745,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     Palette {
         name: "统计",
         short: "统计",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::Template(Template::Sum),
@@ -545,6 +772,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     Palette {
         name: "矩阵",
         short: "矩阵",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::Template(Template::Matrix {
@@ -606,21 +834,22 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     Palette {
         name: "集合",
         short: "集合",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
-                PaletteItem::symbol('\u{2208}', Class::Rel),
-                PaletteItem::symbol('\u{2209}', Class::Rel),
-                PaletteItem::symbol('\u{2282}', Class::Rel),
-                PaletteItem::symbol('\u{2283}', Class::Rel),
-                PaletteItem::symbol('\u{2286}', Class::Rel),
-                PaletteItem::symbol('\u{2287}', Class::Rel),
+                PaletteItem::symbol('\u{2208}'),
+                PaletteItem::symbol('\u{2209}'),
+                PaletteItem::symbol('\u{2282}'),
+                PaletteItem::symbol('\u{2283}'),
+                PaletteItem::symbol('\u{2286}'),
+                PaletteItem::symbol('\u{2287}'),
             ],
             &[
-                PaletteItem::symbol('\u{222A}', Class::Bin),
-                PaletteItem::symbol('\u{2229}', Class::Bin),
-                PaletteItem::symbol('\u{2216}', Class::Bin),
-                PaletteItem::symbol('\u{2205}', Class::Ord),
-                PaletteItem::symbol('\u{2135}', Class::Ord),
+                PaletteItem::symbol('\u{222A}'),
+                PaletteItem::symbol('\u{2229}'),
+                PaletteItem::symbol('\u{2216}'),
+                PaletteItem::symbol('\u{2205}'),
+                PaletteItem::symbol('\u{2135}'),
             ],
             &[
                 PaletteItem::Template(Template::Fence(Delim::Brace, Delim::Brace)),
@@ -632,6 +861,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     Palette {
         name: "三角",
         short: "三角",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
                 PaletteItem::Template(Template::Function("sin")),
@@ -649,8 +879,8 @@ static CATEGORY_PALETTES: [Palette; 7] = [
                 PaletteItem::Template(Template::Function("tanh")),
             ],
             &[
-                PaletteItem::symbol('\u{2220}', Class::Ord),
-                PaletteItem::symbol('\u{00B0}', Class::Ord),
+                PaletteItem::symbol('\u{2220}'),
+                PaletteItem::symbol('\u{00B0}'),
                 PaletteItem::greek('\u{03C0}'),
             ],
         ],
@@ -659,19 +889,20 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     Palette {
         name: "几何",
         short: "几何",
+        kind: PaletteKind::Templates,
         columns: &[
             &[
-                PaletteItem::symbol('\u{2220}', Class::Ord),
-                PaletteItem::symbol('\u{22A5}', Class::Rel),
-                PaletteItem::symbol('\u{2225}', Class::Rel),
-                PaletteItem::symbol('\u{2245}', Class::Rel),
-                PaletteItem::symbol('\u{223C}', Class::Rel),
+                PaletteItem::symbol('\u{2220}'),
+                PaletteItem::symbol('\u{22A5}'),
+                PaletteItem::symbol('\u{2225}'),
+                PaletteItem::symbol('\u{2245}'),
+                PaletteItem::symbol('\u{223C}'),
             ],
             &[
-                PaletteItem::symbol('\u{00B0}', Class::Ord),
-                PaletteItem::symbol('\u{25B3}', Class::Ord),
-                PaletteItem::symbol('\u{25CB}', Class::Ord),
-                PaletteItem::symbol('\u{25A1}', Class::Ord),
+                PaletteItem::symbol('\u{00B0}'),
+                PaletteItem::symbol('\u{25B3}'),
+                PaletteItem::symbol('\u{25CB}'),
+                PaletteItem::symbol('\u{25A1}'),
             ],
             &[
                 PaletteItem::Template(Template::OverArrow),
@@ -771,7 +1002,7 @@ mod tests {
     #[test]
     fn every_palette_is_populated_and_has_consistent_columns() {
         let palettes = palettes();
-        assert_eq!(palettes.len(), 11);
+        assert_eq!(palettes.len(), 17);
         for palette in palettes {
             assert!(!palette.name.is_empty());
             assert!(
@@ -782,6 +1013,119 @@ mod tests {
             for column in palette.columns {
                 assert!(!column.is_empty(), "{} has an empty column", palette.name);
             }
+        }
+    }
+
+    #[test]
+    fn the_symbol_palettes_are_the_ten_manual_panels() {
+        let names: Vec<&str> = palettes()
+            .iter()
+            .filter(|palette| palette.kind == PaletteKind::Symbols)
+            .map(|palette| palette.name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "关系符",
+                "间距与省略号",
+                "装饰符",
+                "运算符",
+                "箭头",
+                "逻辑符",
+                "集合论",
+                "杂项",
+                "小写希腊",
+                "大写希腊",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_symbol_palettes_hold_as_many_entries_as_the_manual_lists() {
+        let counts: Vec<usize> = palettes()
+            .iter()
+            .filter(|palette| palette.kind == PaletteKind::Symbols)
+            .map(|palette| palette.columns.iter().map(|column| column.len()).sum())
+            .collect();
+        // Relations 18, spaces and ellipses 11, embellishments 35 of the manual's 36, operators
+        // 16, arrows 26, logic 8, set theory 12, miscellaneous 35, lowercase Greek 28, uppercase
+        // Greek 24.
+        assert_eq!(counts, [18, 11, 35, 16, 26, 8, 12, 35, 28, 24]);
+    }
+
+    #[test]
+    fn the_spacing_palette_holds_the_special_entries() {
+        let spacing = &palettes()[1];
+        assert_eq!(spacing.name, "间距与省略号");
+        let items: Vec<PaletteItem> = spacing
+            .columns
+            .iter()
+            .flat_map(|column| column.iter().copied())
+            .collect();
+        for expected in [
+            PaletteItem::Align,
+            PaletteItem::Space(Space::ZeroWidth),
+            PaletteItem::Space(Space::OnePoint),
+            PaletteItem::Space(Space::Thin),
+            PaletteItem::Space(Space::Thick),
+            PaletteItem::Space(Space::Quad),
+        ] {
+            assert!(items.contains(&expected), "间距面板缺 {expected:?}");
+        }
+        for ellipsis in ['\u{2026}', '\u{22EF}', '\u{22EE}', '\u{22F0}', '\u{22F1}'] {
+            assert!(
+                items.contains(&PaletteItem::symbol(ellipsis)),
+                "间距面板缺省略号 {ellipsis}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_embellishment_palette_holds_the_marks_of_each_group() {
+        let embellishments = &palettes()[2];
+        assert_eq!(embellishments.name, "装饰符");
+        assert_eq!(embellishments.kind, PaletteKind::Symbols);
+        let items: Vec<PaletteItem> = embellishments
+            .columns
+            .iter()
+            .flat_map(|column| column.iter().copied())
+            .collect();
+        // The prime group is symbol level, the stroke group mixes symbols and the strike rule.
+        for prime in ['\u{2032}', '\u{2033}', '\u{2034}', '\u{2035}'] {
+            assert!(
+                items.contains(&PaletteItem::symbol(prime)),
+                "装饰符面板缺 prime {prime}"
+            );
+        }
+        assert!(items.contains(&PaletteItem::Template(Template::Accent(AccentKind::Strike))));
+        assert!(items.contains(&PaletteItem::symbol('\u{0338}')));
+        // The dot group has over and under variants, up to four dots.
+        for kind in [
+            AccentKind::Dot,
+            AccentKind::DoubleDot,
+            AccentKind::TripleDot,
+            AccentKind::QuadDot,
+        ] {
+            assert!(items.contains(&PaletteItem::Template(Template::Accent(kind))));
+            assert!(items.contains(&PaletteItem::Template(Template::UnderAccent(kind))));
+        }
+    }
+
+    #[test]
+    fn the_template_palettes_declare_themselves_as_such() {
+        let templates: Vec<&Palette> = palettes()
+            .iter()
+            .filter(|palette| palette.kind == PaletteKind::Templates)
+            .collect();
+        assert_eq!(templates.len(), 7);
+        for palette in templates {
+            assert!(
+                palette.columns.iter().any(|column| column
+                    .iter()
+                    .any(|item| matches!(item, PaletteItem::Template(_)))),
+                "{} 声明为模板面板却没有模板条目",
+                palette.name
+            );
         }
     }
 
@@ -812,15 +1156,64 @@ mod tests {
     }
 
     #[test]
-    fn binary_and_relation_symbols_carry_the_right_class() {
-        let items: Vec<PaletteItem> = palettes()[0]
+    fn every_symbol_entry_carries_the_class_of_its_character() {
+        // MTEF, MathML and OMML rebuild the class from the character when they read a document
+        // back, so an entry whose class disagreed with `mt_core::faces` would change the spacing
+        // of its row on reopen.
+        for palette in palettes().iter().chain(category_palettes()) {
+            for column in palette.columns {
+                for item in *column {
+                    let PaletteItem::Symbol { ch, class, .. } = item else {
+                        continue;
+                    };
+                    assert_eq!(
+                        *class,
+                        class_of_char(*ch),
+                        "{} 的 {ch} 类别与 faces 不一致",
+                        palette.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn relations_and_binary_operators_keep_their_spacing_class() {
+        assert_eq!(class_of_char('\u{2264}'), Class::Rel);
+        assert_eq!(class_of_char('\u{00D7}'), Class::Bin);
+        let relations = &palettes()[0];
+        assert!(
+            relations
+                .columns
+                .iter()
+                .any(|column| column.contains(&PaletteItem::symbol('\u{2264}')))
+        );
+        let operators = &palettes()[3];
+        assert!(
+            operators
+                .columns
+                .iter()
+                .any(|column| column.contains(&PaletteItem::symbol('\u{00D7}')))
+        );
+    }
+
+    #[test]
+    fn greek_panels_separate_the_cases() {
+        let lowercase: Vec<PaletteItem> = palettes()[8]
             .columns
             .iter()
             .flat_map(|column| column.iter().copied())
             .collect();
-        assert!(items.contains(&PaletteItem::symbol('\u{00D7}', Class::Bin)));
-        assert!(items.contains(&PaletteItem::symbol('\u{2264}', Class::Rel)));
-        assert!(items.contains(&PaletteItem::symbol('\u{2282}', Class::Rel)));
+        let uppercase: Vec<PaletteItem> = palettes()[9]
+            .columns
+            .iter()
+            .flat_map(|column| column.iter().copied())
+            .collect();
+        assert!(lowercase.contains(&PaletteItem::greek('\u{03B1}')));
+        assert!(!lowercase.contains(&PaletteItem::greek('\u{0391}')));
+        assert!(uppercase.contains(&PaletteItem::greek('\u{0391}')));
+        assert!(uppercase.contains(&PaletteItem::greek('\u{03D2}')));
+        assert!(!uppercase.contains(&PaletteItem::greek('\u{03B1}')));
     }
 
     #[test]
@@ -850,5 +1243,8 @@ mod tests {
         let label = PaletteItem::Space(Space::NegativeThin).label();
         assert_eq!(label, "-3/18 space");
         assert_eq!(PaletteItem::Space(Space::Quad).label(), "18/18 space");
+        assert_eq!(PaletteItem::Space(Space::ZeroWidth).label(), "0/18 space");
+        assert_eq!(PaletteItem::Space(Space::OnePoint).label(), "1 pt space");
+        assert_eq!(PaletteItem::Align.label(), "alignment mark");
     }
 }

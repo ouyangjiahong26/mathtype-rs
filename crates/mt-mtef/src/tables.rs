@@ -84,25 +84,28 @@ pub(crate) const ALIGNMENT_MARK: char = '\u{EF00}';
 /// MathType spells 1/3 em once, as the space its own name calls thick, so the tree's thick space
 /// (5/18 em) and its 6/18 em space both take U+EF04. The 1/18 em between the two is finer than
 /// the format can tell apart, and reading the character gives the thick space back. A negative
-/// width keeps the plain space character, since MathType's spelling for one is not confirmed.
+/// width and the point-sized space keep the plain space character, since MathType's spelling for
+/// the two is not confirmed.
 pub(crate) fn space_char(space: Space) -> char {
     match space {
+        Space::ZeroWidth => '\u{EF01}',
         Space::Thin => '\u{EF02}',
         Space::Medium => '\u{EF03}',
         Space::Thick | Space::Sixteenth => '\u{EF04}',
         Space::Quad => '\u{EF05}',
         Space::DoubleQuad => '\u{EF06}',
-        Space::NegativeThin | Space::NegativeMedium | Space::NegativeThick => ' ',
+        Space::OnePoint | Space::NegativeThin | Space::NegativeMedium | Space::NegativeThick => ' ',
     }
 }
 
 /// The width a space character names, the inverse of [`space_char`].
 ///
 /// U+EF04 is the 1/3 em space MathType calls thick, so it reads back as [`Space::Thick`]. The
-/// zero-width character and the plain space character an earlier writer produced both read as
-/// [`Space::Thin`], the narrowest kind the tree has.
+/// plain space character an earlier writer produced reads as [`Space::Thin`], the narrowest kind
+/// the tree had before the zero-width space had a code of its own.
 pub(crate) fn space_of_char(ch: char) -> Space {
     match ch {
+        '\u{EF01}' => Space::ZeroWidth,
         '\u{EF03}' => Space::Medium,
         '\u{EF04}' => Space::Thick,
         '\u{EF05}' => Space::Quad,
@@ -649,6 +652,7 @@ pub(crate) fn accent_of_glyph(glyph: char) -> Option<(AccentKind, bool)> {
         '\u{02D9}' => (AccentKind::Dot, false),
         '\u{00A8}' => (AccentKind::DoubleDot, false),
         '\u{20DB}' => (AccentKind::TripleDot, false),
+        '\u{20DC}' => (AccentKind::QuadDot, false),
         '\u{02D8}' => (AccentKind::Breve, false),
         '\u{02C7}' => (AccentKind::Check, false),
         '\u{00B4}' => (AccentKind::Acute, false),
@@ -745,6 +749,7 @@ pub(crate) fn accent_of_embellishment(kind: u8) -> Option<(AccentKind, bool)> {
         2 => (AccentKind::Dot, false),
         3 => (AccentKind::DoubleDot, false),
         4 => (AccentKind::TripleDot, false),
+        5 => (AccentKind::QuadDot, false),
         8 => (AccentKind::Tilde, false),
         9 => (AccentKind::Hat, false),
         10 => (AccentKind::Strike, false),
@@ -756,6 +761,7 @@ pub(crate) fn accent_of_embellishment(kind: u8) -> Option<(AccentKind, bool)> {
         25 => (AccentKind::Dot, true),
         26 => (AccentKind::DoubleDot, true),
         27 => (AccentKind::TripleDot, true),
+        28 => (AccentKind::QuadDot, true),
         29 => (AccentKind::Bar, true),
         30 => (AccentKind::Tilde, true),
         31 | 32 => (AccentKind::UnderParen, true),
@@ -775,6 +781,7 @@ pub(crate) fn embellishment_of_accent(kind: AccentKind, under: bool) -> Option<u
         (AccentKind::Dot, false) => 2,
         (AccentKind::DoubleDot, false) => 3,
         (AccentKind::TripleDot, false) => 4,
+        (AccentKind::QuadDot, false) => 5,
         (AccentKind::Tilde, false) => 8,
         (AccentKind::Hat, false) => 9,
         (AccentKind::Strike, false) => 10,
@@ -783,6 +790,7 @@ pub(crate) fn embellishment_of_accent(kind: AccentKind, under: bool) -> Option<u
         (AccentKind::Dot, true) => 25,
         (AccentKind::DoubleDot, true) => 26,
         (AccentKind::TripleDot, true) => 27,
+        (AccentKind::QuadDot, true) => 28,
         (AccentKind::Tilde, true) => 30,
         (AccentKind::UnderParen, true) => 31,
         (AccentKind::ArrowRight, true) => 33,

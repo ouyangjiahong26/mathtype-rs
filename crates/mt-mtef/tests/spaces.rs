@@ -41,6 +41,7 @@ fn reads_back(stream: &[u8], space: Space, label: &str) {
 #[test]
 fn every_width_is_written_with_a_private_space_code() {
     let cases = [
+        (Space::ZeroWidth, 0xEF01),
         (Space::Thin, 0xEF02),
         (Space::Medium, 0xEF03),
         (Space::Thick, 0xEF04),
@@ -59,6 +60,7 @@ fn every_width_is_written_with_a_private_space_code() {
 #[test]
 fn every_positive_width_round_trips_except_the_one_math_type_has_no_code_for() {
     for space in [
+        Space::ZeroWidth,
         Space::Thin,
         Space::Medium,
         Space::Thick,
@@ -73,11 +75,12 @@ fn every_positive_width_round_trips_except_the_one_math_type_has_no_code_for() {
 }
 
 #[test]
-fn a_negative_width_keeps_the_plain_space_record() {
+fn a_negative_width_and_the_point_space_keep_the_plain_space_record() {
     for space in [
         Space::NegativeThin,
         Space::NegativeMedium,
         Space::NegativeThick,
+        Space::OnePoint,
     ] {
         assert!(
             holds(&stream(space), &record(0x0020)),
@@ -99,12 +102,12 @@ fn a_plain_space_record_from_an_earlier_writer_is_a_thin_space() {
 }
 
 #[test]
-fn the_zero_width_code_is_a_thin_space() {
+fn the_zero_width_code_is_a_zero_width_space() {
     let mut stream = stream(Space::Quad);
     let at = stream
         .windows(record(0xEF05).len())
         .position(|window| window == record(0xEF05))
         .expect("the quad space record");
     stream[at..at + record(0xEF01).len()].copy_from_slice(&record(0xEF01));
-    reads_back(&stream, Space::Thin, "zero width");
+    reads_back(&stream, Space::ZeroWidth, "zero width");
 }

@@ -8,14 +8,16 @@
 use mt_core::{Char, Class, Font, Math, Node, Path, Space};
 use mt_edit::{Editor, PaletteItem, category_palettes, palettes};
 
-/// The panels whose Greek letters the sheet covers.
-const GREEK_PANELS: [&str; 2] = ["希腊字母", "统计"];
+/// The panels whose Greek letters the sheet covers. The lowercase and uppercase panels hold the
+/// grid; the statistics palette repeats three of them.
+const GREEK_PANELS: [&str; 3] = ["小写希腊", "大写希腊", "统计"];
 
 /// Whether `ch` is a Greek letter the panels offer.
 ///
-/// The hook theta `ϑ` counts as one: it sits in the Greek grid next to the letters.
+/// The hook theta `ϑ` counts as one: it sits in the lowercase grid next to the letters. The
+/// hook upsilon `ϒ` the uppercase grid offers has no other spelling, so it counts too.
 fn is_greek_letter(ch: char) -> bool {
-    matches!(ch as u32, 0x0391..=0x03A9 | 0x03B1..=0x03C9 | 0x03D1)
+    matches!(ch as u32, 0x0391..=0x03A9 | 0x03B1..=0x03C9 | 0x03D1 | 0x03D2)
 }
 
 /// The Greek letters the panels offer, in panel order, once each.

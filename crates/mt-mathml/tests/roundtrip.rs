@@ -437,6 +437,8 @@ fn a_bare_style_wrapper_round_trips() {
 #[test]
 fn every_space_width_round_trips() {
     for space in [
+        Space::ZeroWidth,
+        Space::OnePoint,
         Space::Thin,
         Space::Medium,
         Space::Thick,

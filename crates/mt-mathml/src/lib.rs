@@ -257,6 +257,9 @@ pub(crate) fn space_width(space: Space) -> &'static str {
         Space::Sixteenth => "verythickmathspace",
         Space::Quad => "1em",
         Space::DoubleQuad => "2em",
+        // A width in points is what the point-sized space is; MathML takes the unit as it is.
+        Space::OnePoint => "1pt",
+        Space::ZeroWidth => "0em",
         Space::NegativeThin => "negativethinmathspace",
         Space::NegativeMedium => "negativemediummathspace",
         Space::NegativeThick => "negativethickmathspace",
@@ -278,6 +281,11 @@ pub(crate) fn space_of_width(width: &str) -> Option<Space> {
     if named.is_some() {
         return named;
     }
+    // The point-sized space is written as the one point width it is; any other point width is
+    // outside the model, so only that spelling is taken.
+    if width.trim() == "1pt" {
+        return Some(Space::OnePoint);
+    }
     // Numeric lengths: `em` is the unit of the model, `mu` is 1/18 em.
     let (number, unit) = match width.trim().strip_suffix("em") {
         Some(number) => (number, 1.0),
@@ -287,7 +295,8 @@ pub(crate) fn space_of_width(width: &str) -> Option<Space> {
         }
     };
     let em = number.trim().parse::<f64>().ok()? * unit;
-    const GRID: [(f64, Space); 9] = [
+    const GRID: [(f64, Space); 10] = [
+        (0.0, Space::ZeroWidth),
         (3.0 / 18.0, Space::Thin),
         (4.0 / 18.0, Space::Medium),
         (5.0 / 18.0, Space::Thick),
@@ -317,6 +326,7 @@ pub(crate) fn accent_char(kind: AccentKind) -> char {
         AccentKind::Dot => '\u{02D9}',
         AccentKind::DoubleDot => '\u{00A8}',
         AccentKind::TripleDot => '\u{20DB}',
+        AccentKind::QuadDot => '\u{20DC}',
         AccentKind::Breve => '\u{02D8}',
         AccentKind::Check => '\u{02C7}',
         AccentKind::Acute => '\u{00B4}',
@@ -335,7 +345,7 @@ pub(crate) fn accent_char(kind: AccentKind) -> char {
 
 /// Inverse of [`accent_char`], also accepting the plain caret for a hat.
 pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
-    const KINDS: [AccentKind; 24] = [
+    const KINDS: [AccentKind; 25] = [
         AccentKind::Hat,
         AccentKind::WideHat,
         AccentKind::Tilde,
@@ -347,6 +357,7 @@ pub(crate) fn accent_kind(ch: char) -> Option<AccentKind> {
         AccentKind::Dot,
         AccentKind::DoubleDot,
         AccentKind::TripleDot,
+        AccentKind::QuadDot,
         AccentKind::Breve,
         AccentKind::Check,
         AccentKind::Acute,

@@ -51,6 +51,10 @@
 //! - A doubled line accent ([`mt_core::AccentKind::Line`]) has no LaTeX macro of its own. It is
 //!   written as `\overline` or `\underline`, which read back as the single bar
 //!   [`mt_core::AccentKind::Bar`] on the same side.
+//! - An accent drawn under the base whose kind has no under macro of its own (the dot groups,
+//!   the tilde and the arrows) is written as its mark stacked under the base, `\underset{\cdot}`
+//!   and the like. It reads back as material stacked under the base rather than as an accent
+//!   with `under` set, which keeps the mark below the base.
 //! - `≔` has no macro defined by amsmath or amssymb. The standard flavor writes `\mathrel{:=}`,
 //!   which reads back as the colon and equals sign the relation spells; the dialect flavor keeps
 //!   the `\coloneqq` spelling.
@@ -521,8 +525,38 @@ fn render_limits(limits: &Limits, out: &mut String, ctx: Ctx) {
 }
 
 fn render_accent(accent: &Accent, out: &mut String, ctx: Ctx) {
+    if accent.under {
+        if let Some(mark) = under_mark(accent.kind) {
+            // LaTeX has no macro that draws these marks under the base, so the mark is stacked
+            // beneath it. The bar and the doubled line have one, `\underline`, and take the
+            // macro path below instead.
+            push_macro(out, "underset");
+            out.push('{');
+            out.push_str(mark);
+            out.push('}');
+            render_always(&accent.base, out, ctx);
+            return;
+        }
+    }
     push_macro(out, accent_macro(accent.kind, accent.under, ctx.flavor));
     render_always(&accent.base, out, ctx);
+}
+
+/// The material a mark is written as when it sits under the base and no macro draws it there.
+///
+/// MathType's under-dot groups are runs of dots, and the under tilde and under arrows are the
+/// matching symbols. Every other kind keeps its over macro.
+fn under_mark(kind: AccentKind) -> Option<&'static str> {
+    Some(match kind {
+        AccentKind::Dot => "\\cdot",
+        AccentKind::DoubleDot => "\\cdot\\cdot",
+        AccentKind::TripleDot => "\\cdot\\cdot\\cdot",
+        AccentKind::QuadDot => "\\cdot\\cdot\\cdot\\cdot",
+        AccentKind::Tilde => "\\sim",
+        AccentKind::ArrowRight => "\\rightarrow",
+        AccentKind::ArrowLeft => "\\leftarrow",
+        _ => return None,
+    })
 }
 
 fn accent_macro(kind: AccentKind, under: bool, flavor: Flavor) -> &'static str {
@@ -534,6 +568,9 @@ fn accent_macro(kind: AccentKind, under: bool, flavor: Flavor) -> &'static str {
             AccentKind::UnderBracket => return "underline",
             AccentKind::OverParen => return "overbrace",
             AccentKind::UnderParen => return "underbrace",
+            // mathtools defines the quadruple dot accent, not the packages the standard flavor
+            // may assume. Three dots is the closest compiled shape.
+            AccentKind::QuadDot => return "dddot",
             _ => {}
         }
     }
@@ -553,6 +590,7 @@ fn accent_macro(kind: AccentKind, under: bool, flavor: Flavor) -> &'static str {
         AccentKind::Dot => "dot",
         AccentKind::DoubleDot => "ddot",
         AccentKind::TripleDot => "dddot",
+        AccentKind::QuadDot => "ddddot",
         AccentKind::Breve => "breve",
         AccentKind::Check => "check",
         AccentKind::Acute => "acute",
@@ -986,6 +1024,8 @@ fn space_tex(space: Space) -> &'static str {
         Space::Sixteenth => "\\ ",
         Space::Quad => "\\quad",
         Space::DoubleQuad => "\\qquad",
+        Space::ZeroWidth => "\\hspace{0pt}",
+        Space::OnePoint => "\\hspace{1pt}",
         Space::NegativeThin => "\\!",
         Space::NegativeMedium => "\\hspace{-0.2222em}",
         Space::NegativeThick => "\\hspace{-0.2778em}",

@@ -527,6 +527,10 @@ pub enum Space {
     Quad,
     /// 2 em.
     DoubleQuad,
+    /// No width at all, the zero-width space.
+    ZeroWidth,
+    /// One point, a width that depends on the size the equation is set in.
+    OnePoint,
     /// -3/18 em.
     NegativeThin,
     /// -4/18 em.
@@ -537,7 +541,10 @@ pub enum Space {
 
 impl Space {
     /// Width in em units, negative for backspacing.
-    pub fn em(self) -> f64 {
+    ///
+    /// `size` is the size of the equation's full-size text in points. Only the point-sized space
+    /// needs it, the rest are fractions of an em whatever the size.
+    pub fn em(self, size: f64) -> f64 {
         match self {
             Space::Thin => 3.0 / 18.0,
             Space::Medium => 4.0 / 18.0,
@@ -545,6 +552,8 @@ impl Space {
             Space::Sixteenth => 6.0 / 18.0,
             Space::Quad => 1.0,
             Space::DoubleQuad => 2.0,
+            Space::ZeroWidth => 0.0,
+            Space::OnePoint => 1.0 / size,
             Space::NegativeThin => -3.0 / 18.0,
             Space::NegativeMedium => -4.0 / 18.0,
             Space::NegativeThick => -5.0 / 18.0,
@@ -811,6 +820,7 @@ pub enum AccentKind {
     Dot,
     DoubleDot,
     TripleDot,
+    QuadDot,
     Breve,
     Check,
     Acute,
@@ -841,6 +851,7 @@ impl AccentKind {
             AccentKind::Dot => '\u{02D9}',
             AccentKind::DoubleDot => '\u{00A8}',
             AccentKind::TripleDot => '\u{20DB}',
+            AccentKind::QuadDot => '\u{20DC}',
             AccentKind::Breve => '\u{02D8}',
             AccentKind::Check => '\u{02C7}',
             AccentKind::Acute => '\u{00B4}',
@@ -1098,9 +1109,22 @@ mod tests {
 
     #[test]
     fn space_widths_follow_the_em_grid() {
-        assert_eq!(Space::Thin.em(), 3.0 / 18.0);
-        assert_eq!(Space::Quad.em(), 1.0);
-        assert_eq!(Space::NegativeThick.em(), -5.0 / 18.0);
+        assert_eq!(Space::Thin.em(12.0), 3.0 / 18.0);
+        assert_eq!(Space::Quad.em(12.0), 1.0);
+        assert_eq!(Space::NegativeThick.em(12.0), -5.0 / 18.0);
+    }
+
+    #[test]
+    fn the_zero_width_space_takes_no_room_at_any_size() {
+        assert_eq!(Space::ZeroWidth.em(12.0), 0.0);
+        assert_eq!(Space::ZeroWidth.em(24.0), 0.0);
+    }
+
+    #[test]
+    fn the_point_space_is_one_point_whatever_the_size() {
+        // An em is the size itself, so one point is 1/size of an em.
+        assert_eq!(Space::OnePoint.em(12.0), 1.0 / 12.0);
+        assert_eq!(Space::OnePoint.em(24.0), 1.0 / 24.0);
     }
 
     #[test]

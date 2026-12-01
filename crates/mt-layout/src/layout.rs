@@ -269,7 +269,7 @@ fn layout_node(node: &Node, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         Node::Char(character) => layout_char(*character, ctx, ox, oy),
         Node::Text(run) => layout_text(run, ctx, ox, oy),
         Node::Space(space) => {
-            let width = ctx.em(space.em());
+            let width = ctx.em(space.em(ctx.size()));
             Laid::new(Box::Kern { width }, width, 0.0, 0.0)
         }
         Node::Frac(frac) => layout_frac(frac, ctx, ox, oy),

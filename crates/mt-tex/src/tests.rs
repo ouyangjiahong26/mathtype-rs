@@ -370,6 +370,40 @@ fn a_bar_accent_writes_on_the_side_it_is_drawn() {
 }
 
 #[test]
+fn an_under_accent_without_a_macro_stacks_its_mark_below() {
+    // LaTeX has no under spelling for the dot groups, the tilde or the arrows, so the mark is
+    // written as material stacked under the base rather than as an over accent.
+    for (kind, mark) in [
+        (AccentKind::Dot, "\\cdot"),
+        (AccentKind::DoubleDot, "\\cdot\\cdot"),
+        (AccentKind::TripleDot, "\\cdot\\cdot\\cdot"),
+        (AccentKind::QuadDot, "\\cdot\\cdot\\cdot\\cdot"),
+        (AccentKind::Tilde, "\\sim"),
+        (AccentKind::ArrowRight, "\\rightarrow"),
+        (AccentKind::ArrowLeft, "\\leftarrow"),
+    ] {
+        let under = Math::new(Node::Accent(Box::new(Accent {
+            kind,
+            base: v('x'),
+            under: true,
+        })));
+        let latex = crate::to_latex(&under);
+        assert_eq!(latex, format!("\\underset {{{mark}}}{{x}}"), "{kind:?}");
+        let read = parse(&latex).unwrap();
+        let limits = match &read.body {
+            Node::Limits(limits) => limits,
+            Node::Row(row) => match row.as_slice() {
+                [Node::Limits(limits)] => limits,
+                other => panic!("{latex} 读回的该是下置材料：{other:?}"),
+            },
+            other => panic!("{latex} 读回的该是下置材料：{other:?}"),
+        };
+        assert!(limits.under.is_some(), "{latex} 的标记在下");
+        assert!(limits.over.is_none(), "{latex} 的标记不在上");
+    }
+}
+
+#[test]
 fn a_doubled_line_writes_as_the_single_line_macro_it_has() {
     let over = Math::new(Node::Accent(Box::new(Accent {
         kind: AccentKind::Line,

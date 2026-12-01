@@ -67,15 +67,15 @@ fn palette_sheet_writes_one_picture_per_greek_letter() {
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| path.extension().is_some_and(|ext| ext == "png"))
         .collect();
-    assert_eq!(pictures.len(), 34, "one picture per Greek letter");
+    assert_eq!(pictures.len(), 50, "one picture per Greek letter");
     pictures.sort();
     assert!(
-        pictures[0].ends_with("U+0393.png"),
-        "the sheet starts at gamma"
+        pictures[0].ends_with("U+0391.png"),
+        "the sheet starts at capital alpha"
     );
     assert!(
-        pictures.last().unwrap().ends_with("U+03D1.png"),
-        "the sheet ends at the hook theta"
+        pictures.last().unwrap().ends_with("U+03D2.png"),
+        "the sheet ends at the hook upsilon"
     );
     for picture in &pictures {
         let bytes = std::fs::read(picture).expect("read a picture");

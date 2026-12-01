@@ -111,11 +111,12 @@
 //!   of characters, and a construct the reader cannot represent ([`mt_core::Node::Error`]) is
 //!   written as its text for the same reason.
 //! * Explicit spacing ([`mt_core::Node::Space`]) is written as a character in the spacing style,
-//!   which carries the width in a private character code: U+EF02 is 1/6 em, U+EF03 the medium
-//!   space, U+EF04 1/3 em, U+EF05 one em and U+EF06 two em, as `Translators/Texvc (chars).tdl`
-//!   defines the virtual spaces. [`mt_core::Space::Sixteenth`] has no code of its own and reads
-//!   back as [`mt_core::Space::Thick`], and a negative width keeps the plain space character and
-//!   reads back as [`mt_core::Space::Thin`], since MathType's spelling for one is not confirmed.
+//!   which carries the width in a private character code: U+EF01 is zero width, U+EF02 is 1/6 em,
+//!   U+EF03 the medium space, U+EF04 1/3 em, U+EF05 one em and U+EF06 two em, as
+//!   `Translators/Texvc (chars).tdl` defines the virtual spaces. [`mt_core::Space::Sixteenth`] has
+//!   no code of its own and reads back as [`mt_core::Space::Thick`], and a negative width and the
+//!   point-sized space keep the plain space character and read back as [`mt_core::Space::Thin`],
+//!   since MathType's spelling for them is not confirmed.
 //! * An alignment point ([`mt_core::Node::Align`]) is written as the marker character MTCode
 //!   0xEF00 in typeface 23, which `Translators/Texvc (chars).tdl` spells ` & `, and reads back
 //!   as the alignment point. A pile pads every line with alignment points at its end until all

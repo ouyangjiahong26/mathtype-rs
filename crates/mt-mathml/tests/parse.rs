@@ -551,6 +551,8 @@ fn mspace_width_maps_onto_the_em_grid() {
         ("negativemediummathspace", Space::NegativeMedium),
         ("negativethickmathspace", Space::NegativeThick),
         ("0.1666em", Space::Thin),
+        ("0em", Space::ZeroWidth),
+        ("1pt", Space::OnePoint),
         ("18mu", Space::Quad),
     ];
     for (width, space) in cases {
