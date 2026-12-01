@@ -292,6 +292,8 @@ pub enum Command {
     ExtendRight,
     ExtendWordLeft,
     ExtendWordRight,
+    ExtendUp,
+    ExtendDown,
     MoveLeft,
     MoveRight,
     MoveUp,
@@ -379,7 +381,7 @@ impl CommandDef {
     }
 }
 
-static COMMANDS: [CommandDef; 57] = [
+static COMMANDS: [CommandDef; 59] = [
     def(
         Command::New,
         "file.new",
@@ -576,6 +578,26 @@ static COMMANDS: [CommandDef; 57] = [
         "把选区向右扩一个词。",
         Some(Chord::ctrl_shift(Key::ArrowRight)),
     ),
+    def(
+        Command::ExtendUp,
+        "select.extend-up",
+        Category::Selection,
+        Scope::Editor,
+        "向上扩选",
+        "把选区向上扩到相邻的槽位，跨过模板时整块选中。",
+        Some(Chord::shift(Key::ArrowUp)),
+    )
+    .loose(),
+    def(
+        Command::ExtendDown,
+        "select.extend-down",
+        Category::Selection,
+        Scope::Editor,
+        "向下扩选",
+        "把选区向下扩到相邻的槽位，跨过模板时整块选中。",
+        Some(Chord::shift(Key::ArrowDown)),
+    )
+    .loose(),
     def(
         Command::MoveLeft,
         "cursor.left",
@@ -1749,6 +1771,8 @@ fn run_editor_command(editor: &mut Editor, command: Command, nudge_step: i32) ->
         Command::ExtendRight => editor.extend_right(),
         Command::ExtendWordLeft => editor.extend_word_left(),
         Command::ExtendWordRight => editor.extend_word_right(),
+        Command::ExtendUp => editor.extend_vertical(true),
+        Command::ExtendDown => editor.extend_vertical(false),
         Command::MoveLeft => editor.move_left(),
         Command::MoveRight => editor.move_right(),
         Command::MoveUp => editor.move_vertical(true),
@@ -2565,7 +2589,7 @@ mod tests {
         );
         assert_eq!(
             keymap.command_at(egui::Key::ArrowUp, ctrl_shift()),
-            Some(Command::MoveUp)
+            Some(Command::ExtendUp)
         );
         assert_eq!(
             keymap.command_at(egui::Key::Backspace, ctrl()),
@@ -2596,6 +2620,37 @@ mod tests {
         assert_eq!(
             keymap.command_at(egui::Key::End, ctrl_shift()),
             Some(Command::LineEnd)
+        );
+    }
+
+    #[test]
+    fn shift_up_and_down_extend_the_selection_and_the_other_arrows_keep_their_meaning() {
+        let keymap = Keymap::factory();
+        let shift = egui::Modifiers::SHIFT;
+        assert_eq!(
+            keymap.command_at(egui::Key::ArrowUp, shift),
+            Some(Command::ExtendUp)
+        );
+        assert_eq!(
+            keymap.command_at(egui::Key::ArrowDown, shift),
+            Some(Command::ExtendDown)
+        );
+        assert_eq!(
+            keymap.command_at(egui::Key::ArrowUp, egui::Modifiers::NONE),
+            Some(Command::MoveUp)
+        );
+        assert_eq!(
+            keymap.command_at(egui::Key::ArrowDown, ctrl()),
+            Some(Command::NudgeDown)
+        );
+        // 扩选与左右方向键的同族命令一样宽松：多带 Alt 或 Ctrl 时，更具体的扩选优先于光标上移。
+        assert_eq!(
+            keymap.command_at(egui::Key::ArrowUp, shift.plus(egui::Modifiers::ALT)),
+            Some(Command::ExtendUp)
+        );
+        assert_eq!(
+            keymap.command_at(egui::Key::ArrowDown, ctrl_shift()),
+            Some(Command::ExtendDown)
         );
     }
 
