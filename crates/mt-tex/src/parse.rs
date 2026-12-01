@@ -42,6 +42,7 @@ pub fn parse(input: &str) -> Result<Math, ParseError> {
     Ok(Math {
         body: Node::Row(row),
         style: MathStyle::Full,
+        inline: false,
     })
 }
 

@@ -588,3 +588,33 @@ fn a_table_keeps_its_alignments() {
         }
     }
 }
+
+#[test]
+fn the_placement_flag_travels_in_the_equation_options() {
+    let mut inline = Math::new(Node::variable('x'));
+    inline.inline = true;
+    let parsed = read(&write(&inline)).expect("the inline stream reads");
+    assert_eq!(
+        parsed.header.options & 1,
+        1,
+        "bit 0 of the equation options marks an inline equation"
+    );
+    assert!(parsed.math.inline, "the flag reaches the tree");
+
+    let parsed = read(&write(&Math::new(Node::variable('x')))).expect("the display stream reads");
+    assert_eq!(
+        parsed.header.options & 1,
+        0,
+        "a display equation clears bit 0"
+    );
+    assert!(!parsed.math.inline);
+}
+
+#[test]
+fn a_stream_that_marks_the_equation_inline_reads_that_way() {
+    let mut bytes = write_bare(&Math::new(Node::variable('x')));
+    // Version, platform, product, product version, product subversion, application key, then
+    // the equation options.
+    bytes[11] |= 0x01;
+    assert!(parse_bare(&bytes).expect("the stream reads").inline);
+}

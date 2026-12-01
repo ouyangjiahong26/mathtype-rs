@@ -59,23 +59,40 @@ fn a_class_mathml_would_not_infer_from_the_character_is_marked() {
 }
 
 #[test]
-fn the_display_attribute_follows_the_equation_style() {
+fn the_display_attribute_follows_the_placement_flag() {
     let block = write(&Math {
         body: Node::variable('x'),
         style: MathStyle::Full,
+        inline: false,
     });
     assert!(block.contains("display=\"block\""), "{block}");
     let inline = write(&Math {
         body: Node::variable('x'),
-        style: MathStyle::Text,
+        style: MathStyle::Full,
+        inline: true,
     });
     assert!(inline.contains("display=\"inline\""), "{inline}");
     let script = write(&Math {
         body: Node::variable('x'),
         style: MathStyle::Script,
+        inline: false,
     });
-    assert!(script.contains("display=\"inline\""), "{script}");
+    assert!(script.contains("display=\"block\""), "{script}");
     assert!(script.contains("<m:mstyle scriptlevel=\"1\">"), "{script}");
+}
+
+#[test]
+fn text_size_is_written_apart_from_the_placement() {
+    let text = write(&Math {
+        body: Node::variable('x'),
+        style: MathStyle::Text,
+        inline: false,
+    });
+    assert!(text.contains("display=\"block\""), "{text}");
+    assert!(
+        text.contains("<m:mstyle scriptlevel=\"0\" displaystyle=\"false\">"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -174,6 +191,7 @@ fn writing_is_idempotent() {
     let styled = write(&Math {
         body: sample().body,
         style: MathStyle::ScriptScript,
+        inline: true,
     });
     assert_eq!(styled, write(&parse(&styled).unwrap()));
 }

@@ -485,15 +485,23 @@ fn a_lone_style_wrapper_at_the_top_becomes_the_equation_style() {
         parse("<math><mstyle scriptlevel=\"2\"><mi>x</mi></mstyle></math>").unwrap(),
         Math {
             body: variable('x'),
-            style: MathStyle::ScriptScript
+            style: MathStyle::ScriptScript,
+            inline: false,
         }
     );
+}
+
+#[test]
+fn the_display_attribute_sets_the_placement_flag() {
+    let mut inline = Math::new(variable('x'));
+    inline.inline = true;
     assert_eq!(
         parse("<math display=\"inline\"><mi>x</mi></math>").unwrap(),
-        Math {
-            body: variable('x'),
-            style: MathStyle::Text
-        }
+        inline
+    );
+    assert_eq!(
+        parse("<math display=\"block\"><mi>x</mi></math>").unwrap(),
+        Math::new(variable('x'))
     );
 }
 

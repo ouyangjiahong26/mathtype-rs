@@ -779,7 +779,8 @@ fn a_prefixed_document_reports_full_size() {
         parse(markup).unwrap(),
         Math {
             body: variable('y'),
-            style: MathStyle::Full
+            style: MathStyle::Full,
+            inline: false,
         }
     );
 }

@@ -22,6 +22,7 @@
 - 选中一个模板再点模板面板的条目，把选中的模板换成另一种，槽位内容按顺序迁移，一次撤销可退回（#187）
 - 粘贴制表符分隔的多行文本时插入矩阵：至少两行、每行至少两列且各行列数一致才判为表格，Word 与 Excel 表格的 HTML 剪贴板不再抢在纯文本前面（#187）
 - 新增「格式」菜单：左、中、右三种水平对齐，按行内第一个关系符与小数点分列的两种对齐，顶部、中部、底部三种垂直对齐（顶线、中线或底线落在所在行基线上）。菜单标出当前对齐，水平对齐接 Ctrl+Shift+L、J、R（#190）
+- 「格式」菜单补「行内公式」勾选项：勾选表示公式嵌在正文里，取消表示独立成行，切换进入撤销历史，新公式默认行间。放置标记写进 MTEF 头部 equation options 的 bit 0，读回一致。MathML 的 `display` 改由这个标记决定，正文尺寸的行间公式不再错标成 inline。加载项经 LaTeX 的编辑会话保存时保留对象原有的放置标记，在该会话里用菜单切换不会写回对象流。加载项插入的新对象仍按宿主段落放置，写出的对象流为行间，属于本次范围之外（#193）
 - 编辑器的重做接 Ctrl+Y，撤销与重做的菜单提示与快捷键一致（#190）
 - 导入的矩阵与粘贴的表格，单元格里现在能放下光标：单元格在树中补出所在行，命中测试与光标才有插入点。此前 `\begin{pmatrix}...\end{pmatrix}` 这类单字符单元格点不进去（#190）
 - WPS 打开并保存文档后会把公式对象再包一层 `package` 复合文件，公式流落在内层，原先只看顶层的读取路径找不到它，双击编辑报流头部错误。现在读写路径下钻到公式流实际所在的那一层，回写保留包装形态，超过四层的嵌套拒绝处理，输入不是复合文件时仍按裸流读取（#194）
@@ -38,6 +39,7 @@
 - `mt_core::Space` 增加 `ZeroWidth` 与 `OnePoint`，`mt_core::AccentKind` 增加 `QuadDot`，`mt_edit::Template` 增加 `UnderAccent`。下游对这三个枚举的穷举匹配要补分支。
 - `mt_core::Space::em()` 改为 `em(size: f64)`：1 磅空格的宽度取决于全尺寸字号，取宽度的调用方要把字号传进去。`mt_edit::PaletteItem::symbol()` 由 `symbol(ch, class)` 改为 `symbol(ch)`，类别改由 `mt_core::faces::class_of_char` 决定。两处都是公开接口，下游要跟着改（#172）
 - `mt_mtef::MtefError` 增加 `NoEquationStream`，下游对该枚举的穷举匹配要补分支。`mt_mtef::ole::read_from_ole` 对复合文件里找不到公式流的结果从 `Ok(None)` 改为 `Err(MtefError::NoEquationStream)`，`Ok(None)` 现在只表示输入不是复合文件，调用方要按裸流读取时落在这个分支（#194）
+- `mt_core::Math` 增加 `inline`，下游按字段构造 `Math` 的地方要补这个字段。`mt_mtef` 写出的 equation options 不再固定为 1，`mt_mathml` 写出的 `display` 改由这个字段决定，`mt_core::MathStyle::Text` 在 MathML 根节点上改用 `mstyle` 写出（#193）
 - `mt_core::Side` 增加 `AtRelation` 与 `AtDecimal`，新增 `mt_core::VerticalAlign`，`mt_core::Matrix` 增加 `stack_align`。下游对 `Side` 穷举匹配的地方要补分支，按字段构造 `Matrix` 的地方要补这个字段。矩阵与行栈的默认垂直落位由数学轴居中改为中线基线，含矩阵或行栈的公式预览会有小幅位移（#190）
 
 

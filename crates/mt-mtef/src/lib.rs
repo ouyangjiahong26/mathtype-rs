@@ -2,10 +2,11 @@
 //!
 //! A document stores an equation as an OLE compound file whose `Equation Native` stream holds a
 //! small object header followed by the equation itself: a one-byte version, the producer's
-//! platform, product and version numbers, the application key, an options byte, and then a
-//! sequence of records. Every record starts with a tag; some tags also carry an options byte,
-//! and the record types that describe equation structure — lines, characters, templates, piles
-//! and tables — are followed by an object list terminated by an end record.
+//! platform, product and version numbers, the application key, an options byte whose bit 0
+//! marks an inline equation ([`mt_core::Math::inline`]), and then a sequence of records. Every
+//! record starts with a tag; some tags also carry an options byte, and the record types that
+//! describe equation structure — lines, characters, templates, piles and tables — are followed
+//! by an object list terminated by an end record.
 //!
 //! [`parse`] reads such a stream into the [`mt_core`] equation tree, [`write`] turns a tree back
 //! into a stream, and [`read_from_ole`]/[`write_into_ole`] take the stream in and out of the

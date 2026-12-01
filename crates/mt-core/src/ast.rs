@@ -11,6 +11,9 @@
 pub struct Math {
     pub body: Node,
     pub style: MathStyle,
+    /// Whether the equation is placed inline in the host document rather than on a line of its
+    /// own. A new equation is a display equation.
+    pub inline: bool,
 }
 
 impl Math {
@@ -19,6 +22,7 @@ impl Math {
         Self {
             body: body.into(),
             style: MathStyle::Full,
+            inline: false,
         }
     }
 
@@ -1082,6 +1086,11 @@ mod tests {
             sub: Some(sub),
             sup: Some(sup),
         }))
+    }
+
+    #[test]
+    fn a_new_equation_is_a_display_equation() {
+        assert!(!Math::new(Node::variable('x')).inline);
     }
 
     #[test]

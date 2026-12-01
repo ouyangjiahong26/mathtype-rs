@@ -96,6 +96,7 @@ pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) 
         fonts,
         prefs: &preferences,
         style: math.style,
+        inline: math.inline,
     };
     writer.header();
     writer.definitions();
@@ -258,6 +259,8 @@ struct Writer<'a> {
     /// The size preset of the material being written. It starts at the equation's preset and
     /// steps down inside each script slot.
     style: MathStyle,
+    /// Whether the equation is placed inline, as the header's equation options record it.
+    inline: bool,
 }
 
 impl Writer<'_> {
@@ -265,10 +268,10 @@ impl Writer<'_> {
 
     fn header(&mut self) {
         // Version, platform (Windows), product (MathType), product version and subversion,
-        // application key, equation options.
+        // application key, equation options. Bit 0 of the options marks an inline equation.
         self.out.extend_from_slice(&[5, 1, 0, 6, 9]);
         self.out.extend_from_slice(b"DSMT4\0");
-        self.out.push(1);
+        self.out.push(u8::from(self.inline));
     }
 
     fn definitions(&mut self) {
@@ -722,6 +725,7 @@ impl Writer<'_> {
             fonts: self.fonts.clone(),
             prefs: self.prefs,
             style: self.style,
+            inline: self.inline,
         }
     }
 
@@ -1556,6 +1560,7 @@ mod tests {
             fonts: Vec::new(),
             prefs: &DEFAULT_PREFERENCES,
             style: MathStyle::Full,
+            inline: false,
         }
     }
 

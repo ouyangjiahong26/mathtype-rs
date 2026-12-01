@@ -474,10 +474,13 @@ fn the_equation_style_round_trips() {
         MathStyle::Script,
         MathStyle::ScriptScript,
     ] {
-        round_trip(&Math {
-            body: row([variable('a'), symbol('=', Class::Rel), variable('b')]),
-            style,
-        });
+        for inline in [false, true] {
+            round_trip(&Math {
+                body: row([variable('a'), symbol('=', Class::Rel), variable('b')]),
+                style,
+                inline,
+            });
+        }
     }
 }
 

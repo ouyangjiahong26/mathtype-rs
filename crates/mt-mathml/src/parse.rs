@@ -17,22 +17,19 @@ pub fn parse(xml: &str) -> Result<Math, ParseError> {
     if root.name != "math" {
         return Err(ParseError::Root(root.name));
     }
-    let style = match root.attr("display") {
-        Some("inline") => MathStyle::Text,
-        _ => MathStyle::Full,
-    };
+    let inline = root.attr("display") == Some("inline");
     let mut items = elements(&root)?;
     let body = match items.len() {
         0 => Node::Row(Row::new()),
         1 => items.pop().expect("one item"),
         _ => Node::Row(items),
     };
-    Ok(lift_style(body, style))
+    Ok(lift_style(body, inline))
 }
 
 /// Moves a lone style wrapper up to the equation, which is how a preset above full size is
 /// spelled in markup.
-fn lift_style(body: Node, style: MathStyle) -> Math {
+fn lift_style(body: Node, inline: bool) -> Math {
     match body {
         Node::Styled(styled) => {
             let Styled {
@@ -46,6 +43,7 @@ fn lift_style(body: Node, style: MathStyle) -> Math {
                 (Some(preset), None, None, None) => Math {
                     body,
                     style: preset,
+                    inline,
                 },
                 (inner, font, class, size) => Math {
                     body: Node::Styled(Box::new(Styled {
@@ -55,11 +53,16 @@ fn lift_style(body: Node, style: MathStyle) -> Math {
                         font,
                         class,
                     })),
-                    style,
+                    style: MathStyle::Full,
+                    inline,
                 },
             }
         }
-        other => Math { body: other, style },
+        other => Math {
+            body: other,
+            style: MathStyle::Full,
+            inline,
+        },
     }
 }
 

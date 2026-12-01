@@ -387,6 +387,23 @@ impl Editor {
         &self.math
     }
 
+    /// Whether the equation is placed inline in the host document rather than on a line of its
+    /// own.
+    pub fn inline(&self) -> bool {
+        self.math.inline
+    }
+
+    /// Set whether the equation is placed inline, as one undoable step. Returns whether the flag
+    /// changed.
+    pub fn set_inline(&mut self, inline: bool) -> bool {
+        if self.math.inline == inline {
+            return false;
+        }
+        self.push_undo();
+        self.math.inline = inline;
+        true
+    }
+
     pub fn cursor(&self) -> &Cursor {
         &self.cursor
     }
@@ -499,6 +516,7 @@ impl Editor {
         Some(Math {
             body: Node::row(row[start..end].to_vec()),
             style: self.math.style,
+            inline: self.math.inline,
         })
     }
 
@@ -2649,6 +2667,19 @@ mod tests {
             unreachable!()
         };
         assert_eq!(matrix.align, Side::Center, "the earlier step");
+    }
+
+    #[test]
+    fn the_placement_flag_is_one_undo_step() {
+        let mut editor = Editor::new();
+        assert!(!editor.inline(), "a new equation is a display equation");
+        assert!(editor.set_inline(true));
+        assert!(editor.inline());
+        assert!(!editor.set_inline(true), "the same value changes nothing");
+        assert!(editor.undo());
+        assert!(!editor.inline());
+        assert!(editor.redo());
+        assert!(editor.inline());
     }
 }
 
