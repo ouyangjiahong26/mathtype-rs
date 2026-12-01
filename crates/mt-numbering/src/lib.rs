@@ -57,6 +57,8 @@ const CHAPTER_COUNTER: &str = "MTChap";
 const SECTION_COUNTER: &str = "MTSec";
 /// The macrobutton wrapper that carries each number, as in the issue.
 const PLACE_MACRO: &str = "MTPlaceRef";
+/// The macrobutton that wraps a MathType equation section's counter resets.
+const EQUATION_SECTION_MACRO: &str = "MTEditEquationSection2";
 /// Prefix of the bookmark around each number; cross-references point at it. MathType names
 /// these `ZEqnNum` followed by six digits.
 pub const BOOKMARK_PREFIX: &str = "ZEqnNum";
@@ -927,6 +929,81 @@ fn break_count(xml: &str, kind: BreakKind) -> usize {
 pub fn break_count_in_xml(xml: &str, kind: BreakKind) -> usize {
     xml.matches(&format!(" SEQ {} \\r ", kind.counter()))
         .count()
+}
+
+/// What a numbering field's instruction text is, for callers that walk a live document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKind {
+    /// A visible equation number.
+    Number,
+    /// A chapter break's counter reset, with the value it sets.
+    ChapterBreak(usize),
+    /// A section break's counter reset, with the value it sets.
+    SectionBreak(usize),
+    /// MathType's equation section paragraph, which resets the chapter and section counters.
+    EquationSection,
+}
+
+/// The numbering field a host field code names, or `None` when it names something else.
+///
+/// A host hands a field's instruction text over as one string, so the spacing Word stores
+/// around and between the words is not significant. A visible number is a `SEQ MTEqn` that is
+/// neither the hidden index of the run markup (`\h`) nor a reset (`\r`), or the macrobutton
+/// that wraps it. MathType's equation section macro wraps counter resets, so it is recognised
+/// before the resets inside it.
+pub fn field_kind(code: &str) -> Option<FieldKind> {
+    if code.contains(EQUATION_SECTION_MACRO) {
+        return Some(FieldKind::EquationSection);
+    }
+    if code.contains(PLACE_MACRO) {
+        return Some(FieldKind::Number);
+    }
+    let tokens: Vec<&str> = code.split_whitespace().collect();
+    for (index, token) in tokens.iter().enumerate() {
+        if !token.eq_ignore_ascii_case("SEQ") {
+            continue;
+        }
+        let Some(counter) = tokens.get(index + 1) else {
+            continue;
+        };
+        let switches = &tokens[index + 2..];
+        let reset = switches
+            .iter()
+            .position(|switch| *switch == "\\r")
+            .and_then(|at| switches.get(at + 1))
+            .and_then(|value| value.parse::<usize>().ok());
+        if counter.eq_ignore_ascii_case(CHAPTER_COUNTER) {
+            return reset.map(FieldKind::ChapterBreak);
+        }
+        if counter.eq_ignore_ascii_case(SECTION_COUNTER) {
+            return reset.map(FieldKind::SectionBreak);
+        }
+        if counter.eq_ignore_ascii_case(EQN_COUNTER) {
+            if switches
+                .iter()
+                .any(|switch| *switch == "\\h" || *switch == "\\r")
+            {
+                return None;
+            }
+            return Some(FieldKind::Number);
+        }
+    }
+    None
+}
+
+/// The chapter and section a MathType equation section names.
+///
+/// [`equation_section_paragraph`] writes `Equation Chapter {chapter} Section {section}` into the
+/// macro's instruction text, so a live field code carries the same words.
+pub fn equation_section_numbers(code: &str) -> Option<(usize, usize)> {
+    let rest = code.split("Equation Chapter ").nth(1)?;
+    let mut words = rest.split_whitespace();
+    let chapter = words.next()?.parse().ok()?;
+    if words.next()? != "Section" {
+        return None;
+    }
+    let section = words.next()?.parse().ok()?;
+    Some((chapter, section))
 }
 
 /// The numbered equations of raw document XML: each with its document-order number and the

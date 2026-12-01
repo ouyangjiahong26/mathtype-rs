@@ -45,6 +45,7 @@
 
 ### 加载项
 
+- Word 功能区新增“浏览”组，按公式、公式编号、章节断点三类列出正文条目，选择条目即跳转并选中，每个菜单带上一个、下一个按文档顺序前后移动，到首尾回绕。公式取 Office Math 与嵌入式公式对象，编号取 `ZEqnNum` 书签并显示文档中的编号文本，断点取本侧复位段落与 MathType 公式节，浏览断点时打开隐藏文字显示。浏览是文档导航界面，不进三个加载项共用的命令面，WPS 与 LibreOffice 本期不提供（#198）
 - 三个加载项的命令面增加第 18 条「重设公式首选项…」，放在「文档」组，排在「批量转换…」之前。Word 用功能区菜单列出四个内置样式预设，WPS 用输入提示选择，LibreOffice 用列表对话框选择。命令调用 `format-equations` 的共享实现，结果另存为 `<名>-formatted.docx` 并打开，原文档不变，读不出的对象逐项记入提示（#188）
 - Windows 上安装 WPS 加载项后转换桥随登录自启：安装脚本在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `MathTypeRsBridge`，值指向安装时的 `mathtype-rs.exe` 并带 `--serve 8760`，卸载脚本删除它。加载项探活失败的提示按安装平台给出启动方式与查询命令：Linux 是 systemd 用户单元 `mathtype-rs-bridge.service` 与 `systemctl --user status`，Windows 是上面这条 Run 项。三个加载项的安装文档各补一节“转换桥怎么起来”，Word 加载项新增安装文档（#195）
 

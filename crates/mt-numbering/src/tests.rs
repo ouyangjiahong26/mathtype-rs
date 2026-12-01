@@ -942,3 +942,64 @@ fn a_document_without_a_style_table_still_takes_an_equation_section() {
         "no style table is invented"
     );
 }
+
+#[test]
+fn a_visible_number_is_told_from_the_resets_of_its_paragraph() {
+    for code in label_field_codes(NumberStyle::Plain)
+        .into_iter()
+        .chain(label_field_codes(NumberStyle::Chapter))
+        .chain(label_field_codes(NumberStyle::Section))
+        .chain(label_field_codes(NumberStyle::Paragraph))
+    {
+        if code.contains("SEQ MTEqn") && !code.contains("\\r") {
+            assert_eq!(field_kind(&code), Some(FieldKind::Number), "{code}");
+        }
+    }
+    assert_eq!(field_kind(" SEQ MTEqn \\h \\* MERGEFORMAT "), None);
+    assert_eq!(field_kind(" SEQ MTEqn \\r 0 \\* MERGEFORMAT "), None);
+    assert_eq!(
+        field_kind(" SEQ MTChap \\c \\* ARABIC "),
+        None,
+        "a chapter counter repeated inside a label is not a break"
+    );
+    assert_eq!(
+        field_kind(" MACROBUTTON MTPlaceRef \\* MERGEFORMAT "),
+        Some(FieldKind::Number)
+    );
+}
+
+#[test]
+fn break_fields_carry_the_value_they_reset_to() {
+    for code in break_field_codes(BreakKind::Chapter, 5) {
+        if code.contains("MTChap") {
+            assert_eq!(field_kind(&code), Some(FieldKind::ChapterBreak(5)));
+        } else {
+            assert_eq!(field_kind(&code), None, "the equation reset is not a break");
+        }
+    }
+    for code in break_field_codes(BreakKind::Section, 2) {
+        if code.contains("MTSec") {
+            assert_eq!(field_kind(&code), Some(FieldKind::SectionBreak(2)));
+        } else {
+            assert_eq!(field_kind(&code), None);
+        }
+    }
+    assert_eq!(
+        field_kind(" SEQ MTEqn \\* ARABIC "),
+        Some(FieldKind::Number)
+    );
+    assert_eq!(field_kind(" PAGE "), None);
+}
+
+#[test]
+fn an_equation_section_is_recognised_before_the_resets_inside_it() {
+    let code = " MACROBUTTON MTEditEquationSection2 Equation Chapter 3 Section 2 \
+                SEQ MTChap \\r 3 SEQ MTSec \\r 2 SEQ MTEqn \\r 0 ";
+    assert_eq!(field_kind(code), Some(FieldKind::EquationSection));
+    assert_eq!(equation_section_numbers(code), Some((3, 2)));
+    assert_eq!(
+        equation_section_numbers(" MACROBUTTON MTEditEquationSection2 "),
+        None,
+        "without the chapter and section there is nothing to show"
+    );
+}

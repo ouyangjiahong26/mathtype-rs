@@ -12,6 +12,7 @@ use windows::Win32::Foundation::{DISP_E_MEMBERNOTFOUND, DISP_E_UNKNOWNNAME, E_FA
 use windows::Win32::System::Com::CLSIDFromProgID;
 use windows::core::PCWSTR;
 
+use crate::browse::is_equation_prog_id;
 use crate::clipboard;
 use crate::com::{Object, Variant};
 use crate::word;
@@ -41,7 +42,7 @@ fn render_size(size: Option<f64>) -> f64 {
 pub type Outcome = Result<String, String>;
 
 /// Names the step that failed, for the message the user is shown.
-fn failed(operation: &'static str) -> impl Fn(windows::core::Error) -> String {
+pub(crate) fn failed(operation: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |error| format!("{operation}: {error}")
 }
 
@@ -1042,7 +1043,8 @@ fn bridge_answering() -> bool {
 
 /// The equation object the selection reaches: the first inline shape of the selection, or of the
 /// selection's paragraph when the selection holds none (a caret next to the object, as for a
-/// click on it). Only an equation class counts: ours or MathType's.
+/// click on it). Only an equation class counts, the same set the browse list uses: ours,
+/// MathType's, or the Equation Editor's.
 fn selected_equation_shape(application: &Object) -> Result<Object, String> {
     let selection =
         word::selection(application).map_err(failed("the selection could not be read"))?;
@@ -1067,7 +1069,7 @@ fn selected_equation_shape(application: &Object) -> Result<Object, String> {
         .get_object("OLEFormat")
         .and_then(|format| format.get_string("ProgID"))
         .map_err(failed("the object could not be read"))?;
-    if class == OBJECT_SERVER || class == "Equation.DSMT4" {
+    if is_equation_prog_id(&class) {
         Ok(candidate)
     } else {
         Err(format!("{class} is not an equation object"))

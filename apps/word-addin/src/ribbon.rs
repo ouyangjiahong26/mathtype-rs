@@ -8,6 +8,11 @@
 /// (ADR 0007): five groups, eighteen commands, in this order. The 公式编号设置 and 重设公式首选项
 /// commands are menus here, with the four numbering styles or the four style presets as their
 /// entries: Word's object model has no input box to ask with.
+///
+/// The 浏览 group is document navigation, not a command: it lists the document's own objects and
+/// selects them, so it is not part of the shared surface and only this host has it. Its three
+/// `dynamicMenu` controls ask `getContent="BrowseContent"` for their entries when opened; the
+/// generated entries call [`crate::browse::JUMP_CALLBACK`] and [`crate::browse::STEP_CALLBACK`].
 pub const CUSTOM_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui">
   <ribbon>
@@ -57,6 +62,20 @@ pub const CUSTOM_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
             <button id="btnNumberParagraph" label="按标题重排（paragraph）"
                     onAction="NumberingSettingsParagraph"/>
           </menu>
+        </group>
+        <group id="MathTypeRsBrowseGroup" label="浏览">
+          <dynamicMenu id="btnBrowseEquations" label="公式"
+                  getContent="BrowseContent"
+                  screentip="在文档的公式之间浏览"
+                  supertip="列出正文里的公式，选择条目即跳转并选中，或用上一个、下一个按文档顺序前后移动。"/>
+          <dynamicMenu id="btnBrowseNumbers" label="公式编号"
+                  getContent="BrowseContent"
+                  screentip="在文档的公式编号之间浏览"
+                  supertip="列出正文里的公式编号，编号按文档中显示的样子列出，选择条目即跳转并选中。"/>
+          <dynamicMenu id="btnBrowseBreaks" label="章节断点"
+                  getContent="BrowseContent"
+                  screentip="在文档的章节断点之间浏览"
+                  supertip="列出正文里的章断点与节断点，选择条目即跳转并选中，隐藏的断点随之显示。"/>
         </group>
         <group id="MathTypeRsEditGroup" label="编辑与转换">
           <button id="btnEditEquation" label="编辑公式"
@@ -143,6 +162,12 @@ pub mod dispid {
 
     /// `GetImage`, the one callback behind every button's `getImage`.
     pub const GET_IMAGE: i32 = 7;
+    /// `BrowseContent`, the one `getContent` behind the three browse menus.
+    pub const BROWSE_CONTENT: i32 = 8;
+    /// `BrowseJump`, what a generated entry's `onAction` calls.
+    pub const BROWSE_JUMP: i32 = 9;
+    /// `BrowseStep`, what a generated previous or next entry's `onAction` calls.
+    pub const BROWSE_STEP: i32 = 10;
 
     /// The member id of the ribbon or connection member `name`, if it is one.
     pub fn fixed(name: &str) -> Option<i32> {
@@ -154,7 +179,7 @@ pub mod dispid {
     }
 
     /// The fixed members of the object, by name.
-    const FIXED: [(&str, i32); 8] = [
+    const FIXED: [(&str, i32); 11] = [
         ("Object", DEFAULT),
         ("OnConnection", ON_CONNECTION),
         ("OnDisconnection", ON_DISCONNECTION),
@@ -163,6 +188,9 @@ pub mod dispid {
         ("OnBeginShutdown", ON_BEGIN_SHUTDOWN),
         ("GetCustomUI", GET_CUSTOM_UI),
         ("GetImage", GET_IMAGE),
+        ("BrowseContent", BROWSE_CONTENT),
+        ("BrowseJump", BROWSE_JUMP),
+        ("BrowseStep", BROWSE_STEP),
     ];
 }
 
@@ -207,7 +235,8 @@ mod tests {
         out
     }
 
-    /// The labels of each group's commands, in markup order.
+    /// The labels of each group's commands, in markup order. The 浏览 group is document
+    /// navigation, not a command, so it is left out of the shared surface.
     fn groups() -> Vec<(&'static str, Vec<&'static str>)> {
         let mut out = Vec::new();
         let mut rest = CUSTOM_UI;
@@ -222,7 +251,9 @@ mod tests {
                 .expect("a group is labelled");
             let close = rest.find("</group>").expect("a group closes");
             let body = &rest[open_end..close];
-            out.push((group, commands(body)));
+            if group != "浏览" {
+                out.push((group, commands(body)));
+            }
             rest = &rest[close..];
         }
         out
@@ -254,6 +285,51 @@ mod tests {
                 ("服务", vec!["检查转换服务"]),
             ]
         );
+    }
+
+    #[test]
+    fn the_browse_group_lists_the_three_navigable_objects() {
+        // Navigation, not a command: the group sits between 编号 and 编辑与转换 and holds no
+        // buttons of its own, only the three menus whose content the host asks for.
+        let start = CUSTOM_UI
+            .find("<group id=\"MathTypeRsBrowseGroup\"")
+            .expect("the browse group");
+        let numbering = CUSTOM_UI
+            .find("<group id=\"MathTypeRsNumberingGroup\"")
+            .expect("the numbering group");
+        let editing = CUSTOM_UI
+            .find("<group id=\"MathTypeRsEditGroup\"")
+            .expect("the edit group");
+        assert!(numbering < start && start < editing);
+        let end = start
+            + CUSTOM_UI[start..]
+                .find("</group>")
+                .expect("the group closes");
+        let body = &CUSTOM_UI[start..end];
+        let tags: Vec<&str> = body
+            .split("<dynamicMenu")
+            .skip(1)
+            .map(|rest| rest.split('>').next().expect("a menu tag ends"))
+            .collect();
+        let labels: Vec<&str> = tags
+            .iter()
+            .map(|tag| {
+                tag.split("label=\"")
+                    .nth(1)
+                    .and_then(|rest| rest.split('"').next())
+                    .expect("a menu is labelled")
+            })
+            .collect();
+        assert_eq!(labels, ["公式", "公式编号", "章节断点"]);
+        for tag in tags {
+            assert!(tag.contains("getContent=\"BrowseContent\""), "{tag}");
+        }
+        for callback in ["BrowseContent", "BrowseJump", "BrowseStep"] {
+            assert!(
+                super::dispid::fixed(callback).is_some(),
+                "{callback} answers no member id"
+            );
+        }
     }
 
     #[test]
