@@ -2,17 +2,10 @@
 //!
 //! A stream's preferences ([`mt_mtef::Preferences`]) hold a typesize table, a spacing table and
 //! one style slot per MathType typeface. The overlap with a preset is the sizes, the style slots
-//! and two entries of the 30-entry spacing table: `parmLINESPACE` (index 0) is
-//! [`mt_layout::Spacing::line_spacing`] and `parmMATRIXROW` (index 1) is
-//! [`mt_layout::Spacing::matrix_row_spacing`]. Both are percentages of the full size, which is
-//! the engine's em times 100.
-//!
-//! The other 28 entries are not bridged. Index 2 (the matrix column distance, 100%) and index 12
-//! (the fraction rule thickness, 0.5 pt) have no engine counterpart that agrees with them: the
-//! engine's `matrix-col-gap` is 0.5 em and its `frac-rule-thickness` is 0.04 em, which is 0.48 pt
-//! at 12 pt. Bridging them would change the canvas of every stream or break the round trip, so
-//! they keep the stream's own values in both directions, as do the entries whose meaning is not
-//! confirmed. [`merge_preferences`] carries them over when a stream is edited.
+//! and all 30 entries of the spacing table, in stream order. An entry is a percentage of the full
+//! typesize, except entries 16, 17 and 22 (operator spacing, non-operator spacing and radical
+//! width), which are percentages of their normal value. The preset stores the same percentages,
+//! so [`to_preferences`] and [`from_preferences`] convert units only.
 //!
 //! Style slots can only name one of the four fonts the named styles use (Times New Roman,
 //! Symbol, Courier New, MT Extra) plus bold and italic bits. The stream also defines a CJK
@@ -27,11 +20,6 @@ use mt_layout::{LayoutStyle, Spacing, StyleFonts};
 use mt_mtef::{Dimension, Preferences, StyleDef, Unit};
 
 use crate::{PresetSizes, StylePreset, number};
-
-/// Index of `parmLINESPACE` in the stream's spacing table.
-const LINE_SPACE: usize = 0;
-/// Index of `parmMATRIXROW` in the stream's spacing table.
-const MATRIX_ROW_SPACE: usize = 1;
 
 /// The layout style a stream's typesize table describes: its full size and the ratios of the sub,
 /// subsub and symbol entries. The spacing table and the font slots stay the engine defaults, so a
@@ -85,9 +73,9 @@ fn entry_unit(preferences: &Preferences, index: usize) -> Unit {
 ///
 /// The typesize table's full, script, script-script and symbol entries become the preset's, the
 /// symbol size being the full size times the factor the preview draws a large operator at; the
-/// style slots follow the preset's seven functional styles in typeface order; the line spacing
-/// and the matrix row spacing become the first two spacing entries, in percent; everything the
-/// preset does not model keeps [`mt_mtef::default_preferences`].
+/// style slots follow the preset's seven functional styles in typeface order; all 30 spacing
+/// entries become the preset's, in percent and in stream order; everything the preset does not
+/// model keeps [`mt_mtef::default_preferences`].
 ///
 /// A stream holding Greek letters declares the Symbol definition in both Greek slots, because
 /// the character records carry Symbol positions. Reading such a stream back therefore imports
@@ -140,13 +128,10 @@ pub fn to_preferences(preset: &StylePreset) -> Preferences {
             style,
         };
     }
-    for (index, em) in [
-        (LINE_SPACE, preset.spaces.line_spacing),
-        (MATRIX_ROW_SPACE, preset.spaces.matrix_row_spacing),
-    ] {
+    for (index, key) in Spacing::mtef_keys().iter().enumerate() {
         preferences.spaces[index] = Dimension {
             unit: Unit::Percent,
-            value: number(percent_text(em)),
+            value: number(preset.spaces.get(key).unwrap_or(0.0)),
         };
     }
     preferences
@@ -155,10 +140,9 @@ pub fn to_preferences(preset: &StylePreset) -> Preferences {
 /// `stream` with the edits of `preset` laid over it.
 ///
 /// The edit is what separates `preset` from the preset `stream` itself describes: every size,
-/// style slot and bridged spacing where the two differ is written into a copy of `stream`, and
-/// everything else stays as the stream has it, whether the preset models it or not. A stream's
-/// table therefore survives an edit of one value, including entries the preset cannot express,
-/// its units and the style slots that point at fonts a preset has no name for.
+/// style slot and spacing entry where the two differ is written into a copy of `stream`, and
+/// everything else stays as the stream has it, including the units it wrote an unchanged entry
+/// in and the style slots that point at fonts a preset has no name for.
 pub fn merge_preferences(stream: &Preferences, preset: &StylePreset) -> Preferences {
     let before = to_preferences(&from_preferences(stream));
     let after = to_preferences(preset);
@@ -183,36 +167,62 @@ fn overlay<T: Clone + PartialEq>(table: &mut Vec<T>, before: &[T], after: &[T]) 
     }
 }
 
-/// The spacing in em a percent entry, or any other unit read against `full`, stands for.
-fn space_em(entry: Option<&Dimension>, full: f64) -> Option<f64> {
+/// The percentage of `full` a distance spacing entry stands for, whatever unit it was written in.
+///
+/// Entries that do not parse, are not finite, are negative or would read as 1000 points or more
+/// return `None`, as do entries in an unknown unit.
+fn space_percent(entry: Option<&Dimension>, full: f64) -> Option<f64> {
     let entry = entry?;
-    match entry.unit {
-        Unit::Percent => {
-            let value: f64 = entry.value.parse().ok()?;
-            (value.is_finite() && value >= 0.0 && value / 100.0 * full < 1000.0)
-                .then_some(value / 100.0)
-        }
-        _ => points_of(entry, Some(full)).map(|points| points / full),
+    let value: f64 = entry.value.parse().ok()?;
+    if !value.is_finite() || value < 0.0 {
+        return None;
     }
+    let points = match entry.unit {
+        Unit::Percent => value / 100.0 * full,
+        _ => points_of(entry, Some(full))?,
+    };
+    // Round the division noise a unit conversion leaves, so a factory value written as "35"
+    // reads back as 35 rather than 34.99999999999999.
+    (points < 1000.0).then_some(((points / full * 100.0) * 1e6).round() / 1e6)
 }
 
-/// An em value as a percentage, without the noise a product like `0.07 * 100.0` carries.
-fn percent_text(em: f64) -> f64 {
-    (em * 100.0 * 1e6).round() / 1e6
+/// The factor a percentage-of-normal entry carries.
+///
+/// MathType writes these entries only as percentages, so any other unit is unreadable and the
+/// engine keeps its own value rather than reading the distance as a share of the full typesize.
+fn space_factor(entry: Option<&Dimension>) -> Option<f64> {
+    let entry = entry?;
+    if entry.unit != Unit::Percent {
+        return None;
+    }
+    let value: f64 = entry.value.parse().ok()?;
+    (value.is_finite() && (0.0..1e6).contains(&value)).then_some(value)
 }
 
 /// The preset a stream's preferences describe.
 ///
-/// The name is [`StylePreset::default`]'s, since a stream carries none; sizes convert from
-/// whatever unit they were written in, with percent entries read against the full size; the
-/// symbol size stays the engine's large-operator factor, which a preset has no field for; style
-/// slots past the seven functional ones (user styles, MT Extra) are ignored; the line spacing and
-/// the matrix row spacing come from the first two spacing entries, any other spacing stays the
-/// engine's.
+/// The name is [`StylePreset::default`]'s, since a stream carries none; sizes and the distance
+/// spacing entries convert from whatever unit they were written in, with percent entries read
+/// against the full size; the three percentage-of-normal entries (operator spacing, non-operator
+/// spacing and radical width) read only percentages; the symbol size stays the engine's
+/// large-operator factor, which a preset has no field for; style slots past the seven functional
+/// ones (user styles, MT Extra) are ignored; an entry that does not read keeps the engine's
+/// value.
 pub fn from_preferences(preferences: &Preferences) -> StylePreset {
     let default = StylePreset::default();
     let full = dimension(&preferences.sizes.first(), None).unwrap_or(default.sizes.full);
     let slot = |index: usize| preferences.styles.get(index).copied();
+    let mut spaces = default.spaces;
+    for (index, key) in Spacing::mtef_keys().iter().enumerate() {
+        let value = if matches!(index, 16 | 17 | 22) {
+            space_factor(preferences.spaces.get(index))
+        } else {
+            space_percent(preferences.spaces.get(index), full)
+        };
+        if let Some(value) = value {
+            spaces.set(key, value);
+        }
+    }
     StylePreset {
         name: "导入的预设".to_owned(),
         sizes: PresetSizes {
@@ -228,13 +238,7 @@ pub fn from_preferences(preferences: &Preferences) -> StylePreset {
             user2: percent_of(preferences, 6, full).unwrap_or(150.0),
             step: 1.0,
         },
-        spaces: Spacing {
-            line_spacing: space_em(preferences.spaces.get(LINE_SPACE), full)
-                .unwrap_or(default.spaces.line_spacing),
-            matrix_row_spacing: space_em(preferences.spaces.get(MATRIX_ROW_SPACE), full)
-                .unwrap_or(default.spaces.matrix_row_spacing),
-            ..default.spaces
-        },
+        spaces,
         styles: StyleFonts {
             text: font_of(slot(0), Font::Upright),
             function: font_of(slot(1), Font::Upright),
@@ -590,22 +594,51 @@ mod tests {
     }
 
     #[test]
-    fn the_line_and_matrix_row_spacing_travel_as_percentages() {
+    fn every_spacing_entry_travels_in_stream_order() {
         let mut preset = expressible();
-        preset.spaces.line_spacing = 2.07;
+        preset.spaces.line_spacing = 207.0;
         preset.spaces.matrix_row_spacing = 0.0;
+        preset.spaces.non_operator_spacing = 80.0;
+        preset.spaces.radical_width = 125.0;
         let preferences = to_preferences(&preset);
-        assert_eq!(
-            preferences.spaces[0],
-            Dimension {
-                unit: Unit::Percent,
-                value: "207".to_owned()
-            }
-        );
-        assert_eq!(preferences.spaces[1].value, "0");
+        for (index, key) in Spacing::mtef_keys().iter().enumerate() {
+            assert_eq!(
+                preferences.spaces[index],
+                Dimension {
+                    unit: Unit::Percent,
+                    value: number(preset.spaces.get(key).unwrap()),
+                },
+                "{key}"
+            );
+        }
         let back = from_preferences(&preferences);
-        assert_eq!(back.spaces.line_spacing, 2.07);
+        assert_eq!(back.spaces.line_spacing, 207.0);
         assert_eq!(back.spaces.matrix_row_spacing, 0.0);
+        assert_eq!(back.spaces.non_operator_spacing, 80.0);
+        assert_eq!(back.spaces.radical_width, 125.0);
+    }
+
+    #[test]
+    fn the_normal_percentage_entries_read_only_percentages() {
+        let mut preferences = mt_mtef::default_preferences();
+        preferences.spaces[17] = Dimension {
+            unit: Unit::Percent,
+            value: "80".to_owned(),
+        };
+        assert_eq!(
+            from_preferences(&preferences).spaces.non_operator_spacing,
+            80.0
+        );
+        // A distance written for a percentage-of-normal entry is unreadable and keeps the
+        // engine's default rather than being read as a share of the full typesize.
+        preferences.spaces[17] = Dimension {
+            unit: Unit::Points,
+            value: "2".to_owned(),
+        };
+        assert_eq!(
+            from_preferences(&preferences).spaces.non_operator_spacing,
+            100.0
+        );
     }
 
     #[test]
@@ -626,8 +659,8 @@ mod tests {
             value: "0.5".to_owned(),
         };
         let preset = from_preferences(&preferences);
-        assert!((preset.spaces.line_spacing - 1.5).abs() < 1e-12);
-        assert!((preset.spaces.matrix_row_spacing - 3.0).abs() < 1e-12);
+        assert!((preset.spaces.line_spacing - 150.0).abs() < 1e-12);
+        assert!((preset.spaces.matrix_row_spacing - 300.0).abs() < 1e-12);
     }
 
     #[test]
@@ -645,19 +678,23 @@ mod tests {
     }
 
     #[test]
-    fn the_other_spacing_entries_stay_the_stream_s_through_a_merge() {
+    fn a_merge_writes_only_the_spacing_entries_that_changed() {
         let mut stream = to_preferences(&expressible());
-        for (index, entry) in stream.spaces.iter_mut().enumerate().skip(2) {
+        for (index, entry) in stream.spaces.iter_mut().enumerate() {
             entry.value = format!("{}", 3 + index);
         }
-        stream.spaces[0].value = "120".to_owned();
         let mut preset = from_preferences(&stream);
-        assert_eq!(preset.spaces.line_spacing, 1.2);
-        preset.spaces.line_spacing = 2.0;
-        preset.spaces.thin_kern = 0.9;
+        assert_eq!(preset.spaces.line_spacing, 3.0);
+        preset.spaces.line_spacing = 200.0;
+        preset.spaces.non_operator_spacing = 90.0;
         let merged = merge_preferences(&stream, &preset);
         assert_eq!(merged.spaces[0].value, "200");
-        assert_eq!(merged.spaces[1..], stream.spaces[1..]);
+        assert_eq!(merged.spaces[17].value, "90");
+        for index in 1..stream.spaces.len() {
+            if index != 17 {
+                assert_eq!(merged.spaces[index], stream.spaces[index], "entry {index}");
+            }
+        }
         assert_eq!(merged.sizes, stream.sizes);
         assert_eq!(merged.styles, stream.styles);
     }
@@ -701,7 +738,7 @@ mod tests {
         let mut stream = mt_mtef::default_preferences();
         stream.spaces.truncate(1);
         let mut preset = from_preferences(&stream);
-        preset.spaces.matrix_row_spacing = 2.5;
+        preset.spaces.matrix_row_spacing = 250.0;
         let merged = merge_preferences(&stream, &preset);
         assert_eq!(merged.spaces.len(), 2);
         assert_eq!(merged.spaces[1].value, "250");

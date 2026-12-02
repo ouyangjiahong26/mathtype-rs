@@ -6,8 +6,8 @@ use mt_core::{
     Size, Space, Sqrt, StyleRef, Styled, VerticalAlign,
 };
 use mt_layout::{
-    ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, PieceFace, constants as c,
-    layout, math_base,
+    ApproxMetrics, Box as LBox, FontMetrics, GlyphVariant, LayoutStyle, PieceFace, Spacing,
+    constants as c, layout, math_base,
 };
 
 /// A laid-out glyph, flattened out of the box tree for assertions.
@@ -40,6 +40,16 @@ fn style() -> LayoutStyle {
 
 fn float(value: f64) -> f64 {
     value * 10.0
+}
+
+/// `value` percent of the test style's ten point full typesize.
+fn pct(value: f64) -> f64 {
+    value / 100.0 * 10.0
+}
+
+/// The factory spacing table the ten point test style lays out with.
+fn spacing() -> mt_layout::Spacing {
+    mt_layout::Spacing::default()
 }
 
 /// The script size at the test style's ten point full size, from MathType's 7/12 ratio.
@@ -248,42 +258,69 @@ fn frac_of(numerator: Node, denominator: Node) -> Node {
 
 #[test]
 fn fraction_rule_thickness_gaps_and_axis() {
+    let spacing = spacing();
     let boxes = lay(frac_of(Node::variable('a'), Node::variable('b')));
     let rules = rules(&boxes);
     assert_eq!(rules.len(), 1, "a barred fraction draws exactly one rule");
     let rule = rules[0];
     assert!(!rule.dashed);
+    // The arguments keep the surrounding size, so both are 5 points wide; the rule overhangs
+    // them by the factory 8% of the full typesize on each side.
     close(rule.x, 0.0);
-    // The arguments keep the surrounding size, so both are 5 points wide.
-    close(rule.width, 5.0);
-    close(rule.height, c::FRAC_RULE_THICKNESS * 10.0 / 2.0);
-    close(rule.depth, c::FRAC_RULE_THICKNESS * 10.0 / 2.0);
-    close(rule.height + rule.depth, 0.4);
+    close(rule.width, 5.0 + 2.0 * pct(spacing.fraction_bar_overhang));
+    close(rule.height, pct(spacing.fraction_bar_thickness) / 2.0);
+    close(rule.depth, pct(spacing.fraction_bar_thickness) / 2.0);
+    close(
+        rule.height + rule.depth,
+        pct(spacing.fraction_bar_thickness),
+    );
     // The rule sits on the math axis, which ApproxMetrics puts 0.25 em above the baseline.
     close(rule.y, -float(0.25));
 
     let numerator = glyph(&boxes, 'a');
     let denominator = glyph(&boxes, 'b');
     close(
-        numerator.y + 0.0,
-        rule.y - rule.height - c::FRAC_RULE_GAP * 10.0,
+        numerator.y,
+        rule.y - rule.height - pct(spacing.numerator_height),
     );
     close(
-        denominator.y - 0.45 * 10.0,
-        rule.y + rule.depth + c::FRAC_RULE_GAP * 10.0,
+        denominator.y,
+        rule.y + rule.depth + pct(spacing.denominator_depth),
     );
-    // Both sides are centred on the widest of the two, and the extents mirror around the axis.
-    close(numerator.x, 0.0);
-    close(denominator.x, 0.0);
-    close(boxes.width(), 5.0);
+    // Both sides are centred inside the overhanging rule.
+    close(numerator.x, pct(spacing.fraction_bar_overhang));
+    close(denominator.x, pct(spacing.fraction_bar_overhang));
+    close(
+        boxes.width(),
+        5.0 + 2.0 * pct(spacing.fraction_bar_overhang),
+    );
     close(
         boxes.height(),
-        float(0.25) + 0.2 + c::FRAC_RULE_GAP * 10.0 + 0.45 * 10.0,
+        float(0.25)
+            + pct(spacing.fraction_bar_thickness) / 2.0
+            + pct(spacing.numerator_height)
+            + 0.45 * 10.0,
     );
     close(
         boxes.depth(),
-        -float(0.25) + 0.2 + c::FRAC_RULE_GAP * 10.0 + 0.45 * 10.0,
+        -float(0.25) + pct(spacing.fraction_bar_thickness) / 2.0 + pct(spacing.denominator_depth),
     );
+}
+
+#[test]
+fn a_small_fraction_uses_the_sub_fraction_bar_thickness() {
+    let mut frac = Frac::new(Node::variable('a'), Node::variable('b'));
+    frac.small = true;
+    let mut style = style();
+    style.spacing.sub_fraction_bar_thickness = 20.0;
+    style.spacing.fraction_bar_thickness = 50.0;
+    let boxes = layout(
+        &Math::new(Node::Frac(Box::new(frac))),
+        &ApproxMetrics,
+        &style,
+    );
+    let rule = rules(&boxes).into_iter().next().expect("a rule");
+    close(rule.height + rule.depth, 2.0);
 }
 
 #[test]
@@ -310,10 +347,10 @@ fn unbarred_and_linear_fractions_keep_their_arguments() {
     );
     let numerator = glyph(&boxes, 'a');
     let denominator = glyph(&boxes, 'b');
-    // No rule, so the two arguments keep the no-bar gap on both sides of the axis.
+    // No rule, so the two arguments keep one fraction gap on each side of the axis.
     close(
         (denominator.y - 0.45 * 10.0) - (numerator.y + 0.0),
-        2.0 * c::FRAC_NOBAR_GAP * 10.0,
+        2.0 * pct(spacing().fraction_gap),
     );
 
     let mut linear = Frac::new(Node::variable('a'), Node::variable('b'));
@@ -324,7 +361,7 @@ fn unbarred_and_linear_fractions_keep_their_arguments() {
     assert_eq!(glyph(&boxes, '/').y, 0.0);
     close(
         boxes.width(),
-        5.0 + c::FRAC_SLASH_KERN * 10.0 + 5.0 + c::FRAC_SLASH_KERN * 10.0 + 5.0,
+        5.0 + pct(spacing().fraction_gap) + 5.0 + pct(spacing().fraction_gap) + 5.0,
     );
 }
 
@@ -339,7 +376,7 @@ fn slash_frac_of(numerator: Node, denominator: Node) -> Node {
 fn slash_fraction_places_the_slash_between_its_arguments() {
     let metrics = ApproxMetrics;
     let width = |glyph: Glyph| metrics.advance(glyph.ch, glyph.font) * glyph.size;
-    let kern = c::FRAC_SLASH_KERN * 10.0;
+    let kern = pct(spacing().fraction_gap);
 
     // At the start of a line the fraction's origin is 0, so the slash must sit one kern after
     // the numerator and the denominator one kern after the slash.
@@ -349,9 +386,9 @@ fn slash_fraction_places_the_slash_between_its_arguments() {
     close(slash.x, a.x + width(a) + kern);
     close(b.x, slash.x + width(slash) + kern);
     // The stacked-slash shift still applies vertically.
-    close(a.y, -c::FRAC_SLASH_SHIFT * 10.0);
+    close(a.y, -pct(spacing().frac_slash_shift));
     close(slash.y, 0.0);
-    close(b.y, c::FRAC_SLASH_SHIFT * 10.0);
+    close(b.y, pct(spacing().frac_slash_shift));
 
     // Nested after a sibling: everything is offset by the fraction's origin, the slash included.
     let boxes = lay(Node::row([
@@ -384,7 +421,7 @@ fn fraction_grows_when_the_numerator_carries_limits() {
 
     let growth = (raised.height() + raised.depth()) - (plain.height() + plain.depth());
     // The numerator is an integral at full size with a script-level limit above it.
-    close(growth, 11.625);
+    close(growth, 12.625);
     assert!(growth > 0.0);
 }
 
@@ -409,14 +446,17 @@ fn empty_slots_get_a_dashed_placeholder() {
     assert!(placeholder.width > 0.0);
     close(placeholder.height, c::EMPTY_SLOT_HEIGHT * 10.0);
     close(placeholder.depth, c::EMPTY_SLOT_DEPTH * 10.0);
-    // The slot's bottom edge keeps the same gap from the rule as a real argument would.
+    // The slot's bottom edge keeps the numerator height from the rule, as a real argument would.
     close(
-        placeholder.y + placeholder.depth + c::FRAC_RULE_GAP * 10.0,
+        placeholder.y + placeholder.depth + pct(spacing().numerator_height),
         bar.y - bar.depth,
     );
-    // The denominator's two glyphs are wider, so they set the width of the fraction.
-    close(boxes.width(), 10.0);
-    close(bar.width, 10.0);
+    // The denominator's two glyphs are wider, so they set the content width; the rule overhangs.
+    close(
+        boxes.width(),
+        10.0 + 2.0 * pct(spacing().fraction_bar_overhang),
+    );
+    close(bar.width, 10.0 + 2.0 * pct(spacing().fraction_bar_overhang));
 }
 
 // -------------------------------------------------------------------------------------------
@@ -435,7 +475,7 @@ fn script_glyphs_use_the_script_scale() {
     close(glyph(&boxes, '2').size, script_size());
     // Both scripts start the same distance after the base.
     close(glyph(&boxes, 'i').x, glyph(&boxes, '2').x);
-    close(glyph(&boxes, 'i').x, 5.0 + c::SCRIPT_KERN * 10.0);
+    close(glyph(&boxes, 'i').x, 5.0 + pct(spacing().script_kern));
 }
 
 #[test]
@@ -445,22 +485,128 @@ fn a_superscript_uses_the_standard_raise() {
         None,
         Some(Node::variable('2')),
     ))));
-    // Half the reference height plus SCRIPT_OFFSET, whatever the base's own extents.
+    // The superscript's ink bottom sits the factory superscript height above the baseline.
     close(
         glyph(&raised, '2').y,
-        -(c::SCRIPT_REFERENCE_HEIGHT * 10.0 / 2.0 + c::SCRIPT_OFFSET * 10.0),
+        -pct(spacing().superscript_height)
+            - ApproxMetrics.depth('2', Font::Upright) * script_size(),
     );
-    close(glyph(&raised, '2').y, -3.75);
+    close(glyph(&raised, '2').y, -4.5);
 
     let lowered = lay(Node::Scripts(Box::new(Scripts::attach(
         Node::variable('x'),
         Some(Node::variable('i')),
         None,
     ))));
-    // The subscript drops below the base depth by SUBSCRIPT_OFFSET.
-    close(glyph(&lowered, 'i').y, 0.0 + c::SUBSCRIPT_OFFSET * 10.0);
-    close(lowered.depth(), c::SUBSCRIPT_OFFSET * 10.0 + 0.0);
+    // The subscript's ink bottom sits the factory subscript depth below the baseline.
+    close(glyph(&lowered, 'i').y, pct(spacing().subscript_depth));
+    close(lowered.depth(), pct(spacing().subscript_depth));
     close(lowered.height(), float(0.45));
+}
+
+#[test]
+fn spacing_percentages_use_the_full_typesize_at_every_level() {
+    let inner = Node::Scripts(Box::new(Scripts::attach(
+        Node::variable('n'),
+        None,
+        Some(Node::variable('m')),
+    )));
+    let boxes = lay(Node::Scripts(Box::new(Scripts::attach(
+        Node::variable('x'),
+        None,
+        Some(inner),
+    ))));
+    // Both superscripts take 45% of the ten point full size, not 45% of the script size the
+    // inner one is set at. Neither letter has a descender, so both ink bottoms sit exactly 4.5
+    // points above their own base.
+    close(glyph(&boxes, 'm').y, -9.0);
+}
+
+#[test]
+fn a_multi_line_limit_uses_the_limit_line_spacing() {
+    let mut style = style();
+    style.spacing.limit_line_spacing = 200.0;
+    let math = Math::new(Node::Limits(Box::new(Limits {
+        base: Node::variable('x'),
+        over: Some(line_stack(
+            MatrixKind::Pile,
+            vec![vec![Node::variable('a')], vec![Node::variable('m')]],
+        )),
+        under: None,
+        align: Side::Center,
+    })));
+    let boxes = layout(&math, &ApproxMetrics, &style);
+    close(glyph(&boxes, 'm').y - glyph(&boxes, 'a').y, 20.0);
+}
+
+#[test]
+fn the_character_width_widens_every_character() {
+    let plain = lay(Node::row([Node::variable('a'), Node::variable('b')]));
+    let mut style = style();
+    style.spacing.character_width = 10.0;
+    let wide = layout(
+        &Math::new(Node::row([Node::variable('a'), Node::variable('b')])),
+        &ApproxMetrics,
+        &style,
+    );
+    close(wide.width(), plain.width() + 2.0);
+}
+
+#[test]
+fn a_prime_sits_at_the_prime_height() {
+    let boxes = lay(Node::symbol('\u{2032}', Class::Ord));
+    let prime = glyph(&boxes, '\u{2032}');
+    close(prime.y, -pct(spacing().prime_height));
+    close(
+        boxes.height(),
+        pct(spacing().prime_height) + prime.size * 0.6,
+    );
+    close(boxes.depth(), 0.0);
+}
+
+#[test]
+fn the_subsup_gap_keeps_the_scripts_apart() {
+    let node = Node::Scripts(Box::new(Scripts::attach(
+        Node::variable('x'),
+        Some(Node::variable('i')),
+        Some(Node::variable('2')),
+    )));
+    let plain = lay(node.clone());
+    let mut style = style();
+    style.spacing.subsup_gap = 500.0;
+    let wide = layout(&Math::new(node), &ApproxMetrics, &style);
+    assert!(
+        glyph(&wide, '2').y < glyph(&plain, '2').y - 40.0,
+        "a 50 point gap must raise the superscript clear of the subscript"
+    );
+}
+
+#[test]
+fn the_non_operator_factor_scales_the_thin_class() {
+    let math = Math::new(Node::row([
+        Node::variable('a'),
+        Node::symbol(',', Class::Punct),
+        Node::variable('b'),
+    ]));
+    let mut style = style();
+    style.spacing.non_operator_spacing = 50.0;
+    let boxes = layout(&math, &ApproxMetrics, &style);
+    close_all(&kerns(&boxes), &[c::THIN_KERN * 0.5 * 10.0]);
+}
+
+#[test]
+fn the_radical_width_factor_scales_the_sign() {
+    let node = Node::Sqrt(Box::new(Sqrt::square(Node::variable('x'))));
+    let plain = lay(node.clone());
+    let mut style = style();
+    style.spacing.radical_width = 200.0;
+    let wide = layout(&Math::new(node), &ApproxMetrics, &style);
+    let kern = pct(spacing().radical_gap_horizontal);
+    close(
+        glyph(&wide, 'x').x - kern,
+        2.0 * (glyph(&plain, 'x').x - kern),
+    );
+    close(glyph(&wide, '\u{221A}').xscale, 2.0);
 }
 
 #[test]
@@ -515,8 +661,8 @@ fn a_superscript_on_a_tall_base_clears_its_top() {
             -plain.height()
         );
         assert!(
-            gap <= c::SCRIPT_MIN_GAP * 10.0 + 1e-9,
-            "the {gap} clearance above the base top is wider than SCRIPT_MIN_GAP"
+            gap <= pct(spacing().minimum_gap) + 1e-9,
+            "the {gap} clearance above the base top is wider than the minimum gap"
         );
     }
 }
@@ -530,11 +676,8 @@ fn a_tall_base_keeps_its_subscript_where_it_was() {
         Some(Node::variable('i')),
         Some(Node::variable('2')),
     ))));
-    // The subscript still hangs below the base depth by SUBSCRIPT_OFFSET.
-    close(
-        glyph(&boxes, 'i').y,
-        plain.depth() + c::SUBSCRIPT_OFFSET * 10.0,
-    );
+    // A base deeper than the subscript depth carries the subscript with it.
+    close(glyph(&boxes, 'i').y, plain.depth());
     // The superscript still clears the base's top with the subscript beside it.
     let two = glyph(&boxes, '2');
     let bottom = two.y + ApproxMetrics.depth('2', Font::Upright) * two.size;
@@ -559,11 +702,8 @@ fn a_superscript_on_an_ordinary_base_keeps_the_standard_raise() {
         None,
         Some(Node::variable('2')),
     ))));
-    close(
-        glyph(&boxes, '2').y,
-        -(c::SCRIPT_REFERENCE_HEIGHT * 10.0 / 2.0 + c::SCRIPT_OFFSET * 10.0),
-    );
-    close(glyph(&boxes, '2').y, -3.75);
+    close(glyph(&boxes, '2').y, -pct(spacing().superscript_height));
+    close(glyph(&boxes, '2').y, -4.5);
 }
 
 #[test]
@@ -668,7 +808,7 @@ fn a_superscript_clears_the_base_italic_correction() {
         &OverhangingCapital,
     );
     let advance = 0.7 * 10.0;
-    let kern = c::SCRIPT_KERN * 10.0;
+    let kern = pct(spacing().script_kern);
     close(glyph(&boxes, '2').x, advance + 0.06 * 10.0 + kern);
     close(glyph(&boxes, 'j').x, advance + kern);
 }
@@ -686,7 +826,7 @@ fn a_subscript_alone_keeps_the_base_advance() {
         ))),
         &OverhangingCapital,
     );
-    let kern = c::SCRIPT_KERN * 10.0;
+    let kern = pct(spacing().script_kern);
     close(glyph(&boxes, 'j').x, 0.7 * 10.0 + kern);
     close(
         boxes.width(),
@@ -705,11 +845,14 @@ fn a_negative_correction_does_not_pull_the_superscript_back() {
         ))),
         &OverhangingCapital,
     );
-    close(glyph(&boxes, '2').x, 0.7 * 10.0 + c::SCRIPT_KERN * 10.0);
+    close(
+        glyph(&boxes, '2').x,
+        0.7 * 10.0 + pct(spacing().script_kern),
+    );
     close(
         boxes.width(),
         0.7 * 10.0
-            + c::SCRIPT_KERN * 10.0
+            + pct(spacing().script_kern)
             + ApproxMetrics.advance('2', Font::Upright) * script_size(),
     );
 }
@@ -730,7 +873,7 @@ fn an_italic_correction_widens_the_scripted_box() {
         boxes.width(),
         plain.width()
             + 0.06 * 10.0
-            + c::SCRIPT_KERN * 10.0
+            + pct(spacing().script_kern)
             + ApproxMetrics.advance('2', Font::Upright) * script_size(),
     );
 }
@@ -880,7 +1023,10 @@ fn punctuation_after_inner_and_close_atoms() {
     // The pair keeps its two inside spaces, and the comma still hugs the closing delimiter.
     close_all(
         &kerns(&close_atom),
-        &[c::DELIMITER_SPACE * 10.0, c::DELIMITER_SPACE * 10.0],
+        &[
+            pct(spacing().horizontal_fence_gap),
+            pct(spacing().horizontal_fence_gap),
+        ],
     );
     let paren = glyph(&close_atom, ')');
     let comma = glyph(&close_atom, ',');
@@ -975,7 +1121,7 @@ fn the_zero_width_space_takes_no_room_and_the_point_space_takes_one_point() {
 fn quarter_em_kerns(boxes: &LBox) -> usize {
     kerns(boxes)
         .iter()
-        .filter(|kern| (**kern - c::CJK_LATIN_KERN * 10.0).abs() < 1e-9)
+        .filter(|kern| (**kern - pct(spacing().cjk_latin_kern)).abs() < 1e-9)
         .count()
 }
 
@@ -996,8 +1142,8 @@ fn chinese_and_latin_get_a_quarter_em_between_them() {
         (cjk("中"), Node::variable('x')),
     ] {
         let boxes = lay(Node::row([left, right]));
-        close_all(&kerns(&boxes), &[c::CJK_LATIN_KERN * 10.0]);
-        close(boxes.width(), 5.0 + c::CJK_LATIN_KERN * 10.0 + 5.0);
+        close_all(&kerns(&boxes), &[pct(spacing().cjk_latin_kern)]);
+        close(boxes.width(), 5.0 + pct(spacing().cjk_latin_kern) + 5.0);
     }
 }
 
@@ -1035,11 +1181,11 @@ fn cjk_spacing_is_the_same_inside_and_outside_text_runs() {
     // Inside a text run, a Latin letter or digit next to Chinese gets the same kern.
     for run in ["为a", "a为", "为1", "1为"] {
         let boxes = lay(cjk(run));
-        close_all(&kerns(&boxes), &[c::CJK_LATIN_KERN * 10.0]);
+        close_all(&kerns(&boxes), &[pct(spacing().cjk_latin_kern)]);
     }
     // A text atom next to a math variable gets the same kern as the run's own boundary.
     let row = lay(Node::row([cjk("为"), Node::variable('x')]));
-    close_all(&kerns(&row), &[c::CJK_LATIN_KERN * 10.0]);
+    close_all(&kerns(&row), &[pct(spacing().cjk_latin_kern)]);
 }
 
 #[test]
@@ -1087,7 +1233,7 @@ fn formula_21_end_to_end_separates_chinese_from_the_math() {
     let boxes = layout(&math, &ApproxMetrics, &LayoutStyle::display(12.0));
     let wide = kerns(&boxes)
         .iter()
-        .filter(|kern| (**kern - c::CJK_LATIN_KERN * 12.0).abs() < 1e-9)
+        .filter(|kern| (**kern - pct(spacing().cjk_latin_kern) * 1.2).abs() < 1e-9)
         .count();
     assert_eq!(wide, 3);
 }
@@ -1095,7 +1241,7 @@ fn formula_21_end_to_end_separates_chinese_from_the_math() {
 #[test]
 fn the_cjk_kern_scales_with_the_style_spacing() {
     let mut style = LayoutStyle::display(10.0);
-    style.spacing.cjk_latin_kern = 0.3;
+    style.spacing.cjk_latin_kern = 30.0;
     let boxes = layout(
         &Math::new(Node::row([Node::variable('b'), cjk("为")])),
         &ApproxMetrics,
@@ -1176,9 +1322,29 @@ fn a_typed_parenthesis_keeps_a_space_from_the_material_inside() {
     let open = glyph(&laid, '(');
     let x = glyph(&laid, 'x');
     let close_glyph = glyph(&laid, ')');
-    let inside = c::DELIMITER_SPACE * 10.0;
+    let inside = pct(spacing().horizontal_fence_gap);
     close(x.x, open.x + float(0.389) + inside);
     close(close_glyph.x, x.x + float(0.5) + inside);
+}
+
+#[test]
+fn a_typed_delimiter_inside_a_script_keeps_the_full_size_gap() {
+    let boxes = lay(Node::Scripts(Box::new(Scripts::attach(
+        Node::variable('x'),
+        None,
+        Some(Node::row([
+            Node::symbol('(', Class::Open),
+            Node::variable('a'),
+            Node::symbol(')', Class::Close),
+        ])),
+    ))));
+    let open = glyph(&boxes, '(');
+    let inner = glyph(&boxes, 'a');
+    close(
+        inner.x - open.x,
+        ApproxMetrics.advance('(', Font::Upright) * script_size()
+            + pct(spacing().horizontal_fence_gap),
+    );
 }
 
 #[test]
@@ -1270,11 +1436,11 @@ fn fences_stretch_and_kern_towards_the_body() {
     let body = glyph(&fenced, 'x');
     let closing = glyph(&fenced, ')');
     close(open.x, 0.0);
-    close(body.x, float(0.389) - c::FENCE_KERN * 10.0);
-    close(closing.x, body.x + 5.0 - c::FENCE_KERN * 10.0);
+    close(body.x, float(0.389) - pct(spacing().fence_kern));
+    close(closing.x, body.x + 5.0 - pct(spacing().fence_kern));
     close(
         fenced.width(),
-        2.0 * float(0.389) + 5.0 - 2.0 * c::FENCE_KERN * 10.0,
+        2.0 * float(0.389) + 5.0 - 2.0 * pct(spacing().fence_kern),
     );
     // The delimiter is centred on the body, so it overhangs it on both sides.
     close(open.y, 0.25);
@@ -1299,9 +1465,15 @@ fn delimiters_absent_from_the_model_take_no_space() {
         body: Node::variable('x'),
         align: FenceAlign::Contents,
     })));
-    close(one_sided.width(), float(0.5) - c::FENCE_KERN * 10.0 + 5.0);
+    close(
+        one_sided.width(),
+        float(0.5) - pct(spacing().fence_kern) + 5.0,
+    );
     close(glyph(&one_sided, '{').x, 0.0);
-    close(glyph(&one_sided, 'x').x, float(0.5) - c::FENCE_KERN * 10.0);
+    close(
+        glyph(&one_sided, 'x').x,
+        float(0.5) - pct(spacing().fence_kern),
+    );
 }
 
 #[test]
@@ -1398,7 +1570,8 @@ fn a_growing_delimiter_uses_the_first_variant_that_covers_the_body() {
     // Two dot rows stay taller than the base glyph and inside the first prepared variant.
     let two_short_rows = glyph(&fenced(2, '.'), '(');
     close(two_short_rows.size, 10.0);
-    assert_eq!(two_short_rows.variant, 1);
+    // The fence overhang puts the two-row body past the first prepared variant.
+    assert_eq!(two_short_rows.variant, 2);
     close(two_short_rows.yscale, 1.0);
 
     let six_rows = glyph(&fenced(6, 'a'), '(');
@@ -1591,7 +1764,10 @@ fn fence_alignment_places_the_fence_and_contents_three_ways() {
     // The fence grows symmetrically until both the height above the axis and the depth below it
     // fit inside.
     let half = (laid_body.height() - axis).max(laid_body.depth() + axis);
-    close(axis_bottom - axis_top, 2.0 * half);
+    close(
+        axis_bottom - axis_top,
+        2.0 * half + 2.0 * pct(spacing().fence_overhang),
+    );
 
     // Contents: the contents stay on the baseline and the fence hugs them.
     close(glyph(&on_contents, 'a').y, glyph(&on_axis, 'a').y);
@@ -1601,7 +1777,7 @@ fn fence_alignment_places_the_fence_and_contents_three_ways() {
     );
     close(
         contents_bottom - contents_top,
-        laid_body.height() + laid_body.depth(),
+        laid_body.height() + laid_body.depth() + 2.0 * pct(spacing().fence_overhang),
     );
     assert!(
         (axis_top - contents_top).abs() > 1e-9,
@@ -1615,7 +1791,7 @@ fn fence_alignment_places_the_fence_and_contents_three_ways() {
     close((centred_top + centred_bottom) / 2.0, -axis);
     close(
         centred_bottom - centred_top,
-        laid_body.height() + laid_body.depth(),
+        laid_body.height() + laid_body.depth() + 2.0 * pct(spacing().fence_overhang),
     );
     close(glyph(&centred, 'a').y - glyph(&on_contents, 'a').y, body_y);
 }
@@ -1657,7 +1833,10 @@ fn a_tall_delimiter_is_assembled_from_symbol_pieces() {
     let centre = (body.depth() - body.height()) / 2.0;
     let top = pieces[0].y - 0.926 * 10.0;
     let bottom = pieces.last().unwrap().y + 0.081 * 10.0;
-    close(bottom - top, body.height() + body.depth());
+    close(
+        bottom - top,
+        body.height() + body.depth() + 2.0 * pct(spacing().fence_overhang),
+    );
     close((top + bottom) / 2.0, centre);
     close(laid.height(), -top);
     close(laid.depth(), bottom);
@@ -1769,7 +1948,7 @@ fn a_face_without_a_horizontal_bearing_keeps_the_assembled_placement() {
     close(opening[0].x, 0.0);
     close(
         laid.width(),
-        2.0 * (float(0.384) - c::FENCE_KERN * 10.0) + 5.0,
+        2.0 * (float(0.384) - pct(spacing().fence_kern)) + 5.0,
     );
 }
 
@@ -1921,7 +2100,7 @@ fn a_tall_angle_bracket_is_drawn_with_two_strokes() {
     let strokes = strokes(&laid);
     assert_eq!(strokes.len(), 2, "one bracket per side");
     let body = lay_with(table_body(3), &Pieces);
-    let need = body.height() + body.depth();
+    let need = body.height() + body.depth() + 2.0 * pct(spacing().fence_overhang);
     let width = c::ANGLE_STROKE_THICKNESS * 10.0 + (float(0.278) + need) / c::ANGLE_WIDTH_DIVISOR;
     for (points, thickness) in &strokes {
         assert_eq!(points.len(), 3);
@@ -2017,7 +2196,10 @@ fn a_vertical_bar_is_a_run_of_extension_segments() {
     let body = lay_with(table_body(3), &Pieces);
     let top = pieces[0].y - 0.468 * 10.0;
     let bottom = pieces.last().unwrap().y + 0.040 * 10.0;
-    close(bottom - top, body.height() + body.depth());
+    close(
+        bottom - top,
+        body.height() + body.depth() + 2.0 * pct(spacing().fence_overhang),
+    );
 }
 
 /// Metrics whose plain double-bar character is the short text glyph, 0.694 em of ink sitting on
@@ -2130,8 +2312,8 @@ fn a_double_bar_taller_than_its_floor_still_fits_its_body() {
         body.height() + body.depth() > c::DOUBLE_BAR_MIN_EXTENT * 10.0,
         "three rows reach past the floor"
     );
-    close(laid.height(), body.height());
-    close(laid.depth(), body.depth());
+    close(laid.height(), body.height() + pct(spacing().fence_overhang));
+    close(laid.depth(), body.depth() + pct(spacing().fence_overhang));
 }
 
 #[test]
@@ -2301,8 +2483,8 @@ fn matrix_columns_are_separated_and_rows_follow_the_line_spacing() {
     matrix.rows[0][1] = Node::variable('n');
     matrix.delims = Some((Delim::None, Delim::None));
     let boxes = lay(Node::Matrix(Box::new(matrix)));
-    close(boxes.width(), 5.0 + c::MATRIX_COL_SEPARATION * 10.0 + 5.0);
-    close(glyph(&boxes, 'n').x - glyph(&boxes, 'x').x, 10.0);
+    close(boxes.width(), 5.0 + pct(spacing().matrix_col_spacing) + 5.0);
+    close(glyph(&boxes, 'n').x - glyph(&boxes, 'x').x, 15.0);
 
     let stacked = lay(table(
         vec![Node::variable('x'), Node::variable('n')],
@@ -2310,7 +2492,7 @@ fn matrix_columns_are_separated_and_rows_follow_the_line_spacing() {
     ));
     close(
         glyph(&stacked, 'n').y - glyph(&stacked, 'x').y,
-        c::MATRIX_ROW_SPACING * 10.0,
+        pct(spacing().matrix_row_spacing),
     );
 }
 
@@ -2327,15 +2509,15 @@ fn a_rows_own_line_spacing_replaces_the_default_step() {
     // The row without its own value keeps the matrix row spacing.
     close(
         glyph(&boxes, 'c').y - glyph(&boxes, 'm').y,
-        c::MATRIX_ROW_SPACING * 10.0,
+        pct(spacing().matrix_row_spacing),
     );
 }
 
 #[test]
 fn line_spacing_and_matrix_row_spacing_are_separate_defaults() {
     let mut style = style();
-    style.spacing.line_spacing = 2.0;
-    style.spacing.matrix_row_spacing = 1.2;
+    style.spacing.line_spacing = 200.0;
+    style.spacing.matrix_row_spacing = 120.0;
     let stack = line_stack(
         MatrixKind::Pile,
         vec![vec![Node::variable('a')], vec![Node::variable('m')]],
@@ -2347,7 +2529,7 @@ fn line_spacing_and_matrix_row_spacing_are_separate_defaults() {
     close(glyph(&laid_table, 'm').y - glyph(&laid_table, 'a').y, 12.0);
 
     // Changing one default leaves the other where it was.
-    style.spacing.line_spacing = 1.7;
+    style.spacing.line_spacing = 170.0;
     let stack = line_stack(
         MatrixKind::Pile,
         vec![vec![Node::variable('a')], vec![Node::variable('m')]],
@@ -2377,8 +2559,8 @@ fn a_tall_matrix_row_is_kept_clear_of_the_next_row() {
         Side::Center,
     ));
     let tall = inner_laid.depth() + float(0.45) + c::LINE_STACK_GAP * 10.0;
-    let expected = tall.max(c::MATRIX_ROW_SPACING * 10.0);
-    assert!(tall > c::MATRIX_ROW_SPACING * 10.0);
+    let expected = tall.max(pct(spacing().matrix_row_spacing));
+    assert!(tall > pct(spacing().matrix_row_spacing));
     close(glyph(&outer, 'a').y - glyph(&outer, 'z').y, expected);
 }
 
@@ -2492,7 +2674,7 @@ fn matrix_partition_lines_follow_their_boundaries() {
         6,
         "three row boundaries and three column boundaries"
     );
-    let thickness = c::MATRIX_RULE_THICKNESS * 10.0;
+    let thickness = pct(spacing().matrix_line_thickness);
     let horizontal: Vec<&Rule> = solid
         .iter()
         .filter(|rule| rule.width > rule.height)
@@ -2555,7 +2737,7 @@ fn a_line_stack_draws_its_column_lines_on_the_table_edges() {
     let mut xs: Vec<f64> = vertical.iter().map(|rule| rule.x).collect();
     xs.sort_by(f64::total_cmp);
     close(xs[0], 0.0);
-    close(xs[1] + c::MATRIX_RULE_THICKNESS * 10.0, boxes.width());
+    close(xs[1] + pct(spacing().matrix_line_thickness), boxes.width());
 }
 
 #[test]
@@ -2637,15 +2819,15 @@ fn an_aligned_line_splits_into_columns_at_its_alignment_points() {
         "the alignment point draws no glyph"
     );
 
-    // The widest left cell is "xx", 10 points wide. The columns sit 0.5 em apart, so the
-    // alignment point and the right column start at 15 points.
+    // The widest left cell is "xx", 10 points wide. The columns sit one em apart, so the
+    // alignment point and the right column start at 20 points.
     let equals: Vec<Glyph> = glyphs(&boxes)
         .into_iter()
         .filter(|glyph| glyph.ch == '=')
         .collect();
     assert_eq!(equals.len(), 2, "one relation per line");
-    close(equals[0].x, 15.0);
-    close(equals[1].x, 15.0);
+    close(equals[0].x, 20.0);
+    close(equals[1].x, 20.0);
     // The left column is right-aligned: the narrow `a` moves right until its edge meets the
     // alignment point.
     close(glyph(&boxes, 'a').x, 5.0);
@@ -2685,9 +2867,12 @@ fn a_line_with_several_alignment_points_alternates_its_columns() {
         .filter(|glyph| glyph.ch == '=')
         .collect();
     assert_eq!(equals.len(), 2, "one relation per line");
-    close(equals[0].x, 15.0);
-    close(equals[1].x, 15.0);
-    close(glyph(&boxes, 'b').x, 27.8 + 5.0);
+    close(equals[0].x, 20.0);
+    close(equals[1].x, 20.0);
+    close(
+        glyph(&boxes, 'b').x,
+        20.0 + 7.8 + pct(spacing().matrix_col_spacing) + 5.0,
+    );
 }
 
 #[test]
@@ -2720,7 +2905,7 @@ fn a_relation_aligned_stack_splits_its_lines_at_the_first_relation() {
     // column is as wide as the widest of them plus the column separation.
     close(glyph(&boxes, 'a').x, 5.0);
     close(glyph(&boxes, 'x').x, 0.0);
-    close(equals[0].x, 15.0);
+    close(equals[0].x, 20.0);
     // The material after the relation starts the right column, so both lines agree on it.
     close(glyph(&boxes, 'b').x, glyph(&boxes, 'c').x);
     // The lines are split at the relation even without an alignment point.
@@ -3013,21 +3198,31 @@ fn radicals_stretch_to_their_radicand() {
     let sign = glyph(&boxes, '\u{221A}');
     close(sign.size, 10.0);
     close(sign.x, 0.0);
-    close(glyph(&boxes, 'x').x, float(0.8) + c::RADICAL_KERN * 10.0);
+    let spacing = spacing();
+    close(
+        glyph(&boxes, 'x').x,
+        float(0.8) + pct(spacing.radical_gap_horizontal),
+    );
     let bar = rules(&boxes)
         .into_iter()
         .find(|rule| !rule.dashed)
         .expect("an overbar");
-    close(bar.width, float(0.8) + 5.0 + c::RADICAL_KERN * 10.0);
-    close(bar.height + bar.depth, c::RADICAL_RULE_THICKNESS * 10.0);
+    close(
+        bar.width,
+        float(0.8) + 5.0 + pct(spacing.radical_gap_horizontal),
+    );
+    close(
+        bar.height + bar.depth,
+        pct(spacing.radical_stroke_thickness),
+    );
     // The bar clears the radicand by the radical gap, and the sign reaches the bar's top.
     close(
         bar.y - bar.height,
-        -(float(0.45) + c::RADICAL_RULE_GAP * 10.0 + 0.4),
+        -(float(0.45) + pct(spacing.radical_gap_vertical) + pct(spacing.radical_stroke_thickness)),
     );
     close(
         boxes.height(),
-        float(0.45) + c::RADICAL_RULE_GAP * 10.0 + 0.4,
+        float(0.45) + pct(spacing.radical_gap_vertical) + pct(spacing.radical_stroke_thickness),
     );
 }
 
@@ -3064,6 +3259,163 @@ fn radical_indices_are_set_small_and_raised() {
     close(boxes.width(), glyph(&boxes, 'x').x + 5.0);
 }
 
+#[test]
+fn every_stream_spacing_changes_the_layout_it_drives() {
+    let v = Node::variable;
+    let frac = || frac_of(v('a'), v('b'));
+    let no_bar = || {
+        let mut frac = Frac::new(v('a'), v('b'));
+        frac.kind = mt_core::FracKind::NoBar;
+        Node::Frac(Box::new(frac))
+    };
+    let small_frac = || {
+        let mut frac = Frac::new(v('a'), v('b'));
+        frac.small = true;
+        Node::Frac(Box::new(frac))
+    };
+    let mut matrix_row = Matrix::empty(2, 1);
+    for cell in &mut matrix_row.rows {
+        cell[0] = v('a');
+    }
+    let mut matrix_col = Matrix::empty(1, 2);
+    matrix_col.rows[0][0] = v('a');
+    matrix_col.rows[0][1] = v('b');
+    let mut ruled = Matrix::empty(2, 2);
+    ruled.row_lines = vec![LineStyle::Solid; 3];
+    let pile = line_stack(MatrixKind::Pile, vec![vec![v('a')], vec![v('b')]]);
+    let cases = vec![
+        ("line-spacing", pile),
+        (
+            "matrix-row-spacing",
+            table(vec![v('a'), v('b')], Side::Center),
+        ),
+        ("matrix-col-spacing", Node::Matrix(Box::new(matrix_col))),
+        (
+            "superscript-height",
+            Node::Scripts(Box::new(Scripts::attach(v('x'), None, Some(v('2'))))),
+        ),
+        (
+            "subscript-depth",
+            Node::Scripts(Box::new(Scripts::attach(v('x'), Some(v('i')), None))),
+        ),
+        (
+            "subsup-gap",
+            Node::Scripts(Box::new(Scripts::attach(
+                v('x'),
+                Some(v('i')),
+                Some(v('2')),
+            ))),
+        ),
+        (
+            "limit-height",
+            Node::Limits(Box::new(Limits {
+                base: v('x'),
+                over: Some(v('n')),
+                under: None,
+                align: Side::Center,
+            })),
+        ),
+        (
+            "limit-depth",
+            Node::Limits(Box::new(Limits {
+                base: v('x'),
+                over: None,
+                under: Some(v('k')),
+                align: Side::Center,
+            })),
+        ),
+        (
+            "limit-line-spacing",
+            Node::Limits(Box::new(Limits {
+                base: v('x'),
+                over: Some(line_stack(
+                    MatrixKind::Pile,
+                    vec![vec![v('a')], vec![v('b')]],
+                )),
+                under: None,
+                align: Side::Center,
+            })),
+        ),
+        ("numerator-height", frac()),
+        ("denominator-depth", frac()),
+        ("fraction-bar-overhang", frac()),
+        ("fraction-bar-thickness", frac()),
+        ("sub-fraction-bar-thickness", small_frac()),
+        ("fraction-gap", no_bar()),
+        ("fence-overhang", fenced_body(Delim::Paren, 3)),
+        (
+            "operator-spacing",
+            Node::row([v('a'), Node::symbol('=', Class::Rel), v('b')]),
+        ),
+        (
+            "non-operator-spacing",
+            Node::row([v('a'), Node::symbol(',', Class::Punct), v('b')]),
+        ),
+        ("character-width", Node::row([v('a'), v('b')])),
+        (
+            "minimum-gap",
+            Node::Scripts(Box::new(Scripts::attach(
+                fenced_body(Delim::Bracket, 3),
+                None,
+                Some(v('2')),
+            ))),
+        ),
+        (
+            "radical-gap-vertical",
+            Node::Sqrt(Box::new(Sqrt::square(v('x')))),
+        ),
+        (
+            "radical-gap-horizontal",
+            Node::Sqrt(Box::new(Sqrt::square(v('x')))),
+        ),
+        ("radical-width", Node::Sqrt(Box::new(Sqrt::square(v('x'))))),
+        (
+            "embellishment-gap",
+            Node::Accent(Box::new(Accent {
+                kind: AccentKind::Tilde,
+                base: v('x'),
+                under: false,
+            })),
+        ),
+        ("prime-height", Node::symbol('\u{2032}', Class::Ord)),
+        (
+            "strike-through-thickness",
+            Node::Accent(Box::new(Accent {
+                kind: AccentKind::Bar,
+                base: v('x'),
+                under: false,
+            })),
+        ),
+        ("matrix-line-thickness", Node::Matrix(Box::new(ruled))),
+        (
+            "radical-stroke-thickness",
+            Node::Sqrt(Box::new(Sqrt::square(v('x')))),
+        ),
+        (
+            "horizontal-fence-gap",
+            Node::row([
+                Node::symbol('(', Class::Open),
+                v('x'),
+                Node::symbol(')', Class::Close),
+            ]),
+        ),
+    ];
+    assert_eq!(
+        cases.len(),
+        Spacing::MTEF_FIELDS - 1,
+        "every item but the box"
+    );
+    for (key, node) in cases {
+        let math = Math::new(node);
+        let before = layout(&math, &ApproxMetrics, &style());
+        let mut changed = style();
+        let default = changed.spacing.get(key).expect(key);
+        assert!(changed.spacing.set(key, default + 100.0), "{key}");
+        let after = layout(&math, &ApproxMetrics, &changed);
+        assert_ne!(before, after, "{key} must change the layout");
+    }
+}
+
 // -------------------------------------------------------------------------------------------
 // Accents, limits and style overrides
 // -------------------------------------------------------------------------------------------
@@ -3079,10 +3431,13 @@ fn accents_sit_above_the_base_with_a_gap() {
     let base = glyph(&boxes, 'x');
     // A single (non-wide) accent keeps its natural size and is centred on the base.
     close(tilde.size, 10.0);
-    close(tilde.y, -(base.y + float(0.45) + c::ACCENT_GAP * 10.0));
+    close(
+        tilde.y,
+        -(base.y + float(0.45) + pct(spacing().embellishment_gap)),
+    );
     close(
         boxes.height(),
-        float(0.45) + c::ACCENT_GAP * 10.0 + 0.25 * 10.0,
+        float(0.45) + pct(spacing().embellishment_gap) + 0.25 * 10.0,
     );
     close(boxes.depth(), 0.0);
     // The narrow accent sits inside the base's width.
@@ -3130,13 +3485,13 @@ fn the_hat_is_two_thin_strokes_shaped_like_math_types() {
     // base's ink.
     close(right - left, c::ACCENT_HAT_WIDTH * 10.0);
     close(bottom - top, c::ACCENT_HAT_HEIGHT * 10.0);
-    close(bottom, -(float(0.45) + c::ACCENT_GAP * 10.0));
+    close(bottom, -(float(0.45) + pct(spacing().embellishment_gap)));
     // Centred on the base, inside its width.
     close((left + right) / 2.0, 2.5);
     assert!(left > 0.0 && right < 5.0);
     close(
         boxes.height(),
-        float(0.45) + c::ACCENT_GAP * 10.0 + c::ACCENT_HAT_HEIGHT * 10.0,
+        float(0.45) + pct(spacing().embellishment_gap) + c::ACCENT_HAT_HEIGHT * 10.0,
     );
     close(boxes.depth(), 0.0);
     close(boxes.width(), 5.0);
@@ -3158,7 +3513,7 @@ fn the_wide_hat_stretches_to_cover_its_base_without_growing_tall() {
         right - left
     );
     close(bottom - top, c::ACCENT_HAT_HEIGHT * 10.0);
-    close(bottom, -(float(0.45) + c::ACCENT_GAP * 10.0));
+    close(bottom, -(float(0.45) + pct(spacing().embellishment_gap)));
     close(boxes.width(), right - left);
 }
 
@@ -3174,13 +3529,13 @@ fn an_under_hat_points_the_other_way() {
     assert!(points[1][1] > points[0][1], "the apex points down");
     close(points[0][1], points[2][1]);
     let (left, right, bottom, top) = hat_ink(points, *thickness);
-    close(top, float(0.2) + c::ACCENT_GAP * 10.0);
+    close(top, float(0.2) + pct(spacing().embellishment_gap));
     close(bottom - top, c::ACCENT_HAT_HEIGHT * 10.0);
     close((left + right) / 2.0, 2.5);
     close(boxes.height(), float(0.45));
     close(
         boxes.depth(),
-        float(0.2) + c::ACCENT_GAP * 10.0 + c::ACCENT_HAT_HEIGHT * 10.0,
+        float(0.2) + pct(spacing().embellishment_gap) + c::ACCENT_HAT_HEIGHT * 10.0,
     );
 }
 
@@ -3200,11 +3555,14 @@ fn accent_ink_keeps_one_gap_above_the_base() {
     // ink bottom is its `ink_bounds` lower edge above its own baseline.
     let base_ink_top = base.y - float(0.45);
     let dot_ink_bottom = dot.y - 0.55 * dot.size;
-    close(base_ink_top - dot_ink_bottom, c::ACCENT_GAP * 10.0);
+    close(
+        base_ink_top - dot_ink_bottom,
+        pct(spacing().embellishment_gap),
+    );
     // The box grows to the dot's ink top, not just past its baseline.
     close(
         boxes.height(),
-        float(0.45) + c::ACCENT_GAP * 10.0 + (0.65 - 0.55) * 10.0,
+        float(0.45) + pct(spacing().embellishment_gap) + (0.65 - 0.55) * 10.0,
     );
     close(boxes.depth(), 0.0);
 }
@@ -3224,11 +3582,14 @@ fn under_accent_ink_keeps_one_gap_below_the_base() {
     // The approximation gives `y` a 0.2 em descender.
     let base_ink_bottom = base.y + float(0.2);
     let dot_ink_top = dot.y - 0.65 * dot.size;
-    close(dot_ink_top - base_ink_bottom, c::ACCENT_GAP * 10.0);
+    close(
+        dot_ink_top - base_ink_bottom,
+        pct(spacing().embellishment_gap),
+    );
     close(boxes.height(), float(0.45));
     close(
         boxes.depth(),
-        float(0.2) + c::ACCENT_GAP * 10.0 + (0.65 - 0.55) * 10.0,
+        float(0.2) + pct(spacing().embellishment_gap) + (0.65 - 0.55) * 10.0,
     );
 }
 
@@ -3241,14 +3602,19 @@ fn rule_accents_are_drawn_as_rules() {
     })));
     let rule = rules(&over).into_iter().next().expect("a bar");
     close(rule.width, 5.0);
-    close(rule.height + rule.depth, c::ACCENT_RULE_THICKNESS * 10.0);
+    close(
+        rule.height + rule.depth,
+        pct(spacing().strike_through_thickness),
+    );
     close(
         rule.y,
-        -(float(0.45) + c::ACCENT_GAP * 10.0 + c::ACCENT_RULE_THICKNESS * 10.0 / 2.0),
+        -(float(0.45)
+            + pct(spacing().embellishment_gap)
+            + pct(spacing().strike_through_thickness) / 2.0),
     );
     close(
         over.height(),
-        float(0.45) + c::ACCENT_GAP * 10.0 + c::ACCENT_RULE_THICKNESS * 10.0,
+        float(0.45) + pct(spacing().embellishment_gap) + pct(spacing().strike_through_thickness),
     );
     close(over.depth(), 0.0);
 
@@ -3260,19 +3626,19 @@ fn rule_accents_are_drawn_as_rules() {
     let rule = rules(&under).into_iter().next().expect("an underline");
     close(
         rule.y,
-        c::ACCENT_GAP * 10.0 + c::ACCENT_RULE_THICKNESS * 10.0 / 2.0,
+        pct(spacing().embellishment_gap) + pct(spacing().strike_through_thickness) / 2.0,
     );
     close(under.height(), float(0.45));
     close(
         under.depth(),
-        c::ACCENT_GAP * 10.0 + c::ACCENT_RULE_THICKNESS * 10.0,
+        pct(spacing().embellishment_gap) + pct(spacing().strike_through_thickness),
     );
 }
 
 #[test]
 fn a_double_line_accent_draws_two_rules() {
-    let thickness = c::ACCENT_RULE_THICKNESS * 10.0;
-    let pitch = thickness + c::ACCENT_DOUBLE_RULE_GAP * 10.0;
+    let thickness = pct(spacing().strike_through_thickness);
+    let pitch = thickness + pct(spacing().accent_double_rule_gap);
     let ink = pitch + thickness;
 
     let over = lay(Node::Accent(Box::new(Accent {
@@ -3283,13 +3649,16 @@ fn a_double_line_accent_draws_two_rules() {
     let mut drawn = rules(&over);
     assert_eq!(drawn.len(), 2, "a doubled line draws two rules");
     drawn.sort_by(|a, b| a.y.total_cmp(&b.y));
-    let near = -(float(0.45) + c::ACCENT_GAP * 10.0 + thickness / 2.0);
+    let near = -(float(0.45) + pct(spacing().embellishment_gap) + thickness / 2.0);
     for (rule, centre) in drawn.iter().zip([near - pitch, near]) {
         close(rule.width, 5.0);
         close(rule.height + rule.depth, thickness);
         close(rule.y, centre);
     }
-    close(over.height(), float(0.45) + c::ACCENT_GAP * 10.0 + ink);
+    close(
+        over.height(),
+        float(0.45) + pct(spacing().embellishment_gap) + ink,
+    );
     close(over.depth(), 0.0);
 
     let under = lay(Node::Accent(Box::new(Accent {
@@ -3300,14 +3669,14 @@ fn a_double_line_accent_draws_two_rules() {
     let mut drawn = rules(&under);
     assert_eq!(drawn.len(), 2, "a doubled underline draws two rules");
     drawn.sort_by(|a, b| a.y.total_cmp(&b.y));
-    let near = c::ACCENT_GAP * 10.0 + thickness / 2.0;
+    let near = pct(spacing().embellishment_gap) + thickness / 2.0;
     for (rule, centre) in drawn.iter().zip([near, near + pitch]) {
         close(rule.width, 5.0);
         close(rule.height + rule.depth, thickness);
         close(rule.y, centre);
     }
     close(under.height(), float(0.45));
-    close(under.depth(), c::ACCENT_GAP * 10.0 + ink);
+    close(under.depth(), pct(spacing().embellishment_gap) + ink);
 }
 
 #[test]
@@ -3319,19 +3688,13 @@ fn large_operators_place_limits_above_or_beside() {
         limits: false,
     })));
     close(beside.height(), 0.75 * symbol_size());
-    close(
-        beside.depth(),
-        0.25 * symbol_size() + c::SUBSCRIPT_OFFSET * 10.0,
-    );
+    close(beside.depth(), 0.25 * symbol_size());
     close(
         beside.width(),
-        symbol_size() + c::SCRIPT_KERN * 10.0 + 0.5 * script_size(),
+        symbol_size() + pct(spacing().script_kern) + 0.5 * script_size(),
     );
     close(glyph(&beside, 'k').size, script_size());
-    close(
-        glyph(&beside, 'k').y,
-        0.25 * symbol_size() + c::SUBSCRIPT_OFFSET * 10.0,
-    );
+    close(glyph(&beside, 'k').y, 0.25 * symbol_size());
 
     let above = lay(Node::Big(Box::new(BigOp {
         base: Node::symbol('\u{2211}', Class::Op),
@@ -3345,10 +3708,10 @@ fn large_operators_place_limits_above_or_beside() {
     close(glyph(&above, 'n').size, script_size());
     // The operator is shifted down so its centre lands on the axis, which moves the limits with it.
     close(glyph(&above, '\u{2211}').y, 1.25);
-    close(glyph(&above, 'n').y, -11.5);
-    close(glyph(&above, 'k').y, 9.125);
-    close(above.height(), 14.125);
-    close(above.depth(), 9.125);
+    close(glyph(&above, 'n').y, -12.5);
+    close(glyph(&above, 'k').y, 11.25);
+    close(above.height(), 15.125);
+    close(above.depth(), 11.25);
 }
 
 #[test]
@@ -3478,7 +3841,7 @@ fn an_integrals_side_limits_hang_on_its_top_and_bottom_edges() {
     // The limits still start after the sign's advance and the script kern, at the script size.
     close(
         upper.x,
-        metrics.advance('\u{222B}', Font::Upright) * base.size + c::SCRIPT_KERN * 10.0,
+        metrics.advance('\u{222B}', Font::Upright) * base.size + pct(spacing().script_kern),
     );
     close(upper.size, script_size());
     close(lower.size, script_size());
@@ -3564,7 +3927,7 @@ fn limits_align_inside_the_widest_part() {
     close(glyph(&boxes, 'a').x, 0.0);
     close(
         boxes.height(),
-        float(0.45) + c::LIMIT_GAP * 10.0 + 0.45 * script_size(),
+        float(0.45) + pct(spacing().limit_height) + 0.45 * script_size(),
     );
 }
 
@@ -3628,7 +3991,7 @@ fn an_assembled_delimiter_is_fitted_to_the_height_it_covers() {
     // fewest-pieces choice and the joint fit decide the height.
     let body = table_body(5);
     let laid_body = lay_with(body.clone(), &Pieces);
-    let need = laid_body.height() + laid_body.depth();
+    let need = laid_body.height() + laid_body.depth() + 2.0 * pct(spacing().fence_overhang);
     let laid = lay_with(
         Node::Fence(Box::new(Fence {
             open: Delim::Paren,
@@ -3648,8 +4011,8 @@ fn an_assembled_delimiter_is_fitted_to_the_height_it_covers() {
     close(bottom - top, need);
     close(laid.height(), -top);
     close(laid.depth(), bottom);
-    close(-top, laid_body.height());
-    close(bottom, laid_body.depth());
+    close(-top, laid_body.height() + pct(spacing().fence_overhang));
+    close(bottom, laid_body.depth() + pct(spacing().fence_overhang));
 }
 
 #[test]
@@ -3658,7 +4021,7 @@ fn every_assembled_delimiter_is_fitted_to_the_height_it_covers() {
     // close the joints and the resulting ink height is what the test reads.
     let body = table_body(4);
     let laid_body = lay_with(body.clone(), &Pieces);
-    let need = laid_body.height() + laid_body.depth();
+    let need = laid_body.height() + laid_body.depth() + 2.0 * pct(spacing().fence_overhang);
     for (delim, face) in [
         (Delim::Paren, PieceFace::Symbol),
         (Delim::Bracket, PieceFace::Symbol),
@@ -3678,8 +4041,8 @@ fn every_assembled_delimiter_is_fitted_to_the_height_it_covers() {
         assert!(pieces.len() >= 2, "{delim:?} has pieces: {pieces:?}");
         let (top, bottom) = stack_ink(&pieces, &Pieces, face);
         close(bottom - top, need);
-        close(-top, laid_body.height());
-        close(bottom, laid_body.depth());
+        close(-top, laid_body.height() + pct(spacing().fence_overhang));
+        close(bottom, laid_body.depth() + pct(spacing().fence_overhang));
     }
 }
 
@@ -3815,7 +4178,7 @@ fn an_underbrace_spans_its_base() {
     close(brace.xscale, 1.0);
     // The brace spans the base and sits one accent gap below it.
     close(boxes.width(), 10.0);
-    close(boxes.depth(), 3.53 + c::ACCENT_GAP * 10.0);
+    close(boxes.depth(), 3.53 + pct(spacing().embellishment_gap));
     assert!(brace.y > base.y, "the brace is drawn under the base");
     close(brace.x, 0.0);
 }
@@ -3973,7 +4336,10 @@ fn a_short_grown_fence_draws_its_base_glyph_stretched() {
     );
     close(open.x, 0.0);
     // The stretched glyph covers exactly the material, like an assembled one does.
-    close(laid.height() + laid.depth(), body.height() + body.depth());
+    close(
+        laid.height() + laid.depth(),
+        body.height() + body.depth() + 2.0 * pct(spacing().fence_overhang),
+    );
 }
 
 /// A character wrapped in a size class and a recorded size, as the style commands produce.
@@ -4159,7 +4525,7 @@ fn a_pre_script_sits_left_of_its_base() {
         .advance('i', Font::Italic)
         .max(ApproxMetrics.advance('2', Font::Upright))
         * script_size();
-    close(base.x, widest + c::SCRIPT_KERN * 10.0);
+    close(base.x, widest + pct(spacing().script_kern));
 }
 
 #[test]

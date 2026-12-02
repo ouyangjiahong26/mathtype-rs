@@ -68,8 +68,8 @@ struct Ctx<'a> {
     style: &'a LayoutStyle,
     /// Nesting level, which selects the size factor.
     level: u8,
-    /// Whether the material is set cramped, which suppresses the extra superscript clearance.
-    cramped: bool,
+    /// Whether the material is a limit slot, whose line stacks take the limit line spacing.
+    limit_line: bool,
     /// Face imposed by an enclosing [`Node::Styled`].
     font_override: Option<Font>,
     /// Size factor applied on top of the nesting level, used to draw a large operator's own glyph
@@ -106,10 +106,10 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Context for material set cramped, which suppresses extra superscript clearance.
-    fn cramped(&self) -> Self {
+    /// Context for a limit slot, which spaces its own lines with the limit line spacing.
+    fn limit_line(&self) -> Self {
         Self {
-            cramped: true,
+            limit_line: true,
             ..self.clone()
         }
     }
@@ -194,6 +194,14 @@ impl<'a> Ctx<'a> {
     fn em(&self, units: f64) -> f64 {
         units * self.size()
     }
+
+    /// A spacing dimension expressed as a percentage of the full typesize, in points.
+    ///
+    /// MathType's distance dimensions are percentages of the full typesize, so they do not scale
+    /// down with the nesting level.
+    fn percent(&self, value: f64) -> f64 {
+        self.style.size * value / 100.0
+    }
 }
 
 /// Baseline origin of one row box plus the x offset of every insertion point in that row.
@@ -275,7 +283,7 @@ fn layout_tree(
         style,
         level: style.level.max(level),
         own_size,
-        cramped: style.cramped,
+        limit_line: false,
         font_override: None,
         scale: 1.0,
         tracking: recorder.map(|recorder| Tracking {
@@ -399,7 +407,6 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
     }
     demote_binary_operators(&mut atom_class);
 
-    let size = ctx.size();
     let mut items: Vec<Box> = Vec::with_capacity(row.len());
     let mut advances: Vec<f64> = Vec::with_capacity(row.len());
     let mut pen = ox;
@@ -412,17 +419,12 @@ fn layout_row_from(row: &[Node], first: usize, ctx: &Ctx, ox: f64, oy: f64) -> L
         let mut atom = false;
         if atom_index.get(next_atom) == Some(&index) {
             if next_atom > 0 {
-                let mut kern = class_space(
-                    atom_class[next_atom - 1],
-                    atom_class[next_atom],
-                    &ctx.style.spacing,
-                );
+                let mut kern = class_space(atom_class[next_atom - 1], atom_class[next_atom], ctx);
                 if let (Some(previous), Some(current)) =
                     (atom_edge[next_atom - 1], atom_edge[next_atom])
                 {
-                    kern += cjk_latin_space(previous.1, current.0, &ctx.style.spacing);
+                    kern += ctx.em(cjk_latin_space(previous.1, current.0, &ctx.style.spacing));
                 }
-                let kern = kern * size;
                 if kern != 0.0 {
                     items.push(Box::Kern { width: kern });
                     pen += kern;
@@ -552,7 +554,7 @@ fn demote_binary_operators(classes: &mut [Class]) {
     }
 }
 
-/// Spacing between two neighbouring atoms, in em units.
+/// Spacing between two neighbouring atoms, in points.
 ///
 /// Punctuation takes no kern on its left except after a punctuation mark or an inner atom. The
 /// impossible entries — those a `Bin` would need to reach without being demoted — are filled in
@@ -560,18 +562,25 @@ fn demote_binary_operators(classes: &mut [Class]) {
 /// away. The table stores which kern of the spacing table each pair takes, so a style preset
 /// retunes all of them at once.
 ///
-/// A typed delimiter keeps [`DELIMITER_SPACE`] from the material inside its pair, unlike the
-/// classic table, which sets that side solid. MathType's own preview leaves that gap beside a
+/// The thin class is the normal spacing [`THIN_KERN`] and is scaled by
+/// `non-operator-spacing`; the medium and thick classes are the normal [`MEDIUM_KERN`] and
+/// [`THICK_KERN`], scaled by `operator-spacing`. Both factors are percentages of the normal value.
+///
+/// A typed delimiter keeps `horizontal-fence-gap` from the material inside its pair, unlike the
+/// classic table, which sets that side solid. That gap is a distance, so it is a percentage of
+/// the full typesize rather than of the material's own size. MathType's own preview leaves that
+/// gap beside a
 /// letter it encloses, while the faces' bearings alone leave almost none, and a preview meant to
 /// look like the embedded object follows it. The space goes inside the pair only, so a letter
 /// before the opening delimiter and the material after the closing one still meet the delimiter's
 /// cell.
-fn class_space(left: Class, right: Class, spacing: &Spacing) -> f64 {
+fn class_space(left: Class, right: Class, ctx: &Ctx) -> f64 {
+    let spacing = &ctx.style.spacing;
     match CLASS_SPACING[class_index(left)][class_index(right)] {
-        1 => spacing.thin_kern,
-        2 => spacing.medium_kern,
-        3 => spacing.thick_kern,
-        4 => spacing.delimiter_space,
+        1 => ctx.em(THIN_KERN * spacing.non_operator_spacing / 100.0),
+        2 => ctx.em(MEDIUM_KERN * spacing.operator_spacing / 100.0),
+        3 => ctx.em(THICK_KERN * spacing.operator_spacing / 100.0),
+        4 => ctx.percent(spacing.horizontal_fence_gap),
         _ => 0.0,
     }
 }
@@ -621,7 +630,7 @@ fn cjk_latin_space(left: (char, Class), right: (char, Class), spacing: &Spacing)
     }
     let other = if left_cjk { right.1 } else { left.1 };
     if other == Class::Ord {
-        spacing.cjk_latin_kern
+        spacing.cjk_latin_kern / 100.0
     } else {
         0.0
     }
@@ -701,7 +710,9 @@ fn edge_chars(node: &Node) -> Option<((char, Class), (char, Class))> {
 fn glyph_leaf_at_least(ch: char, font: Font, ctx: &Ctx, ox: f64, oy: f64, min_extent: f64) -> Laid {
     let size = ctx.size();
     let ch = math_variant(ch, font);
-    let advance = ctx.metrics.advance(ch, font) * size;
+    // The character width adjustment widens every character by a share of the full typesize.
+    let advance =
+        ctx.metrics.advance(ch, font) * size + ctx.percent(ctx.style.spacing.character_width);
     let height = ctx.metrics.height(ch, font) * size;
     let depth = ctx.metrics.depth(ch, font) * size;
     let extent = height + depth;
@@ -743,7 +754,28 @@ fn layout_char(character: Char, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     } else {
         0.0
     };
-    glyph_leaf_at_least(character.ch, font, ctx, ox, oy, min_extent)
+    let mut laid = glyph_leaf_at_least(character.ch, font, ctx, ox, oy, min_extent);
+    // MathType's prime height puts the bottom of a prime's ink a fixed distance above the
+    // baseline, so a prime typed as a character rises like a script.
+    if is_prime_ch(character.ch) {
+        let raise = ctx.percent(ctx.style.spacing.prime_height) + laid.d;
+        translate(&mut laid.node, 0.0, -raise);
+        laid.h += raise;
+        laid.d = (laid.d - raise).max(0.0);
+        laid.script_top = laid.h;
+        // A single glyph comes wrapped in its own horizontal box, which top_level passes through
+        // unchanged; keep its recorded extents in step with the raised ink.
+        if let Box::HBox { height, depth, .. } = &mut laid.node {
+            *height = laid.h;
+            *depth = laid.d;
+        }
+    }
+    laid
+}
+
+/// Whether `ch` is a prime character MathType raises by the prime height.
+fn is_prime_ch(ch: char) -> bool {
+    matches!(ch as u32, 0x2032..=0x2037)
 }
 
 fn layout_text(run: &TextRun, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
@@ -965,7 +997,7 @@ fn fitted_extents(fitted: &Fitted, y: f64) -> (f64, f64) {
 }
 
 /// Build the single-item box holding a fitted glyph whose baseline sits at `y`.
-fn fitted_leaf(ch: char, font: Font, fitted: &Fitted, x: f64, y: f64) -> Box {
+fn fitted_leaf(ch: char, font: Font, fitted: &Fitted, x: f64, y: f64, xscale: f64) -> Box {
     let glyph = Box::Glyph {
         ch,
         font,
@@ -973,10 +1005,10 @@ fn fitted_leaf(ch: char, font: Font, fitted: &Fitted, x: f64, y: f64) -> Box {
         y,
         size: fitted.size,
         yscale: fitted.yscale,
-        xscale: 1.0,
+        xscale,
         variant: fitted.variant,
     };
-    leaf(glyph, fitted.advance, fitted.h, fitted.d).node
+    leaf(glyph, fitted.advance * xscale, fitted.h, fitted.d).node
 }
 
 /// A delimiter drawn as one shape: its advance, the leaves to draw and its extents.
@@ -1069,7 +1101,7 @@ fn delimiter(ctx: &Ctx, delim: Delim, ch: char, font: Font, fit: DelimiterFit) -
     let (height, depth) = fitted_extents(&fitted, offset);
     Delimiter {
         advance: fitted.advance,
-        items: vec![fitted_leaf(ch, font, &fitted, fit.x, fit.y + offset)],
+        items: vec![fitted_leaf(ch, font, &fitted, fit.x, fit.y + offset, 1.0)],
         height,
         depth,
         overbar_start: None,
@@ -1170,7 +1202,15 @@ fn angle_stroke(
 /// outline names, so [`layout_sqrt`] starts the overbar there and the corner is square. Without
 /// the Symbol face the upright face's base glyph takes a size variant or is stretched instead,
 /// and the overbar covers its whole width.
-fn radical_sign(ctx: &Ctx, font: Font, need: f64, top: f64, x: f64, y: f64) -> Delimiter {
+fn radical_sign(
+    ctx: &Ctx,
+    font: Font,
+    need: f64,
+    top: f64,
+    x: f64,
+    y: f64,
+    width: f64,
+) -> Delimiter {
     let size = ctx.size();
     if let Some(piece) = ctx.metrics.fence_piece(PieceFace::Symbol, SYMBOL_RADICAL) {
         let extent = (piece.height + piece.depth) * size;
@@ -1179,7 +1219,7 @@ fn radical_sign(ctx: &Ctx, font: Font, need: f64, top: f64, x: f64, y: f64) -> D
             let height = piece.height * size * yscale;
             let depth = piece.depth * size * yscale;
             return Delimiter {
-                advance: piece.advance * size,
+                advance: piece.advance * size * width,
                 items: vec![Box::Glyph {
                     ch: SYMBOL_RADICAL,
                     font: Font::Symbol,
@@ -1187,12 +1227,12 @@ fn radical_sign(ctx: &Ctx, font: Font, need: f64, top: f64, x: f64, y: f64) -> D
                     y: y + height - top,
                     size,
                     yscale,
-                    xscale: 1.0,
+                    xscale: width,
                     variant: 0,
                 }],
                 height: top,
                 depth: height + depth - top,
-                overbar_start: piece.top_left.map(|left| x + left * size),
+                overbar_start: piece.top_left.map(|left| x + left * size * width),
             };
         }
     }
@@ -1200,8 +1240,8 @@ fn radical_sign(ctx: &Ctx, font: Font, need: f64, top: f64, x: f64, y: f64) -> D
     let offset = align_top(&fitted, top);
     let (height, depth) = fitted_extents(&fitted, offset);
     Delimiter {
-        advance: fitted.advance,
-        items: vec![fitted_leaf('\u{221A}', font, &fitted, x, y + offset)],
+        advance: fitted.advance * width,
+        items: vec![fitted_leaf('\u{221A}', font, &fitted, x, y + offset, width)],
         height,
         depth,
         overbar_start: None,
@@ -1223,38 +1263,51 @@ fn layout_frac(frac: &Frac, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 /// A stacked fraction, with or without a rule.
 ///
 /// The numerator and the denominator are laid out one level deeper and centred on each other. The
-/// rule is put on the math axis and the whole stack is shifted with it, so the fraction's centre
-/// ends up near the axis.
+/// rule is put on the math axis. A bar fraction puts the numerator's ink bottom `numerator-height`
+/// above the bar and the denominator's ink bottom `denominator-depth` below it, both percentages
+/// of the full typesize, and the bar overhangs the wider of the two by `fraction-bar-overhang`. A
+/// barless fraction keeps one `fraction-gap` between the axis and each side.
 fn layout_stacked_frac(frac: &Frac, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     // A full-size fraction keeps the surrounding size, the convention MathType's fractions and
     // TeX's display style share. A reduced-size fraction sets its slots one preset below, the way
     // MathType's piece fraction does.
     let level = ctx.level + u8::from(frac.small);
     let numerator_ctx = ctx.slot(0).at_level(level);
-    let denominator_ctx = ctx.slot(1).at_level(level).cramped();
+    let denominator_ctx = ctx.slot(1).at_level(level);
     let numerator = layout_node(&frac.num, &numerator_ctx, 0.0, 0.0);
     let denominator = layout_node(&frac.den, &denominator_ctx, 0.0, 0.0);
 
     let spacing = &ctx.style.spacing;
     let thickness = match frac.kind {
-        FracKind::Bar => ctx.em(spacing.frac_rule_thickness),
+        FracKind::Bar => ctx.percent(if frac.small {
+            spacing.sub_fraction_bar_thickness
+        } else {
+            spacing.fraction_bar_thickness
+        }),
         _ => 0.0,
     };
-    let gap = if thickness > 0.0 {
-        ctx.em(spacing.frac_rule_gap)
-    } else {
-        ctx.em(spacing.frac_nobar_gap)
-    };
     let axis = ctx.metrics.axis_height() * ctx.size();
-
-    let width = numerator.w.max(denominator.w);
     let rule_y = oy - axis;
-    let numerator_baseline = rule_y - thickness / 2.0 - gap - numerator.d;
-    let denominator_baseline = rule_y + thickness / 2.0 + gap + denominator.h;
+    let content = numerator.w.max(denominator.w);
+    let overhang = if thickness > 0.0 {
+        ctx.percent(spacing.fraction_bar_overhang)
+    } else {
+        0.0
+    };
+    let width = content + 2.0 * overhang;
+    let (numerator_baseline, denominator_baseline) = if thickness > 0.0 {
+        (
+            rule_y - thickness / 2.0 - ctx.percent(spacing.numerator_height) - numerator.d,
+            rule_y + thickness / 2.0 + ctx.percent(spacing.denominator_depth) - denominator.d,
+        )
+    } else {
+        let gap = ctx.percent(spacing.fraction_gap);
+        (rule_y - gap - numerator.d, rule_y + gap + denominator.h)
+    };
 
     let mut items = Vec::new();
     let mut numerator_node = numerator.node;
-    let numerator_x = ox + (width - numerator.w) / 2.0;
+    let numerator_x = ox + overhang + (content - numerator.w) / 2.0;
     place(
         &mut numerator_node,
         &numerator_ctx,
@@ -1274,7 +1327,7 @@ fn layout_stacked_frac(frac: &Frac, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         items.push(leaf(rule, width, thickness / 2.0, thickness / 2.0).node);
     }
     let mut denominator_node = denominator.node;
-    let denominator_x = ox + (width - denominator.w) / 2.0;
+    let denominator_x = ox + overhang + (content - denominator.w) / 2.0;
     place(
         &mut denominator_node,
         &denominator_ctx,
@@ -1321,9 +1374,9 @@ fn layout_slash_frac(frac: &Frac, ctx: &Ctx, ox: f64, oy: f64, stacked: bool) ->
         0.0,
     );
     let spacing = &ctx.style.spacing;
-    let kern = ctx.em(spacing.frac_slash_kern);
+    let kern = ctx.percent(spacing.fraction_gap);
     let shift = if stacked {
-        ctx.em(spacing.frac_slash_shift)
+        ctx.em(spacing.frac_slash_shift / 100.0)
     } else {
         0.0
     };
@@ -1372,14 +1425,14 @@ fn layout_slash_frac(frac: &Frac, ctx: &Ctx, ox: f64, oy: f64, stacked: bool) ->
 /// A radical: a stretched sign, an overbar and an optional raised index.
 fn layout_sqrt(sqrt: &Sqrt, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let radicand_slot = usize::from(sqrt.index.is_some());
-    let radicand_ctx = ctx.slot(radicand_slot).cramped();
+    let radicand_ctx = ctx.slot(radicand_slot);
     let radicand = layout_node(&sqrt.radicand, &radicand_ctx, 0.0, 0.0);
 
     let font = ctx.font_override.unwrap_or(Font::Upright);
     let spacing = &ctx.style.spacing;
-    let gap = ctx.em(spacing.radical_rule_gap);
-    let thickness = ctx.em(spacing.radical_rule_thickness);
-    let kern = ctx.em(spacing.radical_kern);
+    let gap = ctx.percent(spacing.radical_gap_vertical);
+    let thickness = ctx.percent(spacing.radical_stroke_thickness);
+    let kern = ctx.percent(spacing.radical_gap_horizontal);
     let top = radicand.h + gap + thickness;
 
     let index_ctx = ctx.slot(0).at_level(ctx.level + 1);
@@ -1391,14 +1444,15 @@ fn layout_sqrt(sqrt: &Sqrt, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     // How far the index reaches above the baseline, and where its own baseline goes.
     let index_span = index
         .as_ref()
-        .map(|laid| top + ctx.em(spacing.radical_index_gap) + laid.d + laid.h);
+        .map(|laid| top + ctx.em(spacing.radical_index_gap / 100.0) + laid.d + laid.h);
 
+    let width_factor = (spacing.radical_width / 100.0).max(0.0);
     let sign_x = ox + index_width;
-    let sign = radical_sign(ctx, font, top + radicand.d, top, sign_x, oy);
+    let sign = radical_sign(ctx, font, top + radicand.d, top, sign_x, oy, width_factor);
     let radicand_x = sign_x + sign.advance + kern;
     let mut items = Vec::new();
     if let Some(index) = index {
-        let baseline = oy - top - ctx.em(spacing.radical_index_gap) - index.d;
+        let baseline = oy - top - ctx.em(spacing.radical_index_gap / 100.0) - index.d;
         let mut node = index.node;
         place(&mut node, &index_ctx, ox, baseline);
         items.push(node);
@@ -1452,11 +1506,11 @@ fn layout_scripts(scripts: &Scripts, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let sub = scripts
         .sub
         .as_ref()
-        .map(|node| layout_node(node, &ctx.slot(1).at_level(level).cramped(), 0.0, 0.0));
+        .map(|node| layout_node(node, &ctx.slot(1).at_level(level), 0.0, 0.0));
     let sup = scripts
         .sup
         .as_ref()
-        .map(|node| layout_node(node, &ctx.slot(2).at_level(level).cramped(), 0.0, 0.0));
+        .map(|node| layout_node(node, &ctx.slot(2).at_level(level), 0.0, 0.0));
     let anchor = if base.script_top > ctx.em(TALL_BASE_HEIGHT) {
         Anchor::TallBase
     } else {
@@ -1478,11 +1532,11 @@ fn layout_limits(limits: &Limits, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let under = limits
         .under
         .as_ref()
-        .map(|node| layout_node(node, &ctx.slot(1).at_level(level), 0.0, 0.0));
+        .map(|node| layout_node(node, &ctx.slot(1).at_level(level).limit_line(), 0.0, 0.0));
     let over = limits
         .over
         .as_ref()
-        .map(|node| layout_node(node, &ctx.slot(2).at_level(level), 0.0, 0.0));
+        .map(|node| layout_node(node, &ctx.slot(2).at_level(level).limit_line(), 0.0, 0.0));
     // Unlike a large operator, material that merely carries limits keeps its own size and stays on
     // the baseline.
     stack_limits(
@@ -1504,7 +1558,7 @@ fn layout_big(big: &BigOp, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let base = layout_node(&big.base, &base_ctx, 0.0, 0.0);
     let script_ctx = |slot: usize| {
         let ctx = ctx.slot(slot).at_level(ctx.level + 1);
-        if big.limits { ctx } else { ctx.cramped() }
+        if big.limits { ctx.limit_line() } else { ctx }
     };
     let sub = big
         .sub
@@ -1559,7 +1613,7 @@ fn layout_labeled_arrow(arrow: &LabeledArrow, ctx: &Ctx, ox: f64, oy: f64) -> La
         .as_ref()
         .map(|node| layout_node(node, &ctx.slot(under_slot).at_level(level), 0.0, 0.0));
     let spacing = &ctx.style.spacing;
-    let gap = ctx.em(spacing.accent_gap);
+    let gap = ctx.percent(spacing.embellishment_gap);
     let labels = over
         .as_ref()
         .map_or(0.0, |laid| laid.w)
@@ -1707,14 +1761,15 @@ enum Anchor {
 
 /// Attach a subscript and a superscript beside their base.
 ///
-/// The superscript is raised by a fixed distance from the baseline, half [`SCRIPT_REFERENCE_HEIGHT`]
-/// plus [`SCRIPT_OFFSET`], whatever the base's own extents. With [`Anchor::TallBase`], a
+/// The superscript's ink bottom is `superscript-height` above the baseline and the subscript's
+/// ink bottom `subscript-depth` below it, both percentages of the full typesize. A base deeper
+/// than the subscript depth pushes the subscript down with it. With [`Anchor::TallBase`], a
 /// superscript on a base that has grown into a template is raised further to clear the base's top
-/// by [`SCRIPT_MIN_GAP`]. The subscript is lowered below the base depth by [`SUBSCRIPT_OFFSET`].
-/// When both exist the superscript is raised further if it would otherwise collide with the
-/// subscript. With [`Anchor::Edges`] both limits are placed by the base's own edges instead.
-/// Scripts are laid out one level deeper and start [`SCRIPT_KERN`] after the base; a superscript
-/// starts one more italic correction further, so it clears ink that overhangs the base's advance.
+/// by `minimum-gap`. When both exist the superscript is raised further if it would otherwise
+/// collide with the subscript, keeping `subsup-gap` between them. With [`Anchor::Edges`] both
+/// limits are placed by the base's own edges instead. Scripts are laid out one level deeper and
+/// start `script-kern` after the base; a superscript starts one more italic correction further,
+/// so it clears ink that overhangs the base's advance.
 struct ScriptSet {
     base: Laid,
     sub: Option<Laid>,
@@ -1731,12 +1786,10 @@ fn attach_scripts(
 ) -> Laid {
     let ScriptSet { base, sub, sup } = scripts;
     let spacing = &ctx.style.spacing;
-    let kern = ctx.em(spacing.script_kern);
-    let offset = if ctx.cramped {
-        0.0
-    } else {
-        ctx.em(spacing.script_offset)
-    };
+    let kern = ctx.em(spacing.script_kern / 100.0);
+    // The superscript's ink bottom sits `superscript-height` above the baseline and the
+    // subscript's ink bottom `subscript-depth` below it, both percentages of the full typesize.
+    // A base deeper than the subscript pushes the subscript down with it.
     let (mut raise, drop) = if anchor == Anchor::Edges {
         (
             sup.as_ref().map_or(0.0, |sup| base.h - sup.h),
@@ -1744,18 +1797,21 @@ fn attach_scripts(
         )
     } else {
         (
-            ctx.em(SCRIPT_REFERENCE_HEIGHT) / 2.0 + offset,
-            base.d + ctx.em(spacing.subscript_offset),
+            sup.as_ref()
+                .map_or(0.0, |sup| ctx.percent(spacing.superscript_height) + sup.d),
+            sub.as_ref().map_or(0.0, |sub| {
+                base.d.max(ctx.percent(spacing.subscript_depth)) - sub.d
+            }),
         )
     };
     if anchor == Anchor::TallBase {
         if let Some(sup) = &sup {
-            raise = raise.max(base.script_top + sup.d + ctx.em(spacing.script_min_gap));
+            raise = raise.max(base.script_top + sup.d + ctx.percent(spacing.minimum_gap));
         }
     }
     if let (Some(sub), Some(sup)) = (&sub, &sup) {
         if anchor != Anchor::Edges {
-            let needed = sup.d + sub.h + ctx.em(spacing.script_min_gap) - drop;
+            let needed = sup.d + sub.h + ctx.percent(spacing.subsup_gap) - drop;
             if raise < needed {
                 raise = needed;
             }
@@ -1857,7 +1913,6 @@ fn stack_limits(limits: StackLimits, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         base_shift,
     } = limits;
     let spacing = &ctx.style.spacing;
-    let gap = ctx.em(spacing.limit_gap);
     let width = base
         .w
         .max(over.as_ref().map_or(0.0, |laid| laid.w))
@@ -1868,20 +1923,15 @@ fn stack_limits(limits: StackLimits, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         Side::Right => width - part,
     };
     let base_top = base_shift - base.h;
-    let base_bottom = base_shift + base.d;
 
     let mut items = Vec::new();
     let mut height = -base_top;
-    let mut depth = base_bottom;
+    let mut depth = base_shift + base.d;
     if let Some(over) = over {
         let mut node = over.node;
-        place(
-            &mut node,
-            &ctx.slot(2),
-            ox + aligned(over.w),
-            oy + base_top - gap - over.d,
-        );
-        height = height.max(-(base_top - gap - over.d) + over.h);
+        let baseline = base_top - ctx.percent(spacing.limit_height) - over.d;
+        place(&mut node, &ctx.slot(2), ox + aligned(over.w), oy + baseline);
+        height = height.max(-baseline + over.h);
         items.push(node);
     }
     let mut base_node = base.node;
@@ -1894,13 +1944,14 @@ fn stack_limits(limits: StackLimits, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     items.push(base_node);
     if let Some(under) = under {
         let mut node = under.node;
+        let baseline = base_shift + ctx.percent(spacing.limit_depth) - under.d;
         place(
             &mut node,
             &ctx.slot(1),
             ox + aligned(under.w),
-            oy + base_bottom + gap + under.h,
+            oy + baseline,
         );
-        depth = depth.max(base_bottom + gap + under.h + under.d);
+        depth = depth.max(baseline + under.d);
         items.push(node);
     }
     Laid::new(
@@ -1931,18 +1982,23 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let body = layout_node(&fence.body, &ctx.slot(0), 0.0, 0.0);
     let font = ctx.font_override.unwrap_or(Font::Upright);
     let spacing = &ctx.style.spacing;
-    let kern = ctx.em(spacing.fence_kern);
+    let kern = ctx.em(spacing.fence_kern / 100.0);
+    let overhang = ctx.percent(spacing.fence_overhang);
     let axis = ctx.metrics.axis_height() * ctx.size();
     let (body_y, centre, need) = match fence.align {
         FenceAlign::Axis => {
             let above = (body.h - axis).max(0.0);
             let below = (body.d + axis).max(0.0);
-            (0.0, -axis, 2.0 * above.max(below))
+            (0.0, -axis, 2.0 * above.max(below) + 2.0 * overhang)
         }
-        FenceAlign::Contents => (0.0, (body.d - body.h) / 2.0, body.h + body.d),
+        FenceAlign::Contents => (
+            0.0,
+            (body.d - body.h) / 2.0,
+            body.h + body.d + 2.0 * overhang,
+        ),
         FenceAlign::Centered => {
             let body_y = (body.h - body.d) / 2.0 - axis;
-            (body_y, -axis, body.h + body.d)
+            (body_y, -axis, body.h + body.d + 2.0 * overhang)
         }
     };
     let open = fence.open.open().map(|ch| {
@@ -2026,11 +2082,12 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
 
 /// A table: per-column widths, per-row baselines, alignment from the matrix.
 ///
-/// Columns are separated by at least [`MATRIX_COL_SEPARATION`] em. Where the table sits on its
-/// line comes from [`Matrix::stack_align`]: the first, middle or last baseline on the line's
-/// baseline, the whole table centred, or its centre on the math axis. The delimiters are fitted
-/// around the placed table. Rows follow MathType's matrix row spacing: baselines keep at least
-/// [`MATRIX_ROW_SPACING`] apart, and a row tall enough to close that gap pushes its neighbours
+/// Columns are separated by at least the `matrix-col-spacing` value of [`Spacing`]. Where the
+/// table sits on its line comes from [`Matrix::stack_align`]: the first, middle or last baseline
+/// on the line's baseline, the whole table centred, or its centre on the math axis. The
+/// delimiters are fitted around the placed table. Rows follow MathType's matrix row spacing:
+/// baselines keep at least the `matrix-row-spacing` value apart, and a row tall enough to close
+/// that gap pushes its neighbours
 /// until the ink of the two keeps [`LINE_STACK_GAP`] between them. A line stack
 /// ([`MatrixKind::Aligned`], [`MatrixKind::Pile`]) uses the line spacing instead. Either default
 /// comes from [`Spacing`], and a row's own [`Matrix::line_spacings`] entry replaces it for the
@@ -2202,7 +2259,7 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let separation = if line_stack && matches!(matrix.align, Side::AtDecimal) {
         0.0
     } else {
-        ctx.em(spacing.matrix_col_separation)
+        ctx.percent(spacing.matrix_col_spacing)
     };
     let mut col_x = vec![0.0_f64; cols];
     let mut x = 0.0;
@@ -2216,10 +2273,12 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         .iter()
         .any(|line| line.segments.iter().any(|segment| segment.split));
     let mut row_y = vec![0.0_f64; rows];
-    let default_step = if line_stack {
-        ctx.em(spacing.line_spacing)
+    let default_step = if ctx.limit_line {
+        ctx.percent(spacing.limit_line_spacing)
+    } else if line_stack {
+        ctx.percent(spacing.line_spacing)
     } else {
-        ctx.em(spacing.matrix_row_spacing)
+        ctx.percent(spacing.matrix_row_spacing)
     };
     let gap = ctx.em(LINE_STACK_GAP);
     for r in 1..rows {
@@ -2260,9 +2319,9 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let table_d = stack_d + shift;
 
     let font = ctx.font_override.unwrap_or(Font::Upright);
-    let kern = ctx.em(spacing.fence_kern);
+    let kern = ctx.em(spacing.fence_kern / 100.0);
     let (open_delim, close_delim) = matrix.delims.unwrap_or_else(|| default_delims(matrix.kind));
-    let need = table_h + table_d;
+    let need = table_h + table_d + 2.0 * ctx.percent(spacing.fence_overhang);
     let centre = (table_d - table_h) / 2.0;
     // A table's delimiters take the same path as a fence's: assembled from the tall pieces of
     // their face, drawn with strokes for an angle bracket, stretched only when neither is possible.
@@ -2427,7 +2486,7 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         height: table_h,
         depth: table_d,
     });
-    let thickness = ctx.em(spacing.matrix_rule_thickness);
+    let thickness = ctx.percent(spacing.matrix_line_thickness);
     let dash = ctx.em(MATRIX_LINE_DASH);
     let gap = ctx.em(MATRIX_LINE_GAP);
     let top_edge = oy - table_h;
@@ -2744,7 +2803,7 @@ fn recorded(ctx: &Ctx, lay: impl FnOnce(&Ctx) -> Laid) -> (Laid, Vec<RowAnchor>)
         style: ctx.style,
         level: ctx.level,
         own_size: ctx.own_size,
-        cramped: ctx.cramped,
+        limit_line: ctx.limit_line,
         font_override: ctx.font_override,
         scale: ctx.scale,
         tracking: Some(Tracking {
@@ -2943,7 +3002,7 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let base = layout_node(&accent.base, &ctx.slot(0), 0.0, 0.0);
     let size = ctx.size();
     let spacing = &ctx.style.spacing;
-    let gap = ctx.em(spacing.accent_gap);
+    let gap = ctx.percent(spacing.embellishment_gap);
     let over = !accent.under;
     let font = ctx.font_override.unwrap_or(Font::Upright);
 
@@ -2955,11 +3014,11 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         accent.kind,
         AccentKind::Bar | AccentKind::Line | AccentKind::Strike
     ) {
-        let thickness = ctx.em(spacing.accent_rule_thickness);
+        let thickness = ctx.percent(spacing.strike_through_thickness);
         // A doubled line is the plain rule plus a second one a gap away from it.
         let doubled = accent.kind == AccentKind::Line;
         let pitch = if doubled {
-            thickness + ctx.em(spacing.accent_double_rule_gap)
+            thickness + ctx.em(spacing.accent_double_rule_gap / 100.0)
         } else {
             0.0
         };
@@ -3070,7 +3129,7 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     ) {
         // A diagonal cross-out runs through the base's ink, from one corner of its box to the
         // opposite one. The X form draws both slashes.
-        let thickness = ctx.em(spacing.accent_rule_thickness);
+        let thickness = ctx.percent(spacing.strike_through_thickness);
         let mut items = Vec::new();
         if accent.kind != AccentKind::StrikeDown {
             items.push(Box::Stroke {
@@ -3095,7 +3154,7 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         accent_upper = base.h;
     } else if accent.kind == AccentKind::Arc {
         // MathType draws the arc itself: a half circle spanning the base.
-        let thickness = ctx.em(spacing.accent_rule_thickness);
+        let thickness = ctx.percent(spacing.strike_through_thickness);
         let rise = ctx.em(ARC_RISE);
         let width = base.w.max(ctx.em(ARC_MIN_WIDTH));
         let top = -(base.h + gap);
@@ -3117,7 +3176,7 @@ fn layout_accent(accent: &Accent, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     } else if accent.kind == AccentKind::JointStatus {
         // A rule with a short tick at its left end. MathType has no published drawing for this
         // construct, so this is the shape the preview gives it.
-        let thickness = ctx.em(spacing.accent_rule_thickness);
+        let thickness = ctx.percent(spacing.strike_through_thickness);
         let tick = ctx.em(JOINT_STATUS_TICK);
         let y = if over { -(base.h + gap) } else { base.d + gap };
         let rule = Box::Rule {

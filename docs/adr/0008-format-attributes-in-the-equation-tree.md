@@ -16,7 +16,7 @@ issue 178 要做 MathType 的格式菜单：对齐、矩阵、行距、括号对
 - 行内标记在流首 equation options 的 bit 0，写出时固定 1，读入后只存在 `Header::options`，不进公式树。
 - 水平对齐值 4（关系符）与 5（小数点）在读入时归成居中，写回时只写 1 至 3。
 
-两种属性混在同一个流里：逐对象的（每个 pile、矩阵、行、模板自己的值）与整条公式的默认值（间距表的 parmLINESPACE 与 parmMATRIXROW）。手册的对话框也这样分：行距对话框只改选中行并不影响默认值，Define Spacing 改默认值，括号对齐可设单个模板也可设新模板默认。
+两种属性混在同一个流里：逐对象的（每个 pile、矩阵、行、模板自己的值）与整条公式的默认值（间距表的 30 项）。手册的对话框也这样分：行距对话框只改选中行并不影响默认值，Define Spacing 改默认值，括号对齐可设单个模板也可设新模板默认。
 
 ## 决策
 
@@ -31,7 +31,7 @@ issue 178 要做 MathType 的格式菜单：对齐、矩阵、行距、括号对
    | 单元格对齐 | `Matrix::cell_align: VerticalAlign` | MATRIX v_just，值 0 至 2 |
    | 分隔线 | `Matrix::row_lines`、`Matrix::col_lines: Vec<LineStyle>`，取 None、Solid、Dashed、Dotted | MATRIX row_parts、col_parts，每条边界两位 |
    | 逐行行距 | `Matrix::line_spacings: Vec<Option<f64>>`，与 `rows` 同长，单位磅 | LINE 记录的 LSPACE，换算成 1/32 磅 |
-   | 默认行距、矩阵行间距 | `Spacing` 两项，单位 em | EQN_PREFS 间距表的 parmLINESPACE、parmMATRIXROW，百分比 |
+   | 默认行距、矩阵行间距及间距表的其余项 | `Spacing` 的 30 项，单位满尺寸百分比，第 16、17、22 项相对正常值 | EQN_PREFS 间距表按同一下标一一对应，流里可写磅等单位，读入折算为百分比，见 [ADR 0010](0010-spacing-table-from-mtef.md) |
    | 括号对齐 | `Fence::align: FenceAlign`，三档 | TMPL 的 template-specific options 字节 |
    | 行内公式 | `Math::inline: bool` | 头部 equation options 的 bit 0 |
 

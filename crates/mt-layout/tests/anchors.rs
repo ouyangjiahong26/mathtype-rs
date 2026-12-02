@@ -11,6 +11,11 @@ fn style() -> LayoutStyle {
     LayoutStyle::display(10.0)
 }
 
+/// `value` percent of the test style's ten point full typesize.
+fn pct(value: f64) -> f64 {
+    value / 100.0 * 10.0
+}
+
 fn lay(body: Node) -> LBox {
     layout(&Math::new(body), &ApproxMetrics, &style())
 }
@@ -65,8 +70,12 @@ fn a_caret_inside_a_fraction_numerator_uses_the_numerator_origin() {
     // The numerator and the denominator are slots 0 and 1 of the fraction.
     let numerator = anchor(&anchors, &Path::root().child(0));
     let denominator = anchor(&anchors, &Path::root().child(1));
-    close(numerator.origin.0, 0.0);
-    close(numerator.origin.1, -2.5 - 0.2 - c::FRAC_RULE_GAP * 10.0);
+    let spacing = mt_layout::Spacing::default();
+    close(numerator.origin.0, pct(spacing.fraction_bar_overhang));
+    close(
+        numerator.origin.1,
+        -2.5 - pct(spacing.fraction_bar_thickness) / 2.0 - pct(spacing.numerator_height),
+    );
     assert_eq!(
         numerator.offsets,
         vec![0.0, 5.0],
@@ -74,7 +83,7 @@ fn a_caret_inside_a_fraction_numerator_uses_the_numerator_origin() {
     );
     close(
         denominator.origin.1,
-        -2.5 + 0.2 + c::FRAC_RULE_GAP * 10.0 + 0.45 * 10.0,
+        -2.5 + pct(spacing.fraction_bar_thickness) / 2.0 + pct(spacing.denominator_depth),
     );
     assert_eq!(denominator.offsets, vec![0.0, 5.0]);
 }
@@ -156,7 +165,7 @@ fn matrix_cells_are_addressed_row_major() {
     assert_eq!(anchors.len(), 4);
     let first = anchor(&anchors, &Path::root().child(0));
     let last = anchor(&anchors, &Path::root().child(3));
-    close(last.origin.0 - first.origin.0, 10.0);
+    close(last.origin.0 - first.origin.0, 15.0);
     assert!(last.origin.1 > first.origin.1, "the second row sits lower");
     assert_eq!(first.offsets, vec![0.0, 5.0]);
     // Each empty cell still draws a placeholder, but reports its single insertion point.
@@ -300,7 +309,7 @@ fn a_line_split_at_its_alignment_point_keeps_one_caret_row() {
     // column, one 0.5 em gap later.
     close(line.offsets[0], 0.0);
     close(line.offsets[1], 5.0);
-    close(line.offsets[2], 10.0);
+    close(line.offsets[2], 15.0);
 }
 
 #[test]
@@ -371,6 +380,6 @@ fn a_split_line_keeps_item_advances_out_of_the_column_gap() {
     close(line.advances[3], 5.0);
     // The column gap between the alignment mark and the material after it is no item's advance.
     let gap = line.offsets[2] - line.offsets[1];
-    close(gap, 10.0 - 5.0);
+    close(gap, 15.0 - 5.0);
     close(line.width, line.offsets.last().copied().unwrap_or(f64::NAN));
 }

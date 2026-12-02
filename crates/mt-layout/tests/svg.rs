@@ -151,11 +151,11 @@ fn rules_are_drawn_as_rectangles_at_their_rule_position() {
     ))));
     let boxes = layout(&math, &ApproxMetrics, &style());
     let svg = to_svg(&boxes, &style());
-    // The fraction rule is 0.4 points thick and centred on the axis, 2.5 points up; its two
-    // full-size arguments are 5 points wide.
-    assert!(svg.contains("y=\"-2.7\""), "the rule's top edge: {svg}");
-    assert!(svg.contains("height=\"0.4\""));
-    assert!(svg.contains("width=\"5\""));
+    // The fraction rule is 0.5 points thick and centred on the axis, 2.5 points up; its two
+    // full-size arguments are 5 points wide and the rule overhangs them by 0.8 points a side.
+    assert!(svg.contains("y=\"-2.75\""), "the rule's top edge: {svg}");
+    assert!(svg.contains("height=\"0.5\""));
+    assert!(svg.contains("width=\"6.6\""));
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn stretched_glyphs_carry_a_vertical_scale() {
         align: FenceAlign::Axis,
     })));
     assert!(
-        svg.contains("scale(1 6.3"),
+        svg.contains("scale(1 6.46"),
         "the stretched delimiter is scaled: {svg}"
     );
     assert!(svg.contains("font-size=\"10\""));
@@ -201,7 +201,7 @@ impl FontMetrics for VariantParens {
     fn variant(&self, ch: char, _font: Font, level: u16) -> Option<GlyphVariant> {
         (ch == '(' && level == 1).then_some(GlyphVariant {
             advance: 0.6,
-            height: 1.2,
+            height: 1.5,
             depth: 0.4,
             inset: 0.0,
             ink_left: 0.0,

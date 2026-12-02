@@ -205,12 +205,11 @@ pub struct LayoutStyle {
     pub user1_scale: f64,
     /// Size factor of the second user-defined size.
     pub user2_scale: f64,
-    /// Spacing table, in em units.
+    /// Spacing table. The 30 stream dimensions are percentages of the full typesize, the six
+    /// preset-only parameters percentages of the material's own size.
     pub spacing: Spacing,
     /// Font slots the functional styles of the tree resolve through.
     pub fonts: StyleFonts,
-    /// Whether superscripts are set without the extra clearance that uncramped math gets.
-    pub cramped: bool,
     /// Nesting level the equation itself starts at; 0 is full size.
     pub level: u8,
 }
@@ -272,7 +271,6 @@ impl Default for LayoutStyle {
             user2_scale: 1.5,
             spacing: Spacing::default(),
             fonts: StyleFonts::default(),
-            cramped: false,
             level: 0,
         }
     }
@@ -332,13 +330,11 @@ mod tests {
     }
 
     #[test]
-    fn cramped_and_level_survive_the_struct_update_syntax() {
+    fn the_level_survives_the_struct_update_syntax() {
         let style = LayoutStyle {
-            cramped: true,
             level: 2,
             ..LayoutStyle::display(8.0)
         };
-        assert!(style.cramped);
         assert_eq!(style.level, 2);
         assert_eq!(style.size, 8.0);
         assert_eq!(style.script_scale, 7.0 / 12.0);

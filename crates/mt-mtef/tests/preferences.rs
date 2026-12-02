@@ -1,6 +1,6 @@
 //! The default typesize table and the form a caller scales it to.
 
-use mt_mtef::{Preferences, default_preferences, default_preferences_at};
+use mt_mtef::{Preferences, Unit, default_preferences, default_preferences_at};
 
 fn value(preferences: &Preferences, index: usize) -> &str {
     preferences.sizes[index].value.as_str()
@@ -39,4 +39,26 @@ fn the_scaled_table_keeps_the_default_ratios() {
 #[test]
 fn a_table_at_the_default_size_is_the_default_table() {
     assert_eq!(default_preferences_at(12.0), default_preferences());
+}
+
+#[test]
+fn the_factory_spacing_table_is_thirty_percentages() {
+    let preferences = default_preferences();
+    assert_eq!(preferences.spaces.len(), 30);
+    let values: Vec<&str> = preferences
+        .spaces
+        .iter()
+        .map(|entry| {
+            assert_eq!(entry.unit, Unit::Percent);
+            entry.value.as_str()
+        })
+        .collect();
+    assert_eq!(
+        values,
+        [
+            "150", "150", "100", "45", "25", "8", "25", "100", "100", "35", "100", "8", "5", "2.5",
+            "8", "8", "100", "100", "0", "8", "17", "8", "100", "12.5", "45", "5", "5", "5", "5",
+            "10",
+        ]
+    );
 }

@@ -968,6 +968,9 @@ pub(crate) const DEFAULT_SIZES: [(Unit, &str); 8] = [
 ];
 
 /// The default spacing every written stream declares, in the order the stream lists them.
+///
+/// These are MathType 7's factory settings, all percentages of the full typesize; entries 16, 17
+/// and 22 are percentages of their normal value.
 pub(crate) const DEFAULT_SPACES: [(Unit, &str); 30] = [
     (Unit::Percent, "150"),
     (Unit::Percent, "150"),
@@ -980,11 +983,11 @@ pub(crate) const DEFAULT_SPACES: [(Unit, &str); 30] = [
     (Unit::Percent, "100"),
     (Unit::Percent, "35"),
     (Unit::Percent, "100"),
-    (Unit::Points, "1"),
-    (Unit::Points, "0.5"),
-    (Unit::Points, "0.25"),
     (Unit::Percent, "8"),
-    (Unit::Points, "1"),
+    (Unit::Percent, "5"),
+    (Unit::Percent, "2.5"),
+    (Unit::Percent, "8"),
+    (Unit::Percent, "8"),
     (Unit::Percent, "100"),
     (Unit::Percent, "100"),
     (Unit::Percent, "0"),
@@ -992,7 +995,7 @@ pub(crate) const DEFAULT_SPACES: [(Unit, &str); 30] = [
     (Unit::Percent, "17"),
     (Unit::Percent, "8"),
     (Unit::Percent, "100"),
-    (Unit::Points, "1.5"),
+    (Unit::Percent, "12.5"),
     (Unit::Percent, "45"),
     (Unit::Percent, "5"),
     (Unit::Percent, "5"),

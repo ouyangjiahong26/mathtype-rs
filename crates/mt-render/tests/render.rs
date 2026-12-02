@@ -1,7 +1,7 @@
 //! Output tests: real properties of the PNG and EPS a laid-out equation produces.
 
 use mt_core::{Accent, AccentKind, Class, Delim, Font, Math, Matrix, Node, Scripts};
-use mt_layout::{ApproxMetrics, Box as LBox, FontMetrics, LayoutStyle, constants as c, layout};
+use mt_layout::{ApproxMetrics, Box as LBox, FontMetrics, LayoutStyle, layout};
 use mt_render::metrics::{FaceMetrics, Faces, MATH_FONT};
 use mt_render::{
     Image, Padding, RenderError, RenderOptions, image_bounds, image_bounds_with_padding,
@@ -650,7 +650,10 @@ fn a_superscript_clears_the_drawn_glyphs_italic_correction() {
         (correction - 1.34).abs() < 1e-9,
         "F correction was {correction}"
     );
-    let expected = base_x + metrics.advance(ch, font) * size + correction + c::SCRIPT_KERN * size;
+    let expected = base_x
+        + metrics.advance(ch, font) * size
+        + correction
+        + mt_layout::Spacing::default().script_kern / 100.0 * size;
     let sup_x = sup.expect("the superscript");
     assert!(
         (sup_x - expected).abs() < 1e-9,

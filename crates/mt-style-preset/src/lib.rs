@@ -1,8 +1,8 @@
 //! Style presets: the text format, the built-ins, and how a preset drives layout and streams.
 //!
 //! A preset is the whole style a run of the editor is set with: the seven typesizes plus the text
-//! size, the named spacing table in em units, the font each functional style slot is set in, and
-//! the layout defaults. The format is a plain INI-style text a person can read and edit:
+//! size, MathType's spacing table, the font each functional style slot is set in, and the layout
+//! defaults. The format is a plain INI-style text a person can read and edit:
 //!
 //! ```ini
 //! [meta]
@@ -16,7 +16,7 @@
 //! step = 1
 //!
 //! [spaces]
-//! thin-space = 0.13
+//! operator-spacing = 100
 //!
 //! [styles]
 //! variable = italic
@@ -30,7 +30,9 @@
 //! The symbol sizes are points; a file that leaves them out keeps MathType's ratio to the full
 //! size. The two user sizes are percentages of the full size, written with a trailing `%`, so a
 //! change to the full size moves them. `step` is what the smaller and larger commands move a size
-//! by, in points.
+//! by, in points. The `[spaces]` values are percentages as well: a distance is a percentage of
+//! the full typesize, while `operator-spacing`, `non-operator-spacing` and `radical-width` are
+//! percentages of their normal value.
 //!
 //! Every section and key is optional; whatever the file leaves out keeps the engine's default
 //! (see [`mt_layout::Spacing::default`] and [`mt_layout::StyleFonts::default`]). Errors name the
@@ -96,7 +98,8 @@ pub struct StylePreset {
     pub name: String,
     /// The four type sizes, in points.
     pub sizes: PresetSizes,
-    /// The spacing table, in em units.
+    /// The spacing table. A distance is a percentage of the full typesize; the operator spacing,
+    /// non-operator spacing and radical width entries are percentages of their normal value.
     pub spaces: Spacing,
     /// The font each functional style slot is set in.
     pub styles: StyleFonts,
@@ -540,12 +543,9 @@ fn percentage(line: usize, key: &str, value: &str) -> Result<f64, PresetError> {
 
 /// A finite number that is at least zero.
 fn non_negative(line: usize, key: &str, value: &str) -> Result<f64, PresetError> {
-    let parsed = value.parse::<f64>().map_err(|_| {
-        error(
-            line,
-            format!("'{key}' needs a number of em, found '{value}'"),
-        )
-    })?;
+    let parsed = value
+        .parse::<f64>()
+        .map_err(|_| error(line, format!("'{key}' needs a percentage, found '{value}'")))?;
     if parsed.is_finite() && parsed >= 0.0 {
         Ok(parsed)
     } else {
@@ -670,6 +670,73 @@ mod tests {
     }
 
     #[test]
+    fn the_builtins_keep_their_atomic_spacing_and_spatial_scale() {
+        let presets = builtins();
+        assert_eq!(presets[0].spaces, Spacing::default(), "默认用出厂表");
+        assert_eq!(
+            presets[1].spaces,
+            Spacing::default(),
+            "经典 MathType 用出厂表"
+        );
+        let em = |normal: f64, factor: f64| normal * factor / 100.0;
+        let compact = &presets[2];
+        assert!(
+            (em(
+                mt_layout::constants::THIN_KERN,
+                compact.spaces.non_operator_spacing
+            ) - 0.13)
+                .abs()
+                < 0.01
+        );
+        assert!(
+            (em(
+                mt_layout::constants::MEDIUM_KERN,
+                compact.spaces.operator_spacing
+            ) - 0.17)
+                .abs()
+                < 0.01
+        );
+        assert!(
+            (em(
+                mt_layout::constants::THICK_KERN,
+                compact.spaces.operator_spacing
+            ) - 0.21)
+                .abs()
+                < 0.01
+        );
+        let large = &presets[3];
+        assert!(
+            (em(
+                mt_layout::constants::THIN_KERN,
+                large.spaces.non_operator_spacing
+            ) - 0.2)
+                .abs()
+                < 0.01
+        );
+        assert!(
+            (em(
+                mt_layout::constants::MEDIUM_KERN,
+                large.spaces.operator_spacing
+            ) - 0.27)
+                .abs()
+                < 0.01
+        );
+        assert!(
+            (em(
+                mt_layout::constants::THICK_KERN,
+                large.spaces.operator_spacing
+            ) - 0.33)
+                .abs()
+                < 0.01
+        );
+        // The distance items scale with the preset: the compact table is tighter than the large
+        // one, and the large numerator is looser than the factory one.
+        assert!(compact.spaces.matrix_col_spacing < large.spaces.matrix_col_spacing);
+        assert!(compact.spaces.numerator_height < presets[0].spaces.numerator_height);
+        assert!(large.spaces.numerator_height > presets[0].spaces.numerator_height);
+    }
+
+    #[test]
     fn the_default_preset_scales_the_customary_ratios_to_the_engine_full_size() {
         let preset = &builtins()[0];
         assert_eq!(preset.sizes.full, PresetSizes::default().full);
@@ -709,6 +776,28 @@ mod tests {
     }
 
     #[test]
+    fn the_keys_of_the_old_engine_are_unknown() {
+        for key in [
+            "thin-space",
+            "medium-space",
+            "thick-space",
+            "frac-rule-thickness",
+            "frac-gap",
+            "script-offset",
+            "subscript-offset",
+            "matrix-col-gap",
+        ] {
+            let error = parse(&format!("[spaces]\n{key} = 0.1\n"))
+                .expect_err(&format!("{key} must not parse"));
+            assert!(
+                error.message.contains("unknown spacing"),
+                "{key}: {}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
     fn errors_name_their_line() {
         let bad = |text: &str| parse(text).unwrap_err();
 
@@ -716,7 +805,7 @@ mod tests {
         assert_eq!(error.line, 2);
         assert!(error.message.contains("full"));
 
-        let error = bad("[spaces]\nthick-space = -1\n");
+        let error = bad("[spaces]\noperator-spacing = -1\n");
         assert_eq!(error.line, 2);
         assert!(error.message.contains("negative"));
 

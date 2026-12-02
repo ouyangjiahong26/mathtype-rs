@@ -74,6 +74,16 @@ mathtype-rs palette-sheet target/visual
 
 MR 管线的 `visual:palette` 作业跑这条命令，把 PNG 与字体报告存进作业 artifacts。本仓库的产品验证方式见 [agents/issue-tracker.md](agents/issue-tracker.md) 的产品验证一节。
 
+## 间距样张
+
+```bash
+mathtype-rs spacing-sheet target/visual-spacing
+```
+
+把同一固定公式按四个内置预设（默认、经典 MathType、紧凑、大字号）各画一张 PNG，文件名是 `spacing-<预设 id>.png`。公式覆盖上下标、分数、根号、定界符、上下限、矩阵、重音与撇号，用来比较预设的字号与间距表。同目录另写 `spacing-sheet.txt`，列出每张图使用的 30 项间距表与 6 项只在预设里生效的参数。另有 `README.txt` 与 `font-report.txt`。输出目录里本命令写过的同名文件（`spacing-*.png`、`spacing-sheet.txt`、`README.txt`、`font-report.txt`）会先被清掉，其他文件不动。
+
+间距表的键与含义见 [ADR 0010](adr/0010-spacing-table-from-mtef.md)。MR 管线的 `visual:spacing` 作业跑这条命令，把 PNG 与间距表存进作业 artifacts。
+
 ## 文档级批处理
 
 ```bash

@@ -23,6 +23,7 @@ mod serve;
 mod settings;
 mod shortcuts;
 mod small_bar;
+mod spacing_sheet;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -273,6 +274,13 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    if args.first().map(String::as_str) == Some("spacing-sheet") {
+        if let Err(message) = spacing_sheet::run(&args[1..]) {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("export-html") {
         return match export_html(&args[1..]) {
             Ok(()) => Ok(()),
@@ -486,6 +494,7 @@ fn usage() {
          mathtype-rs docx main.tex -o out.docx --preset school-thesis --bibliography refs.bib   # LaTeX 到 docx（样张版式，公式为嵌入对象）\n\
          mathtype-rs export-html doc.docx web/  # --script=mathjax|katex|none, --math=mathml|image\n\
          mathtype-rs palette-sheet target/visual   # 面板希腊字母与键入结果的字形对照图\n\
+         mathtype-rs spacing-sheet target/visual-spacing   # 四个预设的间距样张与间距表\n\
          mathtype-rs number doc.docx --style chapter --side right   # 公式编号（--at 只编第 N 个）\n\
          mathtype-rs crossref doc.docx --to 2   # 交叉引用（--to latest 为最近一个）\n\
          mathtype-rs modify-break doc.docx --at 2 --chapter 5   # 改已有断点（--delete 删除）\n\
@@ -3796,7 +3805,7 @@ impl App {
         } else {
             self.style.spacing.line_spacing
         };
-        spacing * self.style.size
+        spacing / 100.0 * self.style.size
     }
 
     /// Open the line spacing dialog on the row holding the caret.
@@ -9522,8 +9531,8 @@ mod toolbar_tests {
     #[test]
     fn the_line_spacing_dialog_opens_on_the_caret_row() {
         let mut app = headless_app();
-        app.style.spacing.line_spacing = 2.0;
-        app.style.spacing.matrix_row_spacing = 1.2;
+        app.style.spacing.line_spacing = 200.0;
+        app.style.spacing.matrix_row_spacing = 120.0;
         app.editor.insert_template(mt_edit::Template::Matrix {
             rows: 2,
             cols: 1,
@@ -9534,14 +9543,14 @@ mod toolbar_tests {
         assert!(app.line_dialog);
         assert_eq!(
             app.line_spacing_pt,
-            app.style.spacing.matrix_row_spacing * app.style.size,
+            app.style.spacing.matrix_row_spacing / 100.0 * app.style.size,
             "a table row starts the dialog on the matrix row spacing"
         );
         app.editor.insert_template(mt_edit::Template::Pile);
         app.open_line_dialog();
         assert_eq!(
             app.line_spacing_pt,
-            app.style.spacing.line_spacing * app.style.size,
+            app.style.spacing.line_spacing / 100.0 * app.style.size,
             "a line stack starts the dialog on the line spacing"
         );
 
@@ -9560,7 +9569,7 @@ mod toolbar_tests {
         assert_eq!(app.editor.line_spacing(), Some(None));
         assert_eq!(
             app.line_spacing_pt,
-            app.style.spacing.matrix_row_spacing * app.style.size,
+            app.style.spacing.matrix_row_spacing / 100.0 * app.style.size,
             "the factory button puts a table row back on the matrix row spacing"
         );
         let ctx = headless_context();
@@ -11610,9 +11619,13 @@ mod preference_tests {
         let math = mt_tex::parse("x").expect("fixture parses");
         let compact = mt_style_preset::builtins()[2].clone();
         let mut preferences = mt_style_preset::to_preferences(&compact);
-        // The matrix column spacing is not bridged: a save must carry the stream's value
-        // rather than rebuild the table from the preset.
-        preferences.spaces[2].value = "77".to_owned();
+        // The stream writes its matrix column spacing in points, which the preset bridge reads
+        // as a percentage. A save must keep the stream's own unit and value rather than rebuild
+        // the table from the preset.
+        preferences.spaces[2] = mt_mtef::Dimension {
+            unit: mt_mtef::Unit::Points,
+            value: "9.24".to_owned(),
+        };
         std::fs::write(
             &opened,
             mt_mtef::write_with_preferences(&math, &preferences),
@@ -11638,7 +11651,10 @@ mod preference_tests {
         let math = mt_tex::parse("x").expect("fixture parses");
         let compact = mt_style_preset::builtins()[2].clone();
         let mut preferences = mt_style_preset::to_preferences(&compact);
-        preferences.spaces[2].value = "77".to_owned();
+        preferences.spaces[2] = mt_mtef::Dimension {
+            unit: mt_mtef::Unit::Points,
+            value: "9.24".to_owned(),
+        };
         std::fs::write(
             &opened,
             mt_mtef::write_with_preferences(&math, &preferences),
