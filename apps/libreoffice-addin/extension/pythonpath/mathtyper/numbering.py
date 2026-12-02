@@ -206,3 +206,104 @@ def latest_bookmark_name(doc):
         if latest is None or text.compareRegionStarts(anchor.getStart(), latest_anchor) < 0:
             latest, latest_anchor = name, anchor.getStart()
     return latest
+
+
+# -- Chapter and section breaks: headings carry them ---------------------------
+#
+# Writer has no hidden reset paragraph. The chapter and section numbers come
+# from heading outline numbers, so the break is the heading itself: a level-1
+# heading starts a chapter and a level-2 heading starts a section. Restarting
+# one heading's count is what the paragraph properties ParaIsNumberingRestart
+# and NumberingStartValue do (probe against LibreOffice 26.2, ADR 0006).
+
+BODY_STYLE = "Text body"
+
+
+def _label_numbers(paragraph):
+    """The integer parts of a heading's painted label, in order."""
+    try:
+        label = paragraph.ListLabelString or ""
+    except Exception:  # noqa: BLE001 (a paragraph without the property)
+        return []
+    out = []
+    for part in label.replace("-", " ").replace(".", " ").split():
+        digits = "".join(ch for ch in part if ch.isdigit())
+        if digits:
+            out.append(int(digits))
+    return out
+
+
+def break_headings(doc, at):
+    """The headings governing `at`: the nearest level-1 heading at or before it,
+    and the nearest level-2 heading after that chapter. Either may be None.
+
+    `compareRegionStarts` answers 1 when its first range starts before its
+    second, the sign LibreOffice implements (opposite to the IDL text)."""
+    text = doc.getText()
+    at = at if at is not None else text.getEnd()
+    chapter, section = None, None
+    enumeration = text.createEnumeration()
+    while enumeration.hasMoreElements():
+        paragraph = enumeration.nextElement()
+        # The enumeration also yields text tables, which have no outline level.
+        level = getattr(paragraph, "OutlineLevel", None)
+        if level not in (1, 2):
+            continue
+        if text.compareRegionStarts(paragraph.getStart(), at) < 0:
+            break
+        if level == 1:
+            chapter, section = paragraph, None
+        elif chapter is not None:
+            section = paragraph
+    return chapter, section
+
+
+def current_break(doc, at):
+    """The chapter and section numbers governing `at`, as the dialog shows
+    them. A value with no heading behind it is None."""
+    chapter_heading, section_heading = break_headings(doc, at)
+    chapter = None
+    if chapter_heading is not None:
+        numbers = _label_numbers(chapter_heading)
+        chapter = numbers[0] if numbers else None
+    section = None
+    if section_heading is not None:
+        numbers = _label_numbers(section_heading)
+        section = numbers[-1] if numbers else None
+    return chapter, section
+
+
+def _set_heading_start(paragraph, value):
+    text = paragraph.getText()
+    cursor = text.createTextCursorByRange(paragraph.getStart())
+    cursor.gotoEndOfParagraph(True)
+    cursor.ParaIsNumberingRestart = True
+    cursor.NumberingStartValue = value
+
+
+def apply_break(doc, at, chapter, section, delete):
+    """Rewrite the heading that carries the break, or delete it.
+
+    Deleting demotes the nearest heading to body text, keeping its words: the
+    portion it started merges into the one before it. A value with no heading
+    to carry it is a `CommandError`, so the user is told rather than having a
+    heading invented."""
+    from mathtyper.commands import CommandError
+
+    chapter_heading, section_heading = break_headings(doc, at)
+    if delete:
+        target = section_heading if section_heading is not None else chapter_heading
+        if target is None:
+            raise CommandError("插入点之前还没有章节标题，先插入“下一章”或“下一节”。")
+        cursor = target.getText().createTextCursorByRange(target.getStart())
+        cursor.gotoEndOfParagraph(True)
+        cursor.ParaStyleName = BODY_STYLE
+        return
+    if chapter is not None:
+        if chapter_heading is None:
+            raise CommandError("插入点之前还没有章标题，先插入“下一章”。")
+        _set_heading_start(chapter_heading, chapter)
+    if section is not None:
+        if section_heading is None:
+            raise CommandError("当前章还没有节标题，先插入“下一节”。")
+        _set_heading_start(section_heading, section)

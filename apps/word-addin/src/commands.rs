@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use mt_layout::{LayoutStyle, layout};
 use mt_render::metrics::FaceMetrics;
 use mt_render::{RenderOptions, render_png};
-use windows::Win32::Foundation::{DISP_E_MEMBERNOTFOUND, DISP_E_UNKNOWNNAME, E_FAIL};
+use windows::Win32::Foundation::{DISP_E_MEMBERNOTFOUND, DISP_E_UNKNOWNNAME, E_FAIL, HWND};
 use windows::Win32::System::Com::CLSIDFromProgID;
 use windows::core::PCWSTR;
 
@@ -775,10 +775,11 @@ pub fn insert_section_break(application: &Object) -> Outcome {
 fn insert_break(application: &Object, kind: mt_numbering::BreakKind) -> Outcome {
     let selection =
         word::selection(application).map_err(failed("the selection could not be read"))?;
-    let xml = document_xml(application)?;
-    let index = mt_numbering::break_count_in_xml(&xml, kind) + 1;
     let document =
         word::active_document(application).map_err(failed("the document could not be read"))?;
+    // One past the nearest preceding break of this kind; counting all breaks would reuse a
+    // value an edited or deleted break left behind.
+    let index = preceding_break_value(&selection, kind)?.map_or(1, |value| value + 1);
     // The break is a line of hidden reset fields: it restarts the counters and shows nothing.
     // A line of its own also keeps the typing off the numbered line the caret may sit at the
     // end of, where it would land inside that equation's bookmark.
@@ -805,6 +806,210 @@ fn insert_break(application: &Object, kind: mt_numbering::BreakKind) -> Outcome 
         kind.as_str(),
         index
     ))
+}
+
+/// Rewrites or deletes the chapter/section break before the selection (#199).
+///
+/// The break is the nearest paragraph carrying a `SEQ MTChap \r` or `SEQ MTSec \r` field, or
+/// MathType's `MTEditEquationSection2` wrapper. The values go into the fields themselves: hosts
+/// reject block markup on `Range.InsertXML` ("XML markup cannot be inserted at the specified
+/// location", at every position tried), so the paragraph stays and only the counter text in its
+/// codes changes, the wrapper's `Equation Chapter m Section k` instruction along with the reset
+/// fields in it. Deleting removes the paragraph, its mark included. Updating the fields is left
+/// to Word.
+pub fn modify_break(application: &Object) -> Outcome {
+    let selection =
+        word::selection(application).map_err(failed("the selection could not be read"))?;
+    let selection_start = selection
+        .get("Start")
+        .and_then(|value| value.number())
+        .map_err(failed("the selection could not be read"))? as i32;
+    let document =
+        word::active_document(application).map_err(failed("the document could not be read"))?;
+    let Some(found) = nearest_break(&document, selection_start)? else {
+        return Err("没有可修改的章节断点：请先把光标放在断点之后。".to_string());
+    };
+    let (range, chapter, section) = (found.range, found.chapter, found.section);
+    let Some(choice) = crate::dialog::ask_break_edit(parent_window(application), chapter, section)
+    else {
+        return Ok("章节断点未改动".to_string());
+    };
+    if choice.delete {
+        range
+            .call("Delete", Vec::new())
+            .map_err(failed("the break could not be deleted"))?;
+        return Ok("章节断点已删除，更新域后编号重排".to_string());
+    }
+    if (choice.chapter, choice.section) == (chapter, section) {
+        return Ok("章节断点未改动".to_string());
+    }
+    if !rewrite_break_fields(&range, choice.chapter, choice.section)? {
+        return Err("章节断点里没有可改写的复位域".to_string());
+    }
+    // The values are read back from the paragraph, so a host that did not take them reports an
+    // error instead of success.
+    let written = range
+        .get_string("WordOpenXML")
+        .map_err(failed("the break could not be read back"))?;
+    if mt_numbering::break_values_in_xml(&written) != Some((choice.chapter, choice.section)) {
+        return Err("章节断点的域没有改成新值，请更新域后重试".to_string());
+    }
+    Ok("章节断点已修改，更新域后编号重排".to_string())
+}
+
+/// A break paragraph the add-in reached, with the counters its fields carry.
+struct FoundBreak {
+    range: Object,
+    chapter: Option<usize>,
+    section: Option<usize>,
+}
+
+/// The nearest break paragraph at or before `selection_start`.
+fn nearest_break(document: &Object, selection_start: i32) -> Result<Option<FoundBreak>, String> {
+    let paragraphs = document
+        .get_object("Paragraphs")
+        .map_err(failed("the document could not be read"))?;
+    let count = word::count(&paragraphs).map_err(failed("the document could not be read"))?;
+    for index in (1..=count).rev() {
+        let paragraph =
+            word::item(&paragraphs, index).map_err(failed("the paragraph could not be read"))?;
+        let range = paragraph
+            .get_object("Range")
+            .map_err(failed("the paragraph could not be read"))?;
+        let start = range
+            .get("Start")
+            .and_then(|value| value.number())
+            .map_err(failed("the paragraph could not be read"))? as i32;
+        if start > selection_start {
+            continue;
+        }
+        let xml = range
+            .get_string("WordOpenXML")
+            .map_err(failed("the break could not be read"))?;
+        let Some((chapter, section)) = mt_numbering::break_values_in_xml(&xml) else {
+            continue;
+        };
+        return Ok(Some(FoundBreak {
+            range,
+            chapter,
+            section,
+        }));
+    }
+    Ok(None)
+}
+
+/// Writes the new counters into a break paragraph's fields, reporting whether one changed.
+///
+/// Only the counter text is replaced, in place: an equation section keeps the reset fields
+/// nested in its wrapper's instruction, which writing a whole code back would flatten into text.
+/// A field's result range is walked as well, for a host that reaches the nested fields only
+/// through the field wrapping them.
+fn rewrite_break_fields(
+    range: &Object,
+    chapter: Option<usize>,
+    section: Option<usize>,
+) -> Result<bool, String> {
+    let fields = range
+        .get_object("Fields")
+        .map_err(failed("the fields could not be read"))?;
+    let count = word::count(&fields).map_err(failed("the fields could not be read"))?;
+    let mut changed = false;
+    for index in 1..=count {
+        let field = word::item(&fields, index).map_err(failed("the fields could not be read"))?;
+        if let Ok(result) = field.get_object("Result") {
+            changed |= rewrite_break_fields(&result, chapter, section)?;
+        }
+        let code = field
+            .get_object("Code")
+            .map_err(failed("the field code could not be read"))?;
+        let text = code
+            .get_string("Text")
+            .map_err(failed("the field code could not be read"))?;
+        // Backwards, so an edit's offsets are not moved by the ones behind it. `Document.Range`
+        // is a parameterized property hosts answer to a method dispatch with "unknown name", so
+        // each edit stretches the field's own code range over the counter first.
+        for edit in mt_numbering::break_field_edits(&text, chapter, section)
+            .iter()
+            .rev()
+        {
+            let field =
+                word::item(&fields, index).map_err(failed("the fields could not be read"))?;
+            let code = field
+                .get_object("Code")
+                .map_err(failed("the field code could not be read"))?;
+            let code_start =
+                code.get("Start")
+                    .and_then(|value| value.number())
+                    .map_err(failed("the field code could not be read"))? as i32;
+            let from = code_start + utf16_offset(&text, edit.start);
+            let to = code_start + utf16_offset(&text, edit.end);
+            code.put("Start", Variant::i32(from))
+                .map_err(failed("the field code could not be written"))?;
+            code.put("End", Variant::i32(to))
+                .map_err(failed("the field code could not be written"))?;
+            code.put("Text", Variant::bstr(&edit.text))
+                .map_err(failed("the field code could not be written"))?;
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
+/// A byte position in `text`, counted the way a host counts characters: in UTF-16 units.
+fn utf16_offset(text: &str, byte: usize) -> i32 {
+    text[..byte].encode_utf16().count() as i32
+}
+
+/// The value of the nearest break of `kind` at or before the caret.
+///
+/// One read of the markup before the caret finds it: field instructions are part of the exported
+/// markup, so the last reset of this kind in it belongs to the nearest break. The paragraph the
+/// caret sits in is read whole, because the part before the caret may cut its codes short.
+fn preceding_break_value(
+    selection: &Object,
+    kind: mt_numbering::BreakKind,
+) -> Result<Option<usize>, String> {
+    let own = selection
+        .get_object("Paragraphs")
+        .and_then(|paragraphs| paragraphs.call_object("Item", vec![Variant::i32(1)]))
+        .and_then(|paragraph| paragraph.get_object("Range"))
+        .and_then(|range| range.get_string("WordOpenXML"))
+        .map_err(failed("the break could not be read"))?;
+    if let Some((chapter, section)) = mt_numbering::break_values_in_xml(&own) {
+        let value = match kind {
+            mt_numbering::BreakKind::Chapter => chapter,
+            mt_numbering::BreakKind::Section => section,
+        };
+        if value.is_some() {
+            return Ok(value);
+        }
+    }
+    let start = selection
+        .get("Start")
+        .and_then(|value| value.number())
+        .map_err(failed("the selection could not be read"))? as i32;
+    let before = selection
+        .get_object("Range")
+        .map_err(failed("the document could not be read"))?;
+    before
+        .put("Start", Variant::i32(0))
+        .map_err(failed("the document could not be read"))?;
+    before
+        .put("End", Variant::i32(start))
+        .map_err(failed("the document could not be read"))?;
+    let xml = before
+        .get_string("WordOpenXML")
+        .map_err(failed("the break could not be read"))?;
+    Ok(mt_numbering::last_break_value_in_xml(&xml, kind))
+}
+
+/// The window the dialog is owned by, when Word reports one.
+fn parent_window(application: &Object) -> Option<HWND> {
+    application
+        .get_object("ActiveWindow")
+        .and_then(|window| window.get_i32("Hwnd"))
+        .ok()
+        .map(|hwnd| HWND(hwnd as *mut std::ffi::c_void))
 }
 
 /// Inserts a cross-reference to the most recently numbered equation (#11): a REF field on its
@@ -1113,6 +1318,8 @@ pub enum Command {
     InsertChapterBreak,
     /// `InsertSectionBreak`: the reset fields that start a new numbering section.
     InsertSectionBreak,
+    /// `ModifyBreak`: rewrite or delete the chapter/section break before the selection.
+    ModifyBreak,
     /// `InsertCrossReference`: a REF field on the most recent number.
     InsertCrossReference,
     /// `NumberingSettingsPlain`: the whole document numbered `(n)` through the command line.
@@ -1154,14 +1361,15 @@ pub enum Command {
 impl Command {
     /// Every command, in the ribbon's order, for the name and member id lookups. The four
     /// numbering styles and the four style presets are the children of two menus, so the surface
-    /// stays the eighteen commands of ADR 0007.
-    const ALL: [Self; 24] = [
+    /// stays the nineteen commands of ADR 0007.
+    const ALL: [Self; 25] = [
         Self::InsertInlineEquation,
         Self::InsertDisplayEquation,
         Self::InsertNumberedRightEquation,
         Self::InsertNumberedLeftEquation,
         Self::InsertChapterBreak,
         Self::InsertSectionBreak,
+        Self::ModifyBreak,
         Self::InsertCrossReference,
         Self::NumberingSettingsPlain,
         Self::NumberingSettingsChapter,
@@ -1191,6 +1399,7 @@ impl Command {
             Self::InsertNumberedLeftEquation => "InsertNumberedLeftEquation",
             Self::InsertChapterBreak => "InsertChapterBreak",
             Self::InsertSectionBreak => "InsertSectionBreak",
+            Self::ModifyBreak => "ModifyBreak",
             Self::InsertCrossReference => "InsertCrossReference",
             Self::NumberingSettingsPlain => "NumberingSettingsPlain",
             Self::NumberingSettingsChapter => "NumberingSettingsChapter",
@@ -1221,6 +1430,7 @@ impl Command {
             Self::InsertNumberedLeftEquation => 112,
             Self::InsertChapterBreak => 108,
             Self::InsertSectionBreak => 109,
+            Self::ModifyBreak => 125,
             Self::InsertCrossReference => 110,
             Self::NumberingSettingsPlain => 117,
             Self::NumberingSettingsChapter => 118,
@@ -1265,6 +1475,7 @@ impl Command {
             Self::InsertNumberedLeftEquation => insert_numbered_left_equation(application),
             Self::InsertChapterBreak => insert_chapter_break(application),
             Self::InsertSectionBreak => insert_section_break(application),
+            Self::ModifyBreak => modify_break(application),
             Self::InsertCrossReference => insert_cross_reference(application),
             Self::NumberingSettingsPlain => {
                 numbering_settings(application, mt_numbering::NumberStyle::Plain)

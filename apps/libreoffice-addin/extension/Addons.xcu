@@ -73,6 +73,15 @@
               <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$insert_section_break?language=Python&amp;location=user:uno_packages</value>
             </prop>
           </node>
+          <node oor:name="m06a" oor:op="fuse">
+            <prop oor:name="Title" oor:op="fuse">
+              <value xml:lang="zh-CN">修改章节断点…</value>
+              <value xml:lang="en">Modify Chapter/Section Break…</value>
+            </prop>
+            <prop oor:name="URL" oor:op="fuse">
+              <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$modify_break?language=Python&amp;location=user:uno_packages</value>
+            </prop>
+          </node>
           <node oor:name="m07" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
               <value xml:lang="zh-CN">交叉引用</value>
@@ -296,6 +305,21 @@
           <prop oor:name="Title">
             <value xml:lang="zh-CN">下一节</value>
             <value xml:lang="en">Next Section</value>
+          </prop>
+          <prop oor:name="Target">
+            <value>_self</value>
+          </prop>
+          <prop oor:name="Context">
+            <value>com.sun.star.text.TextDocument</value>
+          </prop>
+        </node>
+        <node oor:name="m07a" oor:op="replace">
+          <prop oor:name="URL">
+            <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$modify_break?language=Python&amp;location=user:uno_packages</value>
+          </prop>
+          <prop oor:name="Title">
+            <value xml:lang="zh-CN">修改章节断点…</value>
+            <value xml:lang="en">Modify Chapter/Section Break…</value>
           </prop>
           <prop oor:name="Target">
             <value>_self</value>
@@ -577,6 +601,19 @@
           </prop>
           <prop oor:name="ImageBigURL">
             <value>%origin%/images/section_break.png</value>
+          </prop>
+        </node>
+      </node>
+      <node oor:name="org.cislunarspace.mathtyper.addin.images.modify_break" oor:op="replace">
+        <prop oor:name="URL">
+          <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$modify_break?language=Python&amp;location=user:uno_packages</value>
+        </prop>
+        <node oor:name="UserDefinedImages">
+          <prop oor:name="ImageSmallURL">
+            <value>%origin%/images/modify_break.png</value>
+          </prop>
+          <prop oor:name="ImageBigURL">
+            <value>%origin%/images/modify_break.png</value>
           </prop>
         </node>
       </node>

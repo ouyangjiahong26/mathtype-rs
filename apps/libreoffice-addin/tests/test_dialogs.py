@@ -27,6 +27,18 @@ class SettingsResultTests(unittest.TestCase):
         self.assertEqual(dialogs.settings_result(-1, "1", "section", 1), ("section", 1))
 
 
+class BreakResultTests(unittest.TestCase):
+    def test_typed_numbers_win(self):
+        self.assertEqual(dialogs.break_result("5", "2", 1, 1), (5, 2))
+
+    def test_empty_or_invalid_text_falls_back_to_the_current_value(self):
+        self.assertEqual(dialogs.break_result("", "abc", 3, 2), (3, 2))
+        self.assertEqual(dialogs.break_result("0", " ", 3, 2), (3, 2))
+
+    def test_a_hidden_section_field_keeps_the_current_value(self):
+        self.assertEqual(dialogs.break_result("5", None, 1, None), (5, None))
+
+
 class PresetResultTests(unittest.TestCase):
     def test_the_selected_position_picks_its_preset_id(self):
         presets = [("default", "默认"), ("compact", "紧凑")]
@@ -84,6 +96,9 @@ class DialogBuildTests(SofficeCase):
         from mathtyper.commands import STYLE_PRESETS
 
         self.assertIsNone(self.windows.ask_style_preset(self.ctx, self.doc, STYLE_PRESETS))
+
+    def test_the_break_dialog_builds_and_disposes(self):
+        self.assertIsNone(self.windows.ask_break_edit(self.ctx, self.doc, 1, 2, True))
 
 
 if __name__ == "__main__":

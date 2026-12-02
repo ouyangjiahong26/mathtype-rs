@@ -158,7 +158,7 @@ class OxtPackageTests(unittest.TestCase):
         self.assertEqual(scripts, [SCRIPT_DIR])
         self.assertEqual(configuration, {"Addons.xcu", "Events.xcu", "Office/UI/WriterWindowState.xcu"})
 
-    def test_the_surface_is_the_eighteen_commands_in_order(self):
+    def test_the_surface_is_the_nineteen_commands_in_order(self):
         """Menu and toolbar list the command surface (ADR 0007) in order, every
         item dispatches an entry the script module exports, and that entry runs
         the like-named flow. The menu ends with the commands only this host
@@ -311,7 +311,7 @@ class UiRegistrationTests(unittest.TestCase):
         items = [name for name in toolbar.ElementNames if name.startswith("m")]
         urls = [toolbar.getByName(name).getByName("URL") for name in items]
         commands = [url for url in urls if url != "private:separator"]
-        self.assertEqual(len(commands), 18)
+        self.assertEqual(len(commands), 19)
         self.assertEqual(urls.count("private:separator"), len(GROUPED_COMMANDS) - 1)
         self.assertTrue(all(url.startswith(script_url("").split("$", 1)[0]) for url in commands))
 

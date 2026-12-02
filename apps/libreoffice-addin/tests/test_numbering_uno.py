@@ -252,5 +252,123 @@ class NumberedEquationTests(SofficeCase):
         return (value,)
 
 
+def headings(doc):
+    """The heading paragraphs, in document order."""
+    out, paragraphs = [], doc.getText().createEnumeration()
+    while paragraphs.hasMoreElements():
+        paragraph = paragraphs.nextElement()
+        if paragraph.OutlineLevel:
+            out.append(paragraph)
+    return out
+
+
+class HeadingBreakTests(SofficeCase):
+    """Modify Chapter/Section Break maps to headings in Writer (ADR 0006).
+
+    A level-1 heading carries the chapter and a level-2 heading the section;
+    `ParaIsNumberingRestart` and `NumberingStartValue` restart the count at one
+    heading, and deleting demotes it to body text so its portion merges into
+    the previous one.
+    """
+
+    def setUp(self):
+        super().setUp()
+        skip_unless_uno(self)
+        from mathtyper.writer import WriterGlue
+
+        self.writer = WriterGlue(self.ctx)
+        self.doc = self.new_writer_document()
+
+    def add_heading(self, title, level):
+        """Open a heading at the text end and put `title` in it."""
+        self.writer.insert_heading(self.doc, at=self.doc.getText().getEnd(), level=level)
+        self.doc.getText().insertString(self.doc.getText().getEnd(), title, False)
+
+    def labels(self):
+        self.doc.getTextFields().refresh()
+        return [paragraph.ListLabelString for paragraph in headings(self.doc)]
+
+    def test_a_chapter_value_restarts_the_heading_numbers(self):
+        from mathtyper import numbering
+
+        numbering.sequence_master(self.doc, 2)
+        for title in ("A", "B", "C"):
+            self.add_heading(title, 1)
+        self.assertEqual(self.labels(), ["1 ", "2 ", "3 "])
+
+        target = headings(self.doc)[1].getStart()
+        numbering.apply_break(self.doc, target, 5, None, False)
+
+        self.assertEqual(self.labels(), ["1 ", "5 ", "6 "])
+
+    def test_a_section_value_restarts_the_section_numbers(self):
+        from mathtyper import numbering
+
+        numbering.sequence_master(self.doc, 2)
+        self.add_heading("A", 1)
+        self.add_heading("S1", 2)
+        self.add_heading("S2", 2)
+        self.assertEqual(self.labels(), ["1 ", "1.1 ", "1.2 "])
+
+        target = headings(self.doc)[1].getStart()
+        numbering.apply_break(self.doc, target, None, 3, False)
+
+        self.assertEqual(self.labels(), ["1 ", "1.3 ", "1.4 "])
+
+    def test_deleting_a_break_demotes_the_heading_and_renumbers(self):
+        from mathtyper import numbering
+
+        numbering.sequence_master(self.doc, 2)
+        for title in ("A", "B", "C"):
+            self.add_heading(title, 1)
+        target = headings(self.doc)[1]
+        numbering.apply_break(self.doc, target.getStart(), None, None, True)
+
+        self.assertEqual([paragraph.getString() for paragraph in headings(self.doc)], ["A", "C"])
+        self.assertEqual(self.labels(), ["1 ", "2 "])
+        self.assertEqual(target.ParaStyleName, numbering.BODY_STYLE)
+        self.assertEqual(target.getString(), "B", "the heading's words stay in the body")
+
+    def test_the_break_numbering_can_be_turned_on_before_editing(self):
+        from mathtyper.writer import WriterGlue
+
+        writer = WriterGlue(self.ctx)
+        self.add_heading("A", 1)
+        self.assertEqual(self.labels(), [""], "no chapter numbering yet")
+
+        writer.ensure_break_numbering(self.doc, "chapter")
+
+        self.assertEqual(self.labels(), ["1 "])
+
+    def test_a_table_does_not_break_the_heading_search(self):
+        import uno
+
+        from mathtyper import numbering
+
+        numbering.sequence_master(self.doc, 2)
+        self.add_heading("A", 1)
+        text = self.doc.getText()
+        break_ = uno.getConstantByName("com.sun.star.text.ControlCharacter.PARAGRAPH_BREAK")
+        text.insertControlCharacter(text.createTextCursorByRange(text.getEnd()), break_, False)
+        table = self.doc.createInstance("com.sun.star.text.TextTable")
+        table.initialize(1, 1)
+        text.insertTextContent(text.createTextCursorByRange(text.getEnd()), table, False)
+        self.doc.getTextFields().refresh()
+
+        self.assertEqual(numbering.current_break(self.doc, text.getEnd()), (1, None))
+
+    def test_current_break_reads_the_governing_values(self):
+        from mathtyper import numbering
+
+        numbering.sequence_master(self.doc, 2)
+        self.add_heading("A", 1)
+        self.add_heading("S1", 2)
+        self.doc.getText().insertString(self.doc.getText().getEnd(), "body", False)
+        self.doc.getTextFields().refresh()
+
+        self.assertEqual(
+            numbering.current_break(self.doc, self.doc.getText().getEnd()), (1, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

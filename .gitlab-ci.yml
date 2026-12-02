@@ -77,6 +77,23 @@ clippy:
     - bash ci/clean-workspace-target.sh
     - cargo clippy --workspace --all-targets -- -D warnings
 
+# apps/word-addin 在 Linux 工作区里是空 crate，它的 lint 与测试只在 Windows 上跑得起来。
+# 自建 Windows runner 承接这一项，界面交互路径仍靠发布包的人工验证。
+check-windows:
+  stage: check
+  tags:
+    - windows
+  needs: []
+  before_script: []
+  cache: []
+  variables:
+    GIT_CLEAN_FLAGS: -ffdx -e target -e .cargo
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ci/check-windows.ps1
+
 test:
   stage: test
   extends: .linux

@@ -371,6 +371,33 @@ class WriterGlue:
 
         return ask_style_preset(self.ctx, doc, STYLE_PRESETS)
 
+    def ensure_break_numbering(self, doc, style):
+        """Make the chapter numbering rules count the levels the document's style
+        shows, so the headings carry the values the modify dialog edits (ADR 0006).
+
+        The rules are turned on when a numbered equation is inserted; a document
+        whose style was set but which holds no numbered equation yet would
+        otherwise have unnumbered headings and no values to show."""
+        numbering.ensure_chapter_numbering(doc, numbering.CHAPTER_LEVELS[style])
+
+    def current_break(self, doc):
+        """The chapter and section numbers governing the caret, as the modify
+        dialog shows them: the chapter of the enclosing level-1 heading and the
+        section of the nearest level-2 heading in that chapter (ADR 0006)."""
+        return numbering.current_break(doc, self.insertion_point(doc))
+
+    def ask_break_edit(self, doc, chapter, section, allow_section):
+        """The modify-break dialog (`dialog_windows.ask_break_edit`): the
+        `(chapter, section, delete)` chosen, or None when it is dismissed."""
+        from mathtyper.dialog_windows import ask_break_edit
+
+        return ask_break_edit(self.ctx, doc, chapter, section, allow_section)
+
+    def apply_break(self, doc, chapter, section, delete):
+        """Restart the heading that carries the break at the caret, or demote
+        it to body text when `delete` is set."""
+        numbering.apply_break(doc, self.insertion_point(doc), chapter, section, delete)
+
     def insert_heading(self, doc, at=None, level=1):
         """Open an empty heading of `level` at `at` and put the caret in it.
 
@@ -400,8 +427,10 @@ class WriterGlue:
             rest_text.gotoEndOfParagraph(True)
             if rest_text.getString() != "":
                 text.insertControlCharacter(rest, PARAGRAPH_BREAK, False)
+        # The Heading style already carries the outline level; setting the paragraph's
+        # own level as well clears the preceding heading's NumberingStyleName, which
+        # removes its chapter number (probe against 26.2).
         heading.ParaStyleName = HEADING_STYLE % level
-        heading.OutlineLevel = level
         controller = doc.getCurrentController()
         if controller is not None:
             controller.getViewCursor().gotoRange(heading.getStart(), False)

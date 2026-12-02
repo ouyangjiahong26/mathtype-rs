@@ -17,6 +17,7 @@ mod browse_word;
 mod clipboard;
 mod com;
 mod commands;
+mod dialog;
 mod icons;
 mod ribbon;
 mod word;

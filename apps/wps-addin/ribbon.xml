@@ -36,6 +36,10 @@
                   onAction="OnInsertSectionBreak" getImage="GetImage"
                   screentip="插入节复位域"
                   supertip="在光标处插入复位域：节计数加一，公式计数清零，之后更新域时编号按新节重排。"/>
+          <button id="btnModifyBreak" label="修改章节断点…"
+                  onAction="OnModifyBreak" getImage="GetImage"
+                  screentip="修改或删除光标前的章节断点"
+                  supertip="取光标所在段之前最近的章节断点，改它的章号或节号，或删除它。删除后当前章、节并入上一部分，更新域后编号重排。"/>
           <button id="btnCrossReference" label="交叉引用"
                   onAction="OnCrossReference" getImage="GetImage"
                   screentip="引用最近一个编号"

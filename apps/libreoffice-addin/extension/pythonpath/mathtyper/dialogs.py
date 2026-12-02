@@ -7,7 +7,7 @@ LibreOffice.
 
 from mathtyper import numbering
 
-_OK, _CANCEL = 1, 0
+_OK, _CANCEL, _DELETE = 1, 0, 2
 
 
 def settings_result(style_position, start_text, current_style, current_start):
@@ -24,6 +24,26 @@ def settings_result(style_position, start_text, current_style, current_start):
     except ValueError:
         start = current_start
     return style, start
+
+
+def break_result(chapter_text, section_text, current_chapter, current_section):
+    """The `(chapter, section)` a confirmed break dialog stands for: the typed
+    number per field, or the current value when the text is empty or not a
+    positive integer. A field the dialog does not show is passed as None and
+    keeps its current value (None for a document without that level)."""
+    def number(text, current):
+        if text is None:
+            return current
+        text = text.strip()
+        if not text:
+            return current
+        try:
+            value = int(text)
+        except ValueError:
+            return current
+        return value if value >= 1 else current
+
+    return number(chapter_text, current_chapter), number(section_text, current_section)
 
 
 def preset_result(position, presets):

@@ -137,9 +137,14 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 ```bash
 mathtype-rs number doc.docx --style chapter --side right
 mathtype-rs crossref doc.docx --to 2
+mathtype-rs modify-break doc.docx --at 2 --chapter 5
+mathtype-rs modify-break doc.docx --at 2 --section 3
+mathtype-rs modify-break doc.docx --at 2 --delete
 ```
 
 编号写进右侧（或左侧）制表位上的域，`--at N` 只编第 N 条。`--style` 取 `plain`、`chapter`、`section`、`paragraph`，`--side` 取 `right` 或 `left`。引用写成指向编号书签的 REF 域，编号变化后更新域即同步，`--to latest` 指向最近一个编号。两条命令都用 `--out` 指定输出路径。
+
+`modify-break` 改已有章节断点的章号或节号，或删除断点。`--at N` 按文档顺序数断点，从 1 起，章断点与节断点合计，一个 MathType 公式节算一个。`--chapter M` 与 `--section K` 给新值，可只给一个，也可两个都给。断点里的复位值是绝对值，改或删只影响目标段落，后面的断点保留原值。目标段不带所请求的计数时报错，例如对纯节断点传 `--chapter`。`--delete` 不能与改值同用。默认写 `<名>-breaks.docx`，`--out` 改路径，输入不原地改写。更新域后编号重排。
 
 `mathtype-rs docx --preset` 生成的文档已经带同一套编号域与 `ZEqnNum` 编号书签，可以直接用 `crossref` 引用，不必再运行 `number`。
 

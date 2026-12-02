@@ -68,10 +68,15 @@
 - 导出格式增加 EMF：命令行 `--to emf` 与文件菜单的“导出 EMF”都写出 Windows 增强型图元文件，转换桥的 `/convert` 同样接受 `emf`，按二进制回包。文件菜单的导出沿用当前样式预设与颜色，命令行按 `--size` 排版且固定黑色。图片格式仍然只用于输出，`--from` 不接受。`docs/cli.md` 补各输出格式的用途，写明 WMF 由 EMF 覆盖，GIF、TIFF 由 PNG 覆盖，公式图片文件的读取不做（#185）
 - 编辑器补齐键盘导航与选区：Shift 加左右方向键按项扩选，Ctrl+Shift 加左右方向键按词跳转并扩选，Ctrl+Shift+S 与双击选中光标所在槽位，Home 与 End 到槽位首尾。Ctrl 加方向键按画布倍率微调选区，100% 时一步一磅、800% 时一步八分之一磅，偏移存进公式树的 `Styled::nudge`，画布同步平移光标锚点，CHAR、TMPL、PILE、MATRIX 记录上的 nudge 原样往返，格式菜单新增“重置微调”。Ctrl+Shift+A 轮换括号对齐三档。Ctrl+G、Ctrl+B、Ctrl+U、Ctrl+Alt+U 为一次性样式，只作用下一个字符，希腊符号样式与 Ctrl+G 共用字母映射。保存与全选改用精确修饰键匹配，Ctrl+Shift+S 与 Ctrl+Shift+A 不再被吞掉。新增快捷键与工具栏焦点键 F2 到 F9、Ctrl+F10 不冲突（#182）
 
+- 新增 `modify-break` 子命令：改已有章节断点的章号或节号，或删除断点。两种断点写法都认，改值与删除只作用于目标段落，后面的断点保留原值。转换桥新增 `/modify-break`，按插入点之前最近的断点操作（#199）
+- “下一章”“下一节”的插入编号改为取插入点之前最近一个同类断点的值加一，不再按同类断点数量加一，删掉断点后再插入不会与已有值重复（#199）
+
 ### 加载项
 
 - Word 功能区新增“浏览”组，按公式、公式编号、章节断点三类列出正文条目，选择条目即跳转并选中，每个菜单带上一个、下一个按文档顺序前后移动，到首尾回绕。公式取 Office Math 与嵌入式公式对象，编号取 `ZEqnNum` 书签并显示文档中的编号文本，断点取本侧复位段落与 MathType 公式节，浏览断点时打开隐藏文字显示。浏览是文档导航界面，不进三个加载项共用的命令面，WPS 与 LibreOffice 本期不提供（#198）
 - 三个加载项的命令面增加第 18 条「重设公式首选项…」，放在「文档」组，排在「批量转换…」之前。Word 用功能区菜单列出四个内置样式预设，WPS 用输入提示选择，LibreOffice 用列表对话框选择。命令调用 `format-equations` 的共享实现，结果另存为 `<名>-formatted.docx` 并打开，原文档不变，读不出的对象逐项记入提示（#188）
+- 三个加载项的命令面增加第 19 条「修改章节断点…」，放在「编号」组「下一节」之后。Word 用自绘对话框填写章号与节号，WPS 用输入提示选择操作与新值，LibreOffice 把断点映射到标题：改值设最近标题的 `ParaIsNumberingRestart` 与 `NumberingStartValue`，删除把标题改成正文文本并保留文字（#199）
+- LibreOffice 的标题插入不再单独写 `OutlineLevel`：该属性会清掉前一个标题的 `NumberingStyleName`，使章号从标题上消失。标题样式本身已带大纲级别（#199）
 - Windows 上安装 WPS 加载项后转换桥随登录自启：安装脚本在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `MathTypeRsBridge`，值指向安装时的 `mathtype-rs.exe` 并带 `--serve 8760`，卸载脚本删除它。加载项探活失败的提示按安装平台给出启动方式与查询命令：Linux 是 systemd 用户单元 `mathtype-rs-bridge.service` 与 `systemctl --user status`，Windows 是上面这条 Run 项。三个加载项的安装文档各补一节“转换桥怎么起来”，Word 加载项新增安装文档（#195）
 
 ### 升级须知
