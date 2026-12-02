@@ -13,7 +13,7 @@ MathType 的功能面与文档互通能力。
 | 术语 | 含义 | 代码位置 |
 | --- | --- | --- |
 | 公式 (equation) | 一篇被排版的数学表达式，含一个根节点与字号预设 | `mt_core::Math` |
-| 内联公式 (inline equation) | 与正文同行的公式，随文字基线排布，不独立成段。公式自身的放置标记写进 MTEF 头部 equation options 的 bit 0，MathML 写成 `display="inline"`。加载项命令「内联公式」只决定插入时对象在宿主文档里的位置，与这个标记各自独立 | `mt_core::Math::inline`、`mt_edit::Editor::set_inline`。加载项命令在 `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin`。字段形状见 `docs/adr/0008-format-attributes-in-the-equation-tree.md` |
+| 内联公式 (inline equation) | 与正文同行的公式，随文字基线排布，不独立成段。公式自身的放置标记写进 MTEF 头部 equation options 的 bit 0，MathML 写成 `display="inline"`。加载项命令“内联公式”只决定插入时对象在宿主文档里的位置，与这个标记各自独立 | `mt_core::Math::inline`、`mt_edit::Editor::set_inline`。加载项命令在 `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin`。字段形状见 `docs/adr/0008-format-attributes-in-the-equation-tree.md` |
 | 公式树 (equation tree) | 公式的树形表示：行、字符、模板 | `mt_core::Node` |
 | 行 (row) | 横向排列的一串项；空行即空槽位 | `mt_core::Node::Row` |
 | 槽位 (slot) | 模板按视觉顺序暴露的子位置，统一为整数下标 | `Node::slot` / `slot_count` |
@@ -84,7 +84,7 @@ MathType 的功能面与文档互通能力。
 | 帽线 (hat accent) | 画成两笔细线的重音。窄帽是 `AccentKind::Hat`，宽帽是 `AccentKind::WideHat`。MTEF 里单字符的帽线写成 embellishment 9，跨多个字符的写成帽线模板 selector 33，写在基座下方用 selector 12。MathType 不取字面的抑扬符，预览画两笔线段组成的尖角：墨迹宽 0.44 em、高 0.18 em、每笔粗细 0.04 em，墨迹与基座隔一个重音间隙。窄帽宽度固定，宽帽只横向拉伸到覆盖基座，笔画粗细与墨迹高度不变 | `mt_core::AccentKind`、`mt_mtef::tables`、`mt_layout::constants`、`mt_layout::layout` |
 | 公式库 (formula library) | 用户数据目录下可检索、可插入的命名公式集 | `apps/mathtype/src/library.rs` |
 | 剪贴板 (clipboard) | 与系统剪贴板互通公式。复制与剪切同时提供 MTEF 字节、含 MathML 与 OMML 的 HTML、LaTeX 纯文本、PNG 位图四种格式，设置里的剪贴板格式选择写哪几种，默认全选。粘贴按 MTEF、制表符分隔的纯文本表格、HTML、纯文本的顺序降级取用，表格成矩阵，位图不进公式树。“复制为”只把一种格式的源码作为文本放上剪贴板 | `apps/mathtype/src/clipboard.rs`、`apps/mathtype/src/settings.rs` 的 `ClipboardFormats`、`apps/mathtype/src/main.rs` 的 `copy`、`cut`、`paste`、`copy_as` |
-| 行间公式 (display equation) | 独占一段、居中排布的公式，与内联公式相对，两者由 `mt_core::Math::inline` 区分。加载项命令「行间公式」插入这种形态，「右编号公式」「左编号公式」是带编号的行间公式。不用「显示公式」作命令名：中文里首先是动词，会被读成把已有公式展示出来，与「编辑公式」混淆 | `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin` |
+| 行间公式 (display equation) | 独占一段、居中排布的公式，与内联公式相对，两者由 `mt_core::Math::inline` 区分。加载项命令“行间公式”插入这种形态，“右编号公式”“左编号公式”是带编号的行间公式。不用“显示公式”作命令名：中文里首先是动词，会被读成把已有公式展示出来，与“编辑公式”混淆 | `apps/libreoffice-addin`、`apps/word-addin`、`apps/wps-addin` |
 | 编号 (numbering) | 公式右侧（或左侧）制表位上的序号，更新字段即重排。Word 里是 SEQ 域：域码分两条路径，加载项按 `label_field_codes` 插真实域，公式计数域自行递增；文档级 XML 先写隐藏索引 `SEQ MTEqn \h`，可见域用 `\c` 重复该计数；`mathtype docx` 的版式阶段用后者，按预设的样式与起始值编号，`\tag` 保留为字面编号。Writer 里是 `MTEqn` 编号范围字段（ADR 0006），样式（`plain`、`chapter`、`section`）与起始值存进文档的用户定义属性，按章、按节复位由字段主控的章节级别配合文档的章节编号规则完成 | `mt-numbering`、`mt-docx-layout`、`apps/libreoffice-addin` |
 | 章节断点 (break) | 复位计数器的隐藏域段落：段内写 MTChap 或 MTSec 的绝对复位值，并把 MTEqn 清零。插入时取插入点之前最近一个同类断点的值加一。改值或删除只作用于该段，后面的断点保留原值。版式阶段把复位写进 MathType 公式节，加载项写纯复位域段落。LibreOffice 没有这种段落，章节断点落在标题上，章号与节号由标题的编号起始值重设 | `mt-numbering`、`apps/libreoffice-addin` |
 | 浏览 (browse) | Word 功能区上的文档导航界面，按公式、公式编号与章节断点三类对象列出正文条目并前后定位。条目按文档位置排序，选择即跳转并选中，断点浏览时打开隐藏文字显示。它是界面而不是命令，不进三个加载项共用的命令面，页眉页脚与文本框不在遍历范围 | `apps/word-addin/src/browse.rs`、`apps/word-addin/src/browse_word.rs`、`mt_numbering::field_kind` |
