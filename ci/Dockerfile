@@ -1,4 +1,4 @@
-# CI 镜像：rust 工具链加 clippy、rustfmt 与 LibreOffice，三条作业共用。
+# CI 镜像：rust 工具链加 clippy、rustfmt、LibreOffice 与 Python UNO 桥，各作业共用。
 #
 # 构建与推送命令、镜像版本与平台要求见 ci/README.md。
 FROM rust:1.99.1
@@ -13,14 +13,21 @@ RUN rustup component add clippy rustfmt \
 RUN sed -i 's|http://deb.debian.org/debian-security|https://mirrors.aliyun.com/debian-security|g; s|http://deb.debian.org/debian|https://mirrors.aliyun.com/debian|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        libreoffice-writer=4:25.2.3-2+deb13u12 \
-        libreoffice-draw=4:25.2.3-2+deb13u12 \
-        libreoffice-math=4:25.2.3-2+deb13u12 \
+        libreoffice-writer=4:26.8.3.1-0+deb13u1 \
+        libreoffice-draw=4:26.8.3.1-0+deb13u1 \
+        libreoffice-math=4:26.8.3.1-0+deb13u1 \
+        python3-uno=4:26.8.3.1-0+deb13u1 \
+        libreoffice-script-provider-python=4:26.8.3.1-0+deb13u1 \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
-# Writer 读 OMML 需要 libreoffice-math，缺了公式会降级成纯文本。
+# Writer 读 OMML 需要 libreoffice-math，缺了公式会降级成纯文本。加载项的 UNO 测试
+# 需要 python3-uno，以及单独的 libreoffice-script-provider-python：只有前者时脚本
+# URL 解析成空接口，unopkg 也装不上加载项包。
 RUN soffice --version \
-    && dpkg-query -W libreoffice-writer libreoffice-draw libreoffice-math
+    && dpkg-query -W libreoffice-writer libreoffice-draw libreoffice-math \
+        python3-uno libreoffice-script-provider-python \
+    && python3 -c "import uno" \
+    && test -f /usr/lib/libreoffice/program/services/scriptproviderforpython.rdb
 
 # 预览字体：正版 Times New Roman、Arial、Courier New、Symbol、MT Extra 与宋体，
 # 供字形对照图与其它预览产物使用。这些字体的许可不允许随仓库分发，构建时从

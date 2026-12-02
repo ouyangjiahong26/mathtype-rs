@@ -7,6 +7,7 @@ smoke test and the registration test cover what a real install does where
 unopkg and soffice exist.
 """
 
+import os
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
@@ -244,6 +245,45 @@ class OxtPackageTests(unittest.TestCase):
             self.assertNotIn(forbidden, module)
 
 
+def run_unopkg_add(oxt, profile, user, home):
+    """`unopkg add` 把包装进 profile。
+
+    以 root 运行时 unopkg 拒绝装进用户 profile，只接受 --shared 与 --bundled，而
+    共享安装的包不在 Python 脚本提供器的包表里，绑定 URL 解析不出来。这时交给普通
+    用户执行，HOME 也指到它可写的临时目录。
+    """
+    import os
+    import subprocess
+
+    from uno_harness import unprivileged_popen_options
+
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    return subprocess.run(
+        [
+            "unopkg", "add", "-f",
+            "-env:UserInstallation=" + profile.as_uri(),
+            str(oxt),
+        ],
+        capture_output=True, text=True, timeout=120, env=env,
+        **unprivileged_popen_options(user),
+    )
+
+
+def stage_for_unopkg(base, user):
+    """把安装包放到普通用户读得到的位置；非 root 时直接用原文件。"""
+    import shutil
+
+    from uno_harness import hand_over
+
+    oxt = build_oxt()
+    if user is None:
+        return oxt
+    staged = base / oxt.name
+    shutil.copy(oxt, staged)
+    return hand_over(staged, user, 0o644)
+
+
 class UnopkgSmokeTests(unittest.TestCase):
     """Registering the package must succeed wherever unopkg runs: the package's
     script directory is a layout LibreOffice's deployment accepts (a root-level
@@ -251,20 +291,20 @@ class UnopkgSmokeTests(unittest.TestCase):
 
     def test_unopkg_add_succeeds_headlessly(self):
         import shutil
-        import subprocess
         import tempfile
 
         if shutil.which("unopkg") is None:
             self.skipTest("unopkg 不可用")
-        with tempfile.TemporaryDirectory(prefix="mt-addin-unopkg-") as profile:
-            result = subprocess.run(
-                [
-                    "unopkg", "add", "-f",
-                    "-env:UserInstallation=" + Path(profile).as_uri(),
-                    str(build_oxt()),
-                ],
-                capture_output=True, text=True, timeout=120,
-            )
+        from uno_harness import hand_over, skip_without_python_script_provider, unprivileged_user
+
+        skip_without_python_script_provider()
+        user = unprivileged_user()
+        with tempfile.TemporaryDirectory(prefix="mt-addin-unopkg-") as scratch:
+            base = Path(scratch)
+            home = base / "home"
+            home.mkdir()
+            hand_over(base, user)
+            result = run_unopkg_add(stage_for_unopkg(base, user), base / "profile", user, home)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
@@ -279,18 +319,23 @@ class UiRegistrationTests(unittest.TestCase):
 
     def test_the_toolbar_registers_and_a_binding_runs(self):
         import shutil
-        import subprocess
 
-        from uno_harness import Soffice, skip_unless_uno
+        from uno_harness import (
+            Soffice,
+            skip_unless_uno,
+            skip_without_python_script_provider,
+            unprivileged_user,
+        )
 
         skip_unless_uno(self)
+        skip_without_python_script_provider()
         if shutil.which("unopkg") is None:
             self.skipTest("unopkg 不可用")
-        soffice = Soffice()
+        user = unprivileged_user()
+        soffice = Soffice(user=user)
         self.addCleanup(soffice.stop)
-        install = subprocess.run(
-            ["unopkg", "add", "-f", "-env:UserInstallation=" + soffice.profile.as_uri(), str(build_oxt())],
-            capture_output=True, text=True, timeout=120,
+        install = run_unopkg_add(
+            stage_for_unopkg(soffice.directory, user), soffice.profile, user, soffice.home,
         )
         self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
         ctx, smgr, _desktop = soffice.start()

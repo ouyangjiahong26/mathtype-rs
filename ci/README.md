@@ -1,6 +1,6 @@
 # CI 镜像
 
-`fmt`、`clippy`、`test` 共用这个镜像。`fmt`、`clippy` 用镜像里的 `rustfmt`、`clippy` 组件，`test` 用 `soffice` 做文档交叉验证。发布构建与发布收尾用别的运行环境，见下文。
+`fmt`、`clippy`、`test`、`test:addin-python` 共用这个镜像。`fmt`、`clippy` 用镜像里的 `rustfmt`、`clippy` 组件，`test` 用 `soffice` 做文档交叉验证，`test:addin-python` 用 `soffice` 与 `python3-uno` 跑 LibreOffice 加载项的 UNO 测试。发布构建与发布收尾用别的运行环境，见下文。
 
 共享的 `rust` 镜像没有这些组件。作业里每次现装要从 `static.rust-lang.org` 下载一到两分钟，`deb.debian.org` 的 LibreOffice 依赖约 100 MB，装一次要二十多分钟。都预装进镜像后，作业只做编译与测试。
 
@@ -8,15 +8,17 @@
 
 ```sh
 docker login registry.jihulab.com
-docker build --platform linux/amd64 -f ci/Dockerfile -t registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-25.2.3-fonts .
-docker push registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-25.2.3-fonts
+docker build --platform linux/amd64 -f ci/Dockerfile -t registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-26.8.3-fonts .
+docker push registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-26.8.3-fonts
 ```
 
 登录使用有 `write_registry` 权限的个人访问令牌。构建机需要 Linux amd64，当前 runner 是 amd64。`ci/Dockerfile` 的 apt 源指向 `mirrors.aliyun.com`，构建机需要能访问该镜像站。
 
-镜像版本：基础镜像 `rust:1.99.1`，rustup 组件 `clippy`、`rustfmt` 随工具链版本走，三个 LibreOffice 包固定为 `4:25.2.3-2+deb13u12`。组件层放在 apt 层之前，改动 LibreOffice 版本时不必重下组件。标签带 `-fonts` 的版本另含预览字体，字体进入镜像后不能靠改摘要之外的层复用，重建时保留后缀，方便区分。
+镜像版本：基础镜像 `rust:1.99.1`，rustup 组件 `clippy`、`rustfmt` 随工具链版本走，五个 LibreOffice 包固定为 `4:26.8.3.1-0+deb13u1`：`libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`、`python3-uno`、`libreoffice-script-provider-python`。后两个供加载项的 UNO 测试，只有 `python3-uno` 时脚本 URL 会解析成空接口，`unopkg` 也装不上加载项包。组件层放在 apt 层之前，改动 LibreOffice 版本时不必重下组件。标签带 `-fonts` 的版本另含预览字体，字体进入镜像后不能靠改摘要之外的层复用，重建时保留后缀，方便区分。
 
-Debian 点发布更新后旧的包版本会从镜像站移走，重建会失败。此时在构建容器里用 `apt-cache policy libreoffice-writer` 取当前的候选版本，同步更新 `ci/Dockerfile` 的固定版本与本节的版本。上游 LibreOffice 版本变化时才需要新建镜像标签。
+`test:addin-python` 在容器里以 root 运行，而 `unopkg` 拒绝以 root 装进用户 profile，只接受 `--shared` 与 `--bundled`，共享安装的包又不在 Python 脚本提供器的包表里，绑定 URL 解析不出来。测试在这种情况下不跳过，改为借系统自带的 `nobody` 执行 `unopkg` 与 `soffice`，HOME 与 profile 放在交给它的临时目录，其余环境用当前用户。
+
+Debian 点发布更新后旧的包版本会从镜像站移走，重建会失败。此时在构建容器里用 `apt-cache policy libreoffice-writer` 取当前的候选版本，同步更新 `ci/Dockerfile` 的固定版本与本节的版本。候选版本可能来自 `trixie-security` 而主仓库还停在旧版，两边混装会因依赖版本对不上而解不出，五个包取同一个来源的版本。上游 LibreOffice 版本变化时新建镜像标签。本次重建正是这样：`4:25.2.3-2+deb13u12` 已从主仓库移走，剩下 `4:25.2.3-2+deb13u9`，而安全仓库已到 `4:26.8.3.1-0+deb13u1`，跟随安全仓库升到 26.8。
 
 ## 预览字体
 
@@ -42,21 +44,11 @@ docker run --rm <镜像> fc-match "Times New Roman:style=Italic"
 标签可以被覆盖，共用该镜像的作业按摘要引用：
 
 ```sh
-docker image inspect registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-25.2.3-fonts \
+docker image inspect registry.jihulab.com/cislunarspace/mathtype-rs/ci:libreoffice-26.8.3-fonts \
   --format '{{index .RepoDigests 0}}'
 ```
 
 把输出的 `sha256:` 写入 `.gitlab-ci.yml` 的 `.linux` 模板 `image`。重建镜像后更新摘要与上节版本，上游版本变化时再改标签。
-
-## 待补的镜像包
-
-`apps/libreoffice-addin` 的 UNO 测试（`python3 -m unittest discover -s apps/libreoffice-addin/tests`）需要 `python3-uno`（UNO 桥）与 `libreoffice-script-provider-python`（Python 脚本提供器），镜像现在只有 LibreOffice 三件套，缺这两个包，UNO 测试在流水线里显式跳过。下次重建镜像时在 `ci/Dockerfile` 的 apt 层补装：
-
-```sh
-python3-uno=4:25.2.3-2+deb13u12 libreoffice-script-provider-python=4:25.2.3-2+deb13u12
-```
-
-装好后按上节重建、推送、更新摘要，UNO 测试即在流水线里生效。
 
 ## 发布构建镜像
 
