@@ -28,4 +28,4 @@ cargo test -p mt-core
 PYTHONPATH=apps/libreoffice-addin/extension/pythonpath python3 -m unittest discover -s apps/libreoffice-addin/tests -p "test_*.py"
 ```
 
-纯逻辑测试（桥客户端、命令编排、MathML 归一化、打包）只要 python3 就能跑；UNO 测试（胶水、保真度、入口脚本）还需要 `soffice` 与 `python3-uno`，缺哪个就显式跳过哪一类。保真度测试还需要 `mathtype-rs` 二进制，测试会先用 cargo 构建它。CI 镜像目前没有 `python3-uno`，UNO 测试在流水线里跳过，补包方式见 `ci/README.md`。
+纯逻辑测试（桥客户端、命令编排、MathML 归一化、打包）只要 python3 就能跑；UNO 测试（胶水、保真度、入口脚本）还需要 `soffice`、`python3-uno` 与 `libreoffice-script-provider-python`，缺哪个就显式跳过哪一类。保真度测试还需要 `mathtype-rs` 二进制，测试会先用 cargo 构建它。CI 镜像已含这几个包，UNO 测试在流水线里跑。容器里以 root 运行时，两项 unopkg 注册测试借 `nobody` 执行，因为 `unopkg` 拒绝以 root 装进用户 profile。

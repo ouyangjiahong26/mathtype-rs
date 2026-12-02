@@ -3,16 +3,21 @@
 The entry module is exercised the way a real install runs it: the script
 provider resolves vnd.sun.star.script URLs from the profile's user Scripts
 directory, injects XSCRIPTCONTEXT, and puts the extension's pythonpath/ on
-sys.path. Registering the .oxt itself via unopkg is not exercised here: this
-machine's unopkg cannot register any Python script package (verified with a
-minimal official-layout package), so the GUI install is a manual smoke step.
+sys.path. Registering the .oxt itself goes through unopkg in test_packaging
+instead; both need LibreOffice's Python script provider, so they skip with a
+reason when it is missing (python3-uno alone is not enough).
 """
 
 import shutil
 import unittest
 from pathlib import Path
 
-from uno_harness import SofficeCase, skip_unless_uno, start_bridge
+from uno_harness import (
+    SofficeCase,
+    skip_unless_uno,
+    skip_without_python_script_provider,
+    start_bridge,
+)
 
 ADDIN_ROOT = Path(__file__).resolve().parents[1]
 EXTENSION = ADDIN_ROOT / "extension"
@@ -39,6 +44,7 @@ class EntryScriptTests(SofficeCase):
     def setUp(self):
         super().setUp()
         skip_unless_uno(self)
+        skip_without_python_script_provider()
         scripts = self.soffice.profile / "user" / "Scripts" / "python"
         scripts.mkdir(parents=True)
         shutil.copy(EXTENSION / "mathtyper_addin.py", scripts / "mathtyper_addin.py")
@@ -96,6 +102,7 @@ class TakeoverInstallerTests(SofficeCase):
     def setUp(self):
         super().setUp()
         skip_unless_uno(self)
+        skip_without_python_script_provider()
         scripts = self.soffice.profile / "user" / "Scripts" / "python"
         scripts.mkdir(parents=True, exist_ok=True)
         shutil.copy(EXTENSION / "mathtyper_addin.py", scripts / "mathtyper_addin.py")

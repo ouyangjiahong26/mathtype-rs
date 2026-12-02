@@ -32,9 +32,9 @@ variables:
 
 # Linux 作业的镜像与 runner。Windows 作业不继承这两项，改用 tags: [windows]。
 .linux:
-  # 预装 clippy、rustfmt 与 LibreOffice 的镜像，构建方式见 ci/README.md。
+  # 预装 clippy、rustfmt、LibreOffice 与 python3-uno 的镜像，构建方式见 ci/README.md。
   # 组件与 soffice 依赖都不必在作业里下载。
-  image: $CI_REGISTRY_IMAGE/ci@sha256:b05a6d38f88129e19839fe9a0946a790fb6bbb543e3b79b5ca4cef2e06674cdf
+  image: $CI_REGISTRY_IMAGE/ci@sha256:dad342e19e2db22d34cd8c689af4285faa1e2c4e15f805f4f57db5ef601dc077
   # 本项目专用 runner，/cache 是共享命名卷，缓存不随并发槽位漂移。见 ci/README.md。
   tags:
     - mathtype-ci
@@ -140,14 +140,16 @@ visual:spacing:
     expire_in: 7 days
     when: always
 
-# LibreOffice 加载项的纯逻辑测试。镜像用完整发行版（自带 git，
-# default.before_script 的 MR 合入步骤需要它）；UNO 测试需要 soffice 与
-# python3-uno，这个镜像里没有，它们在测试内部显式跳过（补包见 ci/README.md）。
+# LibreOffice 加载项的测试，含 UNO 测试：镜像里有 soffice、python3-uno 与 Python
+# 脚本提供器。UNO 测试跑 workspace 的桥二进制，构建前先删缓存里的 workspace
+# 产物（#204）。
 test:addin-python:
   stage: test
+  extends: .linux
   needs: []
-  image: python:3-bookworm
   script:
+    - bash ci/clean-workspace-target.sh
+    - cargo build -p mathtype-rs --bin mathtype-rs
     - PYTHONPATH=$CI_PROJECT_DIR/apps/libreoffice-addin/extension/pythonpath
       python3 -m unittest discover -s apps/libreoffice-addin/tests -p "test_*.py"
 

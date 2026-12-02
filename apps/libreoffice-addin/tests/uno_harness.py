@@ -1,8 +1,9 @@
 """Shared environment helpers for the headless UNO tests.
 
-Every helper degrades to an explicit skip reason: the tests demand soffice and
-python3-uno, and CI images without those packages must show *why* they skip,
-not silently pass. See ci/README.md for the image packages still missing.
+Every helper degrades to an explicit skip reason: the tests demand soffice,
+python3-uno and LibreOffice's Python script provider, and a machine without
+them must show *why* it skipped, not silently pass. The packages and their
+roles are listed in docs/testing.md.
 """
 
 import shutil
@@ -43,6 +44,36 @@ def soffice_available():
     return shutil.which("soffice") is not None
 
 
+_SCRIPT_PROVIDER_RDB = Path("services") / "scriptproviderforpython.rdb"
+
+
+def python_script_provider_installed():
+    """Whether LibreOffice's Python script provider is registered.
+
+    `python3-uno` ships the loader but not the provider registration: with only that
+    package, every `vnd.sun.star.script:` URL resolves to an empty interface and
+    `unopkg add` refuses the add-in with "An error occurred while enabling: python".
+    Both read like bugs in the add-in, so the tests that need the provider ask the
+    installation first. The registration file sits beside `soffice`, which the wrapper
+    in PATH links to.
+    """
+    executable = shutil.which("soffice")
+    if executable is None:
+        return False
+    return (Path(executable).resolve().parent / _SCRIPT_PROVIDER_RDB).is_file()
+
+
+def skip_without_python_script_provider():
+    if python_script_provider_installed():
+        return
+    program = Path(shutil.which("soffice") or "soffice").resolve().parent
+    raise unittest.SkipTest(
+        "缺少 LibreOffice 的 Python 脚本提供器：%s 不存在，脚本 URL 会解析成空接口，"
+        "unopkg 也装不上本包。装的包叫 libreoffice-script-provider-python"
+        % (program / _SCRIPT_PROVIDER_RDB)
+    )
+
+
 def bridge_binary():
     """Locate a built bridge binary, building it once if cargo is available."""
     # Prefer the debug build: it is what `cargo build` refreshes, and the release one
@@ -65,17 +96,63 @@ def bridge_binary():
 
 def skip_unless_uno(test_case):
     if not uno_available():
-        raise unittest.SkipTest("python3-uno 不可用（CI 镜像尚未补装，见 ci/README.md）")
+        raise unittest.SkipTest("python3-uno 不可用（包名 python3-uno）")
     if not soffice_available():
         raise unittest.SkipTest("soffice 不可用（安装 libreoffice-writer 与 libreoffice-math）")
+
+
+UNPRIVILEGED_USER = "nobody"
+
+
+def unprivileged_user():
+    """以 root 运行时返回借来跑 soffice 与 unopkg 的普通用户，否则 None。
+
+    容器作业以 root 跑，而 unopkg 拒绝以 root 装进用户 profile，只接受 `--shared`
+    与 `--bundled`；共享安装的包不在 Python 脚本提供器的包表里，绑定 URL 解析不出
+    来。镜像里没有现成的普通用户，借系统自带的 nobody 执行，HOME 与 profile 放在
+    它可写的临时目录。非 root 时用当前用户，与手工跑没有区别。
+    """
+    if not (hasattr(os, "geteuid") and os.geteuid() == 0):
+        return None
+    return UNPRIVILEGED_USER
+
+
+def unprivileged_ids(user):
+    import pwd
+
+    entry = pwd.getpwnam(user)
+    return entry.pw_uid, entry.pw_gid
+
+
+def hand_over(path, user, mode=0o755):
+    """把临时目录交给普通用户，子进程才写得进去。"""
+    path.chmod(mode)
+    if user is None:
+        return path
+    uid, gid = unprivileged_ids(user)
+    for target in (path, *path.rglob("*")):
+        os.chown(target, uid, gid)
+    return path
+
+
+def unprivileged_popen_options(user):
+    """`subprocess` 切到普通用户所需的参数，非 root 时为空。"""
+    if user is None:
+        return {}
+    return {"user": user, "group": unprivileged_ids(user)[1]}
 
 
 class Soffice:
     """One headless soffice instance with a throwaway profile and a UNO socket."""
 
-    def __init__(self):
+    def __init__(self, user=None):
+        self.user = user
         self.directory = Path(tempfile.mkdtemp(prefix="mt-addin-uno-"))
+        self.home = self.directory / "home"
+        self.home.mkdir()
         self.profile = self.directory / "profile"
+        hand_over(self.directory, user)
+        hand_over(self.home, user)
         self.port = self._free_port()
         self.process = None
 
@@ -86,6 +163,8 @@ class Soffice:
             return probe.getsockname()[1]
 
     def start(self):
+        env = dict(os.environ)
+        env["HOME"] = str(self.home)
         self.process = subprocess.Popen(
             [
                 "soffice", "--headless", "--invisible", "--norestore",
@@ -93,7 +172,8 @@ class Soffice:
                 "-env:UserInstallation=" + self.profile.as_uri(),
                 "--accept=socket,host=localhost,port=%d;urp;" % self.port,
             ],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+            **unprivileged_popen_options(self.user),
         )
         return self._connect()
 
