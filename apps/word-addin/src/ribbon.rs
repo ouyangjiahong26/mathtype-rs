@@ -5,9 +5,10 @@
 /// The `onAction` values are member names of the add-in object, which Office looks up with
 /// `GetIDsOfNames` and calls through `Invoke`; `getImage` names the one callback that answers
 /// every button's icon (see [`crate::icons`]). The command surface is the one every add-in shares
-/// (ADR 0007): five groups, eighteen commands, in this order. The 公式编号设置 and 重设公式首选项
+/// (ADR 0007): five groups, nineteen commands, in this order. The 公式编号设置 and 重设公式首选项
 /// commands are menus here, with the four numbering styles or the four style presets as their
-/// entries: Word's object model has no input box to ask with.
+/// entries: Word's object model has no input box to ask with. The modify-break command draws
+/// its own small dialog instead, because its values are free text.
 ///
 /// The 浏览 group is document navigation, not a command: it lists the document's own objects and
 /// selects them, so it is not part of the shared surface and only this host has it. Its three
@@ -45,6 +46,10 @@ pub const CUSTOM_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
                   onAction="InsertSectionBreak" getImage="GetImage"
                   screentip="插入节复位域"
                   supertip="在光标处插入复位域：节计数加一，公式计数清零，之后更新域时编号按新节重排。"/>
+          <button id="btnModifyBreak" label="修改章节断点…"
+                  onAction="ModifyBreak" getImage="GetImage"
+                  screentip="修改或删除光标前的章节断点"
+                  supertip="取光标所在段之前最近的章节断点，在对话框里改它的章号或节号，或删除它。更新域后编号重排。"/>
           <button id="btnCrossReference" label="交叉引用"
                   onAction="InsertCrossReference" getImage="GetImage"
                   screentip="引用最近一个编号"
@@ -269,7 +274,16 @@ mod tests {
                     "插入公式",
                     vec!["内联公式", "行间公式", "右编号公式", "左编号公式"]
                 ),
-                ("编号", vec!["下一章", "下一节", "交叉引用", "公式编号设置"]),
+                (
+                    "编号",
+                    vec![
+                        "下一章",
+                        "下一节",
+                        "修改章节断点…",
+                        "交叉引用",
+                        "公式编号设置"
+                    ]
+                ),
                 (
                     "编辑与转换",
                     vec![
@@ -343,6 +357,7 @@ mod tests {
                 "InsertNumberedLeftEquation",
                 "InsertChapterBreak",
                 "InsertSectionBreak",
+                "ModifyBreak",
                 "InsertCrossReference",
                 "NumberingSettingsPlain",
                 "NumberingSettingsChapter",
@@ -461,7 +476,7 @@ mod tests {
         }
         outside_menus.push_str(rest);
         let buttons: Vec<&str> = outside_menus.split("<button").skip(1).collect();
-        assert_eq!(buttons.len(), 16);
+        assert_eq!(buttons.len(), 17);
         for button in buttons {
             assert!(button.contains("getImage=\"GetImage\""), "{button}");
             let id = button

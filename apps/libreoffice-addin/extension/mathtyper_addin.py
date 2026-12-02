@@ -76,6 +76,10 @@ def insert_section_break(*args):
     _run_command("insert_section_break")
 
 
+def modify_break(*args):
+    _run_command("modify_break")
+
+
 def insert_cross_reference(*args):
     _run_command("insert_cross_reference")
 
@@ -295,9 +299,9 @@ def _message_box(context, document, kind, message, buttons="BUTTONS_OK"):
 # then the host-only commands and the takeover helpers.
 COMMAND_ENTRIES = (
     insert_inline_equation, insert_display_equation, insert_numbered_right, insert_numbered_left,
-    insert_chapter_break, insert_section_break, insert_cross_reference, numbering_settings,
-    edit_equation, copy_equation, latex_to_equation, equation_to_latex, toggle_tex, export_png,
-    format_equations, batch_convert, export_html, check_service,
+    insert_chapter_break, insert_section_break, modify_break, insert_cross_reference,
+    numbering_settings, edit_equation, copy_equation, latex_to_equation, equation_to_latex,
+    toggle_tex, export_png, format_equations, batch_convert, export_html, check_service,
 )
 
 g_exportedScripts = COMMAND_ENTRIES + (

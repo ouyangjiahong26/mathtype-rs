@@ -742,6 +742,144 @@ test('tells the user the break was written when the document cannot be reopened'
   assert.doesNotMatch(host.state.alerts[0], /服务器错误/);
 });
 
+// The modify command rewrites the break before the caret at the file level, like
+// the insert commands: it asks for the operation and the new value, then hands the
+// file to the bridge and reopens the document.
+
+test('rewrites the break before the caret through the bridge', async () => {
+  const host = makeHost();
+  let sawClosed = null;
+  let asked = 0;
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    sawClosed = host.state.closed;
+    return { status: 200, body: '{"ok":true,"at":2,"chapter":5}' };
+  });
+  context.window.prompt = () => {
+    asked += 1;
+    return asked === 1 ? 'chapter' : '5';
+  };
+  context.OnModifyBreak({});
+  await flush();
+
+  assert.strictEqual(sawClosed, true, 'the document is closed while the bridge writes');
+  assert.strictEqual(host.state.reopened, 1, 'the document is reopened');
+  assert.strictEqual(host.state.requests.length, 1);
+  assert.match(
+    host.state.requests[0],
+    /\/modify-break\?para=1&chapter=5&path=C%3A%5Cdocs%5Clocked\.docx&out=C%3A%5Cdocs%5Clocked\.docx/
+  );
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('deletes the break before the caret through the bridge', async () => {
+  const host = makeHost();
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: '{"ok":true,"at":1}' };
+  });
+  context.window.prompt = () => 'delete';
+  context.OnModifyBreak({});
+  await flush();
+
+  assert.strictEqual(host.state.requests.length, 1);
+  assert.match(host.state.requests[0], /\/modify-break\?para=1&delete=1&/);
+  assert.strictEqual(host.state.reopened, 1);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('accepts the Chinese word for deleting a break', async () => {
+  const host = makeHost();
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: '{"ok":true,"at":1}' };
+  });
+  context.window.prompt = () => '删除';
+  context.OnModifyBreak({});
+  await flush();
+
+  assert.strictEqual(host.state.requests.length, 1);
+  assert.match(host.state.requests[0], /\/modify-break\?para=1&delete=1&/);
+});
+
+test('reports an unrecognised modify operation instead of assuming a chapter', async () => {
+  const host = makeHost();
+  const context = load(host, recordRequests(host));
+  context.window.prompt = () => 'oops';
+  context.OnModifyBreak({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.requests, [], 'no bridge request was sent');
+  assert.strictEqual(host.state.closed, false);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /chapter/);
+});
+
+test('keeps the document open when the modify prompt is cancelled', async () => {
+  const host = makeHost();
+  const context = load(host, recordRequests(host));
+  context.window.prompt = () => null;
+  context.OnModifyBreak({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.requests, [], 'no bridge request was sent');
+  assert.strictEqual(host.state.closed, false);
+});
+
+test('rejects a new value that is not a positive whole number', async () => {
+  const host = makeHost();
+  let asked = 0;
+  const context = load(host, recordRequests(host));
+  context.window.prompt = () => {
+    asked += 1;
+    return asked === 1 ? 'section' : 'zero';
+  };
+  context.OnModifyBreak({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.requests, []);
+  assert.strictEqual(host.state.closed, false);
+  assert.match(host.state.alerts[0], /1 起的整数/);
+});
+
+test('reopens the document and reports a failed break write', async () => {
+  const host = makeHost();
+  let asked = 0;
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 500, body: 'changing the break failed: no break' };
+  });
+  context.window.prompt = () => {
+    asked += 1;
+    return asked === 1 ? 'chapter' : '5';
+  };
+  context.OnModifyBreak({});
+  await flush();
+
+  assert.strictEqual(host.state.reopened, 1);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /服务器错误/);
+});
+
+test('does not call the bridge when the document cannot be closed for a modify', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Close = () => {
+    throw new Error('cannot close');
+  };
+  let asked = 0;
+  const context = load(host, recordRequests(host));
+  context.window.prompt = () => {
+    asked += 1;
+    return asked === 1 ? 'delete' : null;
+  };
+  context.OnModifyBreak({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.requests, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /无法关闭文档/);
+});
+
 test('keeps the document open and silent when the compose session is cancelled', async () => {
   const host = makeHost();
   let objectized = 0;
@@ -2257,7 +2395,7 @@ test('the ribbon lays out five task groups in MathType order', () => {
   const layout = ribbonGroups().map((group) => [group.attrs.label, group.buttons.length]);
   assert.deepStrictEqual(layout, [
     ['插入公式', 4],
-    ['编号', 4],
+    ['编号', 5],
     ['编辑与转换', 6],
     ['文档', 3],
     ['服务', 1],
@@ -2267,7 +2405,7 @@ test('the ribbon lays out five task groups in MathType order', () => {
 test('numbering commands live in the numbering group', () => {
   const groups = ribbonGroups();
   const labels = (label) => groups.find((group) => group.attrs.label === label).buttons.map((b) => b.label);
-  assert.deepStrictEqual(labels('编号'), ['下一章', '下一节', '交叉引用', '公式编号设置']);
+  assert.deepStrictEqual(labels('编号'), ['下一章', '下一节', '修改章节断点…', '交叉引用', '公式编号设置']);
   assert.deepStrictEqual(labels('文档'), ['重设公式首选项…', '批量转换…', '导出网页']);
 });
 
@@ -2314,6 +2452,7 @@ const iconNames = [
   'insert_numbered_left.png',
   'chapter_break.png',
   'section_break.png',
+  'modify_break.png',
   'cross_reference.png',
   'numbering_settings.png',
   'edit_equation.png',

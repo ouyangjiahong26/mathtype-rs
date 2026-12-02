@@ -36,6 +36,7 @@ from mathtyper.commands import (
     insert_reference_flow,
     insert_section_break_flow,
     latex_to_equation_flow,
+    modify_break_flow,
     numbering_settings_flow,
     selection_latex,
     toggle_tex_flow,
@@ -162,6 +163,11 @@ class FakeWriter:
         self.asked = ("plain", 1)
         self.preset = "compact"
         self.stored = None
+        self.break_values = (1, None)
+        self.break_edit = (2, None, False)
+        self.break_asked = []
+        self.break_applied = []
+        self.break_numbering = []
         self.docx = b"<docx>"
         for name, value in overrides.items():
             setattr(self, name, value)
@@ -211,6 +217,19 @@ class FakeWriter:
 
     def ask_style_preset(self, doc):
         return self.preset
+
+    def ensure_break_numbering(self, doc, style):
+        self.break_numbering.append(style)
+
+    def current_break(self, doc):
+        return self.break_values
+
+    def ask_break_edit(self, doc, chapter, section, allow_section):
+        self.break_asked.append((chapter, section, allow_section))
+        return self.break_edit
+
+    def apply_break(self, doc, chapter, section, delete):
+        self.break_applied.append((chapter, section, delete))
 
     def replace_object_with_text(self, doc, obj, text):
         self.texts_replaced.append((obj, text))
@@ -477,13 +496,13 @@ class ConvertReportTests(unittest.TestCase):
 
 
 class CommandSurfaceTests(unittest.TestCase):
-    """The 18 commands of ADR 0007, in order, each wired to a flow."""
+    """The 19 commands of ADR 0007, in order, each wired to a flow."""
 
-    def test_the_surface_is_the_eighteen_commands_in_five_groups(self):
+    def test_the_surface_is_the_nineteen_commands_in_five_groups(self):
         layout = [(group, [label for _, label, _ in items]) for group, items in GROUPED_COMMANDS]
         self.assertEqual(layout, [
             ("插入公式", ["内联公式", "行间公式", "右编号公式", "左编号公式"]),
-            ("编号", ["下一章", "下一节", "交叉引用", "公式编号设置"]),
+            ("编号", ["下一章", "下一节", "修改章节断点…", "交叉引用", "公式编号设置"]),
             ("编辑与转换", ["编辑公式", "复制公式", "转为公式", "转为 LaTeX", "智能切换", "导出 PNG"]),
             ("文档", ["重设公式首选项…", "批量转换…", "导出网页"]),
             ("服务", ["检查转换服务"]),
@@ -551,6 +570,72 @@ class BreakAndReferenceFlowTests(unittest.TestCase):
         insert_section_break_flow(DOC, FakeBridge(), writer)
 
         self.assertEqual(writer.headings, [2])
+
+    def test_a_chapter_style_change_asks_for_the_governing_chapter(self):
+        writer = FakeWriter()
+        writer.stored = ("chapter", 1)
+        writer.break_values = (2, None)
+        writer.break_edit = (5, None, False)
+
+        modify_break_flow(DOC, FakeBridge(), writer)
+
+        self.assertEqual(writer.break_numbering, ["chapter"])
+        self.assertEqual(writer.break_asked, [(2, None, False)])
+        self.assertEqual(writer.break_applied, [(5, None, False)])
+
+    def test_a_section_style_change_offers_the_section_field(self):
+        writer = FakeWriter()
+        writer.stored = ("section", 1)
+        writer.break_values = (2, 3)
+        writer.break_edit = (2, 4, False)
+
+        modify_break_flow(DOC, FakeBridge(), writer)
+
+        self.assertEqual(writer.break_numbering, ["section"])
+        self.assertEqual(writer.break_asked, [(2, 3, True)])
+        self.assertEqual(writer.break_applied, [(2, 4, False)])
+
+    def test_deleting_a_break_is_forwarded(self):
+        writer = FakeWriter()
+        writer.stored = ("chapter", 1)
+        writer.break_edit = (None, None, True)
+
+        modify_break_flow(DOC, FakeBridge(), writer)
+
+        self.assertEqual(writer.break_numbering, ["chapter"])
+        self.assertEqual(writer.break_applied, [(None, None, True)])
+
+    def test_a_cancelled_break_dialog_changes_nothing(self):
+        writer = FakeWriter()
+        writer.stored = ("chapter", 1)
+        writer.break_edit = None
+
+        modify_break_flow(DOC, FakeBridge(), writer)
+
+        self.assertEqual(writer.break_numbering, ["chapter"])
+        self.assertEqual(writer.break_applied, [])
+
+    def test_a_plain_numbered_document_has_no_break_to_edit(self):
+        writer = FakeWriter()
+
+        with self.assertRaises(CommandError) as raised:
+            modify_break_flow(DOC, FakeBridge(), writer)
+
+        self.assertIn("纯序号", raised.exception.message)
+        self.assertEqual(writer.break_numbering, [])
+        self.assertEqual(writer.break_asked, [])
+        self.assertEqual(writer.break_applied, [])
+
+    def test_a_caret_without_a_chapter_heading_is_reported(self):
+        writer = FakeWriter()
+        writer.stored = ("section", 1)
+        writer.break_values = (None, None)
+
+        with self.assertRaises(CommandError) as raised:
+            modify_break_flow(DOC, FakeBridge(), writer)
+
+        self.assertIn("章节标题", raised.exception.message)
+        self.assertEqual(writer.break_applied, [])
 
     def test_a_cross_reference_points_at_the_latest_numbered_equation(self):
         writer = FakeWriter(latest="ZEqnNum000002", point="caret-range")

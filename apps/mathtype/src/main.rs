@@ -246,6 +246,16 @@ fn main() -> eframe::Result<()> {
         };
         std::process::exit(code);
     }
+    if args.first().map(String::as_str) == Some("modify-break") {
+        let code = match numbering::run_modify_break(&args[1..]) {
+            Ok(code) => code,
+            Err(message) => {
+                eprintln!("{message}");
+                2
+            }
+        };
+        std::process::exit(code);
+    }
     if args.first().map(String::as_str) == Some("docx") {
         let code = match docx::run(&args[1..]) {
             Ok(code) => code,
@@ -478,6 +488,7 @@ fn usage() {
          mathtype-rs palette-sheet target/visual   # 面板希腊字母与键入结果的字形对照图\n\
          mathtype-rs number doc.docx --style chapter --side right   # 公式编号（--at 只编第 N 个）\n\
          mathtype-rs crossref doc.docx --to 2   # 交叉引用（--to latest 为最近一个）\n\
+         mathtype-rs modify-break doc.docx --at 2 --chapter 5   # 改已有断点（--delete 删除）\n\
          mathtype-rs --serve 8760 --idle 900   # loopback HTTP for host add-ins; exits
                                                # by itself after 900s without requests"
     );

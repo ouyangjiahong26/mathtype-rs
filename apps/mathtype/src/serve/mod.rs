@@ -38,6 +38,9 @@
 //! POST /break?kind=chapter|section&para=N[&path=<docx>[&out=<docx>]] -> a hidden paragraph
 //!     of reset fields after the caret's paragraph, numbered by the resets already in the
 //!     document; JSON {"ok":true,"index":n} or {"docx":...}
+//! POST /modify-break?para=N[&chapter=M][&section=K][&delete=1][path=|body] -> rewrite or
+//!     delete the nearest chapter/section break before the caret's paragraph; JSON
+//!     {"ok":true,"at":n,"chapter":m,...} or {"docx":...}
 //! ```
 //!
 //! `--print-routes` prints this route table as JSON, so tests and add-ins read the contract
@@ -95,6 +98,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/snippet", handlers::snippet),
     ("POST", "/equation-of", handlers::equation_of),
     ("POST", "/break", handlers::break_at),
+    ("POST", "/modify-break", handlers::modify_break_at),
     ("POST", "/clipboard/write", handlers::clipboard_write),
 ];
 
@@ -477,7 +481,7 @@ mod tests {
 
     #[test]
     fn the_route_table_lists_every_endpoint_and_print_routes_reads_it() {
-        assert_eq!(ROUTES.len(), 19);
+        assert_eq!(ROUTES.len(), 20);
         assert_eq!(
             routes_json(),
             "[{\"method\":\"GET\",\"path\":\"/health\"},\
@@ -498,6 +502,7 @@ mod tests {
              {\"method\":\"POST\",\"path\":\"/snippet\"},\
              {\"method\":\"POST\",\"path\":\"/equation-of\"},\
              {\"method\":\"POST\",\"path\":\"/break\"},\
+             {\"method\":\"POST\",\"path\":\"/modify-break\"},\
              {\"method\":\"POST\",\"path\":\"/clipboard/write\"}]"
         );
     }

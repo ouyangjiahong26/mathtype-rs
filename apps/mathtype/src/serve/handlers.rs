@@ -1079,6 +1079,114 @@ pub(crate) fn objectize(request: Request) -> Reply {
     Reply::json(200, Json::object().string("docx", &base64(&bytes)))
 }
 
+/// POST /modify-break — rewrite or delete the chapter/section break governing the caret.
+///
+/// `para` is the 1-based number of the caret's paragraph as the host counts them; the target
+/// is the nearest break at or before it. `chapter` and `section` give the new values and
+/// `delete=1` removes the break, so its portion merges into the previous one. Like `/break`,
+/// this is a file-level write: `?path=` names the file to read and `?out=` where to write it.
+pub(crate) fn modify_break_at(request: Request) -> Reply {
+    fn bad(message: String) -> Reply {
+        Reply::text(400, &message)
+    }
+    let Some(para) = request
+        .param("para")
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|para| *para >= 1)
+    else {
+        return bad("?para= must give the 1-based number of the caret's paragraph".to_owned());
+    };
+    let value = |name: &str| -> Result<Option<usize>, Reply> {
+        match request.param(name) {
+            None => Ok(None),
+            Some(text) => text
+                .parse::<usize>()
+                .ok()
+                .filter(|value| *value >= 1)
+                .map(Some)
+                .ok_or_else(|| bad(format!("?{name}= must be a whole number of 1 or more"))),
+        }
+    };
+    let chapter = match value("chapter") {
+        Ok(value) => value,
+        Err(reply) => return reply,
+    };
+    let section = match value("section") {
+        Ok(value) => value,
+        Err(reply) => return reply,
+    };
+    let delete = request
+        .param("delete")
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    if delete && (chapter.is_some() || section.is_some()) {
+        return bad("?delete= cannot be combined with ?chapter= or ?section=".to_owned());
+    }
+    if !delete && chapter.is_none() && section.is_none() {
+        return bad("give ?chapter=, ?section=, or ?delete=1".to_owned());
+    }
+    let path_parameter = request.param("path");
+    let document_bytes: Vec<u8> = match &path_parameter {
+        Some(path) => match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => return bad(format!("cannot read {path}: {error}")),
+        },
+        None => request.body.clone(),
+    };
+    let mut document = match mt_docx::Document::open(&document_bytes) {
+        Ok(document) => document,
+        Err(error) => return bad(format!("the document does not open: {error}")),
+    };
+    let Some((block, _)) = document.paragraphs().nth(para - 1) else {
+        return bad(format!("paragraph {para} is not in the document"));
+    };
+    let Some(target) = mt_numbering::nearest_break(&document, block) else {
+        return bad(format!(
+            "no chapter or section break precedes paragraph {para}"
+        ));
+    };
+    let result = if delete {
+        mt_numbering::delete_break(&mut document, target.number)
+    } else {
+        mt_numbering::modify_break(&mut document, target.number, chapter, section)
+    };
+    let changed = match result {
+        Ok(changed) => changed,
+        Err(error) => return bad(format!("changing the break failed: {error}")),
+    };
+    println!(
+        "modify-break -> delete={delete} break {} after paragraph {para}",
+        changed.number
+    );
+    let bytes = match document.into_bytes() {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return Reply::text(500, &format!("writing the document failed: {error}"));
+        }
+    };
+    if path_parameter.is_some() {
+        let out = request
+            .param("out")
+            .or(path_parameter.clone())
+            .expect("path present");
+        if let Err(error) = std::fs::write(&out, &bytes) {
+            return Reply::text(500, &format!("cannot write {out}: {error}"));
+        }
+        let mut json = Json::object()
+            .boolean("ok", true)
+            .number("at", changed.number);
+        if !delete {
+            if let Some(chapter) = changed.chapter {
+                json = json.number("chapter", chapter);
+            }
+            if let Some(section) = changed.section {
+                json = json.number("section", section);
+            }
+        }
+        return Reply::json(200, json);
+    }
+    Reply::json(200, Json::object().string("docx", &base64(&bytes)))
+}
+
 /// POST /break — the add-in's chapter and section reset, at the file level like /objectize.
 ///
 /// The host cannot keep a paragraph it inserted once the add-in closes the document for the
@@ -1118,13 +1226,10 @@ pub(crate) fn break_at(request: Request) -> Reply {
     let Some((block, _)) = document.paragraphs().nth(para - 1) else {
         return bad(format!("paragraph {para} is not in the document"));
     };
-    let index = mt_numbering::break_count_in_xml(document.document_xml(), kind) + 1;
-    let paragraph = mt_numbering::break_paragraph(kind, index);
-    if let Err(error) =
-        document.insert_fragment(mt_docx::Position::AfterParagraph { block }, &paragraph)
-    {
-        return Reply::text(500, &format!("placing the break failed: {error}"));
-    }
+    let index = match mt_numbering::insert_break_after(&mut document, kind, block) {
+        Ok(index) => index,
+        Err(error) => return Reply::text(500, &format!("placing the break failed: {error}")),
+    };
     println!("break -> {} {index} after paragraph {para}", kind.as_str());
 
     let bytes = match document.into_bytes() {
@@ -2770,6 +2875,136 @@ exit 0
             "{}",
             text(&reply)
         );
+    }
+
+    /// The document a body-mode reply carries.
+    fn docx_of(reply: &Reply) -> Vec<u8> {
+        let json = text(reply);
+        let encoded = json
+            .rsplit_once("\"docx\":\"")
+            .expect("the reply carries a document")
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        base64_decode(encoded)
+    }
+
+    /// A document with a chapter break after its first paragraph.
+    fn document_with_a_break() -> Vec<u8> {
+        let bytes = marker_docx("plain text");
+        let reply = call("POST", "/break?para=1&kind=chapter", &bytes);
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        docx_of(&reply)
+    }
+
+    #[test]
+    fn modify_break_rewrites_the_break_before_the_caret() {
+        let bytes = document_with_a_break();
+        // Paragraph 2 is the hidden break; the caret after it finds it.
+        let reply = call("POST", "/modify-break?para=2&chapter=5", &bytes);
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let document = mt_docx::Document::open(&docx_of(&reply)).expect("the container opens");
+        let xml = document.document_xml();
+        assert!(xml.contains(" SEQ MTChap \\r 5 "), "{xml}");
+        assert!(!xml.contains(" SEQ MTChap \\r 1 "), "{xml}");
+        assert!(xml.contains("plain text"), "the text stays: {xml}");
+    }
+
+    #[test]
+    fn modify_break_deletes_the_break_before_the_caret() {
+        let bytes = document_with_a_break();
+        let reply = call("POST", "/modify-break?para=2&delete=1", &bytes);
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let document = mt_docx::Document::open(&docx_of(&reply)).expect("the container opens");
+        let xml = document.document_xml();
+        assert!(!xml.contains("SEQ MTChap"), "the break is gone: {xml}");
+        assert!(xml.contains("plain text"), "the text stays: {xml}");
+        assert!(mt_numbering::breaks(&document).is_empty());
+    }
+
+    #[test]
+    fn modify_break_rejects_a_value_the_break_does_not_carry() {
+        let bytes = document_with_a_break();
+        let reply = call("POST", "/modify-break?para=2&section=3", &bytes);
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains("section"), "{}", text(&reply));
+    }
+
+    #[test]
+    fn modify_break_rejects_a_caret_without_a_preceding_break() {
+        let bytes = marker_docx("plain text");
+        let reply = call("POST", "/modify-break?para=1&chapter=5", &bytes);
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(
+            text(&reply).contains("no chapter or section break"),
+            "{}",
+            text(&reply)
+        );
+    }
+
+    #[test]
+    fn modify_break_rejects_bad_parameters() {
+        let bytes = document_with_a_break();
+        for (query, expected) in [
+            ("para=0&chapter=5", "1-based"),
+            ("para=2&chapter=5&delete=1", "cannot be combined"),
+            ("para=2", "chapter"),
+        ] {
+            let reply = call("POST", &format!("/modify-break?{query}"), &bytes);
+            assert_eq!(reply.status, 400, "{query}: {}", text(&reply));
+            assert!(text(&reply).contains(expected), "{query}: {}", text(&reply));
+        }
+    }
+
+    #[test]
+    fn break_numbers_from_the_preceding_break_not_the_count() {
+        let bytes = document_with_a_break();
+        let reply = call("POST", "/modify-break?para=2&chapter=5", &bytes);
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let bytes = docx_of(&reply);
+        let reply = call("POST", "/break?para=2&kind=chapter", &bytes);
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let document = mt_docx::Document::open(&docx_of(&reply)).expect("the container opens");
+        let found = mt_numbering::breaks(&document);
+        assert_eq!(
+            found.iter().map(|found| found.chapter).collect::<Vec<_>>(),
+            [Some(5), Some(6)],
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn modify_break_writes_the_file_in_path_mode() {
+        let bytes = document_with_a_break();
+        let path = std::env::temp_dir().join(format!(
+            "mathtype-rs-modify-break-{}.docx",
+            std::process::id()
+        ));
+        std::fs::write(&path, &bytes).expect("stage the document");
+        let reply = call(
+            "POST",
+            &format!(
+                "/modify-break?para=2&chapter=7&path={0}&out={0}",
+                path.display()
+            ),
+            b"",
+        );
+        assert_eq!(reply.status, 200, "{} — {}", reply.status, text(&reply));
+        assert_eq!(
+            text(&reply).trim(),
+            "{\"ok\":true,\"at\":1,\"chapter\":7}",
+            "{}",
+            text(&reply)
+        );
+        let rewritten = std::fs::read(&path).expect("the file was rewritten");
+        let document = mt_docx::Document::open(&rewritten).expect("rewritten container opens");
+        assert!(
+            document.document_xml().contains(" SEQ MTChap \\r 7 "),
+            "{}",
+            document.document_xml()
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     /// The filters `/activate` accepts by default.

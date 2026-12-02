@@ -211,6 +211,20 @@ impl BreakKind {
     }
 }
 
+/// One chapter or section break paragraph found in a document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Break {
+    /// The break's 1-based number in document order, chapter and section breaks counted
+    /// together.
+    pub number: usize,
+    /// The block of the paragraph the break is.
+    pub block: usize,
+    /// The chapter reset value, when the paragraph carries one.
+    pub chapter: Option<usize>,
+    /// The section reset value, when the paragraph carries one.
+    pub section: Option<usize>,
+}
+
 /// One numbered equation found in a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumberedEquation {
@@ -505,14 +519,15 @@ fn hidden_paragraph_properties() -> &'static str {
 
 /// The hidden paragraph of reset fields a chapter or section break inserts.
 ///
-/// `index` is the break's 1-based number among breaks of its kind, so the first chapter break
-/// sets the chapter counter to 1, the second to 2, and so on; the equation counter is reset to
-/// 0 so the next equation is number 1 of the new chapter or section.
-pub fn break_paragraph(kind: BreakKind, index: usize) -> String {
+/// `value` is the counter value the break resets to. A new break takes one past the preceding
+/// break of its kind ([`next_break_value`]), so a break edited or deleted earlier cannot make
+/// the next one repeat a value. The equation counter is reset to 0, so the next equation is
+/// number 1 of the new chapter or section.
+pub fn break_paragraph(kind: BreakKind, value: usize) -> String {
     // The codes come from [`break_field_codes`], so the two renderings cannot drift apart; the
     // cached results are the reset values the paragraph shows while fields are unupdated.
-    let cached = [index.to_string(), "0".to_string()];
-    let fields: String = break_field_codes(kind, index)
+    let cached = [value.to_string(), "0".to_string()];
+    let fields: String = break_field_codes(kind, value)
         .iter()
         .zip(cached.iter())
         .map(|(code, cached)| field_runs(&format!(" {code} "), cached, true))
@@ -523,10 +538,10 @@ pub fn break_paragraph(kind: BreakKind, index: usize) -> String {
 }
 
 /// The same break paragraph with namespaces declared, for raw-XML insertion into a host.
-pub fn break_paragraph_standalone(kind: BreakKind, index: usize) -> String {
+pub fn break_paragraph_standalone(kind: BreakKind, value: usize) -> String {
     format!(
         "<w:p xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{}</w:p>",
-        break_paragraph(kind, index)
+        break_paragraph(kind, value)
             .trim_start_matches("<w:p>")
             .trim_end_matches("</w:p>")
     )
@@ -649,9 +664,12 @@ pub fn label_field_codes(style: NumberStyle) -> Vec<String> {
 }
 
 /// The fields one break paragraph is made of: the counter reset and the equation restart.
-pub fn break_field_codes(kind: BreakKind, index: usize) -> Vec<String> {
+///
+/// `value` is the counter value the break resets to; see [`break_paragraph`] for how a new
+/// break is numbered.
+pub fn break_field_codes(kind: BreakKind, value: usize) -> Vec<String> {
     vec![
-        format!("SEQ {} \\r {index}", kind.counter()),
+        format!("SEQ {} \\r {value}", kind.counter()),
         format!("SEQ {EQN_COUNTER} \\r 0"),
     ]
 }
@@ -920,12 +938,11 @@ pub fn unique_bookmark_in_xml(xml: &str) -> (String, i32) {
     )
 }
 
-/// How many breaks of a kind the document already holds, by counting the reset fields.
-fn break_count(xml: &str, kind: BreakKind) -> usize {
-    break_count_in_xml(xml, kind)
-}
-
-/// The same against raw document XML, for hosts that hand the markup over as a string.
+/// How many reset fields of a kind the raw document XML holds.
+///
+/// Counting is not how a new break is numbered: its value comes from the nearest preceding
+/// break ([`next_break_value`]), so edited or deleted breaks cannot make the next one repeat
+/// a value.
 pub fn break_count_in_xml(xml: &str, kind: BreakKind) -> usize {
     xml.matches(&format!(" SEQ {} \\r ", kind.counter()))
         .count()
@@ -1004,6 +1021,241 @@ pub fn equation_section_numbers(code: &str) -> Option<(usize, usize)> {
     }
     let section = words.next()?.parse().ok()?;
     Some((chapter, section))
+}
+
+/// The chapter and section reset values a break paragraph's XML carries, when it is one.
+///
+/// Both spellings answer: the plain reset paragraph and MathType's equation section, whose
+/// instruction carries the chapter and section values together.
+pub fn break_values_in_xml(paragraph: &str) -> Option<(Option<usize>, Option<usize>)> {
+    fn after(xml: &str, prefix: &str) -> Option<usize> {
+        let start = xml.find(prefix)? + prefix.len();
+        let digits: String = xml[start..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse().ok()
+    }
+    let chapter = after(paragraph, "SEQ MTChap \\r ");
+    let section = after(paragraph, "SEQ MTSec \\r ");
+    (chapter.is_some() || section.is_some()).then_some((chapter, section))
+}
+
+/// The same paragraph with the chapter and/or section values replaced, the rest kept.
+///
+/// A value the paragraph does not carry is an error, not a reason to change its spelling. An
+/// equation section repeats the pair in its `Equation Chapter m Section k` instruction, which
+/// is rewritten along with the field codes.
+pub fn rewrite_break_paragraph(
+    paragraph: &str,
+    chapter: Option<usize>,
+    section: Option<usize>,
+) -> Result<String, DocxError> {
+    let Some((old_chapter, old_section)) = break_values_in_xml(paragraph) else {
+        return Err(DocxError::Xml(
+            "the paragraph is not a chapter or section break".to_owned(),
+        ));
+    };
+    if chapter.is_some() && old_chapter.is_none() {
+        return Err(DocxError::Xml(
+            "the break carries no chapter value".to_owned(),
+        ));
+    }
+    if section.is_some() && old_section.is_none() {
+        return Err(DocxError::Xml(
+            "the break carries no section value".to_owned(),
+        ));
+    }
+    let mut out = paragraph.to_owned();
+    if let (Some(value), Some(old)) = (chapter, old_chapter) {
+        out = out.replace(
+            &format!("SEQ MTChap \\r {old}"),
+            &format!("SEQ MTChap \\r {value}"),
+        );
+        out = out.replace(
+            &format!("Equation Chapter {old} Section"),
+            &format!("Equation Chapter {value} Section"),
+        );
+    }
+    if let (Some(value), Some(old)) = (section, old_section) {
+        out = out.replace(
+            &format!("SEQ MTSec \\r {old}"),
+            &format!("SEQ MTSec \\r {value}"),
+        );
+        out = out.replace(&format!(" Section {old}"), &format!(" Section {value}"));
+    }
+    Ok(out)
+}
+
+/// One replacement a break's field code takes: the counter text to swap out.
+///
+/// The span is a byte range into the code, which is what the host's own offsets are once the
+/// code is ASCII; a host counts in UTF-16 units and converts with the text before the span.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldEdit {
+    /// Byte offset of the text to replace.
+    pub start: usize,
+    /// Byte offset one past the text to replace.
+    pub end: usize,
+    /// The counter text to put there.
+    pub text: String,
+}
+
+/// The edits that give a break's field code new counters, empty when the code is not a break's
+/// or already holds the values asked for.
+///
+/// This is [`rewrite_break_paragraph`] for hosts that hold the document open and reach the
+/// paragraph only as fields. The edits touch the counter text alone: a plain reset field carries
+/// one counter, and MathType's equation section carries both in its `Equation Chapter m Section k`
+/// instruction, where changing the whole code would flatten the reset fields nested in it.
+pub fn break_field_edits(
+    code: &str,
+    chapter: Option<usize>,
+    section: Option<usize>,
+) -> Vec<FieldEdit> {
+    let mut edits = Vec::new();
+    for (marker, value) in [("SEQ MTChap \\r ", chapter), ("SEQ MTSec \\r ", section)] {
+        let Some(value) = value else { continue };
+        edits.extend(counter_edit(code, marker, value));
+    }
+    if let Some((old_chapter, old_section)) = equation_section_numbers(code) {
+        if let Some(value) = chapter.filter(|value| *value != old_chapter) {
+            edits.extend(counter_edit(code, "Equation Chapter ", value));
+        }
+        if let Some(value) = section.filter(|value| *value != old_section) {
+            edits.extend(counter_edit(code, " Section ", value));
+        }
+    }
+    edits.sort_by_key(|edit| edit.start);
+    edits
+}
+
+/// The edit that sets the counter after `marker` to `value`, when the counter differs.
+fn counter_edit(code: &str, marker: &str, value: usize) -> Option<FieldEdit> {
+    let start = code.find(marker)? + marker.len();
+    let digits = code[start..].bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let old: usize = code[start..start + digits].parse().ok()?;
+    if old == value {
+        return None;
+    }
+    Some(FieldEdit {
+        start,
+        end: start + digits,
+        text: value.to_string(),
+    })
+}
+
+/// The value of the last reset field of `kind` in raw document XML, for hosts that hand the
+/// markup before their caret over as a string.
+///
+/// Fields are exported as instruction text, so the markup holds the counters in document order
+/// and the last one belongs to the nearest break.
+pub fn last_break_value_in_xml(xml: &str, kind: BreakKind) -> Option<usize> {
+    let marker = format!("SEQ {} \\r ", kind.counter());
+    xml.match_indices(marker.as_str())
+        .filter_map(|(at, _)| {
+            let start = at + marker.len();
+            let digits: String = xml[start..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        })
+        .last()
+}
+
+/// Every chapter and section break paragraph in the document, in document order.
+///
+/// Both spellings count: the plain reset paragraph the add-ins write and MathType's equation
+/// section, whose instruction carries the chapter and section values together.
+pub fn breaks(document: &Document) -> Vec<Break> {
+    let xml = document.document_xml();
+    let mut found: Vec<Break> = Vec::new();
+    for (block, paragraph) in document.paragraphs() {
+        let Some((chapter, section)) = break_values_in_xml(&xml[paragraph.range.clone()]) else {
+            continue;
+        };
+        found.push(Break {
+            number: found.len() + 1,
+            block,
+            chapter,
+            section,
+        });
+    }
+    found
+}
+
+/// The break governing the portion of the document that contains paragraph `block`: the last
+/// break at or before it.
+pub fn nearest_break(document: &Document, block: usize) -> Option<Break> {
+    breaks(document)
+        .into_iter()
+        .rfind(|candidate| candidate.block <= block)
+}
+
+/// Changes the chapter and section values of the break numbered `number`.
+///
+/// Only the named paragraph changes: the values are absolute resets, so later breaks keep
+/// theirs. A value the break does not carry is an error, not a reason to change its spelling.
+pub fn modify_break(
+    document: &mut Document,
+    number: usize,
+    chapter: Option<usize>,
+    section: Option<usize>,
+) -> Result<Break, DocxError> {
+    let target = breaks(document)
+        .into_iter()
+        .find(|found| found.number == number)
+        .ok_or_else(|| DocxError::Xml(format!("the document has no break {number}")))?;
+    if chapter.is_none() && section.is_none() {
+        return Err(DocxError::Xml(format!(
+            "break {number} was given nothing to change"
+        )));
+    }
+    let range = match &document.blocks()[target.block] {
+        mt_docx::Block::Paragraph(paragraph) => paragraph.range.clone(),
+        mt_docx::Block::Table(_) => unreachable!("a break is a paragraph"),
+    };
+    let paragraph =
+        rewrite_break_paragraph(&document.document_xml()[range.clone()], chapter, section)?;
+    document.splice_range(range, &paragraph)?;
+    breaks(document)
+        .into_iter()
+        .find(|found| found.number == number)
+        .ok_or_else(|| DocxError::Xml(format!("break {number} disappeared while being changed")))
+}
+
+/// Deletes the break numbered `number`: its whole hidden paragraph goes away, so the portion
+/// it started joins the one before it.
+pub fn delete_break(document: &mut Document, number: usize) -> Result<Break, DocxError> {
+    let target = breaks(document)
+        .into_iter()
+        .find(|found| found.number == number)
+        .ok_or_else(|| DocxError::Xml(format!("the document has no break {number}")))?;
+    let range = match &document.blocks()[target.block] {
+        mt_docx::Block::Paragraph(paragraph) => paragraph.range.clone(),
+        mt_docx::Block::Table(_) => unreachable!("a break is a paragraph"),
+    };
+    document.splice_range(range, "")?;
+    Ok(target)
+}
+
+/// The value a new break of `kind` takes: one past the nearest preceding break carrying that
+/// counter, or 1 when none precedes it. `before` is the block the new break goes after; `None`
+/// means the end of the body.
+pub fn next_break_value(document: &Document, kind: BreakKind, before: Option<usize>) -> usize {
+    let value = breaks(document)
+        .into_iter()
+        .filter(|candidate| before.is_none_or(|block| candidate.block <= block))
+        .filter_map(|candidate| match kind {
+            BreakKind::Chapter => candidate.chapter,
+            BreakKind::Section => candidate.section,
+        })
+        .next_back();
+    value.map_or(1, |value| value + 1)
 }
 
 /// The numbered equations of raw document XML: each with its document-order number and the
@@ -1215,11 +1467,26 @@ pub fn number_existing(
     Ok(count)
 }
 
-/// Inserts a chapter or section break: the hidden paragraph of reset fields, at the end of the
-/// body. The break's index is one past the breaks of its kind the document already holds.
+/// Inserts a chapter or section break at the end of the body: the hidden paragraph of reset
+/// fields, numbered one past the nearest preceding break of its kind.
 pub fn insert_break(document: &mut Document, kind: BreakKind) -> Result<usize, DocxError> {
-    let index = break_count(document.document_xml(), kind) + 1;
+    let index = next_break_value(document, kind, None);
     document.insert_fragment(Position::BodyEnd, &break_paragraph(kind, index))?;
+    Ok(index)
+}
+
+/// Inserts a chapter or section break after paragraph `block`, numbered one past the nearest
+/// preceding break of its kind, so it never reuses a value an edited or deleted break left.
+pub fn insert_break_after(
+    document: &mut Document,
+    kind: BreakKind,
+    block: usize,
+) -> Result<usize, DocxError> {
+    let index = next_break_value(document, kind, Some(block));
+    document.insert_fragment(
+        Position::AfterParagraph { block },
+        &break_paragraph(kind, index),
+    )?;
     Ok(index)
 }
 

@@ -125,6 +125,31 @@ def insert_section_break_flow(doc, bridge, writer):
     writer.insert_heading(doc, at=writer.insertion_point(doc), level=2)
 
 
+def modify_break_flow(doc, bridge, writer):
+    """Rewrite or delete the chapter/section break before the caret.
+
+    Writer's breaks are headings (ADR 0006): the chapter value belongs to the
+    enclosing level-1 heading and the section value to the nearest level-2
+    heading in the same chapter. The document's numbering style decides which
+    fields the dialog shows; a plain-numbered document has no chapter or
+    section values to modify."""
+    from mathtyper import numbering
+
+    style, _ = writer.read_numbering_settings(doc)
+    if style == numbering.PLAIN:
+        raise CommandError(
+            "本文档的公式编号是纯序号，没有章、节断点可改。先用“公式编号设置”选 chapter 或 section 样式。")
+    writer.ensure_break_numbering(doc, style)
+    chapter, section = writer.current_break(doc)
+    if chapter is None:
+        raise CommandError("插入点之前还没有章节标题，先插入“下一章”或“下一节”。")
+    choice = writer.ask_break_edit(doc, chapter, section, style == numbering.SECTION)
+    if choice is None:
+        return
+    new_chapter, new_section, delete = choice
+    writer.apply_break(doc, new_chapter, new_section, delete)
+
+
 def insert_cross_reference_flow(doc, bridge, writer):
     """Insert a reference to the latest numbered equation at the caret."""
     bookmark = writer.latest_numbered_equation(doc)
@@ -399,6 +424,7 @@ COMMANDS = [
     Command("insert_numbered_left", "左编号公式", insert_numbered_left_flow),
     Command("insert_chapter_break", "下一章", insert_chapter_break_flow),
     Command("insert_section_break", "下一节", insert_section_break_flow),
+    Command("modify_break", "修改章节断点…", modify_break_flow),
     Command("insert_cross_reference", "交叉引用", insert_cross_reference_flow),
     Command("numbering_settings", "公式编号设置", numbering_settings_flow),
     Command("edit_equation", "编辑公式", edit_equation_flow),
@@ -425,10 +451,10 @@ STYLE_PRESETS = (
 # The same commands in their toolbar and menu groups, in order.
 GROUPED_COMMANDS = [
     ("插入公式", [c for c in COMMANDS[0:4]]),
-    ("编号", [c for c in COMMANDS[4:8]]),
-    ("编辑与转换", [c for c in COMMANDS[8:14]]),
-    ("文档", [c for c in COMMANDS[14:17]]),
-    ("服务", [c for c in COMMANDS[17:18]]),
+    ("编号", [c for c in COMMANDS[4:9]]),
+    ("编辑与转换", [c for c in COMMANDS[9:15]]),
+    ("文档", [c for c in COMMANDS[15:18]]),
+    ("服务", [c for c in COMMANDS[18:19]]),
 ]
 
 # Commands only this host offers, after the shared surface in the menu: a Math
@@ -447,6 +473,7 @@ ENGLISH = {
     "左编号公式": "Left-numbered Equation",
     "下一章": "Next Chapter",
     "下一节": "Next Section",
+    "修改章节断点…": "Modify Chapter/Section Break…",
     "交叉引用": "Cross-reference",
     "公式编号设置": "Equation Numbering Settings",
     "编辑公式": "Edit Equation",
@@ -471,6 +498,7 @@ ICONS = {
     "insert_numbered_left": "insert_numbered_left.png",
     "insert_chapter_break": "chapter_break.png",
     "insert_section_break": "section_break.png",
+    "modify_break": "modify_break.png",
     "insert_cross_reference": "cross_reference.png",
     "numbering_settings": "numbering_settings.png",
     "edit_equation": "edit_equation.png",

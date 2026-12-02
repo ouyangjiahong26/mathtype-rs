@@ -24,7 +24,7 @@ from com.sun.star.awt import XActionListener, XWindowListener
 
 from mathtyper import dialogs, numbering
 
-_OK, _CANCEL = dialogs._OK, dialogs._CANCEL
+_OK, _CANCEL, _DELETE = dialogs._OK, dialogs._CANCEL, dialogs._DELETE
 
 
 def ask_numbering_settings(ctx, document, style, start):
@@ -70,6 +70,43 @@ def ask_style_preset(ctx, document, presets):
         if dialog.execute() != _OK:
             return None
         return dialogs.preset_result(presets_box.getSelectedItemPos(), presets)
+    finally:
+        dialog.dispose()
+
+
+def ask_break_edit(ctx, document, chapter, section, allow_section):
+    """Ask for the chapter and section numbers of the nearest break, or its
+    deletion. Returns `(chapter, section, delete)`, or None on cancel; the
+    dialog opens with the current values and hides the section field when the
+    document's numbering style has no section level."""
+    dialog = _Dialog(ctx, document, "修改章节断点", 360, 150)
+    try:
+        dialog.label("章号", 10, 14)
+        chapter_edit = dialog.control("edit", 80, 10, 60, 24, text=str(chapter))
+        section_edit = None
+        if allow_section:
+            dialog.label("节号", 10, 48)
+            section_edit = dialog.control(
+                "edit", 80, 44, 60, 24,
+                text="" if section is None else str(section))
+        ok = dialog.control("pushbutton", 150, 100, 60, 24, label="确定")
+        delete = dialog.control("pushbutton", 220, 100, 60, 24, label="删除")
+        cancel = dialog.control("pushbutton", 290, 100, 60, 24, label="取消")
+        dialog.on_command(ok, _OK)
+        dialog.on_command(delete, _DELETE)
+        dialog.on_command(cancel, _CANCEL)
+        result = dialog.execute()
+        if result == _CANCEL:
+            return None
+        if result == _DELETE:
+            return (None, None, True)
+        chapter, section = dialogs.break_result(
+            chapter_edit.getText(),
+            section_edit.getText() if section_edit is not None else None,
+            chapter,
+            section,
+        )
+        return (chapter, section, False)
     finally:
         dialog.dispose()
 

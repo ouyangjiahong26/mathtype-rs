@@ -1,16 +1,21 @@
-//! `mathtype-rs number` and `mathtype-rs crossref`: equation numbering and cross-references (#11).
+//! `mathtype-rs number`, `mathtype-rs crossref` and `mathtype-rs modify-break`: equation
+//! numbering, cross-references (#11) and chapter/section break editing (#199).
 //!
 //! ```text
 //! mathtype-rs number <in.docx> [--style plain|chapter|section|paragraph] [--side right|left]
 //!     [--at N] [--out <path>]
 //! mathtype-rs crossref <in.docx> [--to N|latest] [--out <path>]
+//! mathtype-rs modify-break <in.docx> --at N [--chapter M] [--section K] [--delete]
+//!     [--out <path>]
 //! ```
 //!
 //! `number` appends a Word-field number to every equation of the document — or only to equation
 //! `N`, 1-based — and records the style and side in the document, so later numbering calls read
 //! them back. `crossref` appends a REF field pointing at numbered equation `N` (or the most
-//! recent). Both write `<名>-numbered.docx` / `<名>-crossref.docx` next to the input, or `--out`
-//! when given; the input is never touched in place, because a host may have it open.
+//! recent). `modify-break` rewrites the chapter or section value of break `N` (1-based in
+//! document order) or deletes the break, leaving the later breaks' values alone. All three
+//! write `<名>-numbered.docx`, `<名>-crossref.docx` or `<名>-breaks.docx` next to the input, or
+//! `--out` when given; the input is never touched in place, because a host may have it open.
 
 use std::path::{Path, PathBuf};
 
@@ -135,6 +140,95 @@ pub fn run_crossref(args: &[String]) -> Result<i32, String> {
         out.display()
     );
     Ok(0)
+}
+
+/// Runs `modify-break`; `Ok` carries the process exit code.
+pub fn run_modify_break(args: &[String]) -> Result<i32, String> {
+    let mut input: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut at: Option<usize> = None;
+    let mut chapter: Option<usize> = None;
+    let mut section: Option<usize> = None;
+    let mut delete = false;
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        index += 1;
+        let mut value = |option: &str| -> Result<String, String> {
+            args.get(index)
+                .cloned()
+                .ok_or_else(|| format!("{option} needs a value"))
+                .inspect(|_| index += 1)
+        };
+        match argument {
+            "--help" | "-h" => {
+                println!(
+                    "mathtype-rs modify-break <in.docx> --at N [--chapter M] [--section K] \
+                     [--delete] [--out <path>]"
+                );
+                return Ok(0);
+            }
+            "--at" => at = Some(positive(&value("--at")?, "--at")?),
+            "--chapter" => chapter = Some(positive(&value("--chapter")?, "--chapter")?),
+            "--section" => section = Some(positive(&value("--section")?, "--section")?),
+            "--delete" => delete = true,
+            "--out" => out = Some(value("--out")?.into()),
+            other if other.starts_with("--") => return Err(format!("unknown option: {other}")),
+            other if input.is_none() => input = Some(other.into()),
+            other => return Err(format!("unexpected argument: {other}")),
+        }
+    }
+    let input = input.ok_or(
+        "usage: mathtype-rs modify-break <in.docx> --at N [--chapter M] [--section K] [--delete] \
+         [--out <path>]",
+    )?;
+    let at = at.ok_or("--at needs the 1-based number of a break")?;
+    if delete && (chapter.is_some() || section.is_some()) {
+        return Err("--delete cannot be combined with --chapter or --section".to_owned());
+    }
+    if !delete && chapter.is_none() && section.is_none() {
+        return Err("give --delete, --chapter, or --section".to_owned());
+    }
+    let bytes = std::fs::read(&input)
+        .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
+    let mut document = mt_docx::Document::open(&bytes)
+        .map_err(|error| format!("cannot open {}: {error}", input.display()))?;
+    let result = if delete {
+        mt_numbering::delete_break(&mut document, at)
+    } else {
+        mt_numbering::modify_break(&mut document, at, chapter, section)
+    }
+    .map_err(|error| format!("changing the break failed: {error}"))?;
+    let out = out.unwrap_or_else(|| default_out(&input, "breaks"));
+    write(document, &out)?;
+    if delete {
+        println!(
+            "break {} deleted; written to {}; update fields to renumber",
+            result.number,
+            out.display()
+        );
+    } else {
+        println!(
+            "break {} set to chapter {}, section {}; written to {}; update fields to renumber",
+            result.number,
+            result
+                .chapter
+                .map_or_else(|| "-".to_owned(), |value| value.to_string()),
+            result
+                .section
+                .map_or_else(|| "-".to_owned(), |value| value.to_string()),
+            out.display()
+        );
+    }
+    Ok(0)
+}
+
+/// A whole number of 1 or more.
+fn positive(text: &str, option: &str) -> Result<usize, String> {
+    text.parse::<usize>()
+        .ok()
+        .filter(|value| *value >= 1)
+        .ok_or_else(|| format!("{option} needs a whole number of 1 or more"))
 }
 
 /// `<名>-<suffix>.docx` next to the input.

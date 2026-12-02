@@ -1003,3 +1003,332 @@ fn an_equation_section_is_recognised_before_the_resets_inside_it() {
         "without the chapter and section there is nothing to show"
     );
 }
+
+// ------------------------------------------------------------------ break locating and editing
+
+/// A document whose body is exactly `body`.
+fn document_with_body(body: &str) -> Document {
+    use zip::ZipWriter;
+    use zip::write::SimpleFileOptions;
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
+         xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" \
+         xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:body>{body}</w:body></w:document>"
+    );
+    let mut writer = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default();
+    writer.start_file("word/document.xml", options).unwrap();
+    writer.write_all(xml.as_bytes()).unwrap();
+    let bytes = writer.finish().unwrap().into_inner();
+    Document::open(&bytes).unwrap()
+}
+
+/// One paragraph of plain text.
+fn text_paragraph(text: &str) -> String {
+    format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>")
+}
+
+#[test]
+fn breaks_report_both_spellings_in_document_order() {
+    let body = format!(
+        "{}{}{}{}",
+        text_paragraph("a"),
+        break_paragraph(BreakKind::Chapter, 1),
+        text_paragraph("b"),
+        equation_section_paragraph(2, 3),
+    );
+    let mut document = document_with_body(&body);
+    document
+        .insert_fragment(Position::BodyEnd, &break_paragraph(BreakKind::Section, 4))
+        .unwrap();
+    let document = reopened(document);
+    let found = breaks(&document);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert_eq!(found[0].number, 1);
+    assert_eq!(found[0].chapter, Some(1));
+    assert_eq!(found[0].section, None);
+    assert_eq!(found[1].number, 2);
+    assert_eq!(found[1].chapter, Some(2));
+    assert_eq!(found[1].section, Some(3));
+    assert_eq!(found[2].number, 3);
+    assert_eq!(found[2].chapter, None);
+    assert_eq!(found[2].section, Some(4));
+    assert!(found[0].block < found[1].block, "{found:?}");
+    assert!(found[1].block < found[2].block, "{found:?}");
+}
+
+#[test]
+fn modifying_a_break_leaves_the_later_breaks_alone() {
+    let body = format!(
+        "{}{}{}{}{}{}",
+        break_paragraph(BreakKind::Chapter, 1),
+        text_paragraph("a"),
+        break_paragraph(BreakKind::Chapter, 2),
+        text_paragraph("b"),
+        break_paragraph(BreakKind::Chapter, 3),
+        text_paragraph("c"),
+    );
+    let mut document = document_with_body(&body);
+    let changed = modify_break(&mut document, 2, Some(5), None).unwrap();
+    assert_eq!(changed.number, 2);
+    assert_eq!(changed.chapter, Some(5));
+    let document = reopened(document);
+    let found = breaks(&document);
+    assert_eq!(
+        found
+            .iter()
+            .map(|found: &Break| found.chapter)
+            .collect::<Vec<_>>(),
+        [Some(1), Some(5), Some(3)],
+        "{found:?}"
+    );
+    let xml = document.document_xml();
+    assert_eq!(xml.matches("SEQ MTChap \\r 5").count(), 1, "{xml}");
+    assert_eq!(xml.matches("SEQ MTChap \\r 1").count(), 1, "{xml}");
+    assert_eq!(xml.matches("SEQ MTChap \\r 3").count(), 1, "{xml}");
+}
+
+#[test]
+fn modifying_an_equation_section_rewrites_its_instruction_and_fields() {
+    let mut document = document_with_body(&equation_section_paragraph(1, 1));
+    let changed = modify_break(&mut document, 1, Some(5), Some(2)).unwrap();
+    assert_eq!(changed.chapter, Some(5));
+    assert_eq!(changed.section, Some(2));
+    let document = reopened(document);
+    let xml = document.document_xml();
+    assert!(xml.contains("Equation Chapter 5 Section 2"), "{xml}");
+    assert!(xml.contains("SEQ MTChap \\r 5"), "{xml}");
+    assert!(xml.contains("SEQ MTSec \\r 2"), "{xml}");
+    assert!(!xml.contains("Equation Chapter 1 Section 1"), "{xml}");
+    let found = breaks(&document);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].chapter, Some(5));
+    assert_eq!(found[0].section, Some(2));
+}
+
+#[test]
+fn a_break_rejects_a_value_it_does_not_carry() {
+    let mut document = document_with_body(&break_paragraph(BreakKind::Section, 2));
+    let error = modify_break(&mut document, 1, Some(4), None).unwrap_err();
+    assert!(format!("{error}").contains("chapter"), "{error}");
+    let error = modify_break(&mut document, 1, None, None).unwrap_err();
+    assert!(format!("{error}").contains("nothing"), "{error}");
+    let error = modify_break(&mut document, 2, Some(4), None).unwrap_err();
+    assert!(format!("{error}").contains("break 2"), "{error}");
+}
+
+#[test]
+fn deleting_a_break_removes_only_its_paragraph() {
+    let body = format!(
+        "{}{}{}{}{}{}",
+        break_paragraph(BreakKind::Chapter, 1),
+        text_paragraph("a"),
+        break_paragraph(BreakKind::Chapter, 2),
+        text_paragraph("b"),
+        break_paragraph(BreakKind::Chapter, 3),
+        text_paragraph("c"),
+    );
+    let mut document = document_with_body(&body);
+    let removed = delete_break(&mut document, 2).unwrap();
+    assert_eq!(removed.chapter, Some(2));
+    let document = reopened(document);
+    let found = breaks(&document);
+    assert_eq!(
+        found
+            .iter()
+            .map(|found: &Break| found.chapter)
+            .collect::<Vec<_>>(),
+        [Some(1), Some(3)],
+        "{found:?}"
+    );
+    let text: String = document
+        .paragraphs()
+        .map(|(_, paragraph)| paragraph.text())
+        .collect::<Vec<_>>()
+        .join("|");
+    assert!(
+        text.contains('a') && text.contains('b') && text.contains('c'),
+        "{text}"
+    );
+    let xml = document.document_xml();
+    assert_eq!(xml.matches("SEQ MTChap \\r 2").count(), 0, "{xml}");
+    assert_eq!(xml.matches("SEQ MTChap \\r 3").count(), 1, "{xml}");
+}
+
+#[test]
+fn deleting_a_break_rejects_a_missing_number() {
+    let mut document = document_with_body(&break_paragraph(BreakKind::Chapter, 1));
+    let error = delete_break(&mut document, 2).unwrap_err();
+    assert!(format!("{error}").contains("break 2"), "{error}");
+}
+
+#[test]
+fn the_next_break_value_follows_the_preceding_break() {
+    let body = format!(
+        "{}{}{}{}{}{}{}",
+        text_paragraph("start"),
+        break_paragraph(BreakKind::Chapter, 1),
+        text_paragraph("a"),
+        break_paragraph(BreakKind::Chapter, 5),
+        text_paragraph("b"),
+        break_paragraph(BreakKind::Chapter, 3),
+        text_paragraph("c"),
+    );
+    let document = document_with_body(&body);
+    let found = breaks(&document);
+    assert_eq!(
+        next_break_value(&document, BreakKind::Chapter, None),
+        4,
+        "the last break holds 3"
+    );
+    assert_eq!(
+        next_break_value(&document, BreakKind::Chapter, Some(found[1].block)),
+        6,
+        "the preceding break holds 5"
+    );
+    assert_eq!(
+        next_break_value(&document, BreakKind::Chapter, Some(found[0].block - 1)),
+        1,
+        "no break precedes the first paragraph"
+    );
+}
+
+#[test]
+fn inserting_a_break_numbers_from_the_preceding_break() {
+    let body = format!(
+        "{}{}{}",
+        break_paragraph(BreakKind::Chapter, 1),
+        text_paragraph("a"),
+        break_paragraph(BreakKind::Chapter, 5),
+    );
+    let mut document = document_with_body(&body);
+    let inserted = insert_break(&mut document, BreakKind::Chapter).unwrap();
+    assert_eq!(inserted, 6);
+    let document = reopened(document);
+    let found = breaks(&document);
+    assert_eq!(
+        found
+            .iter()
+            .map(|found: &Break| found.chapter)
+            .collect::<Vec<_>>(),
+        [Some(1), Some(5), Some(6)]
+    );
+}
+
+#[test]
+fn inserting_in_the_middle_takes_the_value_before_the_caret() {
+    let body = format!(
+        "{}{}{}{}",
+        break_paragraph(BreakKind::Chapter, 1),
+        text_paragraph("a"),
+        break_paragraph(BreakKind::Chapter, 5),
+        text_paragraph("b"),
+    );
+    let mut document = document_with_body(&body);
+    let inserted = insert_break_after(&mut document, BreakKind::Chapter, 1).unwrap();
+    assert_eq!(inserted, 2);
+    let document = reopened(document);
+    let found = breaks(&document);
+    assert_eq!(
+        found
+            .iter()
+            .map(|found: &Break| found.chapter)
+            .collect::<Vec<_>>(),
+        [Some(1), Some(2), Some(5)]
+    );
+}
+
+#[test]
+fn a_break_paragraph_yields_and_rewrites_its_values() {
+    let paragraph = equation_section_paragraph(1, 1);
+    assert_eq!(break_values_in_xml(&paragraph), Some((Some(1), Some(1))));
+    let rewritten = rewrite_break_paragraph(&paragraph, Some(5), Some(2)).unwrap();
+    assert!(
+        rewritten.contains("Equation Chapter 5 Section 2"),
+        "{rewritten}"
+    );
+    assert_eq!(break_values_in_xml(&rewritten), Some((Some(5), Some(2))));
+
+    let only_chapter = break_paragraph(BreakKind::Chapter, 3);
+    assert_eq!(break_values_in_xml(&only_chapter), Some((Some(3), None)));
+    let error = rewrite_break_paragraph(&only_chapter, None, Some(2)).unwrap_err();
+    assert!(format!("{error}").contains("section"), "{error}");
+    assert_eq!(
+        break_values_in_xml("<w:p><w:r><w:t>x</w:t></w:r></w:p>"),
+        None
+    );
+}
+
+#[test]
+fn a_reset_field_code_carries_the_new_counter() {
+    let chapter = " SEQ MTChap \\r 2 \\h \\* MERGEFORMAT ";
+    assert_eq!(
+        edited(chapter, Some(5), None),
+        " SEQ MTChap \\r 5 \\h \\* MERGEFORMAT "
+    );
+    assert_eq!(
+        edited(chapter, None, Some(3)),
+        chapter,
+        "a section value does not touch a chapter field"
+    );
+    assert_eq!(
+        edited(chapter, Some(2), None),
+        chapter,
+        "no change is no edit"
+    );
+    assert_eq!(edited(" PAGE ", Some(5), Some(3)), " PAGE ");
+}
+
+#[test]
+fn an_equation_section_code_carries_both_counters() {
+    let code = " MACROBUTTON MTEditEquationSection2 Equation Chapter 1 Section 1 ";
+    assert_eq!(
+        edited(code, Some(5), Some(2)),
+        " MACROBUTTON MTEditEquationSection2 Equation Chapter 5 Section 2 "
+    );
+    assert_eq!(
+        edited(code, None, Some(4)),
+        " MACROBUTTON MTEditEquationSection2 Equation Chapter 1 Section 4 ",
+        "a section alone keeps the chapter"
+    );
+    assert_eq!(
+        edited(code, Some(1), Some(1)),
+        code,
+        "a code already holding the values takes no edit"
+    );
+}
+
+/// Applies a field code's edits the way a host does: from the last one, so offsets hold.
+fn edited(code: &str, chapter: Option<usize>, section: Option<usize>) -> String {
+    let mut out = code.to_owned();
+    for edit in break_field_edits(code, chapter, section).iter().rev() {
+        out.replace_range(edit.start..edit.end, &edit.text);
+    }
+    out
+}
+
+#[test]
+fn the_last_reset_field_before_the_caret_sets_the_next_value() {
+    let xml = format!(
+        "<w:body><w:p>{}</w:p><w:p>{}</w:p><w:p><w:r><w:t>x</w:t></w:r></w:p></w:body>",
+        break_paragraph(BreakKind::Chapter, 1),
+        break_paragraph(BreakKind::Chapter, 4)
+    );
+    assert_eq!(last_break_value_in_xml(&xml, BreakKind::Chapter), Some(4));
+    assert_eq!(last_break_value_in_xml(&xml, BreakKind::Section), None);
+    assert_eq!(
+        last_break_value_in_xml("<w:body/>", BreakKind::Section),
+        None
+    );
+
+    let equation_section = format!("<w:body>{}</w:body>", equation_section_paragraph(3, 2));
+    assert_eq!(
+        last_break_value_in_xml(&equation_section, BreakKind::Chapter),
+        Some(3)
+    );
+    assert_eq!(
+        last_break_value_in_xml(&equation_section, BreakKind::Section),
+        Some(2)
+    );
+}

@@ -222,6 +222,7 @@ var RIBBON_ICONS = {
   btnInsertNumberedLeft: 'images/insert_numbered_left.png',
   btnInsertChapterBreak: 'images/chapter_break.png',
   btnInsertSectionBreak: 'images/section_break.png',
+  btnModifyBreak: 'images/modify_break.png',
   btnCrossReference: 'images/cross_reference.png',
   btnNumberEquations: 'images/numbering_settings.png',
   btnEditEquation: 'images/edit_equation.png',
@@ -557,6 +558,114 @@ function insertBreak(kind) {
 
 function OnInsertChapterBreak(control) { insertBreak('chapter'); }
 function OnInsertSectionBreak(control) { insertBreak('section'); }
+
+// Rewrite or delete the nearest chapter/section break before the caret. Like the
+// insert commands, the bridge edits the file on disk, so the document is closed
+// for the write and reopened afterwards.
+function modifyBreak() {
+  if (inserting) return;
+  if (activating) { alert('公式正在编辑器中编辑，请保存或取消后再修改断点。'); return; }
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.FullName || !doc.Path) {
+    alert('请先保存文档，再修改章节断点。');
+    return;
+  }
+  // An unrecognised answer must not fall back to a chapter change: the user typed
+  // something else, so the command stops and says what it accepts.
+  var operation = null;
+  try {
+    var askedOperation = window.prompt(
+      '修改什么：chapter（章号）/ section（节号）/ delete（删除断点）',
+      'chapter'
+    );
+    if (askedOperation === null) return;
+    askedOperation = (askedOperation || '').replace(/\s/g, '').toLowerCase();
+    if (askedOperation === 'chapter' || askedOperation === '章号' || askedOperation === '章') {
+      operation = 'chapter';
+    } else if (askedOperation === 'section' || askedOperation === '节号' || askedOperation === '节') {
+      operation = 'section';
+    } else if (askedOperation === 'delete' || askedOperation === 'del' ||
+               askedOperation === '删除' || askedOperation === '删除断点') {
+      operation = 'delete';
+    }
+  } catch (e) {
+    operation = 'chapter';
+  }
+  if (operation === null) {
+    alert('请输入 chapter（章号）、section（节号）或 delete（删除断点）。');
+    return;
+  }
+  var query = '';
+  if (operation === 'delete') {
+    query = 'delete=1';
+  } else {
+    var value = null;
+    try {
+      value = window.prompt(
+        operation === 'chapter' ? '新的章号（1 起的整数）' : '新的节号（1 起的整数）',
+        '1'
+      );
+    } catch (e) { value = null; }
+    if (value === null) return;
+    value = (value || '').replace(/\s/g, '');
+    if (!/^[1-9]\d*$/.test(value)) {
+      alert('新值必须是 1 起的整数。');
+      return;
+    }
+    query = operation + '=' + value;
+  }
+  // The bridge edits the file on disk; unsaved WPS-side edits would be discarded.
+  var unsaved = true;
+  try { unsaved = doc.Saved === false; } catch (e0) { unsaved = false; }
+  if (unsaved) {
+    var go = false;
+    try { go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n修改断点将以磁盘上的版本为准并重新打开，未保存的修改会丢弃。继续吗？'); } catch (e1) { go = true; }
+    if (!go) return;
+  }
+  var para = caretParagraphIndex(app);
+  if (!para) {
+    alert('无法定位插入点，请将光标放在正文段落中再试。');
+    return;
+  }
+  var fullPath = doc.FullName;
+  inserting = true;
+  if (!closeDocumentForBridge(app, doc)) {
+    inserting = false;
+    alert('无法关闭文档，章节断点未修改。请关闭文档后重试。');
+    return;
+  }
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', BRIDGE_BASE + '/modify-break?para=' + para + '&' + query +
+    '&path=' + encodeURIComponent(fullPath) + '&out=' + encodeURIComponent(fullPath), true);
+  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
+  xhr.timeout = 60000;
+  bridgeArm(xhr, function (err, response) {
+    inserting = false;
+    var reopened = reopenDocument(app, fullPath);
+    if (err) {
+      var failure = bridgeFailureMessage(err);
+      if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
+      alert(failure);
+      return;
+    }
+    var at = 0;
+    try { at = JSON.parse(response.responseText).at || 0; } catch (e2) { at = 0; }
+    var message = operation === 'delete'
+      ? '章节断点已删除' + (at ? '（第 ' + at + ' 个）' : '')
+      : '断点已改为' + (operation === 'chapter' ? '章号 ' : '节号 ') + query.split('=')[1] +
+        (at ? '（第 ' + at + ' 个）' : '');
+    message += '，更新域后编号重排。';
+    if (!reopened) {
+      alert(message + '\n' + closedDocumentMessage(fullPath));
+      return;
+    }
+    console.log('[MathTypeRs] ' + message);
+  });
+  xhr.send('');
+}
+
+function OnModifyBreak(control) { modifyBreak(); }
 
 function OnCheckBridge(control) {
   bridgeGet('/health', function (err, body) {

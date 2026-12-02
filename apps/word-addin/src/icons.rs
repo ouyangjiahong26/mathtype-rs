@@ -29,6 +29,7 @@ pub const ICONS: &[(&str, &str)] = &[
     ("btnInsertNumberedLeft", "insert_numbered_left.png"),
     ("btnInsertChapterBreak", "chapter_break.png"),
     ("btnInsertSectionBreak", "section_break.png"),
+    ("btnModifyBreak", "modify_break.png"),
     ("btnCrossReference", "cross_reference.png"),
     ("btnNumberEquations", "numbering_settings.png"),
     ("btnEditEquation", "edit_equation.png"),
@@ -115,8 +116,8 @@ mod tests {
 
     #[test]
     fn every_icon_names_a_png_of_the_shared_set() {
-        let images = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wps-addin/images");
-        assert_eq!(ICONS.len(), 18);
+        let images = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wps-addin/images");
+        assert_eq!(ICONS.len(), 19);
         for (id, png) in ICONS {
             assert!(
                 images.join(png).is_file(),
