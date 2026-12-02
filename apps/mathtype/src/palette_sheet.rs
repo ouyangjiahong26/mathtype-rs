@@ -173,6 +173,22 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
 ///
 /// Only the names this command writes are removed. Another file in the directory is left alone.
 fn clear_previous_sheet(outdir: &std::path::Path) -> Result<(), String> {
+    clear_written(outdir, |name| {
+        ((name.starts_with("U+") || name.starts_with("T-")) && name.ends_with(".png"))
+            || name == "README.txt"
+            || name == "templates.txt"
+            || name == "font-report.txt"
+    })
+}
+
+/// Remove every file in `outdir` whose name `written` accepts.
+///
+/// The sheet commands share it: each passes the names it writes, so a file another command wrote
+/// stays where it is.
+pub(crate) fn clear_written(
+    outdir: &std::path::Path,
+    written: impl Fn(&str) -> bool,
+) -> Result<(), String> {
     let entries = std::fs::read_dir(outdir)
         .map_err(|error| format!("cannot read {}: {error}", outdir.display()))?;
     for entry in entries {
@@ -182,12 +198,7 @@ fn clear_previous_sheet(outdir: &std::path::Path) -> Result<(), String> {
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or_default();
-        let written = ((name.starts_with("U+") || name.starts_with("T-"))
-            && name.ends_with(".png"))
-            || name == "README.txt"
-            || name == "templates.txt"
-            || name == "font-report.txt";
-        if written {
+        if written(name) {
             std::fs::remove_file(&path)
                 .map_err(|error| format!("cannot remove {}: {error}", path.display()))?;
         }

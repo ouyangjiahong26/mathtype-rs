@@ -43,11 +43,11 @@ fn a_bigger_thick_space_widens_a_relation() {
         Node::variable('b'),
     ]));
     let mut wide = LayoutStyle::display(10.0);
-    wide.spacing.thick_kern = mt_layout::constants::THICK_KERN * 2.0;
+    wide.spacing.operator_spacing = 200.0;
+    let grown = width(&math, &wide) - width(&math, &LayoutStyle::display(10.0));
     assert!(
-        width(&math, &wide)
-            > width(&math, &LayoutStyle::display(10.0)) + 2.0 * wide.spacing.thick_kern,
-        "two thick kerns must grow the row"
+        grown >= 2.0 * mt_layout::constants::THICK_KERN * 10.0 - 1e-9,
+        "two doubled thick kerns must grow the row by {grown}"
     );
 }
 
@@ -58,7 +58,8 @@ fn tighter_fraction_gaps_shrink_a_fraction() {
         Node::variable('b'),
     ))));
     let mut tight = LayoutStyle::display(10.0);
-    tight.spacing.frac_rule_gap = 0.0;
+    tight.spacing.numerator_height = 0.0;
+    tight.spacing.denominator_depth = 65.0;
     let (plain, squeezed) = (
         layout(&math, &ApproxMetrics, &LayoutStyle::display(10.0)),
         layout(&math, &ApproxMetrics, &tight),

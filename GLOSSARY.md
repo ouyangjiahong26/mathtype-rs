@@ -20,10 +20,10 @@ MathType 的功能面与文档互通能力。
 | 模板 (template) | 自带槽位的构造：分式、根式、上下标、定界符、矩阵、重音、大运算符 | `Node::Frac` 等 |
 | 路径 (path) | 从根到某节点所经过的槽位下标序列 | `mt_core::Path` |
 | 原子类 (atom class) | 决定相邻项间距的类别：Ord/Op/Bin/Rel/Open/Close/Punct/Inner | `mt_core::Class` |
-| 定界符内侧间距 (delimiter space) | 以字符形式出现的开括号、闭括号与括号内材料之间留的间距。MathType 的间距表给 5% em，预览在 Open 之后与 Close 之前留出这段距离。括号外侧仍贴着前一个原子，闭括号之后的标点也不加间距。样式预设的 `delimiter-space` 整体调整这一项 | `mt_layout::constants::DELIMITER_SPACE`、`mt_layout::Spacing` |
+| 定界符内侧间距 (delimiter space) | 以字符形式出现的开括号、闭括号与括号内材料之间留的间距。预览在 Open 之后与 Close 之前留出这段距离，括号外侧仍贴着前一个原子，闭括号之后的标点也不加间距。这一项由间距表的水平括号间隙设置，出厂 10%，样式预设的 `horizontal-fence-gap` 整体调整 | `mt_layout::Spacing::horizontal_fence_gap` |
 | 对齐点 (alignment point) | 多行公式行内决定分列位置的标记。MTEF 写成 marker 面的 0xEF00 字符记录，OMML 写成 `<m:aln/>` 空 run，pandoc 把 `<m:eqArr>` 行内的文本 & 也作同一个意思。预览按它把 aligned 与行栈的行切成左右交替对齐的列，行与行之间至少隔行的行距，行内墨迹更高时按上一行深度与下一行高度撑开，保持半个满尺寸的墨迹间隙 | `mt_core::Node::Align` |
-| 行距 (line spacing) | 相邻两行基线之间的距离，逐行可设，未设时取行的默认值，默认 150%。MathType 的行距对话框只改光标所在行，Define Spacing 改整条公式的默认值。MTEF 的行记录用绝对长度（1/32 磅）写这一行自己的行距，默认值在样式预设的 `line-spacing` 项，单位是 em。行内墨迹更高时按上一行深度、下一行高度、半个满尺寸的间隙撑开 | `mt_core::Matrix::line_spacings`、`mt_layout::Spacing::line_spacing` |
-| 矩阵行间距 (matrix row spacing) | 矩阵相邻行之间的间隔，与行距是两个独立参数，默认同为 150%。行栈用行距，矩阵与表格用这一项，样式预设的 `matrix-row-spacing` 项按 em 记 | `mt_layout::Spacing::matrix_row_spacing` |
+| 行距 (line spacing) | 相邻两行基线之间的距离，逐行可设，未设时取行的默认值，默认 150%。MathType 的行距对话框只改光标所在行，Define Spacing 改整条公式的默认值。MTEF 的行记录用绝对长度（1/32 磅）写这一行自己的行距，默认值在样式预设的 `line-spacing` 项，单位是满尺寸的百分比。行内墨迹更高时按上一行深度、下一行高度、半个满尺寸的间隙撑开 | `mt_core::Matrix::line_spacings`、`mt_layout::Spacing::line_spacing` |
+| 矩阵行间距 (matrix row spacing) | 矩阵相邻行之间的间隔，与行距是两个独立参数，默认同为 150%。行栈用行距，矩阵与表格用这一项，样式预设的 `matrix-row-spacing` 项按满尺寸的百分比记 | `mt_layout::Spacing::matrix_row_spacing` |
 | 数学轴 (math axis) | 基线之上的一条水平线，运算符与分式线以它为垂直中线。距离按字面度量取，以 em 计，取不到时用 0.25 em。括号对齐与行栈对齐里的“数学轴”都指这条线 | `mt_layout::FontMetrics::axis_height`、`mt_render::metrics::FaceMetrics::axis_height` |
 | 行栈 (pile) | 若干行竖向堆叠、各行独立的构造，手册称“堆叠”，本仓库一律用“行栈”。公式树里是 `MatrixKind::Pile` 的矩阵，行内可放对齐点。MTEF 是 PILE 记录，LaTeX 读写 `gathered` 环境，MathML 用 `mt-pile` 标记 | `mt_core::MatrixKind::Pile`、`mt_edit::Template::Pile`、`mt-mtef`（PILE 记录）、`mt_tex::parse`（`gathered`）、`mt-mathml`（`mt-pile`） |
 | 行栈对齐 (stack alignment) | 行栈或矩阵整体与所在行的垂直关系，五档：顶线基线、中线基线、底线基线、垂直居中、数学轴对齐。界面只暴露前三档，后两档读入时保留、写回原值。MTEF 里是 PILE 记录与 MATRIX 记录的 valign 字节 | `mt_core::VerticalAlign`、`mt_core::Matrix::stack_align` |
@@ -49,14 +49,16 @@ MathType 的功能面与文档互通能力。
 | 显示全部 (Show All) | 画布上把显式空格与对齐点画成标记的开关，空格用灰色、对齐点用红色，取手册工作区偏好的默认色。标记只在画布上出现，导出、保存与打印都不带 | `apps/mathtype/src/main.rs` 的 `display_marks`、`draw_show_all` |
 | 嵌套视图 (Show Nesting) | 画布上给每个槽位行画灰色凹陷背景的开关，用来确认光标落在哪一层嵌套。布局只报告行的几何，槽位里只有一个节点时没有行，不画背景。背景只在画布上出现，导出不带 | `apps/mathtype/src/main.rs` 的 `draw_nesting` |
 | 标尺 (ruler) | 画布顶部按磅、英寸、厘米、派卡标注刻度，零刻度在公式左缘，刻度随画布倍率缩放，内部一律以磅计 | `apps/mathtype/src/main.rs` 的 `RulerUnit`、`ruler_ticks` |
-| 单位 (units) | 公式各层记长度用的单位并不统一。公式树的字号与微调用 1/32 磅的整数，布局结果以磅计，间距表以 em 计。MTEF 的尺寸字段带单位半字节（英寸、厘米、磅、派卡、百分比），界面标尺可选磅、英寸、厘米、派卡，样张版式可写厘米、磅、twips。跨层换算在各自的边界上做，不在公式树里混存 | `mt_core::Size`、`mt_core::Nudge`、`mt_layout::Box`、`mt_layout::Spacing`、`mt_mtef::Unit`、`mt_docx_layout::preset::Unit`、`apps/mathtype/src/main.rs` 的 `RulerUnit` |
+| 单位 (units) | 公式各层记长度用的单位并不统一。公式树的字号与微调用 1/32 磅的整数，布局结果以磅计，间距表以满尺寸的百分比计。MTEF 的尺寸字段带单位半字节（英寸、厘米、磅、派卡、百分比），界面标尺可选磅、英寸、厘米、派卡，样张版式可写厘米、磅、twips。跨层换算在各自的边界上做，不在公式树里混存 | `mt_core::Size`、`mt_core::Nudge`、`mt_layout::Box`、`mt_layout::Spacing`、`mt_mtef::Unit`、`mt_docx_layout::preset::Unit`、`apps/mathtype/src/main.rs` 的 `RulerUnit` |
 | 转换器 (translator) | 公式树与某外部格式之间的双向映射 | `mt-tex` / `mt-mathml` / `mt-omml` / `mt-mtef` |
 | 嵌入对象 (embedded object) | Word/WPS/LibreOffice 文档中以对象形式存的公式，带可重新编辑的数据流。Linux 宿主上落成 MathType 对象（`Equation.DSMT4`，数据为 OLE 复合文件），双击由加载项接管 | `mt-mtef` |
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS、LibreOffice）|
 | 转换桥 (bridge) | 宿主与核心之间的回环 HTTP 接口，供不能启动进程的加载项调用，与命令行共用同一套转换实现 | `apps/mathtype/src/serve/mod.rs` |
 | 命令面 (command surface) | 加载项暴露给用户的命令全集。三个加载项共用一份，命令数量、标签措辞、分组顺序一致，入口形态随宿主 | `docs/adr/0007-addin-command-surface.md` |
 | 样式预设 (style preset) | 字号、间距、样式槽与对齐默认值的一整套样式，文本格式，可导入导出 | `mt-style-preset` |
-| 定义间距 (define spacing) | 格式菜单里改整条公式间距表的对话框，与只改光标所在行的行距对话框分开。按行与矩阵、分数、根号、上下标与限、括号与原子间距、重音分组，可用百分比（相对全尺寸字号）、磅、厘米、英寸、派卡输入。“用于新公式”把间距表存为新公式的默认值，“工厂设置”恢复默认间距表。写入 MTEF 时只有行距与矩阵行间距对应间距表的第 1、2 项（百分比），其余项编辑后仍保留流里原有的值 | `mt_layout::Spacing`、`mt_style_preset::merge_preferences` |
+| 间距表 (spacing table) | 整条公式的间距默认值，共 30 项，与 MTEF 的 EQN_PREFS 间距数组按下标一一对应。引擎以满尺寸的百分比记，第 16、17、22 项相对正常值。流里可写磅、厘米、英寸、派卡，读入时折算为百分比，写回统一用百分比。样式预设的 `[spaces]` 段逐键保存，另含六项 MTEF 不表达的残留参数：汉字与西文间距、基底与脚本的水平间距、高等定界符向内容靠拢的负位移、根指数间隙、重音双线间隙、斜线分数的错位。这六项按材料当前字号的百分比记，保留原有 em 值在嵌套里的缩放 | `mt_layout::Spacing`、`mt_mtef::Preferences::spaces`、`docs/adr/0010-spacing-table-from-mtef.md` |
+| 相对正常值 (% of normal) | 间距表里运算符间距、非运算符间距与根号宽度三项不是距离，而是相对某个正常值的百分比，只能按百分比输入。正常值分别是 4/18 em 与 5/18 em（运算符一侧的中间距与宽间距）、3/18 em（非运算符的窄间距）、根号字面的自然宽度。100% 即不调整 | `mt_layout::Spacing::operator_spacing`、`mt_layout::Spacing::non_operator_spacing`、`mt_layout::Spacing::radical_width` |
+| 定义间距 (define spacing) | 格式菜单里改整条公式间距表的对话框，与只改光标所在行的行距对话框分开。按行与矩阵、上下标、上下限、分数、括号、间距调整、根号与重音、框线与删除线分组列出间距表的 30 项，距离类可用满尺寸百分比与磅、厘米、英寸、派卡输入，相对正常值的三项只给百分比。“用于新公式”把间距表存为新公式的默认值，“工厂设置”恢复出厂值。30 项都写进 MTEF 流 | `mt_layout::Spacing`、`mt_style_preset::merge_preferences`、`docs/adr/0010-spacing-table-from-mtef.md` |
 | 样张版式 (document layout preset) | 文档级预设：页面与页边距、正文与五级标题、章节表格、页码、题注、公式编号、参考文献位置，文本格式，内置 `school-thesis` | `mt-docx-layout` |
 | 公式节 (equation section) | MathType 的编号分节标记：隐藏段里的 `MACROBUTTON MTEditEquationSection2` 字段，段内用 `SEQ MTChap \r`、`SEQ MTSec \r`、`SEQ MTEqn \r 0` 复位计数。MathType 7 的右编号按最近的公式节取章节号，样张版式在每章或每节起点写入 | `mt-numbering`、`mt-docx-layout` |
 | 样式 (style) | 手册的功能样式：数学、文本、函数、变量、希腊符号、向量矩阵、User 1、User 2。数学样式不固定字体，按字符种类在变量、函数、数字、符号之间自动分派，其余样式各对应一个样式槽 | `mt_layout::StyleFonts` |

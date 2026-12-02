@@ -123,6 +123,23 @@ visual:palette:
     expire_in: 7 days
     when: always
 
+# 间距样张：同一固定公式按四个内置预设各出一张图，附每张图的 30 项间距表。
+# 与 visual:palette 一样，这是产品验证的证据，见 docs/agents/issue-tracker.md 的产品验证一节。
+visual:spacing:
+  stage: test
+  extends: .linux
+  needs: []
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - cargo run -q -p mathtype-rs -- spacing-sheet target/visual-spacing
+  artifacts:
+    name: spacing-sheet
+    paths:
+      - target/visual-spacing/
+    expire_in: 7 days
+    when: always
+
 # LibreOffice 加载项的纯逻辑测试。镜像用完整发行版（自带 git，
 # default.before_script 的 MR 合入步骤需要它）；UNO 测试需要 soffice 与
 # python3-uno，这个镜像里没有，它们在测试内部显式跳过（补包见 ci/README.md）。

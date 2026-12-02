@@ -146,6 +146,102 @@ fn palette_sheet_without_a_directory_prints_its_usage() {
     );
 }
 
+/// The spacing sheet: one picture per built-in preset and the table of values each one used.
+#[test]
+fn spacing_sheet_writes_the_four_presets_and_the_table() {
+    let dir = std::env::temp_dir().join(format!("mathtype-spacing-sheet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the sheet directory");
+    // A picture and a table a previous run wrote, with no preset behind them any more.
+    let stale = dir.join("spacing-stale.png");
+    std::fs::write(&stale, b"stale").expect("write the stale picture");
+    let stale_table = dir.join("spacing-sheet.txt");
+    std::fs::write(&stale_table, b"stale").expect("write the stale table");
+    let output = Command::new(BIN)
+        .arg("spacing-sheet")
+        .arg(&dir)
+        .output()
+        .expect("run the command line");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut pictures: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .expect("read the sheet directory")
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("spacing-") && name.ends_with(".png"))
+        })
+        .collect();
+    assert_eq!(pictures.len(), 4, "one picture per built-in preset");
+    pictures.sort();
+    let names: Vec<&str> = pictures
+        .iter()
+        .map(|path| path.file_name().and_then(|name| name.to_str()).unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "spacing-classic.png",
+            "spacing-compact.png",
+            "spacing-default.png",
+            "spacing-large-print.png",
+        ]
+    );
+    for picture in &pictures {
+        let bytes = std::fs::read(picture).expect("read a picture");
+        assert_eq!(
+            &bytes[..8],
+            b"\x89PNG\r\n\x1a\n",
+            "{} is not a PNG",
+            picture.display()
+        );
+    }
+    let table = std::fs::read_to_string(dir.join("spacing-sheet.txt")).expect("read the table");
+    let rows: Vec<&str> = table
+        .lines()
+        .skip_while(|line| !line.starts_with("预设\t"))
+        .collect();
+    assert_eq!(rows.len(), 5, "a header and one row per preset");
+    for row in &rows {
+        assert_eq!(row.split('\t').count(), 37, "one column per spacing key");
+    }
+    for (row, preset) in rows
+        .iter()
+        .skip(1)
+        .zip(["default", "classic", "compact", "large-print"])
+    {
+        assert_eq!(row.split('\t').next(), Some(preset));
+    }
+    assert!(
+        dir.join("README.txt").is_file(),
+        "the sheet explains itself"
+    );
+    assert!(
+        dir.join("font-report.txt").is_file(),
+        "the sheet names the faces it drew with"
+    );
+    assert!(!stale.exists(), "a picture no preset writes is gone");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn spacing_sheet_without_a_directory_prints_its_usage() {
+    let output = Command::new(BIN)
+        .arg("spacing-sheet")
+        .output()
+        .expect("run the command line");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("usage: mathtype-rs spacing-sheet"),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// A container with one embedded object paragraph per part and, when `omath` is set, an Office
 /// Math paragraph in front of them. Part names are full container names (`word/embeddings/...`).
 fn objects_docx(parts: &[(&str, &[u8])], omath: bool) -> Vec<u8> {

@@ -1,9 +1,10 @@
 //! The Define Spacing dialog of the Format menu: the whole equation's spacing table, grouped by
 //! function and edited in percent of the full size or in an absolute unit.
 //!
-//! The dialog edits the 27 entries of [`mt_layout::Spacing`] in the current equation's
+//! The dialog edits the 30 entries an equation stream stores, in the current equation's
 //! preferences. It is separate from the line spacing dialog, which sets one row's own spacing,
-//! and from the size and style pages of the define dialog.
+//! and from the size and style pages of the define dialog. The six engine parameters that have no
+//! stream slot stay out of the dialog.
 
 use eframe::egui;
 use mt_layout::Spacing;
@@ -13,7 +14,7 @@ use crate::App;
 /// The unit a spacing is shown and typed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SpacingUnit {
-    /// Percent of the full size, the engine's em times 100.
+    /// Percent of the full size, or of the item's normal value for the percentage items.
     Percent,
     Point,
     Centimeter,
@@ -72,27 +73,29 @@ impl SpacingUnit {
         }
     }
 
-    /// A spacing of `em` ems in this unit, given the full size in points.
-    pub(crate) fn display_of(self, em: f64, full: f64) -> f64 {
+    /// A spacing stored as `percent` of the full size, in this unit, given the full size in
+    /// points.
+    pub(crate) fn display_of(self, percent: f64, full: f64) -> f64 {
         match self {
-            SpacingUnit::Percent => em * 100.0,
-            _ => em * full / self.points(),
+            SpacingUnit::Percent => percent,
+            _ => percent / 100.0 * full / self.points(),
         }
     }
 
-    /// `value` of this unit as ems, given the full size in points.
-    pub(crate) fn em_of(self, value: f64, full: f64) -> f64 {
+    /// `value` of this unit as the percentage of the full size the table stores.
+    pub(crate) fn percent_of(self, value: f64, full: f64) -> f64 {
         match self {
-            SpacingUnit::Percent => value / 100.0,
-            _ => value * self.points() / full,
+            SpacingUnit::Percent => value,
+            _ => value * self.points() / full * 100.0,
         }
     }
 
     /// The largest value the dialog accepts in this unit. The read paths take spacings whose
-    /// folded points stay under 1000 pt (`points_of` and `space_em` of `mt-style-preset`), so
-    /// the dialog stops a point short of that and nothing it edits is lost to the round trip.
+    /// folded points stay under 1000 pt (`points_of` and `space_percent` of
+    /// `mt-style-preset`), so the dialog stops a point short of that and nothing it edits is lost
+    /// to the round trip.
     fn limit(self, full: f64) -> f64 {
-        self.display_of(999.0 / full, full)
+        self.display_of(999.0 / full * 100.0, full)
     }
 }
 
@@ -111,20 +114,36 @@ impl Default for DefineSpacing {
     }
 }
 
-/// One spacing the dialog edits: the key [`Spacing::get`] knows it by, its name and what it sets.
+/// One spacing the dialog edits: the key [`Spacing::get`] knows it by, its name, what it sets,
+/// and whether the value is a percentage of a normal value rather than a distance.
 pub(crate) struct SpacingItem {
     pub(crate) key: &'static str,
     label: &'static str,
     hint: &'static str,
+    relative: bool,
 }
 
 const fn item(key: &'static str, label: &'static str, hint: &'static str) -> SpacingItem {
-    SpacingItem { key, label, hint }
+    SpacingItem {
+        key,
+        label,
+        hint,
+        relative: false,
+    }
 }
 
-/// The spacings grouped by what they set, in dialog order. Every key of [`Spacing::KEYS`] is in
-/// exactly one group.
-pub(crate) const SPACING_GROUPS: [(&str, &[SpacingItem]); 6] = [
+const fn relative_item(key: &'static str, label: &'static str, hint: &'static str) -> SpacingItem {
+    SpacingItem {
+        key,
+        label,
+        hint,
+        relative: true,
+    }
+}
+
+/// The 30 stream spacings grouped by what they set, in dialog order. Every key of
+/// [`Spacing::mtef_keys`] is in exactly one group, and no preset-only key appears.
+pub(crate) const SPACING_GROUPS: [(&str, &[SpacingItem]); 8] = [
     (
         "行与矩阵",
         &[
@@ -138,136 +157,137 @@ pub(crate) const SPACING_GROUPS: [(&str, &[SpacingItem]); 6] = [
                 "矩阵行间距",
                 "矩阵与表格相邻两行基线之间的最小距离",
             ),
-            item("matrix-col-gap", "矩阵列距", "矩阵相邻两列之间的最小间隔"),
             item(
-                "matrix-rule-thickness",
-                "矩阵分隔线粗细",
-                "矩阵行列分隔线的线宽",
+                "matrix-col-spacing",
+                "矩阵列距",
+                "矩阵相邻两列之间的最小间隔",
+            ),
+        ],
+    ),
+    (
+        "上下标",
+        &[
+            item(
+                "superscript-height",
+                "上标高度",
+                "上标墨迹底部相对基线的抬升",
+            ),
+            item("subscript-depth", "下标深度", "下标墨迹底部相对基线的下降"),
+            item("subsup-gap", "上下标间距", "上标与下标之间的最小间隙"),
+        ],
+    ),
+    (
+        "上下限",
+        &[
+            item("limit-height", "上限高度", "上限墨迹底部相对基底顶边的抬升"),
+            item("limit-depth", "下限深度", "下限墨迹底部相对基底基线的下降"),
+            item(
+                "limit-line-spacing",
+                "上下限行距",
+                "上限或下限有多行时的行距",
             ),
         ],
     ),
     (
         "分数",
         &[
-            item("frac-rule-thickness", "分数线粗细", "分数线的线宽"),
-            item("frac-gap", "分数线间隙", "分数线与分子、分母之间留的间隙"),
             item(
-                "frac-nobar-gap",
-                "无线分数间隙",
-                "没有分数线时分子与分母之间留的间隙",
+                "numerator-height",
+                "分子高度",
+                "分子墨迹底部相对分数线上沿的高度",
             ),
             item(
-                "frac-slash-shift",
-                "斜线分数错位",
-                "斜线分数里分子上抬、分母下移的距离",
+                "denominator-depth",
+                "分母深度",
+                "分母墨迹底部相对分数线下沿的深度",
             ),
             item(
-                "frac-slash-kern",
-                "斜线分数间距",
-                "斜线分数里分子、斜线、分母之间的间距",
+                "fraction-bar-overhang",
+                "分数线超出",
+                "分数线超出分子、分母的横向长度",
             ),
-        ],
-    ),
-    (
-        "根号",
-        &[
+            item("fraction-bar-thickness", "分数线粗细", "分数线的线宽"),
             item(
-                "radical-rule-thickness",
-                "根号横线粗细",
-                "根号上方横线的线宽",
+                "sub-fraction-bar-thickness",
+                "脚本分数线粗细",
+                "脚本档分数的分数线线宽",
             ),
             item(
-                "radical-gap",
-                "根号横线间隙",
-                "被开方式顶部与根号横线之间的间隙",
-            ),
-            item("radical-kern", "根号内侧间距", "根号与被开方式之间的间距"),
-            item(
-                "radical-index-gap",
-                "根指数间隙",
-                "抬高的根指数与根号横线之间的间隙",
+                "fraction-gap",
+                "斜线与无线分数间隙",
+                "斜线分数与无线分数里各项之间的间隙",
             ),
         ],
     ),
     (
-        "上下标与限",
+        "括号",
         &[
+            item("fence-overhang", "定界符超出", "定界符上下超出内容的长度"),
             item(
-                "script-offset",
-                "上标抬升",
-                "上标在标准抬升量之外再抬高的距离",
-            ),
-            item(
-                "subscript-offset",
-                "下标下降",
-                "下标在基底深度之外再降低的距离",
-            ),
-            item(
-                "script-kern",
-                "上下标间距",
-                "基底与它旁边的上下标之间的间距",
-            ),
-            item(
-                "script-min-gap",
-                "上标最小间隙",
-                "上标与下标之间、上标与高基底顶部之间的最小间隙",
-            ),
-            item(
-                "limit-gap",
-                "上下限间隙",
-                "基底与它上方、下方的上下限之间的间隙",
-            ),
-        ],
-    ),
-    (
-        "括号与原子间距",
-        &[
-            item("thin-space", "窄间距", "原子类间距里最窄的一档"),
-            item(
-                "medium-space",
-                "中间距",
-                "二元运算符两侧等原子类间距里的中间一档",
-            ),
-            item(
-                "thick-space",
-                "宽间距",
-                "关系符两侧等原子类间距里最宽的一档",
-            ),
-            item(
-                "cjk-latin-space",
-                "汉字与西文间距",
-                "汉字与相邻的拉丁字母、数字之间的间距",
-            ),
-            item(
-                "delimiter-space",
+                "horizontal-fence-gap",
                 "括号内侧间距",
                 "以字符形式输入的括号与括号内材料之间的间距",
             ),
-            item(
-                "fence-kern",
-                "定界符内收",
-                "撑高的定界符向它所包围的内容靠拢的距离",
-            ),
         ],
     ),
     (
-        "重音",
+        "间距调整",
+        &[
+            relative_item(
+                "operator-spacing",
+                "运算符间距",
+                "运算符两侧原子间距的缩放，正常值为 4/18 em 与 5/18 em",
+            ),
+            relative_item(
+                "non-operator-spacing",
+                "非运算符间距",
+                "非运算符原子间距的缩放，正常值为 3/18 em",
+            ),
+            item("character-width", "字符宽度调整", "每个字符额外增加的宽度"),
+            item("minimum-gap", "最小间隙", "相邻墨迹之间的最小间隙"),
+        ],
+    ),
+    (
+        "根号与重音",
         &[
             item(
-                "accent-gap",
+                "radical-gap-vertical",
+                "根号纵向间隙",
+                "被开方式顶部与根号横线之间的间隙",
+            ),
+            item(
+                "radical-gap-horizontal",
+                "根号横向间隙",
+                "根号与被开方式之间的横向间隙",
+            ),
+            relative_item(
+                "radical-width",
+                "根号宽度",
+                "根号字形宽度的缩放，正常值为字面宽度",
+            ),
+            item(
+                "embellishment-gap",
                 "重音间隙",
                 "重音符号与它所标注的基底之间的间隙",
             ),
+            item("prime-height", "撇号高度", "撇号墨迹底部相对基线的抬升"),
+        ],
+    ),
+    (
+        "框线与删除线",
+        &[
+            item("box-stroke-thickness", "框线粗细", "框线的线宽"),
             item(
-                "accent-rule-thickness",
-                "重音线粗细",
-                "横线、删除线等用线画出的重音的线宽",
+                "strike-through-thickness",
+                "删除线粗细",
+                "删除线与用线画出的重音的线宽",
             ),
             item(
-                "accent-double-rule-gap",
-                "双线重音间隙",
-                "双线重音两条线之间的间隙",
+                "matrix-line-thickness",
+                "矩阵分隔线粗细",
+                "矩阵行列分隔线的线宽",
             ),
+            item("radical-stroke-thickness", "根号线粗细", "根号横线的线宽"),
         ],
     ),
 ];
@@ -280,8 +300,8 @@ impl App {
 
     /// The spacing stored under `key` in the unit the dialog shows.
     pub(crate) fn spacing_in(&self, key: &str, unit: SpacingUnit) -> f64 {
-        let em = self.current.spaces.get(key).unwrap_or(0.0);
-        unit.display_of(em, self.current.sizes.full)
+        let percent = self.current.spaces.get(key).unwrap_or(0.0);
+        unit.display_of(percent, self.current.sizes.full)
     }
 
     /// Store `value`, typed in `unit`, under `key` and lay the equation out with it. A negative
@@ -290,8 +310,8 @@ impl App {
         if !value.is_finite() || value < 0.0 {
             return;
         }
-        let em = unit.em_of(value, self.current.sizes.full);
-        if self.current.spaces.set(key, em) {
+        let percent = unit.percent_of(value, self.current.sizes.full);
+        if self.current.spaces.set(key, percent) {
             self.recompute_style();
             self.sync_new_equation_spacing();
         }
@@ -342,7 +362,7 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .show(ctx, |ui| {
-                ui.label("整条公式的间距定义，画布与导出都按这张表排版。写进 MTEF 流的只有行距与矩阵行间距。");
+                ui.label("整条公式的间距定义，画布与导出都按这张表排版，30 项都写入 MTEF 流。第 16、17、22 项只按相对正常值的百分比显示。");
                 ui.horizontal(|ui| {
                     ui.label("单位");
                     egui::ComboBox::from_id_salt("define-spacing-unit")
@@ -390,22 +410,36 @@ impl App {
     }
 
     /// One row of the dialog: the name, the value and what it sets.
+    ///
+    /// The three percentage-of-normal items take no absolute unit, so their row always reads and
+    /// writes percent whatever unit the picker shows.
     fn spacing_row(&mut self, ui: &mut egui::Ui, item: &SpacingItem, unit: SpacingUnit) {
+        let unit = if item.relative {
+            SpacingUnit::Percent
+        } else {
+            unit
+        };
+        let hint = if item.relative {
+            format!("{}，相对正常值的百分比", item.hint)
+        } else {
+            item.hint.to_owned()
+        };
         let mut value = self.spacing_in(item.key, unit);
         ui.label(item.label);
         let full = self.current.sizes.full;
         let drag = egui::DragValue::new(&mut value)
-            .speed(unit.display_of(0.01, full))
+            // One percent of the full typesize, or the same distance in an absolute unit.
+            .speed(unit.display_of(1.0, full))
             .range(0.0..=unit.limit(full))
             // A value the read paths accept but the range does not cover shows as it is and
             // only lands in the range once the user edits it.
             .clamp_existing_to_range(false)
             .fixed_decimals(unit.decimals())
             .suffix(format!(" {}", unit.symbol()));
-        if ui.add(drag).on_hover_text(item.hint).changed() {
+        if ui.add(drag).on_hover_text(&hint).changed() {
             self.set_spacing_in(item.key, value, unit);
         }
-        ui.weak(item.hint);
+        ui.weak(&hint);
         ui.end_row();
     }
 }
@@ -418,40 +452,63 @@ mod tests {
     use mt_core::Font;
 
     #[test]
-    fn every_spacing_is_in_exactly_one_group() {
+    fn the_relative_items_are_the_three_normal_percentage_ones() {
+        let relative: Vec<&str> = SPACING_GROUPS
+            .iter()
+            .flat_map(|(_, items)| items.iter())
+            .filter(|item| item.relative)
+            .map(|item| item.key)
+            .collect();
+        assert_eq!(
+            relative,
+            ["operator-spacing", "non-operator-spacing", "radical-width"]
+        );
+    }
+
+    #[test]
+    fn the_dialog_lists_the_thirty_stream_entries_once_each() {
         let mut keys: Vec<&str> = SPACING_GROUPS
             .iter()
             .flat_map(|(_, items)| items.iter().map(|item| item.key))
             .collect();
-        assert_eq!(keys.len(), Spacing::KEYS.len());
+        assert_eq!(keys.len(), Spacing::MTEF_FIELDS);
         keys.sort_unstable();
-        let mut expected = Spacing::KEYS.to_vec();
+        let mut expected = Spacing::mtef_keys().to_vec();
         expected.sort_unstable();
         assert_eq!(keys, expected);
+        // The six preset-only parameters stay out of the dialog.
+        for key in Spacing::KEYS[Spacing::MTEF_FIELDS..].iter() {
+            assert!(!keys.contains(key), "{key} must stay out of the dialog");
+        }
     }
 
     #[test]
     fn units_convert_through_the_full_size() {
         let full = 12.0;
-        assert_eq!(SpacingUnit::Percent.display_of(1.5, full), 150.0);
-        assert_eq!(SpacingUnit::Point.display_of(1.5, full), 18.0);
-        assert_eq!(SpacingUnit::Pica.display_of(1.5, full), 1.5);
-        assert_eq!(SpacingUnit::Inch.display_of(6.0, full), 1.0);
-        assert!((SpacingUnit::Centimeter.display_of(1.0, full) - 12.0 * 2.54 / 72.0).abs() < 1e-12);
-        assert_eq!(SpacingUnit::Percent.em_of(150.0, full), 1.5);
-        assert_eq!(SpacingUnit::Point.em_of(6.0, full), 0.5);
-        assert_eq!(SpacingUnit::Pica.em_of(2.0, full), 2.0);
-        assert_eq!(SpacingUnit::Inch.em_of(1.0, full), 6.0);
-        assert!((SpacingUnit::Centimeter.em_of(2.54, full) - 6.0).abs() < 1e-12);
+        assert_eq!(SpacingUnit::Percent.display_of(150.0, full), 150.0);
+        // One percent, the drag step, is one hundredth of the full typesize.
+        assert_eq!(SpacingUnit::Percent.display_of(1.0, full), 1.0);
+        assert_eq!(SpacingUnit::Point.display_of(1.0, full), 0.12);
+        assert_eq!(SpacingUnit::Point.display_of(150.0, full), 18.0);
+        assert_eq!(SpacingUnit::Pica.display_of(150.0, full), 1.5);
+        assert_eq!(SpacingUnit::Inch.display_of(600.0, full), 1.0);
+        assert!(
+            (SpacingUnit::Centimeter.display_of(100.0, full) - 12.0 * 2.54 / 72.0).abs() < 1e-12
+        );
+        assert_eq!(SpacingUnit::Percent.percent_of(150.0, full), 150.0);
+        assert_eq!(SpacingUnit::Point.percent_of(6.0, full), 50.0);
+        assert_eq!(SpacingUnit::Pica.percent_of(2.0, full), 200.0);
+        assert_eq!(SpacingUnit::Inch.percent_of(1.0, full), 600.0);
+        assert!((SpacingUnit::Centimeter.percent_of(2.54, full) - 600.0).abs() < 1e-12);
     }
 
     #[test]
     fn units_round_trip_at_any_full_size() {
         for full in [8.0, 12.0, 17.5] {
             for unit in SpacingUnit::ALL {
-                for em in [0.0, 0.05, 0.37, 1.5, 9.0] {
-                    let back = unit.em_of(unit.display_of(em, full), full);
-                    assert!((back - em).abs() < 1e-12, "{unit:?} at {full} pt");
+                for percent in [0.0, 5.0, 37.0, 150.0, 900.0] {
+                    let back = unit.percent_of(unit.display_of(percent, full), full);
+                    assert!((back - percent).abs() < 1e-12, "{unit:?} at {full} pt");
                 }
             }
         }
@@ -532,8 +589,8 @@ mod tests {
         let before = app.preset_bytes(Format::Eps).expect("eps");
         let png_before = app.preset_bytes(Format::Png).expect("png");
         app.set_spacing_in("line-spacing", 200.0, SpacingUnit::Percent);
-        assert_eq!(app.style.spacing.line_spacing, 2.0);
-        assert_eq!(app.current.spaces.line_spacing, 2.0);
+        assert_eq!(app.style.spacing.line_spacing, 200.0);
+        assert_eq!(app.current.spaces.line_spacing, 200.0);
         assert!(app.dirty && app.preferences_changed);
         assert_ne!(app.preset_bytes(Format::Eps).expect("eps"), before);
         assert_ne!(app.preset_bytes(Format::Png).expect("png"), png_before);
@@ -547,19 +604,19 @@ mod tests {
             "the line spacing does not move matrix rows"
         );
         app.set_spacing_in("matrix-row-spacing", 36.0, SpacingUnit::Point);
-        assert_eq!(app.current.spaces.matrix_row_spacing, 3.0);
+        assert_eq!(app.current.spaces.matrix_row_spacing, 300.0);
         assert_ne!(app.preset_bytes(Format::Eps).expect("eps"), before);
     }
 
     #[test]
-    fn a_value_in_an_absolute_unit_is_stored_as_ems_of_the_full_size() {
+    fn a_value_in_an_absolute_unit_is_stored_as_a_percentage_of_the_full_size() {
         let mut app = headless_app();
         app.current.sizes.full = 10.0;
-        app.set_spacing_in("frac-gap", 1.0, SpacingUnit::Pica);
-        assert_eq!(app.current.spaces.frac_rule_gap, 1.2);
-        app.set_spacing_in("frac-gap", 0.5, SpacingUnit::Inch);
-        assert_eq!(app.current.spaces.frac_rule_gap, 3.6);
-        assert_eq!(app.spacing_in("frac-gap", SpacingUnit::Point), 36.0);
+        app.set_spacing_in("fraction-gap", 1.0, SpacingUnit::Pica);
+        assert_eq!(app.current.spaces.fraction_gap, 120.0);
+        app.set_spacing_in("fraction-gap", 0.5, SpacingUnit::Inch);
+        assert_eq!(app.current.spaces.fraction_gap, 360.0);
+        assert_eq!(app.spacing_in("fraction-gap", SpacingUnit::Point), 36.0);
     }
 
     #[test]
@@ -589,12 +646,12 @@ mod tests {
         assert_eq!(app.new_equation.spaces, Spacing::default());
 
         app.set_spacing_for_new(true);
-        assert_eq!(app.new_equation.spaces.line_spacing, 1.8);
+        assert_eq!(app.new_equation.spaces.line_spacing, 180.0);
         let (stored, failure) = load_new_equation(&path);
         assert_eq!(failure, None);
-        assert_eq!(stored.spaces.line_spacing, 1.8);
+        assert_eq!(stored.spaces.line_spacing, 180.0);
 
-        app.set_spacing_in("thin-space", 20.0, SpacingUnit::Percent);
+        app.set_spacing_in("non-operator-spacing", 20.0, SpacingUnit::Percent);
         let (stored, _) = load_new_equation(&path);
         assert_eq!(stored.spaces, app.current.spaces, "later edits follow");
 
@@ -620,7 +677,7 @@ mod tests {
         );
         assert!(crate::test_support::refused(&app));
         assert_eq!(
-            app.current.spaces.line_spacing, 1.8,
+            app.current.spaces.line_spacing, 180.0,
             "the equation keeps it"
         );
     }
@@ -633,7 +690,7 @@ mod tests {
         app.open_define_spacing();
         app.set_spacing_for_new(true);
         app.set_spacing_in("line-spacing", 180.0, SpacingUnit::Percent);
-        app.set_spacing_in("radical-gap", 30.0, SpacingUnit::Percent);
+        app.set_spacing_in("radical-gap-vertical", 30.0, SpacingUnit::Percent);
         app.factory_spacing();
         assert_eq!(app.current.spaces, Spacing::default());
         assert_eq!(app.style.spacing, Spacing::default());
@@ -660,7 +717,7 @@ mod tests {
         assert!(app.spacing_use_for_new, "the tick outlives the dialog");
         app.set_spacing_in("line-spacing", 180.0, SpacingUnit::Percent);
         let (stored, _) = load_new_equation(&path);
-        assert_eq!(stored.spaces.line_spacing, 1.8, "edits keep following");
+        assert_eq!(stored.spaces.line_spacing, 180.0, "edits keep following");
     }
 
     #[test]
@@ -670,8 +727,8 @@ mod tests {
         for full in [8.0, 12.0, 17.5] {
             for unit in SpacingUnit::ALL {
                 let limit = unit.limit(full);
-                assert!(unit.em_of(limit, full) * full < 1000.0);
-                assert!(unit.display_of(960.0 / full, full) <= limit);
+                assert!(unit.percent_of(limit, full) / 100.0 * full < 1000.0);
+                assert!(unit.display_of(960.0 / full * 100.0, full) <= limit);
             }
         }
     }
@@ -720,14 +777,34 @@ mod tests {
         .expect("fixture");
         let mut app = headless_app();
         app.open(path);
-        assert_eq!(app.current.spaces.line_spacing, 2.5);
-        assert_eq!(app.current.spaces.matrix_row_spacing, 2.5);
-        assert_eq!(app.style.spacing.line_spacing, 2.5);
+        assert_eq!(app.current.spaces.line_spacing, 250.0);
+        assert_eq!(app.current.spaces.matrix_row_spacing, 250.0);
+        assert_eq!(app.style.spacing.line_spacing, 250.0);
         assert_eq!(app.spacing_in("line-spacing", SpacingUnit::Percent), 250.0);
     }
 
     #[test]
-    fn editing_after_opening_keeps_the_spacing_entries_the_engine_does_not_map() {
+    fn opening_and_saving_without_edits_keeps_every_spacing_entry() {
+        let dir = scratch("roundtrip");
+        let path = dir.join("custom.mtef");
+        let custom: Vec<mt_mtef::Dimension> = (0..30)
+            .map(|index| dimension(mt_mtef::Unit::Percent, &format!("{}", 11 + index)))
+            .collect();
+        let opened = custom.clone();
+        std::fs::write(
+            &path,
+            stream_with_spaces(PILE, move |spaces| *spaces = opened.clone()),
+        )
+        .expect("fixture");
+        let mut app = headless_app();
+        app.open(path);
+        assert_eq!(saved_preferences(&app).spaces, custom);
+        app.save_as_bytes(SaveFormat::Object).expect("object");
+        assert_eq!(saved_preferences(&app).spaces, custom);
+    }
+
+    #[test]
+    fn editing_after_opening_writes_only_the_changed_entries() {
         let dir = scratch("keep");
         let path = dir.join("custom.mtef");
         let custom: Vec<mt_mtef::Dimension> = (0..30)
@@ -741,15 +818,23 @@ mod tests {
         .expect("fixture");
         let mut app = headless_app();
         app.open(path);
-        assert_eq!(app.current.spaces.line_spacing, 0.11);
+        assert_eq!(app.current.spaces.line_spacing, 11.0);
+        assert_eq!(app.current.spaces.non_operator_spacing, 28.0);
+        assert_eq!(app.current.spaces.fraction_bar_thickness, 23.0);
 
         app.set_spacing_in("line-spacing", 200.0, SpacingUnit::Percent);
-        app.set_spacing_in("thin-space", 33.0, SpacingUnit::Percent);
-        app.set_spacing_in("frac-rule-thickness", 12.0, SpacingUnit::Percent);
+        app.set_spacing_in("non-operator-spacing", 33.0, SpacingUnit::Percent);
+        app.set_spacing_in("fraction-bar-thickness", 12.0, SpacingUnit::Percent);
         let saved = saved_preferences(&app).spaces;
         assert_eq!(saved.len(), 30);
-        assert_eq!(saved[0].value, "200", "the bridged entry is the edit");
-        assert_eq!(saved[1..], custom[1..], "every other entry is the stream's");
+        assert_eq!(saved[0].value, "200");
+        assert_eq!(saved[17].value, "33");
+        assert_eq!(saved[12].value, "12");
+        for index in 1..30 {
+            if index != 12 && index != 17 {
+                assert_eq!(saved[index], custom[index], "entry {index}");
+            }
+        }
 
         app.save_as_bytes(SaveFormat::Object).expect("object");
         assert_eq!(saved_preferences(&app).spaces, saved);

@@ -5,7 +5,10 @@
 //! directory.
 
 use mt_core::{Accent, AccentKind, Class, Font, Frac, Math, Node};
-use mt_layout::constants::ACCENT_GAP;
+/// Embellishment gap of the factory spacing table, in em.
+fn accent_gap() -> f64 {
+    mt_layout::Spacing::default().embellishment_gap / 100.0
+}
 use mt_layout::{Box as LBox, LayoutStyle, layout, math_variant};
 use mt_render::metrics::{FaceMetrics, Faces, MATH_FONT};
 use mt_render::{Image, RenderOptions, image_size, render, render_emf, render_png, render_svg};
@@ -385,8 +388,9 @@ fn glyph_accents_sit_one_gap_above_the_base() {
     for (kind, accent) in [(AccentKind::Dot, '\u{02D9}'), (AccentKind::Tilde, '~')] {
         let (gap, _) = accent_ink_gap(&metrics, kind, accent, Node::variable('y'));
         assert!(
-            (gap - ACCENT_GAP).abs() < 0.01,
-            "{kind:?} left a {gap} em gap, expected {ACCENT_GAP}"
+            (gap - accent_gap()).abs() < 0.01,
+            "{kind:?} left a {gap} em gap, expected {}",
+            accent_gap()
         );
     }
 }
@@ -401,8 +405,9 @@ fn stretched_accents_sit_one_gap_above_the_base() {
         "the wide tilde was not stretched (size {size})"
     );
     assert!(
-        (gap - ACCENT_GAP).abs() < 0.01,
-        "the wide tilde left a {gap} em gap, expected {ACCENT_GAP}"
+        (gap - accent_gap()).abs() < 0.01,
+        "the wide tilde left a {gap} em gap, expected {}",
+        accent_gap()
     );
 }
 
@@ -454,8 +459,9 @@ fn the_hat_is_a_stroked_caret_one_gap_above_the_base() {
         let base_ink_top = base_y - base_upper * base_size;
         let gap = (base_ink_top - stroke_bottom) / base_size;
         assert!(
-            (gap - ACCENT_GAP).abs() < 0.01,
-            "{kind:?} left a {gap} em gap, expected {ACCENT_GAP}"
+            (gap - accent_gap()).abs() < 0.01,
+            "{kind:?} left a {gap} em gap, expected {}",
+            accent_gap()
         );
     }
 }

@@ -54,14 +54,15 @@ node "<merge-pr 技能目录>/scripts/mr-status.js" <MR 编号> \
 
 ## 产品验证
 
-本仓库的产品是 egui 桌面应用，没有浏览器可访问的预览环境：CI 不部署应用，Pages 只发布文档页，当前套餐也不支持 Pages 并行部署。因此 `qa-loop` 的浏览器验证在这里不适用，产品验证用下面两类证据：
+本仓库的产品是 egui 桌面应用，没有浏览器可访问的预览环境：CI 不部署应用，Pages 只发布文档页，当前套餐也不支持 Pages 并行部署。因此 `qa-loop` 的浏览器验证在这里不适用，产品验证用下面三类证据：
 
 - 面板字形对照图：MR 管线的 `visual:palette` 作业用 `mathtype-rs palette-sheet` 把面板希腊字母与手动键入的同一字符画在同一行，并为每个模板条目出一张图，槽位填入样例字母，`templates.txt` 列出对应的面板与模板名。PNG、`templates.txt` 与 `font-report.txt` 存进作业 artifacts，保留 7 天。作业页显示该次构建的提交 SHA，靠它把产物与 MR 的 head 对应起来。
+- 间距样张：MR 管线的 `visual:spacing` 作业用 `mathtype-rs spacing-sheet` 把同一固定公式按四个内置预设各出一张 PNG，`spacing-sheet.txt` 列出每张图使用的 30 项间距表。PNG、`spacing-sheet.txt` 与 `font-report.txt` 存进作业 artifacts，保留 7 天。改了间距表、预设或布局规则时，用它核对四个预设的画布差异。提交 SHA 同样从作业页读取。
 - 测试证据：`cargo test -p <crate>` 的通过输出，以及断言失败时打印的节点或字形差异。
 
 验证评论里写明用了哪一类证据、对应的作业或命令、提交 SHA。`font-report.txt` 标出替代或缺失的字体槽时，对照图里的字形已回退 Latin Modern Math，只作形状参考，不能证明字面一致，此时以测试证据为准。
 
-验收标准里的界面行为应能落到上面两类证据之一。落不下去时先补证据手段，再要求验证，不拿主环境或其他分支的构建顶替。
+验收标准里的界面行为应能落到上面三类证据之一。落不下去时先补证据手段，再要求验证，不拿主环境或其他分支的构建顶替。
 
 ## 合并约定
 

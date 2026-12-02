@@ -146,19 +146,26 @@ fn a_fraction_fence_is_fitted_to_the_fraction_it_covers() {
     let (math, body) = reported_math();
     let body_tree = layout(&Math::new(body), &metrics, &style(12.0));
     let tree = layout(&math, &metrics, &style(12.0));
-    // The three-piece size stands half again as tall as the fraction; the stack is fitted to the
-    // fraction's own extent instead.
+    // Axis alignment centres the fence on the math axis and grows it symmetrically until it covers
+    // the farther side of the fraction, plus the factory fence overhang.
+    let axis = FontMetrics::axis_height(&metrics) * 12.0;
+    let overhang = mt_layout::Spacing::default().fence_overhang / 100.0 * 12.0;
+    let half = (body_tree.height() - axis).max(body_tree.depth() + axis) + overhang;
     assert!(
-        (tree.height() - body_tree.height()).abs() < 1e-9,
-        "the parenthesis top is {} above the baseline, the fraction's {}",
+        (tree.height() - (axis + half)).abs() < 1e-9,
+        "the parenthesis top is {} above the baseline, expected {}",
         tree.height(),
-        body_tree.height()
+        axis + half
     );
     assert!(
-        (tree.depth() - body_tree.depth()).abs() < 1e-9,
-        "the parenthesis bottom is {} below the baseline, the fraction's {}",
+        (tree.depth() - (half - axis)).abs() < 1e-9,
+        "the parenthesis bottom is {} below the baseline, expected {}",
         tree.depth(),
-        body_tree.depth()
+        half - axis
+    );
+    assert!(
+        tree.height() >= body_tree.height() && tree.depth() >= body_tree.depth(),
+        "the parenthesis must cover the fraction"
     );
     let mut pieces = Vec::new();
     tree.visit(&mut |node| {
@@ -314,10 +321,12 @@ fn a_short_grown_parenthesis_is_one_continuous_stroke() {
     let body = layout(&Math::new(fence.body.clone()), &metrics, &style);
     let extent =
         (metrics.height('(', Font::Upright) + metrics.depth('(', Font::Upright)) * size * yscale;
-    let ratio = extent / (body.height() + body.depth());
+    let axis = FontMetrics::axis_height(&metrics) * 12.0;
+    let overhang = mt_layout::Spacing::default().fence_overhang / 100.0 * 12.0;
+    let need = 2.0 * ((body.height() - axis).max(0.0).max(body.depth() + axis) + overhang);
     assert!(
-        (0.9..=1.1).contains(&ratio),
-        "the parenthesis covers {ratio:.3} of its material"
+        (extent - need).abs() < 1e-9,
+        "the parenthesis covers {extent} points, expected {need}"
     );
 
     let options = RenderOptions {
@@ -829,7 +838,7 @@ fn a_left_delimiter_bearing_does_not_widen_the_fence() {
             .fence_piece(PieceFace::Symbol, extend)
             .expect("the Symbol face carries the extension segment")
             .advance;
-        let cell = (advance - mt_layout::constants::FENCE_KERN) * 12.0;
+        let cell = (advance - mt_layout::Spacing::default().fence_kern / 100.0) * 12.0;
         let width = layout(&fenced(delim, 4), &metrics, &style(12.0)).width();
         assert!(
             (width - (2.0 * cell + body_width)).abs() < 1e-6,
