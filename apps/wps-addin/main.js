@@ -479,7 +479,7 @@ function reopenDocument(app, fullPath) {
 // which file to open and why saving from WPS would damage it.
 function closedDocumentMessage(fullPath) {
   return '文档处于关闭状态，请手动打开：' + fullPath +
-    '\n（不要用 WPS「保存/另存」，那会重写整个文档并破坏 MathType 格式）';
+    '\n（不要用 WPS“保存/另存”，那会重写整个文档并破坏 MathType 格式）';
 }
 
 function OnInsertInline(control) { insertEquationObject('inline'); }

@@ -34,7 +34,7 @@ LibreOffice 加载项改为存 MathType 原生对象。激活承接 ADR 0003 的
    用 `XTextCursor.insertDocumentFromURL` 落到光标处。对象是 ODF 的 `draw:object-ole`，由 LibreOffice
    原生持久化。
 3. 激活：加载项在控制器上注册 `XMouseClickHandler`，双击的第一下由宿主选中对象，第二下时选区
-   已覆盖公式对象，处理器消费该按下事件并运行编辑命令，随之的松开事件一并消费。「编辑公式」菜单
+   已覆盖公式对象，处理器消费该按下事件并运行编辑命令，随之的松开事件一并消费。“编辑公式”菜单
    是兜底入口。不试图注册 UNO 对象处理器，不依赖 `changeState`。
 4. 回写：编辑结果以新对象的形式插入旧对象的锚点处，再用 `removeTextContent` 删除旧对象。原地改写
    不可用：文档打开期间包条目被对象锁住，且新插入才有一致的复合文件与替换图。文档的保存由用户
@@ -61,7 +61,7 @@ LibreOffice 加载项改为存 MathType 原生对象。激活承接 ADR 0003 的
 - 只用 LibreOffice 的用户得到的是 MathType 对象，不是 LibreOffice Math 对象：双击进的是 mathtype-rs
   编辑器（经事件接管），LibreOffice 自带的 Math 编辑器不再是入口。
 - 文档同时被 LibreOffice 与 Word 打开时公式语义一致，MathType 与 mathtype-rs 都能编辑。
-- 双击接管依赖控制器的鼠标处理器与「第一下选中、第二下认领」的宿主行为，不同版本的选区语义
+- 双击接管依赖控制器的鼠标处理器与“第一下选中、第二下认领”的宿主行为，不同版本的选区语义
   可能有差异，注册要防御式，并保留菜单入口作为兜底。
 - 已有 #151 落盘的 Math 原生对象不自动迁移，批量转换另立 issue。
 - `mathtype-rs docx` 的预览图尺寸缺陷（#153）会影响替换图，实施时一并修复或绕过。

@@ -29,7 +29,7 @@ _OK, _CANCEL, _DELETE = dialogs._OK, dialogs._CANCEL, dialogs._DELETE
 
 def ask_numbering_settings(ctx, document, style, start):
     """Ask for the document's numbering style and start value (the shared
-    「公式编号设置」 command). Returns `(style, start)`, or None on cancel; the
+    “公式编号设置” command). Returns `(style, start)`, or None on cancel; the
     dialog opens with the document's stored settings."""
     dialog = _Dialog(ctx, document, "公式编号设置", 300, 110)
     try:
@@ -52,7 +52,7 @@ def ask_numbering_settings(ctx, document, style, start):
 
 
 def ask_style_preset(ctx, document, presets):
-    """Ask which style preset to apply (the shared 「重设公式首选项」 command).
+    """Ask which style preset to apply (the shared “重设公式首选项” command).
 
     `presets` are `(id, label)` pairs; the dialog lists the labels and returns
     the id, or None on cancel."""

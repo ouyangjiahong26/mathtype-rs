@@ -2,7 +2,7 @@
 
 本文面向在 Windows 上使用 Word 的用户，说明如何安装、验证、卸载 `apps/word-addin` 提供的加载项。WPS 加载项的安装方式见 [wps-addin-install.md](wps-addin-install.md)，Linux 宿主见 [wps-addin-linux-install.md](wps-addin-linux-install.md)。
 
-加载项本身是 Word 的 COM 加载项，插入、编辑、复制、转换都在加载项进程内完成，编号经 `mathtype-rs number` 命令行完成。文档里的公式以嵌入对象落盘，双击激活由 `apps/ole-server` 提供。转换桥只用于「检查转换服务」报告状态，Word 的公式命令不依赖它。
+加载项本身是 Word 的 COM 加载项，插入、编辑、复制、转换都在加载项进程内完成，编号经 `mathtype-rs number` 命令行完成。文档里的公式以嵌入对象落盘，双击激活由 `apps/ole-server` 提供。转换桥只用于“检查转换服务”报告状态，Word 的公式命令不依赖它。
 
 ## 前提
 
@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File apps\word-addin\install.ps1
 
 ## 转换桥怎么起来
 
-Word 加载项的公式命令在进程内完成，不依赖转换桥。「检查转换服务」报告两件事：公式对象服务器是否注册，转换桥是否在 `127.0.0.1:8760` 应答。
+Word 加载项的公式命令在进程内完成，不依赖转换桥。“检查转换服务”报告两件事：公式对象服务器是否注册，转换桥是否在 `127.0.0.1:8760` 应答。
 
 桥本身这样起来：
 
@@ -45,7 +45,7 @@ Word 加载项的公式命令在进程内完成，不依赖转换桥。「检查
   mathtype-rs --serve 8760
   ```
 
-- 确认桥在应答：打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。Word 的「检查转换服务」也会报告同一个结果。
+- 确认桥在应答：打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。Word 的“检查转换服务”也会报告同一个结果。
 - 桥没有运行不影响插入、编辑与转换，只在需要它时重新启动即可。
 
 ## 验证
@@ -54,7 +54,7 @@ Word 加载项的公式命令在进程内完成，不依赖转换桥。「检查
 
 - `cargo build -p mathtype-word-addin --release` 成功且没有警告。
 - Word 认到 `MathTypeRs.Addin`，`COMAddIns(...).Connect` 为 `true`，功能区标记可读。
-- 选中 `\frac{a}{b}` 后「转为公式」在文档里留下一个公式，「转为 LaTeX」把公式换回文档文字。
+- 选中 `\frac{a}{b}` 后“转为公式”在文档里留下一个公式，“转为 LaTeX”把公式换回文档文字。
 - 智能切换与导出 PNG 可用。
 
 运行前关闭所有 Word 窗口，脚本发现已有 Word 进程时停止，因为加载项只在 Word 启动时加载。输出 `PASS` 即全部通过，失败时打印卡住的那一步。脚本最后会注销加载项并关闭 Word，失败时也清理。

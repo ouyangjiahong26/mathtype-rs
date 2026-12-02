@@ -186,7 +186,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     std::fs::write(&output, bytes)
         .map_err(|error| format!("写不出 {}：{error}", output.display()))?;
     if let Some(preset) = &preset {
-        println!("已应用样张版式「{}」", preset.name);
+        println!("已应用样张版式“{}”", preset.name);
     }
     if report.total == 0 {
         println!("文档里没有公式，跳过公式阶段");
