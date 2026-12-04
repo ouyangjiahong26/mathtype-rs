@@ -443,6 +443,33 @@ fn numbering_existing_equations_appends_fields_that_survive_reopening() {
 }
 
 #[test]
+fn next_numbers_continue_after_the_equations_already_numbered() {
+    let mut document = Document::open(&fixture(2)).unwrap();
+    number_existing(&mut document, NumberStyle::Plain, Side::Right, None).unwrap();
+    let last = document
+        .paragraphs()
+        .last()
+        .map(|(block, _)| block)
+        .unwrap();
+    assert_eq!(next_numbers(&document, last, NumberStyle::Plain), (1, 1, 3));
+}
+
+#[test]
+fn next_numbers_count_from_the_last_break_for_composite_styles() {
+    let mut document = Document::open(&fixture(2)).unwrap();
+    insert_break(&mut document, BreakKind::Chapter).unwrap();
+    let last = document
+        .paragraphs()
+        .last()
+        .map(|(block, _)| block)
+        .unwrap();
+    assert_eq!(
+        next_numbers(&document, last, NumberStyle::Chapter),
+        (1, 1, 1)
+    );
+}
+
+#[test]
 fn numbering_one_equation_leaves_the_rest_alone() {
     let mut document = Document::open(&fixture(5)).unwrap();
     let count = number_existing(&mut document, NumberStyle::Plain, Side::Right, Some(2)).unwrap();

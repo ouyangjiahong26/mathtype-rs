@@ -1196,6 +1196,42 @@ pub fn nearest_break(document: &Document, block: usize) -> Option<Break> {
         .rfind(|candidate| candidate.block <= block)
 }
 
+/// The counters the next numbered equation at paragraph `block` will show, from the document's
+/// own numbering state: the chapter and section values in force and the equation's sequence
+/// number within them. `block` is the paragraph the equation is inserted after; equations in
+/// that paragraph and earlier count toward the sequence.
+pub fn next_numbers(
+    document: &Document,
+    block: usize,
+    style: NumberStyle,
+) -> (usize, usize, usize) {
+    let numbered = enumerate(document);
+    let breaks = breaks(document);
+    let chapter_break = breaks
+        .iter()
+        .rev()
+        .find(|found| found.block <= block && found.chapter.is_some());
+    let section_break = breaks
+        .iter()
+        .rev()
+        .find(|found| found.block <= block && found.section.is_some());
+    let chapter = chapter_break.and_then(|found| found.chapter).unwrap_or(1);
+    let section = section_break.and_then(|found| found.section).unwrap_or(1);
+    // A chapter break restarts the equation counter only for the chapter style, a section
+    // break only for the section style; plain and paragraph numbers run through the body.
+    let restart = match style {
+        NumberStyle::Plain | NumberStyle::Paragraph => 0,
+        NumberStyle::Chapter => chapter_break.map_or(0, |found| found.block + 1),
+        NumberStyle::Section => section_break.map_or(0, |found| found.block + 1),
+    };
+    let equation = numbered
+        .iter()
+        .filter(|numbered| numbered.block >= restart && numbered.block <= block)
+        .count()
+        + 1;
+    (chapter, section, equation)
+}
+
 /// Changes the chapter and section values of the break numbered `number`.
 ///
 /// Only the named paragraph changes: the values are absolute resets, so later breaks keep
@@ -1447,15 +1483,17 @@ pub fn number_existing(
         .into_iter()
         .enumerate()
         .filter(|(index, _)| only.is_none_or(|only| *index + 1 == only))
-        .map(|(_, equation)| (equation.block, equation.item))
+        .map(|(index, equation)| (index + 1, equation.block, equation.item))
         .collect();
     let count = targets.len();
     // Reverse: splicing into a paragraph adds an item to it, shifting later items of the same
     // paragraph; numbering from the end backwards leaves every remaining target untouched.
-    for (block, item) in targets.into_iter().rev() {
+    for (ordinal, block, item) in targets.into_iter().rev() {
         ensure_tab_stop(document, block, side)?;
+        let (chapter, section, _) = next_numbers(document, block, style);
         let (bookmark, id) = unique_bookmark(document);
-        let number = bookmarked_numbering_field_runs_at(style, 1, 1, 1, &bookmark, id);
+        let number =
+            bookmarked_numbering_field_runs_at(style, chapter, section, ordinal, &bookmark, id);
         match side {
             Side::Right => {
                 document.insert_fragment(

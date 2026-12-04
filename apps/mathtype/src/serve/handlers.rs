@@ -1096,17 +1096,28 @@ pub(crate) fn objectize(request: Request) -> Reply {
             (position, runs)
         }
         "display" | "numbered-right" | "numbered-left" => {
+            let document_style = mt_numbering::parse_settings(document.document_xml()).0;
             let number_style = request
                 .param("style")
                 .and_then(|name| mt_numbering::NumberStyle::parse(&name))
-                .unwrap_or(mt_numbering::NumberStyle::Plain);
+                .unwrap_or(document_style);
             let side = if form == "numbered-left" {
                 mt_numbering::Side::Left
             } else {
                 mt_numbering::Side::Right
             };
             let tab_run = "<w:r xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:tab/></w:r>";
-            let field = mt_numbering::numbering_field_runs(number_style);
+            let (chapter, section, equation) =
+                mt_numbering::next_numbers(&document, block, number_style);
+            let (bookmark, id) = mt_numbering::unique_bookmark(&document);
+            let field = mt_numbering::bookmarked_numbering_field_runs_at(
+                number_style,
+                chapter,
+                section,
+                equation,
+                &bookmark,
+                id,
+            );
             // Display: the equation alone, centered. Numbered: tabs carry the equation to the
             // middle of the text area and the number to its side, so the paragraph stays left
             // aligned; the tab before the equation is what WPS honours, `w:jc` is not.
@@ -3071,6 +3082,39 @@ exit 0
                 "{form}: a preview picture part exists"
             );
         }
+    }
+
+    #[test]
+    fn objectize_numbers_each_new_equation_in_sequence() {
+        let bytes = marker_docx("plain text");
+        let first = call(
+            "POST",
+            "/objectize?para=1&form=numbered-right&latex=x",
+            &bytes,
+        );
+        assert_eq!(first.status, 200, "{}", text(&first));
+        let first_doc = base64_decode(&json_field(&text(&first), "docx"));
+        let second = call(
+            "POST",
+            "/objectize?para=2&form=numbered-right&latex=y",
+            &first_doc,
+        );
+        assert_eq!(second.status, 200, "{}", text(&second));
+        let document = mt_docx::Document::open(&base64_decode(&json_field(&text(&second), "docx")))
+            .expect("the returned container opens");
+        let visible: String = document
+            .paragraphs()
+            .map(|(_, paragraph)| paragraph.text())
+            .collect();
+        assert!(
+            visible.contains("(2)"),
+            "the second number caches 2: {visible}"
+        );
+        assert_eq!(
+            mt_numbering::enumerate(&document).len(),
+            2,
+            "both numbers carry bookmarks"
+        );
     }
 
     #[test]
