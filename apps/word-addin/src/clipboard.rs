@@ -1,8 +1,10 @@
 //! The clipboard payload that lets Word build a native equation from our Office Math markup.
 //!
 //! Word's HTML importer picks the equation branch of an `msEquation` conditional comment and
-//! builds an equation from the markup inside it, so the markup has to be the HTML spelling of
-//! Office Math rather than the pure OOXML one.
+//! builds an equation from the markup inside it. It reads the equation structure from that
+//! markup but takes each run's face from the HTML around the run: `m:sty` is ignored, and a run
+//! copied in bare comes back upright, so the runs `mt_omml` leaves italic are wrapped in `<i>`
+//! before the payload goes out.
 
 use windows::Win32::Foundation::{E_FAIL, GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::Globalization::{CP_ACP, WideCharToMultiByte};
@@ -47,7 +49,7 @@ const FALLBACK_CLOSE: &str = "<![endif]>";
 /// `omml` is an `<m:oMath>` fragment and `latex` the plain text fallback. The clipboard also gets
 /// `CF_UNICODETEXT`, so applications that cannot take the markup see the LaTeX source.
 pub fn put_equation(omml: &str, latex: &str) -> Result<()> {
-    let markup = omml.replace(mt_omml::NAMESPACE, HTML_MATH_NAMESPACE);
+    let markup = mark_italic_runs(omml).replace(mt_omml::NAMESPACE, HTML_MATH_NAMESPACE);
     let fragment = format!(
         "{EQUATION_OPEN}{markup}{EQUATION_CLOSE}{FALLBACK_OPEN}<span>{}</span>{FALLBACK_CLOSE}",
         escape(latex)
@@ -93,6 +95,37 @@ pub fn put_latex(latex: &str) -> Result<()> {
         let _ = CloseClipboard();
         outcome
     }
+}
+
+/// Wraps every run Office Math leaves italic in `<i>`, which is where Word's importer reads a
+/// run's face from.
+///
+/// `mt_omml::write` writes run properties for every other face and for normal text, so a run
+/// without `<m:rPr>` is the italic one. The wrap goes around the run element, not its text, so
+/// the rest of the markup reaches the importer as written.
+fn mark_italic_runs(omml: &str) -> String {
+    const RUN_OPEN: &str = "<m:r>";
+    const RUN_CLOSE: &str = "</m:r>";
+    let mut marked = String::with_capacity(omml.len());
+    let mut rest = omml;
+    while let Some(open) = rest.find(RUN_OPEN) {
+        let body_start = open + RUN_OPEN.len();
+        let Some(body_length) = rest[body_start..].find(RUN_CLOSE) else {
+            break;
+        };
+        let run_end = body_start + body_length + RUN_CLOSE.len();
+        marked.push_str(&rest[..open]);
+        if rest[body_start..].starts_with("<m:rPr") {
+            marked.push_str(&rest[open..run_end]);
+        } else {
+            marked.push_str("<i>");
+            marked.push_str(&rest[open..run_end]);
+            marked.push_str("</i>");
+        }
+        rest = &rest[run_end..];
+    }
+    marked.push_str(rest);
+    marked
 }
 
 /// The text in the system's own encoding, with its terminating NUL.
@@ -257,5 +290,37 @@ mod tests {
     #[test]
     fn escaping_removes_markup_characters() {
         assert_eq!(escape(r"a<&b>"), "a&lt;&amp;b&gt;");
+    }
+
+    #[test]
+    fn an_italic_run_reaches_word_marked() {
+        assert_eq!(
+            mark_italic_runs("<m:oMath><m:r><m:t>a</m:t></m:r></m:oMath>"),
+            "<m:oMath><i><m:r><m:t>a</m:t></m:r></i></m:oMath>"
+        );
+    }
+
+    #[test]
+    fn an_upright_run_keeps_its_properties() {
+        let omml = "<m:oMath><m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>2</m:t></m:r></m:oMath>";
+        assert_eq!(mark_italic_runs(omml), omml);
+    }
+
+    #[test]
+    fn a_normal_text_run_stays_unmarked() {
+        let omml =
+            "<m:oMath><m:r><m:rPr><m:nor m:val=\"1\"/></m:rPr><m:t>sin</m:t></m:r></m:oMath>";
+        assert_eq!(mark_italic_runs(omml), omml);
+    }
+
+    #[test]
+    fn only_the_italic_runs_of_a_mixed_equation_are_marked() {
+        let omml = "<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num>\
+                    <m:den><m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>2</m:t></m:r></m:den></m:f>";
+        assert_eq!(
+            mark_italic_runs(omml),
+            "<m:f><m:num><i><m:r><m:t>a</m:t></m:r></i></m:num>\
+             <m:den><m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>2</m:t></m:r></m:den></m:f>"
+        );
     }
 }
