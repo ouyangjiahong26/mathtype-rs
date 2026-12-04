@@ -5,7 +5,8 @@
 ;   OutputDir  安装包输出目录
 ;
 ; 所有文件按用户安装到 %LOCALAPPDATA%\Programs\mathtype-rs，注册在 HKCU。
-; 宿主检测与注册交给 install.ps1，安装包只负责落文件与调用它。
+; 宿主检测与注册交给 install.ps1，安装包只负责落文件、建快捷方式与调用它。
+; 开始菜单与桌面各建一个快捷方式，桌面项列在附加任务里并默认勾选。
 
 #ifndef Version
   #define Version "0.0.0"
@@ -40,12 +41,16 @@ SetupIconFile=..\..\assets\brand\icon.ico
 WizardStyle=modern
 SetupLogging=yes
 
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："
+
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\install.ps1"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: RunConfiguration
 
 [Icons]
-Name: "{autoprograms}\mathtype-rs"; Filename: "{app}\mathtype-rs.exe"
+Name: "{autoprograms}\mathtype-rs"; Filename: "{app}\mathtype-rs.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\mathtype-rs"; Filename: "{app}\mathtype-rs.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\mathtype-rs.exe"; Description: "启动 mathtype-rs"; Flags: nowait postinstall skipifsilent
