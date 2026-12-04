@@ -6,9 +6,11 @@
 #   MATHTYPE_FONTS_ZIP_B64_C）：五个 .ttf 文件顶层打包成 ZIP 再做 Base64 编码后按顺序切分的三段字符串。
 #   FONTS_B64（或 MATHTYPE_FONTS_ZIP_B64）：单变量传入的完整 Base64 字符串，供本地测试兼容。
 #   FONTS_DEST_DIR（可选）：字体输出目录，默认为 crates/mt-render/assets/fonts/mathtype。
+#   REQUIRE_FONTS（可选）：设为 1 时，三段密钥与单变量均为空直接失败，用于标签发布。
 #
-# 三段密钥与单变量均为空（例如外部复刻仓库发起的拉取请求）时，清空目标目录并以退出码 0 放行，
-# 后续打包脚本按无内嵌字体方式完成构建。任一段非空时按 A、B、C 顺序拼接，在隔离临时目录完成
+# 三段密钥与单变量均为空且未要求字体时（例如拉取请求），删掉目标目录里的五个字体文件并以
+# 退出码 0 放行，后续打包脚本按无内嵌字体方式完成构建。标签发布要求字体时缺失密钥按错误退出。
+# 任一段非空时按 A、B、C 顺序拼接，在隔离临时目录完成
 # 解码、归档完整性校验、解压、顶层文件名核对、64 B 最小体积检查、sfnt 字体头魔数校验，
 # 全部通过后才写入目标目录，任一环节不合规即报错终止。
 set -euo pipefail
@@ -33,8 +35,12 @@ required_fonts=(
     eufrakb.ttf
 )
 
-# 每次执行前先移除目标目录，防止残留旧文件或半成品触发不完整的编译特性。
-rm -rf "$dest_dir"
+# 每次执行前先移除目标目录里的五个字体文件，防止残留旧文件或半成品触发不完整的
+# 编译特性，同时保留目录里的 NOTICE 等已入库文件。
+mkdir -p "$dest_dir"
+for font in "${required_fonts[@]}"; do
+    rm -f "$dest_dir/$font"
+done
 
 part_a="${FONTS_A:-${MATHTYPE_FONTS_ZIP_B64_A:-}}"
 part_b="${FONTS_B:-${MATHTYPE_FONTS_ZIP_B64_B:-}}"
@@ -51,6 +57,10 @@ elif [ -n "$clean_single" ]; then
     clean_b64="$clean_single"
     source_label="FONTS_B64"
 else
+    if [ "${REQUIRE_FONTS:-0}" = "1" ]; then
+        echo "错误：标签发布必须配置 MATHTYPE_FONTS_ZIP_B64_A/B/C，不能产出无内嵌字体的发布包" >&2
+        exit 1
+    fi
     echo "未配置 MATHTYPE_FONTS_ZIP_B64_A/B/C，跳过内嵌字体准备，按无内嵌字体构建"
     exit 0
 fi
