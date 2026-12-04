@@ -92,6 +92,13 @@ fn item(out: &mut String, node: &Node, report: &mut Report, path: &Path) {
             out.push_str("</m:r>");
         }
         Node::Frac(fraction) => {
+            if fraction.small {
+                report.lose(
+                    path.to_string(),
+                    "Frac.small",
+                    "OMML has no fraction size preset flag, so the smaller size is not written",
+                );
+            }
             out.push_str("<m:f>");
             let rule = match fraction.kind {
                 FracKind::Bar => None,

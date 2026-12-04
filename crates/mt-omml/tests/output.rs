@@ -353,8 +353,11 @@ fn omml_reports_the_fields_it_cannot_carry() {
     table.line_spacings = vec![Some(14.0)];
     table.cell_align = VerticalAlign::Top;
     let table = Node::Matrix(Box::new(table));
+    let small = Node::Frac(Box::new(
+        Frac::new(Node::variable('n'), Node::variable('d')).with_small(true),
+    ));
 
-    let written = mt_omml::write(&Math::new(Node::row([styled, fence, table])));
+    let written = mt_omml::write(&Math::new(Node::row([styled, fence, table, small])));
     let losses: Vec<(&str, &str)> = written
         .report
         .losses
@@ -371,6 +374,7 @@ fn omml_reports_the_fields_it_cannot_carry() {
         ("Matrix.col_lines", "2"),
         ("Matrix.line_spacings", "2"),
         ("Matrix.cell_align", "2"),
+        ("Frac.small", "3"),
     ] {
         assert!(
             losses.contains(&(field, path)),
