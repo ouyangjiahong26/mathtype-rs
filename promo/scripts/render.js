@@ -194,8 +194,11 @@ async function inspectBounds(page) {
     }
 
     for (const sel of [
-      "#tile", "#chat-card", "#chat-pdf", "#chat-msg1", "#chat-msg2", "#chat-msg3",
-      "#product-flow", "#product-headline", "#editor-card",
+      "#tile", "#ribbon-card", ".hero-card",
+      "#t-can-underline", "#editor-card", "#shot3-save-pill",
+      "#shot4-tag", "#shot5-doc",
+      "#chat-card", "#chat-pdf", "#chat-msg1", "#chat-msg2", "#chat-msg3",
+      "#product-flow", "#product-headline",
       "#p-doc", "#o-lockup", "#t6tag",
       '#paper-wrap [data-eq="3.1"] .number', '#paper-wrap [data-anim="xref"]'
     ]) {
