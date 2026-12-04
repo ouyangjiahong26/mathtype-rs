@@ -2,14 +2,20 @@
   "name": "mathtype-rs-promo-video",
   "version": "1.0.0",
   "private": true,
-  "description": "Deterministic frame-by-frame renderer for mathtype-rs vertical promo video",
+  "description": "Deterministic frame-by-frame renderer for mathtype-rs vertical and landscape promo videos",
   "main": "scripts/render.js",
   "scripts": {
     "cover": "node scripts/render_cover.js",
     "stills": "node scripts/render.js --mode stills --out-dir out/stills --audit",
     "qa": "node scripts/render.js --mode qa --out-dir out/qa",
     "draft": "node scripts/render.js --mode draft --out-file out/draft-30fps.mp4",
-    "final": "node scripts/render.js --mode final --poster-in dist/brag.jpg --out-file dist/mathtype-rs-promo.mp4"
+    "final": "node scripts/render.js --mode final --poster-in dist/brag.jpg --out-file dist/mathtype-rs-promo.mp4",
+    "cover:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode poster --poster-time 18.8 --poster-out dist/brag-landscape.jpg",
+    "stills:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode stills --times 0.8,2.5,4.6,5.4,7.3,8.3,9.8,12.5,14.3,15.5,17.6,18.8 --out-dir out/stills-landscape --audit",
+    "qa:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode qa --qa-preset landscape --out-dir out/qa-landscape",
+    "draft:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode draft --out-file out/draft-landscape-30fps.mp4",
+    "final:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode final --poster-in dist/brag-landscape.jpg --out-file dist/mathtype-rs-promo-landscape.mp4",
+    "verify:landscape": "python3 scripts/verify_final.py --mp4 dist/mathtype-rs-promo-landscape.mp4 --poster dist/brag-landscape.jpg --copy dist/share-copy-landscape.txt --qa-dir out/qa-landscape --width 1920 --height 1080"
   },
   "dependencies": {
     "playwright-core": "^1.58.2"

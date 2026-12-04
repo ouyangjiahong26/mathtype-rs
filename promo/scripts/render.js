@@ -12,6 +12,8 @@ const { chromium } = require("playwright-core");
 
 const SCRIPTS_DIR = __dirname;
 const PROMO_ROOT = path.resolve(SCRIPTS_DIR, "..");
+const REPO_ROOT = path.resolve(PROMO_ROOT, "..");
+const BRAND_DIR = path.resolve(REPO_ROOT, "assets/brand");
 const SYS_FONTS_DIR = process.env.SYS_FONTS_DIR || "/usr/share/fonts/opentype/noto";
 const CHROME_PATH = process.env.CHROME_PATH || "/usr/bin/google-chrome";
 const BUNDLED_FFMPEG = path.resolve(
@@ -20,7 +22,7 @@ const BUNDLED_FFMPEG = path.resolve(
 );
 const FFMPEG_PATH = process.env.FFMPEG_BIN || (fs.existsSync(BUNDLED_FFMPEG) ? BUNDLED_FFMPEG : "ffmpeg");
 const DEFAULT_AUDIO_PATH = path.resolve(PROMO_ROOT, "assets/audio/mix-master.wav");
-const PAGE_PATH = "/index.html";
+const DEFAULT_PAGE_PATH = "/index.html";
 
 const MIME = {
   ".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
@@ -32,6 +34,10 @@ const MIME = {
 function parseArgs(argv) {
   const o = {
     mode: "stills",
+    pagePath: DEFAULT_PAGE_PATH,
+    width: 1080,
+    height: 1920,
+    qaPreset: "vertical",
     times: [1.6, 4.6, 11.2],
     safe: [],
     outDir: path.resolve(PROMO_ROOT, "out/stills"),
@@ -48,6 +54,13 @@ function parseArgs(argv) {
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--mode" && argv[i + 1]) o.mode = argv[++i];
+    else if (a === "--page" && argv[i + 1]) {
+      const p = argv[++i];
+      o.pagePath = p.startsWith("/") ? p : "/" + p;
+    }
+    else if (a === "--width" && argv[i + 1]) o.width = Math.max(1, parseInt(argv[++i], 10));
+    else if (a === "--height" && argv[i + 1]) o.height = Math.max(1, parseInt(argv[++i], 10));
+    else if (a === "--qa-preset" && argv[i + 1]) o.qaPreset = argv[++i];
     else if (a === "--times" && argv[i + 1]) o.times = argv[++i].split(",").map(Number);
     else if (a === "--safe" && argv[i + 1]) o.safe = argv[++i].split(",").map(Number);
     else if (a === "--out-dir" && argv[i + 1]) o.outDir = path.resolve(process.cwd(), argv[++i]);
@@ -69,8 +82,13 @@ function startServer() {
     const server = http.createServer((req, res) => {
       const p = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname);
       const isSys = p.startsWith("/sysfonts/");
-      const file = isSys ? path.resolve(SYS_FONTS_DIR, p.slice(10)) : path.resolve(PROMO_ROOT, p.replace(/^\/+/, ""));
-      const root = isSys ? SYS_FONTS_DIR : PROMO_ROOT;
+      const isBrand = p.startsWith("/brand/");
+      const file = isSys
+        ? path.resolve(SYS_FONTS_DIR, p.slice(10))
+        : isBrand
+          ? path.resolve(BRAND_DIR, p.slice(7))
+          : path.resolve(PROMO_ROOT, p.replace(/^\/+/, ""));
+      const root = isSys ? SYS_FONTS_DIR : (isBrand ? BRAND_DIR : PROMO_ROOT);
       if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
         res.writeHead(404); res.end("Not Found: " + p); return;
       }
@@ -90,12 +108,12 @@ function launchBrowser() {
   });
 }
 
-async function openPage(browser, base) {
-  const context = await browser.newContext({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
+async function openPage(browser, base, opts) {
+  const context = await browser.newContext({ viewport: { width: opts.width, height: opts.height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   page.on("pageerror", (e) => console.error("[pageerror]", e));
   page.on("console", (m) => { if (m.type() === "error") console.error("[console]", m.text()); });
-  await page.goto(base + PAGE_PATH, { waitUntil: "networkidle" });
+  await page.goto(base + opts.pagePath, { waitUntil: "networkidle" });
   await page.evaluate(() => window.setSafeZone(false));
   await page.evaluate(() => window.seek(0));
   return { context, page };
@@ -107,9 +125,11 @@ async function inspectBounds(page) {
   return page.evaluate(() => {
     const items = [];
     const round1 = (v) => Math.round(v * 10) / 10;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const safe = window.SAFE_RECT || null;
     const pushRect = (selector, id, text, r, skipOffscreen) => {
       if (!r || (r.width === 0 && r.height === 0)) return;
-      if (skipOffscreen && (r.right <= 0 || r.left >= 1080 || r.bottom <= 0 || r.top >= 1920)) return;
+      if (skipOffscreen && (r.right <= 0 || r.left >= vw || r.bottom <= 0 || r.top >= vh)) return;
       items.push({
         selector,
         id: id || "",
@@ -186,8 +206,14 @@ async function inspectBounds(page) {
 
     const violations = [];
     for (const it of items) {
-      if (it.top < 250 || it.bottom > 1536) violations.push({ reason: "vertical-bounds", item: it });
-      if (it.bottom > 960 && it.right > 940) violations.push({ reason: "lower-right-safezone", item: it });
+      if (safe) {
+        if (it.left < safe.left || it.right > safe.right || it.top < safe.top || it.bottom > safe.bottom) {
+          violations.push({ reason: "title-safezone", item: it });
+        }
+      } else {
+        if (it.top < 250 || it.bottom > 1536) violations.push({ reason: "vertical-bounds", item: it });
+        if (it.bottom > 960 && it.right > 940) violations.push({ reason: "lower-right-safezone", item: it });
+      }
     }
     return { items, violations };
   });
@@ -220,7 +246,34 @@ async function renderQaFrames(page, opts) {
   fs.mkdirSync(framesDir, { recursive: true });
   await page.evaluate(() => window.setSafeZone(false));
 
-  const qaSpecs = [
+  const landscapeQaSpecs = [
+    { frame: 15, role: "shot1-intro", audit: true },
+    { frame: 45, role: "shot1-dblclick", audit: false },
+    { frame: 75, role: "shot1-cant-settle", audit: true },
+    { frame: 120, role: "cut04s-drop", audit: true },
+    { frame: 135, role: "shot2-card1", audit: true },
+    { frame: 150, role: "shot2-card2", audit: true },
+    { frame: 180, role: "shot2-cards-settle", audit: true },
+    { frame: 210, role: "cut07s-next", audit: true },
+    { frame: 225, role: "shot3-click", audit: false },
+    { frame: 240, role: "shot3-can-settle", audit: true },
+    { frame: 270, role: "cut09s-next", audit: true },
+    { frame: 285, role: "shot4-edit-semi", audit: true },
+    { frame: 300, role: "shot4-edit-sigma", audit: true },
+    { frame: 315, role: "shot4-saved", audit: true },
+    { frame: 330, role: "cut11s-next", audit: true },
+    { frame: 360, role: "shot5-land-pulse", audit: true },
+    { frame: 396, role: "shot5-settle", audit: true },
+    { frame: 426, role: "shot6-windows", audit: true },
+    { frame: 441, role: "shot6-linux", audit: true },
+    { frame: 465, role: "shot6-wps", audit: true },
+    { frame: 495, role: "shot7-stroke", audit: false },
+    { frame: 525, role: "shot7-brand", audit: true },
+    { frame: 564, role: "shot7-poster-settle", audit: true },
+    { frame: 599, role: "end", audit: false }
+  ];
+
+  const qaSpecs = opts.qaPreset === "landscape" ? landscapeQaSpecs : [
     { frame: 36, role: "shot1-intro", audit: true },
     { frame: 60, role: "shot1-dblclick", audit: false },
     { frame: 84, role: "shot1-cant-settle", audit: true },
@@ -356,6 +409,15 @@ function runFfmpegArgs(args) {
   });
 }
 
+async function renderPoster(page, opts) {
+  const out = opts.posterOut || path.resolve(PROMO_ROOT, "out/poster.jpg");
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  await page.evaluate(() => window.setSafeZone(false));
+  await page.evaluate((sec) => window.seek(sec), opts.posterTime);
+  await page.screenshot({ path: out, type: "jpeg", quality: 96 });
+  console.log(`[poster] t=${opts.posterTime.toFixed(3)}s -> ${out}`);
+}
+
 async function renderSubframe180FpsParallel(base, firstPage, opts) {
   const outFps = 60;
   const shutterOffset = 1.0 / 240.0;
@@ -381,7 +443,7 @@ async function renderSubframe180FpsParallel(base, firstPage, opts) {
   for (let w = 1; w < workerCount; w++) {
     const b = await launchBrowser();
     extraBrowsers.push(b);
-    const slot = await openPage(b, base);
+    const slot = await openPage(b, base, opts);
     workerPages.push(slot.page);
   }
   console.log(`[subframe 180fps] launched ${workerPages.length} Chrome workers -> ${tmpSubDir}`);
@@ -463,9 +525,10 @@ async function main() {
   let browser;
   try {
     browser = await launchBrowser();
-    const { page } = await openPage(browser, base);
+    const { page } = await openPage(browser, base, opts);
     if (opts.mode === "stills") await renderStyleStills(page, opts);
     else if (opts.mode === "qa") await renderQaFrames(page, opts);
+    else if (opts.mode === "poster") await renderPoster(page, opts);
     else if (opts.mode === "draft") await renderDraft30Fps(page, opts);
     else if (opts.mode === "subframe" || opts.mode === "final") await renderSubframe180FpsParallel(base, page, opts);
     else throw new Error(`Unsupported mode: ${opts.mode}`);
