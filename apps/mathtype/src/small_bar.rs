@@ -11,6 +11,7 @@
 //! ```
 //!
 //! The default location follows the formula library's convention:
+//! `%APPDATA%\mathtype-rs\small-bar.txt` on Windows, and on other systems
 //! `$XDG_DATA_HOME/mathtype-rs/small-bar.txt`, falling back to
 //! `~/.local/share/mathtype-rs/small-bar.txt`.
 
