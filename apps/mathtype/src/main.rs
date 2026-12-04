@@ -3400,6 +3400,8 @@ impl App {
                 Pos2::ZERO,
                 ui.available_width(),
                 display,
+                &self.metrics,
+                PaletteGrid::Category,
             );
             let category_height = palette_rows_height(&category_rows);
             let mut category_report = PaletteReport::default();
@@ -3494,7 +3496,14 @@ impl App {
         let mut grid = PaletteReport::default();
         popup.show(|ui| {
             let width = palette_popup_width(ui.ctx().content_rect().width(), display);
-            let rows = palette_rows(std::slice::from_ref(palette), Pos2::ZERO, width, display);
+            let rows = palette_rows(
+                std::slice::from_ref(palette),
+                Pos2::ZERO,
+                width,
+                display,
+                &self.metrics,
+                PaletteGrid::Popup,
+            );
             grid = draw_palette_rows(ui, &rows, &self.metrics, &self.textures, display);
         });
         // Esc closes an open grid. When the popup had the keyboard, the focus goes back to the
@@ -6002,6 +6011,7 @@ fn palette_button(
                 visuals.text_color(),
                 textures,
                 display,
+                None,
             );
         }
     }
@@ -6205,11 +6215,25 @@ fn draw_palette_symbol(
     font: Font,
     metrics: &FaceMetrics,
     color: egui::Color32,
-    display: DisplaySize,
+    ink_target: f32,
 ) {
     let glyph = palette_glyph(ch, font);
     let ink = palette_preview_ink(metrics, glyph);
-    let size = palette_symbol_size(&ink, cell, display);
+    let size = palette_symbol_size(&ink, cell, ink_target);
+    draw_glyph_ink(painter, glyph, size, cell.center(), metrics, color);
+}
+
+/// Draw one glyph at `size` with its ink centred on `center`. The face is the math face the
+/// palette previews use, and the ink box rather than the font line box decides the position.
+fn draw_glyph_ink(
+    painter: &egui::Painter,
+    glyph: char,
+    size: f64,
+    center: Pos2,
+    metrics: &FaceMetrics,
+    color: egui::Color32,
+) {
+    let ink = palette_preview_ink(metrics, glyph);
     let font_id = FontId::new(size as f32, FontFamily::Name(MATH_FAMILY.into()));
     let galley = painter.layout_no_wrap(glyph.to_string(), font_id, color);
     let Some((placed, glyph_shape)) = galley
@@ -6222,16 +6246,17 @@ fn draw_palette_symbol(
     let baseline_from_top = f64::from(placed.pos.y + glyph_shape.pos.y);
     let ink_center_from_left = f64::from(glyph_shape.pos.x) + (ink.left + ink.width / 2.0) * size;
     let top_left = Pos2::new(
-        cell.center().x - ink_center_from_left as f32,
-        cell.center().y + (ink.center * size - baseline_from_top) as f32,
+        center.x - ink_center_from_left as f32,
+        center.y + (ink.center * size - baseline_from_top) as f32,
     );
     painter.galley(top_left, galley, color);
 }
 
-/// Font size a symbol preview is drawn at. The ink stands `PALETTE_SYMBOL_INK` tall unless the
-/// cell is too narrow, in which case the width sets the size instead.
-fn palette_symbol_size(ink: &PaletteInk, cell: egui::Rect, display: DisplaySize) -> f64 {
-    let mut size = f64::from(scaled(PALETTE_SYMBOL_INK, display)) / ink.height;
+/// Font size a symbol preview is drawn at. Without a target the ink stands
+/// `PALETTE_SYMBOL_INK` tall. With one it stands that tall. Either way the width caps the size,
+/// so a glyph wider than the cell shrinks instead of being clipped.
+fn palette_symbol_size(ink: &PaletteInk, cell: egui::Rect, ink_target: f32) -> f64 {
+    let mut size = f64::from(ink_target) / ink.height;
     let room = f64::from(cell.width() - 2.0);
     if ink.width * size > room {
         size = room / ink.width;
@@ -6239,13 +6264,19 @@ fn palette_symbol_size(ink: &PaletteInk, cell: egui::Rect, display: DisplaySize)
     size
 }
 
-/// Ink height a palette symbol is drawn at, in points at the medium display size. The space
-/// icons are drawn at the same size, so a toolbar row keeps an even height.
+/// Ink height a palette symbol is drawn at, in points at the medium display size.
 const PALETTE_SYMBOL_INK: f32 = 14.0;
+/// Ink height the space and alignment icons are drawn at in a toolbar button. Ten points keeps
+/// their ink within 1.5 of the symbol preview while leaving room for the widest space.
+const PALETTE_TOOLBAR_ICON_INK: f32 = 10.0;
+/// Ink height every entry of a popup line is drawn at. Twelve points fits two reference letters
+/// and the widest space inside one cell, and stays readable at the 2x screenshot scale.
+const PALETTE_POPUP_INK: f32 = 12.0;
 /// Ink height a template preview is drawn at, as a share of its cell height. A template's
 /// shape carries its meaning, so it stands taller than a symbol preview.
 const PALETTE_TEMPLATE_INK: f32 = 0.75;
 
+#[allow(clippy::too_many_arguments)]
 fn draw_palette_item(
     painter: &egui::Painter,
     cell: egui::Rect,
@@ -6254,17 +6285,38 @@ fn draw_palette_item(
     color: egui::Color32,
     textures: &std::cell::RefCell<GlyphTextureRegistry>,
     display: DisplaySize,
+    ink: Option<f32>,
 ) {
     match item {
         PaletteItem::Symbol { ch, font, .. } => {
-            draw_palette_symbol(painter, cell, ch, font, metrics, color, display);
+            draw_palette_symbol(
+                painter,
+                cell,
+                ch,
+                font,
+                metrics,
+                color,
+                ink.unwrap_or_else(|| scaled(PALETTE_SYMBOL_INK, display)),
+            );
         }
         PaletteItem::Template(template) => {
             let math = mt_core::Math::new(template.build().0);
-            draw_palette_template(painter, cell, &math, metrics, color, textures);
+            draw_palette_template(painter, cell, &math, metrics, color, textures, ink);
         }
-        PaletteItem::Space(space) => draw_space_icon(painter, cell, space, color, display),
-        PaletteItem::Align => draw_align_icon(painter, cell, color, display),
+        PaletteItem::Space(space) => draw_space_icon(
+            painter,
+            cell,
+            space,
+            metrics,
+            color,
+            ink.unwrap_or_else(|| scaled(PALETTE_TOOLBAR_ICON_INK, display)),
+        ),
+        PaletteItem::Align => draw_align_icon(
+            painter,
+            cell,
+            color,
+            ink.unwrap_or_else(|| scaled(PALETTE_TOOLBAR_ICON_INK, display)),
+        ),
     }
 }
 
@@ -6281,55 +6333,89 @@ fn space_icon_gap(space: Space) -> f32 {
     }
 }
 
-/// Draws two reference letters with the gap the space puts between them.
+/// Draws two reference letters with the gap the space puts between them. Both letters stand
+/// `ink` points tall, and the pair shrinks its gap before it overflows the cell.
 fn draw_space_icon(
     painter: &egui::Painter,
     cell: egui::Rect,
     space: Space,
+    metrics: &FaceMetrics,
     color: egui::Color32,
-    display: DisplaySize,
+    ink: f32,
 ) {
-    let font = FontId::new(scaled(14.0, display), FontFamily::Proportional);
-    let left = painter.layout_no_wrap("a".to_owned(), font.clone(), color);
-    let right = painter.layout_no_wrap("b".to_owned(), font, color);
-    let left_size = left.size();
-    let right_size = right.size();
-    let gap = scaled(space_icon_gap(space), display);
-    let total = left_size.x + gap + right_size.x;
-    let top = cell.center().y - left_size.y / 2.0;
-    let left_x = cell.center().x - total / 2.0;
-    painter.galley(Pos2::new(left_x, top), left, color);
-    painter.galley(Pos2::new(left_x + left_size.x + gap, top), right, color);
+    let left_glyph = palette_glyph('a', Font::Italic);
+    let right_glyph = palette_glyph('b', Font::Italic);
+    let left_ink = palette_preview_ink(metrics, left_glyph);
+    let right_ink = palette_preview_ink(metrics, right_glyph);
+    let mut left_size = f64::from(ink) / left_ink.height;
+    let mut right_size = f64::from(ink) / right_ink.height;
+    let mut left_width = left_ink.width * left_size;
+    let mut right_width = right_ink.width * right_size;
+    let room = f64::from(cell.width() - 2.0);
+    let mut gap = f64::from(space_icon_gap(space)) * f64::from(ink) / 14.0;
+    let natural = left_width + gap + right_width;
+    if natural > room {
+        gap = (room - left_width - right_width).max(0.0);
+        if left_width + right_width > room {
+            let shrink = room / (left_width + right_width);
+            left_size *= shrink;
+            right_size *= shrink;
+            left_width *= shrink;
+            right_width *= shrink;
+        }
+    }
+    let total = left_width + gap + right_width;
+    let left_x = f64::from(cell.center().x) - total / 2.0;
+    draw_glyph_ink(
+        painter,
+        left_glyph,
+        left_size,
+        Pos2::new((left_x + left_width / 2.0) as f32, cell.center().y),
+        metrics,
+        color,
+    );
+    draw_glyph_ink(
+        painter,
+        right_glyph,
+        right_size,
+        Pos2::new(
+            (left_x + left_width + gap + right_width / 2.0) as f32,
+            cell.center().y,
+        ),
+        metrics,
+        color,
+    );
 }
 
-/// Draws the alignment mark: a dashed vertical line standing on a triangular foot.
-fn draw_align_icon(
-    painter: &egui::Painter,
-    cell: egui::Rect,
-    color: egui::Color32,
-    display: DisplaySize,
-) {
-    let x = cell.center().x;
-    let top = cell.top() + scaled(6.0, display);
-    let apex = cell.bottom() - scaled(9.0, display);
-    let dash = scaled(4.0, display);
-    let period = scaled(7.0, display);
-    let stroke = egui::Stroke::new(scaled(1.0, display), color);
+/// Draws the alignment mark: a dashed vertical line standing on a triangular foot, `ink`
+/// points tall and centred on the cell.
+fn draw_align_icon(painter: &egui::Painter, cell: egui::Rect, color: egui::Color32, ink: f32) {
+    let height = ink.max(1.0);
+    let center = cell.center();
+    let top = center.y - height / 2.0;
+    let base = center.y + height / 2.0;
+    let foot = (height * 0.3).max(2.0);
+    let apex = (base - foot).max(top);
+    let dash = (height * 0.18).max(1.0);
+    let period = (height * 0.3).max(dash + 1.0);
+    let stroke = egui::Stroke::new((height * 0.07).max(1.0), color);
     let mut y = top;
     while y < apex {
         painter.line_segment(
-            [Pos2::new(x, y), Pos2::new(x, (y + dash).min(apex))],
+            [
+                Pos2::new(center.x, y),
+                Pos2::new(center.x, (y + dash).min(apex)),
+            ],
             stroke,
         );
         y += period;
     }
-    let half = scaled(4.0, display);
-    let base = cell.bottom() - scaled(3.0, display);
+    let half = (height * 0.3).max(2.0);
     painter.add(egui::Shape::convex_polygon(
         vec![
-            Pos2::new(x - half, base),
-            Pos2::new(x + half, base),
-            Pos2::new(x, apex),
+            Pos2::new(center.x - half, base),
+            Pos2::new(center.x + half, base),
+            Pos2::new(center.x, apex),
         ],
         color,
         egui::Stroke::NONE,
@@ -6348,27 +6434,73 @@ fn probe_ink_extent(math: &mt_core::Math, metrics: &FaceMetrics) -> (f64, f64) {
     )
 }
 
-/// Font size a formula preview is laid out at. With no ink target the ink fills the cell as
-/// far as both dimensions allow. With one, the ink stands that share of the cell height tall,
-/// shrunk to the width if the cell is too narrow.
-fn math_preview_size(
+/// Ink width and height of `math` when laid out at `size`. Unlike the probe extent, this is the
+/// extent the drawn boxes actually take, so a matrix's minimum rule and delimiter sizes are
+/// included.
+fn preview_ink_at(math: &mt_core::Math, metrics: &FaceMetrics, size: f64) -> (f64, f64) {
+    let boxes = layout(math, metrics, &LayoutStyle::display(size));
+    (
+        boxes.width().max(0.01),
+        (boxes.height() + boxes.depth()).max(0.01),
+    )
+}
+
+/// Font size that makes `math`'s drawn ink stand `target` points tall, shrinking it when the
+/// cell is narrower than the ink. A template's layout is not linear in the font size (minimum
+/// rule and delimiter sizes), so the size is refined by laying the formula out again.
+fn fit_preview_size(
     math: &mt_core::Math,
     metrics: &FaceMetrics,
     cell: egui::Rect,
-    ink_fraction: Option<f32>,
+    target: f64,
 ) -> f64 {
     let (ink_width, ink_height) = probe_ink_extent(math, metrics);
+    let room_width = f64::from(cell.width() - 4.0);
+    let mut size = (PREVIEW_PROBE_SIZE * target / ink_height)
+        .min(PREVIEW_PROBE_SIZE * room_width / ink_width)
+        .clamp(3.0, 64.0);
+    for _ in 0..4 {
+        let (width, height) = preview_ink_at(math, metrics, size);
+        let scale = (target / height).min(room_width / width);
+        if (scale - 1.0).abs() < 0.01 {
+            break;
+        }
+        let next = (size * scale).clamp(3.0, 64.0);
+        if (next - size).abs() < 0.01 {
+            break;
+        }
+        size = next;
+    }
+    size
+}
+
+/// Font size a formula preview is laid out at when the ink should fill the cell as far as
+/// both dimensions allow.
+fn fill_preview_size(math: &mt_core::Math, metrics: &FaceMetrics, cell: egui::Rect) -> f64 {
+    let (ink_width, ink_height) = probe_ink_extent(math, metrics);
     let room = egui::vec2(cell.width() - 4.0, cell.height() - 4.0);
-    let scale = match ink_fraction {
-        Some(fraction) => f64::min(
-            f64::from(cell.height()) * f64::from(fraction) / ink_height,
-            f64::from(room.x) / ink_width,
-        ),
-        None => f64::min(
-            f64::from(room.x) / ink_width,
-            f64::from(room.y) / ink_height,
-        ),
-    };
+    let scale = f64::min(
+        f64::from(room.x) / ink_width,
+        f64::from(room.y) / ink_height,
+    );
+    (PREVIEW_PROBE_SIZE * scale).clamp(3.0, 64.0)
+}
+
+/// Font size a formula preview is laid out at when its ink should stand `fraction` of the
+/// cell height tall, shrunk to the width if the cell is too narrow. Used by the toolbar, where
+/// the linear estimate is stable and cheaper than fitting the drawn layout.
+fn fraction_preview_size(
+    math: &mt_core::Math,
+    metrics: &FaceMetrics,
+    cell: egui::Rect,
+    fraction: f32,
+) -> f64 {
+    let (ink_width, ink_height) = probe_ink_extent(math, metrics);
+    let room_width = f64::from(cell.width() - 4.0);
+    let scale = f64::min(
+        f64::from(cell.height()) * f64::from(fraction) / ink_height,
+        room_width / ink_width,
+    );
     (PREVIEW_PROBE_SIZE * scale).clamp(3.0, 64.0)
 }
 
@@ -6383,12 +6515,13 @@ fn draw_math_preview(
     color: egui::Color32,
     textures: &std::cell::RefCell<GlyphTextureRegistry>,
 ) {
-    let size = math_preview_size(math, metrics, cell, None);
+    let size = fill_preview_size(math, metrics, cell);
     draw_math_boxes(painter, cell, math, metrics, color, textures, size);
 }
 
-/// Draw a template entry's preview at `PALETTE_TEMPLATE_INK` of the cell height, so a flat
-/// matrix stands as tall as a tall fraction instead of being squeezed by its width.
+/// Draw a template entry's preview. Without a target it stands `PALETTE_TEMPLATE_INK` of the
+/// cell height tall, so a flat matrix stands as tall as a tall fraction instead of being
+/// squeezed by its width. With a target it stands that many points tall.
 fn draw_palette_template(
     painter: &egui::Painter,
     cell: egui::Rect,
@@ -6396,8 +6529,12 @@ fn draw_palette_template(
     metrics: &FaceMetrics,
     color: egui::Color32,
     textures: &std::cell::RefCell<GlyphTextureRegistry>,
+    ink_target: Option<f32>,
 ) {
-    let size = math_preview_size(math, metrics, cell, Some(PALETTE_TEMPLATE_INK));
+    let size = match ink_target {
+        Some(target) => fit_preview_size(math, metrics, cell, f64::from(target)),
+        None => fraction_preview_size(math, metrics, cell, PALETTE_TEMPLATE_INK),
+    };
     draw_math_boxes(painter, cell, math, metrics, color, textures, size);
 }
 
@@ -6458,6 +6595,9 @@ struct PaletteRow {
     top: f32,
     height: f32,
     cells: Vec<(PaletteItem, egui::Rect)>,
+    /// Ink height each cell is drawn at, parallel to `cells`. `None` keeps the entry's own
+    /// default target, as category rows do.
+    inks: Vec<Option<f32>>,
 }
 
 /// What one frame of a palette block reports: the entry clicked, the entry or palette button
@@ -6572,9 +6712,64 @@ impl ToolbarTargets {
     }
 }
 
-/// The cell one entry is drawn in.
+/// Which grid a palette block is laid out for. A toolbar category row keeps the fixed cell
+/// every entry shares. A popup gives an entry the width its preview needs at one ink height,
+/// so a wide matrix or a flat ellipsis stops shrinking to a dot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PaletteGrid {
+    Category,
+    Popup,
+}
+
+/// The fixed cell of a category row.
+#[cfg(test)]
 fn palette_cell_size(display: DisplaySize) -> egui::Vec2 {
     PALETTE_CELL * display.scale()
+}
+
+/// The cell one entry is drawn in. Popup cells never get narrower or shorter than the fixed
+/// category cell, so the click target never shrinks.
+fn palette_entry_cell_size(
+    item: PaletteItem,
+    display: DisplaySize,
+    metrics: &FaceMetrics,
+    grid: PaletteGrid,
+    target: f32,
+) -> egui::Vec2 {
+    let base = PALETTE_CELL * display.scale();
+    if grid == PaletteGrid::Category {
+        return base;
+    }
+    let width = match item {
+        PaletteItem::Space(_) | PaletteItem::Align => base.x,
+        PaletteItem::Symbol { ch, font, .. } => {
+            let ink = palette_preview_ink(metrics, palette_glyph(ch, font));
+            (ink.width * f64::from(target) / ink.height) as f32 + scaled(6.0, display)
+        }
+        PaletteItem::Template(template) => {
+            let math = mt_core::Math::new(template.build().0);
+            let wide = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(10_000.0, base.y));
+            let size = fit_preview_size(&math, metrics, wide, f64::from(target));
+            let (ink_width, _) = preview_ink_at(&math, metrics, size);
+            ink_width as f32 + scaled(8.0, display)
+        }
+    };
+    egui::vec2(width.max(base.x), base.y)
+}
+
+/// Smallest ink height a popup entry can actually reach. A tall matrix cannot shrink below the
+/// layout's minimum row and rule sizes, so its line must target that floor rather than a fixed
+/// twelve points.
+fn palette_item_min_ink(item: PaletteItem, display: DisplaySize, metrics: &FaceMetrics) -> f32 {
+    let target = scaled(PALETTE_POPUP_INK, display);
+    match item {
+        PaletteItem::Template(template) => {
+            let math = mt_core::Math::new(template.build().0);
+            let floor = preview_ink_at(&math, metrics, 3.0).1 as f32;
+            target.max(floor)
+        }
+        _ => target,
+    }
 }
 
 /// Height the rows take together, from the top of the first row to the bottom of the lowest.
@@ -6589,11 +6784,15 @@ fn palette_rows_height(rows: &[PaletteRow]) -> f32 {
 /// Lay the palettes out as rows stacked down from `origin.y`. Each row keeps the palette's name
 /// at the left and flows its entries, column by column, to the right of the name, wrapping at
 /// the available width. Wrapping happens between entries, so a row can be several lines tall.
+/// Every entry on one popup line shares the line's ink height, lowered when a single entry is
+/// too wide for the whole row.
 fn palette_rows(
     palettes: &[Palette],
     origin: Pos2,
     width: f32,
     display: DisplaySize,
+    metrics: &FaceMetrics,
+    grid: PaletteGrid,
 ) -> Vec<PaletteRow> {
     let left = origin.x;
     let right = origin.x + width;
@@ -6603,14 +6802,39 @@ fn palette_rows(
     let mut top = origin.y;
     let mut rows = Vec::new();
     for palette in palettes {
+        let popup_ink = (grid == PaletteGrid::Popup).then(|| {
+            let mut target = scaled(PALETTE_POPUP_INK, display);
+            for column in palette.columns {
+                for item in *column {
+                    target = target.max(palette_item_min_ink(*item, display, metrics));
+                }
+            }
+            target
+        });
         let mut cells = Vec::new();
+        let mut inks: Vec<Option<f32>> = Vec::new();
+        let mut line_start_index = 0usize;
+        let mut line_ink = popup_ink;
         let mut x = left;
         let mut y = top;
         let mut line_height = 0.0f32;
         let mut line_start = true;
         for (column_index, column) in palette.columns.iter().enumerate() {
             for (item_index, item) in column.iter().enumerate() {
-                let size = palette_cell_size(display);
+                let mut size = palette_entry_cell_size(
+                    *item,
+                    display,
+                    metrics,
+                    grid,
+                    popup_ink.unwrap_or(0.0),
+                );
+                let mut item_ink = popup_ink;
+                if let Some(target) = popup_ink {
+                    if size.x > width {
+                        item_ink = Some(target * width / size.x);
+                        size.x = width;
+                    }
+                }
                 let mut step = if line_start {
                     0.0
                 } else if item_index == 0 && column_index > 0 {
@@ -6619,20 +6843,37 @@ fn palette_rows(
                     gap
                 };
                 if !line_start && x + step + size.x > right {
+                    for ink in &mut inks[line_start_index..] {
+                        *ink = line_ink;
+                    }
                     y += line_height + gap;
                     x = left;
                     line_height = 0.0;
                     step = 0.0;
+                    line_start_index = cells.len();
+                    line_ink = popup_ink;
                 }
                 let rect = egui::Rect::from_min_size(Pos2::new(x + step, y), size);
                 cells.push((*item, rect));
+                inks.push(None);
                 x = rect.right();
                 line_start = false;
                 line_height = line_height.max(size.y);
+                if let (Some(line), Some(item)) = (line_ink, item_ink) {
+                    line_ink = Some(line.min(item));
+                }
             }
         }
+        for ink in &mut inks[line_start_index..] {
+            *ink = line_ink;
+        }
         let height = (y + line_height - top).max(scaled(PALETTE_CELL.y, display));
-        rows.push(PaletteRow { top, height, cells });
+        rows.push(PaletteRow {
+            top,
+            height,
+            cells,
+            inks,
+        });
         top += height + row_gap;
     }
     rows
@@ -6690,6 +6931,7 @@ fn draw_palette_rows(
                 visuals.text_color(),
                 textures,
                 display,
+                row.inks.get(cell_index).copied().flatten(),
             );
             if response.has_focus() {
                 paint_focus_ring(ui.painter(), rect);
@@ -9091,14 +9333,28 @@ mod tests {
 
     #[test]
     fn clicking_a_palette_cell_reports_its_entry() {
-        let rows = palette_rows(palettes(), Pos2::ZERO, 900.0, DisplaySize::Medium);
+        let rows = palette_rows(
+            palettes(),
+            Pos2::ZERO,
+            900.0,
+            DisplaySize::Medium,
+            &test_metrics(),
+            PaletteGrid::Category,
+        );
         let (wanted, cell) = rows[0].cells[0];
         assert_eq!(click_palette_block(&rows, cell.center()), Some(wanted));
     }
 
     #[test]
     fn category_rows_lay_out_like_the_constant_ones() {
-        let rows = palette_rows(category_palettes(), Pos2::ZERO, 900.0, DisplaySize::Medium);
+        let rows = palette_rows(
+            category_palettes(),
+            Pos2::ZERO,
+            900.0,
+            DisplaySize::Medium,
+            &test_metrics(),
+            PaletteGrid::Category,
+        );
         assert_eq!(rows.len(), category_palettes().len());
         for (row, palette) in rows.iter().zip(category_palettes()) {
             assert_eq!(row_items(row), palette_items(palette));
@@ -9118,6 +9374,8 @@ mod tests {
             Pos2::ZERO,
             900.0,
             DisplaySize::Medium,
+            &metrics,
+            PaletteGrid::Category,
         );
         let (wanted, cell) = rows[0].cells[0];
         let area = palette_rows_height(&rows);
@@ -9231,6 +9489,11 @@ mod tests {
         );
     }
 
+    /// The bundled math face, for layout tests that only need its metrics.
+    fn test_metrics() -> FaceMetrics {
+        FaceMetrics::parse(MATH_FONT, 0).expect("font parses")
+    }
+
     /// The entries of one row, in the order it lays them out.
     fn row_items(row: &PaletteRow) -> Vec<PaletteItem> {
         row.cells.iter().map(|(item, _)| *item).collect()
@@ -9248,7 +9511,14 @@ mod tests {
     #[test]
     fn each_palette_gets_its_own_row_in_toolbar_order() {
         let origin = Pos2::new(10.0, 20.0);
-        let rows = palette_rows(palettes(), origin, 1600.0, DisplaySize::Medium);
+        let rows = palette_rows(
+            palettes(),
+            origin,
+            1600.0,
+            DisplaySize::Medium,
+            &test_metrics(),
+            PaletteGrid::Category,
+        );
         assert_eq!(rows.len(), palettes().len());
         for (row, palette) in rows.iter().zip(palettes()) {
             assert_eq!(
@@ -9269,12 +9539,19 @@ mod tests {
 
     #[test]
     fn palette_cells_offer_a_large_click_target() {
-        // Thin strokes are easy to miss; both dimensions need slack.
-        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, DisplaySize::Medium);
+        // Thin strokes are easy to miss; both dimensions need slack, and popup cells only grow.
+        let rows = palette_rows(
+            palettes(),
+            Pos2::ZERO,
+            20_000.0,
+            DisplaySize::Medium,
+            &test_metrics(),
+            PaletteGrid::Popup,
+        );
         for row in &rows {
             for (item, rect) in &row.cells {
                 assert!(
-                    rect.width() >= 44.0 && rect.height() >= 36.0,
+                    rect.width() >= PALETTE_CELL.x - 0.01 && rect.height() == PALETTE_CELL.y,
                     "{item:?} 的格子只有 {}×{}",
                     rect.width(),
                     rect.height()
@@ -9283,10 +9560,119 @@ mod tests {
         }
     }
 
+    /// Ink height an entry is drawn at on a popup line targeting `target` points.
+    fn popup_ink_height(item: PaletteItem, cell: Rect, metrics: &FaceMetrics, target: f32) -> f64 {
+        match item {
+            PaletteItem::Symbol { ch, font, .. } => {
+                let ink = palette_preview_ink(metrics, palette_glyph(ch, font));
+                ink.height * palette_symbol_size(&ink, cell.shrink(2.0), target)
+            }
+            PaletteItem::Template(template) => {
+                let math = mt_core::Math::new(template.build().0);
+                let size = fit_preview_size(&math, metrics, cell.shrink(2.0), f64::from(target));
+                preview_ink_at(&math, metrics, size).1
+            }
+            PaletteItem::Space(_) | PaletteItem::Align => f64::from(target),
+        }
+    }
+
+    #[test]
+    fn popup_lines_share_one_ink_height() {
+        let metrics = test_metrics();
+        for palette in palettes() {
+            let rows = palette_rows(
+                std::slice::from_ref(palette),
+                Pos2::ZERO,
+                PALETTE_POPUP_WIDTH,
+                DisplaySize::Medium,
+                &metrics,
+                PaletteGrid::Popup,
+            );
+            let row = &rows[0];
+            let mut lines: Vec<(i32, Vec<f64>)> = Vec::new();
+            for (index, (item, cell)) in row.cells.iter().enumerate() {
+                let line_target = row.inks[index].expect("popup cells carry a line target");
+                let height = popup_ink_height(*item, *cell, &metrics, line_target);
+                let top = cell.top().round() as i32;
+                match lines.last_mut() {
+                    Some((line_top, heights)) if *line_top == top => heights.push(height),
+                    _ => lines.push((top, vec![height])),
+                }
+            }
+            for (_, heights) in lines {
+                let min = heights.iter().cloned().fold(f64::INFINITY, f64::min);
+                let max = heights.iter().cloned().fold(0.0, f64::max);
+                assert!(
+                    max <= min * 1.5,
+                    "{} 的弹窗行墨迹高比为 {}：{heights:?}",
+                    palette.name,
+                    max / min
+                );
+                assert!(
+                    (max / min - 1.0).abs() < 0.05,
+                    "{} 的弹窗行没有落在同一墨迹高：{heights:?}",
+                    palette.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn popup_matrix_previews_share_one_ink_height() {
+        let metrics = test_metrics();
+        let target = scaled(PALETTE_POPUP_INK, DisplaySize::Medium);
+        let matrix = palettes()
+            .iter()
+            .find(|palette| palette.name == "矩阵模板")
+            .expect("the matrix palette");
+        let rows = palette_rows(
+            std::slice::from_ref(matrix),
+            Pos2::ZERO,
+            PALETTE_POPUP_WIDTH,
+            DisplaySize::Medium,
+            &metrics,
+            PaletteGrid::Popup,
+        );
+        let row = &rows[0];
+        let mut heights = Vec::new();
+        for (index, (item, cell)) in row.cells.iter().enumerate() {
+            let line_target = row.inks[index].expect("popup cells carry a line target");
+            let height = popup_ink_height(*item, *cell, &metrics, line_target);
+            heights.push(height);
+            let PaletteItem::Template(template) = item else {
+                panic!("the matrix palette holds templates");
+            };
+            let math = mt_core::Math::new(template.build().0);
+            let size = fit_preview_size(&math, &metrics, cell.shrink(2.0), f64::from(target));
+            let (ink_width, _) = preview_ink_at(&math, &metrics, size);
+            assert!(
+                ink_width <= f64::from(cell.width() - 6.0),
+                "矩阵预览超出格子：{:?}",
+                template
+            );
+        }
+        let min = heights.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max = heights.iter().cloned().fold(0.0, f64::max);
+        assert!(max <= min * 1.2, "矩阵弹窗的墨迹高相差过大：{heights:?}");
+        assert!(
+            heights
+                .iter()
+                .all(|height| (height - heights[0]).abs() < 0.5),
+            "矩阵弹窗没有落在同一墨迹高：{heights:?}"
+        );
+    }
+
     #[test]
     fn a_click_near_a_cell_edge_still_selects_it() {
         // The click target is the cell itself, so a corner of the cell picks the entry.
-        let rows = palette_rows(palettes(), Pos2::ZERO, 900.0, DisplaySize::Medium);
+        let rows = palette_rows(
+            palettes(),
+            Pos2::ZERO,
+            900.0,
+            DisplaySize::Medium,
+            &test_metrics(),
+            PaletteGrid::Category,
+        );
         let (wanted, cell) = rows[0].cells[0];
         let near_edge = cell.min + egui::vec2(2.0, 2.0);
         assert_eq!(click_palette_block(&rows, near_edge), Some(wanted));
@@ -9302,6 +9688,8 @@ mod tests {
                 Pos2::ZERO,
                 PALETTE_POPUP_WIDTH,
                 DisplaySize::Medium,
+                &test_metrics(),
+                PaletteGrid::Popup,
             );
             let mut tops: Vec<i32> = rows[0]
                 .cells
@@ -9375,7 +9763,14 @@ mod tests {
 
     #[test]
     fn a_wide_row_keeps_its_entries_on_one_line() {
-        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, DisplaySize::Medium);
+        let rows = palette_rows(
+            palettes(),
+            Pos2::ZERO,
+            20_000.0,
+            DisplaySize::Medium,
+            &test_metrics(),
+            PaletteGrid::Category,
+        );
         for (index, row) in rows.iter().enumerate() {
             assert!(
                 row.cells.iter().all(|(_, rect)| rect.top() == row.top),
@@ -9390,7 +9785,14 @@ mod tests {
     fn a_narrow_row_wraps_inside_the_available_width() {
         let origin = Pos2::new(4.0, 6.0);
         let width = 180.0;
-        let rows = palette_rows(palettes(), origin, width, DisplaySize::Medium);
+        let rows = palette_rows(
+            palettes(),
+            origin,
+            width,
+            DisplaySize::Medium,
+            &test_metrics(),
+            PaletteGrid::Category,
+        );
         let row = rows.first().expect("a row");
         assert!(row.height > PALETTE_CELL.y, "宽度不足时应折行");
         for (item, rect) in &row.cells {
@@ -9406,7 +9808,14 @@ mod tests {
 
     #[test]
     fn space_entries_use_the_normal_cell() {
-        let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, DisplaySize::Medium);
+        let rows = palette_rows(
+            palettes(),
+            Pos2::ZERO,
+            20_000.0,
+            DisplaySize::Medium,
+            &test_metrics(),
+            PaletteGrid::Category,
+        );
         let mut saw_space = false;
         for row in &rows {
             for (item, rect) in &row.cells {
@@ -9422,7 +9831,14 @@ mod tests {
     #[test]
     fn a_row_reports_the_height_its_entries_use() {
         let origin = Pos2::ZERO;
-        let rows = palette_rows(palettes(), origin, 700.0, DisplaySize::Medium);
+        let rows = palette_rows(
+            palettes(),
+            origin,
+            700.0,
+            DisplaySize::Medium,
+            &test_metrics(),
+            PaletteGrid::Category,
+        );
         for row in &rows {
             let bottom = row
                 .cells
@@ -9435,7 +9851,14 @@ mod tests {
 
     #[test]
     fn row_entries_start_at_the_row_origin() {
-        let rows = palette_rows(palettes(), Pos2::new(4.0, 6.0), 900.0, DisplaySize::Medium);
+        let rows = palette_rows(
+            palettes(),
+            Pos2::new(4.0, 6.0),
+            900.0,
+            DisplaySize::Medium,
+            &test_metrics(),
+            PaletteGrid::Category,
+        );
         for row in &rows {
             for (_, rect) in &row.cells {
                 assert!(rect.left() >= 4.0, "条目压到行起点左侧");
@@ -10835,9 +11258,13 @@ mod toolbar_tests {
             .map(|rect| rect.top())
             .fold(f32::INFINITY, f32::min);
         let inks = math_glyph_inks(&shapes);
+        let spacing = spacing_palette_button(&ctx, DisplaySize::Medium);
         let mut previews = 0;
         for button in buttons.iter().filter(|rect| rect.top() == row_top) {
-            // The spacing button previews icons, not math glyphs, so it has none.
+            // The spacing button previews icons, which stand at their own ten-point target.
+            if *button == spacing {
+                continue;
+            }
             let button_inks: Vec<Rect> = inks
                 .iter()
                 .copied()
@@ -10875,7 +11302,7 @@ mod toolbar_tests {
             width: 1.5,
         };
         let cell = Rect::from_min_size(Pos2::ZERO, egui::vec2(20.0, 28.0));
-        let size = palette_symbol_size(&ink, cell, DisplaySize::Medium);
+        let size = palette_symbol_size(&ink, cell, scaled(PALETTE_SYMBOL_INK, DisplaySize::Medium));
         let target = f64::from(scaled(PALETTE_SYMBOL_INK, DisplaySize::Medium));
         assert!(
             (size - f64::from(cell.width() - 2.0) / ink.width).abs() < 1e-9,
@@ -10897,7 +11324,7 @@ mod toolbar_tests {
             width: 0.4,
         };
         let cell = Rect::from_min_size(Pos2::ZERO, egui::vec2(40.0, 28.0));
-        let size = palette_symbol_size(&ink, cell, DisplaySize::Medium);
+        let size = palette_symbol_size(&ink, cell, scaled(PALETTE_SYMBOL_INK, DisplaySize::Medium));
         let target = f64::from(scaled(PALETTE_SYMBOL_INK, DisplaySize::Medium));
         assert!(
             (ink.height * size - target).abs() < 1e-9,
@@ -10932,7 +11359,7 @@ mod toolbar_tests {
                 let width = template_button_cell_width(template, &metrics, display);
                 let cell = Rect::from_min_size(Pos2::ZERO, egui::vec2(width, cell_height));
                 let math = mt_core::Math::new(template.build().0);
-                let size = math_preview_size(&math, &metrics, cell, Some(PALETTE_TEMPLATE_INK));
+                let size = fraction_preview_size(&math, &metrics, cell, PALETTE_TEMPLATE_INK);
                 let boxes = layout(&math, &metrics, &LayoutStyle::display(size));
                 button.push(boxes.height() + boxes.depth());
             }
@@ -11621,9 +12048,9 @@ mod toolbar_tests {
             egui::Popup::is_any_open(&ctx),
             "a click left of the icons opens the spacing palette"
         );
-        // The popup lays its grid out on the frame after it opens. Its entries draw icons and
-        // share the normal cell; the first entry is the alignment mark, so inserting it proves
-        // this palette opened and not a neighbour.
+        // The popup lays its grid out on the frame after it opens. Its entries draw icons,
+        // and the six space and alignment entries keep the normal cell. The first entry is the
+        // alignment mark, so inserting it proves this palette opened and not a neighbour.
         let shapes = frame(&ctx, &mut app, vec![]);
         assert!(
             text_rects(&shapes, |text| {
@@ -11632,10 +12059,9 @@ mod toolbar_tests {
             .is_empty(),
             "the grid draws icons, not its entry names"
         );
-        assert_eq!(
-            widgets_of_size(&ctx, PALETTE_CELL, egui::Order::Foreground).len(),
-            11,
-            "the spacing palette's eleven entries share the normal cell"
+        assert!(
+            widgets_of_size(&ctx, PALETTE_CELL, egui::Order::Foreground).len() >= 6,
+            "the spacing and alignment entries keep the normal cell"
         );
         let cell = first_widget(&ctx, PALETTE_CELL, egui::Order::Foreground)
             .expect("the spacing palette lays out its grid");
@@ -11923,8 +12349,8 @@ mod toolbar_tests {
             };
             checked += 1;
             assert!(
-                (ink.height() - 14.0).abs() <= 1.5,
-                "弹窗符号预览的墨迹高应统一为 14 磅，实际 {}（格子 {cell:?}）",
+                (ink.height() - 12.0).abs() <= 1.5,
+                "弹窗符号预览的墨迹高应统一为 12 磅，实际 {}（格子 {cell:?}）",
                 ink.height()
             );
             assert!(
@@ -12627,7 +13053,12 @@ mod icon_tests {
         let ink = Color32::BLACK;
         let cell = Rect::from_min_size(Pos2::ZERO, egui::vec2(48.0, 40.0));
         let shapes = icon_shapes(&ctx, |painter| {
-            draw_align_icon(painter, cell, ink, DisplaySize::Medium);
+            draw_align_icon(
+                painter,
+                cell,
+                ink,
+                scaled(PALETTE_TOOLBAR_ICON_INK, DisplaySize::Medium),
+            );
         });
         let (lines, paths) = line_and_path_counts(&shapes, ink);
         assert!(lines >= 2, "对齐标记画虚线，当前 {lines} 段");
@@ -12648,15 +13079,30 @@ mod icon_tests {
             Space::Quad,
         ] {
             let shapes = icon_shapes(&ctx, |painter| {
-                draw_space_icon(painter, cell, space, ink, DisplaySize::Medium);
+                draw_space_icon(
+                    painter,
+                    cell,
+                    space,
+                    &FaceMetrics::parse(MATH_FONT, 0).expect("font parses"),
+                    ink,
+                    scaled(PALETTE_TOOLBAR_ICON_INK, DisplaySize::Medium),
+                );
             });
+            let letter_a = palette_glyph('a', Font::Italic).to_string();
+            let letter_b = palette_glyph('b', Font::Italic).to_string();
             let letters: Vec<(String, Rect)> = texts(&shapes)
                 .into_iter()
-                .filter(|(text, _)| text == "a" || text == "b")
+                .filter(|(text, _)| text == &letter_a || text == &letter_b)
                 .collect();
             assert_eq!(letters.len(), 2, "{space:?} 画两个参照字母");
-            let a = letters.iter().find(|(text, _)| text == "a").expect("a");
-            let b = letters.iter().find(|(text, _)| text == "b").expect("b");
+            let a = letters
+                .iter()
+                .find(|(text, _)| text == &letter_a)
+                .expect("a");
+            let b = letters
+                .iter()
+                .find(|(text, _)| text == &letter_b)
+                .expect("b");
             gaps.push(b.1.left() - a.1.right());
         }
         for pair in gaps.windows(2) {
