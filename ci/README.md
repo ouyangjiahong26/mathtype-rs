@@ -158,6 +158,6 @@ yank 只影响新的依赖解析，已有 `Cargo.lock` 锁定的版本不变。c
 
 ## 仓库设置
 
-`main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、七个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`）。提交作者没有关联 GitHub 用户时还要求额外一个批准。规则已经应用，更新命令见 `docs/agents/issue-tracker.md`。
+`main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、七个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`）。规则已经应用，更新命令见 `docs/agents/issue-tracker.md`。
 
 管理员另在仓库设置两项发布凭据：可选仓库密钥 `MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C` 存放五个小写 Euclid `.ttf` 顶层打包编码后切分的三段 Base64 字符串供发布包内嵌字体，GitHub Environment `crates-io` 配置必需审批人与环境密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用。
