@@ -3254,11 +3254,18 @@ impl App {
     }
 
     /// The bar along the bottom of the window: the message area where successes, failures and
-    /// the palette entry under the pointer speak.
+    /// the palette entry under the pointer speak, then the version at the right end.
     fn draw_status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_centered(|ui| {
-            let (message, color) = self.status_line(ui.visuals().text_color());
-            ui.add(egui::Label::new(egui::RichText::new(message).color(color)).truncate());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(env!("CARGO_PKG_VERSION")).color(ui.visuals().text_color()),
+                );
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let (message, color) = self.status_line(ui.visuals().text_color());
+                    ui.add(egui::Label::new(egui::RichText::new(message).color(color)).truncate());
+                });
+            });
         });
     }
 
@@ -13307,6 +13314,8 @@ mod status_bar_tests {
 
     /// Top edge of the bar: the window is 600 px tall and the bar takes its bottom rows.
     const BAR_TOP: f32 = 600.0 - STATUS_BAR_HEIGHT;
+    /// The version the bar shows, the one `--version` reports.
+    const VERSION: &str = env!("CARGO_PKG_VERSION");
 
     /// One frame of the bar alone, with `events` fed to the pointer.
     fn frame(
@@ -13446,6 +13455,125 @@ mod status_bar_tests {
             rect_with_fill(&shapes, Color32::BLACK, BAR_TOP).is_none(),
             "状态栏不再画颜色色块"
         );
+    }
+
+    /// The rectangle the version label occupies in `shapes`.
+    fn version_rect(shapes: &[egui::epaint::ClippedShape]) -> Option<Rect> {
+        text_shape(shapes, VERSION).map(|text| text.galley.rect.translate(text.pos.to_vec2()))
+    }
+
+    /// One frame of the whole editor at `size`, as `eframe::App::ui` lays it out.
+    fn app_frame_at(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+        size: egui::Vec2,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        painted(ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame)))
+    }
+
+    #[test]
+    fn the_version_sits_at_the_right_end() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert_eq!(
+            text_shape(&shapes, VERSION).map(|text| text.galley.text()),
+            Some(VERSION),
+            "版本号就是包版本"
+        );
+        let version = version_rect(&shapes).expect("状态栏画出版本号");
+        assert!(version.right() > 880.0, "版本贴住右端：{version:?}");
+        assert!(version.right() <= 900.0, "版本落在窗口内：{version:?}");
+        assert!(
+            version.top() >= BAR_TOP && version.bottom() <= 600.0,
+            "版本落在状态栏内：{version:?}"
+        );
+    }
+
+    #[test]
+    fn the_version_keeps_its_place_under_messages_and_hints() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        let base = version_rect(&frame(&ctx, &mut app, vec![])).expect("无消息时也画版本");
+
+        app.report("已保存到 equation.bin".to_owned());
+        settle(&ctx, &mut app);
+        assert_eq!(
+            version_rect(&frame(&ctx, &mut app, vec![])),
+            Some(base),
+            "短消息不改版本位置"
+        );
+
+        app.report("已导出网页失败：".to_owned() + &"无法写入输出目录".repeat(40));
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert_eq!(version_rect(&shapes), Some(base), "长消息不改版本位置");
+        let message = text_shape(&shapes, "已导出网页失败：").expect("消息区画出长消息");
+        let message = message.galley.rect.translate(message.pos.to_vec2());
+        assert!(
+            message.right() <= base.left(),
+            "长消息在版本左侧截断：消息 {message:?}，版本 {base:?}"
+        );
+
+        app.message = None;
+        app.hover_hint = Some("悬停提示".repeat(40));
+        let shapes = frame(&ctx, &mut app, vec![]);
+        assert_eq!(version_rect(&shapes), Some(base), "悬停提示不改版本位置");
+    }
+
+    #[test]
+    fn the_version_fits_the_default_window() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let size = egui::vec2(900.0, 560.0);
+        for _ in 0..4 {
+            app_frame_at(&ctx, &mut app, vec![], size);
+        }
+        let shapes = app_frame_at(&ctx, &mut app, vec![], size);
+        let version = version_rect(&shapes).expect("默认窗口也画版本");
+        assert!(version.right() > 880.0, "版本贴住右端：{version:?}");
+        assert!(
+            version.bottom() <= 560.0 && version.bottom() > 560.0 - STATUS_BAR_HEIGHT,
+            "版本落在底栏：{version:?}"
+        );
+    }
+
+    #[test]
+    fn the_version_stays_at_the_bottom_right_with_the_side_panel() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.show_side_panel = true;
+        let size = egui::vec2(900.0, 560.0);
+        for _ in 0..4 {
+            app_frame_at(&ctx, &mut app, vec![], size);
+        }
+        let shapes = app_frame_at(&ctx, &mut app, vec![], size);
+        let version = version_rect(&shapes).expect("右侧面板打开时仍画版本");
+        assert!(version.right() > 880.0, "版本仍在窗口右下角：{version:?}");
+        assert!(
+            version.bottom() <= 560.0 && version.bottom() > 560.0 - STATUS_BAR_HEIGHT,
+            "版本落在底栏：{version:?}"
+        );
+    }
+
+    #[test]
+    fn clicking_the_version_does_nothing() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        let version = version_rect(&frame(&ctx, &mut app, vec![])).expect("版本");
+        assert!(!egui::Popup::is_any_open(&ctx));
+        click_with(frame, &ctx, &mut app, version.center());
+        assert!(!egui::Popup::is_any_open(&ctx), "版本不打开弹窗");
+        assert!(app.message.is_none(), "版本不写消息");
     }
 
     #[test]
