@@ -78,12 +78,14 @@ gh api -X POST repos/ouyangjiahong26/mathtype-rs/rulesets \
 gh api repos/ouyangjiahong26/mathtype-rs/rulesets | jq -r '.[] | [.name,.enforcement] | @tsv'
 ```
 
-规则要求 PR 分支与 `main` 同步。落后时先更新分支再等检查重跑：
+规则要求 PR 分支与 `main` 同步。落后时先更新分支，再重新走一轮评审，由 `review-gate` 派发检查：
 
 ```sh
 gh pr update-branch <编号>
-gh pr checks <编号> --watch
+gh pr checks <编号>
 ```
+
+更新分支是向 PR 分支推送，旧的批准会失效。等 bot 对新 head 的评审结论，批准后 `review-gate` 自动派发 `ci.yml`。
 
 ## 产品验证
 
