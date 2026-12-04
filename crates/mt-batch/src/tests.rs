@@ -1761,6 +1761,25 @@ fn formatting_reports_the_records_the_tree_does_not_keep() {
 }
 
 #[test]
+fn formatting_does_not_report_size_records_the_tree_keeps() {
+    let math = mt_tex::parse("x^2").expect("the fixture equation parses");
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).expect("the compound file");
+    let bytes = objects_fixture(
+        &[("rIdScript", "Equation.DSMT4")],
+        &[("word/embeddings/rIdScript.bin", &ole)],
+        &[],
+    );
+    let outcome =
+        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    assert_eq!(outcome.report.succeeded, 1);
+    let output = &outcome.report.entries[0].output;
+    assert!(
+        !output.contains("未写回"),
+        "a formula the tree fully represents has no records to report: {output}"
+    );
+}
+
+#[test]
 fn formatting_a_document_without_objects_writes_no_container() {
     let bytes = one_display_fixture("x^2");
     let outcome =
