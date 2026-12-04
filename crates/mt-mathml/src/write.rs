@@ -11,15 +11,19 @@ use crate::{
     line_name, side_name, space_width, table_align_name, variant_of,
 };
 use mt_core::{
-    Char, Class, Font, FracKind, LineStyle, Math, MathStyle, Matrix, Node, Side, Styled,
+    Char, Class, FenceAlign, Font, FracKind, LineStyle, Math, MathStyle, Matrix, Node, Path,
+    Report, Side, Styled, VerticalAlign, Written,
 };
 
 /// Writes a MathML presentation document.
 ///
 /// The result is a self-contained `m:math` fragment with the namespace declared, so it can be
-/// embedded anywhere a MathML element is allowed.
-pub fn write(math: &Math) -> String {
+/// embedded anywhere a MathML element is allowed. The report names what the markup cannot carry,
+/// such as a recorded size, a positional offset or a table's row distances.
+pub fn write(math: &Math) -> Written<String> {
     let mut out = String::new();
+    let mut report = Report::new();
+    let path = Path::root();
     out.push_str("<m:math xmlns:m=\"");
     out.push_str(NAMESPACE);
     out.push_str("\" display=\"");
@@ -34,12 +38,12 @@ pub fn write(math: &Math) -> String {
                 "2"
             });
             out.push_str("\">");
-            node(&mut out, &math.body);
+            node(&mut out, &math.body, &mut report, &path);
             close(&mut out, "m:mstyle");
         }
         MathStyle::Text => {
             out.push_str("<m:mstyle scriptlevel=\"0\" displaystyle=\"false\">");
-            node(&mut out, &math.body);
+            node(&mut out, &math.body, &mut report, &path);
             close(&mut out, "m:mstyle");
         }
         // The symbol and user classes name a size rather than a structure, and MathML keeps no
@@ -48,22 +52,24 @@ pub fn write(math: &Math) -> String {
         | MathStyle::Symbol
         | MathStyle::SubSymbol
         | MathStyle::User1
-        | MathStyle::User2 => node(&mut out, &math.body),
+        | MathStyle::User2 => node(&mut out, &math.body, &mut report, &path),
+        // A size preset a later version adds has no MathML spelling either.
+        _ => node(&mut out, &math.body, &mut report, &path),
     }
     close(&mut out, "m:math");
-    out
+    Written::new(out, report)
 }
 
 /// Writes one node.
-fn node(out: &mut String, value: &Node) {
+fn node(out: &mut String, value: &Node, report: &mut Report, path: &Path) {
     match value {
         Node::Row(row) => {
             if row.is_empty() {
                 return out.push_str("<m:mrow/>");
             }
             open(out, "m:mrow", &[]);
-            for item in row {
-                node(out, item);
+            for (index, item) in row.iter().enumerate() {
+                node(out, item, report, &path.child(index));
             }
             close(out, "m:mrow");
         }
@@ -82,35 +88,37 @@ fn node(out: &mut String, value: &Node) {
                 }
             }
             open(out, "m:mfrac", &attrs);
-            node(out, &fraction.num);
-            node(out, &fraction.den);
+            node(out, &fraction.num, report, &path.child(0));
+            node(out, &fraction.den, report, &path.child(1));
             close(out, "m:mfrac");
         }
         Node::Sqrt(radical) => match &radical.index {
             None => {
                 open(out, "m:msqrt", &[]);
-                node(out, &radical.radicand);
+                node(out, &radical.radicand, report, &path.child(0));
                 close(out, "m:msqrt");
             }
             Some(index) => {
                 open(out, "m:mroot", &[]);
-                node(out, &radical.radicand);
-                node(out, index);
+                // `mroot` lists the base first and the index second; the tree names them in the
+                // same order, so the slots follow the markup.
+                node(out, &radical.radicand, report, &path.child(1));
+                node(out, index, report, &path.child(0));
                 close(out, "m:mroot");
             }
         },
         Node::Scripts(scripts) => {
             if scripts.precedes {
                 open(out, "m:mmultiscripts", &[]);
-                node(out, &scripts.base);
+                node(out, &scripts.base, report, &path.child(0));
                 // The post-script slots are empty; the pre scripts follow `<mprescripts/>`.
                 out.push_str("<m:none/><m:none/><m:mprescripts/>");
                 match &scripts.sub {
-                    Some(sub) => node(out, sub),
+                    Some(sub) => node(out, sub, report, &path.child(1)),
                     None => out.push_str("<m:none/>"),
                 }
                 match &scripts.sup {
-                    Some(sup) => node(out, sup),
+                    Some(sup) => node(out, sup, report, &path.child(2)),
                     None => out.push_str("<m:none/>"),
                 }
                 close(out, "m:mmultiscripts");
@@ -122,16 +130,17 @@ fn node(out: &mut String, value: &Node) {
                     scripts.sup.as_ref(),
                     false,
                     &[],
+                    report,
+                    path,
                 );
             }
         }
         Node::LabeledArrow(arrow) => {
-            let base = Node::Char(mt_core::Char {
-                style_ref: None,
-                ch: arrow.arrow.glyph().unwrap_or('\u{2192}'),
-                class: mt_core::Class::Rel,
-                font: mt_core::Font::Upright,
-            });
+            let base = Node::Char(Char::new(
+                arrow.arrow.glyph().unwrap_or('\u{2192}'),
+                mt_core::Class::Rel,
+                mt_core::Font::Upright,
+            ));
             attached(
                 out,
                 &base,
@@ -139,6 +148,8 @@ fn node(out: &mut String, value: &Node) {
                 arrow.over.as_ref(),
                 true,
                 &[],
+                report,
+                path,
             );
         }
         Node::Limits(limits) => {
@@ -155,6 +166,8 @@ fn node(out: &mut String, value: &Node) {
                 limits.over.as_ref(),
                 true,
                 attrs,
+                report,
+                path,
             );
         }
         Node::Big(big) => {
@@ -165,9 +178,21 @@ fn node(out: &mut String, value: &Node) {
                 big.sup.as_ref(),
                 big.limits,
                 &[],
+                report,
+                path,
             );
         }
         Node::Fence(fence) => {
+            if fence.align != FenceAlign::Axis {
+                report.lose(
+                    path.to_string(),
+                    "Fence.align",
+                    format!(
+                        "MathML has no fence alignment, so {:?} is not written",
+                        fence.align
+                    ),
+                );
+            }
             let (open_character, close_character) = delim_chars(fence.open, fence.close);
             let open_text = open_character.map(String::from).unwrap_or_default();
             let close_text = close_character.map(String::from).unwrap_or_default();
@@ -176,10 +201,10 @@ fn node(out: &mut String, value: &Node) {
                 "m:mfenced",
                 &[("open", &open_text), ("close", &close_text)],
             );
-            node(out, &fence.body);
+            node(out, &fence.body, report, &path.child(0));
             close(out, "m:mfenced");
         }
-        Node::Matrix(matrix) => matrix_node(out, matrix),
+        Node::Matrix(matrix) => matrix_node(out, matrix, report, path),
         Node::Accent(accent) => {
             let (name, flag) = if accent.under {
                 ("m:munder", "accentunder")
@@ -187,19 +212,14 @@ fn node(out: &mut String, value: &Node) {
                 ("m:mover", "accent")
             };
             open(out, name, &[(flag, "true")]);
-            node(out, &accent.base);
+            node(out, &accent.base, report, &path.child(0));
             character_node(
                 out,
-                &Char {
-                    style_ref: None,
-                    ch: accent_char(accent.kind),
-                    class: Class::Ord,
-                    font: Font::Upright,
-                },
+                &Char::new(accent_char(accent.kind), Class::Ord, Font::Upright),
             );
             close(out, name);
         }
-        Node::Styled(styled) => styled_node(out, styled),
+        Node::Styled(styled) => styled_node(out, styled, report, path),
         Node::Align => out.push_str("<m:malignmark/>"),
         // The model keeps markup it could not read in an error node; a MathML reader can show it.
         Node::Error(reason) => {
@@ -207,6 +227,8 @@ fn node(out: &mut String, value: &Node) {
             out.push_str(&quick_xml::escape::escape(reason.as_str()));
             close(out, "m:merror");
         }
+        // A node variant a later version adds has no MathML spelling.
+        _ => {}
     }
 }
 
@@ -214,6 +236,9 @@ fn node(out: &mut String, value: &Node) {
 ///
 /// The element name records which of the two slots are filled, and a missing slot the element
 /// still takes is written as an empty row, which reads back as absent.
+// The arguments are the output, the two slots, the element name inputs, the loss report and the
+// tree path; grouping them into a struct would only hide the recursive thread they carry.
+#[allow(clippy::too_many_arguments)]
 fn attached(
     out: &mut String,
     base: &Node,
@@ -221,6 +246,8 @@ fn attached(
     upper: Option<&Node>,
     limits: bool,
     attrs: &[(&str, &str)],
+    report: &mut Report,
+    path: &Path,
 ) {
     let name = match (lower, upper) {
         (Some(_), Some(_)) if limits => "m:munderover",
@@ -231,16 +258,16 @@ fn attached(
         _ => "m:msub",
     };
     open(out, name, attrs);
-    node(out, base);
+    node(out, base, report, &path.child(0));
     if !matches!(name, "m:msup" | "m:mover") {
         match lower {
-            Some(lower) => node(out, lower),
+            Some(lower) => node(out, lower, report, &path.child(1)),
             None => out.push_str("<m:mrow/>"),
         }
     }
     if !matches!(name, "m:msub" | "m:munder") {
         match upper {
-            Some(upper) => node(out, upper),
+            Some(upper) => node(out, upper, report, &path.child(2)),
             None => out.push_str("<m:mrow/>"),
         }
     }
@@ -310,7 +337,21 @@ fn text_node(out: &mut String, name: &str, text: &str, font: Font) {
 }
 
 /// Writes a table, wrapped in delimiters when it has them.
-fn matrix_node(out: &mut String, matrix: &Matrix) {
+fn matrix_node(out: &mut String, matrix: &Matrix, report: &mut Report, path: &Path) {
+    if matrix.line_spacings.iter().any(Option::is_some) {
+        report.lose(
+            path.to_string(),
+            "Matrix.line_spacings",
+            "MathML has no explicit baseline-to-baseline distance between rows",
+        );
+    }
+    if matrix.cell_align != VerticalAlign::Center {
+        report.lose(
+            path.to_string(),
+            "Matrix.cell_align",
+            "MathML has no cell alignment within a row, so the cells stay centred",
+        );
+    }
     let fenced = matrix.delims.is_some();
     if let Some((open_delim, close_delim)) = matrix.delims {
         let (open_character, close_character) = delim_chars(open_delim, close_delim);
@@ -357,6 +398,7 @@ fn matrix_node(out: &mut String, matrix: &Matrix) {
         empty_element(out, "m:mtable", &attrs);
     } else {
         open(out, "m:mtable", &attrs);
+        let mut slot = 0;
         for row in &matrix.rows {
             if row.is_empty() {
                 out.push_str("<m:mtr/>");
@@ -365,7 +407,8 @@ fn matrix_node(out: &mut String, matrix: &Matrix) {
             open(out, "m:mtr", &[]);
             for cell in row {
                 open(out, "m:mtd", &[]);
-                node(out, cell);
+                node(out, cell, report, &path.child(slot));
+                slot += 1;
                 close(out, "m:mtd");
             }
             close(out, "m:mtr");
@@ -378,7 +421,41 @@ fn matrix_node(out: &mut String, matrix: &Matrix) {
 }
 
 /// Writes a style, font or class wrapper.
-fn styled_node(out: &mut String, styled: &Styled) {
+fn styled_node(out: &mut String, styled: &Styled, report: &mut Report, path: &Path) {
+    if styled.size.is_some() {
+        report.lose(
+            path.to_string(),
+            "Styled.size",
+            "MathML keeps no size adjustment on a subtree",
+        );
+    }
+    if styled.nudge.is_some() {
+        report.lose(
+            path.to_string(),
+            "Styled.nudge",
+            "MathML has no positional offset on a subtree",
+        );
+    }
+    if matches!(
+        styled.style,
+        Some(MathStyle::Symbol | MathStyle::SubSymbol | MathStyle::User1 | MathStyle::User2)
+    ) {
+        report.lose(
+            path.to_string(),
+            "Styled.style",
+            "MathML has no spelling for a symbol or user size class, so the subtree writes at full size",
+        );
+    }
+    if styled
+        .font
+        .is_some_and(|font| font_marker(font).is_none() && variant_of(font).is_none())
+    {
+        report.lose(
+            path.to_string(),
+            "Styled.font",
+            "MathML has no mathvariant or marker for this face, so the subtree keeps the inherited face",
+        );
+    }
     let mut marker_tokens: Vec<&str> = Vec::new();
     if let Some(marker) = styled.font.and_then(font_marker) {
         marker_tokens.push(marker);
@@ -402,6 +479,8 @@ fn styled_node(out: &mut String, styled: &Styled) {
         // Sizes MathML cannot spell, and sizes recorded in points, write at full size.
         Some(MathStyle::Symbol | MathStyle::SubSymbol | MathStyle::User1 | MathStyle::User2)
         | None => {}
+        // A size class a later version adds writes at full size.
+        Some(_) => {}
     }
     if let Some(variant) = styled.font.and_then(variant_of) {
         attrs.push(("mathvariant", variant));
@@ -410,7 +489,7 @@ fn styled_node(out: &mut String, styled: &Styled) {
         attrs.push(("class", markers.as_str()));
     }
     open(out, "m:mstyle", &attrs);
-    node(out, &styled.body);
+    node(out, &styled.body, report, &path.child(0));
     close(out, "m:mstyle");
 }
 

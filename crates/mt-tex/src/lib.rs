@@ -6,7 +6,7 @@
 //!
 //! let math = parse("\\frac{a}{b}").unwrap();
 //! assert!(matches!(math.body.slot(0), Some(Node::Frac(_))));
-//! assert_eq!(to_latex(&math), "\\frac{a}{b}");
+//! assert_eq!(to_latex(&math).value, "\\frac{a}{b}");
 //! ```
 
 mod latex;
@@ -17,7 +17,7 @@ mod tests;
 
 pub use parse::{ParseError, parse};
 
-use mt_core::{Math, MathStyle, Node};
+use mt_core::{Math, MathStyle, Node, Written};
 
 /// The function names the LaTeX writer recognises as named operators, in table order.
 ///
@@ -31,18 +31,15 @@ pub fn named_operators() -> impl Iterator<Item = &'static str> {
 /// Serialise a whole equation to LaTeX.
 ///
 /// Equations that are not at full size are wrapped in `$...$`; full size equations are emitted
-/// bare, matching how [`parse`] strips those wrappers.
-pub fn to_latex(math: &Math) -> String {
-    let fragment = to_latex_fragment(&math.body);
-    if math.style == MathStyle::Full {
-        fragment
-    } else {
-        format!("${fragment}$")
-    }
+/// bare, matching how [`parse`] strips those wrappers. The report names what the output does not
+/// carry, such as a recorded size or a positional offset on a subtree.
+pub fn to_latex(math: &Math) -> Written<String> {
+    let written = to_latex_fragment(&math.body);
+    wrap(written, math.style)
 }
 
 /// Serialise a single node to a LaTeX fragment.
-pub fn to_latex_fragment(node: &Node) -> String {
+pub fn to_latex_fragment(node: &Node) -> Written<String> {
     latex::render_to_string(node, latex::Flavor::Dialect)
 }
 
@@ -52,16 +49,22 @@ pub fn to_latex_fragment(node: &Node) -> String {
 /// this output drops faces with no standard macro, restores script letters stored in MathType's
 /// private use area, writes fractions and piles in their standard forms, and promotes set
 /// operators with scripts to the large operator. The wrapping rule matches [`to_latex`].
-pub fn to_latex_standard(math: &Math) -> String {
-    let fragment = to_latex_standard_fragment(&math.body);
-    if math.style == MathStyle::Full {
-        fragment
-    } else {
-        format!("${fragment}$")
-    }
+pub fn to_latex_standard(math: &Math) -> Written<String> {
+    let written = to_latex_standard_fragment(&math.body);
+    wrap(written, math.style)
 }
 
 /// Serialise a single node to a standard LaTeX fragment.
-pub fn to_latex_standard_fragment(node: &Node) -> String {
+pub fn to_latex_standard_fragment(node: &Node) -> Written<String> {
     latex::render_to_string(node, latex::Flavor::Standard)
+}
+
+/// Wrap a fragment in `$...$` unless the equation is at full size.
+fn wrap(written: Written<String>, style: MathStyle) -> Written<String> {
+    let value = if style == MathStyle::Full {
+        written.value
+    } else {
+        format!("${}$", written.value)
+    };
+    Written::new(value, written.report)
 }

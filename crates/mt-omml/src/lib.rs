@@ -93,6 +93,7 @@ pub const NAMESPACE: &str = "http://schemas.openxmlformats.org/officeDocument/20
 
 /// Why an OMML document could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ParseError {
     /// The document is not well-formed XML, or a reference or text node could not be decoded.
     Xml(String),
@@ -143,6 +144,23 @@ impl std::fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
+impl mt_core::ConvertError for ParseError {
+    fn kind(&self) -> &'static str {
+        match self {
+            ParseError::Xml(_) => "omml-xml",
+            ParseError::Root(_) => "omml-root",
+            ParseError::UnknownElement(_) => "omml-unknown-element",
+            ParseError::Structure(_) => "omml-structure",
+            ParseError::Nesting => "omml-nesting",
+            ParseError::InvalidAttribute { .. } => "omml-invalid-attribute",
+        }
+    }
+
+    fn position(&self) -> Option<usize> {
+        None
+    }
+}
+
 /// Atom class Office Math does not record and therefore infers from the character, by the markup
 /// convention MathML uses as well.
 pub(crate) fn class_of(ch: char) -> Class {
@@ -187,6 +205,8 @@ pub(crate) fn accent_char(kind: AccentKind) -> char {
         // overbar stand in for them, and both read back as the kind their character names.
         AccentKind::CrossStrike => '\u{0338}',
         AccentKind::JointStatus => '\u{00AF}',
+        // A shape a later version adds is written as the plain hat.
+        _ => '^',
     }
 }
 
@@ -299,6 +319,8 @@ pub(crate) fn space_text(space: Space) -> &'static str {
         Space::NegativeThin => "\u{200B}",
         Space::NegativeMedium => "\u{200B}\u{200B}",
         Space::NegativeThick => "\u{200B}\u{200B}\u{200B}",
+        // A width a later version adds is written as no space.
+        _ => "",
     }
 }
 
@@ -356,6 +378,8 @@ pub(crate) fn font_properties(font: Font) -> (&'static str, &'static str) {
         | Font::EuclidSymbolBoldItalic
         | Font::EuclidExtra
         | Font::EuclidExtraBold => ("roman", "p"),
+        // A face a later version adds is written as plain roman.
+        _ => ("roman", "p"),
     }
 }
 
@@ -448,6 +472,8 @@ pub(crate) fn side_name(side: Side) -> &'static str {
         Side::Right => "right",
         // Office Math justifies a column left, centred or right only.
         Side::AtRelation | Side::AtDecimal => "center",
+        // An alignment a later version adds writes as centred.
+        _ => "center",
     }
 }
 
@@ -457,6 +483,8 @@ pub(crate) fn base_jc_name(align: VerticalAlign) -> &'static str {
         VerticalAlign::Top => "top",
         VerticalAlign::Bottom => "bottom",
         VerticalAlign::Center | VerticalAlign::Centered | VerticalAlign::Axis => "center",
+        // An alignment a later version adds writes as centred.
+        _ => "center",
     }
 }
 

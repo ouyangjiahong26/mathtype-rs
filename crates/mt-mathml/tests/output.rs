@@ -2,9 +2,14 @@
 
 use mt_core::{
     Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Math, MathStyle, Matrix, Node,
-    Scripts, Sqrt, TextRun,
+    Scripts, Sqrt, Styled, TextRun,
 };
-use mt_mathml::{parse, write};
+use mt_mathml::parse;
+
+// The writer carries a loss report; these fixtures assert the markup alone.
+fn write(math: &Math) -> String {
+    mt_mathml::write(math).into_value()
+}
 
 /// An expression using most of the tree.
 fn sample() -> Math {
@@ -63,34 +68,18 @@ fn a_class_mathml_would_not_infer_from_the_character_is_marked() {
 
 #[test]
 fn the_display_attribute_follows_the_placement_flag() {
-    let block = write(&Math {
-        body: Node::variable('x'),
-        style: MathStyle::Full,
-        inline: false,
-    });
+    let block = write(&Math::new(Node::variable('x')));
     assert!(block.contains("display=\"block\""), "{block}");
-    let inline = write(&Math {
-        body: Node::variable('x'),
-        style: MathStyle::Full,
-        inline: true,
-    });
+    let inline = write(&Math::new(Node::variable('x')).with_inline(true));
     assert!(inline.contains("display=\"inline\""), "{inline}");
-    let script = write(&Math {
-        body: Node::variable('x'),
-        style: MathStyle::Script,
-        inline: false,
-    });
+    let script = write(&Math::new(Node::variable('x')).with_style(MathStyle::Script));
     assert!(script.contains("display=\"block\""), "{script}");
     assert!(script.contains("<m:mstyle scriptlevel=\"1\">"), "{script}");
 }
 
 #[test]
 fn text_size_is_written_apart_from_the_placement() {
-    let text = write(&Math {
-        body: Node::variable('x'),
-        style: MathStyle::Text,
-        inline: false,
-    });
+    let text = write(&Math::new(Node::variable('x')).with_style(MathStyle::Text));
     assert!(text.contains("display=\"block\""), "{text}");
     assert!(
         text.contains("<m:mstyle scriptlevel=\"0\" displaystyle=\"false\">"),
@@ -164,12 +153,7 @@ fn every_face_produces_a_mathvariant_or_a_marker() {
 #[test]
 fn an_indexed_root_writes_its_base_before_its_index() {
     let radicand = Node::variable('x');
-    let index = Node::Char(Char {
-        style_ref: None,
-        ch: '3',
-        class: Class::Ord,
-        font: Font::Upright,
-    });
+    let index = Node::Char(Char::new('3', Class::Ord, Font::Upright));
     let document = write(&Math::new(Node::Sqrt(Box::new(Sqrt::nth(
         index.clone(),
         radicand.clone(),
@@ -192,11 +176,11 @@ fn writing_is_idempotent() {
     let twice = write(&parse(&once).unwrap());
     assert_eq!(once, twice);
 
-    let styled = write(&Math {
-        body: sample().body,
-        style: MathStyle::ScriptScript,
-        inline: true,
-    });
+    let styled = write(
+        &Math::new(sample().body)
+            .with_style(MathStyle::ScriptScript)
+            .with_inline(true),
+    );
     assert_eq!(styled, write(&parse(&styled).unwrap()));
 }
 
@@ -208,14 +192,9 @@ fn a_size_class_mathml_cannot_spell_writes_at_full_size() {
         MathStyle::User1,
         MathStyle::User2,
     ] {
-        let math = Math::new(Node::Styled(Box::new(mt_core::Styled {
-            nudge: None,
-            size: None,
-            body: Node::variable('x'),
-            style: Some(style),
-            font: None,
-            class: None,
-        })));
+        let math = Math::new(Node::Styled(Box::new(
+            mt_core::Styled::new(Node::variable('x')).with_style(style),
+        )));
         let output = write(&math);
         assert!(output.contains('x'), "{style:?}: {output}");
         assert!(
@@ -273,4 +252,63 @@ fn a_relation_or_decimal_column_writes_a_centred_column() {
         };
         assert_eq!(matrix.align, Side::Center, "{align:?} falls back to centre");
     }
+}
+
+// ------------------------------------------------------------------------ loss reporting
+
+#[test]
+fn mathml_reports_the_fields_it_cannot_carry() {
+    use mt_core::{LineStyle, Nudge, Size, VerticalAlign};
+
+    let styled = Node::Styled(Box::new(
+        Styled::new(Node::variable('x'))
+            .with_class(Class::Inner)
+            .with_size(Size::delta(2.0))
+            .with_nudge(Nudge::new(1, 2)),
+    ));
+    let fence = Node::Fence(Box::new(
+        Fence::new(Delim::Paren, Delim::Paren, Node::variable('y'))
+            .with_align(FenceAlign::Contents),
+    ));
+    let mut table = Matrix::new(vec![vec![Node::variable('a')]]);
+    table.line_spacings = vec![Some(14.0)];
+    table.cell_align = VerticalAlign::Top;
+    table.row_lines = vec![LineStyle::Solid, LineStyle::None];
+    let table = Node::Matrix(Box::new(table));
+
+    let written = mt_mathml::write(&Math::new(Node::row([styled, fence, table])));
+    let losses: Vec<(&str, &str)> = written
+        .report
+        .losses
+        .iter()
+        .map(|loss| (loss.field, loss.path.as_str()))
+        .collect();
+    for (field, path) in [
+        ("Styled.size", "0"),
+        ("Styled.nudge", "0"),
+        ("Fence.align", "1"),
+        ("Matrix.line_spacings", "2"),
+        ("Matrix.cell_align", "2"),
+    ] {
+        assert!(
+            losses.contains(&(field, path)),
+            "missing loss {field} at {path}: {losses:?}"
+        );
+    }
+    assert!(
+        !losses.iter().any(|(field, _)| *field == "Matrix.row_lines"),
+        "row lines are written: {losses:?}"
+    );
+    // A wrapper's class is carried in the `class` attribute, so it is not a loss.
+    assert!(
+        !losses.iter().any(|(field, _)| *field == "Styled.class"),
+        "the class marker is written: {losses:?}"
+    );
+}
+
+#[test]
+fn a_lossless_equation_reports_no_losses() {
+    let math = parse("<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>").unwrap();
+    let written = mt_mathml::write(&math);
+    assert!(written.report.is_empty(), "{:?}", written.report.losses);
 }

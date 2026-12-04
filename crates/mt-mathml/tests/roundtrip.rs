@@ -5,7 +5,12 @@ use mt_core::{
     LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled,
     TextRun,
 };
-use mt_mathml::{parse, write};
+use mt_mathml::parse;
+
+// The writer carries a loss report; these fixtures assert the markup alone.
+fn write(math: &Math) -> String {
+    mt_mathml::write(math).into_value()
+}
 
 fn variable(ch: char) -> Node {
     Node::variable(ch)
@@ -16,12 +21,7 @@ fn symbol(ch: char, class: Class) -> Node {
 }
 
 fn face(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(Char {
-        ch,
-        class,
-        font,
-        style_ref: None,
-    })
+    Node::Char(Char::new(ch, class, font))
 }
 
 fn digit(ch: char) -> Node {
@@ -399,14 +399,7 @@ fn styles_round_trip_inside_a_row() {
     ] {
         round_trip(&Math::new(row([
             variable('a'),
-            Node::Styled(Box::new(Styled {
-                nudge: None,
-                size: None,
-                body: variable('x'),
-                style: Some(style),
-                font: None,
-                class: None,
-            })),
+            Node::Styled(Box::new(Styled::new(variable('x')).with_style(style))),
         ])));
     }
     for font in [
@@ -418,27 +411,16 @@ fn styles_round_trip_inside_a_row() {
     ] {
         round_trip(&Math::new(row([
             variable('a'),
-            Node::Styled(Box::new(Styled {
-                nudge: None,
-                size: None,
-                body: variable('x'),
-                style: None,
-                font,
-                class: None,
+            Node::Styled(Box::new(match font {
+                Some(font) => Styled::new(variable('x')).with_font(font),
+                None => Styled::new(variable('x')),
             })),
         ])));
     }
     for class in [Class::Ord, Class::Op, Class::Bin, Class::Rel, Class::Inner] {
         round_trip(&Math::new(row([
             variable('a'),
-            Node::Styled(Box::new(Styled {
-                nudge: None,
-                size: None,
-                body: variable('x'),
-                style: None,
-                font: None,
-                class: Some(class),
-            })),
+            Node::Styled(Box::new(Styled::new(variable('x')).with_class(class))),
         ])));
     }
 }
@@ -447,14 +429,7 @@ fn styles_round_trip_inside_a_row() {
 fn a_bare_style_wrapper_round_trips() {
     round_trip(&Math::new(row([
         variable('a'),
-        Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: variable('x'),
-            style: None,
-            font: None,
-            class: None,
-        })),
+        Node::Styled(Box::new(Styled::new(variable('x')))),
     ])));
 }
 
@@ -490,11 +465,11 @@ fn the_equation_style_round_trips() {
         MathStyle::ScriptScript,
     ] {
         for inline in [false, true] {
-            round_trip(&Math {
-                body: row([variable('a'), symbol('=', Class::Rel), variable('b')]),
-                style,
-                inline,
-            });
+            round_trip(
+                &Math::new(row([variable('a'), symbol('=', Class::Rel), variable('b')]))
+                    .with_style(style)
+                    .with_inline(inline),
+            );
         }
     }
 }

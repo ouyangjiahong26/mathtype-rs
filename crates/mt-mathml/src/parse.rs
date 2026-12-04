@@ -33,39 +33,25 @@ pub fn parse(xml: &str) -> Result<Math, ParseError> {
 fn lift_style(body: Node, inline: bool) -> Math {
     match body {
         Node::Styled(styled) => {
-            let Styled {
-                size,
-                body,
-                style: inner,
-                font,
-                class,
-                nudge,
-            } = *styled;
-            match (inner, font, class, size, nudge) {
-                (Some(preset), None, None, None, None) => Math {
-                    body,
-                    style: preset,
-                    inline,
-                },
-                (inner, font, class, size, nudge) => Math {
-                    body: Node::Styled(Box::new(Styled {
-                        size,
-                        body,
-                        style: inner,
-                        font,
-                        class,
-                        nudge,
-                    })),
-                    style: MathStyle::Full,
-                    inline,
-                },
+            let styled = *styled;
+            match (
+                styled.style,
+                styled.font,
+                styled.class,
+                styled.size,
+                styled.nudge,
+            ) {
+                (Some(preset), None, None, None, None) => Math::new(styled.body)
+                    .with_style(preset)
+                    .with_inline(inline),
+                _ => Math::new(Node::Styled(Box::new(styled)))
+                    .with_style(MathStyle::Full)
+                    .with_inline(inline),
             }
         }
-        other => Math {
-            body: other,
-            style: MathStyle::Full,
-            inline,
-        },
+        other => Math::new(other)
+            .with_style(MathStyle::Full)
+            .with_inline(inline),
     }
 }
 
@@ -178,23 +164,11 @@ fn node_of(e: &Elem) -> Result<Node, ParseError> {
         "mfenced" => fenced(e),
         "mtable" => Ok(Node::Matrix(Box::new(table(e)?))),
         "mstyle" => style(e),
-        "mphantom" | "mpadded" => Ok(Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: slot(e)?,
-            style: None,
-            font: None,
-            class: None,
-        }))),
+        "mphantom" | "mpadded" => Ok(Node::Styled(Box::new(Styled::new(slot(e)?)))),
         // An enclosure is an inner atom for spacing purposes; the drawn shape has no field.
-        "menclose" => Ok(Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: slot(e)?,
-            style: None,
-            font: None,
-            class: Some(Class::Inner),
-        }))),
+        "menclose" => Ok(Node::Styled(Box::new(
+            Styled::new(slot(e)?).with_class(Class::Inner),
+        ))),
         "malignmark" => Ok(Node::Align),
         "merror" => Ok(Node::Error(e.text())),
         other => Err(ParseError::UnknownElement(other.to_owned())),
@@ -212,12 +186,11 @@ fn identifier(e: &Elem) -> Result<Node, ParseError> {
             } else {
                 Font::Upright
             };
-            Ok(Node::Char(Char {
-                style_ref: None,
+            Ok(Node::Char(Char::new(
                 ch,
-                class: class_attribute(e).unwrap_or(Class::Ord),
-                font: font_of(e, default)?,
-            }))
+                class_attribute(e).unwrap_or(Class::Ord),
+                font_of(e, default)?,
+            )))
         }
         _ => Ok(text_node(text, font_of(e, Font::Upright)?)),
     }
@@ -230,23 +203,11 @@ fn number(e: &Elem) -> Result<Node, ParseError> {
     let chars: Vec<char> = text.chars().collect();
     Ok(match chars.as_slice() {
         [] => text_node(text, font),
-        [ch] => Node::Char(Char {
-            style_ref: None,
-            ch: *ch,
-            class: Class::Ord,
-            font,
-        }),
+        [ch] => Node::Char(Char::new(*ch, Class::Ord, font)),
         _ => Node::Row(
             chars
                 .into_iter()
-                .map(|ch| {
-                    Node::Char(Char {
-                        style_ref: None,
-                        ch,
-                        class: Class::Ord,
-                        font,
-                    })
-                })
+                .map(|ch| Node::Char(Char::new(ch, Class::Ord, font)))
                 .collect(),
         ),
     })
@@ -271,12 +232,7 @@ fn operator(e: &Elem) -> Result<Node, ParseError> {
             if let Some(marked) = class_attribute(e) {
                 class = marked;
             }
-            Ok(Node::Char(Char {
-                style_ref: None,
-                ch: *ch,
-                class,
-                font,
-            }))
+            Ok(Node::Char(Char::new(*ch, class, font)))
         }
         _ => Ok(text_node(text, font)),
     }
@@ -666,14 +622,11 @@ fn style(e: &Elem) -> Result<Node, ParseError> {
             Some(font_of_variant(value).ok_or_else(|| invalid(e, "mathvariant", value))?)
         }
     };
-    Ok(Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body,
-        style,
-        font,
-        class: class_attribute(e),
-    })))
+    let mut styled = Styled::new(body);
+    styled.style = style;
+    styled.font = font;
+    styled.class = class_attribute(e);
+    Ok(Node::Styled(Box::new(styled)))
 }
 
 /// The size preset `scriptlevel` and `displaystyle` name.

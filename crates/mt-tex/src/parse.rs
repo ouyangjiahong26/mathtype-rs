@@ -13,11 +13,32 @@ use crate::symbols;
 
 /// Error produced when the input is not valid LaTeX math.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ParseError {
     /// Human readable description of the problem.
     pub message: String,
     /// Byte offset into the original input where the problem was detected.
     pub offset: usize,
+}
+
+impl ParseError {
+    /// An error described by `message` at byte `offset`.
+    pub fn new(message: impl Into<String>, offset: usize) -> Self {
+        Self {
+            message: message.into(),
+            offset,
+        }
+    }
+
+    /// Human readable description of the problem.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// Byte offset into the original input where the problem was detected.
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
 }
 
 impl std::fmt::Display for ParseError {
@@ -27,6 +48,16 @@ impl std::fmt::Display for ParseError {
 }
 
 impl std::error::Error for ParseError {}
+
+impl mt_core::ConvertError for ParseError {
+    fn kind(&self) -> &'static str {
+        "latex-parse"
+    }
+
+    fn position(&self) -> Option<usize> {
+        Some(self.offset)
+    }
+}
 
 /// Parse a LaTeX math expression.
 ///

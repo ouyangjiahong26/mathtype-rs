@@ -1,9 +1,19 @@
 //! Output fixtures: namespace declarations and escaping in what the writers emit.
 
 use mt_core::{
-    Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Math, Node, Scripts, Sqrt, Styled,
+    Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Math, Matrix, Node, Scripts, Sqrt,
+    Styled,
 };
-use mt_omml::{parse, write, write_paragraph};
+use mt_omml::parse;
+
+// The writers carry a loss report; these fixtures assert the markup alone.
+fn write(math: &Math) -> String {
+    mt_omml::write(math).into_value()
+}
+
+fn write_paragraph(math: &Math, align: Option<&str>) -> String {
+    mt_omml::write_paragraph(math, align).into_value()
+}
 
 /// An expression using most of the tree.
 fn sample() -> Math {
@@ -154,12 +164,7 @@ fn every_face_produces_run_properties() {
             "<m:rPr><m:scr m:val=\"monospace\"/><m:sty m:val=\"p\"/></m:rPr>",
         ),
     ] {
-        let document = write(&Math::new(Node::Char(Char {
-            style_ref: None,
-            ch: 'R',
-            class: Class::Ord,
-            font,
-        })));
+        let document = write(&Math::new(Node::Char(Char::new('R', Class::Ord, font))));
         assert!(document.contains(expected), "{font:?} in {document}");
     }
     // Literal text is marked as normal text so that it does not read back as a variable.
@@ -176,14 +181,9 @@ fn every_face_produces_run_properties() {
 
 #[test]
 fn an_upright_wrapper_marks_its_variables_upright() {
-    let equation = Math::new(Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: Node::row([Node::variable('x')]),
-        style: None,
-        font: Some(Font::Upright),
-        class: None,
-    })));
+    let equation = Math::new(Node::Styled(Box::new(
+        Styled::new(Node::row([Node::variable('x')])).with_font(Font::Upright),
+    )));
     let document = write(&equation);
     assert!(
         document.contains("<m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>x</m:t></m:r>"),
@@ -193,19 +193,15 @@ fn an_upright_wrapper_marks_its_variables_upright() {
 
 #[test]
 fn an_upright_wrapper_marks_the_letters_of_its_templates_upright() {
-    let equation = Math::new(Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: Node::Frac(Box::new(Frac {
+    let equation = Math::new(Node::Styled(Box::new(
+        Styled::new(Node::Frac(Box::new(Frac {
             num: Node::variable('a'),
             den: Node::variable('b'),
             kind: FracKind::Bar,
             small: false,
-        })),
-        style: None,
-        font: Some(Font::Upright),
-        class: None,
-    })));
+        })))
+        .with_font(Font::Upright),
+    )));
     let document = write(&equation);
     for letter in ['a', 'b'] {
         let run = format!("<m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>{letter}</m:t></m:r>");
@@ -215,21 +211,12 @@ fn an_upright_wrapper_marks_the_letters_of_its_templates_upright() {
 
 #[test]
 fn an_inner_face_wrapper_stops_the_upright_marking() {
-    let equation = Math::new(Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: Node::variable('x'),
-            style: None,
-            font: Some(Font::Bold),
-            class: None,
-        })),
-        style: None,
-        font: Some(Font::Upright),
-        class: None,
-    })));
+    let equation = Math::new(Node::Styled(Box::new(
+        Styled::new(Node::Styled(Box::new(
+            Styled::new(Node::variable('x')).with_font(Font::Bold),
+        )))
+        .with_font(Font::Upright),
+    )));
     let document = write(&equation);
     assert!(document.contains("<m:r><m:t>x</m:t></m:r>"), "{document}");
     assert!(!document.contains("m:sty m:val=\"p\""), "{document}");
@@ -238,14 +225,9 @@ fn an_inner_face_wrapper_stops_the_upright_marking() {
 #[test]
 fn a_wrapper_for_another_face_keeps_its_variables_as_written() {
     for font in [Font::Italic, Font::Bold] {
-        let document = write(&Math::new(Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: Node::variable('x'),
-            style: None,
-            font: Some(font),
-            class: None,
-        }))));
+        let document = write(&Math::new(Node::Styled(Box::new(
+            Styled::new(Node::variable('x')).with_font(font),
+        ))));
         assert!(
             document.contains("<m:r><m:t>x</m:t></m:r>"),
             "{font:?}: {document}"
@@ -346,4 +328,60 @@ fn a_table_carries_its_vertical_alignment_where_office_math_spells_it() {
         assert_eq!(matrix.stack_align, read_back, "{align:?}");
         assert_eq!(matrix.align, Side::Center);
     }
+}
+
+// ------------------------------------------------------------------------ loss reporting
+
+#[test]
+fn omml_reports_the_fields_it_cannot_carry() {
+    use mt_core::{LineStyle, Nudge, Size, VerticalAlign};
+
+    let styled = Node::Styled(Box::new(
+        Styled::new(Node::variable('x'))
+            .with_font(Font::Bold)
+            .with_class(Class::Bin)
+            .with_size(Size::delta(2.0))
+            .with_nudge(Nudge::new(1, 2)),
+    ));
+    let fence = Node::Fence(Box::new(
+        Fence::new(Delim::Paren, Delim::Paren, Node::variable('y'))
+            .with_align(FenceAlign::Contents),
+    ));
+    let mut table = Matrix::new(vec![vec![Node::variable('a')]]);
+    table.row_lines = vec![LineStyle::Solid, LineStyle::None];
+    table.col_lines = vec![LineStyle::Dashed, LineStyle::None];
+    table.line_spacings = vec![Some(14.0)];
+    table.cell_align = VerticalAlign::Top;
+    let table = Node::Matrix(Box::new(table));
+
+    let written = mt_omml::write(&Math::new(Node::row([styled, fence, table])));
+    let losses: Vec<(&str, &str)> = written
+        .report
+        .losses
+        .iter()
+        .map(|loss| (loss.field, loss.path.as_str()))
+        .collect();
+    for (field, path) in [
+        ("Styled.font", "0"),
+        ("Styled.class", "0"),
+        ("Styled.size", "0"),
+        ("Styled.nudge", "0"),
+        ("Fence.align", "1"),
+        ("Matrix.row_lines", "2"),
+        ("Matrix.col_lines", "2"),
+        ("Matrix.line_spacings", "2"),
+        ("Matrix.cell_align", "2"),
+    ] {
+        assert!(
+            losses.contains(&(field, path)),
+            "missing loss {field} at {path}: {losses:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lossless_equation_reports_no_losses() {
+    let math = parse("<m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>").unwrap();
+    let written = mt_omml::write(&math);
+    assert!(written.report.is_empty(), "{:?}", written.report.losses);
 }

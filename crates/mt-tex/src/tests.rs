@@ -7,7 +7,24 @@ use mt_core::{
     VerticalAlign,
 };
 
-use crate::{parse, to_latex, to_latex_fragment, to_latex_standard};
+use crate::parse;
+
+// The writers now carry a loss report; these tests assert the written text alone.
+fn to_latex(math: &Math) -> String {
+    crate::to_latex(math).into_value()
+}
+
+fn to_latex_fragment(node: &Node) -> String {
+    crate::to_latex_fragment(node).into_value()
+}
+
+fn to_latex_standard(math: &Math) -> String {
+    crate::to_latex_standard(math).into_value()
+}
+
+fn to_latex_standard_fragment(node: &Node) -> String {
+    crate::to_latex_standard_fragment(node).into_value()
+}
 
 fn v(ch: char) -> Node {
     Node::variable(ch)
@@ -189,14 +206,9 @@ fn fraction_with_single_token_arguments() {
 fn dfrac_is_a_display_styled_fraction() {
     check(
         "\\dfrac{a}{b}",
-        ro(vec![Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: frac(v('a'), v('b'), FracKind::Bar),
-            style: Some(mt_core::MathStyle::Full),
-            font: None,
-            class: None,
-        }))]),
+        ro(vec![Node::Styled(Box::new(
+            Styled::new(frac(v('a'), v('b'), FracKind::Bar)).with_style(mt_core::MathStyle::Full),
+        ))]),
     );
 }
 
@@ -411,18 +423,15 @@ fn a_bar_accent_writes_on_the_side_it_is_drawn() {
         base: v('x'),
         under: false,
     })));
-    assert_eq!(crate::to_latex(&over), "\\bar {x}");
+    assert_eq!(to_latex(&over), "\\bar {x}");
     let under = Math::new(Node::Accent(Box::new(Accent {
         kind: AccentKind::Bar,
         base: v('x'),
         under: true,
     })));
-    assert_eq!(crate::to_latex(&under), "\\underline {x}");
+    assert_eq!(to_latex(&under), "\\underline {x}");
     // The long spelling reads as the same single bar and writes as the short one.
-    assert_eq!(
-        crate::to_latex(&parse("\\overline{x}").unwrap()),
-        "\\bar {x}"
-    );
+    assert_eq!(to_latex(&parse("\\overline{x}").unwrap()), "\\bar {x}");
 }
 
 #[test]
@@ -443,7 +452,7 @@ fn an_under_accent_without_a_macro_stacks_its_mark_below() {
             base: v('x'),
             under: true,
         })));
-        let latex = crate::to_latex(&under);
+        let latex = to_latex(&under);
         assert_eq!(latex, format!("\\underset {{{mark}}}{{x}}"), "{kind:?}");
         let read = parse(&latex).unwrap();
         let limits = match &read.body {
@@ -466,13 +475,13 @@ fn a_doubled_line_writes_as_the_single_line_macro_it_has() {
         base: v('x'),
         under: false,
     })));
-    assert_eq!(crate::to_latex(&over), "\\overline {x}");
+    assert_eq!(to_latex(&over), "\\overline {x}");
     let under = Math::new(Node::Accent(Box::new(Accent {
         kind: AccentKind::Line,
         base: v('x'),
         under: true,
     })));
-    assert_eq!(crate::to_latex(&under), "\\underline {x}");
+    assert_eq!(to_latex(&under), "\\underline {x}");
     // LaTeX has no macro for the doubled line, so both read back as the single bar.
     assert_eq!(
         parse("\\overline{x}").unwrap().body,
@@ -522,25 +531,15 @@ fn overset_and_underset_are_limits() {
 fn font_macros_style_the_body() {
     check(
         "\\mathbb{R}",
-        ro(vec![Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: v('R'),
-            style: None,
-            font: Some(Font::DoubleStruck),
-            class: None,
-        }))]),
+        ro(vec![Node::Styled(Box::new(
+            Styled::new(v('R')).with_font(Font::DoubleStruck),
+        ))]),
     );
     check(
         "\\mathbf{v}",
-        ro(vec![Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: v('v'),
-            style: None,
-            font: Some(Font::Bold),
-            class: None,
-        }))]),
+        ro(vec![Node::Styled(Box::new(
+            Styled::new(v('v')).with_font(Font::Bold),
+        ))]),
     );
 }
 
@@ -566,17 +565,13 @@ fn text_macro_produces_a_text_run() {
 fn operatorname_is_an_op_class_styled_node() {
     check(
         "\\operatorname{foo}",
-        ro(vec![Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: Node::Text(Box::new(TextRun {
+        ro(vec![Node::Styled(Box::new(
+            Styled::new(Node::Text(Box::new(TextRun {
                 text: "foo".to_owned(),
                 font: Font::Upright,
-            })),
-            style: None,
-            font: None,
-            class: Some(Class::Op),
-        }))]),
+            })))
+            .with_class(Class::Op),
+        ))]),
     );
 }
 
@@ -613,14 +608,14 @@ fn binomial_is_a_delimited_rule_less_fraction() {
 fn style_switch_wraps_the_row() {
     check(
         "\\displaystyle \\frac12",
-        ro(vec![Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: frac(sym('1', Class::Ord), sym('2', Class::Ord), FracKind::Bar),
-            style: Some(mt_core::MathStyle::Full),
-            font: None,
-            class: None,
-        }))]),
+        ro(vec![Node::Styled(Box::new(
+            Styled::new(frac(
+                sym('1', Class::Ord),
+                sym('2', Class::Ord),
+                FracKind::Bar,
+            ))
+            .with_style(mt_core::MathStyle::Full),
+        ))]),
     );
 }
 
@@ -977,14 +972,7 @@ fn every_face_with_a_control_word_round_trips() {
         Font::Extra,
     ];
     for font in faces {
-        let node = Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: v('A'),
-            style: None,
-            font: Some(font),
-            class: None,
-        }));
+        let node = Node::Styled(Box::new(Styled::new(v('A')).with_font(font)));
         assert_round_trips(node);
     }
 }
@@ -1038,14 +1026,7 @@ fn written_font(node: &Node) -> Option<Font> {
 
 #[test]
 fn bold_script_font_round_trips() {
-    let node = Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: v('g'),
-        style: None,
-        font: Some(Font::BoldScript),
-        class: None,
-    }));
+    let node = Node::Styled(Box::new(Styled::new(v('g')).with_font(Font::BoldScript)));
     assert_eq!(assert_round_trips(node), "\\mathbfcal{g}");
 }
 
@@ -1387,12 +1368,7 @@ fn forced_font_characters_keep_their_face() {
         Font::Monospace,
         Font::SansSerifItalic,
     ] {
-        let node = Node::Char(Char {
-            style_ref: None,
-            ch: 'a',
-            class: Class::Ord,
-            font,
-        });
+        let node = Node::Char(Char::new('a', Class::Ord, font));
         let latex = to_latex_fragment(&node);
         assert!(
             latex.starts_with('\\'),
@@ -1421,31 +1397,16 @@ fn fragment_has_font(node: Node, font: Font) -> bool {
 #[test]
 fn forced_class_characters_keep_their_class() {
     // What the MathML reader produces for `<mo class="mt-class-bin">x</mo>`.
-    let node = Node::Char(Char {
-        style_ref: None,
-        ch: 'x',
-        class: Class::Bin,
-        font: Font::Italic,
-    });
+    let node = Node::Char(Char::new('x', Class::Bin, Font::Italic));
     let latex = to_latex_fragment(&node);
     // `push_macro` writes a separating space after a control word; the parser skips it.
     assert_eq!(latex, "\\mathbin {x}");
     assert_eq!(
         body(&latex),
-        ro(vec![Node::Char(Char {
-            style_ref: None,
-            ch: 'x',
-            class: Class::Bin,
-            font: Font::Italic
-        })])
+        ro(vec![Node::Char(Char::new('x', Class::Bin, Font::Italic))])
     );
     // A forced class on a symbol written as a macro wraps the macro.
-    let node = Node::Char(Char {
-        style_ref: None,
-        ch: '→',
-        class: Class::Ord,
-        font: Font::Upright,
-    });
+    let node = Node::Char(Char::new('→', Class::Ord, Font::Upright));
     let latex = to_latex_fragment(&node);
     assert!(latex.starts_with("\\mathord"), "{latex}");
     assert_eq!(body(&latex), ro(vec![sym('→', Class::Ord)]));
@@ -1454,49 +1415,31 @@ fn forced_class_characters_keep_their_class() {
     // Class macros parse onto single characters and larger bodies alike.
     assert_eq!(
         body("\\mathrel{ab}"),
-        ro(vec![Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: ro(vec![v('a'), v('b')]),
-            style: None,
-            font: None,
-            class: Some(Class::Rel),
-        }))])
+        ro(vec![Node::Styled(Box::new(
+            Styled::new(ro(vec![v('a'), v('b')])).with_class(Class::Rel),
+        ))])
     );
 }
 
 #[test]
 fn styled_bodies_keep_their_class() {
     // `\mathbin{\mathbf{x}}`: the class macro must scope the font wrapper, not be dropped by it.
-    assert_round_trips(Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: v('x'),
-            style: None,
-            font: Some(Font::Bold),
-            class: None,
-        })),
-        style: None,
-        font: None,
-        class: Some(Class::Bin),
-    })));
+    assert_round_trips(Node::Styled(Box::new(
+        Styled::new(Node::Styled(Box::new(
+            Styled::new(v('x')).with_font(Font::Bold),
+        )))
+        .with_class(Class::Bin),
+    )));
     // `\mathbin{x^2}`: same for a template body.
-    assert_round_trips(Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: Node::Scripts(Box::new(Scripts {
+    assert_round_trips(Node::Styled(Box::new(
+        Styled::new(Node::Scripts(Box::new(Scripts {
             base: v('x'),
             sub: None,
             sup: Some(sym('2', Class::Ord)),
             precedes: false,
-        })),
-        style: None,
-        font: None,
-        class: Some(Class::Bin),
-    })));
+        })))
+        .with_class(Class::Bin),
+    )));
 }
 
 // ------------------------------------------------------------------ lossy output spells parseably
@@ -1538,14 +1481,12 @@ fn error_nodes_write_escaped_text() {
 
 #[test]
 fn standard_output_unwraps_symbol_faces() {
-    use crate::to_latex_standard;
     let math = parse("\\mathsymbol{\\delta}+\\mathextra{\\ell}").unwrap();
     assert_eq!(to_latex_standard(&math), "\\delta +\\ell ");
 }
 
 #[test]
 fn standard_maps_private_use_script_letters() {
-    use crate::to_latex_standard_fragment;
     for (glyph, expected) in [
         ('\u{f102}', "\\mathcal{C}"),
         ('\u{f113}', "\\mathcal{T}"),
@@ -1553,19 +1494,13 @@ fn standard_maps_private_use_script_letters() {
         ('\u{f103}', "\\mathcal{D}"),
         ('\u{f11a}', "\\mathcal{a}"),
     ] {
-        let node = Node::Char(Char {
-            style_ref: None,
-            ch: glyph,
-            class: Class::Ord,
-            font: Font::Upright,
-        });
+        let node = Node::Char(Char::new(glyph, Class::Ord, Font::Upright));
         assert_eq!(to_latex_standard_fragment(&node), expected, "{glyph:?}");
     }
 }
 
 #[test]
 fn standard_writes_omicron_as_the_latin_letter() {
-    use crate::to_latex_standard;
     let math = parse("\\omicron").unwrap();
     assert_eq!(to_latex(&math), "\\omicron ");
     assert_eq!(to_latex_standard(&math), "o");
@@ -1582,7 +1517,6 @@ fn standard_writes_coloneqq_as_the_colon_and_equals() {
 
 #[test]
 fn standard_writes_slashed_fractions_inline() {
-    use crate::to_latex_standard;
     let no_bar = parse("\\genfrac{}{}{}{}{T}{2}").unwrap();
     assert_eq!(to_latex_standard(&no_bar), "T/2");
 
@@ -1601,7 +1535,6 @@ fn standard_writes_slashed_fractions_inline() {
 
 #[test]
 fn standard_piles_use_an_environment_that_accepts_every_cell() {
-    use crate::to_latex_standard;
     let multi = parse("\\begin{gathered} a & b \\\\ c & d \\end{gathered}").unwrap();
     let latex = to_latex_standard(&multi);
     assert!(latex.starts_with("\\begin{matrix}"), "{latex}");
@@ -1626,7 +1559,6 @@ fn standard_piles_use_an_environment_that_accepts_every_cell() {
 
 #[test]
 fn standard_promotes_scripted_set_operators() {
-    use crate::to_latex_standard;
     let union = parse("\\cup _{c\\in J}").unwrap();
     assert_eq!(to_latex_standard(&union), "\\bigcup_{c\\in J}");
 
@@ -1921,19 +1853,17 @@ fn standard_samples() -> Vec<Math> {
     .iter()
     .map(|input| parse(input).unwrap())
     .collect();
-    samples.push(Math::new(Node::Char(Char {
-        style_ref: None,
-        ch: '\u{f102}',
-        class: Class::Ord,
-        font: Font::Upright,
-    })));
+    samples.push(Math::new(Node::Char(Char::new(
+        '\u{f102}',
+        Class::Ord,
+        Font::Upright,
+    ))));
     samples.push(Math::new(frac(v('a'), v('b'), FracKind::Slash)));
-    samples.push(Math::new(Node::Char(Char {
-        style_ref: None,
-        ch: '∑',
-        class: Class::Op,
-        font: Font::Upright,
-    })));
+    samples.push(Math::new(Node::Char(Char::new(
+        '∑',
+        Class::Op,
+        Font::Upright,
+    ))));
     samples.push(Math::new(Node::Fence(Box::new(Fence {
         align: FenceAlign::default(),
         open: Delim::Custom('°'),
@@ -1984,21 +1914,15 @@ fn standard_samples() -> Vec<Math> {
         Font::Symbol,
         Font::Extra,
     ] {
-        samples.push(Math::new(Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: v('A'),
-            style: None,
-            font: Some(font),
-            class: None,
-        }))));
+        samples.push(Math::new(Node::Styled(Box::new(
+            Styled::new(v('A')).with_font(font),
+        ))));
     }
     samples
 }
 
 #[test]
 fn standard_output_only_writes_known_macros() {
-    use crate::to_latex_standard;
     for math in standard_samples() {
         let latex = to_latex_standard(&math);
         for name in macros_in(&latex) {
@@ -2016,7 +1940,6 @@ fn standard_output_only_writes_known_macros() {
 #[test]
 #[ignore = "requires pdflatex"]
 fn standard_output_compiles_with_amsmath() {
-    use crate::to_latex_standard;
     let mut lines = String::new();
     for math in standard_samples() {
         lines.push_str(&to_latex_standard(&math));
@@ -2063,19 +1986,12 @@ fn standard_output_compiles_with_amsmath() {
 
 #[test]
 fn standard_writes_bare_large_operators_as_macros() {
-    use crate::to_latex_standard_fragment;
-    let node = Node::Char(Char {
-        style_ref: None,
-        ch: '∑',
-        class: Class::Op,
-        font: Font::Upright,
-    });
+    let node = Node::Char(Char::new('∑', Class::Op, Font::Upright));
     assert_eq!(to_latex_standard_fragment(&node), "\\sum ");
 }
 
 #[test]
 fn standard_writes_fences_without_stretchy_delimiters_when_it_must() {
-    use crate::to_latex_standard;
     let arrow = parse("\\left→x\\right→").unwrap();
     assert_eq!(to_latex_standard(&arrow), "\\rightarrow x\\rightarrow ");
 
@@ -2166,30 +2082,20 @@ fn brace_labels_write_back_as_the_brace_script() {
 
 #[test]
 fn a_size_class_latex_cannot_spell_writes_at_full_size() {
-    let styled = mt_core::Node::Styled(Box::new(mt_core::Styled {
-        nudge: None,
-        size: None,
-        body: mt_core::Node::variable('x'),
-        style: Some(mt_core::MathStyle::Symbol),
-        font: None,
-        class: None,
-    }));
-    let latex = crate::to_latex(&mt_core::Math::new(styled.clone()));
+    let styled = mt_core::Node::Styled(Box::new(
+        mt_core::Styled::new(mt_core::Node::variable('x')).with_style(mt_core::MathStyle::Symbol),
+    ));
+    let latex = to_latex(&mt_core::Math::new(styled.clone()));
     assert!(latex.contains("\\displaystyle"), "{latex}");
     for style in [
         mt_core::MathStyle::SubSymbol,
         mt_core::MathStyle::User1,
         mt_core::MathStyle::User2,
     ] {
-        let node = mt_core::Node::Styled(Box::new(mt_core::Styled {
-            nudge: None,
-            size: None,
-            body: mt_core::Node::variable('x'),
-            style: Some(style),
-            font: None,
-            class: None,
-        }));
-        let latex = crate::to_latex(&mt_core::Math::new(node));
+        let node = mt_core::Node::Styled(Box::new(
+            mt_core::Styled::new(mt_core::Node::variable('x')).with_style(style),
+        ));
+        let latex = to_latex(&mt_core::Math::new(node));
         assert!(latex.contains("\\displaystyle"), "{style:?}: {latex}");
         assert!(!latex.contains("\\scriptstyle"), "{style:?}: {latex}");
     }
@@ -2248,4 +2154,59 @@ fn labeled_arrows_round_trip_through_the_dialect() {
             under: Some(v('l')),
         })));
     }
+}
+
+// ------------------------------------------------------------------------ loss reporting
+
+#[test]
+fn latex_reports_the_style_fields_and_table_properties_it_drops() {
+    use mt_core::{Nudge, Size};
+
+    let styled = Node::Styled(Box::new(
+        Styled::new(v('x'))
+            .with_size(Size::delta(2.0))
+            .with_nudge(Nudge::new(1, 2))
+            .with_class(Class::Inner),
+    ));
+    let fence = Node::Fence(Box::new(
+        Fence::new(Delim::Paren, Delim::Paren, v('y')).with_align(FenceAlign::Contents),
+    ));
+    let mut table = Matrix::new(vec![vec![v('a')]]);
+    table.row_lines = vec![LineStyle::Solid, LineStyle::None];
+    table.col_lines = vec![LineStyle::Dashed, LineStyle::None];
+    table.line_spacings = vec![Some(14.0)];
+    table.stack_align = VerticalAlign::Top;
+    table.cell_align = VerticalAlign::Bottom;
+    let table = Node::Matrix(Box::new(table));
+
+    let written = crate::to_latex_fragment(&Node::row([styled, fence, table]));
+    let losses: Vec<(&str, &str)> = written
+        .report
+        .losses
+        .iter()
+        .map(|loss| (loss.field, loss.path.as_str()))
+        .collect();
+    for (field, path) in [
+        ("Styled.size", "0"),
+        ("Styled.nudge", "0"),
+        ("Styled.class", "0"),
+        ("Fence.align", "1"),
+        ("Matrix.row_lines", "2"),
+        ("Matrix.col_lines", "2"),
+        ("Matrix.line_spacings", "2"),
+        ("Matrix.stack_align", "2"),
+        ("Matrix.cell_align", "2"),
+    ] {
+        assert!(
+            losses.contains(&(field, path)),
+            "missing loss {field} at {path}: {losses:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lossless_equation_reports_no_losses() {
+    let math = parse("\\frac{a}{b}+x").unwrap();
+    let written = crate::to_latex(&math);
+    assert!(written.report.is_empty(), "{:?}", written.report.losses);
 }
