@@ -9662,7 +9662,7 @@ mod tests {
             let size = fit_preview_size(&math, &metrics, cell.shrink(2.0), f64::from(line_target));
             let (ink_width, _) = preview_ink_at(&math, &metrics, size);
             assert!(
-                ink_width <= f64::from(cell.width() - 6.0),
+                ink_width <= f64::from(cell.width() - 8.0),
                 "矩阵预览超出格子：{:?}",
                 template
             );
