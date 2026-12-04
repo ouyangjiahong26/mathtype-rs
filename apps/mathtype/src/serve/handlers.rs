@@ -4,7 +4,10 @@
 //! socket. JSON answers are built by [`Json`], the one JSON writer, and error messages are
 //! plain-text replies, so a handler is a pure function from request to response.
 
+use std::path::PathBuf;
+
 use super::http::{Json, Reply, Request};
+use super::paths::PathError;
 use super::sessions;
 
 /// The first bytes of an OLE2 compound document, [MS-CFB] section 2.2. Word 97-2003 `.doc`
@@ -29,6 +32,43 @@ fn open_document(bytes: &[u8]) -> Result<mt_docx::Document, String> {
 /// GET /health — the add-ins' readiness probe.
 pub(crate) fn health(_request: Request) -> Reply {
     Reply::text(200, "ok")
+}
+
+/// POST /document/register?path= — name the document the following file-level commands work on.
+///
+/// The path is resolved once and kept for the rest of the bridge's life, so a document outside
+/// the home directory (a network share, say) is reachable without widening the allowed roots.
+pub(crate) fn register_document(request: Request) -> Reply {
+    let Some(path) = request.param("path") else {
+        return Reply::text(400, "?path= must name the current document");
+    };
+    match request.paths().register(&path) {
+        Ok(path) => Reply::json(
+            200,
+            Json::object()
+                .boolean("ok", true)
+                .string("path", &path.display().to_string()),
+        ),
+        Err(error) => path_error_reply(error),
+    }
+}
+
+/// Answer a refused `path` or `out`: an escape is forbidden, a malformed path is a bad request.
+fn path_error_reply(error: PathError) -> Reply {
+    match error {
+        PathError::Forbidden => Reply::text(403, "path is outside the allowed directories"),
+        PathError::Invalid(message) => Reply::text(400, &message),
+    }
+}
+
+/// Resolve a `path` the caller wants to read, enforcing the bridge's allowed roots.
+fn read_allowed(request: &Request, path: &str) -> Result<PathBuf, Reply> {
+    request.paths().read(path).map_err(path_error_reply)
+}
+
+/// Resolve an `out` the caller wants to write, enforcing the bridge's allowed roots.
+fn write_allowed(request: &Request, path: &str) -> Result<PathBuf, Reply> {
+    request.paths().write(path).map_err(path_error_reply)
 }
 
 pub(crate) fn convert(request: Request) -> Reply {
@@ -161,10 +201,13 @@ pub(crate) fn batch(request: Request) -> Reply {
         },
         None => mt_batch::DEFAULT_SIZE,
     };
-    let export_dir = request
-        .param("out")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("mathtype-rs-batch"));
+    let export_dir = match request.param("out") {
+        Some(out) => match write_allowed(&request, &out) {
+            Ok(path) => path,
+            Err(reply) => return reply,
+        },
+        None => std::env::temp_dir().join("mathtype-rs-batch"),
+    };
     let options = mt_batch::Options {
         format,
         mode,
@@ -203,23 +246,25 @@ pub(crate) fn batch(request: Request) -> Reply {
     Reply::json(200, json)
 }
 
-/// POST /format-equations?preset=<id|name|file>, body a .docx container: every embedded
+/// POST /format-equations?preset=<id|name>, body a .docx container: every embedded
 /// equation object's preferences reset to the style preset (#188), the same work
 /// `mathtype-rs format-equations` does.
 ///
 /// The answer is JSON like /batch in replace mode: `{"report":{...},"docx":"<base64>"}` when at
-/// least one object was rewritten, `{"report":{...}}` otherwise. The preset is a built-in id or
-/// Chinese name, or a preset file on the bridge's machine.
+/// least one object was rewritten, `{"report":{...}}` otherwise. Only the built-in presets are
+/// accepted: a caller-named file path has no place in a request from another machine.
 pub(crate) fn format_equations(request: Request) -> Reply {
     let Some(value) = request.param("preset") else {
-        return Reply::text(
-            400,
-            "?preset= is required: a built-in id or name, or a preset file",
-        );
+        return Reply::text(400, "?preset= is required: a built-in id or name");
     };
-    let preset = match crate::format_equations::load_preset(&value) {
-        Ok(preset) => preset,
-        Err(message) => return Reply::text(400, &message),
+    let preset = match crate::format_equations::builtin_preset(&value) {
+        Some(preset) => preset,
+        None => {
+            return Reply::text(
+                400,
+                &format!("unknown ?preset= {value}: default, classic, compact, or large-print"),
+            );
+        }
     };
     let preferences = mt_style_preset::to_preferences(&preset);
     let outcome =
@@ -395,11 +440,17 @@ pub(crate) fn activate(request: Request) -> Reply {
 
     // The document comes from `?path=` (the add-in's way: no size limit, no big transfer)
     // or from the request body.
-    let path_parameter = request.param("path");
-    let mut document_bytes: Vec<u8> = match &path_parameter {
+    let document_path = match request.param("path") {
+        Some(path) => match read_allowed(&request, &path) {
+            Ok(path) => Some(path),
+            Err(reply) => return reply,
+        },
+        None => None,
+    };
+    let mut document_bytes: Vec<u8> = match &document_path {
         Some(path) => match std::fs::read(path) {
             Ok(bytes) => bytes,
-            Err(error) => return bad(format!("cannot read {path}: {error}")),
+            Err(error) => return bad(format!("cannot read {}: {error}", path.display())),
         },
         None => request.body.clone(),
     };
@@ -411,10 +462,15 @@ pub(crate) fn activate(request: Request) -> Reply {
     // The file the add-in writes back from and names as the recovery copy. Each save updates it
     // as well, so a failed write-back leaves the user the equation they last saved, not the one
     // the session started from.
-    let out_parameter = request.param("out");
-    let destination = path_parameter
-        .as_ref()
-        .map(|path| out_parameter.clone().unwrap_or_else(|| path.clone()));
+    let destination = match (&document_path, request.param("out")) {
+        (Some(_), Some(out)) => match write_allowed(&request, &out) {
+            Ok(path) => Some(path),
+            Err(reply) => return reply,
+        },
+        (Some(path), None) => Some(path.clone()),
+        (None, _) => None,
+    };
+    let destination = destination.map(|path| path.display().to_string());
 
     // Only a token-carrying caller can act on a save while the session runs, so only that caller
     // makes the bridge watch the equation file.
@@ -971,11 +1027,17 @@ pub(crate) fn objectize(request: Request) -> Reply {
         }
     };
 
-    let path_parameter = request.param("path");
-    let document_bytes: Vec<u8> = match &path_parameter {
+    let document_path = match request.param("path") {
+        Some(path) => match read_allowed(&request, &path) {
+            Ok(path) => Some(path),
+            Err(reply) => return reply,
+        },
+        None => None,
+    };
+    let document_bytes: Vec<u8> = match &document_path {
         Some(path) => match std::fs::read(path) {
             Ok(bytes) => bytes,
-            Err(error) => return bad(format!("cannot read {path}: {error}")),
+            Err(error) => return bad(format!("cannot read {}: {error}", path.display())),
         },
         None => request.body.clone(),
     };
@@ -1083,15 +1145,23 @@ pub(crate) fn objectize(request: Request) -> Reply {
             return Reply::text(500, &format!("writing the document failed: {error}"));
         }
     };
-    if path_parameter.is_some() {
-        let out = request
-            .param("out")
-            .or(path_parameter.clone())
-            .expect("path present");
+    if let Some(document_path) = &document_path {
+        let out = match request.param("out") {
+            Some(out) => match write_allowed(&request, &out) {
+                Ok(path) => path,
+                Err(reply) => return reply,
+            },
+            None => document_path.clone(),
+        };
         if let Err(error) = std::fs::write(&out, &bytes) {
-            return Reply::text(500, &format!("cannot write {out}: {error}"));
+            return Reply::text(500, &format!("cannot write {}: {error}", out.display()));
         }
-        return Reply::json(200, Json::object().boolean("ok", true).string("path", &out));
+        return Reply::json(
+            200,
+            Json::object()
+                .boolean("ok", true)
+                .string("path", &out.display().to_string()),
+        );
     }
     Reply::json(200, Json::object().string("docx", &base64(&bytes)))
 }
@@ -1141,11 +1211,17 @@ pub(crate) fn modify_break_at(request: Request) -> Reply {
     if !delete && chapter.is_none() && section.is_none() {
         return bad("give ?chapter=, ?section=, or ?delete=1".to_owned());
     }
-    let path_parameter = request.param("path");
-    let document_bytes: Vec<u8> = match &path_parameter {
+    let document_path = match request.param("path") {
+        Some(path) => match read_allowed(&request, &path) {
+            Ok(path) => Some(path),
+            Err(reply) => return reply,
+        },
+        None => None,
+    };
+    let document_bytes: Vec<u8> = match &document_path {
         Some(path) => match std::fs::read(path) {
             Ok(bytes) => bytes,
-            Err(error) => return bad(format!("cannot read {path}: {error}")),
+            Err(error) => return bad(format!("cannot read {}: {error}", path.display())),
         },
         None => request.body.clone(),
     };
@@ -1180,13 +1256,16 @@ pub(crate) fn modify_break_at(request: Request) -> Reply {
             return Reply::text(500, &format!("writing the document failed: {error}"));
         }
     };
-    if path_parameter.is_some() {
-        let out = request
-            .param("out")
-            .or(path_parameter.clone())
-            .expect("path present");
+    if let Some(document_path) = &document_path {
+        let out = match request.param("out") {
+            Some(out) => match write_allowed(&request, &out) {
+                Ok(path) => path,
+                Err(reply) => return reply,
+            },
+            None => document_path.clone(),
+        };
         if let Err(error) = std::fs::write(&out, &bytes) {
-            return Reply::text(500, &format!("cannot write {out}: {error}"));
+            return Reply::text(500, &format!("cannot write {}: {error}", out.display()));
         }
         let mut json = Json::object()
             .boolean("ok", true)
@@ -1228,11 +1307,17 @@ pub(crate) fn break_at(request: Request) -> Reply {
     else {
         return bad("?para= must give the 1-based number of the caret's paragraph".to_owned());
     };
-    let path_parameter = request.param("path");
-    let document_bytes: Vec<u8> = match &path_parameter {
+    let document_path = match request.param("path") {
+        Some(path) => match read_allowed(&request, &path) {
+            Ok(path) => Some(path),
+            Err(reply) => return reply,
+        },
+        None => None,
+    };
+    let document_bytes: Vec<u8> = match &document_path {
         Some(path) => match std::fs::read(path) {
             Ok(bytes) => bytes,
-            Err(error) => return bad(format!("cannot read {path}: {error}")),
+            Err(error) => return bad(format!("cannot read {}: {error}", path.display())),
         },
         None => request.body.clone(),
     };
@@ -1255,13 +1340,16 @@ pub(crate) fn break_at(request: Request) -> Reply {
             return Reply::text(500, &format!("writing the document failed: {error}"));
         }
     };
-    if path_parameter.is_some() {
-        let out = request
-            .param("out")
-            .or(path_parameter.clone())
-            .expect("path present");
+    if let Some(document_path) = &document_path {
+        let out = match request.param("out") {
+            Some(out) => match write_allowed(&request, &out) {
+                Ok(path) => path,
+                Err(reply) => return reply,
+            },
+            None => document_path.clone(),
+        };
         if let Err(error) = std::fs::write(&out, &bytes) {
-            return Reply::text(500, &format!("cannot write {out}: {error}"));
+            return Reply::text(500, &format!("cannot write {}: {error}", out.display()));
         }
         return Reply::json(
             200,
@@ -1332,9 +1420,13 @@ pub(crate) fn clipboard_write(request: Request) -> Reply {
             Ok(location) => location,
             Err(message) => return bad(message),
         };
+        let path = match read_allowed(&request, &path) {
+            Ok(path) => path,
+            Err(reply) => return reply,
+        };
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(error) => return bad(format!("cannot read {path}: {error}")),
+            Err(error) => return bad(format!("cannot read {}: {error}", path.display())),
         };
         match read_equation_object(&bytes, index, &filters) {
             Ok(math) => math,
@@ -1456,13 +1548,38 @@ fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::serve::paths::PathPolicy;
     use crate::serve::route;
+    use std::sync::{Arc, LazyLock};
+    #[cfg(unix)]
     use std::time::Duration;
+
+    /// The policy the handler tests run under: the real home directory and the real bridge
+    /// staging directory, the same roots a served bridge uses.
+    fn test_policy() -> Arc<PathPolicy> {
+        static POLICY: LazyLock<Arc<PathPolicy>> = LazyLock::new(|| {
+            let staging = std::env::temp_dir().join(crate::serve::paths::STAGING_DIRECTORY);
+            std::fs::create_dir_all(&staging).expect("the test staging directory");
+            Arc::new(PathPolicy::new(None, staging))
+        });
+        Arc::clone(&POLICY)
+    }
+
+    /// A file inside the bridge staging directory, the only temporary root handlers accept.
+    fn staging_file(tag: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(crate::serve::paths::STAGING_DIRECTORY);
+        std::fs::create_dir_all(&directory).expect("the staging directory");
+        directory.join(format!("mathtype-rs-{tag}-{}.docx", std::process::id()))
+    }
 
     /// Route one request the way the connection handler would: method, path, handler.
     fn call(method: &str, target: &str, body: &[u8]) -> Reply {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        route(method, path, Request::parse(query, body.to_vec()))
+        route(
+            method,
+            path,
+            Request::parse(query, body.to_vec(), test_policy()),
+        )
     }
 
     /// The reply body as text, for the endpoints that answer a message or JSON.
@@ -1514,6 +1631,90 @@ mod tests {
             text(&reply),
             "the body must carry LaTeX, or give ?path=&index="
         );
+    }
+
+    #[test]
+    fn registering_a_docx_makes_it_an_allowed_path() {
+        let path = staging_file("register");
+        std::fs::write(&path, marker_docx("plain text")).expect("stage the document");
+        let reply = call(
+            "POST",
+            &format!("/document/register?path={}", path.display()),
+            b"",
+        );
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        assert!(text(&reply).contains("\"ok\":true"), "{}", text(&reply));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn registering_a_non_docx_or_missing_file_is_rejected() {
+        let path = staging_file("register-text").with_extension("txt");
+        std::fs::write(&path, b"text").expect("stage the text file");
+        let reply = call(
+            "POST",
+            &format!("/document/register?path={}", path.display()),
+            b"",
+        );
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains("docx"), "{}", text(&reply));
+        let missing = staging_file("register-missing");
+        let reply = call(
+            "POST",
+            &format!("/document/register?path={}", missing.display()),
+            b"",
+        );
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_path_outside_the_allowed_roots_is_forbidden() {
+        let directory = std::env::temp_dir().join(format!(
+            "mathtype-rs-handlers-outside-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("the outside directory");
+        let path = directory.join("document.docx");
+        std::fs::write(&path, marker_docx("plain text")).expect("stage the document");
+        let reply = call(
+            "POST",
+            &format!("/break?kind=chapter&para=1&path={}", path.display()),
+            b"",
+        );
+        assert_eq!(reply.status, 403, "{}", text(&reply));
+        assert!(
+            text(&reply).contains("outside the allowed directories"),
+            "{}",
+            text(&reply)
+        );
+        let reply = call(
+            "POST",
+            &format!("/objectize?para=1&latex=x&path={}", path.display()),
+            b"",
+        );
+        assert_eq!(reply.status, 403, "{}", text(&reply));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn format_equations_accepts_only_builtin_presets() {
+        let path = staging_file("preset-file").with_extension("ini");
+        std::fs::write(&path, "[meta]\nname = 测试\n[sizes]\nfull = 10\n")
+            .expect("stage the preset");
+        let reply = call(
+            "POST",
+            &format!("/format-equations?preset={}", path.display()),
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(
+            text(&reply).contains("unknown ?preset="),
+            "{}",
+            text(&reply)
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -2215,7 +2416,11 @@ exit 0
     /// The session status JSON for one token, through the endpoint itself.
     #[cfg(unix)]
     fn poll_session(token: &str) -> String {
-        let reply = session_status(Request::parse(&format!("token={token}"), Vec::new()));
+        let reply = session_status(Request::parse(
+            &format!("token={token}"),
+            Vec::new(),
+            test_policy(),
+        ));
         assert_eq!(reply.status, 200, "{}", text(&reply));
         text(&reply)
     }
@@ -2420,8 +2625,7 @@ exit 0
         unsafe { std::env::set_var("MATHTYPE_RS_EDITOR", fake_editor("u+v")) };
         // A MathType (`Equation.DSMT4`) object is editable too, not only our own ProgID.
         let bytes = ole_docx();
-        let path =
-            std::env::temp_dir().join(format!("mathtype-rs-path-mode-{}.docx", std::process::id()));
+        let path = staging_file("path-mode");
         std::fs::write(&path, &bytes).expect("stage the document");
         let reply = call(
             "POST",
@@ -2454,10 +2658,7 @@ exit 0
             );
         }
         let bytes = ole_docx();
-        let path = std::env::temp_dir().join(format!(
-            "mathtype-rs-cancel-path-{}.docx",
-            std::process::id()
-        ));
+        let path = staging_file("cancel-path");
         std::fs::write(&path, &bytes).expect("stage the document");
         let reply = call(
             "POST",
@@ -2510,6 +2711,7 @@ exit 0
         let reply = session_document(Request::parse(
             &format!("token={token}&revision=1"),
             Vec::new(),
+            test_policy(),
         ));
         assert_eq!(reply.status, 200, "{}", text(&reply));
         let document = mt_docx::Document::open(&reply.body).expect("the published save opens");
@@ -2565,6 +2767,7 @@ exit 0
         let reply = session_document(Request::parse(
             &format!("token={token}&revision=1"),
             Vec::new(),
+            test_policy(),
         ));
         assert_eq!(reply.status, 200, "{}", text(&reply));
         let document = mt_docx::Document::open(&reply.body).expect("the published save opens");
@@ -2587,12 +2790,8 @@ exit 0
         }
         let token = format!("live-out-{}", std::process::id());
         let bytes = ole_docx();
-        let document_path =
-            std::env::temp_dir().join(format!("mathtype-rs-live-out-{}.docx", std::process::id()));
-        let copy_path = std::env::temp_dir().join(format!(
-            "mathtype-rs-live-out-copy-{}.docx",
-            std::process::id()
-        ));
+        let document_path = staging_file("live-out");
+        let copy_path = staging_file("live-out-copy");
         std::fs::write(&document_path, &bytes).expect("stage the document");
         std::fs::write(&copy_path, &bytes).expect("stage the copy");
         let target = format!(
@@ -2641,12 +2840,10 @@ exit 0
         }
         let token = format!("copy-fail-{}", std::process::id());
         let bytes = ole_docx();
-        let document_path =
-            std::env::temp_dir().join(format!("mathtype-rs-copy-fail-{}.docx", std::process::id()));
+        let document_path = staging_file("copy-fail");
         // A directory cannot be written as a file: the copy the add-in names as its
         // recovery path never gets the save.
-        let out_path =
-            std::env::temp_dir().join(format!("mathtype-rs-copy-fail-out-{}", std::process::id()));
+        let out_path = staging_file("copy-fail-out");
         std::fs::write(&document_path, &bytes).expect("stage the document");
         std::fs::create_dir_all(&out_path).expect("make the directory");
         let target = format!(
@@ -2886,8 +3083,7 @@ exit 0
         // The add-in calls /break with ?path= and ?out=, so the file on disk is the only
         // place the reset can land; the body-mode tests do not touch the write path.
         let bytes = marker_docx("plain text");
-        let path =
-            std::env::temp_dir().join(format!("mathtype-rs-break-{}.docx", std::process::id()));
+        let path = staging_file("break");
         std::fs::write(&path, &bytes).expect("stage the document");
         let reply = call(
             "POST",
@@ -3025,10 +3221,7 @@ exit 0
     #[test]
     fn modify_break_writes_the_file_in_path_mode() {
         let bytes = document_with_a_break();
-        let path = std::env::temp_dir().join(format!(
-            "mathtype-rs-modify-break-{}.docx",
-            std::process::id()
-        ));
+        let path = staging_file("modify-break");
         std::fs::write(&path, &bytes).expect("stage the document");
         let reply = call(
             "POST",
@@ -3236,6 +3429,7 @@ exit 0
         let reply = session_document(Request::parse(
             &format!("token={token}&revision=1"),
             Vec::new(),
+            test_policy(),
         ));
         assert_eq!(reply.status, 200, "{}", text(&reply));
         assert_eq!(text(&reply), "first save");
@@ -3256,6 +3450,7 @@ exit 0
         let reply = session_document(Request::parse(
             &format!("token={token}&revision=1"),
             Vec::new(),
+            test_policy(),
         ));
         assert_eq!(reply.status, 409, "{}", text(&reply));
 
@@ -3267,6 +3462,7 @@ exit 0
         let reply = session_document(Request::parse(
             &format!("token={token}&revision=2"),
             Vec::new(),
+            test_policy(),
         ));
         assert_eq!(reply.status, 200, "{}", text(&reply));
         assert_eq!(text(&reply), "second save");
@@ -3274,14 +3470,22 @@ exit 0
 
     /// `poll_session` is `#[cfg(unix)]` only because its callers are; this test runs anywhere.
     fn poll_session_no_lock(token: &str) -> String {
-        let reply = session_status(Request::parse(&format!("token={token}"), Vec::new()));
+        let reply = session_status(Request::parse(
+            &format!("token={token}"),
+            Vec::new(),
+            test_policy(),
+        ));
         assert_eq!(reply.status, 200, "{}", text(&reply));
         text(&reply)
     }
 
     #[test]
     fn an_unknown_session_is_not_found() {
-        let reply = session_status(Request::parse("token=never-registered", Vec::new()));
+        let reply = session_status(Request::parse(
+            "token=never-registered",
+            Vec::new(),
+            test_policy(),
+        ));
         assert_eq!(reply.status, 404, "{}", text(&reply));
     }
 }

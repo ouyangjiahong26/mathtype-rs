@@ -1308,23 +1308,109 @@ pub fn check_service(application: &Object) -> Outcome {
     } else {
         "not registered (run install.ps1 in apps/ole-server)".to_string()
     };
-    let bridge = if bridge_answering() {
-        "answering on 127.0.0.1:8760".to_string()
+    let endpoint = bridge_endpoint();
+    let address = format!("127.0.0.1:{}", endpoint.port);
+    let bridge = if bridge_answering(&endpoint) {
+        format!("answering on {address}")
     } else {
-        "not answering on 127.0.0.1:8760".to_string()
+        format!("not answering on {address}")
     };
     Ok(format!(
         "object server {server}; conversion service {bridge}"
     ))
 }
 
-/// Whether the local conversion bridge answers `/health` on its port.
-fn bridge_answering() -> bool {
+/// The protocol version this add-in reads from the discovery file.
+const BRIDGE_PROTOCOL: u64 = 2;
+
+/// Where the bridge is and which bearer token it expects.
+struct BridgeEndpoint {
+    port: u16,
+    token: Option<String>,
+}
+
+/// The discovery file a running bridge writes, if it is there and readable.
+struct BridgeDiscovery {
+    port: u16,
+    token: String,
+}
+
+/// The local bridge: the discovery file first, the legacy fixed port otherwise.
+fn bridge_endpoint() -> BridgeEndpoint {
+    match read_bridge_discovery() {
+        Some(discovery) => BridgeEndpoint {
+            port: discovery.port,
+            token: Some(discovery.token),
+        },
+        None => BridgeEndpoint {
+            port: 8760,
+            token: None,
+        },
+    }
+}
+
+/// `%APPDATA%\mathtype-rs\bridge.json`, or `None` without a usable `APPDATA`.
+fn bridge_discovery_path() -> Option<PathBuf> {
+    bridge_discovery_path_from(std::env::var_os("APPDATA").as_deref())
+}
+
+fn bridge_discovery_path_from(appdata: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let appdata = Path::new(appdata?).to_path_buf();
+    if !appdata.is_absolute() {
+        return None;
+    }
+    Some(appdata.join("mathtype-rs").join("bridge.json"))
+}
+
+fn read_bridge_discovery() -> Option<BridgeDiscovery> {
+    let path = bridge_discovery_path()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    parse_bridge_discovery(&text)
+}
+
+/// Read a flat discovery object. A file from a different protocol version is not ours to use.
+fn parse_bridge_discovery(text: &str) -> Option<BridgeDiscovery> {
+    if json_number(text, "protocol")? != BRIDGE_PROTOCOL {
+        return None;
+    }
+    let port = u16::try_from(json_number(text, "port")?).ok()?;
+    if port == 0 {
+        return None;
+    }
+    let token = json_string(text, "token")?;
+    if token.is_empty() {
+        return None;
+    }
+    Some(BridgeDiscovery { port, token })
+}
+
+/// The value of `"name":"value"` in a flat JSON object.
+fn json_string(text: &str, name: &str) -> Option<String> {
+    let key = format!("\"{name}\":");
+    let start = text.find(&key)? + key.len();
+    let rest = text[start..].strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_owned())
+}
+
+/// The value of `"name":123` in a flat JSON object.
+fn json_number(text: &str, name: &str) -> Option<u64> {
+    let key = format!("\"{name}\":");
+    let start = text.find(&key)? + key.len();
+    let digits: String = text[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+/// Whether the local conversion bridge answers `/health` on its discovered port.
+fn bridge_answering(endpoint: &BridgeEndpoint) -> bool {
     use std::io::{Read, Write};
     use std::net::{TcpStream, ToSocketAddrs};
     use std::time::Duration;
 
-    let Ok(address) = ("127.0.0.1", 8760).to_socket_addrs() else {
+    let Ok(address) = ("127.0.0.1", endpoint.port).to_socket_addrs() else {
         return false;
     };
     let Some(address) = address.into_iter().next() else {
@@ -1333,8 +1419,15 @@ fn bridge_answering() -> bool {
     let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_secs(2)) else {
         return false;
     };
-    let request = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
-    if stream.write_all(request).is_err() {
+    let authorization = endpoint
+        .token
+        .as_deref()
+        .map(|token| format!("Authorization: Bearer {token}\r\n"))
+        .unwrap_or_default();
+    let request = format!(
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n{authorization}Connection: close\r\n\r\n"
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
         return false;
     }
     let mut response = String::new();
@@ -1635,8 +1728,8 @@ fn image_path(directory: &str, name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        Command, DEFAULT_SIZE, editor_in, image_path, missing_object_server, render_size,
-        usable_size,
+        Command, DEFAULT_SIZE, bridge_discovery_path_from, editor_in, image_path,
+        missing_object_server, parse_bridge_discovery, render_size, usable_size,
     };
 
     #[test]
@@ -1660,6 +1753,56 @@ mod tests {
         let message = missing_object_server();
         assert!(message.contains("lite"), "{message}");
         assert!(message.contains("all users"), "{message}");
+    }
+
+    #[test]
+    fn the_discovery_file_sits_in_the_appdata_directory() {
+        let path =
+            bridge_discovery_path_from(Some(std::ffi::OsStr::new(r"C:\Users\me\AppData\Roaming")));
+        assert_eq!(
+            path,
+            Some(
+                std::path::Path::new(r"C:\Users\me\AppData\Roaming")
+                    .join("mathtype-rs")
+                    .join("bridge.json")
+            )
+        );
+        assert_eq!(
+            bridge_discovery_path_from(Some(std::ffi::OsStr::new("relative"))),
+            None
+        );
+        assert_eq!(bridge_discovery_path_from(None), None);
+    }
+
+    #[test]
+    fn the_discovery_file_names_the_port_and_token() {
+        let discovery = parse_bridge_discovery(
+            "{\"protocol\":2,\"port\":43210,\"token\":\"deadbeef\",\"pid\":7,\"version\":\"1.1.0\"}",
+        )
+        .expect("a protocol 2 file");
+        assert_eq!(discovery.port, 43210);
+        assert_eq!(discovery.token, "deadbeef");
+    }
+
+    #[test]
+    fn an_older_or_broken_discovery_file_falls_back_to_the_legacy_port() {
+        assert_eq!(
+            parse_bridge_discovery(
+                "{\"protocol\":1,\"port\":8760,\"token\":\"old\",\"pid\":1,\"version\":\"0.1.0\"}"
+            )
+            .map(|discovery| discovery.port),
+            None
+        );
+        assert_eq!(parse_bridge_discovery("not json").map(|d| d.port), None);
+        assert_eq!(
+            parse_bridge_discovery("{\"protocol\":2,\"port\":0,\"token\":\"token\"}")
+                .map(|d| d.port),
+            None
+        );
+        assert_eq!(
+            parse_bridge_discovery("{\"protocol\":2,\"port\":8760,\"token\":\"\"}").map(|d| d.port),
+            None
+        );
     }
 
     #[test]

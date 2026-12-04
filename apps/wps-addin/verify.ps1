@@ -179,6 +179,8 @@ foreach ($stamped in @($mainjs, $jsmain)) {
     else { Fail "version $Version not stamped into $stamped" }
     if ($code.Contains("var BRIDGE_PLATFORM = 'windows';")) { Ok "Windows bridge hint stamped into $stamped" }
     else { Fail "Windows bridge hint not stamped into $stamped" }
+    if ($code.Contains('var BRIDGE_DATA_DIR = "')) { Ok "bridge data directory stamped into $stamped" }
+    else { Fail "bridge data directory not stamped into $stamped" }
 }
 
 # The logon entry is what makes the bridge reachable after the next sign-in. Compare
@@ -193,8 +195,8 @@ $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
 if (-not $bridge) {
     Fail 'mathtype-rs.exe not found: build it before running verify.ps1'
-} elseif ($logon -and $logon.MathTypeRsBridge -eq ('"' + $bridge + '" --serve 8760')) {
-    Ok "logon entry starts $bridge"
+} elseif ($logon -and $logon.MathTypeRsBridge -eq ('"' + $bridge + '" --serve 0')) {
+    Ok "logon entry starts $bridge on a temporary port"
 } else {
     Fail "logon entry MathTypeRsBridge is missing or wrong: $($logon.MathTypeRsBridge)"
 }

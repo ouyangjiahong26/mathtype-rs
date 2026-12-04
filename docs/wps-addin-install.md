@@ -16,11 +16,11 @@ Windows 安装包会按主机检测结果自动完成下面的安装。本文的
   ```
 
   依次查找发布包根目录的 `mathtype-rs.exe` 与仓库的 `target\release\mathtype-rs.exe`，也可以用 `-Binary` 指定。
-- 转换桥只绑定 `127.0.0.1:8760`，加载项固定访问这个地址，端口不能改。登录后由自启动项拉起，见下面“转换桥怎么起来”。
+- 转换桥只绑定回环地址，默认由系统分配临时端口。桥启动后把实际端口与随机令牌写进 `%APPDATA%\mathtype-rs\bridge.json`，加载项读这个文件连接。读不到文件时退回 `http://127.0.0.1:8760` 的旧协议。登录后由自启动项拉起，见下面“转换桥怎么起来”。
 
-- 加载项的插入、编辑、编号复位都用文档的磁盘路径工作，文档要先保存到本地。插入公式与编号复位会先关闭当前文档，让桥回写，桥返回后再重新打开。编辑公式改为让桥编辑临时目录里的一份副本，原文档在整个编辑会话期间保持打开。会话开始时目标公式在文档里被选中作为标记。编辑器里每次按 Ctrl+S，加载项就把该次结果写回原路径，写回时短暂关闭文档、写完后重新打开并重新选中该公式，编辑器保持打开。关闭编辑器只结束会话，不关闭文档。三类命令互相排斥，编辑会话进行中插入公式与编号复位会提示稍候，反之亦然。插入公式与编号复位在开始前确认未保存修改，选继续会丢弃这些修改。插入命令在编辑器关闭后还会再确认一次：当前文档已切换时中止插入，不关闭原文档。会话期间出现新的未保存修改时再次询问，选取消则文档保持打开。放弃未保存修改时，插入点按会话开始时的位置计算，因为当前光标所在的段落可能只存在于内存。中止时编辑器里输入的结果写入临时 `.tex` 文件，提示里给出路径。编辑公式在开始前确认会话前就未保存的修改，写回前确认会话期间产生的修改，选取消则保留副本、文档保持打开。编辑器里关闭窗口时若选不保存，这次会话按取消处理，原文档与公式对象保持原样，但取消前已经保存过的结果留在文档里。
+- 加载项的插入、编辑、编号复位都用文档的磁盘路径工作，文档要先保存到本地。插入公式与编号复位会先关闭当前文档，让桥回写，桥返回后再重新打开。编辑公式改为让桥编辑用户数据目录下暂存目录里的一份副本，原文档在整个编辑会话期间保持打开。会话开始时目标公式在文档里被选中作为标记。编辑器里每次按 Ctrl+S，加载项就把该次结果写回原路径，写回时短暂关闭文档、写完后重新打开并重新选中该公式，编辑器保持打开。关闭编辑器只结束会话，不关闭文档。三类命令互相排斥，编辑会话进行中插入公式与编号复位会提示稍候，反之亦然。插入公式与编号复位在开始前确认未保存修改，选继续会丢弃这些修改。插入命令在编辑器关闭后还会再确认一次：当前文档已切换时中止插入，不关闭原文档。会话期间出现新的未保存修改时再次询问，选取消则文档保持打开。放弃未保存修改时，插入点按会话开始时的位置计算，因为当前光标所在的段落可能只存在于内存。中止时编辑器里输入的结果写入临时 `.tex` 文件，提示里给出路径。编辑公式在开始前确认会话前就未保存的修改，写回前确认会话期间产生的修改，选取消则保留副本、文档保持打开。编辑器里关闭窗口时若选不保存，这次会话按取消处理，原文档与公式对象保持原样，但取消前已经保存过的结果留在文档里。
 
-- 加载项使用的宿主接口以 WPS 加载项 API 参考的《FileSystem 对象成员》为准：`FileSystem.readAsBinaryString`、`FileSystem.writeAsBinaryString`、`FileSystem.Remove`，临时目录取 `Env.GetTempPath`。编辑公式时加载项把整篇 docx 读入内存再复制、写回，文档很大时复制可能失败并提示“无法创建文档副本”。
+- 加载项使用的宿主接口以 WPS 加载项 API 参考的《FileSystem 对象成员》为准：`FileSystem.readAsBinaryString`、`FileSystem.readAsString`、`FileSystem.writeAsBinaryString`、`FileSystem.Remove`，临时目录取 `Env.GetTempPath`。发现文件用 `FileSystem.readAsString` 读取，该接口不存在时改用 `readAsBinaryString`。编辑公式时加载项把整篇 docx 读入内存再复制到用户数据目录下的 `mathtype-rs-bridge\` 并写回，文档很大时复制可能失败并提示“无法创建文档副本”。
 
 ## 安装
 
@@ -36,7 +36,7 @@ powershell -ExecutionPolicy Bypass -File apps\wps-addin\install.ps1
 - `MathTypeRs_\`：WPS 按加载项名解析的目录，内容与上一项相同。
 - `jsplugins.xml`：本地部署清单，脚本为 `MathTypeRs` 增加一条 `jsplugin` 条目，原有的其它加载项条目保留。
 - `publish.xml`：较新 WPS 版本读取的清单，条目与 `jsplugins.xml` 用同一种 `jsplugin` 元素，`enable` 为 `enable_dev`，`version` 与 `jsplugins.xml` 相同。
-- `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 中的 `MathTypeRsBridge`：登录时启动转换桥，值形如 `"<安装目录>\mathtype-rs.exe" --serve 8760`。
+- `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 中的 `MathTypeRsBridge`：登录时启动转换桥，值形如 `"<安装目录>\mathtype-rs.exe" --serve 0`。`--serve 0` 让系统分配临时端口，每个用户各有一个桥。
 
 `images\` 保存功能区按钮图标。WPS 的 `image` 属性只识别内置图标，自定义图标由 `main.js` 的 `GetImage` 返回相对加载项目录的路径。每个按钮一张 32×32 像素的 PNG，同一张图供 large 与 normal 两种按钮尺寸使用。
 
@@ -48,46 +48,50 @@ powershell -ExecutionPolicy Bypass -File apps\wps-addin\install.ps1
 
 加载项的 JS 跑在 WPS 内嵌浏览器里，不能启动进程，所以转换桥由 Windows 的登录自启动项拉起：
 
-- 自启动项是 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `MathTypeRsBridge`，由安装脚本写入，值指向安装时的 `mathtype-rs.exe` 并带 `--serve 8760`。它在当前用户登录时启动，不需要管理员权限。
+- 自启动项是 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `MathTypeRsBridge`，由安装脚本写入，值指向安装时的 `mathtype-rs.exe` 并带 `--serve 0`。它在当前用户登录时启动，不需要管理员权限。
 - 查看自启动项：
 
   ```powershell
   Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' MathTypeRsBridge
   ```
 
-- 确认桥在应答：点“服务”组的“检查转换服务”，或用浏览器打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。
-- 桥没在运行且自启动项指向正确时，重新登录会让它拉起，也可以手工运行 `mathtype-rs --serve 8760` 排查，命令不在 `PATH` 里时用完整路径。
+- 确认桥在应答：点“服务”组的“检查转换服务”。加载项读取 `%APPDATA%\mathtype-rs\bridge.json` 里的端口和令牌，弹窗显示实际地址。直接打开 <http://127.0.0.1:8760/health> 只对旧协议的桥有效。新桥要求 `Authorization: Bearer <令牌>`，没有令牌时返回 401。
+- 桥没在运行且自启动项指向正确时，重新登录会让它拉起，也可以手工运行 `mathtype-rs --serve 0` 排查，命令不在 `PATH` 里时用完整路径。手工启动的桥同样写发现文件，加载项会读到它。
 - 桥是后台进程，登录后桌面与任务栏都不出现窗口。停止它用下面“停止转换桥”一节的办法。自启动项记的是安装时的绝对路径，移动或改名安装目录后重新运行安装脚本。
 - 卸载脚本删除这条自启动项，其它程序的 Run 项不受影响。
 
 ### 停止转换桥
 
-在 PowerShell 里结束命令行带 `--serve 8760` 的 `mathtype-rs.exe` 进程：
+在 PowerShell 里结束命令行带 `--serve` 的 `mathtype-rs.exe` 进程：
 
 ```powershell
 Get-CimInstance Win32_Process -Filter "Name='mathtype-rs.exe'" |
-    Where-Object { $_.CommandLine -match '--serve[ =]8760' } |
+    Where-Object { $_.CommandLine -match '--serve(?:[ =]\d+)?(?:\s|$)' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 ```
+
+结束桥后，`%APPDATA%\mathtype-rs\bridge.json` 可能留在原处。下次启动的桥会原子替换它。卸载脚本会把它删除。
 
 Windows 安装包的卸载程序会先停桥再删除自启动项。`apps\wps-addin\uninstall.ps1` 删除加载项文件与自启动项，但不结束运行中的桥，运行中的桥用上面的命令结束。桥不在运行时不需要处理，下次登录由自启动项重新拉起。
 
 ## 验证
 
-刚安装完的会话里还没有东西启动桥，自启动项只在登录时生效。先手工运行一次 `mathtype-rs --serve 8760`，或注销后重新登录，下面的步骤才在桥已监听的前提下进行。
+刚安装完的会话里还没有东西启动桥，自启动项只在登录时生效。先手工运行一次 `mathtype-rs --serve 0`，或注销后重新登录，下面的步骤才在桥已监听的前提下进行。
 
 1. 退出全部 WPS 进程，重新启动 WPS 文字。
 2. WPS 发现新安装或内容有变化的加载项时会弹窗询问，第一次装完后的提示类似“加载项 MathTypeRs 已经被修改，是否继续加载？”，点“确定”。确认一次之后，后续启动不再询问。
 3. 功能区出现 `MathType-rs` 选项卡，按顺序含“插入公式”“编号”“编辑与转换”“文档”“服务”五组按钮。每个按钮显示图标，悬停时出现说明文字。点“编号”组的“下一章”或“下一节”，加载项关闭文档，由桥在光标段落之后写入一个隐藏复位段，再重新打开文档。更新域后，后续公式从 1 重新编号。
 4. 打开 `%APPDATA%\kingsoft\wps\jsaddons\authaddin.json`，`wps` 下 `name` 为 `MathTypeRs` 的条目中 `isload` 为 `true`。这条记录由 WPS 在确认加载后写入，之后每次启动自动加载。
-5. 点“服务”组里的“检查转换服务”。弹窗第一行显示 `转换服务正常（http://127.0.0.1:8760）：ok`，第二行给出加载项版本时，加载项、桥都正常。版本由安装脚本写进加载项目录，与清单里的 `version` 一致。
+5. 点“服务”组里的“检查转换服务”。弹窗第一行显示 `转换服务正常（http://127.0.0.1:<实际端口>）：ok`，第二行给出加载项版本时，加载项、桥都正常。端口来自 `%APPDATA%\mathtype-rs\bridge.json`，每次启动可能不同。版本由安装脚本写进加载项目录，与清单里的 `version` 一致。
 6. 注销并重新登录，不运行任何命令，第 5 步的检查仍然报告正常，说明自启动项生效。
 
-仓库自带 `apps\wps-addin\verify.ps1`，自动完成安装、文件与图标检查、自启动项检查、启动 WPS 等待健康探针、卸载。它需要 `-BridgeLog <路径>` 或环境变量 `MATHTYPE_BRIDGE_LOG` 指向转换服务的日志，不传 `-Version` 时按安装脚本的同一规则取工作区版本。检查内容包括两个安装目录中的 `images\`、每个按钮引用的图标文件、五个分组的名称与每组按钮数量、两个清单的 `version` 是否等于工作区版本、安装后的 `main.js` 是否写入该版本与 Windows 启动说明、安装后写入且卸载后删除的自启动项，以及加载项是否真的执行了健康探针。输出 `PASS` 即全部通过。运行前先构建 `mathtype-rs`。脚本不启动桥：先按“停止转换桥”一节停掉登录自启动的桥，再带日志启动一个，把路径传给脚本。
+仓库自带 `apps\wps-addin\verify.ps1`，自动完成安装、文件与图标检查、自启动项检查、启动 WPS 等待健康探针、卸载。它需要 `-BridgeLog <路径>` 或环境变量 `MATHTYPE_BRIDGE_LOG` 指向转换服务的日志，不传 `-Version` 时按安装脚本的同一规则取工作区版本。检查内容包括两个安装目录中的 `images\`、每个按钮引用的图标文件、五个分组的名称与每组按钮数量、两个清单的 `version` 是否等于工作区版本、安装后的 `main.js` 是否写入该版本、Windows 启动说明与发现文件目录、安装后写入且卸载后删除的自启动项，以及加载项是否真的执行了健康探针。输出 `PASS` 即全部通过。运行前先构建 `mathtype-rs`。脚本不启动桥：先按“停止转换桥”一节停掉登录自启动的桥，再带日志启动一个，把路径传给脚本。
 
   ```powershell
-  mathtype-rs --serve 8760 2>&1 | Tee-Object -FilePath bridge.log
+  mathtype-rs --serve 0 2>&1 | Tee-Object -FilePath bridge.log
   ```
+
+  加载项的健康探针带令牌访问发现文件里的端口，日志里同样出现 `src=wps-addin` 行。验证脚本不检查浏览器能否在真实 WPS 内嵌环境里完成带 `Authorization` 的预检，这一项要在 Windows 实机上另行确认。
 
 ## 卸载
 
@@ -97,12 +101,13 @@ Windows 安装包的卸载程序会先停桥再删除自启动项。`apps\wps-ad
 powershell -ExecutionPolicy Bypass -File apps\wps-addin\uninstall.ps1
 ```
 
-脚本清理四处：
+脚本清理五处：
 
 - `MathTypeRs_<版本>\`、`MathTypeRs_\` 两个目录。`<版本>` 的取法与安装脚本相同，不传 `-Version` 时读工作区版本。
 - `jsplugins.xml`、`publish.xml` 中 `name` 为 `MathTypeRs` 的条目。某个清单因此不再有条目时，整个文件被删除。
 - `authaddin.json` 中本加载项的条目。
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 中的 `MathTypeRsBridge` 自启动项。
+- `%APPDATA%\mathtype-rs\bridge.json` 发现文件。
 
 其它加载项的目录、清单条目原样保留。卸载后重启 WPS，选项卡不再出现。
 
@@ -115,15 +120,19 @@ powershell -ExecutionPolicy Bypass -File apps\wps-addin\uninstall.ps1
 弹窗内容形如：
 
 ```text
-无法连接本地转换服务 http://127.0.0.1:8760。
+无法连接本地转换服务 http://127.0.0.1:<端口>。
 自启动项：HKCU 的 Run 键 MathTypeRsBridge，登录时启动转换桥。
 查询：Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' MathTypeRsBridge
-手工排查：mathtype-rs --serve 8760
+手工排查：mathtype-rs --serve 0
 
 详细信息：网络错误
 ```
 
-桥没有在监听这个地址。先按“查询”一行看自启动项在不在、值指向哪个可执行文件。没有或路径过期时重新运行安装脚本，或手工运行 `mathtype-rs --serve 8760`。也可以用浏览器打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。桥随进程退出而结束，按“转换桥怎么起来”一节的“停止转换桥”结束进程后，下次登录由自启动项重新拉起。
+端口处显示 `8760` 说明没有读到发现文件，加载项正在按旧协议连接。先看 `%APPDATA%\mathtype-rs\bridge.json` 是否存在、其中的 `port` 与 `token` 是否可读，再按“查询”一行看自启动项在不在、值指向哪个可执行文件。没有或路径过期时重新运行安装脚本，或手工运行 `mathtype-rs --serve 0`。新桥的 `/health` 要求 `Authorization: Bearer <令牌>`，用浏览器直接打开只会得到 401，这是预期行为。桥随进程退出而结束，按“转换桥怎么起来”一节的“停止转换桥”结束进程后，下次登录由自启动项重新拉起。
+
+### 检查转换服务报告 401 或“非法令牌”
+
+加载项读到的令牌与桥当前的令牌不一致，通常是桥重启后加载项仍用旧值。加载项在收到 401 时会重读发现文件并重试一次。仍然失败时确认 `%APPDATA%\mathtype-rs\bridge.json` 是最近一次桥启动写的，必要时结束所有带 `--serve` 的 `mathtype-rs.exe` 进程后重新登录。
 
 ### 提示“文档已切换”或“公式未插入”
 

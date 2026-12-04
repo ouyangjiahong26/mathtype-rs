@@ -251,10 +251,14 @@ class BridgeProcess:
     never opens a window on the desktop. The Rust tests use the same mechanism.
     """
 
-    def __init__(self, binary, port):
+    def __init__(self, binary, port, data_dir=None):
         self.binary = str(binary)
         self.port = port
         self.process = None
+        # A private data directory keeps this bridge's discovery file and token away
+        # from the user's real bridge and from other test cases.
+        self.data_dir = Path(data_dir or tempfile.mkdtemp(prefix="mt-addin-bridge-data-"))
+        self.token = None
 
     def __enter__(self):
         env = dict(os.environ)
@@ -263,25 +267,43 @@ class BridgeProcess:
         fake.write_text('#!/bin/sh\ncat "$1" > "$1.tmp" && mv "$1.tmp" "$1"\n')
         fake.chmod(0o755)
         env["MATHTYPE_RS_EDITOR"] = str(fake)
+        env["XDG_DATA_HOME"] = str(self.data_dir)
+        env["APPDATA"] = str(self.data_dir)
         self.process = subprocess.Popen(
             [self.binary, "--serve", str(self.port), "--idle", "600"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
         )
         deadline = time.monotonic() + 30
+        import urllib.error
         import urllib.request
 
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 raise RuntimeError("mathtype-rs --serve 提前退出")
-            try:
-                with urllib.request.urlopen(
-                    "http://127.0.0.1:%d/health" % self.port, timeout=2
-                ) as response:
-                    if response.status == 200:
-                        return self
-            except Exception:  # noqa: BLE001 (retry until the port answers)
-                time.sleep(0.3)
+            discovery = self.discovery()
+            if discovery is not None:
+                self.token = discovery["token"]
+                request = urllib.request.Request(
+                    "http://127.0.0.1:%d/health" % self.port,
+                    headers={"Authorization": "Bearer " + self.token},
+                )
+                try:
+                    with urllib.request.urlopen(request, timeout=2) as response:
+                        if response.status == 200:
+                            return self
+                except (urllib.error.URLError, OSError, urllib.error.HTTPError):
+                    pass
+            time.sleep(0.3)
         raise RuntimeError("桥健康检查超时")
+
+    def discovery(self):
+        """The protocol 2 discovery file this bridge wrote, when it is there yet."""
+        from mathtyper.bridge import read_discovery
+
+        return read_discovery(environ={
+            "XDG_DATA_HOME": str(self.data_dir),
+            "APPDATA": str(self.data_dir),
+        })
 
     def stop(self):
         if self.process is not None:
@@ -290,6 +312,7 @@ class BridgeProcess:
                 self.process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.process.kill()
+        shutil.rmtree(self.data_dir, ignore_errors=True)
 
     def __exit__(self, *exc):
         self.stop()
@@ -313,4 +336,7 @@ def start_bridge():
         port = probe.getsockname()[1]
     process = BridgeProcess(binary, port)
     process.__enter__()
-    return process, Bridge("http://127.0.0.1:%d" % port)
+    # The client follows the same discovery file the add-in reads, so the token and the
+    # private data directory are exercised together.
+    bridge = Bridge(discovery=process.discovery)
+    return process, bridge

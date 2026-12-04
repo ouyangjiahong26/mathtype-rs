@@ -37,6 +37,15 @@ systemctl --user disable --now mathtype-rs-bridge.service mathtype-rs-wps-addin.
 rm -f "$UNIT_DIR/mathtype-rs-bridge.service" "$UNIT_DIR/mathtype-rs-wps-addin.service"
 systemctl --user daemon-reload
 
+# The bridge writes its port and token here; a stale file must not outlive the
+# installation that produced it.
+DATA_BASE="${XDG_DATA_HOME:-}"
+case "$DATA_BASE" in
+  /*) ;;
+  *) DATA_BASE="$HOME/.local/share" ;;
+esac
+rm -f "$DATA_BASE/mathtype-rs/bridge.json"
+
 rm -rf "$JSADDONS_DIR/${ADDIN_NAME}_$VERSION" "$JSADDONS_DIR/${ADDIN_NAME}_"
 echo "[uninstall] removed add-in directories for version $VERSION"
 

@@ -6,6 +6,13 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn spawn_bridge(port: u16, idle_seconds: u64) -> Child {
+    // Keep the discovery file out of the user's real data directory; each bridge gets its
+    // own, the same isolation multiple users have.
+    let data_dir = std::env::temp_dir().join(format!(
+        "mathtype-rs-serve-idle-{}-{port}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&data_dir).expect("the test data directory");
     Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
         .args([
             "--serve",
@@ -13,6 +20,8 @@ fn spawn_bridge(port: u16, idle_seconds: u64) -> Child {
             "--idle",
             &idle_seconds.to_string(),
         ])
+        .env("XDG_DATA_HOME", &data_dir)
+        .env("APPDATA", &data_dir)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

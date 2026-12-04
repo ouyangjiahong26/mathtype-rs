@@ -7,11 +7,22 @@
 // Written in ES5 on purpose: the WPS embedded browser is an older Chromium build,
 // where `fetch` promises can stay pending forever, so XMLHttpRequest is used instead.
 
-// Single source of truth for the bridge address.
-var BRIDGE_BASE = 'http://127.0.0.1:8760';
+// The discovery file the running bridge writes. It names the port the system
+// assigned and the bearer token every request must carry; without it the add-in
+// falls back to the fixed address of older bridge versions.
+var BRIDGE_PROTOCOL = 2;
+var BRIDGE_DISCOVERY_FILE = 'bridge.json';
+var BRIDGE_LEGACY_BASE = 'http://127.0.0.1:8760';
+
+// The address of the last resolved endpoint, for the messages shown to the user.
+var BRIDGE_BASE = BRIDGE_LEGACY_BASE;
+
+// The user data directory, stamped by the installer. An unstamped source copy
+// asks the host for the same directory at run time.
+var BRIDGE_DATA_DIR = '__MATHTYPE_RS_DATA_DIR__';
 
 // Command the user has to run when the bridge is not reachable.
-var BRIDGE_COMMAND = 'mathtype-rs --serve 8760';
+var BRIDGE_COMMAND = 'mathtype-rs --serve 0';
 
 // The platform this copy was installed for. The install scripts replace the
 // placeholder; a copy WPS loads straight from the source tree keeps it and gets
@@ -52,6 +63,87 @@ function addinVersion() {
 // The JS Core exposes the application as `window.wps` (alias of `window.Application`).
 function hostApp() {
   return window.wps || window.Application;
+}
+
+function bridgeDataDirectory() {
+  if (BRIDGE_DATA_DIR.indexOf('__MATHTYPE_RS_') !== 0) return BRIDGE_DATA_DIR;
+  var base = '';
+  try { base = hostApp().Env.GetAppDataPath(); } catch (e) { base = ''; }
+  if (!base) return '';
+  if (!/[\\\/]$/.test(base)) base += base.indexOf('\\') >= 0 ? '\\' : '/';
+  return base + 'mathtype-rs';
+}
+
+function bridgeDiscoveryPath() {
+  var directory = bridgeDataDirectory();
+  if (!directory) return '';
+  if (!/[\\\/]$/.test(directory)) {
+    directory += directory.indexOf('\\') >= 0 ? '\\' : '/';
+  }
+  return directory + BRIDGE_DISCOVERY_FILE;
+}
+
+// Read the discovery file the bridge writes. The host's FileSystem API is
+// synchronous, so this is a plain function, not a callback. A missing or
+// unreadable file, or one written by an older protocol, answers null.
+function readBridgeDiscovery() {
+  var path = bridgeDiscoveryPath();
+  if (!path) return null;
+  var text = null;
+  try {
+    var fs = hostApp().FileSystem;
+    text = fs.readAsString ? fs.readAsString(path) : fs.readAsBinaryString(path);
+  } catch (e) {
+    return null;
+  }
+  if (!text) return null;
+  var data = null;
+  try { data = JSON.parse(text); } catch (e2) { return null; }
+  if (!data || data.protocol !== BRIDGE_PROTOCOL) return null;
+  if (typeof data.port !== 'number' || data.port <= 0 || data.port > 65535) return null;
+  if (typeof data.token !== 'string' || !data.token) return null;
+  return {
+    base: 'http://127.0.0.1:' + data.port,
+    token: data.token,
+    staging: typeof data.staging === 'string' ? data.staging : ''
+  };
+}
+
+// The endpoint to use now. Discovery wins; the fixed legacy address is the
+// fallback for a bridge that predates the file.
+function bridgeEndpoint() {
+  var discovery = readBridgeDiscovery();
+  if (discovery) {
+    BRIDGE_BASE = discovery.base;
+    return discovery;
+  }
+  BRIDGE_BASE = BRIDGE_LEGACY_BASE;
+  return { base: BRIDGE_LEGACY_BASE, token: '' };
+}
+
+function bridgeEndpointKey(endpoint) {
+  return endpoint.base + '\n' + endpoint.token;
+}
+
+// The directory the bridge and the add-in stage documents in. A document the
+// bridge rewrites is copied here, and the temporary copy is one of the
+// bridge's allowed paths.
+function bridgeStagingDirectory() {
+  // The running bridge names its per-user staging directory in the discovery file.
+  // A legacy bridge has no such field and keeps the old shared temporary directory.
+  var discovery = readBridgeDiscovery();
+  if (discovery && discovery.staging) return discovery.staging;
+  // A legacy bridge has no per-user staging directory. Write the copy directly in the
+  // temporary root and register it before /activate; a new bridge always supplies staging.
+  var dir = '';
+  try { dir = hostApp().Env.GetTempPath(); } catch (e) { dir = ''; }
+  return dir.replace(/[\\\/]+$/, '');
+}
+
+function bridgeStagingPath(extension) {
+  var dir = bridgeStagingDirectory();
+  var sep = dir.indexOf('\\') >= 0 ? '\\' : '/';
+  return dir + sep + 'mathtype-rs-' + new Date().getTime() + extension;
 }
 
 function bridgeUnreachableMessage(detail) {
@@ -115,42 +207,78 @@ function bridgeText(err, response) {
   return response ? response.responseText : null;
 }
 
+// Send one request to the current endpoint with its bearer token.
+//
+// A 401 means the bridge restarted with a new token, and a connection failure
+// can mean it restarted on a new port. Both re-read the discovery file, and
+// only a changed endpoint is worth a second attempt.
+// settings: { contentType, timeout, binary }; onDone(err, xhr).
+function bridgeXhr(method, path, body, settings, onDone) {
+  settings = settings || {};
+  var attempts = 0;
+  function send() {
+    var endpoint = bridgeEndpoint();
+    var previous = bridgeEndpointKey(endpoint);
+    var xhr = new XMLHttpRequest();
+    xhr.open(method, endpoint.base + path, true);
+    if (settings.contentType) xhr.setRequestHeader('Content-Type', settings.contentType);
+    if (endpoint.token) xhr.setRequestHeader('Authorization', 'Bearer ' + endpoint.token);
+    if (settings.binary) xhr.overrideMimeType('text/plain; charset=x-user-defined');
+    if (settings.timeout) xhr.timeout = settings.timeout;
+    bridgeArm(xhr, function (err, response) {
+      if (err && attempts === 0 && (err.status === 401 || err.unreachable)) {
+        attempts += 1;
+        if (bridgeEndpointKey(bridgeEndpoint()) !== previous) {
+          send();
+          return;
+        }
+      }
+      onDone(err, response);
+    });
+    xhr.send(body);
+  }
+  send();
+}
+
 // GET a text resource. onDone(err, text).
 function bridgeGet(path, onDone) {
-  var xhr = new XMLHttpRequest();
-  xhr.open('GET', BRIDGE_BASE + path, true);
-  bridgeArm(xhr, function (err, response) { onDone(err, bridgeText(err, response)); });
-  xhr.send();
+  bridgeXhr('GET', path, null, {}, function (err, response) {
+    onDone(err, bridgeText(err, response));
+  });
 }
 
 // GET raw bytes as a binary string. onDone(err, binaryString).
 function bridgeGetBinary(path, onDone) {
-  var xhr = new XMLHttpRequest();
-  xhr.open('GET', BRIDGE_BASE + path, true);
-  xhr.overrideMimeType('text/plain; charset=x-user-defined');
-  bridgeArm(xhr, function (err, response) { onDone(err, bridgeText(err, response)); });
-  xhr.send();
+  bridgeXhr('GET', path, null, { binary: true }, function (err, response) {
+    onDone(err, bridgeText(err, response));
+  });
 }
 
 // POST a text body to /convert and receive text. onDone(err, text).
 function bridgePostText(query, body, onDone) {
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + '/convert?' + query, true);
-  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  bridgeArm(xhr, function (err, response) { onDone(err, bridgeText(err, response)); });
-  xhr.send(body);
+  bridgeXhr('POST', '/convert?' + query, body,
+    { contentType: 'text/plain; charset=utf-8' }, function (err, response) {
+      onDone(err, bridgeText(err, response));
+    });
 }
 
 // POST a text body to /convert and receive raw bytes as a binary string.
 // `charset=x-user-defined` makes the browser hand back each byte as one char.
 // onDone(err, binaryString).
 function bridgePostBinary(query, body, onDone) {
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + '/convert?' + query, true);
-  xhr.overrideMimeType('text/plain; charset=x-user-defined');
-  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  bridgeArm(xhr, function (err, response) { onDone(err, bridgeText(err, response)); });
-  xhr.send(body);
+  bridgeXhr('POST', '/convert?' + query, body,
+    { contentType: 'text/plain; charset=utf-8', binary: true }, function (err, response) {
+      onDone(err, bridgeText(err, response));
+    });
+}
+
+// Register the document a following file-level command names, so the bridge
+// allows that path even when the document lives outside the home directory.
+function bridgeRegister(path, onDone) {
+  bridgeXhr('POST', '/document/register?path=' + encodeURIComponent(path), '',
+    { contentType: 'text/plain; charset=utf-8', timeout: 30000 }, function (err) {
+      onDone(err || null);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -294,20 +422,17 @@ function caretParagraphIndex(app) {
 
 // POST /compose and answer with the LaTeX the user typed in the editor.
 function bridgeCompose(onDone) {
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + '/compose', true);
-  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  xhr.timeout = 3600000;
-  bridgeArm(xhr, function (err, response) {
-    if (err) { onDone(err, null); return; }
-    try {
-      var answer = JSON.parse(response.responseText);
-      onDone(null, answer.latex || '');
-    } catch (e) {
-      onDone(new Error('编辑器返回了无法解析的结果：' + (e && e.message ? e.message : e)), null);
-    }
-  });
-  xhr.send('');
+  bridgeXhr('POST', '/compose', '',
+    { contentType: 'text/plain; charset=utf-8', timeout: 3600000 },
+    function (err, response) {
+      if (err) { onDone(err, null); return; }
+      try {
+        var answer = JSON.parse(response.responseText);
+        onDone(null, answer.latex || '');
+      } catch (e) {
+        onDone(new Error('编辑器返回了无法解析的结果：' + (e && e.message ? e.message : e)), null);
+      }
+    });
 }
 
 // The bridge makes the object at the file level and answers with a receipt.
@@ -317,14 +442,11 @@ function bridgeObjectize(path, latex, form, para, onDone) {
     '&progid=' + encodeURIComponent('Equation.DSMT4') +
     '&form=' + encodeURIComponent(form) +
     '&para=' + para;
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + query, true);
-  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
   // Writing the file is quick. A hung bridge must not leave the document closed
   // for long, so this request times out like a network failure and reopens it.
-  xhr.timeout = 60000;
-  bridgeArm(xhr, function (err) { onDone(err || null); });
-  xhr.send('');
+  bridgeXhr('POST', query, '',
+    { contentType: 'text/plain; charset=utf-8', timeout: 60000 },
+    function (err) { onDone(err || null); });
 }
 
 // The host's file API writes one byte per character. Encoding the composed LaTeX
@@ -437,16 +559,27 @@ function insertEquationObject(form) {
       alert(abandonedInsertionMessage('无法关闭文档，公式未插入。请关闭文档后重试。', latex));
       return;
     }
-    bridgeObjectize(fullPath, latex, form, para, function (err2) {
-      inserting = false;
-      var reopened = reopenDocument(app, fullPath);
-      if (err2) {
-        var failure = abandonedInsertionMessage('公式未插入。\n' + bridgeFailureMessage(err2), latex);
-        if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
+    bridgeRegister(fullPath, function (registerErr) {
+      if (registerErr) {
+        inserting = false;
+        var reopenedAfterRegister = reopenDocument(app, fullPath);
+        var failure = abandonedInsertionMessage(
+          '公式未插入。\n' + bridgeFailureMessage(registerErr), latex);
+        if (!reopenedAfterRegister) failure += '\n\n' + closedDocumentMessage(fullPath);
         alert(failure);
         return;
       }
-      if (!reopened) alert('公式已写入。' + closedDocumentMessage(fullPath));
+      bridgeObjectize(fullPath, latex, form, para, function (err2) {
+        inserting = false;
+        var reopened = reopenDocument(app, fullPath);
+        if (err2) {
+          var failure = abandonedInsertionMessage('公式未插入。\n' + bridgeFailureMessage(err2), latex);
+          if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
+          alert(failure);
+          return;
+        }
+        if (!reopened) alert('公式已写入。' + closedDocumentMessage(fullPath));
+      });
     });
   });
 }
@@ -529,31 +662,39 @@ function insertBreak(kind) {
     alert('无法关闭文档，编号复位段未插入。请关闭文档后重试。');
     return;
   }
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + '/break?kind=' + kind + '&para=' + para +
-    '&path=' + encodeURIComponent(fullPath) + '&out=' + encodeURIComponent(fullPath), true);
-  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  xhr.timeout = 60000;
-  bridgeArm(xhr, function (err, response) {
-    inserting = false;
-    var reopened = reopenDocument(app, fullPath);
-    if (err) {
-      var failure = bridgeFailureMessage(err);
-      if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
-      alert(failure);
+  bridgeRegister(fullPath, function (registerErr) {
+    if (registerErr) {
+      inserting = false;
+      var reopenedAfterRegister = reopenDocument(app, fullPath);
+      var registerFailure = bridgeFailureMessage(registerErr);
+      if (!reopenedAfterRegister) registerFailure += '\n\n' + closedDocumentMessage(fullPath);
+      alert(registerFailure);
       return;
     }
-    var index = 0;
-    try { index = JSON.parse(response.responseText).index || 0; } catch (e2) { index = 0; }
-    var message = (kind === 'chapter' ? '下一章' : '下一节') + '复位段已插入' +
-      (index ? '（第 ' + index + ' 个）' : '');
-    if (!reopened) {
-      alert(message + '。' + closedDocumentMessage(fullPath));
-      return;
-    }
-    console.log('[MathTypeRs] ' + message);
+    var query = '/break?kind=' + kind + '&para=' + para +
+      '&path=' + encodeURIComponent(fullPath) + '&out=' + encodeURIComponent(fullPath);
+    bridgeXhr('POST', query, '',
+      { contentType: 'text/plain; charset=utf-8', timeout: 60000 },
+      function (err, response) {
+        inserting = false;
+        var reopened = reopenDocument(app, fullPath);
+        if (err) {
+          var failure = bridgeFailureMessage(err);
+          if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
+          alert(failure);
+          return;
+        }
+        var index = 0;
+        try { index = JSON.parse(response.responseText).index || 0; } catch (e2) { index = 0; }
+        var message = (kind === 'chapter' ? '下一章' : '下一节') + '复位段已插入' +
+          (index ? '（第 ' + index + ' 个）' : '');
+        if (!reopened) {
+          alert(message + '。' + closedDocumentMessage(fullPath));
+          return;
+        }
+        console.log('[MathTypeRs] ' + message);
+      });
   });
-  xhr.send('');
 }
 
 function OnInsertChapterBreak(control) { insertBreak('chapter'); }
@@ -635,34 +776,42 @@ function modifyBreak() {
     alert('无法关闭文档，章节断点未修改。请关闭文档后重试。');
     return;
   }
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + '/modify-break?para=' + para + '&' + query +
-    '&path=' + encodeURIComponent(fullPath) + '&out=' + encodeURIComponent(fullPath), true);
-  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  xhr.timeout = 60000;
-  bridgeArm(xhr, function (err, response) {
-    inserting = false;
-    var reopened = reopenDocument(app, fullPath);
-    if (err) {
-      var failure = bridgeFailureMessage(err);
-      if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
-      alert(failure);
+  bridgeRegister(fullPath, function (registerErr) {
+    if (registerErr) {
+      inserting = false;
+      var reopenedAfterRegister = reopenDocument(app, fullPath);
+      var registerFailure = bridgeFailureMessage(registerErr);
+      if (!reopenedAfterRegister) registerFailure += '\n\n' + closedDocumentMessage(fullPath);
+      alert(registerFailure);
       return;
     }
-    var at = 0;
-    try { at = JSON.parse(response.responseText).at || 0; } catch (e2) { at = 0; }
-    var message = operation === 'delete'
-      ? '章节断点已删除' + (at ? '（第 ' + at + ' 个）' : '')
-      : '断点已改为' + (operation === 'chapter' ? '章号 ' : '节号 ') + query.split('=')[1] +
-        (at ? '（第 ' + at + ' 个）' : '');
-    message += '，更新域后编号重排。';
-    if (!reopened) {
-      alert(message + '\n' + closedDocumentMessage(fullPath));
-      return;
-    }
-    console.log('[MathTypeRs] ' + message);
+    var target = '/modify-break?para=' + para + '&' + query +
+      '&path=' + encodeURIComponent(fullPath) + '&out=' + encodeURIComponent(fullPath);
+    bridgeXhr('POST', target, '',
+      { contentType: 'text/plain; charset=utf-8', timeout: 60000 },
+      function (err, response) {
+        inserting = false;
+        var reopened = reopenDocument(app, fullPath);
+        if (err) {
+          var failure = bridgeFailureMessage(err);
+          if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
+          alert(failure);
+          return;
+        }
+        var at = 0;
+        try { at = JSON.parse(response.responseText).at || 0; } catch (e2) { at = 0; }
+        var message = operation === 'delete'
+          ? '章节断点已删除' + (at ? '（第 ' + at + ' 个）' : '')
+          : '断点已改为' + (operation === 'chapter' ? '章号 ' : '节号 ') + query.split('=')[1] +
+            (at ? '（第 ' + at + ' 个）' : '');
+        message += '，更新域后编号重排。';
+        if (!reopened) {
+          alert(message + '\n' + closedDocumentMessage(fullPath));
+          return;
+        }
+        console.log('[MathTypeRs] ' + message);
+      });
   });
-  xhr.send('');
 }
 
 function OnModifyBreak(control) { modifyBreak(); }
@@ -726,57 +875,54 @@ function OnCrossReference(control) {
     alert('无法关闭文档，交叉引用未插入。请关闭文档后重试。');
     return;
   }
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + '/crossref?to=' + encodeURIComponent(target) +
-    '&at=' + para, true);
-  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-  xhr.timeout = 60000;
-  bridgeArm(xhr, function (err, response) {
-    inserting = false;
-    if (err) {
-      var failure = bridgeFailureMessage(err);
-      if (err.status === 400 && /numbered equation/.test(err.body || '')) {
-        failure = '文档里没有可用于交叉引用的编号公式。\n\n' + failure;
+  bridgeXhr('POST', '/crossref?to=' + encodeURIComponent(target) + '&at=' + para,
+    binaryStringToBytes(data),
+    { contentType: 'application/octet-stream', timeout: 60000 },
+    function (err, response) {
+      inserting = false;
+      if (err) {
+        var failure = bridgeFailureMessage(err);
+        if (err.status === 400 && /numbered equation/.test(err.body || '')) {
+          failure = '文档里没有可用于交叉引用的编号公式。\n\n' + failure;
+        }
+        var reopened = reopenDocument(app, fullPath);
+        if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
+        alert(failure);
+        return;
       }
-      var reopened = reopenDocument(app, fullPath);
-      if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
-      alert(failure);
-      return;
-    }
-    var answer;
-    try {
-      answer = JSON.parse(response.responseText);
-    } catch (e2) {
-      var reopenedParse = reopenDocument(app, fullPath);
-      alert('交叉引用返回了无法解析的结果：' + (e2 && e2.message ? e2.message : e2) +
-        (reopenedParse ? '' : '\n\n' + closedDocumentMessage(fullPath)));
-      return;
-    }
-    if (typeof answer.docx !== 'string') {
-      var reopenedShape = reopenDocument(app, fullPath);
-      alert('交叉引用返回了意外的结果形态。' +
-        (reopenedShape ? '' : '\n\n' + closedDocumentMessage(fullPath)));
-      return;
-    }
-    try {
-      writeBinaryFile(fullPath, base64ToBinary(answer.docx));
-    } catch (e3) {
-      var reopenedWrite = reopenDocument(app, fullPath);
-      var writeFailure = '写回文档失败：' + (e3 && e3.message ? e3.message : e3);
-      if (!reopenedWrite) writeFailure += '\n\n' + closedDocumentMessage(fullPath);
-      alert(writeFailure);
-      return;
-    }
-    var reopenedAfterWrite = reopenDocument(app, fullPath);
-    var bookmark = answer.bookmark || '';
-    var message = '交叉引用已插入' + (bookmark ? '（' + bookmark + '）' : '');
-    if (!reopenedAfterWrite) {
-      alert(message + '。' + closedDocumentMessage(fullPath));
-      return;
-    }
-    console.log('[MathTypeRs] ' + message);
-  });
-  xhr.send(binaryStringToBytes(data));
+      var answer;
+      try {
+        answer = JSON.parse(response.responseText);
+      } catch (e2) {
+        var reopenedParse = reopenDocument(app, fullPath);
+        alert('交叉引用返回了无法解析的结果：' + (e2 && e2.message ? e2.message : e2) +
+          (reopenedParse ? '' : '\n\n' + closedDocumentMessage(fullPath)));
+        return;
+      }
+      if (typeof answer.docx !== 'string') {
+        var reopenedShape = reopenDocument(app, fullPath);
+        alert('交叉引用返回了意外的结果形态。' +
+          (reopenedShape ? '' : '\n\n' + closedDocumentMessage(fullPath)));
+        return;
+      }
+      try {
+        writeBinaryFile(fullPath, base64ToBinary(answer.docx));
+      } catch (e3) {
+        var reopenedWrite = reopenDocument(app, fullPath);
+        var writeFailure = '写回文档失败：' + (e3 && e3.message ? e3.message : e3);
+        if (!reopenedWrite) writeFailure += '\n\n' + closedDocumentMessage(fullPath);
+        alert(writeFailure);
+        return;
+      }
+      var reopenedAfterWrite = reopenDocument(app, fullPath);
+      var bookmark = answer.bookmark || '';
+      var message = '交叉引用已插入' + (bookmark ? '（' + bookmark + '）' : '');
+      if (!reopenedAfterWrite) {
+        alert(message + '。' + closedDocumentMessage(fullPath));
+        return;
+      }
+      console.log('[MathTypeRs] ' + message);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -923,7 +1069,7 @@ function activateEquationObject(app, index) {
   }
   // The bridge edits a copy of the file on disk; every write-back asks before dropping
   // anything WPS gained after this point.
-  var copyPath = tempPath('.docx');
+  var copyPath = bridgeStagingPath('.docx');
   var session = {
     token: 'mathtype-rs-' + new Date().getTime(),
     copyPath: copyPath,
@@ -956,20 +1102,29 @@ function activateEquationObject(app, index) {
   }
   activating = true;
   markEquationEdit(app, index);
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + '/activate?index=' + index +
-    '&path=' + encodeURIComponent(copyPath) +
-    '&out=' + encodeURIComponent(copyPath) +
-    '&token=' + encodeURIComponent(session.token), true);
-  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  xhr.timeout = 3600000; // the request lives as long as the editing session
-  bridgeArm(xhr, function (err, response) {
-    session.active = false;
-    stopSessionPolling(session);
-    finishActivation(app, session, err, response);
+  bridgeRegister(copyPath, function (registerErr) {
+    if (registerErr) {
+      session.active = false;
+      activating = false;
+      clearEquationMark(app);
+      alert('公式未进入编辑：' + bridgeFailureMessage(registerErr) +
+        '\n副本保留在：' + copyPath);
+      return;
+    }
+    var query = '/activate?index=' + index +
+      '&path=' + encodeURIComponent(copyPath) +
+      '&out=' + encodeURIComponent(copyPath) +
+      '&token=' + encodeURIComponent(session.token);
+    bridgeXhr('POST', query, '',
+      // The request lives as long as the editing session.
+      { contentType: 'text/plain; charset=utf-8', timeout: 3600000 },
+      function (err, response) {
+        session.active = false;
+        stopSessionPolling(session);
+        finishActivation(app, session, err, response);
+      });
+    pollSession(session);
   });
-  xhr.send('');
-  pollSession(session);
 }
 
 // Ask the bridge whether the editor saved. A save reaches the document as soon as
@@ -1239,19 +1394,19 @@ function OnCopyEquation(control) {
     return;
   }
   var fullPath = doc.FullName;
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + '/clipboard/write?path=' + encodeURIComponent(fullPath) +
-    '&index=' + index, true);
-  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  xhr.timeout = 30000;
-  bridgeArm(xhr, function (err, response) {
-    if (err) { alert(bridgeFailureMessage(err)); return; }
-    try {
-      var answer = JSON.parse(response.responseText);
-      console.log('[MathTypeRs] 已复制：' + answer.latex);
-    } catch (e) { /* the receipt is informational */ }
+  bridgeRegister(fullPath, function (registerErr) {
+    if (registerErr) { alert(bridgeFailureMessage(registerErr)); return; }
+    bridgeXhr('POST',
+      '/clipboard/write?path=' + encodeURIComponent(fullPath) + '&index=' + index, '',
+      { contentType: 'text/plain; charset=utf-8', timeout: 30000 },
+      function (err, response) {
+        if (err) { alert(bridgeFailureMessage(err)); return; }
+        try {
+          var answer = JSON.parse(response.responseText);
+          console.log('[MathTypeRs] 已复制：' + answer.latex);
+        } catch (e) { /* the receipt is informational */ }
+      });
   });
-  xhr.send('');
 }
 
 // Ribbon entry: edit the selected equation object.
@@ -1400,21 +1555,18 @@ function latexToEquation(app, done) {
     done(false);
     return;
   }
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + '/clipboard/write', true);
-  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  xhr.timeout = 30000;
-  bridgeArm(xhr, function (err) {
-    if (err) { alert(bridgeFailureMessage(err)); done(false); return; }
-    try {
-      app.Selection.Paste();
-      done(true);
-    } catch (e) {
-      alert('粘贴公式失败：' + (e && e.message ? e.message : e));
-      done(false);
-    }
-  });
-  xhr.send(latex);
+  bridgeXhr('POST', '/clipboard/write', latex,
+    { contentType: 'text/plain; charset=utf-8', timeout: 30000 },
+    function (err) {
+      if (err) { alert(bridgeFailureMessage(err)); done(false); return; }
+      try {
+        app.Selection.Paste();
+        done(true);
+      } catch (e) {
+        alert('粘贴公式失败：' + (e && e.message ? e.message : e));
+        done(false);
+      }
+    });
 }
 
 function OnLatexToEquation(control) {
@@ -1505,14 +1657,11 @@ function readDocumentBytes(app, doc) {
 // POST one document as raw bytes. `binary` selects the one-char-per-byte
 // response the HTML page needs; JSON answers come back as ordinary text.
 function bridgePostDocument(path, data, binary, onDone) {
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + path, true);
-  if (binary) xhr.overrideMimeType('text/plain; charset=x-user-defined');
-  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-  bridgeArm(xhr, function (err, response) {
-    onDone(err || null, response ? response.responseText : null);
-  });
-  xhr.send(binaryStringToBytes(data));
+  bridgeXhr('POST', path, binaryStringToBytes(data),
+    { contentType: 'application/octet-stream', binary: binary },
+    function (err, response) {
+      onDone(err || null, response ? response.responseText : null);
+    });
 }
 
 // WPS marks documents as unsaved in compatibility mode. Any command that reads

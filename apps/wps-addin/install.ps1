@@ -26,11 +26,13 @@
     never overwritten — the script stops and asks you to fix or move it, so the
     other add-ins it lists are not lost.
 
-    The script also registers a logon entry that starts the conversion bridge on
-    8760 for the current user: a Run value named MathTypeRsBridge under
-    HKCU\Software\Microsoft\Windows\CurrentVersion\Run. WPS's embedded browser
-    cannot start processes, so the bridge has to run before the add-in needs it.
-    The entry needs no administrator rights and uninstall.ps1 removes it again.
+    The script also registers a logon entry that starts the conversion bridge for
+    the current user: a Run value named MathTypeRsBridge under
+    HKCU\Software\Microsoft\Windows\CurrentVersion\Run. The bridge is started
+    with `--serve 0`, so the system assigns a temporary port and each user gets
+    an independent bridge. WPS's embedded browser cannot start processes, so the
+    bridge has to run before the add-in needs it. The entry needs no
+    administrator rights and uninstall.ps1 removes it again.
 
     The bridge executable is looked up like install-linux.sh does: next to the
     apps/ directory in a release package, then target\release in a checkout.
@@ -77,7 +79,9 @@ $Binary = (Resolve-Path -LiteralPath $Binary).Path -replace '^[A-Za-z0-9.]+\\[A-
 
 $RunKey        = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunEntryName  = 'MathTypeRsBridge'
-$RunEntryValue = '"' + $Binary + '" --serve 8760'
+$RunEntryValue = '"' + $Binary + '" --serve 0'
+if (-not $env:APPDATA) { throw 'APPDATA is not set: the add-in cannot find the bridge discovery file' }
+$DataDir       = Join-Path $env:APPDATA 'mathtype-rs'
 
 $IndexHtml = "<!DOCTYPE html>`n<html>`n<meta charset='utf-8'>`n" +
              "<script type='text/javascript' src='js/main.js'></script>`n</html>"
@@ -112,6 +116,17 @@ function Set-AddinPlatform([string]$Path, [string]$Value) {
     [IO.File]::WriteAllText($Path, $text.Replace($placeholder, "'$Value'"), (New-Object System.Text.UTF8Encoding($false)))
 }
 
+# The bridge publishes its port and bearer token in the user data directory. The
+# installed add-in cannot derive that directory portably, so the installer stamps
+# the exact path the bridge uses on this platform.
+function Set-AddinDataDir([string]$Path, [string]$Value) {
+    $placeholder = "var BRIDGE_DATA_DIR = '__MATHTYPE_RS_DATA_DIR__';"
+    $text = [IO.File]::ReadAllText($Path)
+    if (-not $text.Contains($placeholder)) { throw "main.js has no data directory placeholder: $Path" }
+    $literal = ConvertTo-Json -InputObject $Value -Compress
+    [IO.File]::WriteAllText($Path, $text.Replace($placeholder, "var BRIDGE_DATA_DIR = $literal;"), (New-Object System.Text.UTF8Encoding($false)))
+}
+
 # --- 1. copy the add-in files ------------------------------------------------
 foreach ($dirName in @($RealName, $LinkName)) {
     $dir = Join-Path $JsAddonsDir $dirName
@@ -130,6 +145,7 @@ foreach ($dirName in @($RealName, $LinkName)) {
     foreach ($copy in @((Join-Path $dir 'main.js'), (Join-Path $dir 'js\main.js'))) {
         Set-AddinVersion $copy $Version
         Set-AddinPlatform $copy 'windows'
+        Set-AddinDataDir $copy $DataDir
     }
     Copy-Item -LiteralPath $ImagesDir -Destination $dir -Recurse -Force
     [IO.File]::WriteAllText((Join-Path $dir 'index.html'), $IndexHtml)

@@ -4,6 +4,8 @@
 //! launch processes, so the editor exposes the same conversions the command line does over HTTP:
 //!
 //! ```text
+//! POST /document/register?path=           -> JSON {"ok":true,"path":...}; the docx is now an
+//!     allowed read and write target for the rest of this bridge's life
 //! GET  /health                            -> "ok"
 //! POST /convert?from=latex&to=omml   body -> converted text, or a message with status 400
 //! POST /svg?latex=...&size=18             -> svg document
@@ -46,10 +48,16 @@
 //! `--print-routes` prints this route table as JSON, so tests and add-ins read the contract
 //! from the running bridge instead of parsing this file.
 //!
-//! Only the loopback interface is bound, and the server stops when its process does.
+//! Only the loopback interface is bound, and the server stops when its process does. Every
+//! request except an `OPTIONS` preflight carries `Authorization: Bearer <token>`, where the
+//! token and the port the system assigned are published in `<user data>/mathtype-rs/bridge.json`
+//! (see [`auth`]). `Host` is checked against the loopback names, and CORS answers only the
+//! origins the add-ins are served from.
 
+mod auth;
 mod handlers;
 mod http;
+mod paths;
 mod sessions;
 
 use std::io::{BufRead, BufReader, ErrorKind, Write};
@@ -59,14 +67,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use http::{Json, Reply, Request, read_line_limited, write_reply};
+use paths::PathPolicy;
 
 /// How long a single connection may stall on a read or a write before it is dropped.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the accept loop wakes to check the idle deadline.
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
-/// Largest request body accepted, in bytes.
-const MAX_BODY: usize = 4 * 1024 * 1024;
+/// Largest request body accepted, in bytes. A large thesis with hundreds of equations must fit
+/// in one batch request.
+const MAX_BODY: usize = 64 * 1024 * 1024;
 
 /// Longest request line or header line accepted, in bytes.
 const MAX_LINE: usize = 8 * 1024;
@@ -81,6 +91,7 @@ type Handler = fn(Request) -> Reply;
 /// handler; `--print-routes` reads this table, and nothing else dispatches on paths.
 const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/health", handlers::health),
+    ("POST", "/document/register", handlers::register_document),
     ("GET", "/session", handlers::session_status),
     ("GET", "/session/document", handlers::session_document),
     ("POST", "/convert", handlers::convert),
@@ -132,11 +143,41 @@ pub(crate) fn routes_json() -> String {
     json
 }
 
+/// The state one bridge process shares between connections.
+struct BridgeContext {
+    auth: auth::Auth,
+    paths: Arc<PathPolicy>,
+}
+
+impl BridgeContext {
+    #[cfg(test)]
+    fn for_tests(token: &str) -> Arc<BridgeContext> {
+        // Tests stage their documents directly in the temporary directory, so the test
+        // policy admits that whole tree. Production uses the per-user data directory.
+        let staging = std::env::temp_dir();
+        Arc::new(BridgeContext {
+            auth: auth::Auth::with_token(token, Vec::new()),
+            paths: Arc::new(PathPolicy::new(None, staging)),
+        })
+    }
+}
+
 /// Serve until the process is stopped.
-pub fn serve(port: u16, idle: Option<Duration>) -> Result<(), String> {
+///
+/// A `port` of 0 asks the operating system for a temporary port; the port actually bound and
+/// the new token are written to the discovery file before the first request is accepted.
+pub fn serve(port: u16, idle: Option<Duration>, allow_origins: Vec<String>) -> Result<(), String> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|error| format!("cannot listen on 127.0.0.1:{port}: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("cannot read the listening address: {error}"))?
+        .port();
+    let auth = auth::Auth::new(allow_origins)?;
+    let paths = Arc::new(PathPolicy::resolve()?);
+    let discovery = auth::DiscoveryFile::publish(port, auth.token(), paths.staging())?;
     println!("mathtype-rs conversion API listening on http://127.0.0.1:{port}");
+    println!("discovery file: {}", discovery.path().display());
     match idle {
         Some(idle) => println!(
             "exiting automatically after {}s without requests",
@@ -144,7 +185,11 @@ pub fn serve(port: u16, idle: Option<Duration>) -> Result<(), String> {
         ),
         None => println!("staying up until the process is stopped"),
     }
-    serve_listener(listener, idle)
+    let context = Arc::new(BridgeContext { auth, paths });
+    let outcome = serve_listener(listener, idle, context);
+    // The guard removes the discovery file only while it still names this process and token.
+    drop(discovery);
+    outcome
 }
 
 /// Accept connections until the listener fails, the process stops, or an idle
@@ -153,7 +198,11 @@ pub fn serve(port: u16, idle: Option<Duration>) -> Result<(), String> {
 /// Every connection is handled on its own thread, so a client that connects and then stalls
 /// cannot delay the requests behind it, and a long request (an editing session, for instance)
 /// keeps the process alive: the idle clock only runs while no connection is open.
-fn serve_listener(listener: TcpListener, idle: Option<Duration>) -> Result<(), String> {
+fn serve_listener(
+    listener: TcpListener,
+    idle: Option<Duration>,
+    context: Arc<BridgeContext>,
+) -> Result<(), String> {
     let active = Arc::new(AtomicUsize::new(0));
     let last_activity = Arc::new(Mutex::new(Instant::now()));
     listener
@@ -184,9 +233,10 @@ fn serve_listener(listener: TcpListener, idle: Option<Duration>) -> Result<(), S
                 *last_activity.lock().expect("last activity lock") = Instant::now();
                 let active = Arc::clone(&active);
                 let last_activity = Arc::clone(&last_activity);
+                let context = Arc::clone(&context);
                 active.fetch_add(1, Ordering::Relaxed);
                 std::thread::spawn(move || {
-                    if let Err(error) = handle(stream) {
+                    if let Err(error) = handle(stream, &context) {
                         eprintln!("request failed: {error}");
                     }
                     active.fetch_sub(1, Ordering::Relaxed);
@@ -203,7 +253,7 @@ fn serve_listener(listener: TcpListener, idle: Option<Duration>) -> Result<(), S
 
 /// Serve one connection: put the timeouts on the socket, then hand its two sides to the
 /// generic connection handler.
-fn handle(stream: TcpStream) -> Result<(), String> {
+fn handle(stream: TcpStream, context: &BridgeContext) -> Result<(), String> {
     stream
         .set_read_timeout(Some(IO_TIMEOUT))
         .map_err(|error| error.to_string())?;
@@ -212,32 +262,143 @@ fn handle(stream: TcpStream) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let mut reader = BufReader::new(stream.try_clone().map_err(|error| error.to_string())?);
     let mut writer = stream;
-    handle_connection(&mut reader, &mut writer).map_err(|error| error.to_string())
+    handle_connection(&mut reader, &mut writer, context).map_err(|error| error.to_string())
 }
 
-/// Read one HTTP request from `reader`, route it, and write the answer to `out`.
+/// The request headers the bridge's access checks read.
+#[derive(Default)]
+struct RequestHead {
+    content_length: Option<usize>,
+    transfer_encoding: bool,
+    host: Option<String>,
+    origin: Option<String>,
+    authorization: Option<String>,
+}
+
+/// One parsed request line and header block.
+struct ParsedHead {
+    method: String,
+    target: String,
+    path: String,
+    query: String,
+    head: RequestHead,
+}
+
+/// Read one HTTP request from `reader`, apply the access checks, route it, and write the answer
+/// to `out`.
 ///
 /// Handlers never see the connection: they get a parsed request and answer a reply, and only
 /// this function and the writer touch the socket. A failed write returns `Err` — the connection
 /// is broken, so nothing is sent back and the caller only logs.
-fn handle_connection(reader: &mut impl BufRead, out: &mut impl Write) -> std::io::Result<()> {
-    let mut request_line = String::new();
-    if read_line_limited(reader, &mut request_line, MAX_LINE).is_err() {
+///
+/// The checks run in a fixed order: malformed head, `Transfer-Encoding`, `Host`, `Origin`,
+/// `Authorization`, body size, and only then the body is read. A request without a token is
+/// answered 401 before a large body is allocated.
+fn handle_connection(
+    reader: &mut impl BufRead,
+    out: &mut impl Write,
+    context: &BridgeContext,
+) -> std::io::Result<()> {
+    let parsed = match read_head(reader) {
+        Ok(parsed) => parsed,
+        Err(reply) => return write_reply(out, &reply, None),
+    };
+    let method = &parsed.method;
+    let target = &parsed.target;
+
+    // A chunked body would bypass the size check, and this bridge reads a body only when it
+    // knows its length up front.
+    if parsed.head.transfer_encoding {
         return write_reply(
             out,
-            &Reply::text(400, "malformed or oversized request line"),
+            &Reply::text(400, "transfer-encoding is not supported"),
+            None,
         );
+    }
+    let Some(host) = parsed.head.host.as_deref() else {
+        return write_reply(out, &Reply::text(403, "missing or disallowed Host"), None);
+    };
+    if !host_allowed(host) {
+        return write_reply(
+            out,
+            &Reply::text(403, "Host must be 127.0.0.1 or localhost"),
+            None,
+        );
+    }
+    let cors_origin = match parsed.head.origin.as_deref() {
+        Some(origin) if context.auth.allows_origin(origin) => Some(origin),
+        Some(_) => {
+            return write_reply(out, &Reply::text(403, "origin is not allowed"), None);
+        }
+        None => None,
+    };
+
+    // An OPTIONS preflight carries no credentials by design; it only tells the browser which
+    // origin, headers and methods are allowed.
+    if method == "OPTIONS" {
+        write_reply(
+            out,
+            &Reply::bytes(204, "text/plain", Vec::new()),
+            cors_origin,
+        )?;
+        println!("OPTIONS {target} -> 204");
+        return Ok(());
+    }
+
+    let allowed = parsed
+        .head
+        .authorization
+        .as_deref()
+        .is_some_and(|authorization| context.auth.allows(authorization));
+    if !allowed {
+        return write_reply(
+            out,
+            &Reply::text(401, "missing or invalid bearer token"),
+            cors_origin,
+        );
+    }
+
+    let content_length = parsed.head.content_length.unwrap_or(0);
+    if content_length > MAX_BODY {
+        return write_reply(
+            out,
+            &Reply::text(413, "request body too large"),
+            cors_origin,
+        );
+    }
+    let mut body = vec![0u8; content_length];
+    if content_length > 0 {
+        reader.read_exact(&mut body)?;
+    }
+
+    let request = Request::parse(&parsed.query, body, Arc::clone(&context.paths));
+    let reply = route(method, &parsed.path, request);
+    write_reply(out, &reply, cors_origin)?;
+    // Host add-ins are verified by watching this log while the host application loads them.
+    println!("{method} {target} -> {}", reply.status);
+    Ok(())
+}
+
+/// Read the request line and header block, stopping at the first malformed or oversized item.
+fn read_head(reader: &mut impl BufRead) -> Result<ParsedHead, Reply> {
+    let mut request_line = String::new();
+    if read_line_limited(reader, &mut request_line, MAX_LINE).is_err() {
+        return Err(Reply::text(400, "malformed or oversized request line"));
     }
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default().to_owned();
     let target = parts.next().unwrap_or_default().to_owned();
+    let (path, query) = match target.split_once('?') {
+        Some((path, query)) => (path.to_owned(), query.to_owned()),
+        None => (target.clone(), String::new()),
+    };
 
-    let mut content_length = 0usize;
+    let mut head = RequestHead::default();
     let mut headers = 0usize;
     loop {
         let mut header = String::new();
         if read_line_limited(reader, &mut header, MAX_LINE).is_err() {
-            return write_reply(out, &Reply::text(400, "malformed or oversized header"));
+            return Err(Reply::text(400, "malformed or oversized header"));
         }
         let trimmed = header.trim_end();
         if trimmed.is_empty() {
@@ -245,39 +406,48 @@ fn handle_connection(reader: &mut impl BufRead, out: &mut impl Write) -> std::io
         }
         headers += 1;
         if headers > MAX_HEADERS {
-            return write_reply(out, &Reply::text(400, "too many headers"));
+            return Err(Reply::text(400, "too many headers"));
         }
-        if let Some((name, value)) = trimmed.split_once(':') {
-            if name.eq_ignore_ascii_case("content-length") {
-                content_length = value.trim().parse().unwrap_or(0);
+        let Some((name, value)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        if name.eq_ignore_ascii_case("content-length") {
+            let parsed = value
+                .parse::<usize>()
+                .map_err(|_| Reply::text(400, "invalid Content-Length"))?;
+            if head.content_length.is_some_and(|known| known != parsed) {
+                return Err(Reply::text(400, "conflicting Content-Length headers"));
             }
+            head.content_length = Some(parsed);
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            head.transfer_encoding = true;
+        } else if name.eq_ignore_ascii_case("host") {
+            head.host = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("origin") {
+            head.origin = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("authorization") {
+            head.authorization = Some(value.to_owned());
         }
     }
-    if content_length > MAX_BODY {
-        return write_reply(out, &Reply::text(413, "request body too large"));
-    }
+    Ok(ParsedHead {
+        method,
+        target,
+        path,
+        query,
+        head,
+    })
+}
 
-    let mut body = vec![0u8; content_length];
-    if content_length > 0 {
-        reader.read_exact(&mut body)?;
-    }
-
-    if method == "OPTIONS" {
-        write_reply(out, &Reply::bytes(204, "text/plain", Vec::new()))?;
-        println!("OPTIONS {target} -> 204");
-        return Ok(());
-    }
-
-    let (path, query) = match target.split_once('?') {
-        Some((path, query)) => (path.to_owned(), query.to_owned()),
-        None => (target.clone(), String::new()),
+/// Whether the `Host` header names the loopback interface. Only the two names the bridge is
+/// reachable under are accepted, so a DNS-rebinding page cannot point its own name here.
+fn host_allowed(host: &str) -> bool {
+    let host = host.trim();
+    let name = match host.rsplit_once(':') {
+        Some((name, _port)) => name,
+        None => host,
     };
-    let request = Request::parse(&query, body);
-    let reply = route(&method, &path, request);
-    write_reply(out, &reply)?;
-    // Host add-ins are verified by watching this log while the host application loads them.
-    println!("{method} {target} -> {}", reply.status);
-    Ok(())
+    name.eq_ignore_ascii_case("127.0.0.1") || name.eq_ignore_ascii_case("localhost")
 }
 
 #[cfg(test)]
@@ -285,12 +455,34 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
+    /// The token the test context publishes.
+    const TOKEN: &str = "test-token";
+    /// The header line every authenticated test request carries.
+    const AUTH: &str = "Authorization: Bearer test-token\r\n";
+
     /// Run one request through the connection handler: bytes in, bytes out.
-    fn exchange(raw: &[u8]) -> Vec<u8> {
+    fn exchange_with(raw: &[u8], token: &str) -> Vec<u8> {
+        let context = BridgeContext::for_tests(token);
         let mut reader = Cursor::new(raw.to_vec());
         let mut out = Vec::new();
-        handle_connection(&mut reader, &mut out).expect("the write succeeds");
+        handle_connection(&mut reader, &mut out, &context).expect("the write succeeds");
         out
+    }
+
+    /// Run one authenticated request through the connection handler.
+    fn exchange(raw: &[u8]) -> Vec<u8> {
+        exchange_with(raw, TOKEN)
+    }
+
+    /// A request with the loopback Host and, when `auth` is true, the bearer token.
+    fn raw_request(method: &str, target: &str, auth: bool, body: &[u8]) -> Vec<u8> {
+        let mut raw = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n").into_bytes();
+        if auth {
+            raw.extend_from_slice(AUTH.as_bytes());
+        }
+        raw.extend_from_slice(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
+        raw.extend_from_slice(body);
+        raw
     }
 
     /// A writer that counts the write attempts it saw and fails every one of them.
@@ -315,7 +507,7 @@ mod tests {
         let long_line = vec![b'a'; MAX_LINE + 1];
         let mut raw = b"GET /".to_vec();
         raw.extend_from_slice(&long_line);
-        raw.extend_from_slice(b" HTTP/1.1\r\nHost: test\r\n\r\n");
+        raw.extend_from_slice(b" HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         let response = exchange(&raw);
         assert!(
             String::from_utf8_lossy(&response).starts_with("HTTP/1.1 400 Bad Request"),
@@ -326,7 +518,8 @@ mod tests {
 
     #[test]
     fn too_many_headers_are_answered_400() {
-        let mut raw = b"GET /health HTTP/1.1\r\n".to_vec();
+        let mut raw = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n".to_vec();
+        raw.extend_from_slice(AUTH.as_bytes());
         for _ in 0..=MAX_HEADERS {
             raw.extend_from_slice(b"X-Fill: value\r\n");
         }
@@ -339,9 +532,11 @@ mod tests {
 
     #[test]
     fn oversized_request_body_is_rejected() {
-        let response = exchange(
-            b"POST /convert?to=latex HTTP/1.1\r\nHost: test\r\nContent-Length: 9999999999\r\n\r\n",
+        let raw = format!(
+            "POST /convert?to=latex HTTP/1.1\r\nHost: 127.0.0.1\r\n{AUTH}Content-Length: {}\r\n\r\n",
+            MAX_BODY + 1
         );
+        let response = exchange(raw.as_bytes());
         assert!(
             String::from_utf8_lossy(&response).starts_with("HTTP/1.1 413 Payload Too Large"),
             "{}",
@@ -350,8 +545,20 @@ mod tests {
     }
 
     #[test]
+    fn a_body_that_no_longer_fits_four_mib_is_accepted() {
+        // 5 MiB is over the old limit and under the new one; /health ignores the body.
+        let body = vec![b'x'; 5 * 1024 * 1024];
+        let response = exchange(&raw_request("GET", "/health", true, &body));
+        assert!(
+            String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 OK"),
+            "{}",
+            String::from_utf8_lossy(&response)
+        );
+    }
+
+    #[test]
     fn unknown_path_is_rejected() {
-        let response = exchange(b"POST /nope HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
+        let response = exchange(&raw_request("POST", "/nope", true, b""));
         assert!(
             String::from_utf8_lossy(&response).starts_with("HTTP/1.1 404 Not Found"),
             "{}",
@@ -361,8 +568,7 @@ mod tests {
 
     #[test]
     fn the_old_clipboard_path_is_not_routed() {
-        let response =
-            exchange(b"POST /clipboard HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
+        let response = exchange(&raw_request("POST", "/clipboard", true, b""));
         assert!(
             String::from_utf8_lossy(&response).starts_with("HTTP/1.1 404 Not Found"),
             "{}",
@@ -371,8 +577,19 @@ mod tests {
     }
 
     #[test]
+    fn the_document_register_path_is_routed() {
+        let response = exchange(&raw_request("POST", "/document/register", true, b""));
+        // Missing ?path= is the handler's own 400, not a 404 from the route table.
+        assert!(
+            String::from_utf8_lossy(&response).starts_with("HTTP/1.1 400 Bad Request"),
+            "{}",
+            String::from_utf8_lossy(&response)
+        );
+    }
+
+    #[test]
     fn an_unrouted_method_is_answered_405() {
-        let response = exchange(b"PUT /health HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
+        let response = exchange(&raw_request("PUT", "/health", true, b""));
         assert!(
             String::from_utf8_lossy(&response).starts_with("HTTP/1.1 405 Method Not Allowed"),
             "{}",
@@ -381,12 +598,103 @@ mod tests {
     }
 
     #[test]
-    fn an_options_preflight_is_answered_204_with_no_body() {
-        let response =
-            exchange(b"OPTIONS /convert HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
+    fn a_request_without_a_token_is_answered_401_before_the_body_is_read() {
+        // The head announces a body that is not there. Reading it would fail with
+        // UnexpectedEof and turn the exchange into an error; a 401 proves the body was
+        // never touched.
+        let raw =
+            b"POST /convert?to=latex HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\n\r\n";
+        let response = exchange_with(raw, TOKEN);
         let text = String::from_utf8_lossy(&response);
+        assert!(text.starts_with("HTTP/1.1 401 Unauthorized"), "{text}");
+        assert!(text.contains("WWW-Authenticate: Bearer"), "{text}");
+        assert!(text.ends_with("missing or invalid bearer token"), "{text}");
+    }
+
+    #[test]
+    fn a_wrong_token_is_answered_401() {
+        let response = exchange_with(&raw_request("GET", "/health", true, b""), "another-token");
+        assert!(
+            String::from_utf8_lossy(&response).starts_with("HTTP/1.1 401 Unauthorized"),
+            "{}",
+            String::from_utf8_lossy(&response)
+        );
+    }
+
+    #[test]
+    fn a_host_other_than_loopback_is_forbidden() {
+        let raw = b"GET /health HTTP/1.1\r\nHost: evil.example\r\nAuthorization: Bearer test-token\r\n\r\n";
+        let response = exchange(raw);
+        let text = String::from_utf8_lossy(&response);
+        assert!(text.starts_with("HTTP/1.1 403 Forbidden"), "{text}");
+        assert!(text.contains("Host must be"), "{text}");
+    }
+
+    #[test]
+    fn localhost_with_a_port_is_accepted_as_a_host() {
+        let raw = b"GET /health HTTP/1.1\r\nHost: localhost:43210\r\nAuthorization: Bearer test-token\r\n\r\n";
+        assert!(
+            String::from_utf8_lossy(&exchange(raw)).starts_with("HTTP/1.1 200 OK"),
+            "{}",
+            String::from_utf8_lossy(&exchange(raw))
+        );
+    }
+
+    #[test]
+    fn a_missing_host_is_forbidden() {
+        let raw = b"GET /health HTTP/1.1\r\nAuthorization: Bearer test-token\r\n\r\n";
+        assert!(
+            String::from_utf8_lossy(&exchange(raw)).starts_with("HTTP/1.1 403 Forbidden"),
+            "{}",
+            String::from_utf8_lossy(&exchange(raw))
+        );
+    }
+
+    #[test]
+    fn an_origin_outside_the_whitelist_is_forbidden() {
+        let raw = b"POST /convert?from=latex&to=latex HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://evil.example\r\nAuthorization: Bearer test-token\r\nContent-Length: 1\r\n\r\nx";
+        let response = exchange(raw);
+        let text = String::from_utf8_lossy(&response);
+        assert!(text.starts_with("HTTP/1.1 403 Forbidden"), "{text}");
+        assert!(text.contains("origin is not allowed"), "{text}");
+    }
+
+    #[test]
+    fn an_allowed_origin_is_echoed_on_an_authenticated_answer() {
+        let raw = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:3890\r\nAuthorization: Bearer test-token\r\n\r\n";
+        let text = String::from_utf8_lossy(&exchange(raw)).into_owned();
+        assert!(
+            text.contains("Access-Control-Allow-Origin: http://127.0.0.1:3890\r\n"),
+            "{text}"
+        );
+        assert!(text.contains("Vary: Origin\r\n"), "{text}");
+        assert!(!text.contains("Access-Control-Allow-Origin: *"), "{text}");
+    }
+
+    #[test]
+    fn a_null_origin_from_a_local_page_is_allowed() {
+        let raw = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: null\r\nAuthorization: Bearer test-token\r\n\r\n";
+        let text = String::from_utf8_lossy(&exchange(raw)).into_owned();
+        assert!(
+            text.contains("Access-Control-Allow-Origin: null\r\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_options_preflight_is_answered_204_with_no_body_and_no_token() {
+        let raw = b"OPTIONS /convert HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:3890\r\nAccess-Control-Request-Headers: authorization,content-type\r\nContent-Length: 0\r\n\r\n";
+        let text = String::from_utf8_lossy(&exchange(raw)).into_owned();
         assert!(text.starts_with("HTTP/1.1 204 No Content"), "{text}");
         assert!(text.contains("Content-Length: 0"), "{text}");
+        assert!(
+            text.contains("Access-Control-Allow-Origin: http://127.0.0.1:3890\r\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Access-Control-Allow-Headers: authorization, content-type\r\n"),
+            "{text}"
+        );
         assert!(
             text.ends_with("\r\n\r\n"),
             "the 204 carries no body: {text:?}"
@@ -394,15 +702,55 @@ mod tests {
     }
 
     #[test]
+    fn an_options_preflight_from_an_unlisted_origin_is_forbidden() {
+        let raw =
+            b"OPTIONS /convert HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://evil.example\r\n\r\n";
+        assert!(
+            String::from_utf8_lossy(&exchange(raw)).starts_with("HTTP/1.1 403 Forbidden"),
+            "{}",
+            String::from_utf8_lossy(&exchange(raw))
+        );
+    }
+
+    #[test]
+    fn a_chunked_request_is_rejected_before_its_body() {
+        let raw = b"POST /convert?to=latex HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer test-token\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let response = exchange(raw);
+        let text = String::from_utf8_lossy(&response);
+        assert!(text.starts_with("HTTP/1.1 400 Bad Request"), "{text}");
+        assert!(text.contains("transfer-encoding"), "{text}");
+    }
+
+    #[test]
+    fn an_invalid_content_length_is_rejected() {
+        let raw = b"POST /convert HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer test-token\r\nContent-Length: many\r\n\r\n";
+        assert!(
+            String::from_utf8_lossy(&exchange(raw)).starts_with("HTTP/1.1 400 Bad Request"),
+            "{}",
+            String::from_utf8_lossy(&exchange(raw))
+        );
+    }
+
+    #[test]
+    fn conflicting_content_lengths_are_rejected() {
+        let raw = b"POST /convert HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer test-token\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nx";
+        assert!(
+            String::from_utf8_lossy(&exchange(raw)).starts_with("HTTP/1.1 400 Bad Request"),
+            "{}",
+            String::from_utf8_lossy(&exchange(raw))
+        );
+    }
+
+    #[test]
     fn a_health_answer_is_byte_for_byte_the_documented_shape() {
-        let response = exchange(b"GET /health HTTP/1.1\r\nHost: test\r\n\r\n");
+        let response = exchange(&raw_request("GET", "/health", true, b""));
         assert_eq!(
             String::from_utf8_lossy(&response),
             "HTTP/1.1 200 OK\r\n\
              Content-Type: text/plain\r\n\
              Content-Length: 2\r\n\
-             Access-Control-Allow-Origin: *\r\n\
-             Access-Control-Allow-Headers: content-type\r\n\
+             Vary: Origin\r\n\
+             Access-Control-Allow-Headers: authorization, content-type\r\n\
              Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
              Connection: close\r\n\
              \r\n\
@@ -414,9 +762,12 @@ mod tests {
     /// that ends the head, so a client reads them as ordinary response headers.
     #[test]
     fn a_handler_header_reaches_the_wire_before_the_blank_line() {
-        let response = exchange(
-            b"POST /snippet?latex=x&form=inline HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n",
-        );
+        let response = exchange(&raw_request(
+            "POST",
+            "/snippet?latex=x&form=inline",
+            true,
+            b"",
+        ));
         let text = String::from_utf8_lossy(&response);
         let head_end = text.find("\r\n\r\n").expect("the head ends");
         let (head, body) = text.split_at(head_end);
@@ -433,9 +784,10 @@ mod tests {
 
     #[test]
     fn a_failed_write_is_an_error_and_nothing_more_is_sent() {
+        let context = BridgeContext::for_tests(TOKEN);
         let mut out = FailingWriter { attempts: 0 };
-        let mut reader = Cursor::new(b"GET /health HTTP/1.1\r\nHost: test\r\n\r\n".to_vec());
-        let outcome = handle_connection(&mut reader, &mut out);
+        let mut reader = Cursor::new(raw_request("GET", "/health", true, b""));
+        let outcome = handle_connection(&mut reader, &mut out, &context);
         assert!(outcome.is_err(), "the write failure comes back as Err");
         assert_eq!(
             out.attempts, 1,
@@ -466,12 +818,13 @@ mod tests {
             }
         }
 
+        let context = BridgeContext::for_tests(TOKEN);
         let mut out = FailAfter {
             allowed: 1,
             attempts: 0,
         };
-        let mut reader = Cursor::new(b"GET /health HTTP/1.1\r\nHost: test\r\n\r\n".to_vec());
-        let outcome = handle_connection(&mut reader, &mut out);
+        let mut reader = Cursor::new(raw_request("GET", "/health", true, b""));
+        let outcome = handle_connection(&mut reader, &mut out, &context);
         assert!(outcome.is_err(), "the failing body write comes back as Err");
         assert_eq!(
             out.attempts, 2,
@@ -479,12 +832,14 @@ mod tests {
         );
     }
 
+    /// The route table as the add-ins read it. `--print-routes` uses the same table.
     #[test]
     fn the_route_table_lists_every_endpoint_and_print_routes_reads_it() {
-        assert_eq!(ROUTES.len(), 20);
+        assert_eq!(ROUTES.len(), 21);
         assert_eq!(
             routes_json(),
             "[{\"method\":\"GET\",\"path\":\"/health\"},\
+             {\"method\":\"POST\",\"path\":\"/document/register\"},\
              {\"method\":\"GET\",\"path\":\"/session\"},\
              {\"method\":\"GET\",\"path\":\"/session/document\"},\
              {\"method\":\"POST\",\"path\":\"/convert\"},\
@@ -505,5 +860,45 @@ mod tests {
              {\"method\":\"POST\",\"path\":\"/modify-break\"},\
              {\"method\":\"POST\",\"path\":\"/clipboard/write\"}]"
         );
+    }
+
+    #[test]
+    fn a_bridge_on_a_temporary_port_publishes_the_actual_port_and_removes_it_on_exit() {
+        let directory = std::env::temp_dir().join(format!(
+            "mathtype-rs-serve-discovery-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("the data directory");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a temporary port");
+        let port = listener.local_addr().expect("the address").port();
+        let auth = auth::Auth::new(Vec::new()).expect("a token");
+        let discovery = auth::DiscoveryFile::publish_in(
+            &directory,
+            port,
+            auth.token(),
+            &directory.join("staging"),
+        )
+        .expect("publish");
+        let paths = Arc::new(PathPolicy::new(
+            None,
+            std::env::temp_dir().join("mathtype-rs-serve-tests"),
+        ));
+        let context = Arc::new(BridgeContext { auth, paths });
+        let thread = std::thread::spawn(move || {
+            serve_listener(listener, Some(Duration::from_millis(300)), context)
+        });
+        // The published port is the one the kernel assigned, not 0.
+        let file = discovery.path().to_path_buf();
+        let published = auth::Discovery::read(&file).expect("the discovery file");
+        assert_eq!(published.port, port);
+        assert_ne!(published.port, 0);
+        thread
+            .join()
+            .expect("the listener stops")
+            .expect("no accept error");
+        drop(discovery);
+        assert!(!file.exists(), "a normal exit removes the discovery file");
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

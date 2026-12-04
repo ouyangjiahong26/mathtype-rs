@@ -29,7 +29,7 @@
     reports there is evidence rather than a verdict, and it prints the exact recipe for doing it by
     hand.
 
-    The verification bridge on port 8760 (`mathtype-rs.exe --serve 8760`) is never touched.
+    A running conversion bridge (`mathtype-rs.exe --serve ...`) is never touched.
 
 .PARAMETER Configuration
     Which build of the server to test; debug by default.
@@ -139,7 +139,7 @@ function Show-Log {
 }
 
 function Stop-EditorProcesses {
-    # Only the editors this run started: the conversion bridge on port 8760 is a `mathtype-rs` process
+    # Only the editors this run started: the conversion bridge is a `mathtype-rs` process
     # of its own and must keep running.
     foreach ($id in $script:StartedEditors) {
         Stop-Process -Id $id -Force -ErrorAction SilentlyContinue

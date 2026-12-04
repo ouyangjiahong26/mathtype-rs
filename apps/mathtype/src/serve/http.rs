@@ -6,18 +6,23 @@
 //! format has a single definition.
 
 use std::io::{BufRead, Read, Write};
+use std::sync::Arc;
 
-/// One parsed bridge request: the query parameters, already percent-decoded, and the body bytes.
+use super::paths::PathPolicy;
+
+/// One parsed bridge request: the query parameters, already percent-decoded, the body bytes,
+/// and the filesystem policy the handlers enforce.
 /// The method and path are not part of the value: the route table dispatches on them before a
 /// handler runs.
 pub(crate) struct Request {
     params: Vec<(String, String)>,
     pub(crate) body: Vec<u8>,
+    paths: Arc<PathPolicy>,
 }
 
 impl Request {
     /// Split `a=1&b=2` into decoded key-value pairs, keeping the first occurrence of a name.
-    pub(crate) fn parse(query: &str, body: Vec<u8>) -> Request {
+    pub(crate) fn parse(query: &str, body: Vec<u8>, paths: Arc<PathPolicy>) -> Request {
         let params = query
             .split('&')
             .filter_map(|pair| {
@@ -25,7 +30,16 @@ impl Request {
                 Some((name.to_owned(), percent_decode(value)))
             })
             .collect();
-        Request { params, body }
+        Request {
+            params,
+            body,
+            paths,
+        }
+    }
+
+    /// The filesystem limits every `path` and `out` in this request must satisfy.
+    pub(crate) fn paths(&self) -> &PathPolicy {
+        &self.paths
     }
 
     /// Value of `name`, percent-decoded.
@@ -207,15 +221,21 @@ impl Json {
     }
 }
 
-/// Write one reply as HTTP. The writer's failures come back as `io::Result`: the connection is
-/// broken, so nothing is sent and the caller only logs.
-pub(crate) fn write_reply(out: &mut impl Write, reply: &Reply) -> std::io::Result<()> {
-    let head = format!(
+/// Write one reply as HTTP. `origin` is the request's allowed `Origin`, echoed back in the
+/// CORS header; a request without one gets no `Access-Control-Allow-Origin`.
+/// The writer's failures come back as `io::Result`: the connection is broken, so nothing is
+/// sent and the caller only logs.
+pub(crate) fn write_reply(
+    out: &mut impl Write,
+    reply: &Reply,
+    origin: Option<&str>,
+) -> std::io::Result<()> {
+    let mut head = format!(
         "HTTP/1.1 {status} {reason}\r\n\
          Content-Type: {content_type}\r\n\
          Content-Length: {length}\r\n\
-         Access-Control-Allow-Origin: *\r\n\
-         Access-Control-Allow-Headers: content-type\r\n\
+         Vary: Origin\r\n\
+         Access-Control-Allow-Headers: authorization, content-type\r\n\
          Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
          Connection: close\r\n",
         status = reply.status,
@@ -223,6 +243,12 @@ pub(crate) fn write_reply(out: &mut impl Write, reply: &Reply) -> std::io::Resul
         content_type = reply.content_type,
         length = reply.body.len(),
     );
+    if let Some(origin) = origin {
+        head.push_str(&format!("Access-Control-Allow-Origin: {origin}\r\n"));
+    }
+    if reply.status == 401 {
+        head.push_str("WWW-Authenticate: Bearer\r\n");
+    }
     out.write_all(head.as_bytes())?;
     for (name, value) in &reply.headers {
         out.write_all(format!("{name}: {value}\r\n").as_bytes())?;
@@ -238,9 +264,13 @@ fn reason(status: u16) -> &'static str {
         200 => "OK",
         204 => "No Content",
         400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        409 => "Conflict",
         413 => "Payload Too Large",
+        500 => "Internal Server Error",
         _ => "Error",
     }
 }
@@ -320,6 +350,13 @@ fn percent_decode(value: &str) -> String {
 mod tests {
     use super::*;
 
+    fn test_paths() -> Arc<PathPolicy> {
+        Arc::new(PathPolicy::new(
+            None,
+            std::env::temp_dir().join("mathtype-rs-http-tests"),
+        ))
+    }
+
     #[test]
     fn percent_decode_handles_escapes_and_plus() {
         assert_eq!(percent_decode("a%20b"), "a b");
@@ -332,11 +369,11 @@ mod tests {
 
     #[test]
     fn parameter_picks_the_named_value() {
-        let request = Request::parse("from=latex&to=omml", Vec::new());
+        let request = Request::parse("from=latex&to=omml", Vec::new(), test_paths());
         assert_eq!(request.param("to").as_deref(), Some("omml"));
-        let request = Request::parse("latex=%5Cfrac", Vec::new());
+        let request = Request::parse("latex=%5Cfrac", Vec::new(), test_paths());
         assert_eq!(request.param("latex").as_deref(), Some("\\frac"));
-        let request = Request::parse("from=latex", Vec::new());
+        let request = Request::parse("from=latex", Vec::new(), test_paths());
         assert_eq!(request.param("to"), None);
     }
 
@@ -357,20 +394,48 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_is_written_as_http_bytes() {
+    fn a_reply_without_an_origin_carries_no_allow_origin_header() {
         let mut out = Vec::new();
-        write_reply(&mut out, &Reply::text(404, "unknown path")).expect("the write succeeds");
+        write_reply(&mut out, &Reply::text(404, "unknown path"), None).expect("the write succeeds");
         assert_eq!(
             String::from_utf8_lossy(&out),
             "HTTP/1.1 404 Not Found\r\n\
              Content-Type: text/plain\r\n\
              Content-Length: 12\r\n\
-             Access-Control-Allow-Origin: *\r\n\
-             Access-Control-Allow-Headers: content-type\r\n\
+             Vary: Origin\r\n\
+             Access-Control-Allow-Headers: authorization, content-type\r\n\
              Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
              Connection: close\r\n\
              \r\n\
              unknown path"
+        );
+    }
+
+    #[test]
+    fn an_allowed_origin_is_echoed_instead_of_a_wildcard() {
+        let mut out = Vec::new();
+        write_reply(
+            &mut out,
+            &Reply::text(200, "ok"),
+            Some("http://127.0.0.1:3890"),
+        )
+        .expect("the write succeeds");
+        let text = String::from_utf8_lossy(&out);
+        assert!(
+            text.contains("Access-Control-Allow-Origin: http://127.0.0.1:3890\r\n"),
+            "{text}"
+        );
+        assert!(!text.contains("Access-Control-Allow-Origin: *"), "{text}");
+    }
+
+    #[test]
+    fn a_401_announces_the_bearer_scheme() {
+        let mut out = Vec::new();
+        write_reply(&mut out, &Reply::text(401, "no token"), None).expect("the write succeeds");
+        assert!(
+            String::from_utf8_lossy(&out).contains("WWW-Authenticate: Bearer\r\n"),
+            "{}",
+            String::from_utf8_lossy(&out)
         );
     }
 }

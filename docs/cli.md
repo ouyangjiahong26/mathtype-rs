@@ -180,11 +180,26 @@ mathtype-rs clip-paste
 ## 转换桥
 
 ```bash
-mathtype-rs --serve 8760
+mathtype-rs --serve              # 临时端口，默认形式
+mathtype-rs --serve 0            # 同上，显式写 0
+mathtype-rs --serve 8760         # 固定端口，兼容旧加载项
+mathtype-rs --serve --allow-origin http://127.0.0.1:4000
 # POST /convert?from=latex&to=omml
+# POST /document/register?path=<当前文档>
 # GET  /health
 ```
 
 只绑定回环地址，随进程退出而结束，供不能启动进程的宿主加载项调用，与命令行共用同一套转换实现。宿主侧怎么接见 [architecture.md](architecture.md) 的宿主集成一节。
+
+不带端口或写 0 时，由系统分配临时端口。桥启动后生成 32 字节随机令牌，把协议版本、实际端口、令牌、进程号与版本写进用户数据目录的发现文件：
+
+- Windows：`%APPDATA%\mathtype-rs\bridge.json`
+- Linux：`$XDG_DATA_HOME/mathtype-rs/bridge.json`，未设置时为 `~/.local/share/mathtype-rs/bridge.json`
+
+发现文件在 Unix 上权限为 0600。桥正常退出时只在文件仍属于自己时删除它。加载项先读发现文件，用其中的端口和令牌连接。读不到文件时退回 `http://127.0.0.1:8760` 的旧协议。
+
+除 `OPTIONS` 预检外，所有请求都要带 `Authorization: Bearer <令牌>`，`GET /health` 也不例外。令牌缺失或错误时，桥在读请求体之前返回 401。`Host` 只接受 `127.0.0.1` 或 `localhost`。CORS 不再回 `*`，而是按来源回显白名单并写 `Vary: Origin`，默认白名单为 `null`、`http://127.0.0.1:3890`、`http://localhost:3890`，`--allow-origin` 可重复追加。
+
+接收 `path` 与 `out` 的端点只允许用户主目录、桥暂存目录（用户数据目录下的 `mathtype-rs-bridge`）和通过 `POST /document/register?path=` 登记的 docx。路径先规范化，越界或符号链接逃逸返回 403。WPS 加载项在每个文件级命令前登记当前文档。`/format-equations` 的 `preset` 只接受内置预设。请求体上限为 64 MiB。
 
 插入端点 `POST /object`、`POST /snippet`、`POST /objectize` 把公式写成 MathType 嵌入对象，默认按 12 磅（小四）排版：对象流声明的字号表 full 为 12，预览图按同一张表渲染，插入小四正文的文档时公式与正文同级。剪贴板的位图回退也取这个字号，与同一份负载里的 MTEF 一致。

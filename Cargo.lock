@@ -1163,6 +1163,7 @@ dependencies = [
  "ctrlc",
  "eframe",
  "egui",
+ "getrandom 0.3.4",
  "mt-batch",
  "mt-core",
  "mt-docx",

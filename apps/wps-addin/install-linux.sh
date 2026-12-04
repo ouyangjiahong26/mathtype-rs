@@ -4,20 +4,25 @@
 # Linux WPS 12.1 ignores the local directory form and jsplugins.xml, so the
 # add-in is registered the only way that build accepts: publish.xml with a
 # jspluginonline entry pointing at a local HTTP server, plus the add-in files
-# served from that server. Both processes (the conversion bridge on 8760 and
-# the static server on 3890) are installed as systemd user units so they come
-# back after a reboot.
+# served from that server. Both processes (the conversion bridge on a temporary
+# port the system assigns, and the static server on 3890) are installed as
+# systemd user units so they come back after a reboot.
 #
 # Usage: apps/wps-addin/install-linux.sh [--binary PATH] [--version VERSION]
 set -euo pipefail
 
 ADDIN_NAME=MathTypeRs
 ADDIN_TYPE=wps
-BRIDGE_PORT=8760
 ADDIN_PORT=3890
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
+DATA_BASE="${XDG_DATA_HOME:-}"
+case "$DATA_BASE" in
+  /*) ;;
+  *) DATA_BASE="$HOME/.local/share" ;;
+esac
+BRIDGE_DATA_DIR="$DATA_BASE/mathtype-rs"
 JSADDONS_DIR="$HOME/.local/share/Kingsoft/wps/jsaddons"
 UNIT_DIR="$HOME/.config/systemd/user"
 
@@ -101,6 +106,25 @@ open(path, 'w', encoding='utf-8').write(text.replace("'__MATHTYPE_RS_BRIDGE_PLAT
 PY
 }
 
+# The bridge publishes its port and bearer token in the user data directory. The
+# installed add-in cannot derive that directory portably, so the installer stamps
+# the exact path the bridge uses on this platform.
+stamp_data_dir() {
+  local path=$1
+  grep -q '__MATHTYPE_RS_DATA_DIR__' "$path" || { echo "no data directory placeholder in $path" >&2; exit 1; }
+  python3 - "$path" "$BRIDGE_DATA_DIR" <<'PY'
+import json
+import sys
+path, data_dir = sys.argv[1], sys.argv[2]
+text = open(path, encoding='utf-8').read()
+placeholder = "var BRIDGE_DATA_DIR = '__MATHTYPE_RS_DATA_DIR__';"
+if placeholder not in text:
+    sys.exit("no data directory declaration in " + path)
+open(path, 'w', encoding='utf-8').write(
+    text.replace(placeholder, "var BRIDGE_DATA_DIR = " + json.dumps(data_dir) + ";" ))
+PY
+}
+
 # --- 1. copy the add-in files ---
 mkdir -p "$JSADDONS_DIR"
 for dir_name in "$REAL_NAME" "$LINK_NAME"; do
@@ -115,6 +139,8 @@ for dir_name in "$REAL_NAME" "$LINK_NAME"; do
   stamp_version "$dir/js/main.js" "$VERSION"
   stamp_platform "$dir/main.js"
   stamp_platform "$dir/js/main.js"
+  stamp_data_dir "$dir/main.js"
+  stamp_data_dir "$dir/js/main.js"
   echo "[install] copied add-in into $dir"
 done
 
@@ -160,12 +186,13 @@ mkdir -p "$UNIT_DIR"
 
 cat > "$UNIT_DIR/mathtype-rs-bridge.service" <<UNIT
 [Unit]
-Description=MathType-rs conversion bridge (127.0.0.1:$BRIDGE_PORT)
+Description=MathType-rs conversion bridge (temporary loopback port)
 
 [Service]
 # Quote the paths: systemd splits ExecStart on whitespace, so a home directory or
-# --binary path containing a space would otherwise break the unit.
-ExecStart="$BINARY" --serve $BRIDGE_PORT
+# --binary path containing a space would otherwise break the unit. --serve 0 lets
+# the system assign a port per user; the bridge publishes it in its discovery file.
+ExecStart="$BINARY" --serve 0
 Restart=on-failure
 
 [Install]

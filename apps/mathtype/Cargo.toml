@@ -29,6 +29,7 @@ eframe = { version = "0.36", default-features = false, features = ["glow", "defa
 egui = "0.36"
 ttf-parser = "0.25"
 ctrlc = "3"
+getrandom = "0.3"
 png = "0.18"
 
 [dev-dependencies]

@@ -26,7 +26,7 @@ writes docx, and LibreOffice's own save keeps MathType objects intact
 import typing
 from collections import namedtuple
 
-from mathtyper.bridge import BridgeFailure, BridgeUnreachable, BRIDGE_BASE
+from mathtyper.bridge import BridgeFailure, BridgeUnreachable
 
 
 SEQUENCE_NAME = "MTEqn"
@@ -369,8 +369,8 @@ def export_html_flow(doc, bridge, writer):
 def check_service_flow(doc, bridge, writer):
     """Report whether the local conversion bridge answers."""
     if not bridge.health():
-        raise CommandError("本地转换服务没有应答（%s）。" % BRIDGE_BASE)
-    writer.show_message(doc, "本地转换服务已启动（%s）。" % BRIDGE_BASE)
+        raise CommandError("本地转换服务没有应答（%s）。" % bridge.base_url)
+    writer.show_message(doc, "本地转换服务已启动（%s）。" % bridge.base_url)
 
 
 def format_equations_flow(doc, bridge, writer):
