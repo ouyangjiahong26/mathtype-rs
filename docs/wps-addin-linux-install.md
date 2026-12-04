@@ -130,6 +130,10 @@ apps/wps-addin/uninstall-linux.sh
 
    有 `GET /health?src=wps-addin -> 200` 说明脚本已执行并注册了函数，没有记录说明脚本未执行。此时确认 `authaddin.json` 里本加载项条目的 `isload` 为 `true`，并注意彻底退出 WPS 再启动：前台窗口关闭后 WPS 可能仍有预启动后台进程，它会让旧的脚本和缓存继续生效。实测中功能区和按钮能正常工作的条件只有 `index.html` 带 `src` 这一条，不需要修改 `Office.conf` 里的任何信任设置。
 
+### 保存为 .wps、.doc 后插入公式提示文档无法打开
+
+Linux 加载项把公式写进 OOXML 包，转换桥只能改写未加密的 `.docx`。`.wps`、`.doc` 与加密的 `.docx` 都是 OLE2 复合文档，转换桥会提示文档是二进制格式，并说明另存为 `.docx`。用 WPS 的“另存为”保存成 Word 文档（`.docx`，不要只改扩展名），再执行插入。编号复位段、交叉引用、编辑公式等文件级命令同样只对 `.docx` 生效。
+
 ### 提示“无法连接本地转换服务”
 
 桥没有监听 `127.0.0.1:8760`。先按弹窗里的 `systemctl --user status mathtype-rs-bridge` 看单元状态，日志用 `journalctl --user -u mathtype-rs-bridge`。若桥被另一个进程占用端口而启动失败（日志里是 `Address already in use`），先结束占用进程再启动服务。LibreOffice 加载项也会按需拉起桥，它启动前先探活 `/health`，桥已存在就直接复用，两者可以共用同一个桥。
