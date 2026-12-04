@@ -5198,9 +5198,13 @@ impl eframe::App for App {
                 ui.menu_button("帮助", |ui| {
                     if ui
                         .button("怎么输入")
-                        .on_hover_text("直接敲字符即入公式；\\ 开头写 LaTeX，回车插入")
+                        .on_hover_text("直接敲字符即入公式。符号与模板从面板或快捷键插入")
                         .clicked()
                     {
+                        self.report(
+                            "在画布上直接敲字符即入公式。符号与模板从工具栏面板或快捷键插入，LaTeX 源码从文件或剪贴板导入。"
+                                .to_owned(),
+                        );
                         ui.close();
                     }
                     if ui
@@ -5208,6 +5212,10 @@ impl eframe::App for App {
                         .on_hover_text("在槽位（分母、指数、括号内…）之间移动")
                         .clicked()
                     {
+                        self.report(
+                            "左右键在项间移动并进出槽位，上下键在同一构造的上下槽之间移动，Tab 跳到下一个槽位。"
+                                .to_owned(),
+                        );
                         ui.close();
                     }
                     if ui
@@ -5215,6 +5223,10 @@ impl eframe::App for App {
                         .on_hover_text("点面板按钮展开同类条目")
                         .clicked()
                     {
+                        self.report(
+                            "工具栏每个按钮是一个面板，点开就是该类的全部符号与模板，点条目即插到光标处。"
+                                .to_owned(),
+                        );
                         ui.close();
                     }
                 });
@@ -14107,6 +14119,46 @@ mod view_tests {
         click(&ctx, &mut app, colour);
         let shapes = app_frame(&ctx, &mut app, vec![]);
         assert!(text_starts_with(&shapes, "R "), "颜色项打开拾色器");
+    }
+
+    #[test]
+    fn each_help_item_reports_its_explanation() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        for (item, explanation) in [
+            ("怎么输入", "直接敲字符即入公式"),
+            ("方向键怎么走", "左右键在项间移动并进出槽位"),
+            ("面板怎么用", "工具栏每个按钮是一个面板"),
+        ] {
+            let shapes = opened_menu(&ctx, &mut app, "帮助");
+            let pos = label_center(&shapes, item).unwrap_or_else(|| panic!("帮助菜单缺少“{item}”"));
+            click(&ctx, &mut app, pos);
+            let message = app
+                .message
+                .as_ref()
+                .unwrap_or_else(|| panic!("点击“{item}”没有写下说明"));
+            assert!(
+                matches!(message.kind, MessageKind::Report),
+                "“{item}”按普通消息显示"
+            );
+            assert!(
+                message.text.contains(explanation),
+                "“{item}”的说明是 {}",
+                message.text
+            );
+            let shown = message.text.clone();
+            let shapes = app_frame(&ctx, &mut app, vec![]);
+            assert!(
+                label_center(&shapes, &shown).is_some(),
+                "“{item}”的说明没有显示在状态栏"
+            );
+            app_frame(&ctx, &mut app, vec![]);
+            assert_eq!(
+                app.message.as_ref().map(|message| message.text.as_str()),
+                Some(shown.as_str()),
+                "“{item}”的说明应保持到下一条消息"
+            );
+        }
     }
 
     #[test]
