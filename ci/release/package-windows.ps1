@@ -330,9 +330,8 @@ try {
     $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
     if ($logon) { throw '卸载后仍存在转换桥自启动项' }
 
-    # 第二段：只装 WPS 的机器。移除模拟的 Word 键，固定跳过 Word 与 LibreOffice，
-    # 安装不报错且只配置 WPS。
-    Remove-Item -Path $wordMarker -Recurse -Force -ErrorAction SilentlyContinue
+    # 第二段：只装 WPS 的机器。固定跳过 Word 与 LibreOffice，安装不报错且只配置 WPS。
+    # 不删 Word 键，避免在装有 Word 的开发机上清掉真实配置；跳过变量已足够。
     $env:MATHTYPE_RS_TEST_SKIP_HOSTS = 'word,libreoffice'
     $installDir2 = Join-Path $tmp 'app2'
     $setupLog2 = Join-Path $tmp 'setup-install-wps.log'
