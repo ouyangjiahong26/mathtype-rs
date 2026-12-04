@@ -146,7 +146,7 @@ if ($actual -ne $expected) {
 }
 
 if ($embedFonts) {
-    $report = @(& $exe --font-report)
+    $report = (& $exe --font-report | Out-String) -split "\r?\n"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $expectedFaces = @('Euclid Math One', 'Euclid Math One Bold', 'Euclid Math Two', 'Euclid Fraktur', 'Euclid Fraktur Bold')
     $unverified = @()
