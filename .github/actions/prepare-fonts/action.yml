@@ -1,0 +1,34 @@
+# 复合动作：准备并核验 mt-render 内嵌的五个 Euclid 字体文件。
+
+name: 准备内嵌字体
+description: 按顺序拼接三段字体密钥（兼容单变量输入），解码、解压并核验五个 Euclid 内嵌字体文件，未配置时安全跳过
+
+inputs:
+  fonts-a:
+    description: 五个 Euclid .ttf 顶层打包成 ZIP 并 Base64 编码后的第一段字符串
+    required: false
+    default: ""
+  fonts-b:
+    description: 五个 Euclid .ttf 顶层打包成 ZIP 并 Base64 编码后的第二段字符串
+    required: false
+    default: ""
+  fonts-c:
+    description: 五个 Euclid .ttf 顶层打包成 ZIP 并 Base64 编码后的第三段字符串
+    required: false
+    default: ""
+  fonts-b64:
+    description: 完整的字体 ZIP Base64 字符串（供本地单变量调试兼容）
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: 解压并核验内嵌字体
+      shell: bash
+      env:
+        FONTS_A: ${{ inputs.fonts-a }}
+        FONTS_B: ${{ inputs.fonts-b }}
+        FONTS_C: ${{ inputs.fonts-c }}
+        FONTS_B64: ${{ inputs.fonts-b64 }}
+      run: bash ci/prepare-fonts.sh
