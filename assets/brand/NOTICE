@@ -1,0 +1,21 @@
+mathtype-rs 标识资产
+
+文件：assets/brand/ 下的全部 SVG、PNG 与 icon.ico，assets/banner.svg 与 assets/banner-dark.svg，
+apps/wps-addin/images/ 与 apps/libreoffice-addin/extension/images/ 下的 19 个按钮 PNG，
+docs/tutorial/favicon.svg。
+来源：全部由本仓库的脚本生成，docs/brand/build-assets.py 生成标识与横幅，
+docs/brand/addin-icons.py 生成按钮图标。图形与字体轮廓不取自 MathType 的商标或商业字体。
+
+字形来源：
+
+- 记号按 Latin Modern Math 的积分号骨架重画，笔画改为等宽圆头，去掉字面的卷曲端子。
+  Latin Modern Math 随 mt-render 分发，采用 GUST Font License 与 LPPL 1.3c 双重许可，
+  许可证原文见 crates/mt-render/assets/fonts/LM-MATH-LICENSE.txt。标识用的是改写后的轮廓，
+  不是原字面的复制。
+- 字标 mathtype-rs 取 Noto Sans Bold 的字形，转成路径嵌入 SVG。Noto Sans 采用 SIL Open Font
+  License 1.1，许可允许字形用于文档与图形产物，产物本身不受字体许可约束。
+
+商标：MathType 是 Design Science 的商标，现属 Wiris。标识不含 MathType 的字标与图形，
+只在说明兼容的对象格式时使用这个名称。mathtype-rs 是独立实现，与上述厂商没有关联。
+
+许可：标识资产随代码按 MIT OR Apache-2.0 双许可分发，见 LICENSE-MIT 与 LICENSE-APACHE。

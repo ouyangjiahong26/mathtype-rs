@@ -333,7 +333,7 @@ fn main() -> eframe::Result<()> {
     }
 
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 560.0]),
+        viewport: viewport().with_inner_size([900.0, 560.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -341,6 +341,32 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )
+}
+
+/// The window's viewport with the product icon attached.
+fn viewport() -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default().with_icon(window_icon())
+}
+
+/// The 64 px product icon decoded once, as egui wants it: unmultiplied RGBA.
+fn window_icon() -> Arc<egui::IconData> {
+    const PNG: &[u8] = include_bytes!("../../../assets/brand/png/icon-64.png");
+    static ICON: std::sync::OnceLock<Arc<egui::IconData>> = std::sync::OnceLock::new();
+    Arc::clone(ICON.get_or_init(|| {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(PNG))
+            .read_info()
+            .expect("the bundled icon is a readable png");
+        let mut buffer = vec![0; reader.output_buffer_size().expect("icon has a size")];
+        let info = reader
+            .next_frame(&mut buffer)
+            .expect("the bundled icon decodes");
+        assert_eq!(info.color_type, png::ColorType::Rgba, "icon must be rgba");
+        Arc::new(egui::IconData {
+            rgba: buffer,
+            width: info.width,
+            height: info.height,
+        })
+    }))
 }
 
 /// `mathtype-rs export-html <in.docx> <outdir> [--script=...] [--math=...]`: the document to a
@@ -416,9 +442,7 @@ fn run_editor(path: std::path::PathBuf) -> eframe::Result<i32> {
         )
     );
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([900.0, 560.0])
-            .with_title(title),
+        viewport: viewport().with_inner_size([900.0, 560.0]).with_title(title),
         ..Default::default()
     };
     let cancelled = Arc::new(AtomicBool::new(false));
