@@ -8,6 +8,7 @@
 
 /// A complete equation together with the size preset it is laid out at.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Math {
     pub body: Node,
     pub style: MathStyle,
@@ -26,6 +27,18 @@ impl Math {
         }
     }
 
+    /// The equation set at `style`.
+    pub fn with_style(mut self, style: MathStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// The equation placed inline (`true`) or on a line of its own (`false`).
+    pub fn with_inline(mut self, inline: bool) -> Self {
+        self.inline = inline;
+        self
+    }
+
     pub fn node_at(&self, path: &Path) -> Option<&Node> {
         self.body.node_at(path)
     }
@@ -42,6 +55,7 @@ impl Math {
 /// records the class it is set in, not the points that class currently resolves to, so a change
 /// to the preset moves every character set in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum MathStyle {
     /// Inline text size.
     Text,
@@ -90,6 +104,7 @@ pub type Row = Vec<Node>;
 ///
 /// Template variants are boxed so that a `Node` stays pointer sized.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Node {
     /// Horizontal sequence of items; an empty row is an empty argument slot.
     Row(Row),
@@ -137,39 +152,21 @@ impl Node {
 
     /// A character carrying `class` and `font`.
     pub fn char_with(ch: char, class: Class, font: Font) -> Self {
-        Node::Char(Char {
-            ch,
-            class,
-            font,
-            style_ref: None,
-        })
+        Node::Char(Char::new(ch, class, font))
     }
 
     /// A default-class italic variable.
     pub fn variable(ch: char) -> Self {
-        Node::Char(Char {
-            style_ref: None,
-            ch,
-            class: Class::Ord,
-            font: Font::Italic,
-        })
+        Node::Char(Char::new(ch, Class::Ord, Font::Italic))
     }
 
     /// A default-class upright operator or symbol.
     pub fn symbol(ch: char, class: Class) -> Self {
-        Node::Char(Char {
-            style_ref: None,
-            ch,
-            class,
-            font: Font::Upright,
-        })
+        Node::Char(Char::new(ch, class, Font::Upright))
     }
 
     pub fn text(text: impl Into<String>) -> Self {
-        Node::Text(Box::new(TextRun {
-            text: text.into(),
-            font: Font::Upright,
-        }))
+        Node::Text(Box::new(TextRun::new(text)))
     }
 
     /// True when the node is an empty row, which renderers draw as an empty slot.
@@ -408,19 +405,13 @@ impl From<char> for Node {
 
 impl From<&str> for Node {
     fn from(text: &str) -> Self {
-        Node::Text(Box::new(TextRun {
-            text: text.to_owned(),
-            font: Font::Upright,
-        }))
+        Node::Text(Box::new(TextRun::new(text)))
     }
 }
 
 impl From<String> for Node {
     fn from(text: String) -> Self {
-        Node::Text(Box::new(TextRun {
-            text,
-            font: Font::Upright,
-        }))
+        Node::Text(Box::new(TextRun::new(text)))
     }
 }
 
@@ -439,6 +430,7 @@ impl Default for Node {
 
 /// A character together with the atom class that drives spacing and the font it is set in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Char {
     pub ch: char,
     pub class: Class,
@@ -449,12 +441,31 @@ pub struct Char {
     pub style_ref: Option<StyleRef>,
 }
 
+impl Char {
+    /// A character of `class` set in `font`, outside any user style.
+    pub fn new(ch: char, class: Class, font: Font) -> Self {
+        Self {
+            ch,
+            class,
+            font,
+            style_ref: None,
+        }
+    }
+
+    /// The character recorded as set in `style`.
+    pub fn with_style_ref(mut self, style: StyleRef) -> Self {
+        self.style_ref = Some(style);
+        self
+    }
+}
+
 /// A functional style with no structural face of its own, recorded on the character.
 ///
 /// The user styles name whatever face the preset's slot holds for them, so a character set in
 /// one must keep the style rather than the face: redefining the slot moves it, and a MathType
 /// stream names it with the typeface of that slot (9 and 10) rather than an explicit font.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum StyleRef {
     User1,
     User2,
@@ -462,6 +473,7 @@ pub enum StyleRef {
 
 /// Atom class, used for operator spacing between neighbouring atoms.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Class {
     /// Ordinary atom: variables, numbers, most symbols.
     #[default]
@@ -484,6 +496,7 @@ pub enum Class {
 
 /// Typeface a run is set in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Font {
     /// Italic math variable, the default for letters.
     #[default]
@@ -565,8 +578,25 @@ pub struct TextRun {
     pub font: Font,
 }
 
+impl TextRun {
+    /// `text` set upright.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            font: Font::Upright,
+        }
+    }
+
+    /// The text set in `font`.
+    pub fn with_font(mut self, font: Font) -> Self {
+        self.font = font;
+        self
+    }
+}
+
 /// Explicit horizontal space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Space {
     /// 3/18 em.
     Thin,
@@ -625,6 +655,7 @@ pub struct Frac {
 }
 
 impl Frac {
+    /// A fraction stacked with a rule, at the surrounding size.
     pub fn new(num: Node, den: Node) -> Self {
         Self {
             num,
@@ -632,6 +663,18 @@ impl Frac {
             kind: FracKind::Bar,
             small: false,
         }
+    }
+
+    /// The fraction drawn with `kind`.
+    pub fn with_kind(mut self, kind: FracKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// Whether the slots are set one size preset below the surrounding material.
+    pub fn with_small(mut self, small: bool) -> Self {
+        self.small = small;
+        self
     }
 }
 
@@ -720,12 +763,43 @@ pub struct Limits {
     pub align: Side,
 }
 
+impl Limits {
+    /// `base` with no over/under material, centred.
+    pub fn new(base: Node) -> Self {
+        Self {
+            base,
+            under: None,
+            over: None,
+            align: Side::Center,
+        }
+    }
+
+    /// The material below the base.
+    pub fn with_under(mut self, under: Node) -> Self {
+        self.under = Some(under);
+        self
+    }
+
+    /// The material above the base.
+    pub fn with_over(mut self, over: Node) -> Self {
+        self.over = Some(over);
+        self
+    }
+
+    /// The horizontal alignment of the over/under material.
+    pub fn with_align(mut self, align: Side) -> Self {
+        self.align = align;
+        self
+    }
+}
+
 /// Horizontal alignment of over/under material and table columns.
 ///
 /// The five values are the horizontal alignment values of the equation format. Over/under
 /// material and single columns use the first three; relation and decimal alignment apply to a
 /// whole table, where lines are split at their first relation or at the decimal point.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Side {
     #[default]
     Center,
@@ -742,6 +816,7 @@ pub enum Side {
 /// The five values are the vertical alignment values of the equation format. The interface only
 /// offers the first three; the other two are kept from a stream and written back unchanged.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum VerticalAlign {
     /// Top line's baseline.
     Top,
@@ -758,6 +833,7 @@ pub enum VerticalAlign {
 
 /// Style of a partition line between or around the cells of a table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum LineStyle {
     /// No line is drawn.
     #[default]
@@ -769,6 +845,7 @@ pub enum LineStyle {
 
 /// Delimiter shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Delim {
     Paren,
     Bracket,
@@ -828,6 +905,7 @@ impl Delim {
 
 /// How a fence's delimiters sit vertically against the line that holds them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum FenceAlign {
     /// The fence is centred on the line's math axis, the contents' math axis on the same axis,
     /// and the fence grows symmetrically until it covers the contents.
@@ -847,6 +925,24 @@ pub struct Fence {
     pub body: Node,
     /// How the delimiters sit vertically against the surrounding line.
     pub align: FenceAlign,
+}
+
+impl Fence {
+    /// `body` between `open` and `close`, centred on the line's math axis.
+    pub fn new(open: Delim, close: Delim, body: Node) -> Self {
+        Self {
+            open,
+            close,
+            body,
+            align: FenceAlign::Axis,
+        }
+    }
+
+    /// How the delimiters sit vertically against the surrounding line.
+    pub fn with_align(mut self, align: FenceAlign) -> Self {
+        self.align = align;
+        self
+    }
 }
 
 /// Table of cells with optional delimiters.
@@ -875,20 +971,27 @@ pub struct Matrix {
 }
 
 impl Matrix {
-    /// A matrix of `rows` rows and `cols` columns, each cell an empty slot.
-    pub fn empty(rows: usize, cols: usize) -> Self {
+    /// A table of `rows`, with every other property at its default.
+    pub fn new(rows: Vec<Row>) -> Self {
+        let row_count = rows.len();
+        let col_count = rows.iter().map(Row::len).max().unwrap_or(0);
         Self {
-            rows: vec![vec![Node::empty(); cols]; rows],
+            rows,
             delims: None,
             kind: MatrixKind::Matrix,
-            line_spacings: vec![None; rows],
+            line_spacings: vec![None; row_count],
             align: Side::Center,
             columns: Vec::new(),
             stack_align: VerticalAlign::Center,
             cell_align: VerticalAlign::Center,
-            row_lines: vec![LineStyle::None; rows + 1],
-            col_lines: vec![LineStyle::None; cols + 1],
+            row_lines: vec![LineStyle::None; row_count + 1],
+            col_lines: vec![LineStyle::None; col_count + 1],
         }
+    }
+
+    /// A matrix of `rows` rows and `cols` columns, each cell an empty slot.
+    pub fn empty(rows: usize, cols: usize) -> Self {
+        Self::new(vec![vec![Node::empty(); cols]; rows])
     }
 
     /// Whether any partition line is drawn.
@@ -936,6 +1039,7 @@ impl Matrix {
 
 /// Kind of table, which decides delimiter defaults and column alignment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum MatrixKind {
     #[default]
     Matrix,
@@ -960,8 +1064,26 @@ pub struct Accent {
     pub under: bool,
 }
 
+impl Accent {
+    /// `kind` drawn over `base`.
+    pub fn new(kind: AccentKind, base: Node) -> Self {
+        Self {
+            kind,
+            base,
+            under: false,
+        }
+    }
+
+    /// Draw the accent under the base instead of over it.
+    pub fn with_under(mut self, under: bool) -> Self {
+        self.under = under;
+        self
+    }
+}
+
 /// Accent shapes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum AccentKind {
     Hat,
     WideHat,
@@ -1066,6 +1188,27 @@ pub struct LabeledArrow {
 }
 
 impl LabeledArrow {
+    /// An `arrow` with no text on either side.
+    pub fn new(arrow: ArrowKind) -> Self {
+        Self {
+            arrow,
+            over: None,
+            under: None,
+        }
+    }
+
+    /// Text above the arrow.
+    pub fn with_over(mut self, over: Node) -> Self {
+        self.over = Some(over);
+        self
+    }
+
+    /// Text below the arrow.
+    pub fn with_under(mut self, under: Node) -> Self {
+        self.under = Some(under);
+        self
+    }
+
     /// Slots in visual order: the upper text, then the lower text.
     pub fn slot_count(&self) -> usize {
         usize::from(self.over.is_some()) + usize::from(self.under.is_some())
@@ -1095,6 +1238,7 @@ impl LabeledArrow {
 /// The names follow MathType's labeled arrow palette (manual 6.9, 8.5.8.8). The size pairs are
 /// the shapes drawn as one arrow over a smaller one, which no single character spells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ArrowKind {
     /// A rightward arrow.
     Right,
@@ -1141,6 +1285,36 @@ pub struct BigOp {
     pub limits: bool,
 }
 
+impl BigOp {
+    /// `base` with no limits, drawn beside the operator.
+    pub fn new(base: Node) -> Self {
+        Self {
+            base,
+            sub: None,
+            sup: None,
+            limits: false,
+        }
+    }
+
+    /// The lower limit.
+    pub fn with_sub(mut self, sub: Node) -> Self {
+        self.sub = Some(sub);
+        self
+    }
+
+    /// The upper limit.
+    pub fn with_sup(mut self, sup: Node) -> Self {
+        self.sup = Some(sup);
+        self
+    }
+
+    /// Whether the limits are drawn above and below instead of beside the operator.
+    pub fn with_limits(mut self, limits: bool) -> Self {
+        self.limits = limits;
+        self
+    }
+}
+
 /// A positional offset applied to a subtree, in 32nds of a point.
 ///
 /// MathType records nudging on the record the selected item was written as. The vertical
@@ -1152,6 +1326,11 @@ pub struct Nudge {
 }
 
 impl Nudge {
+    /// An offset of `dx` and `dy` thirty-seconds of a point.
+    pub fn new(dx: i32, dy: i32) -> Self {
+        Self { dx, dy }
+    }
+
     /// Whether the offset leaves the item where it sits.
     pub fn is_zero(&self) -> bool {
         self.dx == 0 && self.dy == 0
@@ -1160,6 +1339,7 @@ impl Nudge {
 
 /// Style, font, class, size or position override applied to a subtree.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Styled {
     pub body: Node,
     pub style: Option<MathStyle>,
@@ -1171,12 +1351,57 @@ pub struct Styled {
     pub nudge: Option<Nudge>,
 }
 
+impl Styled {
+    /// `body` carrying no override yet.
+    pub fn new(body: impl Into<Node>) -> Self {
+        Self {
+            body: body.into(),
+            style: None,
+            font: None,
+            class: None,
+            size: None,
+            nudge: None,
+        }
+    }
+
+    /// The size class or user style override.
+    pub fn with_style(mut self, style: MathStyle) -> Self {
+        self.style = Some(style);
+        self
+    }
+
+    /// The face override.
+    pub fn with_font(mut self, font: Font) -> Self {
+        self.font = Some(font);
+        self
+    }
+
+    /// The atom class override.
+    pub fn with_class(mut self, class: Class) -> Self {
+        self.class = Some(class);
+        self
+    }
+
+    /// The size adjustment.
+    pub fn with_size(mut self, size: Size) -> Self {
+        self.size = Some(size);
+        self
+    }
+
+    /// The positional offset.
+    pub fn with_nudge(mut self, nudge: Nudge) -> Self {
+        self.nudge = Some(nudge);
+        self
+    }
+}
+
 /// A size recorded on a subtree, in 32nds of a point, MathType's own resolution.
 ///
 /// A delta is measured from the size the class resolves to, which is how Smaller and Larger
 /// work: the offset follows the class when the preset changes. A delta needs the class it is
 /// measured from, so a node carrying one records [`Styled::style`] too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Size {
     /// Offset from the class's size. Negative values shrink.
     Delta(i32),
