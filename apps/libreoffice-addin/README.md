@@ -10,12 +10,13 @@ LibreOffice Writer 里插入、编辑与转换 mathtype-rs 公式的扩展。加
 
 ## 转换桥怎么起来
 
-桥（`mathtype-rs --serve 8760`）由扩展按需启动，不需要自启动项：
+桥（`mathtype-rs --serve 0`）由扩展按需启动，不需要自启动项：
 
-- 第一次插入或编辑公式时，扩展先探活 `/health`，桥不在就拉起一个，之后复用，空闲 15 分钟自动退出，不留下常驻进程。
-- 确认桥在应答：点“服务”组的“检查转换服务”，或打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。
-- 桥没起来时先看用户数据目录的 `install.json` 是否存在、`editor` 是否指向现有文件，也可以用环境变量 `MATHTYPE_RS_BRIDGE` 覆盖。也可以手工运行 `mathtype-rs --serve 8760` 排查。
-- 与 WPS 加载项共用同一个桥：Linux 上由 systemd 用户单元常驻，Windows 上由登录自启动项拉起，已有桥时直接复用。
+- 第一次插入或编辑公式时，扩展读用户数据目录的 `bridge.json`（Windows 为 `%APPDATA%\mathtype-rs\bridge.json`，Linux 为 `$XDG_DATA_HOME/mathtype-rs/bridge.json` 或 `~/.local/share/mathtype-rs/bridge.json`），用其中的端口和令牌探活 `/health`。文件不存在时退回 `http://127.0.0.1:8760` 的旧协议。桥不在就拉起一个 `--serve 0` 的进程，系统分配端口后由桥写发现文件，扩展再读它。之后复用，空闲 15 分钟自动退出，不留下常驻进程。
+- 所有请求带 `Authorization: Bearer <令牌>`，`/health` 也不例外。桥重启换了令牌时，扩展收到 401 会重读发现文件并重试一次。
+- 确认桥在应答：点“服务”组的“检查转换服务”，弹窗显示发现文件里的实际地址。新桥的 `/health` 要求令牌，用浏览器直接打开只会得到 401，这是预期行为。
+- 桥没起来时先看用户数据目录的 `install.json` 是否存在、`editor` 是否指向现有文件，也可以用环境变量 `MATHTYPE_RS_BRIDGE` 覆盖。也可以手工运行 `mathtype-rs --serve 0` 排查，手工启动的桥同样写发现文件。
+- 与 WPS 加载项共用同一个桥：Linux 上由 systemd 用户单元常驻，Windows 上由登录自启动项拉起，已有桥时扩展按发现文件直接复用。
 
 ## 安装
 

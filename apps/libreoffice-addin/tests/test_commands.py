@@ -46,6 +46,9 @@ from mathtyper.commands import (
 class FakeBridge:
     """Scripted bridge: answers in order, plus a call log."""
 
+    # The check-service flow names the address the bridge answered on.
+    base_url = "http://127.0.0.1:8760"
+
     def __init__(self, compose_answers=None, equation_answers=None, snippets=None,
                  equation_errors=None, mathml_answers=None, mathml_errors=None, **overrides):
         self.compose_answers = list(compose_answers or [])

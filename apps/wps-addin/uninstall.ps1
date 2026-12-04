@@ -85,6 +85,14 @@ if ($logon) {
     Write-Host "[uninstall] removed logon start '$RunEntryName'"
 }
 
+# The bridge writes its port and token here; a stale file must not outlive the
+# installation that produced it.
+$bridgeDiscovery = Join-Path $env:APPDATA 'mathtype-rs\bridge.json'
+if (Test-Path -LiteralPath $bridgeDiscovery) {
+    Remove-Item -LiteralPath $bridgeDiscovery -Force -ErrorAction SilentlyContinue
+    Write-Host "[uninstall] removed bridge discovery file $bridgeDiscovery"
+}
+
 # --- 4. remove authaddin.json entry -----------------------------------------
 $AuthPath = Join-Path $JsAddonsDir 'authaddin.json'
 if (Test-Path -LiteralPath $AuthPath) {

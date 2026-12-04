@@ -1,9 +1,9 @@
 [Unit]
-Description=mathtype-rs 转换桥（127.0.0.1:8760）
+Description=mathtype-rs 转换桥（127.0.0.1 临时端口）
 After=network.target
 
 [Service]
-ExecStart=/usr/bin/mathtype-rs --serve 8760
+ExecStart=/usr/bin/mathtype-rs --serve 0
 Restart=on-failure
 
 [Install]

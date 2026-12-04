@@ -23,6 +23,18 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 - Windows 安装包与三个可执行文件接入 Authenticode 签名，配置证书时签名，仓库变量 `SIGN_WINDOWS=required` 时缺证书让标签构建失败，发布说明按实际签名状态生成（#134）
 - Windows 与 LibreOffice 的安装到编辑冒烟进入发布门禁，证据清单校验日志、截图与产物 SHA256，发布作业在人工核对同一次运行的产物后批准（#133）
 
+### 转换桥
+
+- 转换桥增加调用方令牌与发现文件。启动时生成 32 字节随机令牌，把协议版本、实际端口、令牌、进程号与版本写进用户数据目录的 `bridge.json`，Unix 权限 0600，原子替换。除 `OPTIONS` 预检外所有请求都要带 `Authorization: Bearer <令牌>`，缺失或错误时在读请求体之前返回 401（#129）
+- 去掉 `Access-Control-Allow-Origin: *`，按来源回显白名单并写 `Vary: Origin`，默认允许 `null`、`http://127.0.0.1:3890`、`http://localhost:3890`，新增可重复的 `--allow-origin`。校验 `Host` 只接受 `127.0.0.1` 与 `localhost`（#129）
+- `--serve` 不带端口或写 0 时改用系统分配的临时端口，每个用户各自一个桥。`--serve 8760` 保留为显式固定端口。路径参数限制在用户主目录、桥暂存目录与 `POST /document/register` 登记的文档内，拒绝符号链接逃逸，越界返回 403。`/format-equations` 只接受内置预设（#129）
+- 请求体上限从 4 MiB 提高到 64 MiB，认证、`Content-Length` 校验与 `Transfer-Encoding` 拒绝都在分配缓冲区之前完成（#129）
+
+### 加载项与安装
+
+- LibreOffice、WPS、Word 加载项改为读取发现文件里的端口与令牌，所有请求带 `Authorization`，收到 401 时重读发现文件并重试一次。读不到发现文件时仍回退 8760 旧协议。WPS 在文件级命令前登记当前文档，临时副本放到桥暂存目录（#129）
+- WPS 的 Windows 登录自启动项与 Linux systemd 用户单元改用 `--serve 0`。安装脚本把发现文件目录写进 `main.js`。卸载脚本清理 `bridge.json`（#129）
+
 ## v1.0.0
 
 1.0.0 发布应用与库 crate。Windows 安装包分完整与精简模式，完整模式注册机器级 OLE，Word 可插入与双击编辑。精简模式按用户安装并说明内嵌公式不可用。加载项按安装位置找编辑器，不再依赖 PATH。Windows 编辑器改用系统剪贴板。Windows 用户数据迁到 `%APPDATA%\mathtype-rs`，MTEF 读写不再静默丢弃颜色、制表位与未来版本记录。项目主页与站内教程上线。Euclid 字体按 ADR 0013 的截止与回退策略处理。

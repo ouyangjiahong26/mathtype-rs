@@ -74,8 +74,10 @@ function Write-InstallConfig {
 
 function Remove-InstallConfig {
     if (-not $env:APPDATA) { return }
-    $path = Join-Path $env:APPDATA 'mathtype-rs\install.json'
-    Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    foreach ($name in @('install.json', 'bridge.json')) {
+        $path = Join-Path $env:APPDATA "mathtype-rs\$name"
+        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Test-WordInstalled {
@@ -155,10 +157,10 @@ function Invoke-Step([string] $Description, [scriptblock] $Action) {
 
 function Stop-Bridge {
     # 安装目录里的可执行文件被常驻的转换桥占用时，卸载器删不掉它。桥由 WPS 的
-    # 登录自启动项拉起，命令行带 --serve 8760，只停这一类进程，不动编辑器。
+    # 登录自启动项拉起，命令行带 --serve 与端口，只停这一类进程，不动编辑器。
     try {
         $bridges = @(Get-CimInstance Win32_Process -Filter "Name='mathtype-rs.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -and $_.CommandLine -match '--serve[ =]8760' })
+            Where-Object { $_.CommandLine -and $_.CommandLine -match '--serve(?:[ =]\d+)?(?:\s|$)' })
         foreach ($bridge in $bridges) {
             Stop-Process -Id $bridge.ProcessId -Force -ErrorAction SilentlyContinue
         }

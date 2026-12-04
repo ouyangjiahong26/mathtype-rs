@@ -35,10 +35,10 @@ apps/wps-addin/install-linux.sh
 脚本完成四件事：
 
 1. 把 `ribbon.xml`、`main.js`、`images/`、`index.html` 写入 `~/.local/share/Kingsoft/wps/jsaddons/` 下的两个目录：`MathTypeRs_<版本>/` 与 `MathTypeRs_/`。前者是带版本号的目录，后者是 WPS 按加载项名解析的目录。`<版本>` 取仓库根 `Cargo.toml` 的 `[workspace.package] version`。
-2. 把版本号写进两份 `main.js`，让加载项的“检查转换服务”弹窗能报出版本。
+2. 把版本号与发现文件目录写进两份 `main.js`，让加载项的“检查转换服务”弹窗能报出版本，并读到 `$XDG_DATA_HOME/mathtype-rs/bridge.json`（未设置 `XDG_DATA_HOME` 时为 `~/.local/share/mathtype-rs/bridge.json`）。
 3. 在 `publish.xml` 里增加本加载项的 `jspluginonline` 条目，指向 `http://127.0.0.1:3890/`。其它加载项的条目原样保留。清单已存在但无法解析时脚本停止，不覆盖。
 4. 写入并启用两个 systemd 用户单元，开机登录后自动运行，见下面“转换桥怎么起来”：
-   - `mathtype-rs-bridge.service`：转换桥，监听 `127.0.0.1:8760`。
+   - `mathtype-rs-bridge.service`：转换桥，用 `--serve 0` 让系统分配临时端口，再把实际端口与令牌写进发现文件。
    - `mathtype-rs-wps-addin.service`：提供加载项文件的静态服务，监听 `127.0.0.1:3890`。
 
 可选参数：
@@ -50,24 +50,25 @@ apps/wps-addin/install-linux.sh
 
 Linux 上的加载项同样不能启动进程，转换桥由 systemd 用户单元常驻：
 
-- `mathtype-rs-bridge.service` 监听 `127.0.0.1:8760`，安装脚本 `enable` 它，登录后自动运行。
+- `mathtype-rs-bridge.service` 用 `--serve 0` 启动，系统为每个用户分配各自的临时端口。安装脚本 `enable` 它，登录后自动运行。桥把实际端口与随机令牌写进 `$XDG_DATA_HOME/mathtype-rs/bridge.json`，未设置 `XDG_DATA_HOME` 时为 `~/.local/share/mathtype-rs/bridge.json`，加载项读这个文件连接。
 - 确认桥在应答：
 
   ```bash
   systemctl --user status mathtype-rs-bridge
+  cat "${XDG_DATA_HOME:-$HOME/.local/share}/mathtype-rs/bridge.json"
   ```
 
-  也可以打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。
+  也可以点加载项的“检查转换服务”，弹窗显示发现文件里的实际地址。新桥的 `/health` 要求 `Authorization: Bearer <令牌>`，用浏览器直接打开只会得到 401，这是预期行为。
 - 桥没在运行时先看日志，再手工运行进程排查：
 
   ```bash
   journalctl --user -u mathtype-rs-bridge
-  mathtype-rs --serve 8760
+  mathtype-rs --serve 0
   ```
 
-  端口被另一个进程占用时，先结束占用进程再启动服务。
+  手工启动的桥同样写发现文件，加载项会读到它。同时运行多个桥时，最后写发现文件的进程生效。
 - 加载项的“检查转换服务”在桥不可达时提示这个单元名与上面这条 `systemctl` 命令，与本节一致。
-- 卸载脚本停止并删除两个单元，见下面“卸载”。
+- 卸载脚本停止并删除两个单元，同时删除发现文件，见下面“卸载”。
 
 ## 一次性授权
 
@@ -80,7 +81,7 @@ Linux 上的加载项同样不能启动进程，转换桥由 systemd 用户单�
 
 ## 验证
 
-1. 点选项卡“服务”组的“检查转换服务”，弹窗第一行显示 `转换服务正常（http://127.0.0.1:8760）：ok`，第二行给出加载项版本。
+1. 点选项卡“服务”组的“检查转换服务”，弹窗第一行显示 `转换服务正常（http://127.0.0.1:<实际端口>）：ok`，端口来自发现文件，每次启动可能不同。第二行给出加载项版本。
 2. 转换桥日志出现加载项启动时发出的探活请求，这是脚本执行成功的直接证据：
 
    ```bash
@@ -136,7 +137,7 @@ Linux 加载项把公式写进 OOXML 包，转换桥只能改写未加密的 `.d
 
 ### 提示“无法连接本地转换服务”
 
-桥没有监听 `127.0.0.1:8760`。先按弹窗里的 `systemctl --user status mathtype-rs-bridge` 看单元状态，日志用 `journalctl --user -u mathtype-rs-bridge`。若桥被另一个进程占用端口而启动失败（日志里是 `Address already in use`），先结束占用进程再启动服务。LibreOffice 加载项也会按需拉起桥，它启动前先探活 `/health`，桥已存在就直接复用，两者可以共用同一个桥。
+加载项读不到发现文件，或按其中的端口连不上。先按弹窗里的 `systemctl --user status mathtype-rs-bridge` 看单元状态，日志用 `journalctl --user -u mathtype-rs-bridge`。再看 `$XDG_DATA_HOME/mathtype-rs/bridge.json` 是否存在、其中的 `port` 与 `token` 是否可读。发现文件显示 `8760` 之外的端口时，用浏览器直接访问 `/health` 会得到 401，这是令牌检查的结果，不是故障。LibreOffice 加载项也会按需拉起桥，它同样先读发现文件，桥已存在就直接复用，两者可以共用同一个桥。会话中桥重启后旧令牌失效，加载项会重读发现文件并重试一次。
 
 ### 双击公式提示“不能启动此对象的源应用程序”
 

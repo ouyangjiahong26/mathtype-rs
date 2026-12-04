@@ -673,7 +673,7 @@ try {
     # 比较后缀，避开 RUNNER~1 与 runneradmin 的差异。
     $installMarker = Split-Path -Leaf (Split-Path -Parent $installDir)
     $installPattern = [regex]::Escape("$installMarker\app\mathtype-rs.exe")
-    $runPattern = $installPattern + '" --serve 8760$'
+    $runPattern = $installPattern + '" --serve 0$'
     if ($logon.MathTypeRsBridge -notmatch $runPattern) {
         throw "自启动项没有指向安装目录：$($logon.MathTypeRsBridge)"
     }

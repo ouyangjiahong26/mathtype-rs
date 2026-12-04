@@ -24,8 +24,10 @@ from mathtyper.bridge import (
     BridgeUnreachable,
     configured_editor,
     data_directory,
+    discovery_path,
     install_config_path,
     launch_bridge,
+    read_discovery,
     unreachable_message,
 )
 
@@ -158,6 +160,110 @@ class InstallConfigTests(unittest.TestCase):
         args = popen.call_args.args[0]
         self.assertEqual(args[:3], [editor, "--serve", "9123"])
         self.assertIn("--idle", args)
+
+
+class DiscoveryTests(unittest.TestCase):
+    """The bridge publishes its port and token; the client reads them and falls
+    back to the legacy fixed address when the file is absent."""
+
+    def test_discovery_path_sits_in_the_data_directory(self):
+        self.assertEqual(
+            discovery_path("nt", {"APPDATA": r"C:\Users\me\AppData\Roaming"}),
+            r"C:\Users\me\AppData\Roaming\mathtype-rs\bridge.json",
+        )
+        self.assertEqual(
+            discovery_path("posix", {"XDG_DATA_HOME": "/data", "HOME": "/home/me"}),
+            "/data/mathtype-rs/bridge.json",
+        )
+        self.assertIsNone(discovery_path("posix", {}))
+
+    def test_a_protocol_2_file_names_the_port_and_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = discovery_path("posix", {"XDG_DATA_HOME": directory})
+            os.makedirs(os.path.dirname(path))
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(
+                    {
+                        "protocol": 2,
+                        "port": 43210,
+                        "token": "deadbeef",
+                        "pid": 7,
+                        "version": "1.1.0",
+                    },
+                    handle,
+                )
+            discovery = read_discovery("posix", {"XDG_DATA_HOME": directory})
+        self.assertEqual(discovery["port"], 43210)
+        self.assertEqual(discovery["token"], "deadbeef")
+
+    def test_a_missing_or_legacy_file_reads_as_none(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environ = {"XDG_DATA_HOME": directory}
+            self.assertIsNone(read_discovery("posix", environ))
+            path = discovery_path("posix", environ)
+            os.makedirs(os.path.dirname(path))
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({"protocol": 1, "port": 8760, "token": "old"}, handle)
+            self.assertIsNone(read_discovery("posix", environ))
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("not json")
+            self.assertIsNone(read_discovery("posix", environ))
+
+    def test_the_legacy_address_is_used_without_a_discovery_file(self):
+        bridge = Bridge(discovery=lambda: None)
+        self.assertEqual(bridge._endpoint(), ("http://127.0.0.1:8760", None))
+
+    def test_requests_carry_the_bearer_token_from_discovery(self):
+        seen = {}
+
+        def case(handler):
+            seen["authorization"] = handler.headers.get("Authorization")
+            read_body(handler)
+            reply(handler, 200, b"x")
+
+        with BridgeServer(case) as server:
+            discovery = {
+                "protocol": 2,
+                "port": server.port,
+                "token": "secret-token",
+            }
+            bridge = Bridge(discovery=lambda: discovery)
+            bridge.convert(b"x", "latex", "latex")
+
+        self.assertEqual(seen["authorization"], "Bearer secret-token")
+
+    def test_a_401_rereads_the_discovery_file_and_retries(self):
+        state = {"discovery": None}
+        seen = []
+
+        def case(handler):
+            if urlparse(handler.path).path == "/health":
+                reply(handler, 200, b"ok")
+                return
+            authorization = handler.headers.get("Authorization")
+            seen.append(authorization)
+            read_body(handler)
+            if authorization == "Bearer old-token":
+                state["discovery"] = {
+                    "protocol": 2,
+                    "port": state["discovery"]["port"],
+                    "token": "new-token",
+                }
+                reply(handler, 401, b"missing or invalid bearer token")
+            else:
+                reply(handler, 200, b"ok")
+
+        with BridgeServer(case) as server:
+            state["discovery"] = {
+                "protocol": 2,
+                "port": server.port,
+                "token": "old-token",
+            }
+            bridge = Bridge(discovery=lambda: state["discovery"])
+            out = bridge.convert(b"x", "latex", "latex")
+
+        self.assertEqual(out, "ok")
+        self.assertEqual(seen, ["Bearer old-token", "Bearer new-token"])
 
 
 class BridgeConvertTests(unittest.TestCase):
@@ -298,8 +404,8 @@ class BridgeConvertTests(unittest.TestCase):
 
         message = caught.exception.message
         self.assertIn("http://127.0.0.1:1", message)
-        self.assertIn("mathtype-rs --serve 8760", message)
-        self.assertEqual(launched, [1])
+        self.assertIn("mathtype-rs --serve 0", message)
+        self.assertEqual(launched, [0], "a launch always asks for a temporary port")
 
 
 class EnsureRunningTests(unittest.TestCase):
@@ -370,19 +476,26 @@ class EnsureRunningTests(unittest.TestCase):
             probe.bind(("127.0.0.1", 0))
             return probe.getsockname()[1]
 
-    def test_convert_starts_the_bridge_when_it_is_down(self):
+    def test_convert_starts_the_bridge_on_a_temporary_port_when_it_is_down(self):
         port = self._free_port()
         launched = []
+        state = {"discovery": None}
 
         def launcher(bridge_port):
             launched.append(bridge_port)
-            self._healthy_server(bridge_port, delay=0.6)
+            self._healthy_server(port, delay=0.6)
+            state["discovery"] = {"protocol": 2, "port": port, "token": "token"}
 
-        bridge = Bridge(f"http://127.0.0.1:{port}", launcher=launcher, start_timeout=10)
+        bridge = Bridge(
+            discovery=lambda: state["discovery"],
+            launcher=launcher,
+            start_timeout=10,
+        )
         out = bridge.convert(b"x", "latex", "mathml")
 
-        self.assertEqual(launched, [port])
+        self.assertEqual(launched, [0], "--serve 0 asks the system for a port")
         self.assertEqual(out, self.HEALTHY)
+        self.assertEqual(bridge.base_url, "http://127.0.0.1:%d" % port)
 
     def test_a_healthy_bridge_is_not_probed_again_until_a_request_fails(self):
         health_hits = []

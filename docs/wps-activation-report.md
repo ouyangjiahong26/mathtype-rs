@@ -40,6 +40,8 @@
 
 ### 4.1 转换桥（已验证）
 
+本节记录的是发现文件与调用方令牌（ADR 0015）之前的实测。现在桥默认用临时端口，`/health` 也要求 `Authorization: Bearer <令牌>`，端口与令牌从用户数据目录的 `bridge.json` 读取。
+
 ```
 cargo build -p mathtype-rs && ./target/debug/mathtype-rs --serve 8760   # /tmp/wps-probe/bridge.log
 curl http://127.0.0.1:8760/health                                  -> ok

@@ -70,6 +70,7 @@ function makeHost() {
     activateUrl: null,
     activatePath: null,
     requests: [],
+    sent: [],
     bodies: [],
     paragraphs: [{ Range: { Start: 0 } }],
     files: { 'C:\\docs\\locked.docx': 'ORIGINAL' },
@@ -118,9 +119,16 @@ function makeHost() {
       GetTempPath() {
         return 'C:\\temp\\';
       },
+      GetAppDataPath() {
+        return 'C:\\Users\\me\\AppData\\Roaming';
+      },
     },
     FileSystem: {
       readAsBinaryString(path) {
+        if (!(path in state.files)) throw new Error('no such file: ' + path);
+        return state.files[path];
+      },
+      readAsString(path) {
         if (!(path in state.files)) throw new Error('no such file: ' + path);
         return state.files[path];
       },
@@ -197,14 +205,26 @@ function load(host, respond, sourceOverride) {
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (id) => clearTimeout(id),
     XMLHttpRequest: class {
+      constructor() {
+        this.headers = {};
+      }
       open(method, url) {
+        this.method = method;
         this.url = url;
       }
-      setRequestHeader() {}
+      setRequestHeader(name, value) {
+        this.headers[name] = value;
+      }
       overrideMimeType() {}
       send(body) {
         host.state.bodies.push(body);
-        const answer = respond(this.url);
+        host.state.sent.push({
+          method: this.method,
+          url: this.url,
+          headers: this.headers,
+          body,
+        });
+        const answer = respond(this.url, this);
         if (answer && answer.defer) {
           pending.push({ url: this.url, xhr: this });
           return;
@@ -278,7 +298,7 @@ test('reports an unreachable bridge when the request never gets a status', async
   assert.strictEqual(host.state.reopened, 1, 'the document is reopened after a failed write');
   assert.strictEqual(host.state.alerts.length, 1);
   assert.match(host.state.alerts[0], /无法连接本地转换服务/);
-  assert.match(host.state.alerts[0], /mathtype-rs --serve 8760/);
+  assert.match(host.state.alerts[0], /mathtype-rs --serve 0/);
 });
 
 // The install scripts swap the quoted placeholder for the platform they install
@@ -302,7 +322,7 @@ test('an unstamped source copy explains how the bridge starts on both platforms'
   assert.match(message, /HKCU/);
   assert.match(message, /MathTypeRsBridge/);
   assert.match(message, /mathtype-rs-bridge\.service/);
-  assert.match(message, /mathtype-rs --serve 8760/);
+  assert.match(message, /mathtype-rs --serve 0/);
   assert.match(message, /详细信息：网络错误/);
 });
 
@@ -313,7 +333,7 @@ test('a Windows install names its Run entry and how to query it', () => {
 
   assert.match(message, /HKCU 的 Run 键 MathTypeRsBridge/);
   assert.match(message, /Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' MathTypeRsBridge/);
-  assert.match(message, /mathtype-rs --serve 8760/);
+  assert.match(message, /mathtype-rs --serve 0/);
   assert.doesNotMatch(message, /systemctl/);
 });
 
@@ -324,7 +344,7 @@ test('a Linux install names its systemd unit and how to check it', () => {
 
   assert.match(message, /systemd 用户单元 mathtype-rs-bridge\.service/);
   assert.match(message, /systemctl --user status mathtype-rs-bridge/);
-  assert.match(message, /mathtype-rs --serve 8760/);
+  assert.match(message, /mathtype-rs --serve 0/);
   assert.doesNotMatch(message, /MathTypeRsBridge/);
 });
 
@@ -624,6 +644,12 @@ function recordRequests(host) {
   };
 }
 
+// The document registration that precedes every file-level command is not the
+// command itself; assertions about the command ignore it.
+function commandRequests(host) {
+  return host.state.requests.filter((url) => String(url).indexOf('/document/register') < 0);
+}
+
 test('writes a chapter break through the bridge after closing the document', async () => {
   const host = makeHost();
   let sawClosed = null;
@@ -637,9 +663,9 @@ test('writes a chapter break through the bridge after closing the document', asy
 
   assert.strictEqual(sawClosed, true, 'the document is closed while the bridge writes');
   assert.strictEqual(host.state.reopened, 1, 'the document is reopened');
-  assert.strictEqual(host.state.requests.length, 1);
+  assert.strictEqual(commandRequests(host).length, 1);
   assert.match(
-    host.state.requests[0],
+    commandRequests(host)[0],
     /\/break\?kind=chapter&para=1&path=C%3A%5Cdocs%5Clocked\.docx&out=C%3A%5Cdocs%5Clocked\.docx/
   );
   assert.deepStrictEqual(host.state.alerts, []);
@@ -651,8 +677,8 @@ test('sends the section kind for the section break', async () => {
   context.OnInsertSectionBreak({});
   await flush();
 
-  assert.strictEqual(host.state.requests.length, 1);
-  assert.match(host.state.requests[0], /\/break\?kind=section&/);
+  assert.strictEqual(commandRequests(host).length, 1);
+  assert.match(commandRequests(host)[0], /\/break\?kind=section&/);
   assert.strictEqual(host.state.reopened, 1);
 });
 
@@ -764,9 +790,9 @@ test('rewrites the break before the caret through the bridge', async () => {
 
   assert.strictEqual(sawClosed, true, 'the document is closed while the bridge writes');
   assert.strictEqual(host.state.reopened, 1, 'the document is reopened');
-  assert.strictEqual(host.state.requests.length, 1);
+  assert.strictEqual(commandRequests(host).length, 1);
   assert.match(
-    host.state.requests[0],
+    commandRequests(host)[0],
     /\/modify-break\?para=1&chapter=5&path=C%3A%5Cdocs%5Clocked\.docx&out=C%3A%5Cdocs%5Clocked\.docx/
   );
   assert.deepStrictEqual(host.state.alerts, []);
@@ -782,8 +808,8 @@ test('deletes the break before the caret through the bridge', async () => {
   context.OnModifyBreak({});
   await flush();
 
-  assert.strictEqual(host.state.requests.length, 1);
-  assert.match(host.state.requests[0], /\/modify-break\?para=1&delete=1&/);
+  assert.strictEqual(commandRequests(host).length, 1);
+  assert.match(commandRequests(host)[0], /\/modify-break\?para=1&delete=1&/);
   assert.strictEqual(host.state.reopened, 1);
   assert.deepStrictEqual(host.state.alerts, []);
 });
@@ -798,8 +824,8 @@ test('accepts the Chinese word for deleting a break', async () => {
   context.OnModifyBreak({});
   await flush();
 
-  assert.strictEqual(host.state.requests.length, 1);
-  assert.match(host.state.requests[0], /\/modify-break\?para=1&delete=1&/);
+  assert.strictEqual(commandRequests(host).length, 1);
+  assert.match(commandRequests(host)[0], /\/modify-break\?para=1&delete=1&/);
 });
 
 test('reports an unrecognised modify operation instead of assuming a chapter', async () => {
@@ -941,7 +967,7 @@ test('edits a copy in the temp directory while the document stays open', async (
   await flush();
 
   assert.strictEqual(host.state.activateSawClosed, false, 'the document is still open during /activate');
-  assert.match(host.state.activatePath, /^C:\\temp\\mathtype-rs-\d+\.docx$/);
+  assert.match(host.state.activatePath, /^C:\\temp\\mathtype-rs-bridge\\mathtype-rs-\d+\.docx$/);
   assert.strictEqual(parameterFrom(host.state.activateUrl, 'out'), host.state.activatePath);
   assert.strictEqual(host.state.copyAtActivate, 'ORIGINAL', 'the copy holds the document');
   assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL', 'the original is untouched');
@@ -1209,7 +1235,7 @@ test('leaves the original untouched and open when the bridge is unreachable', as
   assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL');
   assert.ok(host.state.removed.includes(host.state.activatePath), 'the copy is removed');
   assert.match(host.state.alerts[0], /无法连接本地转换服务/);
-  assert.match(host.state.alerts[0], /mathtype-rs --serve 8760/);
+  assert.match(host.state.alerts[0], /mathtype-rs --serve 0/);
 });
 
 test('does not call the bridge when the document copy cannot be made', async () => {
@@ -2497,13 +2523,13 @@ test('copying an equation posts to a path the bridge routes', async () => {
     return { status: 200, body: '{"ok":true,"latex":"x"}' };
   });
   context.OnCopyEquation(null);
+  await flush();
   assert.ok(requested, 'the copy command sends a request');
   const pathname = requested.replace(/^http:\/\/[^/]+/, '').split('?')[0];
   assert.ok(
     bridgeRoutePaths().includes(pathname),
     `${pathname} is not in the bridge route table: ${bridgeRoutePaths().join(', ')}`
   );
-  await new Promise((resolve) => setImmediate(resolve));
   assert.deepStrictEqual(host.state.alerts, []);
 });
 
@@ -2526,4 +2552,90 @@ test('an unstamped source copy says it is not installed instead of showing the p
   assert.strictEqual(host.state.alerts.length, 1);
   assert.match(host.state.alerts[0], /加载项版本：未安装/);
   assert.doesNotMatch(host.state.alerts[0], /__MATHTYPE_RS_VERSION__/);
+});
+
+// The bridge publishes its port and bearer token in the user data directory.
+// The source copy derives that directory from the host; the installers stamp it.
+
+const DISCOVERY_PATH = 'C:\\Users\\me\\AppData\\Roaming\\mathtype-rs\\bridge.json';
+
+function discoveryFile(port, token) {
+  return JSON.stringify({ protocol: 2, port, token, pid: 7, version: '1.1.0' });
+}
+
+test('the discovery file names the port and token every request uses', () => {
+  const host = makeHost();
+  host.state.files[DISCOVERY_PATH] = discoveryFile(43210, 'secret-token');
+  const context = load(host, () => ({ status: 200, body: 'ok' }));
+
+  const endpoint = context.bridgeEndpoint();
+  assert.strictEqual(endpoint.base, 'http://127.0.0.1:43210');
+  assert.strictEqual(endpoint.token, 'secret-token');
+});
+
+test('without a discovery file the legacy fixed address is used and no token is sent', async () => {
+  const host = makeHost();
+  const context = load(host, () => ({ status: 200, body: 'ok' }));
+
+  const endpoint = context.bridgeEndpoint();
+  assert.strictEqual(endpoint.base, 'http://127.0.0.1:8760');
+  assert.strictEqual(endpoint.token, '');
+
+  context.bridgeGet('/health', () => {});
+  await flush();
+  assert.strictEqual(host.state.sent[0].url, 'http://127.0.0.1:8760/health');
+  assert.strictEqual(host.state.sent[0].headers.Authorization, undefined);
+});
+
+test('a request carries the discovery bearer token', async () => {
+  const host = makeHost();
+  host.state.files[DISCOVERY_PATH] = discoveryFile(43210, 'secret-token');
+  const context = load(host, () => ({ status: 200, body: 'ok' }));
+
+  context.bridgeGet('/health', () => {});
+  await flush();
+
+  assert.strictEqual(host.state.sent[0].url, 'http://127.0.0.1:43210/health');
+  assert.strictEqual(host.state.sent[0].headers.Authorization, 'Bearer secret-token');
+});
+
+test('a 401 rereads the discovery file and retries with the new token', async () => {
+  const host = makeHost();
+  host.state.files[DISCOVERY_PATH] = discoveryFile(43210, 'old-token');
+  let calls = 0;
+  const context = load(host, (url, xhr) => {
+    calls += 1;
+    if (xhr.headers.Authorization === 'Bearer old-token') {
+      host.state.files[DISCOVERY_PATH] = discoveryFile(43211, 'new-token');
+      return { status: 401, body: 'missing or invalid bearer token' };
+    }
+    return { status: 200, body: 'ok' };
+  });
+
+  let answer = null;
+  context.bridgeGet('/health', (err, body) => { answer = { err, body }; });
+  await flush();
+
+  assert.strictEqual(calls, 2, 'the request is sent exactly twice');
+  assert.strictEqual(host.state.sent[0].url, 'http://127.0.0.1:43210/health');
+  assert.strictEqual(host.state.sent[1].url, 'http://127.0.0.1:43211/health');
+  assert.strictEqual(host.state.sent[1].headers.Authorization, 'Bearer new-token');
+  assert.strictEqual(answer.err, null);
+  assert.strictEqual(answer.body, 'ok');
+});
+
+test('a file-level command registers the document before it asks the bridge to rewrite it', async () => {
+  const host = makeHost();
+  const urls = [];
+  const context = load(host, (url) => {
+    urls.push(url);
+    return { status: 200, body: '{"latex":"x+1"}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  const registered = urls.findIndex((url) => url.indexOf('/document/register?path=') >= 0);
+  const rewritten = urls.findIndex((url) => url.indexOf('/objectize?') >= 0);
+  assert.ok(registered >= 0, 'the document is registered: ' + urls.join(', '));
+  assert.ok(rewritten > registered, 'registration precedes the rewrite: ' + urls.join(', '));
 });

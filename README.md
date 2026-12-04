@@ -116,7 +116,7 @@ MATHTYPE_RS_FONT_DIR="/path/to/MathType/Fonts/TrueType" tools/fetch-fonts.sh
 | 重设公式首选项 | `mathtype-rs format-equations doc.docx --preset compact` |
 | 导出网页 | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | 剪贴板互通 | `mathtype-rs clip-copy` 与 `mathtype-rs clip-paste` |
-| 本地转换服务 | `mathtype-rs --serve 8760`，加载项与 LibreOffice 加载项都走它 |
+| 本地转换服务 | `mathtype-rs --serve`，临时端口加发现文件与令牌，加载项与 LibreOffice 加载项都走它 |
 | 桌面编辑器 | 不给参数直接启动，面板驱动的所见即所得编辑 |
 
 命令的全部参数、默认值、字体设置与 LaTeX 到 docx 的预设键见 [docs/cli.md](docs/cli.md)。

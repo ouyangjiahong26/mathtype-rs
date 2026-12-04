@@ -37,17 +37,17 @@ powershell -ExecutionPolicy Bypass -File apps\word-addin\install.ps1
 
 ## 转换桥怎么起来
 
-Word 加载项的公式命令在进程内完成，不依赖转换桥。“检查转换服务”报告两件事：公式对象服务器是否注册，转换桥是否在 `127.0.0.1:8760` 应答。
+Word 加载项的公式命令在进程内完成，不依赖转换桥。“检查转换服务”报告两件事：公式对象服务器是否注册，转换桥是否在发现文件给出的端口应答。加载项读取 `%APPDATA%\mathtype-rs\bridge.json` 的 `port` 与 `token`，用 `Authorization: Bearer <令牌>` 探活并报出实际端口。文件不存在时退回 `127.0.0.1:8760` 的旧协议。
 
 桥本身这样起来：
 
-- Windows 上安装 WPS 加载项时，安装脚本写入登录自启动项 `MathTypeRsBridge`，位置是 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，登录后启动桥，见 [wps-addin-install.md](wps-addin-install.md) 的“转换桥怎么起来”一节。只装 Word 加载项时没有这条自启动项，需要时手工运行：
+- Windows 上安装 WPS 加载项时，安装脚本写入登录自启动项 `MathTypeRsBridge`，位置是 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，登录后以 `--serve 0` 启动桥，见 [wps-addin-install.md](wps-addin-install.md) 的“转换桥怎么起来”一节。只装 Word 加载项时没有这条自启动项，需要时手工运行：
 
   ```powershell
-  mathtype-rs --serve 8760
+  mathtype-rs --serve 0
   ```
 
-- 确认桥在应答：打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。Word 的“检查转换服务”也会报告同一个结果。
+- 确认桥在应答：点 Word 的“检查转换服务”，弹窗给出发现文件里的实际端口与结果。新桥的 `/health` 要求令牌，用浏览器直接打开只会得到 401，这是预期行为。
 - 桥没有运行不影响插入、编辑与转换，只在需要它时重新启动即可。
 
 ## 验证

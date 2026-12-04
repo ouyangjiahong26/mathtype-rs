@@ -3,9 +3,13 @@
 Pure Python on purpose: the module must import in any interpreter, so the unit
 tests run without LibreOffice. All UNO contact lives in mathtyper.writer.
 
-The bridge is started on demand: every request first checks `/health`, and when
-the bridge is down the client launches one with `--idle`, so nothing stays
-resident after the add-in stops using it.
+The bridge is started on demand: every request first reads the per-user
+discovery file, which names the port the system assigned and the bearer token
+the request must carry. When no bridge answers, the client launches one with
+`--serve 0 --idle`, so nothing stays resident after the add-in stops using it.
+A machine that still runs an older bridge on the fixed 8760 port keeps working
+through the legacy fallback: no discovery file means the old address and no
+token.
 """
 
 import base64
@@ -17,11 +21,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from urllib.parse import urlparse
 
-# Single source of truth for the bridge address, matching the WPS add-in.
+# The discovery file and the protocol version this client speaks.
+DISCOVERY_FILE = "bridge.json"
+BRIDGE_PROTOCOL = 2
+
+# The fixed address and command of bridge versions before the discovery file.
 BRIDGE_BASE = "http://127.0.0.1:8760"
-BRIDGE_COMMAND = "mathtype-rs --serve 8760"
+BRIDGE_COMMAND = "mathtype-rs --serve 0"
 
 # The installer writes the editor path here, in the same user data directory
 # the editor uses for its library and settings.
@@ -102,6 +109,40 @@ def install_config_path(platform=None, environ=None):
     return path_module(platform or os.name).join(directory, INSTALL_FILE)
 
 
+def discovery_path(platform=None, environ=None):
+    """The bridge discovery file the running bridge writes, or None."""
+    directory = data_directory(platform, environ)
+    if not directory:
+        return None
+    return path_module(platform or os.name).join(directory, DISCOVERY_FILE)
+
+
+def read_discovery(platform=None, environ=None):
+    """The live bridge discovery, or None when the file is absent or not protocol 2.
+
+    The answer carries the port the system assigned and the bearer token every
+    request must send. A file from an older bridge, or one half-written by a
+    crash, is ignored so the caller falls back to the legacy fixed port.
+    """
+    path = discovery_path(platform, environ)
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("protocol") != BRIDGE_PROTOCOL:
+        return None
+    port = data.get("port")
+    token = data.get("token")
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+        return None
+    if not isinstance(token, str) or not token:
+        return None
+    return data
+
+
 def configured_editor(platform=None, environ=None):
     """The editor path from the install config, or None when it is absent or unreadable."""
     path = install_config_path(platform, environ)
@@ -132,10 +173,11 @@ def unreachable_message(detail, base_url=BRIDGE_BASE):
 
 
 def launch_bridge(port):
-    """Start one bridge process for `port`; raise BridgeUnreachable when the
-    executable is missing. The process detaches and exits by itself after the
-    idle window. PATH is not searched: only the explicit override or the path
-    the installer recorded is run."""
+    """Start one bridge process; raise BridgeUnreachable when the executable is
+    missing. `port` 0 asks the system for a temporary port, which the bridge
+    publishes in its discovery file. The process detaches and exits by itself
+    after the idle window. PATH is not searched: only the explicit override or
+    the path the installer recorded is run."""
     command = os.environ.get("MATHTYPE_RS_BRIDGE") or configured_editor()
     if not command:
         config = install_config_path()
@@ -159,26 +201,49 @@ def launch_bridge(port):
 
 
 class Bridge:
-    """One bridge endpoint. Launches the bridge on demand and keeps using it
-    while it answers; raises BridgeError subclasses on failure."""
+    """One bridge endpoint. Reads the discovery file before every request,
+    launches the bridge on demand and keeps using it while it answers; raises
+    BridgeError subclasses on failure.
 
-    def __init__(self, base_url=BRIDGE_BASE, launcher=launch_bridge,
-                 start_timeout=BRIDGE_START_TIMEOUT):
-        self.base_url = base_url
+    An explicit `base_url` pins the endpoint (tests and diagnostics). Without
+    one the client follows the discovery file, so a restarted bridge on a new
+    port is picked up, and falls back to the legacy 8760 address when no
+    discovery file exists.
+    """
+
+    def __init__(self, base_url=None, launcher=launch_bridge,
+                 start_timeout=BRIDGE_START_TIMEOUT, token=None,
+                 discovery=read_discovery):
+        self._fixed = base_url is not None
+        self.base_url = base_url if base_url is not None else BRIDGE_BASE
+        self.token = token
         self._launcher = launcher
         self._start_timeout = start_timeout
+        self._discovery = discovery
         self._running = False
+
+    def _endpoint(self):
+        """The address and token to use now: discovery first, legacy address otherwise."""
+        if self._fixed:
+            return self.base_url, self.token
+        try:
+            discovery = self._discovery()
+        except Exception:  # a broken discovery callable must not hide the fallback
+            discovery = None
+        if discovery:
+            self.base_url = "http://127.0.0.1:%d" % discovery["port"]
+            self.token = discovery["token"]
+            return self.base_url, self.token
+        self.base_url = BRIDGE_BASE
+        self.token = None
+        return self.base_url, None
 
     def convert(self, body, from_format, to_format):
         """POST /convert with the formula bytes, returning the converted text."""
         self.ensure_running()
         query = urllib.parse.urlencode({"from": from_format, "to": to_format})
-        request = urllib.request.Request(
-            self.base_url + "/convert?" + query,
-            data=body,
-            method="POST",
-        )
-        return self._read_text(request, CONVERT_TIMEOUT)
+        data, _headers = self._send("/convert?" + query, body, CONVERT_TIMEOUT)
+        return data.decode("utf-8")
 
     def render_png(self, latex):
         """The LaTeX rendered as a PNG image, as bytes.
@@ -188,23 +253,17 @@ class Bridge:
         """
         self.ensure_running()
         query = urllib.parse.urlencode({"from": "latex", "to": "png"})
-        request = urllib.request.Request(
-            self.base_url + "/convert?" + query,
-            data=latex.encode("utf-8"),
-            method="POST",
+        data, _headers = self._send(
+            "/convert?" + query, latex.encode("utf-8"), CONVERT_TIMEOUT
         )
-        return self._read_bytes(request, CONVERT_TIMEOUT)
+        return data
 
     def compose(self, seed):
         """Open one editing session, returning the edited LaTeX or None on cancel."""
         self.ensure_running()
         query = urllib.parse.urlencode({"seed": seed})
-        request = urllib.request.Request(
-            self.base_url + "/compose?" + query,
-            data=b"",
-            method="POST",
-        )
-        answer = json.loads(self._read_text(request, COMPOSE_TIMEOUT))
+        data, _headers = self._send("/compose?" + query, b"", COMPOSE_TIMEOUT)
+        answer = json.loads(data.decode("utf-8"))
         if answer.get("cancelled"):
             return None
         return answer.get("latex", "")
@@ -214,12 +273,8 @@ class Bridge:
         compound file and the PNG replacement as bytes."""
         self.ensure_running()
         query = urllib.parse.urlencode({"latex": latex})
-        request = urllib.request.Request(
-            self.base_url + "/object?" + query,
-            data=b"",
-            method="POST",
-        )
-        answer = json.loads(self._read_text(request, CONVERT_TIMEOUT))
+        data, _headers = self._send("/object?" + query, b"", CONVERT_TIMEOUT)
+        answer = json.loads(data.decode("utf-8"))
         return {
             "ole": base64.b64decode(answer["ole"]),
             "png": base64.b64decode(answer["png"]),
@@ -240,58 +295,44 @@ class Bridge:
         """
         self.ensure_running()
         query = urllib.parse.urlencode({"latex": latex, "form": form})
-        request = urllib.request.Request(
-            self.base_url + "/snippet?" + query,
-            data=b"",
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=CONVERT_TIMEOUT) as response:
-                self._running = True
-                header = response.headers.get("X-MathType-Baseline-EMU", "0")
-                return response.read(), int(header)
-        except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", "replace")
-            raise BridgeFailure(error.code, detail) from None
-        except (urllib.error.URLError, OSError) as error:
-            self._running = False
-            raise BridgeUnreachable(unreachable_message(str(error), self.base_url)) from None
+        data, headers = self._send("/snippet?" + query, b"", CONVERT_TIMEOUT)
+        baseline = headers.get("X-MathType-Baseline-EMU", "0")
+        return data, int(baseline)
 
     def equation_of(self, compound_file):
         """The LaTeX inside a MathType object's compound file bytes."""
         self.ensure_running()
-        request = urllib.request.Request(
-            self.base_url + "/equation-of",
-            data=compound_file,
-            method="POST",
+        data, _headers = self._send(
+            "/equation-of",
+            compound_file,
+            CONVERT_TIMEOUT,
             headers={"Content-Type": "application/octet-stream"},
         )
-        return self._read_text(request, CONVERT_TIMEOUT)
+        return data.decode("utf-8")
 
     def clipboard_write(self, latex):
         """Put `latex` on the system clipboard in every format the bridge writes
         (MTEF, HTML with MathML and OMML, LaTeX text, PNG)."""
         self.ensure_running()
-        request = urllib.request.Request(
-            self.base_url + "/clipboard/write",
-            data=latex.encode("utf-8"),
-            method="POST",
+        self._send(
+            "/clipboard/write",
+            latex.encode("utf-8"),
+            CLIPBOARD_TIMEOUT,
             headers={"Content-Type": "text/plain; charset=utf-8"},
         )
-        self._read_bytes(request, CLIPBOARD_TIMEOUT)
 
     def batch(self, docx_bytes, to="omath", mode="replace"):
         """POST /batch with a .docx, returning `{report, docx}` with the report
         as a dict and the converted docx as bytes (replace mode)."""
         self.ensure_running()
         query = urllib.parse.urlencode({"to": to, "mode": mode})
-        request = urllib.request.Request(
-            self.base_url + "/batch?" + query,
-            data=docx_bytes,
-            method="POST",
+        data, _headers = self._send(
+            "/batch?" + query,
+            docx_bytes,
+            DOCUMENT_TIMEOUT,
             headers={"Content-Type": "application/octet-stream"},
         )
-        answer = json.loads(self._read_text(request, DOCUMENT_TIMEOUT))
+        answer = json.loads(data.decode("utf-8"))
         if "docx" in answer:
             answer["docx"] = base64.b64decode(answer["docx"])
         return answer
@@ -302,13 +343,13 @@ class Bridge:
         equation object changed."""
         self.ensure_running()
         query = urllib.parse.urlencode({"preset": preset})
-        request = urllib.request.Request(
-            self.base_url + "/format-equations?" + query,
-            data=docx_bytes,
-            method="POST",
+        data, _headers = self._send(
+            "/format-equations?" + query,
+            docx_bytes,
+            DOCUMENT_TIMEOUT,
             headers={"Content-Type": "application/octet-stream"},
         )
-        answer = json.loads(self._read_text(request, DOCUMENT_TIMEOUT))
+        answer = json.loads(data.decode("utf-8"))
         if "docx" in answer:
             answer["docx"] = base64.b64decode(answer["docx"])
         return answer
@@ -316,18 +357,21 @@ class Bridge:
     def export_html(self, docx_bytes):
         """POST /export-html with a .docx, returning the self-contained page."""
         self.ensure_running()
-        request = urllib.request.Request(
-            self.base_url + "/export-html",
-            data=docx_bytes,
-            method="POST",
+        data, _headers = self._send(
+            "/export-html",
+            docx_bytes,
+            DOCUMENT_TIMEOUT,
             headers={"Content-Type": "application/octet-stream"},
         )
-        return self._read_bytes(request, DOCUMENT_TIMEOUT)
+        return data
 
     def health(self):
-        """Whether a bridge answers /health. Never launches one: the check
-        reports what is running, it does not start anything."""
-        return self._health_ok()
+        """Whether a bridge answers /health with this client's token. Never
+        launches one: the check reports what is running, it does not start
+        anything."""
+        base, token = self._endpoint()
+        return self._health_ok(base, token)
+
     def latex_of_mathml(self, mathml):
         """The LaTeX for Presentation MathML, as LibreOffice's Math model exports it.
 
@@ -343,37 +387,41 @@ class Bridge:
         return self.convert(cleaned.encode("utf-8"), "mathml", "latex")
 
     def ensure_running(self):
-        """Make sure a bridge answers on our port, launching one if needed.
+        """Make sure a bridge answers for this client, launching one if needed.
 
-        A bridge that answered the previous request is trusted until a request
-        fails at connection level (that failure clears the flag), so the healthy
-        path costs no extra round trip. A refusal at connection level means the
-        bridge is down and gets started; anything that answers HTTP (even an
-        error) is a service on our port, so the request goes through and reports
-        its own failure. A fresh launch must answer /health within the start
-        timeout.
+        The discovery file is the first authority. When it names a bridge that
+        answers, that bridge is reused. When it is stale or absent and nothing
+        answers at all, one bridge is launched with `--serve 0`: the system
+        assigns the port and the bridge writes the discovery file the client
+        then reads. A fresh launch must answer /health within the start timeout.
         """
         if self._running:
             return
-        if self._health_ok() or self._service_present():
+        base, token = self._endpoint()
+        if self._health_ok(base, token) or self._service_present(base, token):
             self._running = True
             return
-        self._launcher(urlparse(self.base_url).port or 8760)
+        self._launcher(0)
         deadline = time.monotonic() + self._start_timeout
         while time.monotonic() < deadline:
-            if self._health_ok():
+            base, token = self._endpoint()
+            if self._health_ok(base, token):
                 self._running = True
                 return
             time.sleep(BRIDGE_POLL_INTERVAL)
         raise BridgeUnreachable(unreachable_message(
             "启动后 " + str(self._start_timeout) + " 秒内没有等到健康应答",
-            self.base_url,
+            base,
         ))
 
-    def _health_ok(self):
+    def _health_ok(self, base, token):
+        headers = {}
+        if token:
+            headers["Authorization"] = "Bearer " + token
         try:
             with urllib.request.urlopen(
-                self.base_url + "/health", timeout=BRIDGE_HEALTH_TIMEOUT
+                urllib.request.Request(base + "/health", headers=headers),
+                timeout=BRIDGE_HEALTH_TIMEOUT,
             ) as response:
                 return response.status == 200
         except urllib.error.HTTPError:
@@ -381,29 +429,61 @@ class Bridge:
         except (urllib.error.URLError, OSError):
             return False
 
-    def _service_present(self):
+    def _service_present(self, base, token):
+        headers = {}
+        if token:
+            headers["Authorization"] = "Bearer " + token
         try:
             with urllib.request.urlopen(
-                self.base_url + "/health", timeout=BRIDGE_HEALTH_TIMEOUT
+                urllib.request.Request(base + "/health", headers=headers),
+                timeout=BRIDGE_HEALTH_TIMEOUT,
             ) as response:
                 response.read()
             return True
         except urllib.error.HTTPError:
-            return True
+            # An HTTP answer without a token means a listening service, as the
+            # legacy 8760 protocol expects. With a token, a 401 means the token
+            # no longer matches, so this is not a bridge this client can use.
+            return token is None
         except (urllib.error.URLError, OSError):
             return False
 
-    def _read_text(self, request, timeout):
-        return self._read_bytes(request, timeout).decode("utf-8")
+    def _send(self, path, data, timeout, method="POST", headers=None, retry=True):
+        """Send one request with the current bearer token, retrying once when the
+        discovery file has moved to a new port or token.
 
-    def _read_bytes(self, request, timeout):
+        A 401 means the bridge restarted with a new token; a connection failure
+        means it restarted on a new port. Both re-read the discovery file, and
+        only a changed endpoint is worth a second attempt.
+        """
+        request_headers = dict(headers or {})
+        base, token = self._endpoint()
+        if token:
+            request_headers["Authorization"] = "Bearer " + token
+        request = urllib.request.Request(
+            base + path, data=data, method=method, headers=request_headers
+        )
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 self._running = True
-                return response.read()
+                return response.read(), response.headers
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")
+            if retry and error.code == 401:
+                new_base, new_token = self._endpoint()
+                if (new_base, new_token) != (base, token):
+                    return self._send(
+                        path, data, timeout, method=method, headers=headers, retry=False
+                    )
             raise BridgeFailure(error.code, detail) from None
         except (urllib.error.URLError, OSError) as error:
             self._running = False
-            raise BridgeUnreachable(unreachable_message(str(error), self.base_url)) from None
+            if retry:
+                new_base, new_token = self._endpoint()
+                if (new_base, new_token) != (base, token):
+                    return self._send(
+                        path, data, timeout, method=method, headers=headers, retry=False
+                    )
+            raise BridgeUnreachable(
+                unreachable_message(str(error), base)
+            ) from None
