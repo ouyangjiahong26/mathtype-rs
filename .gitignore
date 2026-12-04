@@ -11,3 +11,6 @@ __pycache__/
 # 内嵌预览字体，发布构建从私有来源放入，不入库
 /assets/fonts/mathtype/*.ttf
 /crates/mt-render/assets/fonts/mathtype/
+
+# GitHub Pages 组装产物
+/public/

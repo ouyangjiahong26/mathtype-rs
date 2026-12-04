@@ -155,7 +155,7 @@ mathtype-rs 把 Word、WPS、LibreOffice 文档里的公式，变成人手能改
 | 对象服务器的 `DefaultIcon` | exe 自带图标 | 不用改，`apps/ole-server/install.ps1` 写的 `"$server",0` 读的就是嵌入资源 |
 | WPS 功能区 | `apps/wps-addin/images/*.png` | `ribbon.xml` 的 `getImage` |
 | LibreOffice 工具条 | `apps/libreoffice-addin/extension/images/*.png` | `Addons.xcu` 的 `%origin%/images/` |
-| 教程页 | `docs/tutorial/favicon.svg` | 内嵌成 data URI，Pages 只发布一个 HTML 文件 |
+| 教程页 | `docs/tutorial/favicon.svg` | 内嵌成 data URI，教程发布在 `/tutorial/latex-to-docx/` 子路径 |
 | 社交预览 | `assets/brand/social-preview.png` | 在仓库设置的 Social preview 里上传，不走代码 |
 
 `build.rs` 只在 `CARGO_CFG_TARGET_OS` 为 `windows` 时做事，Linux 与 macOS 构建不受影响。找不到 `rc.exe` 时构建失败而不是跳过，发布构建不能带着默认图标出去。

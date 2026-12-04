@@ -1,5 +1,5 @@
-# 教程页面：默认分支推送后把 docs/tutorial/latex-to-docx.html 发布到 GitHub Pages。
-# 页面是自包含的单文件，不需要构建，复制成 public/index.html 即可。
+# 项目站点：默认分支推送后把组装好的 public/ 发布到 GitHub Pages。
+# 组装只复制仓库里的文件，不依赖前端框架、打包器或图像处理工具。
 
 name: Pages
 
@@ -26,10 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
-      - name: 生成站点
-        run: |
-          mkdir -p public
-          cp docs/tutorial/latex-to-docx.html public/index.html
+      - name: 组装站点
+        run: bash ci/pages/build.sh
       - uses: actions/upload-pages-artifact@v5
         with:
           path: public

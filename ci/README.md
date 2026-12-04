@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `fmt` | ubuntu-24.04 | `cargo fmt --all -- --check` |
 | `clippy` | ubuntu-24.04 | 恢复缓存并清理工作区产物后运行 `cargo clippy --workspace --all-targets -- -D warnings` |
-| `test` | ubuntu-24.04 | 安装 LibreOffice，恢复缓存并清理工作区产物后运行 `cargo test --workspace --no-fail-fast` |
+| `test` | ubuntu-24.04 | 安装 LibreOffice，恢复缓存并清理工作区产物后运行 `cargo test --workspace --no-fail-fast`，再运行 `ci/pages/build.sh` 与 `ci/pages/check.sh` |
 | `test-addin-python` | ubuntu-24.04 | 安装 LibreOffice 及 UNO 组件，构建 `mathtype-rs` 后跑加载项的 unittest 与 UNO 测试 |
 | `check-windows` | windows-latest | 恢复缓存并清理工作区产物后运行 `ci/check-windows.ps1`，检查并测试 `mathtype-word-addin` |
 | `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节（仅标签） |
@@ -23,7 +23,7 @@
 
 `.github/workflows/publish-crates.yml` 通过手动触发（`workflow_dispatch`）运行，分 `preflight`、`publish` 两阶段将 14 个库 crate 按拓扑顺序发布到 crates.io，或按逆向拓扑顺序执行版本撤回（yank）。
 
-`.github/workflows/pages.yml` 在推送 `main` 后把 `docs/tutorial/latex-to-docx.html` 发布到 GitHub Pages。
+`.github/workflows/pages.yml` 在推送 `main` 后运行 `bash ci/pages/build.sh` 组装 `public/`，再上传并部署到 GitHub Pages。站点包含项目主页、404 页、sitemap 与 `tutorial/latex-to-docx/` 子路径，不发布 `docs/` 下的其他文件。
 
 ## 运行环境
 

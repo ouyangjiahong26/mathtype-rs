@@ -4,6 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>从 LaTeX 到 docx：mathtype-rs 流水线教程</title>
+<meta name="description" content="mathtype-rs 把 LaTeX 源码转成 Word 文档，公式是可编辑的 MathType 嵌入对象。教程说明四个阶段、产物结构、字体来源与当前边界。">
+<link rel="canonical" href="https://ouyangjiahong26.github.io/mathtype-rs/tutorial/latex-to-docx/">
+<meta property="og:title" content="从 LaTeX 到 docx：mathtype-rs 流水线教程">
+<meta property="og:description" content="四个阶段、产物结构、字体来源与当前边界。公式在 Word 文档里是 Equation.DSMT4 嵌入对象。">
+<meta property="og:image" content="https://ouyangjiahong26.github.io/mathtype-rs/assets/brand/social-preview.png">
+<meta property="og:image:alt" content="mathtype-rs 标识与社交预览图">
+<meta property="og:url" content="https://ouyangjiahong26.github.io/mathtype-rs/tutorial/latex-to-docx/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="zh_CN">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="Canvas">
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIiB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJtYXRodHlwZS1ycyDlupTnlKjlm77moIciPgogIDx0aXRsZT5tYXRodHlwZS1yczwvdGl0bGU+CiAgPGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJtZXRhbCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiIHgxPSIxODUiIHkxPSI3MCIgeDI9IjM0NSIgeTI9IjQ0MCI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIvPjxzdG9wIG9mZnNldD0iMzglIiBzdG9wLWNvbG9yPSIjRjBGNUY4Ii8+PHN0b3Agb2Zmc2V0PSI3MiUiIHN0b3AtY29sb3I9IiNDMkQwRDgiLz48c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiNGRkZGRkYiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz4KICA8cmVjdCB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgcng9IjExMiIgZmlsbD0iIzAzMjU1MCIvPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQxLjEgMzkuNCkgc2NhbGUoMC44NDYxNSkiPjxwYXRoIGQ9Ik0zMDIgOTIgQzI2NCA5MiAyNTQgMTI4IDI1NCAxNjggTDI1NCAzNDQgQzI1NCAzODQgMjQ0IDQyMCAyMDYgNDIwIiBmaWxsPSJub25lIiBzdHJva2U9IiNGRkZGRkYiIHN0cm9rZS13aWR0aD0iMTIwIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48cGF0aCBkPSJNMzAyIDkyIEMyNjQgOTIgMjU0IDEyOCAyNTQgMTY4IEwyNTQgMzQ0IEMyNTQgMzg0IDI0NCA0MjAgMjA2IDQyMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ1cmwoI21ldGFsKSIgc3Ryb2tlLXdpZHRoPSIxMjAiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvZz4KPC9zdmc+Cg==">
 <style>
   :root {
@@ -66,6 +77,20 @@
   p { margin: 0.8rem 0; }
   .lead { font-size: 1.06rem; color: var(--muted); }
   a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+  a:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  .skip-link {
+    position: absolute;
+    top: -5rem;
+    left: 1rem;
+    z-index: 10;
+    padding: 0.5rem 0.9rem;
+    background: var(--panel);
+    color: var(--ink);
+    border: 1px solid var(--ink);
+    border-radius: 0 0 6px 6px;
+    text-decoration: none;
+  }
+  .skip-link:focus { top: 0; }
   nav {
     background: var(--panel);
     border: 1px solid var(--rule);
@@ -137,6 +162,9 @@
     color: var(--muted);
     font-size: 0.88rem;
   }
+  @media (prefers-reduced-motion: no-preference) {
+    @view-transition { navigation: auto; }
+  }
   @media print {
     body { font-size: 11pt; }
     main { max-width: none; padding: 0; }
@@ -146,7 +174,8 @@
 </style>
 </head>
 <body>
-<main>
+<a class="skip-link" href="#main">跳到正文</a>
+<main id="main">
 <header>
   <h1>从 LaTeX 到 docx</h1>
   <p class="lead">mathtype-rs 把一篇 LaTeX 稿件变成 Word 文档，公式在文档里是 MathType 嵌入对象。这份教程说明流水线的四个阶段、产物结构、字体来源与当前边界。</p>
@@ -171,7 +200,7 @@
   <pre><code>mathtype-rs docx main.tex -o out.docx \
   --preset school-thesis \
   --bibliography refs.bib \
-  --csl templates/gb-t-7714-2015-numeric.csl</code></pre>
+  --csl /path/to/gb-t-7714-2015-numeric.csl</code></pre>
 
   <table>
     <thead>
@@ -200,8 +229,8 @@
       </tr>
       <tr>
         <td><code>--csl</code></td>
-        <td>引用样式文件，交给 pandoc。</td>
-        <td>要指定参考文献格式时，例如国标顺序编码制。</td>
+        <td>引用样式文件，交给 pandoc。用读者自备的 CSL 文件路径。</td>
+        <td>要指定参考文献格式时，例如国标顺序编码制。仓库不附带 CSL 文件。</td>
       </tr>
       <tr>
         <td><code>--pandoc</code></td>
@@ -289,7 +318,7 @@
       <li>正文放进单列两行的章节表格，形成章节外框与标题分隔线。</li>
       <li>正文与五级标题的字体、字号、粗斜体、对齐、行距、首行缩进、段前段后。</li>
       <li>页面尺寸、页边距、页脚页码域。</li>
-      <li>行间公式右侧的编号。编号写成 <code>MACROBUTTON MTPlaceRef</code> 包住的 <code>SEQ MTEqn</code> 域，带 <code>ZEqnNum</code> 编号书签；按章或按节编号时在章、节前写复位计数器的隐藏段。只有 <code>equation</code>、<code>align</code> 这类带编号环境会加编号，<code>equation*</code>、<code>\[...\]</code>、<code>$$...$$</code> 不加编号，保持居中。样式与起始值取预设的 <code>[equation]</code> 节，可用 <code>--equation-numbering</code> 与 <code>--equation-start</code> 覆盖。</li>
+      <li>行间公式右侧的编号。编号写成 <code>MACROBUTTON MTPlaceRef</code> 包住的 <code>SEQ MTEqn</code> 域，带 <code>ZEqnNum</code> 编号书签。按章或按节编号时在章、节前写复位计数器的隐藏段。只有 <code>equation</code>、<code>align</code> 这类带编号环境会加编号，<code>equation*</code>、<code>\[...\]</code>、<code>$$...$$</code> 不加编号，保持居中。样式与起始值取预设的 <code>[equation]</code> 节，可用 <code>--equation-numbering</code> 与 <code>--equation-start</code> 覆盖。</li>
       <li>图题与表题的标签与 <code>SEQ</code> 域。</li>
       <li>参考文献的位置与悬挂缩进。</li>
     </ul>
@@ -379,14 +408,14 @@
   <ul>
     <li>Latin Modern Math 编译进 <code>mt-render</code>，随二进制分发。编辑器画布用它绘制，预览的字母面找不到 MathType 字体时也回退到它。</li>
     <li>正文、无衬线、等宽、Symbol、MT Extra、Fences、Euclid、Euclid Symbol、Euclid Extra、汉字面运行时从本机读取。汉字优先宋体，取不到时按 Noto CJK、Source Han Serif、PingFang、Songti 的顺序找。</li>
-    <li>Euclid 字母面不随发布包分发。仓库的 <code>assets/fonts/mathtype/</code> 里有五个开发用字母面 <code>eumat1.ttf</code>、<code>eumat1b.ttf</code>、<code>eumat2.ttf</code>、<code>eufrak.ttf</code>、<code>eufrakb.ttf</code>。运行时把 <code>MATHTYPE_RS_FONT_DIR</code> 指向该目录，或指向自己有权使用的同名字体目录。</li>
+    <li>发布构建内嵌五个 Euclid 字母面 <code>eumat1.ttf</code>、<code>eumat1b.ttf</code>、<code>eumat2.ttf</code>、<code>eufrak.ttf</code>、<code>eufrakb.ttf</code>，<code>--font-report</code> 把它们标为 <code>source: embedded in the executable</code>。源码构建默认不带这些字体，先用 <code>tools/fetch-fonts.sh</code> 从本机 MathType 取到被忽略的构建目录，再用 <code>--features euclid-fonts</code> 构建。仓库的 <code>assets/fonts/mathtype/</code> 只有 <code>NOTICE</code>，不含字体文件。</li>
     <li>目录里同时有 ViewPlus 的 <code>Tiger.ttf</code>、<code>Symbol Tiger.ttf</code>、<code>Mt Extra Tiger.ttf</code> 时，它们分别取代 Fences、Symbol、MT Extra 三个槽位的字面。本机安装的同名字体不会被自动取用。</li>
   </ul>
 
   <p>转换前先看预览会用到哪些文件：</p>
   <pre><code>mathtype-rs --font-report</code></pre>
   <p><code>--font-report</code> 是全局参数，不是 <code>docx</code> 子命令的参数。它逐槽位列出实际使用的文件、来源、family、subfamily、版本、PostScript 名与 units per em，并标出缺失的槽位与替身字面。替身字面的 family、粗斜体、PostScript 名或 units per em 与 MathType 正版不一致，能通过家族名检查，字形却可能不同。</p>
-  <p>缺字体不会让转换失败。对应槽位回退到仍可用的面，预览可能与 MathType 出图不同。要让预览与 MathType 一致，需要正版 Times New Roman 四种样式、Arial 四种样式、Courier New、Symbol、MT Extra、宋体、Fences 与 Euclid 字母面。</p>
+  <p>缺字体不会让转换失败。对应槽位回退到仍可用的面，预览可能与 MathType 出图不同。发布构建已经内嵌五个 Euclid 字母面。要让预览与 MathType 一致，还需要正版 Times New Roman 四种样式、Arial 四种样式、Courier New、Symbol、MT Extra、宋体、Fences 与 Euclid、Euclid Symbol、Euclid Extra 家族。</p>
 </section>
 
 <section id="limits">
@@ -394,8 +423,8 @@
   <ul>
     <li>多行对齐环境（<code>align</code>、<code>gather</code> 等）按一个行间公式编号，不支持逐行编号与行内 <code>\nonumber</code>。</li>
     <li>脚注里的公式交叉引用不转 <code>REF</code> 域，仍交给 pandoc 按普通引用处理。<code>\tag*</code> 与自定义编号格式也不在范围内。</li>
-    <li>没有 MathType 的机器只能看预览。对象与公式数据都在文档里，但双击时本机没有能打开 <code>Equation.DSMT4</code> 的服务，编辑不了。</li>
-    <li>发布二进制尚未提供（#116）。当前从源码构建，pandoc 需要另装。</li>
+    <li>没有 MathType 也没有装 mathtype-rs 对象服务器的机器只能看预览。对象与公式数据都在文档里，但双击时本机没有能打开 <code>Equation.DSMT4</code> 的服务，编辑不了。</li>
+    <li>发布产物提供 Windows x64 与 Linux amd64 四个文件，另附 <code>SHA256SUMS</code>，下载地址见 <a href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">releases/latest</a>。pandoc 是需要另装的运行时依赖。Windows 安装包未签名，Linux 包需要 glibc 2.35 或更高。</li>
     <li>只覆盖 LaTeX 到 docx 一个方向。docx 里的公式转回 LaTeX 不属于这条流水线。</li>
   </ul>
 </section>
@@ -418,7 +447,7 @@
 </section>
 
 <footer>
-  <p>源文件：<code>docs/tutorial/latex-to-docx.html</code>。参数与预设键的完整参考见仓库 <code>docs/cli.md</code>。</p>
+  <p><a href="../../">返回项目主页</a>。源文件：<code>docs/tutorial/latex-to-docx.html</code>。参数与预设键的完整参考见仓库 <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/cli.md"><code>docs/cli.md</code></a>。</p>
 </footer>
 </main>
 </body>
