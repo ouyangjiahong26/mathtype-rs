@@ -27,17 +27,18 @@
 //! | `0x04` | pile | [`mt_core::Matrix`] with [`mt_core::MatrixKind::Pile`] |
 //! | `0x05` | matrix | [`mt_core::Matrix`], or an array when it draws cell rules |
 //! | `0x06` | embellishment | [`mt_core::Node::Accent`] over the character it follows |
-//! | `0x07` | ruler | skipped |
+//! | `0x07` | ruler | skipped, lost |
 //! | `0x08` | font style definition | the face an explicit typeface names |
 //! | `0x09`–`0x0E` | sizes | a size class or a recorded size, on the equation or on the material in a slot |
-//! | `0x0F`, `0x10` | colour and colour definition | skipped |
+//! | `0x0F`, `0x10` | colour and colour definition | skipped, lost |
 //! | `0x11`, `0x13` | font and encoding definitions | [`Header::fonts`], [`Header::encodings`] |
 //! | `0x12` | equation preferences | [`Header::preferences`] |
-//! | `>= 0x64` | records for later versions | skipped by their own length |
+//! | `>= 0x64` | records for later versions | skipped by their own length, lost |
 //!
 //! A record this crate does not represent is skipped by its own length and counted in
-//! [`Report::skipped`]; a tag that is neither defined nor carries a length is the only input
-//! that makes a parse fail.
+//! [`Report::skipped`]. Records whose contents a save would lose, namely rulers, colours and
+//! records for later versions, are also counted in [`Report::lost`]; a tag that is neither
+//! defined nor carries a length is the only input that makes a parse fail.
 //!
 //! # Templates
 //!
@@ -442,6 +443,17 @@ pub struct Report {
     /// size records that only restate the size nesting implies, and embellishments with no
     /// accent to map to.
     pub skipped: usize,
+    /// The subset of [`Report::skipped`] whose contents the tree cannot express and a save
+    /// would lose: rulers, colours, colour definitions, and records for later versions.
+    pub lost: usize,
+}
+
+impl Report {
+    /// Count a record whose contents were dropped and cannot be written back.
+    pub(crate) fn lose(&mut self) {
+        self.skipped += 1;
+        self.lost += 1;
+    }
 }
 
 // ------------------------------------------------------------------------- writing
