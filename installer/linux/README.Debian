@@ -13,8 +13,9 @@ WPS 加载项与 LibreOffice 扩展只能按用户安装，安装包不以 root 
 
     mathtype-rs-install-addons
 
-移除：
+移除时先清掉当前用户的注册，再卸载包：
 
     mathtype-rs-remove-addons
+    sudo apt remove mathtype-rs
 
 LibreOffice 扩展要求 LibreOffice 7.0 及以上，并安装 Python 脚本支持。

@@ -88,7 +88,9 @@ function Test-WpsInstalled {
 }
 
 function Find-Soffice {
-    foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+    $bases = @($env:ProgramFiles, ${env:ProgramFiles(x86)})
+    if ($env:LOCALAPPDATA) { $bases += (Join-Path $env:LOCALAPPDATA 'Programs') }
+    foreach ($base in $bases) {
         if (-not $base) { continue }
         $candidate = Join-Path $base 'LibreOffice\program\soffice.exe'
         if (Test-Path -LiteralPath $candidate) { return $candidate }

@@ -52,7 +52,7 @@ sudo apt install ./mathtype-rs_<版本>_amd64.deb
 mathtype-rs-install-addons   # 为当前用户注册 WPS 加载项与 LibreOffice 扩展
 ```
 
-转换桥由 `/usr/lib/systemd/user/mathtype-rs-bridge.service` 在登录后启动。WPS 加载项与 LibreOffice 扩展只能按用户注册，所以 deb 不以 root 身份改写用户目录，注册由上面这条命令完成。移除用 `mathtype-rs-remove-addons`。
+转换桥由 `/usr/lib/systemd/user/mathtype-rs-bridge.service` 在登录后启动。WPS 加载项与 LibreOffice 扩展只能按用户注册，所以 deb 不以 root 身份改写用户目录，注册由上面这条命令完成。移除前先运行 `mathtype-rs-remove-addons` 清掉用户级注册，再卸载包。
 
 发布文件统一用 `mathtype-rs` 前缀：编辑器 `mathtype-rs.exe`，Word 加载项 `mathtype-rs-word-addin.dll`，OLE 对象服务器 `mathtype-rs-ole-server.exe`，LibreOffice 扩展 `mathtype-rs-libreoffice-addin.oxt`。版本化产物按 `mathtype-rs-<版本>-<平台>-<架构>` 命名，Debian 包按 dpkg 约定用 `mathtype-rs_<版本>_amd64.deb`。
 

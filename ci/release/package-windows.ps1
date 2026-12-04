@@ -228,15 +228,17 @@ try {
     # 模拟一台装了 Word 的机器。Word 不在 runner 上，只验证注册步骤被走到。
     New-Item -Path $wordMarker -Force | Out-Null
 
+    # 装到临时目录，避免本地开发机上覆盖同名安装。
+    $installDir = Join-Path $tmp 'app'
     $setupLog = Join-Path $tmp 'setup-install.log'
     $process = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
-        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$setupLog`""
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+        "/DIR=`"$installDir`"", "/LOG=`"$setupLog`""
     )
     if ($process.ExitCode -ne 0) {
         throw "安装包退出码 $($process.ExitCode)，日志见 $setupLog"
     }
 
-    $installDir = Join-Path $env:LOCALAPPDATA 'Programs\mathtype-rs'
     foreach ($relative in @(
             'mathtype-rs.exe',
             'mathtype-rs-word-addin.dll',
@@ -272,7 +274,18 @@ try {
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
     if (-not $logon) { throw '静默安装后缺少转换桥自启动项' }
-    if ($logon.MathTypeRsBridge -notlike "*$installDir*") {
+    # 注册表里存的是解析后的长路径，安装目录可能来自 8.3 短名，按 Windows 的
+    # 路径等价规则比较。
+    $expectedTarget = [IO.Path]::GetFullPath((Join-Path $installDir 'mathtype-rs.exe'))
+    $logonMatches = $false
+    if ($logon.MathTypeRsBridge -match '^"(.*)" --serve 8760$') {
+        $logonMatches = [String]::Equals(
+            [IO.Path]::GetFullPath($Matches[1]),
+            $expectedTarget,
+            [StringComparison]::OrdinalIgnoreCase
+        )
+    }
+    if (-not $logonMatches) {
         throw "自启动项没有指向安装目录：$($logon.MathTypeRsBridge)"
     }
 

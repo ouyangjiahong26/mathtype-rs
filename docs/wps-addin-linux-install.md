@@ -91,6 +91,15 @@ Linux 上的加载项同样不能启动进程，转换桥由 systemd 用户单�
 
 ## 卸载
 
+从 deb 安装时，先清掉当前用户的注册，再卸载包：
+
+```bash
+mathtype-rs-remove-addons
+sudo apt remove mathtype-rs
+```
+
+从源码检出安装时：
+
 ```bash
 apps/wps-addin/uninstall-linux.sh
 ```
