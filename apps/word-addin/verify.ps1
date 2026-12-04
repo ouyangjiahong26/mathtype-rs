@@ -148,7 +148,7 @@ try {
     $registered = $null -ne (Get-ItemProperty "HKCU:\Software\Classes\$server\CLSID" -ErrorAction SilentlyContinue) -or
         $null -ne (Get-ItemProperty "HKLM:\Software\Classes\$server\CLSID" -ErrorAction SilentlyContinue)
     Set-SelectedText $document $latex | Out-Null
-    $message = $addinObject.InsertEquationObject()
+    $message = $addinObject.InsertInlineEquation()
     Write-Host ("message: " + $message)
     if ($registered) {
         $shapes = $document.InlineShapes.Count
@@ -163,7 +163,7 @@ try {
     }
     Write-Host '--- 9. numbered equation ---'
     Set-SelectedText $document $latex | Out-Null
-    $message = $addinObject.InsertNumberedEquation()
+    $message = $addinObject.InsertNumberedRightEquation()
     Write-Host ("message: " + $message)
     $seqFields = @($document.Fields | Where-Object { $_.Code.Text -match 'SEQ MTEqn' })
     Test-It 'the numbered equation carries a SEQ MTEqn field' ($seqFields.Count -ge 1) ("fields=" + $document.Fields.Count)
