@@ -3238,13 +3238,23 @@ impl App {
             ui.close();
         }
         ui.separator();
+        let mut changed = false;
         let colour = ui.menu_button("颜色…", |ui| {
-            egui::color_picker::color_picker_color32(
+            changed = egui::color_picker::color_picker_color32(
                 ui,
                 &mut self.ink,
                 egui::color_picker::Alpha::Opaque,
             );
         });
+        if changed {
+            let ink = self.ink;
+            self.report(format!(
+                "公式颜色改为 #{:02X}{:02X}{:02X}",
+                ink.r(),
+                ink.g(),
+                ink.b()
+            ));
+        }
         colour
             .response
             .on_hover_text("公式的颜色，画布与 SVG、PNG、EMF、EPS 导出跟着变");
