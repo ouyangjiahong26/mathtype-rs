@@ -20,7 +20,7 @@ Windows 安装包会按主机检测结果自动完成下面的安装。本文的
 
 - 加载项的插入、编辑、编号复位都用文档的磁盘路径工作，文档要先保存到本地。插入公式与编号复位会先关闭当前文档，让桥回写，桥返回后再重新打开。编辑公式改为让桥编辑临时目录里的一份副本，原文档在整个编辑会话期间保持打开。会话开始时目标公式在文档里被选中作为标记。编辑器里每次按 Ctrl+S，加载项就把该次结果写回原路径，写回时短暂关闭文档、写完后重新打开并重新选中该公式，编辑器保持打开。关闭编辑器只结束会话，不关闭文档。三类命令互相排斥，编辑会话进行中插入公式与编号复位会提示稍候，反之亦然。插入公式与编号复位在开始前确认未保存修改，选继续会丢弃这些修改。插入命令在编辑器关闭后还会再确认一次：当前文档已切换时中止插入，不关闭原文档。会话期间出现新的未保存修改时再次询问，选取消则文档保持打开。放弃未保存修改时，插入点按会话开始时的位置计算，因为当前光标所在的段落可能只存在于内存。中止时编辑器里输入的结果写入临时 `.tex` 文件，提示里给出路径。编辑公式在开始前确认会话前就未保存的修改，写回前确认会话期间产生的修改，选取消则保留副本、文档保持打开。编辑器里关闭窗口时若选不保存，这次会话按取消处理，原文档与公式对象保持原样，但取消前已经保存过的结果留在文档里。
 
-- 加载项使用的宿主接口以 WPS 加载项 API 参考的《FileSystem 对象成员》为准：`FileSystem.readAsBinaryString`、`FileSystem.readAsString`、`FileSystem.writeAsBinaryString`、`FileSystem.Remove`，临时目录取 `Env.GetTempPath`。发现文件用 `FileSystem.readAsString` 读取，该接口不存在时改用 `readAsBinaryString`。编辑公式时加载项把整篇 docx 读入内存再复制到 `<临时目录>\mathtype-rs-bridge\` 并写回，文档很大时复制可能失败并提示“无法创建文档副本”。
+- 加载项使用的宿主接口以 WPS 加载项 API 参考的《FileSystem 对象成员》为准：`FileSystem.readAsBinaryString`、`FileSystem.readAsString`、`FileSystem.writeAsBinaryString`、`FileSystem.Remove`，临时目录取 `Env.GetTempPath`。发现文件用 `FileSystem.readAsString` 读取，该接口不存在时改用 `readAsBinaryString`。编辑公式时加载项把整篇 docx 读入内存再复制到用户数据目录下的 `mathtype-rs-bridge\` 并写回，文档很大时复制可能失败并提示“无法创建文档副本”。
 
 ## 安装
 
