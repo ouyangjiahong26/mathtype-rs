@@ -104,8 +104,8 @@ def evidence_path(evidence, relative, errors, label):
     if ".." in normalized.split("/"):
         errors.append("%s 不能跳出证据目录：%s" % (label, relative))
         return None
-    root = os.path.abspath(evidence)
-    path = os.path.abspath(os.path.join(root, normalized))
+    root = os.path.realpath(evidence)
+    path = os.path.realpath(os.path.join(root, normalized))
     try:
         inside = os.path.commonpath([root, path]) == root
     except ValueError:
@@ -206,6 +206,11 @@ def validate(evidence, release_out):
     else:
         if preflight.get("status") != "PASS":
             errors.append("preflight.status 必须为 PASS")
+        failures = preflight.get("failures")
+        if not isinstance(failures, list):
+            errors.append("preflight.failures 必须是数组")
+        elif failures:
+            errors.append("preflight.failures 必须为空：%r" % failures)
         check_file_hash(
             evidence,
             {"file": preflight.get("log"), "sha256": preflight.get("log_sha256")},
@@ -268,6 +273,13 @@ def validate(evidence, release_out):
             errors.append("%s 的 status 必须为 PASS" % label)
         if not isinstance(stage.get("manual"), bool):
             errors.append("%s.manual 必须是布尔值" % label)
+        checks = stage.get("checks")
+        if not isinstance(checks, list) or not checks:
+            errors.append("%s.checks 必须是非空数组" % label)
+        else:
+            for check_index, check in enumerate(checks):
+                if not isinstance(check, dict) or check.get("ok") is not True:
+                    errors.append("%s.checks[%d] 必须记录 ok=true" % (label, check_index))
         check_file_hash(
             evidence,
             {"file": stage.get("log"), "sha256": stage.get("log_sha256")},

@@ -84,9 +84,9 @@ bash ci/release/check-smoke-evidence.sh \
 
 ## 三份宿主验收输出
 
-- Word：`logs/word-smoke.log` 末行 `PASS`，覆盖插入内联公式、双击编辑路径、复制粘贴、保存关闭重开。
-- OLE：`logs/ole-smoke.log` 末行 `PASS`，覆盖插入对象、`DoVerb(-2)` 打开编辑器、写入回对象、保存重开。
-- WPS：`logs/wps-smoke.log` 末行 `PASS`，覆盖首次启用后的健康探针与截图。
+- Word：`logs/word-smoke.log` 含 `PASS` 汇总行，覆盖插入内联公式、双击编辑路径、复制粘贴、保存关闭重开。转录结束标记不算结论。
+- OLE：`logs/ole-smoke.log` 含 `PASS` 汇总行，覆盖插入对象、`DoVerb(-2)` 打开编辑器、写入回对象、保存重开。
+- WPS：`logs/wps-smoke.log` 含 `PASS` 汇总行，覆盖首次启用后的健康探针与截图。
 
 三份输出都来自安装目录里的产物。任何一份失败时记录失败项原文，不删日志。
 

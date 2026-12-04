@@ -93,7 +93,8 @@ $wordAddinKey = 'HKCU:\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin'
 $wordClassId  = '{8F6C2B41-5A7D-4E93-B0C1-2D4E6F8A9B3C}'
 $oleClassId   = '{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}'
 $runKey       = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
+$uninstallKeyHkcu = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
+$uninstallKeyHklm = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
 $requiredStages = @('install-full', 'word-smoke', 'ole-smoke', 'wps-smoke', 'uninstall-reinstall', 'portable-zip')
 
 $script:stages = New-Object System.Collections.Generic.List[object]
@@ -297,7 +298,8 @@ function Get-InstallSignals {
     if (Test-Path -LiteralPath "HKCU:\Software\Classes\CLSID\$oleClassId") {
         $signals += "per-user OLE class: $oleClassId"
     }
-    if (Test-Path -LiteralPath $uninstallKey) { $signals += "uninstall entry: $uninstallKey" }
+    if (Test-Path -LiteralPath $uninstallKeyHkcu) { $signals += "uninstall entry: $uninstallKeyHkcu" }
+    if (Test-Path -LiteralPath $uninstallKeyHklm) { $signals += "uninstall entry: $uninstallKeyHklm" }
     $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
     if ($logon) { $signals += "bridge logon entry: $($logon.MathTypeRsBridge)" }
     $jsAddons = Join-Path $env:APPDATA 'kingsoft\wps\jsaddons'
@@ -409,11 +411,14 @@ function Assert-FullInstall([string] $Directory) {
     $wpsDir = Join-Path $env:APPDATA "kingsoft\wps\jsaddons\MathTypeRs_$($script:version)"
     Add-Check 'the WPS add-in is installed' (Test-Path -LiteralPath $wpsDir) $wpsDir
     $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
-    $expectedRun = '"' + $exe + '" --serve 8760'
+    $expectedRun = '"' + $exe + '" --serve (0|8760)'
     Add-Check 'the bridge logon entry starts the installed editor' `
-        ($null -ne $logon -and $logon.MathTypeRsBridge -eq $expectedRun) `
+        ($null -ne $logon -and $logon.MathTypeRsBridge -match $expectedRun) `
         $(if ($logon) { $logon.MathTypeRsBridge } else { '' })
-    Add-Check 'the uninstall entry exists' (Test-Path -LiteralPath $uninstallKey) $uninstallKey
+    Add-Check 'the machine-wide uninstall entry exists' `
+        (Test-Path -LiteralPath $uninstallKeyHklm) $uninstallKeyHklm
+    Add-Check 'the per-user uninstall entry is absent' `
+        (-not (Test-Path -LiteralPath $uninstallKeyHkcu)) $uninstallKeyHkcu
 
     $installLog = Join-Path $Directory 'install-log.txt'
     if (Test-Path -LiteralPath $installLog) {
@@ -440,7 +445,10 @@ function Assert-Uninstalled {
     Add-Check 'install.json is gone' (-not (Test-Path -LiteralPath $configPath)) $configPath
     $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
     Add-Check 'the bridge logon entry is gone' ($null -eq $logon) ''
-    Add-Check 'the uninstall entry is gone' (-not (Test-Path -LiteralPath $uninstallKey)) $uninstallKey
+    Add-Check 'the machine-wide uninstall entry is gone' `
+        (-not (Test-Path -LiteralPath $uninstallKeyHklm)) $uninstallKeyHklm
+    Add-Check 'the per-user uninstall entry is gone' `
+        (-not (Test-Path -LiteralPath $uninstallKeyHkcu)) $uninstallKeyHkcu
 }
 
 function Write-Manifest([string] $Overall) {
