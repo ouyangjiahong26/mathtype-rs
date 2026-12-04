@@ -51,6 +51,23 @@ docker build --platform linux/amd64 -f ci/Dockerfile -t mathtype-ci:libreoffice-
 
 镜像基于 `rust:1.99.1`，预装 `clippy`、`rustfmt` 与 LibreOffice 26.8.3 系列包，并把 `ci/fonts/` 里的字体装进 `/usr/share/fonts/truetype/mathtype/`。`ci/fonts/` 只提交说明，字体文件被 `.gitignore` 排除。镜像构建末尾用 `fc-match` 逐项核对字体路径，缺文件时构建失败。
 
+## 内嵌字体
+
+发布包可以带上 MathType 的五个 Euclid 字母面。两个构建作业在编译前从仓库 Secret 还原字体，打包脚本检测到文件就加 `--features euclid-fonts`，把字节编进可执行文件；没有文件时按无内嵌构建，源码与 crate 源码包都不含字体。
+
+五个 ttf 打成 zip 再 base64 约 131 KB，超过 Secret 的 48 KB 上限，所以拆成三段：`MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C`。作业按顺序拼接后解码。更新字体时重新生成 zip，重新切三段，覆盖这三个 Secret。
+
+```sh
+cd crates/mt-render/assets/fonts/mathtype
+zip -q -X /tmp/fonts.zip eumat1.ttf eumat1b.ttf eumat2.ttf eufrak.ttf eufrakb.ttf
+base64 -w0 /tmp/fonts.zip | split -b 44700 --numeric-suffixes=0 - /tmp/font-part-
+gh secret set MATHTYPE_FONTS_ZIP_B64_A < /tmp/font-part-0
+gh secret set MATHTYPE_FONTS_ZIP_B64_B < /tmp/font-part-1
+gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
+```
+
+`split` 的第三段可能不满 44 700 字节，`split` 生成的段名与上面的命令一致时才是三个文件。切分成两段以外的数量时，同步改工作流里的拼接表达式。
+
 ## 发布
 
 推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 先核对标签与 `Cargo.toml` 的工作区版本、`CHANGELOG.md` 的对应小节。两个平台的包都以 `release-out/` 为根，`release` 作业下载后运行 `ci/release/publish.sh`：
