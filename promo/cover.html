@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1080, height=1920, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>mathtype-rs 竖屏宣传封面</title>
+<style>
+  @font-face { font-family: "PromoSansSC"; font-weight: 400; src: local("Noto Sans CJK SC Regular"), url("/sysfonts/NotoSansCJK-Regular.ttc") format("truetype"); }
+  @font-face { font-family: "PromoSansSC"; font-weight: 500; src: local("Noto Sans CJK SC Medium"), url("/sysfonts/NotoSansCJK-Medium.ttc") format("truetype"); }
+  @font-face { font-family: "PromoSansSC"; font-weight: 700; src: local("Noto Sans CJK SC Bold"), url("/sysfonts/NotoSansCJK-Bold.ttc") format("truetype"); }
+  @font-face { font-family: "PromoSansSC"; font-weight: 900; src: local("Noto Sans CJK SC Black"), url("/sysfonts/NotoSansCJK-Black.ttc") format("truetype"); }
+  @font-face { font-family: "PromoInter"; font-weight: 100 900; src: url("assets/fonts/InterVariable.ttf") format("truetype"); }
+  @font-face { font-family: "PromoMono"; font-weight: 100 800; src: url("assets/fonts/JetBrainsMono-Variable.ttf") format("truetype"); }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; font-synthesis: none; -webkit-font-smoothing: antialiased; }
+  html, body {
+    width: 1080px; height: 1920px; overflow: hidden;
+    background: #07070C; color: #F5F5F7;
+    font-family: "PromoSansSC", sans-serif;
+  }
+
+  #canvas {
+    position: relative;
+    width: 1080px; height: 1920px;
+    overflow: hidden;
+    background: #07070C;
+    isolation: isolate;
+  }
+
+  /* 贯穿全画幅的柔和舞台暗光：安全区外自然过渡，避免上下死黑截断 */
+  .stage-light {
+    position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(ellipse 760px 620px at 540px 960px, rgba(124, 58, 237, 0.24) 0%, rgba(91, 33, 182, 0.11) 44%, rgba(12, 10, 24, 0.0) 78%),
+      radial-gradient(ellipse 840px 520px at 540px 260px, rgba(167, 139, 250, 0.10) 0%, rgba(20, 16, 40, 0.04) 48%, rgba(7, 7, 12, 0.0) 80%),
+      radial-gradient(ellipse 860px 520px at 540px 1720px, rgba(124, 58, 237, 0.10) 0%, rgba(18, 14, 34, 0.04) 50%, rgba(7, 7, 12, 0.0) 82%),
+      linear-gradient(180deg, #090812 0%, #0D0B18 28%, #0F0D1D 52%, #0B0A14 78%, #07070D 100%);
+  }
+
+  /* 极克制的中心纵深细光晕，托出纸面与主窗层次 */
+  .stage-halo {
+    position: absolute;
+    left: 110px; top: 610px; width: 860px; height: 820px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 48%, rgba(167, 139, 250, 0.16) 0%, rgba(124, 58, 237, 0.06) 46%, rgba(7, 7, 12, 0) 74%);
+    filter: blur(24px);
+    pointer-events: none;
+  }
+
+  /* 顶部极简标题区（y = 282 .. 600） */
+  #header-zone {
+    position: absolute;
+    left: 80px; right: 80px; top: 282px;
+    display: flex; flex-direction: column; align-items: center;
+    text-align: center;
+    z-index: 20;
+  }
+
+  .brand-eyebrow {
+    display: inline-flex; align-items: center; gap: 14px;
+    margin-bottom: 26px;
+  }
+  .brand-dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: #A78BFA;
+  }
+  .brand-word {
+    font-family: "PromoInter", sans-serif;
+    font-weight: 700; font-size: 30px;
+    letter-spacing: -0.02em;
+    font-feature-settings: "ss01" 1, "cv11" 1;
+    color: #DDD6FE;
+  }
+  .brand-mid {
+    width: 1.5px; height: 18px;
+    background: rgba(255, 255, 255, 0.24);
+  }
+  .brand-free {
+    font-family: "PromoSansSC", sans-serif;
+    font-weight: 500; font-size: 28px;
+    letter-spacing: 0.04em;
+    color: #A1A1B0;
+  }
+
+  .title-sub {
+    font-family: "PromoInter", "PromoSansSC", sans-serif;
+    font-weight: 700; font-size: 80px;
+    letter-spacing: -0.025em;
+    font-feature-settings: "ss01" 1, "cv11" 1;
+    line-height: 1.12;
+    color: #D4D4DF;
+  }
+
+  .title-main {
+    margin-top: 10px;
+    font-family: "PromoSansSC", sans-serif;
+    font-weight: 900; font-size: 128px;
+    letter-spacing: -0.025em;
+    line-height: 1.08;
+    color: #F2F2F7;
+  }
+  .title-main .focus-phrase {
+    position: relative;
+    display: inline-block;
+    margin-left: 0.1em;
+    color: #FFFFFF;
+  }
+  .title-main .focus-rule {
+    position: absolute;
+    left: 6px; right: 6px; bottom: -14px;
+    height: 7px; border-radius: 4px;
+    background: #A78BFA;
+    box-shadow: 0 4px 20px rgba(167, 139, 250, 0.36);
+  }
+
+  /* 中段舞台：后景端正论文页（露出完整公式槽位与 (3.1) 编号）+ 前景真实独立编辑器主窗 */
+  #paper-backdrop {
+    position: absolute;
+    left: 174px; top: 646px; width: 732px; height: 274px;
+    border-radius: 20px 20px 0 0;
+    overflow: hidden;
+    background: #F8F8FB;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-bottom: none;
+    box-shadow:
+      0 24px 72px rgba(0, 0, 0, 0.65),
+      0 0 0 1px rgba(0, 0, 0, 0.25);
+    z-index: 10;
+  }
+  #paper-host {
+    position: absolute; left: 0; top: 0;
+    transform-origin: 0 0;
+  }
+  #paper-host .page {
+    background: #F8F8FB;
+  }
+  /* 纸面顶部轻微暗角、底部自然承接前景编辑器投下的实体阴影 */
+  #paper-shade {
+    position: absolute; inset: 0; pointer-events: none;
+    background:
+      linear-gradient(180deg,
+        rgba(12, 11, 20, 0.18) 0%,
+        rgba(12, 11, 20, 0.04) 24%,
+        rgba(12, 11, 20, 0.00) 56%,
+        rgba(10, 9, 18, 0.08) 76%,
+        rgba(6, 6, 14, 0.44) 100%),
+      radial-gradient(ellipse 88% 92% at 50% 52%,
+        rgba(12, 11, 20, 0.0) 0%,
+        rgba(12, 11, 20, 0.02) 72%,
+        rgba(10, 10, 18, 0.14) 100%);
+  }
+
+  /* 前景主角：真实独立公式编辑器窗口（严格居中，left=144, width=792, right=936 < 940） */
+  #editor-window {
+    position: absolute;
+    left: 144px; top: 874px; width: 792px;
+    border-radius: 22px;
+    overflow: hidden;
+    background: #FFFFFF;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow:
+      0 42px 110px rgba(0, 0, 0, 0.84),
+      0 14px 36px rgba(0, 0, 0, 0.62),
+      0 0 0 1px rgba(0, 0, 0, 0.35);
+    z-index: 18;
+  }
+
+  .win-chrome {
+    height: 44px;
+    background: #F1F2F6;
+    border-bottom: 1px solid #DCDFE8;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 20px;
+  }
+  .win-left {
+    display: flex; align-items: center; gap: 12px;
+  }
+  .win-dots {
+    display: inline-flex; align-items: center; gap: 7px;
+  }
+  .win-dots i {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #CFD3DE;
+    display: block;
+  }
+  .win-title {
+    font-family: "PromoInter", "PromoSansSC", sans-serif;
+    font-size: 16px; font-weight: 600;
+    color: #2A2A35;
+    letter-spacing: -0.01em;
+  }
+  .win-title span {
+    color: #767687;
+    font-weight: 500;
+    margin-left: 8px;
+  }
+  .win-badge {
+    padding: 3px 11px;
+    border-radius: 999px;
+    background: #EDE9FE;
+    color: #5B21B6;
+    font-family: "PromoInter", "PromoSansSC", sans-serif;
+    font-size: 14px; font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+
+  #editor-viewport {
+    position: relative;
+    width: 792px; height: 448px;
+    overflow: hidden;
+    background: #FFFFFF;
+  }
+  #editor-stage {
+    position: absolute;
+    left: 0; top: 0;
+    width: 1800px; height: 1120px;
+    transform-origin: 0 0;
+    transform: scale(0.44);
+  }
+  #editor-stage img {
+    display: block;
+    width: 1800px; height: 1120px;
+  }
+  /* 与 edit-meta.json 像素对齐的选区高亮与实时编辑光标（完整包住新增参数区） */
+  #editor-sel {
+    position: absolute;
+    left: 134px; top: 686px;
+    width: 196px; height: 124px;
+    border-radius: 10px;
+    background: rgba(139, 92, 246, 0.22);
+    mix-blend-mode: multiply;
+    pointer-events: none;
+  }
+  #editor-caret {
+    position: absolute;
+    left: 329px; top: 680px;
+    width: 7px; height: 136px;
+    border-radius: 4px;
+    background: #7C3AED;
+    pointer-events: none;
+  }
+
+  /* 底部克制元信息（无胶囊堆叠，纯文字两行，y = 1412 .. 1498） */
+  #footer-meta {
+    position: absolute;
+    left: 144px; width: 792px; top: 1412px;
+    display: flex; flex-direction: column; align-items: center;
+    text-align: center;
+    z-index: 20;
+  }
+  .meta-primary {
+    font-family: "PromoInter", "PromoSansSC", sans-serif;
+    font-size: 30px; font-weight: 600;
+    letter-spacing: 0.01em;
+    color: #E2E2EC;
+    line-height: 1.3;
+  }
+  .meta-secondary {
+    margin-top: 10px;
+    font-family: "PromoInter", "PromoSansSC", sans-serif;
+    font-size: 25px; font-weight: 500;
+    letter-spacing: 0.04em;
+    color: #8E8EA0;
+    line-height: 1.3;
+  }
+  .meta-sep {
+    display: inline-block;
+    margin: 0 12px;
+    color: rgba(167, 139, 250, 0.65);
+  }
+
+  /* 单色细颗粒抑制暗场渐变色带 */
+  #grain {
+    position: absolute; inset: 0; pointer-events: none; z-index: 30;
+    background-repeat: repeat; background-size: 256px 256px;
+  }
+
+  /* 安全区与 3:4 裁切校验层 */
+  #safe-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 40; display: none; }
+  #safe-overlay .sz-band { position: absolute; }
+  #safe-overlay .sz-tag {
+    position: absolute; font-family: "PromoMono", monospace; font-size: 20px; font-weight: 700;
+    color: #F5F5F7; padding: 5px 12px; border-radius: 6px;
+  }
+</style>
+</head>
+<body>
+<div id="canvas">
+  <div class="stage-light"></div>
+  <div class="stage-halo"></div>
+
+  <header id="header-zone">
+    <div class="brand-eyebrow">
+      <span class="brand-dot"></span>
+      <span class="brand-word">mathtype-rs</span>
+      <span class="brand-mid"></span>
+      <span class="brand-free">开源免费</span>
+    </div>
+    <div class="title-sub">MathType 公式</div>
+    <div class="title-main">点一下<span class="focus-phrase">直接改<i class="focus-rule"></i></span></div>
+  </header>
+
+  <div id="paper-backdrop">
+    <div id="paper-host"></div>
+    <div id="paper-shade"></div>
+  </div>
+
+  <div id="editor-window">
+    <div class="win-chrome">
+      <div class="win-left">
+        <span class="win-dots"><i></i><i></i><i></i></span>
+        <div class="win-title">mathtype-rs<span>独立公式编辑器</span></div>
+      </div>
+      <div class="win-badge">MathType 原生格式</div>
+    </div>
+    <div id="editor-viewport">
+      <div id="editor-stage">
+        <img id="editor-img" src="assets/editor/edit-05-window.png" alt="">
+        <div id="editor-sel"></div>
+        <div id="editor-caret"></div>
+      </div>
+    </div>
+  </div>
+
+  <footer id="footer-meta">
+    <div class="meta-primary">原位写回<span class="meta-sep">·</span>编号引用自动保留</div>
+    <div class="meta-secondary">WPS<span class="meta-sep">·</span>Word<span class="meta-sep">·</span>Linux<span class="meta-sep">·</span>Windows</div>
+  </footer>
+
+  <div id="grain"></div>
+
+  <div id="safe-overlay">
+    <div class="sz-band" style="left:0;right:0;top:0;height:250px;background:rgba(255,59,48,0.16);border-bottom:3px dashed #FF3B30"></div>
+    <div class="sz-tag" style="left:28px;top:202px;background:rgba(200,40,32,0.9)">SAFE TOP y = 250 px (3:4 CROP y = 240 px)</div>
+    <div class="sz-band" style="left:0;right:0;top:960px;border-top:2px dotted #FFD60A"></div>
+    <div class="sz-tag" style="left:28px;top:972px;background:rgba(82,66,180,0.9)">HALF y = 960 px</div>
+    <div class="sz-band" style="left:940px;top:960px;right:0;bottom:0;background:rgba(255,59,48,0.16);border-left:3px dashed #FF3B30"></div>
+    <div class="sz-tag" style="left:700px;top:1016px;background:rgba(200,40,32,0.9)">MAX x = 940 px</div>
+    <div class="sz-band" style="left:0;right:0;top:1536px;bottom:0;background:rgba(255,59,48,0.16);border-top:3px dashed #FF3B30"></div>
+    <div class="sz-tag" style="left:28px;top:1552px;background:rgba(200,40,32,0.9)">SAFE BOTTOM y = 1536 px (3:4 CROP y = 1680 px)</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  window.COVER_AUDIT_SELECTORS = [
+    "#header-zone",
+    "#paper-backdrop",
+    "#editor-window",
+    "#footer-meta"
+  ];
+
+  function fetchText(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error("Failed to load " + url);
+      return r.text();
+    });
+  }
+  function parseSvg(markup) {
+    return new DOMParser().parseFromString(markup, "image/svg+xml").documentElement;
+  }
+
+  (function buildGrain() {
+    var size = 256, cv = document.createElement("canvas");
+    cv.width = cv.height = size;
+    var ctx = cv.getContext("2d"), img = ctx.createImageData(size, size), d = img.data, seed = 0x7f4a7c15;
+    for (var i = 0; i < size * size; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      var lum = ((seed >>> 24) & 0xff) > 127 ? 255 : 0;
+      d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = lum;
+      d[i * 4 + 3] = 4;
+    }
+    ctx.putImageData(img, 0, 0);
+    document.getElementById("grain").style.backgroundImage = "url(" + cv.toDataURL("image/png") + ")";
+  })();
+
+  var readyPromise = null;
+
+  function initScene() {
+    if (readyPromise) return readyPromise;
+    readyPromise = Promise.all([
+      fetchText("assets/thesis/thesis-page.html"),
+      fetchText("assets/formulas/eq31-before.svg")
+    ]).then(function (res) {
+      var paperHost = document.getElementById("paper-host");
+      var doc = new DOMParser().parseFromString(res[0], "text/html");
+      var css = doc.querySelector("style").textContent.replace(/html,\s*body\s*\{[^}]*\}/, "");
+      var style = document.createElement("style");
+      style.textContent = css;
+      document.head.appendChild(style);
+
+      var page = doc.getElementById("page");
+      page.querySelectorAll("img").forEach(function (img) {
+        img.setAttribute("src", "assets/thesis/" + img.getAttribute("src"));
+      });
+      paperHost.appendChild(document.importNode(page, true));
+
+      // 把论文第 (3.1) 行替换为紫色虚线原位槽 + 高亮紫色编号 (3.1)
+      var row = paperHost.querySelector('[data-eq="3.1"]');
+      var oldImg = row.querySelector("img");
+      var slotEl = document.createElement("div");
+      slotEl.style.cssText =
+        "position:absolute;left:calc(4156 * var(--twip));top:50%;transform:translate(-50%,-50%);" +
+        "padding:6px 12px;border-radius:6px;background:rgba(124,58,237,0.08);" +
+        "border:1.5px dashed rgba(124,58,237,0.68);line-height:0;";
+      var ghostSvg = parseSvg(res[1]);
+      var beforeVb = ghostSvg.getAttribute("viewBox").split(/\s+/).map(Number);
+      var unit = (133.6 * (96 / 72)) / beforeVb[2];
+      ghostSvg.setAttribute("width", (beforeVb[2] * unit).toFixed(2));
+      ghostSvg.setAttribute("height", (beforeVb[3] * unit).toFixed(2));
+      ghostSvg.querySelectorAll("path, rect").forEach(function (p) {
+        p.setAttribute("fill", "rgba(91, 33, 182, 0.36)");
+      });
+      slotEl.appendChild(ghostSvg);
+      row.replaceChild(slotEl, oldImg);
+
+      var numEl = row.querySelector(".number");
+      if (numEl) {
+        numEl.style.color = "#5B21B6";
+        numEl.style.fontWeight = "700";
+        numEl.style.backgroundColor = "rgba(167, 139, 250, 0.28)";
+        numEl.style.borderRadius = "4px";
+        numEl.style.padding = "1px 6px";
+      }
+      var xrefEl = paperHost.querySelector('[data-anim="xref"]');
+      if (xrefEl) {
+        xrefEl.style.color = "#5B21B6";
+        xrefEl.style.fontWeight = "700";
+        xrefEl.style.backgroundColor = "rgba(167, 139, 250, 0.22)";
+        xrefEl.style.borderRadius = "4px";
+        xrefEl.style.padding = "1px 4px";
+      }
+
+      return document.fonts.ready.then(function () {
+        return Promise.all(Array.prototype.map.call(document.querySelectorAll("img"), function (img) {
+          return img.decode ? img.decode().catch(function () {}) : Promise.resolve();
+        }));
+      }).then(function () {
+        // 精确测量 (3.1) 行位置，让正文导语、完整 (3.1) 槽位与交叉引用行都完整落入露出区
+        var pageEl = paperHost.querySelector(".page");
+        var pr = pageEl.getBoundingClientRect();
+        var rr = row.getBoundingClientRect();
+        var rowCenterY = (rr.top + rr.height * 0.5) - pr.top;
+        var scale = 1.12;
+        var tx = (732 - pr.width * scale) * 0.5;
+        var ty = 156 - rowCenterY * scale;
+        paperHost.style.transform =
+          "translate3d(" + tx.toFixed(2) + "px," + ty.toFixed(2) + "px,0) scale(" + scale + ")";
+      });
+    });
+    return readyPromise;
+  }
+
+  window.setSafeZone = function (on) {
+    document.getElementById("safe-overlay").style.display = on ? "block" : "none";
+  };
+
+  window.waitCoverReady = function () {
+    return initScene().then(function () {
+      return new Promise(function (res) {
+        requestAnimationFrame(function () { requestAnimationFrame(res); });
+      });
+    });
+  };
+
+  var params = new URLSearchParams(location.search);
+  if (params.get("safe") === "1") window.setSafeZone(true);
+  window.waitCoverReady();
+})();
+</script>
+</body>
+</html>

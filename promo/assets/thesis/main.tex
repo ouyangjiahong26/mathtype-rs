@@ -1,0 +1,22 @@
+\documentclass{ctexrep}
+\usepackage{amsmath}
+\begin{document}
+\chapter{模型建立与数值求解}
+\section{误差模型}
+设随机误差项服从正态分布，其概率密度函数为
+\begin{equation}
+f(x) = \frac{1}{\sqrt{2\pi\sigma^2}} \exp\left(-\frac{(x-\mu)^2}{2\sigma^2}\right)
+\label{eq:normal}
+\end{equation}
+对式~\eqref{eq:normal} 在全实数域上积分，可得
+\begin{equation}
+\int_{-\infty}^{+\infty} e^{-x^2}\,dx = \sqrt{\pi}
+\label{eq:gauss}
+\end{equation}
+\section{流体控制方程}
+对于不可压缩粘性流体，动量守恒方程写为
+\begin{equation}
+\rho \left(\frac{\partial \mathbf{u}}{\partial t} + \mathbf{u} \cdot \nabla \mathbf{u}\right) = -\nabla p + \mu \nabla^2 \mathbf{u}
+\label{eq:ns}
+\end{equation}
+\end{document}

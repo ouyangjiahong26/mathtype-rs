@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>thesis-school.docx 页面重排</title>
+<!--
+  按 thesis-school.docx 的实际版式参数重排的第一页，供宣传片直接嵌入或逐元素做动画。
+  参数全部取自 word/document.xml：A4（11906×16838 twips），上下页边距 1440 twips，左右 1797 twips，
+  正文宋体小四（12 pt）、1.5 倍行距、首行缩进 2 字符，章标题黑体居中、段前段后各 1 行，
+  节标题楷体、首行缩进 2 字符，行间公式为 MathType 嵌入对象，居中制表位 4156 twips、
+  右对齐制表位 8312 twips 放编号，编号与交叉引用文字为 Word 域的结果。
+  公式图片是 docx 里嵌入对象的真实预览图（word/media），宽高按对象尺寸（pt）设置。
+  可动画的元素带 data-anim 属性：heading、section、para、equation、number、xref。
+-->
+<style>
+  :root { --twip: calc(96px / 1440); }
+  html, body { margin: 0; background: transparent; }
+  .page {
+    width: calc(11906 * var(--twip));
+    height: calc(16838 * var(--twip));
+    box-sizing: border-box;
+    padding: calc(1440 * var(--twip)) calc(1797 * var(--twip));
+    background: #ffffff;
+    color: #000000;
+    font-family: "Times New Roman", "SimSun", "宋体", serif;
+    font-size: 12pt;
+    line-height: 1.5;
+  }
+  .heading {
+    font-family: "Times New Roman", "SimHei", "黑体", sans-serif;
+    text-align: center;
+    margin: 1.5em 0;
+    line-height: 1;
+  }
+  .section { font-family: "Times New Roman", "KaiTi", "楷体", "FZKai-Z03S", serif; text-indent: 2em; margin: 0; }
+  .para { text-indent: 2em; margin: 0; text-align: justify; }
+  .eqrow { position: relative; height: 3.2em; margin: 0.2em 0; }
+  .eqrow img { position: absolute; left: calc(4156 * var(--twip)); top: 50%; transform: translate(-50%, -50%); }
+  .eqrow .number { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+</style>
+</head>
+<body>
+<div class="page" id="page">
+  <p class="heading" data-anim="heading">三、模型建立与数值求解</p>
+  <p class="section" data-anim="section">（一）误差模型</p>
+  <p class="para" data-anim="para">设随机误差项服从正态分布，其概率密度函数为</p>
+  <div class="eqrow" data-anim="equation" data-eq="3.1">
+    <img src="eq-3.1-normal.png" style="width:133.6pt;height:33.8pt" alt="">
+    <span class="number" data-anim="number">(3.1)</span>
+  </div>
+  <p class="para" data-anim="para">对式&nbsp;<span data-anim="xref">(3.1)</span> 在全实数域上积分，可得</p>
+  <div class="eqrow" data-anim="equation" data-eq="3.2">
+    <img src="eq-3.2-gauss.png" style="width:72.6pt;height:28.2pt" alt="">
+    <span class="number" data-anim="number">(3.2)</span>
+  </div>
+  <p class="section" data-anim="section">（二）流体控制方程</p>
+  <p class="para" data-anim="para">对于不可压缩粘性流体，动量守恒方程写为</p>
+  <div class="eqrow" data-anim="equation" data-eq="3.3">
+    <img src="eq-3.3-navier-stokes.png" style="width:141.6pt;height:27.1pt" alt="">
+    <span class="number" data-anim="number">(3.3)</span>
+  </div>
+</div>
+</body>
+</html>
