@@ -206,20 +206,17 @@ else
         printf '用 SHA256SUMS 校验下载：\n\n'
         printf '```bash\n'
         printf 'sha256sum --check SHA256SUMS\n'
-        printf '```\n'
+        printf '```\n\n'
+        # 签名状态取 build-windows 作业的输出。精选发布说明自己写签名段落，
+        # 这里只给从 CHANGELOG 生成的说明补一段。
+        printf '## Windows 代码签名\n\n'
+        if [ "$SIGNED" = "true" ]; then
+            printf 'Windows 安装包与三个可执行文件已做 Authenticode 签名。\n'
+        else
+            printf 'Windows 产物尚未做 Authenticode 签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。\n'
+        fi
     } > "$OUT/release-notes.md"
 fi
-
-# 签名状态取 build-windows 作业的输出。只有值为 true 时写已签名，其余情况保留
-# SHA256 校验与 SmartScreen 绕过步骤。
-{
-    printf '\n## Windows 代码签名\n\n'
-    if [ "$SIGNED" = "true" ]; then
-        printf 'Windows 安装包与三个可执行文件已做 Authenticode 签名。\n'
-    else
-        printf 'Windows 产物尚未做 Authenticode 签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。\n'
-    fi
-} >> "$OUT/release-notes.md"
 
 if [ "$DRY_RUN" = "1" ]; then
     echo "RELEASE_DRY_RUN=1，未创建 Release。生成的文件："

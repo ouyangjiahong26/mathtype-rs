@@ -62,4 +62,4 @@ Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -ErrorAction SilentlyCont
 Remove-Item .\test-signing.pfx, .\test-signing.cer -ErrorAction SilentlyContinue
 ```
 
-演练跑完检查 `$env:RUNNER_TEMP\mathtype-rs-signatures\summary.txt` 的状态为 `signed`，再把 `MATHTYPE_RS_REQUIRE_SIGNING` 改为 `false` 验证跳过签名的分支。
+演练跑完检查 `$env:TEMP\mathtype-rs-signatures\summary.txt` 的状态为 `signed`，再把 `MATHTYPE_RS_REQUIRE_SIGNING` 改为 `false` 验证跳过签名的分支。CI 运行器上该目录是 `RUNNER_TEMP` 下的 `mathtype-rs-signatures`。

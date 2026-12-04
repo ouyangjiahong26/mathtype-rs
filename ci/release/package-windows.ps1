@@ -455,7 +455,6 @@ if ($requireSigning) {
     Write-SigningSummary
     Write-Host '本次构建不签名，Windows 产物按未签名发布'
 }
-Set-SignedOutput
 
 $name = "mathtype-rs-$version-windows-x64"
 $archive = Join-Path $out "$name.zip"
@@ -542,6 +541,9 @@ if ($requireSigning) {
     Write-SigningSummary
     Write-Host "已签名安装包 $setup"
 }
+
+# The installer is the last signed file; publish the job output only after it succeeds.
+Set-SignedOutput
 
 # --- 静默安装与卸载冒烟测试 -------------------------------------------------
 $tmp = Join-Path $env:TEMP ('mathtype-rs-' + [guid]::NewGuid().ToString('N'))

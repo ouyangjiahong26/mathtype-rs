@@ -136,7 +136,7 @@ gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
 
 - 清理 `release-out/` 下的旧衍生文件与打包临时目录，核对目录内只有与标签版本一致且非空的 Linux `.tar.gz`、Linux `.deb`、Windows `.zip`、Windows 安装包各一个，生成覆盖四者的 `SHA256SUMS` 并自检。
 - 若存在 `docs/releases/<标签>.md`，直接用它作为 `release-notes.md`。否则从 `CHANGELOG.md` 抽取该版本小节，补上安装说明，写成 `release-notes.md`。
-- 发布说明末尾按 `MATHTYPE_RS_SIGNED` 追加 Windows 代码签名状态。值为 `true` 时写已签名，其他值写未签名、SHA256 校验与 SmartScreen 的“更多信息”“仍要运行”步骤。
+- 从 CHANGELOG 生成的发布说明末尾按 `MATHTYPE_RS_SIGNED` 追加 Windows 代码签名状态。值为 `true` 时写已签名，其他值写未签名与 SmartScreen 的“更多信息”“仍要运行”步骤。精选发布说明直接使用，不追加这一段。
 - Release 尚不存在时，用单条 `gh release create --verify-tag` 原子化创建 Release 并一并上传 `SHA256SUMS`、Linux 的 tar.gz 与 deb、Windows 的 zip 与安装包。
 - 重跑同一标签且 Release 已存在（含草稿状态）时，用 `gh release upload --clobber` 覆盖同名附件，删除不属于上述五项的多余旧附件，再用 `gh release edit --draft=false` 更新标题与说明正文。
 - 末尾读回核验 Release 已处于非草稿公开状态，且线上附件集合精确等于上述五项、大小均大于 0。
