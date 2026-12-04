@@ -41,6 +41,8 @@ apps/wps-addin/install-linux.sh
    - `mathtype-rs-bridge.service`：转换桥，用 `--serve 0` 让系统分配临时端口，再把实际端口与令牌写进发现文件。
    - `mathtype-rs-wps-addin.service`：提供加载项文件的静态服务，监听 `127.0.0.1:3890`。
 
+插入、编号复位段、交叉引用与修改断点都要求文档已保存。文档有未保存修改时，命令会提示先保存，不会关闭文档或丢弃修改。插入过程中在 WPS 里继续编辑同样会中止插入，编辑器里的 LaTeX 会留在临时文件里。
+
 可选参数：
 
 - `--binary PATH`：指定 `mathtype-rs` 可执行文件，不在默认位置时使用。默认先找发布包布局下的 `mathtype-rs`（与 `apps/` 同级），再找仓库检出的 `target/release/mathtype-rs`。
