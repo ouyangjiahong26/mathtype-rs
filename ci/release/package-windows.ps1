@@ -20,7 +20,7 @@
 
     构建完成后对安装包跑一次静默安装与卸载冒烟测试。Windows 运行器上没有
     Word 与 WPS，测试用注册表键与目录模拟两个宿主存在，LibreOffice 不存在，
-    安装日志必须如实写出检测结果。桌面快捷方式建在运行器的真实桌面上，
+    安装日志必须如实写出检测结果。桌面与开始菜单快捷方式建在运行器的真实目录上，
     测试前后按原样保存与恢复。
 
     每个原生命令后显式检查 $LASTEXITCODE。不设 $ErrorActionPreference='Stop'：
@@ -56,6 +56,17 @@ function Invoke-SetupProcess([string] $FilePath, [string[]] $Arguments, [string]
     }
     if ($process.ExitCode -ne 0) {
         throw "进程 $FilePath 退出码 $($process.ExitCode)，日志见 $LogPath"
+    }
+}
+
+function Assert-Shortcut([string] $Path, [string] $Label, [string] $Pattern, [string] $Marker) {
+    if (-not (Test-Path -LiteralPath $Path)) { throw "$Label 不存在：$Path" }
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
+    if ($shortcut.TargetPath -notmatch $Pattern) {
+        throw "$Label 没有指向安装目录：$($shortcut.TargetPath)"
+    }
+    if ($shortcut.WorkingDirectory -notmatch ([regex]::Escape("$Marker\app") + '$')) {
+        throw "$Label 的工作目录不是安装目录：$($shortcut.WorkingDirectory)"
     }
 }
 
@@ -238,6 +249,12 @@ $setupLog = Join-Path $tmp 'setup-install.log'
 # 与开发机上已有的同名快捷方式撞名。先原样记下，测试结束再恢复。
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'mathtype-rs.lnk'
 $desktopShortcutBytes = if (Test-Path -LiteralPath $desktopShortcut) { [IO.File]::ReadAllBytes($desktopShortcut) } else { $null }
+# 开始菜单快捷方式同样落在真实目录里，{autoprograms} 不受 /DIR 与临时 APPDATA 影响。
+# 与桌面项一样先记下，测试结束再恢复。
+$startMenuShortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'mathtype-rs.lnk'
+$startMenuShortcutBytes = if (Test-Path -LiteralPath $startMenuShortcut) { [IO.File]::ReadAllBytes($startMenuShortcut) } else { $null }
+# Inno Setup 按用户安装时在 HKCU 写卸载条目，AppId 来自 installer/windows/mathtype-rs.iss。
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
 $failed = $false
 
 try {
@@ -336,16 +353,11 @@ try {
         throw "自启动项没有指向安装目录：$($logon.MathTypeRsBridge)"
     }
 
-    # 桌面快捷方式默认勾选，静默安装也照建，目标与工作目录都指向安装目录。
-    if (-not (Test-Path -LiteralPath $desktopShortcut)) {
-        throw "静默安装后桌面没有快捷方式：$desktopShortcut"
-    }
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($desktopShortcut)
-    if ($shortcut.TargetPath -notmatch $installPattern) {
-        throw "桌面快捷方式没有指向安装目录：$($shortcut.TargetPath)"
-    }
-    if ($shortcut.WorkingDirectory -notmatch ([regex]::Escape("$installMarker\app") + '$')) {
-        throw "桌面快捷方式的工作目录不是安装目录：$($shortcut.WorkingDirectory)"
+    # 桌面与开始菜单的快捷方式默认勾选，静默安装也照建，目标与工作目录都指向安装目录。
+    Assert-Shortcut $desktopShortcut '桌面快捷方式' $installPattern $installMarker
+    Assert-Shortcut $startMenuShortcut '开始菜单快捷方式' $installPattern $installMarker
+    if (-not (Test-Path -LiteralPath $uninstallKey)) {
+        throw "静默安装后没有卸载条目：$uninstallKey"
     }
 
     $uninstaller = Join-Path $installDir 'unins000.exe'
@@ -372,6 +384,8 @@ try {
     $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
     if ($logon) { throw '卸载后仍存在转换桥自启动项' }
     if (Test-Path -LiteralPath $desktopShortcut) { throw "卸载后桌面仍存在快捷方式：$desktopShortcut" }
+    if (Test-Path -LiteralPath $startMenuShortcut) { throw "卸载后开始菜单仍存在快捷方式：$startMenuShortcut" }
+    if (Test-Path -LiteralPath $uninstallKey) { throw "卸载后仍存在卸载条目：$uninstallKey" }
 
     # 第二段：只装 WPS 的机器。固定跳过 Word 与 LibreOffice，安装不报错且只配置 WPS。
     # 不删 Word 键，避免在装有 Word 的开发机上清掉真实配置；跳过变量已足够。
@@ -402,6 +416,8 @@ try {
     if (Test-Path -LiteralPath $installDir2) { throw '只装 WPS 的场景卸载后安装目录仍存在' }
     if (Test-Path -LiteralPath $wpsDir2) { throw '只装 WPS 的场景卸载后 WPS 目录仍存在' }
     if (Test-Path -LiteralPath $desktopShortcut) { throw '只装 WPS 的场景卸载后桌面仍存在快捷方式' }
+    if (Test-Path -LiteralPath $startMenuShortcut) { throw '只装 WPS 的场景卸载后开始菜单仍存在快捷方式' }
+    if (Test-Path -LiteralPath $uninstallKey) { throw '只装 WPS 的场景卸载后仍存在卸载条目' }
 }
 catch {
     $failed = $true
@@ -429,6 +445,11 @@ finally {
         [IO.File]::WriteAllBytes($desktopShortcut, $desktopShortcutBytes)
     } else {
         Remove-Item -LiteralPath $desktopShortcut -Force -ErrorAction SilentlyContinue
+    }
+    if ($null -ne $startMenuShortcutBytes) {
+        [IO.File]::WriteAllBytes($startMenuShortcut, $startMenuShortcutBytes)
+    } else {
+        Remove-Item -LiteralPath $startMenuShortcut -Force -ErrorAction SilentlyContinue
     }
     Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
     if (-not $wordMarkerExisted) {
