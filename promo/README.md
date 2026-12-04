@@ -148,5 +148,5 @@ python3 scripts/build_mix.py
 - 标识：横屏版直接引用 `assets/brand/lockup-dark.svg`，记号与字标都已转路径，不依赖查看者安装字体；颜色按 `docs/brand/tokens.css` 的角色取值。标记不重画、不改渐变次序、不加投影。
 - 字体：`assets/fonts/` 下的 Inter 与 JetBrains Mono 均为 SIL OFL 1.1 许可，许可原文已同目录附带。中文使用系统安装的 Noto Sans CJK SC。不得引用仓库 `assets/fonts/mathtype/` 下的字体。
 - 界面与公式素材：论文样张、公式 SVG、真实编辑器截图均由本仓库构建的 `mathtype-rs` 实际运行生成。
-- 音频素材：两版共用同一 20.00 s 混音。配乐使用 Mixkit #371《Cat Walk》（Arulo），音效使用 Mixkit Sound Effects Free License 的 8 个音效（编号与参数见 [sfx-cues.json](assets/audio/sfx/sfx-cues.json)）。按 Mixkit 免费许可要求，音频可嵌入成品视频公开发布，但独立音频原件不得放进公开仓库供单独下载，因此 `assets/audio/` 下仅入库元数据 JSON，所有 `.mp3` 与 `.wav` 文件由 `promo/.gitignore` 忽略。
+- 音频素材：两版共用同一 20.00 s 混音。配乐使用 Mixkit #371《Cat Walk》（Arulo），原件放在 `assets/audio/cat-walk-src.mp3`，下载地址为 `https://assets.mixkit.co/music/371/371.mp3`。音效使用 Mixkit Sound Effects Free License 的 8 个音效，按 [sfx-cues.json](assets/audio/sfx/sfx-cues.json) 的 `mixkit_id` 下载后裁到 `duration_s`，把峰值归一到 -6 dBFS，再放入 `assets/audio/sfx/`。按 Mixkit 免费许可要求，音频可嵌入成品视频公开发布，但独立音频原件不得放进公开仓库供单独下载，因此 `assets/audio/` 下仅入库元数据 JSON，所有 `.mp3` 与 `.wav` 文件由 `promo/.gitignore` 忽略。
 - 事实边界：成片与配文所述能力均对应本仓库实际实现。其中 LaTeX 转 Word 依赖 `pandoc` 负责正文结构转换，公式编号域与正文公式交叉引用需配合 `--preset` 样张版式预设生成，细节见 [docs/cli.md](../docs/cli.md)。
