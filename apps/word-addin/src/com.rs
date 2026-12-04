@@ -12,8 +12,9 @@ use windows::Win32::System::Com::{
     DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPPARAMS,
     IDispatch,
 };
+use windows::Win32::System::Ole::{SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound};
 use windows::Win32::System::Variant::{
-    VARENUM, VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_BOOL, VT_BSTR, VT_BYREF,
+    VARENUM, VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR, VT_BYREF,
     VT_DISPATCH, VT_EMPTY, VT_ERROR, VT_I2, VT_I4, VT_NULL, VT_R4, VT_R8, VariantClear,
 };
 use windows::core::{BSTR, Error, GUID, Interface, PCWSTR, Result};
@@ -147,6 +148,33 @@ impl Variant {
             } else {
                 Err(Error::from(E_FAIL))
             }
+        }
+    }
+
+    /// The numbers a variant carries as an array of doubles.
+    ///
+    /// The equation object reports its laid-out size this way, so the add-in can give the host a
+    /// shape of exactly the size the object draws at.
+    pub fn numbers(&self) -> Result<Vec<f64>> {
+        if variant_type(&self.0) != VARENUM(VT_ARRAY.0 | VT_R8.0) {
+            return Err(Error::from(E_FAIL));
+        }
+        // SAFETY: the discriminant says the payload is a safe array of doubles; the bounds and
+        // elements below are read inside those bounds and nothing is written to the array.
+        unsafe {
+            let array = variant_payload(&self.0).parray;
+            if array.is_null() {
+                return Err(Error::from(E_FAIL));
+            }
+            let lower = SafeArrayGetLBound(array, 1)?;
+            let upper = SafeArrayGetUBound(array, 1)?;
+            let mut values = Vec::with_capacity((upper - lower + 1).max(0) as usize);
+            for index in lower..=upper {
+                let mut value = 0.0f64;
+                SafeArrayGetElement(array, &index, std::ptr::addr_of_mut!(value).cast())?;
+                values.push(value);
+            }
+            Ok(values)
         }
     }
 

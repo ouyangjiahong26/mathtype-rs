@@ -59,8 +59,11 @@ pub struct Session {
 }
 
 impl Session {
-    /// Start the editor on `latex`.
-    pub fn start(latex: &str) -> Result<Self, String> {
+    /// Start the editor on `latex`, set at the object's full size in points.
+    ///
+    /// The size goes with the hand-off so the editor shows the equation the way the object and
+    /// the document do, rather than at whatever size the editor's own preset names.
+    pub fn start(latex: &str, size_points: f64) -> Result<Self, String> {
         let directory = trace::directory();
         create_dir_all(&directory)
             .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
@@ -81,6 +84,8 @@ impl Session {
         let child = Command::new(&editor)
             .arg("--edit")
             .arg(&path)
+            .arg("--size")
+            .arg(size_points.to_string())
             .stderr(stderr)
             .spawn()
             .map_err(|error| format!("cannot start {}: {error}", editor.display()))?;
@@ -257,7 +262,7 @@ mod tests {
         // SAFETY: the variable is set and cleared around the session. The other test that reads it
         // accepts either result, so setting it here cannot make that test fail.
         unsafe { std::env::set_var(EDITOR_VARIABLE, &editor) };
-        let started = Session::start("x");
+        let started = Session::start("x", 12.0);
         unsafe { std::env::remove_var(EDITOR_VARIABLE) };
         let mut session = started.expect("the stand-in editor starts");
 

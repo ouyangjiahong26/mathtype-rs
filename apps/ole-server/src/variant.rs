@@ -4,7 +4,9 @@ use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 
 use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayPutElement};
-use windows::Win32::System::Variant::{VARENUM, VARIANT, VT_ARRAY, VT_BSTR, VT_R8};
+use windows::Win32::System::Variant::{
+    VARENUM, VARIANT, VT_ARRAY, VT_BSTR, VT_I2, VT_I4, VT_R4, VT_R8,
+};
 
 /// An empty value, which is what a call that only has a side effect returns.
 pub fn empty() -> VARIANT {
@@ -56,6 +58,30 @@ pub fn as_text(value: *const VARIANT) -> Option<String> {
         }
         let text: &windows::core::BSTR = &fields.Anonymous.bstrVal;
         Some(text.to_string())
+    }
+}
+
+/// The number an argument carries, when it carries one.
+///
+/// The add-in sends a double, but automation callers are free to write an integer or a float, so
+/// every numeric variant is read.
+pub fn as_number(value: *const VARIANT) -> Option<f64> {
+    if value.is_null() {
+        return None;
+    }
+    unsafe {
+        let fields = &*(*value).Anonymous.Anonymous;
+        if fields.vt == VT_R8 {
+            Some(fields.Anonymous.dblVal)
+        } else if fields.vt == VT_R4 {
+            Some(fields.Anonymous.fltVal as f64)
+        } else if fields.vt == VT_I4 {
+            Some(fields.Anonymous.lVal as f64)
+        } else if fields.vt == VT_I2 {
+            Some(fields.Anonymous.iVal as f64)
+        } else {
+            None
+        }
     }
 }
 

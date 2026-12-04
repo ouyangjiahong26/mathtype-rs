@@ -321,11 +321,14 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("--edit") {
-        let path = args
-            .get(1)
-            .cloned()
-            .unwrap_or_else(|| "equation.tex".to_owned());
-        let code = run_editor(std::path::PathBuf::from(path))?;
+        let (path, size) = match edit_request(&args) {
+            Ok(request) => request,
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(2);
+            }
+        };
+        let code = run_editor(path, size)?;
         std::process::exit(code);
     }
     if let Some(code) = run_cli(&args) {
@@ -426,14 +429,49 @@ fn export_html(args: &[String]) -> Result<(), String> {
 /// non-zero code still means the editor broke.
 const SESSION_CANCELLED_EXIT_CODE: i32 = 4;
 
+/// The file and the optional full size a `--edit` invocation names.
+///
+/// The size comes from the object that handed the equation over, so the editor lays it out the
+/// way the object does. A session started by hand leaves it out and keeps the editor's own preset.
+fn edit_request(args: &[String]) -> Result<(std::path::PathBuf, Option<f64>), String> {
+    let path = args
+        .get(1)
+        .cloned()
+        .unwrap_or_else(|| "equation.tex".to_owned());
+    let size = match args.get(2).map(String::as_str) {
+        None => None,
+        Some("--size") => {
+            let value = args
+                .get(3)
+                .ok_or_else(|| "--size needs a number of points".to_owned())?;
+            let points: f64 = value
+                .parse()
+                .map_err(|_| "--size needs a number of points".to_owned())?;
+            if !points.is_finite() || points <= 0.0 {
+                return Err("--size needs a positive number of points".to_owned());
+            }
+            Some(points)
+        }
+        Some(other) => return Err(format!("unknown argument after --edit: {other}")),
+    };
+    Ok((std::path::PathBuf::from(path), size))
+}
+
+/// The preset a hand-off at `size` points is shown with: MathType's ratios, scaled to that size.
+fn handoff_preset(size: f64) -> Option<StylePreset> {
+    (size.is_finite() && size > 0.0)
+        .then(|| mt_style_preset::from_preferences(&mt_mtef::default_preferences_at(size)))
+}
+
 /// Open the editor on an equation stored as text in `path`, writing it back only when the user
 /// saves.
 ///
 /// This is the hand-off used when an embedded object is opened from a document: the object server
 /// writes the equation out, starts this process, and picks the result up afterwards. A session
 /// whose changes the user discarded ends with [`SESSION_CANCELLED_EXIT_CODE`], so the caller
-/// leaves the document alone even when an earlier save left something in the file.
-fn run_editor(path: std::path::PathBuf) -> eframe::Result<i32> {
+/// leaves the document alone even when an earlier save left something in the file. `size` is the
+/// object's full size in points, when the caller knows it.
+fn run_editor(path: std::path::PathBuf, size: Option<f64>) -> eframe::Result<i32> {
     let title = format!(
         "公式编辑器 — {}",
         path.file_name().map_or_else(
@@ -450,7 +488,7 @@ fn run_editor(path: std::path::PathBuf) -> eframe::Result<i32> {
     eframe::run_native(
         "mathtype-rs",
         options,
-        Box::new(move |cc| Ok(Box::new(App::editing(cc, path, flag)))),
+        Box::new(move |cc| Ok(Box::new(App::editing(cc, path, flag, size)))),
     )?;
     Ok(if cancelled.load(Ordering::Relaxed) {
         SESSION_CANCELLED_EXIT_CODE
@@ -1771,6 +1809,7 @@ impl App {
         cc: &eframe::CreationContext<'_>,
         path: std::path::PathBuf,
         cancelled: Arc<AtomicBool>,
+        size: Option<f64>,
     ) -> Self {
         let mut app = Self::new(cc);
         app.cancelled = cancelled;
@@ -1779,6 +1818,11 @@ impl App {
         // the editor still opens, empty.
         if let Err(message) = app.load_equation(&path) {
             app.fail(message);
+        }
+        // The object this equation lives in lays it out at its own size, which is not whatever
+        // this window's new-equation preset happens to be.
+        if let Some(preset) = size.and_then(handoff_preset) {
+            app.install_current(preset, false);
         }
         app.path = Some(path);
         app
@@ -7654,6 +7698,38 @@ mod tests {
         assert_eq!(job.size, 24.0);
         assert_eq!(job.scale, 2.0);
         assert_eq!(job.input.as_deref(), Some("body"));
+    }
+
+    #[test]
+    fn edit_request_reads_the_path_and_the_handed_over_size() {
+        let (path, size) = edit_request(&args(&["--edit", "equation.tex"])).expect("parses");
+        assert_eq!(path, std::path::PathBuf::from("equation.tex"));
+        assert_eq!(size, None);
+
+        let (path, size) =
+            edit_request(&args(&["--edit", "equation.tex", "--size", "10.5"])).expect("parses");
+        assert_eq!(path, std::path::PathBuf::from("equation.tex"));
+        assert_eq!(size, Some(10.5));
+    }
+
+    #[test]
+    fn edit_request_refuses_a_missing_or_nonsensical_size() {
+        assert!(edit_request(&args(&["--edit", "equation.tex", "--size"])).is_err());
+        assert!(edit_request(&args(&["--edit", "equation.tex", "--size", "big"])).is_err());
+        assert!(edit_request(&args(&["--edit", "equation.tex", "--size", "0"])).is_err());
+        assert!(edit_request(&args(&["--edit", "equation.tex", "--other"])).is_err());
+    }
+
+    #[test]
+    fn a_handoff_preset_keeps_math_types_ratios_at_the_objects_size() {
+        let preset = handoff_preset(10.5).expect("a usable size has a preset");
+        assert_eq!(preset.sizes.full, 10.5);
+        assert_eq!(preset.sizes.script, 6.125);
+        assert_eq!(preset.sizes.script_script, 4.375);
+        assert_eq!(preset.sizes.symbol, 15.75);
+        assert_eq!(preset.sizes.sub_symbol, 10.5);
+        assert_eq!(handoff_preset(0.0), None);
+        assert_eq!(handoff_preset(f64::NAN), None);
     }
 
     #[test]

@@ -148,12 +148,29 @@ try {
     $registered = $null -ne (Get-ItemProperty "HKCU:\Software\Classes\$server\CLSID" -ErrorAction SilentlyContinue) -or
         $null -ne (Get-ItemProperty "HKLM:\Software\Classes\$server\CLSID" -ErrorAction SilentlyContinue)
     Set-SelectedText $document $latex | Out-Null
+    # The body size the inline equation has to match: small four, 12 points. Set explicitly so
+    # the check does not depend on the blank document's default font size.
+    $word.Selection.Font.Size = 12
     $message = $addinObject.InsertInlineEquation()
     Write-Host ("message: " + $message)
     if ($registered) {
         $shapes = $document.InlineShapes.Count
         $progId = if ($shapes -ge 1) { $document.InlineShapes.Item(1).OLEFormat.ProgID } else { '' }
         Test-It 'an embedded equation object was inserted' ($shapes -eq 1 -and $progId -eq $server) ("InlineShapes=$shapes ProgID=$progId")
+        $shape = $null
+        $reported = @()
+        if ($shapes -eq 1) {
+            $shape = $document.InlineShapes.Item(1)
+            try { $reported = @($shape.OLEFormat.Object.GetSize()) }
+            catch { Write-Host ("  GetSize failed: " + $_.Exception.Message) }
+        }
+        $shapeHeight = if ($null -ne $shape) { [math]::Round($shape.Height, 1) } else { -1 }
+        $equationHeight = if ($reported.Count -ge 2) { [math]::Round([double]$reported[1], 1) } else { -1 }
+        # The object draws at the size it was set to, and Word's box around it has that same
+        # height. A picture drawn at 12 pt inside an 18 pt box fails this check.
+        Test-It 'the inline equation is set in the 12 pt body size' `
+            ($equationHeight -gt 0 -and [math]::Abs($shapeHeight - $equationHeight) -le 0.5) `
+            ("shape=$shapeHeight pt, GetSize=$equationHeight pt")
     }
     else {
         Write-Host ("  ($server is not registered yet, so an insert cannot be exercised)")
