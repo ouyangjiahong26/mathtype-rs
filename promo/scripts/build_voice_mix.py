@@ -16,7 +16,6 @@ import numpy as np
 import soundfile as sf
 
 from build_mix import (  # noqa: E402
-    FFMPEG_BIN,
     PROMO_ROOT,
     TARGET_SR,
     apply_micro_fade,
