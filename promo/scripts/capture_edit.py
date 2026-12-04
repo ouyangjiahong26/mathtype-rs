@@ -1,7 +1,8 @@
-"""在私有 Xvfb 会话里驱动真实 mathtype-rs 编辑器，将已有公式 f(x) 修改为 f(x; μ, σ)。
+"""在私有 Xvfb 会话里驱动真实 mathtype-rs 编辑器，截取宣传片用的逐键编辑态。
 
 复用 scripts/xvfb_editor.py 的 Session、canvas_box 与 whiteness。
-输出 5 个编辑态的无光标/有光标窗口截图与 edit-meta.json 到 assets/editor/。
+把欧拉恒等式 e^{iπ} = −1 用退格加键入改写成 e^{iπ} + 1 = 0，输出 5 个编辑态到 assets/editor/。
+两版宣传片共用这批截图。画布用 800% 缩放：欧拉恒等式只有一行，400% 下只占画布左侧一小块。
 """
 
 import json
@@ -50,10 +51,9 @@ def measure_canvas_elements(off_im: Image.Image, on_im: Image.Image, box: tuple[
     return ink_bbox, caret_bbox
 
 
-def capture_state(session: Session, idx: int, label: str, box_ref=None):
+def capture_state(session: Session, idx: int, label: str, box: tuple[int, int, int, int]):
     time.sleep(0.35)
     frames = session.settle_grab(10)
-    box = box_ref or canvas_box(frames[0])
     on_im = min(frames, key=lambda f: whiteness(f, box))
     off_im = max(frames, key=lambda f: whiteness(f, box))
 
@@ -71,7 +71,7 @@ def capture_state(session: Session, idx: int, label: str, box_ref=None):
         "caret_file": on_name,
         "ink_bbox": ink_bbox,
         "caret_bbox": caret_bbox,
-    }, box
+    }
 
 
 def main() -> None:
@@ -83,37 +83,35 @@ def main() -> None:
         session = Session(tmp_tex, size=(1800, 1120))
         states = []
         try:
-            # 切到 400% 缩放，然后移动光标到 f(x) 中 x 之后、) 之前。
-            session.key("4", ("Control_L",))
+            # 切到 800% 缩放，把光标移到公式末尾。
+            session.key("8", ("Control_L",))
             time.sleep(0.35)
-            session.key("Home")
+            session.key("End")
             time.sleep(0.15)
-            for _ in range(3):
-                session.key("Right")
-                time.sleep(0.10)
 
-            st1, box = capture_state(session, 1, "f(x)")
+            # 画布在整段操作里不动，先量一次。
+            box = canvas_box(session.settle_grab(1)[0])
+            print(f"[canvas] {box}")
+
+            st1 = capture_state(session, 1, "e^{iπ} = −1", box)
             states.append(st1)
 
-            session.key("semicolon")
-            st2, _ = capture_state(session, 2, "f(x;)", box)
-            states.append(st2)
+            # 退格三次删掉「= −1」，再键入「+ 1 = 0」。
+            for _ in range(3):
+                session.key("BackSpace")
+                time.sleep(0.10)
+            states.append(capture_state(session, 2, "e^{iπ}", box))
 
-            session.key("g", ("Control_L",))
+            session.key("plus")
+            states.append(capture_state(session, 3, "e^{iπ} +", box))
+
+            session.key("1")
+            states.append(capture_state(session, 4, "e^{iπ} + 1", box))
+
+            session.key("equal")
             time.sleep(0.10)
-            session.key("m")
-            st3, _ = capture_state(session, 3, "f(x; μ)", box)
-            states.append(st3)
-
-            session.key("comma")
-            st4, _ = capture_state(session, 4, "f(x; μ,)", box)
-            states.append(st4)
-
-            session.key("g", ("Control_L",))
-            time.sleep(0.10)
-            session.key("s")
-            st5, _ = capture_state(session, 5, "f(x; μ, σ)", box)
-            states.append(st5)
+            session.key("0")
+            states.append(capture_state(session, 5, "e^{iπ} + 1 = 0", box))
 
             # Ctrl+S 回写副本，核对真实编辑后的 LaTeX 内容。
             session.key("s", ("Control_L",))

@@ -13,6 +13,7 @@ _tmp_*.wav
 assets/audio/*.mp3
 assets/audio/*.wav
 assets/audio/sfx/*.wav
+assets/audio/vo/*.mp3
 
 # 渲染视频成片与草稿（不纳入 Git 跟踪，按 README 命令本地生成）
 *.mp4

@@ -12,6 +12,8 @@ const { chromium } = require("playwright-core");
 
 const SCRIPTS_DIR = __dirname;
 const PROMO_ROOT = path.resolve(SCRIPTS_DIR, "..");
+const REPO_ROOT = path.resolve(PROMO_ROOT, "..");
+const BRAND_DIR = path.resolve(REPO_ROOT, "assets/brand");
 const SYS_FONTS_DIR = process.env.SYS_FONTS_DIR || "/usr/share/fonts/opentype/noto";
 const CHROME_PATH = process.env.CHROME_PATH || "/usr/bin/google-chrome";
 const BUNDLED_FFMPEG = path.resolve(
@@ -20,7 +22,7 @@ const BUNDLED_FFMPEG = path.resolve(
 );
 const FFMPEG_PATH = process.env.FFMPEG_BIN || (fs.existsSync(BUNDLED_FFMPEG) ? BUNDLED_FFMPEG : "ffmpeg");
 const DEFAULT_AUDIO_PATH = path.resolve(PROMO_ROOT, "assets/audio/mix-master.wav");
-const PAGE_PATH = "/index.html";
+const DEFAULT_PAGE_PATH = "/index.html";
 
 const MIME = {
   ".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
@@ -32,6 +34,11 @@ const MIME = {
 function parseArgs(argv) {
   const o = {
     mode: "stills",
+    pagePath: DEFAULT_PAGE_PATH,
+    width: 1080,
+    height: 1920,
+    qaPreset: "vertical",
+    cuts: [0, 3.5, 4.0, 7.0, 9.0, 11.0, 14.0, 16.0, 18.0, 20.0],
     times: [1.6, 4.6, 11.2],
     safe: [],
     outDir: path.resolve(PROMO_ROOT, "out/stills"),
@@ -48,6 +55,14 @@ function parseArgs(argv) {
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--mode" && argv[i + 1]) o.mode = argv[++i];
+    else if (a === "--page" && argv[i + 1]) {
+      const p = argv[++i];
+      o.pagePath = p.startsWith("/") ? p : "/" + p;
+    }
+    else if (a === "--width" && argv[i + 1]) o.width = Math.max(1, parseInt(argv[++i], 10));
+    else if (a === "--height" && argv[i + 1]) o.height = Math.max(1, parseInt(argv[++i], 10));
+    else if (a === "--qa-preset" && argv[i + 1]) o.qaPreset = argv[++i];
+    else if (a === "--cuts" && argv[i + 1]) o.cuts = argv[++i].split(",").map(Number);
     else if (a === "--times" && argv[i + 1]) o.times = argv[++i].split(",").map(Number);
     else if (a === "--safe" && argv[i + 1]) o.safe = argv[++i].split(",").map(Number);
     else if (a === "--out-dir" && argv[i + 1]) o.outDir = path.resolve(process.cwd(), argv[++i]);
@@ -69,8 +84,13 @@ function startServer() {
     const server = http.createServer((req, res) => {
       const p = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname);
       const isSys = p.startsWith("/sysfonts/");
-      const file = isSys ? path.resolve(SYS_FONTS_DIR, p.slice(10)) : path.resolve(PROMO_ROOT, p.replace(/^\/+/, ""));
-      const root = isSys ? SYS_FONTS_DIR : PROMO_ROOT;
+      const isBrand = p.startsWith("/brand/");
+      const file = isSys
+        ? path.resolve(SYS_FONTS_DIR, p.slice(10))
+        : isBrand
+          ? path.resolve(BRAND_DIR, p.slice(7))
+          : path.resolve(PROMO_ROOT, p.replace(/^\/+/, ""));
+      const root = isSys ? SYS_FONTS_DIR : (isBrand ? BRAND_DIR : PROMO_ROOT);
       if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
         res.writeHead(404); res.end("Not Found: " + p); return;
       }
@@ -90,12 +110,12 @@ function launchBrowser() {
   });
 }
 
-async function openPage(browser, base) {
-  const context = await browser.newContext({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
+async function openPage(browser, base, opts) {
+  const context = await browser.newContext({ viewport: { width: opts.width, height: opts.height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   page.on("pageerror", (e) => console.error("[pageerror]", e));
   page.on("console", (m) => { if (m.type() === "error") console.error("[console]", m.text()); });
-  await page.goto(base + PAGE_PATH, { waitUntil: "networkidle" });
+  await page.goto(base + opts.pagePath, { waitUntil: "networkidle" });
   await page.evaluate(() => window.setSafeZone(false));
   await page.evaluate(() => window.seek(0));
   return { context, page };
@@ -107,9 +127,11 @@ async function inspectBounds(page) {
   return page.evaluate(() => {
     const items = [];
     const round1 = (v) => Math.round(v * 10) / 10;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const safe = window.SAFE_RECT || null;
     const pushRect = (selector, id, text, r, skipOffscreen) => {
       if (!r || (r.width === 0 && r.height === 0)) return;
-      if (skipOffscreen && (r.right <= 0 || r.left >= 1080 || r.bottom <= 0 || r.top >= 1920)) return;
+      if (skipOffscreen && (r.right <= 0 || r.left >= vw || r.bottom <= 0 || r.top >= vh)) return;
       items.push({
         selector,
         id: id || "",
@@ -156,28 +178,18 @@ async function inspectBounds(page) {
       }
     }
 
-    const s5w = document.getElementById("shot5-word");
-    if (isVis(s5w) && s5w.firstChild) {
-      const range = document.createRange();
-      range.selectNodeContents(s5w);
-      pushRect("#shot5-word", "shot5-word", s5w.textContent, range.getBoundingClientRect());
-    }
-
-    const s6f = document.getElementById("shot6-formula");
-    if (isVis(s6f)) {
-      const anyPathVis = Array.from(s6f.querySelectorAll("path")).some(
-        (p) => parseFloat(p.style.strokeOpacity || "0") > 0.02 || parseFloat(p.style.fillOpacity || "0") > 0.02
-      );
-      if (anyPathVis) pushRect("#shot6-formula", "shot6-formula", "eq(3.1)", s6f.getBoundingClientRect());
-    }
-
+    // 只列两版页面里实际存在的元素。新增幕时把它的容器加进来，删幕时一并删掉。
     for (const sel of [
-      "#tile", "#ribbon-card", ".hero-card",
-      "#t-can-underline", "#editor-card", "#shot3-save-pill",
-      "#shot4-tag", "#shot5-doc",
+      "#tile", "#editor-card", "#save-pill",
+      "#wechat", "#chat-pdf", "#chat-msg2",
+      "#pf-word", "#pf-mark", "#pf-doc",
+      "#o-lockup", "#o-formula",
+      ".cmp-col", ".cmp-doc", "#ok-list",
       '#paper-wrap [data-eq="3.1"] .number', '#paper-wrap [data-anim="xref"]'
     ]) {
       const skipOff = sel.startsWith("#paper-wrap");
+      // 论文页是面板内的文档内容，允许被面板裁切；标题安全区只管版式元素。
+      if (safe && skipOff) continue;
       for (const node of document.querySelectorAll(sel)) {
         if (!isVis(node)) continue;
         pushRect(sel, node.id || "", node.textContent, node.getBoundingClientRect(), skipOff);
@@ -186,8 +198,14 @@ async function inspectBounds(page) {
 
     const violations = [];
     for (const it of items) {
-      if (it.top < 250 || it.bottom > 1536) violations.push({ reason: "vertical-bounds", item: it });
-      if (it.bottom > 960 && it.right > 940) violations.push({ reason: "lower-right-safezone", item: it });
+      if (safe) {
+        if (it.left < safe.left || it.right > safe.right || it.top < safe.top || it.bottom > safe.bottom) {
+          violations.push({ reason: "title-safezone", item: it });
+        }
+      } else {
+        if (it.top < 250 || it.bottom > 1536) violations.push({ reason: "vertical-bounds", item: it });
+        if (it.bottom > 960 && it.right > 940) violations.push({ reason: "lower-right-safezone", item: it });
+      }
     }
     return { items, violations };
   });
@@ -220,42 +238,61 @@ async function renderQaFrames(page, opts) {
   fs.mkdirSync(framesDir, { recursive: true });
   await page.evaluate(() => window.setSafeZone(false));
 
-  const qaSpecs = [
-    { frame: 36, role: "shot1-intro", audit: true },
-    { frame: 60, role: "shot1-dblclick", audit: false },
-    { frame: 84, role: "shot1-cant-settle", audit: true },
-    { frame: 104, role: "cut3p5-prev", audit: false },
-    { frame: 105, role: "interval-start", audit: false },
-    { frame: 112, role: "interval-mid-black", audit: false },
-    { frame: 119, role: "cut04s-prev", audit: false },
-    { frame: 120, role: "cut04s-drop", audit: false },
-    { frame: 132, role: "shot2-card1", audit: true },
-    { frame: 147, role: "shot2-card2-latex", audit: true },
-    { frame: 168, role: "shot2-cards-settle", audit: true },
-    { frame: 204, role: "shot2-cards-hold-end", audit: true },
-    { frame: 209, role: "cut07s-prev", audit: false },
-    { frame: 210, role: "cut07s-next", audit: false },
-    { frame: 225, role: "shot3-click", audit: false },
-    { frame: 249, role: "shot3-can-settle", audit: true },
-    { frame: 269, role: "cut09s-prev", audit: false },
-    { frame: 270, role: "cut09s-next", audit: false },
-    { frame: 288, role: "shot4-edit-semi", audit: true },
-    { frame: 300, role: "shot4-edit-comma", audit: true },
-    { frame: 309, role: "shot4-edit-sigma", audit: true },
-    { frame: 318, role: "shot4-saved", audit: true },
-    { frame: 329, role: "cut11s-prev", audit: false },
-    { frame: 330, role: "cut11s-next", audit: false },
-    { frame: 345, role: "shot5-flyback", audit: false },
-    { frame: 366, role: "shot5-land-pulse", audit: true },
-    { frame: 396, role: "shot5-settle", audit: true },
-    { frame: 426, role: "shot6-windows", audit: true },
-    { frame: 441, role: "shot6-linux", audit: true },
-    { frame: 462, role: "shot6-wps", audit: true },
-    { frame: 501, role: "shot7-stroke", audit: false },
-    { frame: 528, role: "shot7-brand", audit: true },
-    { frame: 564, role: "shot7-poster-settle", audit: true },
-    { frame: 599, role: "end-black", audit: false }
+  // 横屏 33 s：十幕的落点、切点与字幕稳定帧，帧号按 30 fps 抽取。
+  const landscapeQaSpecs = [
+    { frame: 30, role: "shot1-intro", audit: true },
+    { frame: 50, role: "shot1-dblclick", audit: false },
+    { frame: 72, role: "shot1-no-response", audit: true },
+    { frame: 90, role: "cut-3.0-chat", audit: false },
+    { frame: 100, role: "chat-pdf", audit: true },
+    { frame: 132, role: "chat-teacher", audit: true },
+    { frame: 178, role: "chat-hold", audit: true },
+    { frame: 180, role: "cut-6.0-wps", audit: false },
+    { frame: 210, role: "fail-wps", audit: true },
+    { frame: 250, role: "fail-linux", audit: true },
+    { frame: 300, role: "cut-10.0-hero", audit: false },
+    { frame: 322, role: "hero-slogan", audit: true },
+    { frame: 410, role: "hero-hold", audit: true },
+    { frame: 420, role: "cut-14.0-editor", audit: false },
+    { frame: 440, role: "editor-typed", audit: true },
+    { frame: 480, role: "editor-saved", audit: true },
+    { frame: 510, role: "cut-17.0-writeback", audit: false },
+    { frame: 546, role: "writeback-land", audit: true },
+    { frame: 585, role: "cut-19.5-pandoc", audit: false },
+    { frame: 620, role: "pandoc-badge", audit: true },
+    { frame: 700, role: "pandoc-hold", audit: true },
+    { frame: 720, role: "cut-24.0-mtrs", audit: false },
+    { frame: 770, role: "mtrs-badge", audit: true },
+    { frame: 830, role: "cut-28.0-platform", audit: false },
+    { frame: 890, role: "platform-all", audit: true },
+    { frame: 915, role: "cut-30.5-outro", audit: false },
+    { frame: 950, role: "outro-slogan", audit: true },
+    { frame: 966, role: "poster", audit: true },
+    { frame: 989, role: "end", audit: false }
   ];
+
+  // 竖屏 33 s：与横屏同一套叙事，帧号按 30 fps 抽取，审计只看稳定帧。
+  const verticalQaSpecs = [
+    { frame: 30, role: "shot1-intro", audit: true },
+    { frame: 50, role: "shot1-dblclick", audit: false },
+    { frame: 72, role: "shot1-no-response", audit: true },
+    { frame: 100, role: "chat-pdf", audit: true },
+    { frame: 132, role: "chat-teacher", audit: true },
+    { frame: 210, role: "fail-wps", audit: true },
+    { frame: 250, role: "fail-linux", audit: true },
+    { frame: 322, role: "hero-slogan", audit: true },
+    { frame: 440, role: "editor-typed", audit: true },
+    { frame: 480, role: "editor-saved", audit: true },
+    { frame: 546, role: "writeback-land", audit: true },
+    { frame: 620, role: "pandoc-badge", audit: true },
+    { frame: 770, role: "mtrs-badge", audit: true },
+    { frame: 890, role: "platform-all", audit: true },
+    { frame: 950, role: "outro-slogan", audit: true },
+    { frame: 966, role: "poster", audit: true },
+    { frame: 989, role: "end", audit: false }
+  ];
+
+  const qaSpecs = opts.qaPreset === "landscape" ? landscapeQaSpecs : verticalQaSpecs;
 
   const manifest = [];
   const violations = [];
@@ -337,15 +374,14 @@ async function renderDraft30Fps(page, opts) {
   console.log(`[draft 30fps] saved video -> ${outFile}`);
 }
 
-const V2_CUTS = [0, 3.5, 4.0, 7.0, 9.0, 11.0, 14.0, 16.0, 18.0, 20.0];
-function clampSubframeToCut(centerT, subT) {
-  if (centerT >= 19.999) return 20.0;
-  for (let i = 0; i < V2_CUTS.length - 1; i++) {
-    if (centerT >= V2_CUTS[i] - 1e-9 && centerT < V2_CUTS[i + 1] - 1e-9) {
-      return Math.max(V2_CUTS[i], Math.min(V2_CUTS[i + 1] - 1e-5, subT));
+function clampSubframeToCut(centerT, subT, cuts, duration) {
+  if (centerT >= duration - 0.001) return duration;
+  for (let i = 0; i < cuts.length - 1; i++) {
+    if (centerT >= cuts[i] - 1e-9 && centerT < cuts[i + 1] - 1e-9) {
+      return Math.max(cuts[i], Math.min(cuts[i + 1] - 1e-5, subT));
     }
   }
-  return Math.max(0, Math.min(20, subT));
+  return Math.max(0, Math.min(duration, subT));
 }
 
 function runFfmpegArgs(args) {
@@ -354,6 +390,15 @@ function runFfmpegArgs(args) {
     proc.on("error", reject);
     proc.on("close", (code) => { if (code === 0) resolve(); else reject(new Error(`FFmpeg exited with code ${code}`)); });
   });
+}
+
+async function renderPoster(page, opts) {
+  const out = opts.posterOut || path.resolve(PROMO_ROOT, "out/poster.jpg");
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  await page.evaluate(() => window.setSafeZone(false));
+  await page.evaluate((sec) => window.seek(sec), opts.posterTime);
+  await page.screenshot({ path: out, type: "jpeg", quality: 96 });
+  console.log(`[poster] t=${opts.posterTime.toFixed(3)}s -> ${out}`);
 }
 
 async function renderSubframe180FpsParallel(base, firstPage, opts) {
@@ -370,8 +415,10 @@ async function renderSubframe180FpsParallel(base, firstPage, opts) {
     console.log(`[poster] t=${opts.posterTime.toFixed(3)}s -> ${opts.posterOut}`);
   }
 
+  // 临时目录带上页面与尺寸：横竖屏帧号区间相同，混用会把另一版的子帧当成已完成而跳过。
+  const tag = `${path.basename(opts.pagePath, ".html")}-${opts.width}x${opts.height}`;
   const tmpSubDir = opts.outFile
-    ? path.join(os.tmpdir(), `mt-promo-v2-subframes-${startFrame}-${endFrame}`)
+    ? path.join(os.tmpdir(), `mt-promo-v2-subframes-${tag}-${startFrame}-${endFrame}`)
     : opts.outDir;
   fs.mkdirSync(tmpSubDir, { recursive: true });
 
@@ -381,7 +428,7 @@ async function renderSubframe180FpsParallel(base, firstPage, opts) {
   for (let w = 1; w < workerCount; w++) {
     const b = await launchBrowser();
     extraBrowsers.push(b);
-    const slot = await openPage(b, base);
+    const slot = await openPage(b, base, opts);
     workerPages.push(slot.page);
   }
   console.log(`[subframe 180fps] launched ${workerPages.length} Chrome workers -> ${tmpSubDir}`);
@@ -406,7 +453,11 @@ async function renderSubframe180FpsParallel(base, firstPage, opts) {
           continue;
         }
         const centerT = k / outFps;
-        const subTimes = [clampSubframeToCut(centerT, centerT - shutterOffset), centerT, clampSubframeToCut(centerT, centerT + shutterOffset)];
+        const subTimes = [
+          clampSubframeToCut(centerT, centerT - shutterOffset, opts.cuts, opts.end),
+          centerT,
+          clampSubframeToCut(centerT, centerT + shutterOffset, opts.cuts, opts.end),
+        ];
         for (let s = 0; s < 3; s++) {
           await wPage.evaluate((sec) => window.seek(sec), subTimes[s]);
           const tmpFile = files[s] + ".part";
@@ -463,9 +514,10 @@ async function main() {
   let browser;
   try {
     browser = await launchBrowser();
-    const { page } = await openPage(browser, base);
+    const { page } = await openPage(browser, base, opts);
     if (opts.mode === "stills") await renderStyleStills(page, opts);
     else if (opts.mode === "qa") await renderQaFrames(page, opts);
+    else if (opts.mode === "poster") await renderPoster(page, opts);
     else if (opts.mode === "draft") await renderDraft30Fps(page, opts);
     else if (opts.mode === "subframe" || opts.mode === "final") await renderSubframe180FpsParallel(base, page, opts);
     else throw new Error(`Unsupported mode: ${opts.mode}`);

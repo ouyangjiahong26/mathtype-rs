@@ -2,14 +2,25 @@
   "name": "mathtype-rs-promo-video",
   "version": "1.0.0",
   "private": true,
-  "description": "Deterministic frame-by-frame renderer for mathtype-rs vertical promo video",
+  "description": "Deterministic frame-by-frame renderer for mathtype-rs vertical and landscape promo videos",
   "main": "scripts/render.js",
   "scripts": {
-    "cover": "node scripts/render_cover.js",
-    "stills": "node scripts/render.js --mode stills --out-dir out/stills --audit",
-    "qa": "node scripts/render.js --mode qa --out-dir out/qa",
-    "draft": "node scripts/render.js --mode draft --out-file out/draft-30fps.mp4",
-    "final": "node scripts/render.js --mode final --poster-in dist/brag.jpg --out-file dist/mathtype-rs-promo.mp4"
+    "cover": "node scripts/render.js --mode poster --page /index.html --width 1080 --height 1920 --poster-time 32.4 --poster-out dist/brag.jpg",
+    "stills": "node scripts/render.js --width 1080 --height 1920 --mode stills --times 2.5,4.6,8.7,10.9,15.6,18.2,22.4,26.6,29.6,32.4 --out-dir out/stills --audit",
+    "qa": "node scripts/render.js --width 1080 --height 1920 --mode qa --out-dir out/qa",
+    "draft": "node scripts/render.js --width 1080 --height 1920 --mode draft --end 33 --audio assets/audio/mix-master.wav --out-file out/draft-30fps.mp4",
+    "final": "node scripts/render.js --width 1080 --height 1920 --mode final --end 33 --cuts 0,3,6,10,14,17,19.5,24,28,30.5,33 --poster-in dist/brag.jpg --audio assets/audio/mix-master.wav --out-file dist/mathtype-rs-promo.mp4",
+    "cover:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode poster --poster-time 32.4 --poster-out dist/brag-landscape.jpg",
+    "stills:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode stills --times 2.5,4.6,8.7,10.6,15.6,18.2,22.5,25.2,29.6,32.2 --out-dir out/stills-landscape --audit",
+    "qa:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode qa --qa-preset landscape --out-dir out/qa-landscape",
+    "draft:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode draft --end 33 --audio assets/audio/mix-master-landscape.wav --out-file out/draft-landscape-30fps.mp4",
+    "final:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode final --end 33 --cuts 0,3,6,10,14,17,19.5,24,28,30.5,33 --poster-in dist/brag-landscape.jpg --audio assets/audio/mix-master-landscape.wav --out-file dist/mathtype-rs-promo-landscape.mp4",
+    "verify:landscape": "python3 scripts/verify_final.py --mp4 dist/mathtype-rs-promo-landscape.mp4 --poster dist/brag-landscape.jpg --copy dist/share-copy-landscape.txt --qa-dir out/qa-landscape --width 1920 --height 1080 --frames 1980 --cut-times 3,6,10,14,17,19.5,24,28,30.5",
+    "audio:landscape": ".venv/bin/python scripts/build_voice_mix.py --timeline timeline-landscape.json --out assets/audio/mix-master-landscape.wav",
+    "audio:landscape:vo": ".venv/bin/python scripts/build_voice_mix.py --timeline timeline-landscape.json --out assets/audio/mix-master-landscape.wav --force-vo",
+    "verify": "python3 scripts/verify_final.py --mp4 dist/mathtype-rs-promo.mp4 --poster dist/brag.jpg --copy dist/share-copy.txt --qa-dir out/qa --width 1080 --height 1920 --frames 1980 --cut-times 3,6,10,14,17,19.5,24,28,30.5",
+    "audio": ".venv/bin/python scripts/build_voice_mix.py --timeline timeline.json --out assets/audio/mix-master.wav",
+    "audio:vo": ".venv/bin/python scripts/build_voice_mix.py --timeline timeline.json --out assets/audio/mix-master.wav --force-vo"
   },
   "dependencies": {
     "playwright-core": "^1.58.2"

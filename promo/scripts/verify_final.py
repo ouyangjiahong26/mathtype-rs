@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""对最终交付成片 mathtype-rs-promo.mp4 执行全项指标、解码、响度、首末帧与五处切点前后帧核验。"""
+"""对最终交付成片执行全项指标、解码、响度、首末帧与切点前后帧核验。"""
 
+import argparse
 import math
 import os
 import re
@@ -106,11 +107,24 @@ def extract_frame_by_index(mp4_path: Path, frame_idx: int, out_png: Path) -> Non
 
 
 def main() -> None:
-    final_dir = PROMO_ROOT / "dist"
-    mp4_path = final_dir / "mathtype-rs-promo.mp4"
-    poster_path = final_dir / "brag.jpg"
-    copy_path = final_dir / "share-copy.txt"
-    qa_dir = PROMO_ROOT / "out/qa"
+    parser = argparse.ArgumentParser(description="核验宣传片成片的封装、解码、响度、首末帧与切点。")
+    parser.add_argument("--mp4", default=str(PROMO_ROOT / "dist/mathtype-rs-promo.mp4"))
+    parser.add_argument("--poster", default=str(PROMO_ROOT / "dist/brag.jpg"))
+    parser.add_argument("--copy", default=str(PROMO_ROOT / "dist/share-copy.txt"))
+    parser.add_argument("--qa-dir", default=str(PROMO_ROOT / "out/qa"))
+    parser.add_argument("--width", type=int, default=1080)
+    parser.add_argument("--height", type=int, default=1920)
+    parser.add_argument("--fps", type=int, default=60)
+    parser.add_argument("--frames", type=int, default=1200)
+    parser.add_argument("--cut-times", default="4.0,7.0,9.0,11.0,18.0")
+    args = parser.parse_args()
+
+    mp4_path = Path(args.mp4)
+    poster_path = Path(args.poster)
+    copy_path = Path(args.copy)
+    qa_dir = Path(args.qa_dir)
+    width, height, fps, total_frames = args.width, args.height, args.fps, args.frames
+    cut_times = [float(x) for x in args.cut_times.split(",") if x.strip()]
     qa_dir.mkdir(parents=True, exist_ok=True)
 
     for req in (mp4_path, poster_path, copy_path):
@@ -148,8 +162,8 @@ def main() -> None:
     )
     print("=== 3. Full Decode Check ===")
     print(f"exit={err_only.returncode}, error_bytes={len(err_only.stderr)}, decoded_video_frames={decoded_frames}")
-    if err_only.returncode != 0 or err_only.stderr.strip() or decoded_frames != 1200:
-        raise RuntimeError(f"Decode check failed: decoded={decoded_frames}, err={err_only.stderr}")
+    if err_only.returncode != 0 or err_only.stderr.strip() or decoded_frames != total_frames:
+        raise RuntimeError(f"Decode check failed: decoded={decoded_frames}, expected={total_frames}, err={err_only.stderr}")
 
     # 3. EBU R128 响度与真峰值实测
     ebu_proc = subprocess.run(
@@ -175,15 +189,18 @@ def main() -> None:
     print("=== 4. EBU R128 Loudness (Muxed MP4) ===")
     print(f"Integrated={m_i[-1]} LUFS, LRA={m_lra[-1]} LU, TruePeak={m_tp[-1]} dBTP")
 
-    # 4. 首帧封面验证、第 1 帧验证、末帧纯黑验证
+    # 4. 首帧封面验证、第 1 帧验证、末帧验证
     f0_png = qa_dir / "frame-0000-poster.png"
     f1_png = qa_dir / "frame-0001-start.png"
-    flast_png = qa_dir / "frame-1199-end.png"
+    flast_png = qa_dir / f"frame-{total_frames - 1:04d}-end.png"
     extract_frame_by_index(mp4_path, 0, f0_png)
     extract_frame_by_index(mp4_path, 1, f1_png)
-    extract_frame_by_index(mp4_path, 1199, flast_png)
+    extract_frame_by_index(mp4_path, total_frames - 1, flast_png)
 
-    poster_arr = np.array(Image.open(poster_path).convert("RGB"), dtype=np.float64)
+    poster_img = Image.open(poster_path).convert("RGB")
+    if poster_img.size != (width, height):
+        poster_img = poster_img.resize((width, height), Image.Resampling.LANCZOS)
+    poster_arr = np.array(poster_img, dtype=np.float64)
     f0_arr = np.array(Image.open(f0_png).convert("RGB"), dtype=np.float64)
     f1_arr = np.array(Image.open(f1_png).convert("RGB"), dtype=np.float64)
     flast_arr = np.array(Image.open(flast_png).convert("RGB"), dtype=np.uint8)
@@ -193,18 +210,17 @@ def main() -> None:
     psnr_f0 = 99.0 if mse_f0 < 1e-9 else 10.0 * math.log10((255.0 ** 2) / mse_f0)
     mae_f1 = float(np.abs(f1_arr - poster_arr).mean())
 
-    print("=== 5. First Frame Poster & Last Frame Black Check ===")
-    print(f"Frame 0 vs brag.jpg: MAE={mae_f0:.3f}/255, PSNR={psnr_f0:.2f} dB (Frame 1 vs brag.jpg MAE={mae_f1:.3f})")
+    print("=== 5. First Frame Poster & Last Frame Check ===")
+    print(f"Frame 0 vs {poster_path.name}: MAE={mae_f0:.3f}/255, PSNR={psnr_f0:.2f} dB (Frame 1 vs poster MAE={mae_f1:.3f})")
     print(
-        f"Frame 1199 (last frame) RGB stats: min={int(flast_arr.min())}, "
+        f"Frame {total_frames - 1} (last frame) RGB stats: min={int(flast_arr.min())}, "
         f"max={int(flast_arr.max())}, mean={float(flast_arr.mean()):.4f}"
     )
 
-    # 5. 抽取 4.0 s、7.0 s、9.0 s、11.0 s、18.0 s 前后各 1 帧（N-1、N、N+1）
-    cut_times = [4.0, 7.0, 9.0, 11.0, 18.0]
+    # 5. 抽取各切点前后各 1 帧（N-1、N、N+1）
     extracted_triplets: list[tuple[float, list[tuple[int, Path]]]] = []
     for ct in cut_times:
-        center_n = int(round(ct * 60))
+        center_n = int(round(ct * fps))
         triplet: list[tuple[int, Path]] = []
         for n in (center_n - 1, center_n, center_n + 1):
             p = qa_dir / f"cut-{ct:04.1f}s-f{n:04d}.png"
@@ -216,15 +232,17 @@ def main() -> None:
     # 拼接首末帧与五处切点三连帧总览图供直观审看
     cols = 3
     rows = 1 + len(extracted_triplets)
-    cw, ch, lh, pad = 270, 480, 48, 18
+    cw = 360 if width > height else 270
+    ch = int(round(cw * height / width))
+    lh, pad = 48, 18
     sheet = Image.new("RGB", (pad + cols * (cw + pad), pad + rows * (ch + lh + pad)), (14, 14, 20))
     draw = ImageDraw.Draw(sheet)
     font = ImageFont.truetype(str(FONT_PATH), 15)
 
     special_row = [
-        (0, f0_png, "f=0000 t=0.000s (brag.jpg)"),
-        (1, f1_png, "f=0001 t=0.017s (bar 1 start)"),
-        (1199, flast_png, "f=1199 t=19.983s (pure black)")
+        (0, f0_png, "f=0000 t=0.000s (poster)"),
+        (1, f1_png, f"f=0001 t={1.0 / fps:.3f}s (start)"),
+        (total_frames - 1, flast_png, f"f={total_frames - 1:04d} t={(total_frames - 1) / fps:.3f}s (end)")
     ]
     for c_idx, (_, img_p, label) in enumerate(special_row):
         x0 = pad + c_idx * (cw + pad)
@@ -243,7 +261,7 @@ def main() -> None:
             tag = "prev (-1)" if c_idx == 0 else ("cut (0)" if c_idx == 1 else "next (+1)")
             col = (167, 139, 250) if c_idx == 1 else (110, 110, 128)
             draw.rectangle([x0 - 1, y0 - 1, x0 + cw, y0 + ch], outline=col, width=1)
-            draw.text((x0 + 4, y0 + ch + 12), f"f={n:04d} t={n/60.0:.3f}s [{tag}]", fill=(245, 245, 247), font=font)
+            draw.text((x0 + 4, y0 + ch + 12), f"f={n:04d} t={n / fps:.3f}s [{tag}]", fill=(245, 245, 247), font=font)
 
     sheet_out = qa_dir / "final-cuts-check.png"
     sheet.save(sheet_out, format="PNG")

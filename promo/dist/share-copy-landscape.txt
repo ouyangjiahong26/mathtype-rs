@@ -1,0 +1,11 @@
+导师发来消息：发 Word 给我，公式要 MathType 格式。
+
+可 MathType 在 WPS 里用不了，Linux 上也装不上。
+
+LaTeX 转 Word 不难，难的是转出来的公式不是 MathType：pandoc 这类工具转出的公式是 Word 自带格式，双击打开的是 Word 的公式编辑器，编号与交叉引用也留不住。
+
+mathtype-rs 把这个补上：LaTeX 直转 Word，转出来的每条公式都是 MathType 原生对象，编号与正文引用一并保留；点开公式就能用独立编辑器改，保存后原样写回论文页。
+
+开源免费。Windows、Linux、WPS 都能用。公式在哪，都能改。
+
+mathtype-rs 是独立实现，与 MathType 的厂商没有关联。MathType 是 Design Science 的商标，只在说明兼容的对象格式时使用。
