@@ -5903,7 +5903,7 @@ fn palette_button(
         .collect();
     let cell_widths: Vec<f32> = shown
         .iter()
-        .map(|item| palette_button_cell_width(ui, *item, display))
+        .map(|item| palette_button_cell_width(ui, *item, metrics, display))
         .collect();
     let width = cell_widths.iter().sum::<f32>() + scaled(8.0, display);
     let (rect, response) = ui.allocate_exact_size(
@@ -5946,10 +5946,16 @@ fn palette_button(
     response
 }
 
-/// Width a palette entry needs in a button preview. Glyphs and templates read at a fixed cell;
-/// a space or alignment entry is drawn as its text label, so its cell takes the label's width
-/// instead and neighbouring labels stay apart.
-fn palette_button_cell_width(ui: &egui::Ui, item: PaletteItem, display: DisplaySize) -> f32 {
+/// Width a palette entry needs in a button preview. Glyphs read at a fixed cell, a template
+/// takes more when its preview would otherwise be squeezed, and a space or alignment entry is
+/// drawn as its text label, so its cell takes the label's width instead and neighbouring
+/// labels stay apart.
+fn palette_button_cell_width(
+    ui: &egui::Ui,
+    item: PaletteItem,
+    metrics: &FaceMetrics,
+    display: DisplaySize,
+) -> f32 {
     match item {
         PaletteItem::Space(_) | PaletteItem::Align => {
             let galley = ui.painter().layout_no_wrap(
@@ -5959,8 +5965,26 @@ fn palette_button_cell_width(ui: &egui::Ui, item: PaletteItem, display: DisplayS
             );
             galley.size().x + scaled(8.0, display)
         }
-        _ => scaled(PALETTE_BUTTON_CELL, display),
+        PaletteItem::Template(template) => template_button_cell_width(template, metrics, display),
+        PaletteItem::Symbol { .. } => scaled(PALETTE_BUTTON_CELL, display),
     }
+}
+
+/// Width a template preview needs in a palette button. The standard cell holds the preview
+/// unless its ink at `PALETTE_TEMPLATE_INK` would be wider, in which case the cell grows so
+/// the preview is sized by height rather than squeezed by its width.
+fn template_button_cell_width(
+    template: mt_edit::Template,
+    metrics: &FaceMetrics,
+    display: DisplaySize,
+) -> f32 {
+    let cell_height = scaled(PALETTE_BUTTON_CELL, display) - 2.0 * scaled(3.0, display);
+    let math = mt_core::Math::new(template.build().0);
+    let (ink_width, ink_height) = probe_ink_extent(&math, metrics);
+    let scale = f64::from(cell_height * PALETTE_TEMPLATE_INK) / ink_height;
+    // Half a point of slack keeps the rounded cell width from shrinking the preview.
+    let needed = (ink_width * scale + 4.5) as f32;
+    scaled(PALETTE_BUTTON_CELL, display).max(needed)
 }
 
 /// The face and size a space entry's label is drawn and measured with, so its preview cell and
@@ -6073,6 +6097,98 @@ fn palette_glyph(ch: char, font: Font) -> char {
     math_variant(ch, font)
 }
 
+/// A glyph's ink in the math face the palette previews draw with, in em.
+struct PaletteInk {
+    /// Ink height.
+    height: f64,
+    /// How far the ink centre sits above the baseline.
+    center: f64,
+    /// Left edge relative to the glyph's origin.
+    left: f64,
+    /// Ink width.
+    width: f64,
+}
+
+/// Measure `ch` in the math face the palette previews draw with. The bounding box carries the
+/// ink's real extents, so a prime's ink above the baseline keeps its place instead of being
+/// treated as a line box with no depth.
+fn palette_preview_ink(metrics: &FaceMetrics, ch: char) -> PaletteInk {
+    const FALLBACK: PaletteInk = PaletteInk {
+        height: 0.6,
+        center: 0.3,
+        left: 0.05,
+        width: 0.5,
+    };
+    let face = metrics.faces().main();
+    let units = f64::from(face.units_per_em());
+    if units <= 0.0 {
+        return FALLBACK;
+    }
+    let Some(bounds) = face
+        .glyph_index(ch)
+        .and_then(|glyph| face.glyph_bounding_box(glyph))
+    else {
+        return FALLBACK;
+    };
+    let top = f64::from(bounds.y_max) / units;
+    let bottom = f64::from(bounds.y_min) / units;
+    let left = f64::from(bounds.x_min) / units;
+    let right = f64::from(bounds.x_max) / units;
+    PaletteInk {
+        height: (top - bottom).max(0.01),
+        center: (top + bottom) / 2.0,
+        left,
+        width: (right - left).max(0.01),
+    }
+}
+
+/// Draw one symbol preview. Every symbol's ink stands `PALETTE_SYMBOL_INK` tall, unless the
+/// ink would be wider than the cell. A flat glyph is limited by its width instead, so it fills
+/// the cell rather than shrinking to a dot. The ink's centre, not the font's line box centre,
+/// sits on the cell centre, which keeps a prime and an integral, or the two entries of one
+/// button, level and equal in size.
+fn draw_palette_symbol(
+    painter: &egui::Painter,
+    cell: egui::Rect,
+    ch: char,
+    font: Font,
+    metrics: &FaceMetrics,
+    color: egui::Color32,
+    display: DisplaySize,
+) {
+    let glyph = palette_glyph(ch, font);
+    let ink = palette_preview_ink(metrics, glyph);
+    let mut size = f64::from(scaled(PALETTE_SYMBOL_INK, display)) / ink.height;
+    let room = f64::from(cell.width() - 2.0);
+    if ink.width * size > room {
+        size = room / ink.width;
+    }
+    let font_id = FontId::new(size as f32, FontFamily::Name(MATH_FAMILY.into()));
+    let galley = painter.layout_no_wrap(glyph.to_string(), font_id, color);
+    let Some((placed, glyph_shape)) = galley
+        .rows
+        .first()
+        .and_then(|row| Some((row, row.row.glyphs.first()?)))
+    else {
+        return;
+    };
+    let baseline_from_top = f64::from(placed.pos.y + glyph_shape.pos.y);
+    let ink_center_from_left = f64::from(glyph_shape.pos.x) + (ink.left + ink.width / 2.0) * size;
+    let top_left = Pos2::new(
+        cell.center().x - ink_center_from_left as f32,
+        cell.center().y + (ink.center * size - baseline_from_top) as f32,
+    );
+    painter.galley(top_left, galley, color);
+}
+
+/// Ink height a palette symbol is drawn at, in points at the medium display size. The
+/// spacing palette's text labels stand about ten and a half points tall, so a fourteen point
+/// symbol keeps a toolbar row even.
+const PALETTE_SYMBOL_INK: f32 = 14.0;
+/// Ink height a template preview is drawn at, as a share of its cell height. A template's
+/// shape carries its meaning, so it stands taller than a symbol preview.
+const PALETTE_TEMPLATE_INK: f32 = 0.75;
+
 fn draw_palette_item(
     painter: &egui::Painter,
     cell: egui::Rect,
@@ -6083,21 +6199,13 @@ fn draw_palette_item(
     display: DisplaySize,
 ) {
     let center = cell.center();
-    let math_font = |size: f64| FontId::new(size as f32, FontFamily::Name(MATH_FAMILY.into()));
     match item {
         PaletteItem::Symbol { ch, font, .. } => {
-            let size = f64::from(cell.height()) * 0.62;
-            painter.text(
-                center,
-                Align2::CENTER_CENTER,
-                palette_glyph(ch, font),
-                math_font(size),
-                color,
-            );
+            draw_palette_symbol(painter, cell, ch, font, metrics, color, display);
         }
         PaletteItem::Template(template) => {
             let math = mt_core::Math::new(template.build().0);
-            draw_math_preview(painter, cell, &math, metrics, color, textures);
+            draw_palette_template(painter, cell, &math, metrics, color, textures);
         }
         PaletteItem::Space(_) | PaletteItem::Align => {
             painter.text(
@@ -6111,6 +6219,42 @@ fn draw_palette_item(
     }
 }
 
+/// Size formula previews are measured at before scaling to their cell.
+const PREVIEW_PROBE_SIZE: f64 = 12.0;
+
+/// Ink width and height of `math` at the probe size.
+fn probe_ink_extent(math: &mt_core::Math, metrics: &FaceMetrics) -> (f64, f64) {
+    let probe = layout(math, metrics, &LayoutStyle::display(PREVIEW_PROBE_SIZE));
+    (
+        probe.width().max(0.01),
+        (probe.height() + probe.depth()).max(0.01),
+    )
+}
+
+/// Font size a formula preview is laid out at. With no ink target the ink fills the cell as
+/// far as both dimensions allow. With one, the ink stands that share of the cell height tall,
+/// shrunk to the width if the cell is too narrow.
+fn math_preview_size(
+    math: &mt_core::Math,
+    metrics: &FaceMetrics,
+    cell: egui::Rect,
+    ink_fraction: Option<f32>,
+) -> f64 {
+    let (ink_width, ink_height) = probe_ink_extent(math, metrics);
+    let room = egui::vec2(cell.width() - 4.0, cell.height() - 4.0);
+    let scale = match ink_fraction {
+        Some(fraction) => f64::min(
+            f64::from(cell.height()) * f64::from(fraction) / ink_height,
+            f64::from(room.x) / ink_width,
+        ),
+        None => f64::min(
+            f64::from(room.x) / ink_width,
+            f64::from(room.y) / ink_height,
+        ),
+    };
+    (PREVIEW_PROBE_SIZE * scale).clamp(3.0, 64.0)
+}
+
 /// Draw `math` centred in `cell`, scaled so its ink fits. A formula is laid out once at a
 /// probe size and again at the size that makes it fit, so a wide expression gets a smaller
 /// preview instead of a clipped one.
@@ -6122,17 +6266,35 @@ fn draw_math_preview(
     color: egui::Color32,
     textures: &std::cell::RefCell<GlyphTextureRegistry>,
 ) {
+    let size = math_preview_size(math, metrics, cell, None);
+    draw_math_boxes(painter, cell, math, metrics, color, textures, size);
+}
+
+/// Draw a template entry's preview at `PALETTE_TEMPLATE_INK` of the cell height, so a flat
+/// matrix stands as tall as a tall fraction instead of being squeezed by its width.
+fn draw_palette_template(
+    painter: &egui::Painter,
+    cell: egui::Rect,
+    math: &mt_core::Math,
+    metrics: &FaceMetrics,
+    color: egui::Color32,
+    textures: &std::cell::RefCell<GlyphTextureRegistry>,
+) {
+    let size = math_preview_size(math, metrics, cell, Some(PALETTE_TEMPLATE_INK));
+    draw_math_boxes(painter, cell, math, metrics, color, textures, size);
+}
+
+/// Lay `math` out at `size` and draw it with its ink centred in `cell`.
+fn draw_math_boxes(
+    painter: &egui::Painter,
+    cell: egui::Rect,
+    math: &mt_core::Math,
+    metrics: &FaceMetrics,
+    color: egui::Color32,
+    textures: &std::cell::RefCell<GlyphTextureRegistry>,
+    size: f64,
+) {
     let center = cell.center();
-    let probe_size = 12.0;
-    let probe = layout(math, metrics, &LayoutStyle::display(probe_size));
-    let ink_width = probe.width().max(0.01);
-    let ink_height = (probe.height() + probe.depth()).max(0.01);
-    let room = egui::vec2(cell.width() - 4.0, cell.height() - 4.0);
-    let scale = f64::min(
-        f64::from(room.x) / ink_width,
-        f64::from(room.y) / ink_height,
-    );
-    let size = (probe_size * scale).clamp(3.0, 64.0);
     let boxes = layout(math, metrics, &LayoutStyle::display(size));
     let origin = Pos2::new(
         center.x - boxes.width() as f32 / 2.0,
@@ -10483,6 +10645,159 @@ mod toolbar_tests {
         out
     }
 
+    /// The ink rectangle of every one-character math-font text shape in the frame, in window
+    /// points. Inks come from the bundled math face, the same face the previews draw with.
+    fn math_glyph_inks(shapes: &[egui::epaint::ClippedShape]) -> Vec<Rect> {
+        fn collect(
+            shape: &egui::epaint::Shape,
+            main: &ttf_parser::Face<'static>,
+            out: &mut Vec<Rect>,
+        ) {
+            match shape {
+                egui::epaint::Shape::Text(text) => {
+                    let mut chars = text.galley.text().chars();
+                    let (Some(ch), None) = (chars.next(), chars.next()) else {
+                        return;
+                    };
+                    let Some(section) = text.galley.job.sections.first() else {
+                        return;
+                    };
+                    if section.format.font_id.family != egui::FontFamily::Name(MATH_FAMILY.into()) {
+                        return;
+                    }
+                    let Some(placed) = text.galley.rows.first() else {
+                        return;
+                    };
+                    let Some(glyph) = placed.row.glyphs.first() else {
+                        return;
+                    };
+                    let Some(bounds) = main
+                        .glyph_index(ch)
+                        .and_then(|glyph| main.glyph_bounding_box(glyph))
+                    else {
+                        return;
+                    };
+                    let size = f64::from(section.format.font_id.size);
+                    let units = f64::from(main.units_per_em());
+                    let top = f64::from(bounds.y_max) / units * size;
+                    let bottom = f64::from(bounds.y_min) / units * size;
+                    let baseline = f64::from(text.pos.y + placed.pos.y + glyph.pos.y);
+                    let center = f64::from(
+                        text.pos.x + placed.pos.x + glyph.pos.x + glyph.advance_width / 2.0,
+                    );
+                    out.push(Rect::from_min_max(
+                        Pos2::new(center as f32 - 0.5, (baseline - top) as f32),
+                        Pos2::new(center as f32 + 0.5, (baseline - bottom) as f32),
+                    ));
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| collect(shape, main, out))
+                }
+                _ => {}
+            }
+        }
+        let metrics = FaceMetrics::load();
+        let mut out = Vec::new();
+        for clipped in shapes {
+            collect(&clipped.shape, metrics.faces().main(), &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn the_symbol_row_previews_share_one_ink_height_and_center() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        settle(&ctx, &mut app);
+        let shapes = frame(&ctx, &mut app, vec![]);
+        let buttons = palette_buttons(&ctx, DisplaySize::Medium);
+        let row_top = buttons
+            .iter()
+            .map(|rect| rect.top())
+            .fold(f32::INFINITY, f32::min);
+        let inks = math_glyph_inks(&shapes);
+        let mut previews = 0;
+        for button in buttons.iter().filter(|rect| rect.top() == row_top) {
+            // The spacing button previews text labels, not math glyphs, so it has none.
+            let button_inks: Vec<Rect> = inks
+                .iter()
+                .copied()
+                .filter(|ink| {
+                    button.x_range().contains(ink.center().x)
+                        && button
+                            .y_range()
+                            .expand(button.height() / 2.0)
+                            .contains(ink.center().y)
+                })
+                .collect();
+            for ink in button_inks {
+                previews += 1;
+                assert!(
+                    (ink.height() - 14.0).abs() <= 1.5,
+                    "符号预览的墨迹高应统一为 14 磅，实际 {}（按钮 {button:?}）",
+                    ink.height()
+                );
+                assert!(
+                    (ink.center().y - button.center().y).abs() <= 1.0,
+                    "符号预览的墨迹中线应落在按钮中心，实际偏移 {}（按钮 {button:?}）",
+                    ink.center().y - button.center().y
+                );
+            }
+        }
+        assert_eq!(previews, 18, "九个符号按钮各画两个字形预览");
+    }
+
+    #[test]
+    fn the_template_row_previews_share_one_ink_height() {
+        let metrics = FaceMetrics::load();
+        let display = DisplaySize::Medium;
+        let cell_height = scaled(PALETTE_BUTTON_CELL, display) - 2.0 * scaled(3.0, display);
+        let target = f64::from(cell_height * PALETTE_TEMPLATE_INK);
+        let mut row = Vec::new();
+        for palette in palettes()
+            .iter()
+            .filter(|palette| palette.kind == PaletteKind::Templates)
+        {
+            let items: Vec<PaletteItem> = palette
+                .columns
+                .iter()
+                .flat_map(|column| column.iter().copied())
+                .take(2)
+                .collect();
+            let mut button = Vec::new();
+            for item in items {
+                let PaletteItem::Template(template) = item else {
+                    panic!("模板行只放模板条目");
+                };
+                let width = template_button_cell_width(template, &metrics, display);
+                let cell = Rect::from_min_size(Pos2::ZERO, egui::vec2(width, cell_height));
+                let math = mt_core::Math::new(template.build().0);
+                let size = math_preview_size(&math, &metrics, cell, Some(PALETTE_TEMPLATE_INK));
+                let boxes = layout(&math, &metrics, &LayoutStyle::display(size));
+                button.push(boxes.height() + boxes.depth());
+            }
+            let min = button.iter().cloned().fold(f64::INFINITY, f64::min);
+            let max = button.iter().cloned().fold(0.0, f64::max);
+            assert!(
+                max <= min * 1.2,
+                "{} 按钮内两个模板预览的墨迹高相差过大：{button:?}",
+                palette.name
+            );
+            assert!(
+                (max - target).abs() <= 0.5,
+                "{} 的模板预览没有达到目标墨迹高 {target}：{button:?}",
+                palette.name
+            );
+            row.extend(button);
+        }
+        let min = row.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max = row.iter().cloned().fold(0.0, f64::max);
+        assert!(
+            max <= min * 1.5,
+            "模板行预览的墨迹高比超过 1.5 倍：最小 {min}，最大 {max}"
+        );
+    }
+
     #[test]
     fn a_palette_button_opens_its_grid_and_an_entry_inserts() {
         let ctx = headless_context();
@@ -11416,6 +11731,38 @@ mod toolbar_tests {
             text_rects(&shapes, |text| text == "R").is_empty(),
             "双线体与哥特体的 R 不画成普通字母"
         );
+    }
+
+    #[test]
+    fn the_popup_symbol_previews_use_one_ink_height() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        open_misc_palette(&ctx, &mut app);
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            shapes = frame(&ctx, &mut app, vec![]);
+        }
+        let cells = widgets_of_size(&ctx, PALETTE_CELL, egui::Order::Foreground);
+        assert!(!cells.is_empty(), "the misc grid registers its cells");
+        let inks = math_glyph_inks(&shapes);
+        let mut checked = 0;
+        for ink in inks {
+            let Some(cell) = cells.iter().find(|cell| cell.contains(ink.center())) else {
+                continue;
+            };
+            checked += 1;
+            assert!(
+                (ink.height() - 14.0).abs() <= 1.5,
+                "弹窗符号预览的墨迹高应统一为 14 磅，实际 {}（格子 {cell:?}）",
+                ink.height()
+            );
+            assert!(
+                (ink.center().y - cell.center().y).abs() <= 1.0,
+                "弹窗符号预览的墨迹中线应落在格子中心，实际偏移 {}",
+                ink.center().y - cell.center().y
+            );
+        }
+        assert!(checked >= 30, "杂项弹窗画出全部符号条目，实际 {checked}");
     }
 
     #[test]
