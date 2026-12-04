@@ -10,7 +10,7 @@
 
     SVG 源：assets/brand/*.svg
     位图：  assets/brand/png/icon-{16,24,32,48,64,128,256}.png，assets/brand/icon.ico
-    横幅：  assets/banner.svg（浅色）与 assets/banner-dark.svg（深色），760 × 470
+    横幅：  assets/banner.svg（浅色）与 assets/banner-dark.svg（深色），760 × 290
     社交：  assets/brand/social-preview.png，1280 × 640
     教程：  docs/tutorial/favicon.svg
 """
@@ -134,14 +134,14 @@ def lockup(word_ink, metal_define, ink=NAVY, silver="url(#metal)", height=140, s
 
 
 def banner(dark=False):
-    """README 与发布页头部横幅，760 × 470，约黄金比 1.618:1，浅色与深色各一张，只有记号与字标。"""
+    """README 与发布页头部横幅，760 × 290，约 2.618:1，浅色与深色各一张，只有记号与字标。"""
     if dark:
         page, ink, metal = DARK, "#E9EFF4", METAL_DARK
     else:
         page, ink, metal = PAPER, NAVY, METAL
     glyphs, advance = draw(SANS_FACE, "mathtype-rs", 68, -1.0)
     x0, y0, x1, y1 = BOX
-    width, height = 760, 470
+    width, height = 760, 290
     emblem = 196
     scale = emblem / (y1 - y0)
     emblem_width = (x1 - x0) * scale
