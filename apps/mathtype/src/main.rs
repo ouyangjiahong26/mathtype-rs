@@ -37,7 +37,7 @@ use eframe::egui::{
     self, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Sense,
     Stroke, Vec2, ViewportCommand,
 };
-use mt_core::{Class, Font, LineStyle, MathStyle, Side, StyleRef, VerticalAlign};
+use mt_core::{Class, Font, LineStyle, MathStyle, Side, Space, StyleRef, VerticalAlign};
 use mt_edit::{Cursor, Editor, Palette, PaletteItem, PaletteKind, category_palettes, palettes};
 use mt_layout::{
     Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors, math_variant,
@@ -5957,7 +5957,7 @@ fn palette_button(
         .collect();
     let cell_widths: Vec<f32> = shown
         .iter()
-        .map(|item| palette_button_cell_width(ui, *item, metrics, display))
+        .map(|item| palette_button_cell_width(*item, metrics, display))
         .collect();
     let width = cell_widths.iter().sum::<f32>() + scaled(8.0, display);
     let (rect, response) = ui.allocate_exact_size(
@@ -6000,27 +6000,18 @@ fn palette_button(
     response
 }
 
-/// Width a palette entry needs in a button preview. Glyphs read at a fixed cell, a template
-/// takes more when its preview would otherwise be squeezed, and a space or alignment entry is
-/// drawn as its text label, so its cell takes the label's width instead and neighbouring
-/// labels stay apart.
+/// Width a palette entry needs in a button preview. Glyphs and icons read at a fixed cell, a
+/// template takes more when its preview would otherwise be squeezed.
 fn palette_button_cell_width(
-    ui: &egui::Ui,
     item: PaletteItem,
     metrics: &FaceMetrics,
     display: DisplaySize,
 ) -> f32 {
     match item {
-        PaletteItem::Space(_) | PaletteItem::Align => {
-            let galley = ui.painter().layout_no_wrap(
-                item.label(),
-                space_label_font(display),
-                egui::Color32::PLACEHOLDER,
-            );
-            galley.size().x + scaled(8.0, display)
-        }
         PaletteItem::Template(template) => template_button_cell_width(template, metrics, display),
-        PaletteItem::Symbol { .. } => scaled(PALETTE_BUTTON_CELL, display),
+        PaletteItem::Symbol { .. } | PaletteItem::Space(_) | PaletteItem::Align => {
+            scaled(PALETTE_BUTTON_CELL, display)
+        }
     }
 }
 
@@ -6039,12 +6030,6 @@ fn template_button_cell_width(
     // Half a point of slack keeps the rounded cell width from shrinking the preview.
     let needed = (ink_width * scale + 4.5) as f32;
     scaled(PALETTE_BUTTON_CELL, display).max(needed)
-}
-
-/// The face and size a space entry's label is drawn and measured with, so its preview cell and
-/// the text inside it use the same metrics.
-fn space_label_font(display: DisplaySize) -> FontId {
-    FontId::new(scaled(11.0, display), FontFamily::Proportional)
 }
 
 /// A canvas selection being carried to the Small bar.
@@ -6242,9 +6227,8 @@ fn palette_symbol_size(ink: &PaletteInk, cell: egui::Rect, display: DisplaySize)
     size
 }
 
-/// Ink height a palette symbol is drawn at, in points at the medium display size. The
-/// spacing palette's text labels stand about ten and a half points tall, so a fourteen point
-/// symbol keeps a toolbar row even.
+/// Ink height a palette symbol is drawn at, in points at the medium display size. The space
+/// icons are drawn at the same size, so a toolbar row keeps an even height.
 const PALETTE_SYMBOL_INK: f32 = 14.0;
 /// Ink height a template preview is drawn at, as a share of its cell height. A template's
 /// shape carries its meaning, so it stands taller than a symbol preview.
@@ -6259,7 +6243,6 @@ fn draw_palette_item(
     textures: &std::cell::RefCell<GlyphTextureRegistry>,
     display: DisplaySize,
 ) {
-    let center = cell.center();
     match item {
         PaletteItem::Symbol { ch, font, .. } => {
             draw_palette_symbol(painter, cell, ch, font, metrics, color, display);
@@ -6268,16 +6251,70 @@ fn draw_palette_item(
             let math = mt_core::Math::new(template.build().0);
             draw_palette_template(painter, cell, &math, metrics, color, textures);
         }
-        PaletteItem::Space(_) | PaletteItem::Align => {
-            painter.text(
-                center,
-                Align2::CENTER_CENTER,
-                item.label(),
-                space_label_font(display),
-                color,
-            );
-        }
+        PaletteItem::Space(space) => draw_space_icon(painter, cell, space, color, display),
+        PaletteItem::Align => draw_align_icon(painter, cell, color, display),
     }
+}
+
+/// Gap between the two reference letters of a space icon, in points at the medium size. One em
+/// maps to sixteen points so the five palette spaces step apart.
+fn space_icon_gap(space: Space) -> f32 {
+    (space.em(12.0) * 16.0).clamp(0.0, 16.0) as f32
+}
+
+/// Draws two reference letters with the gap the space puts between them.
+fn draw_space_icon(
+    painter: &egui::Painter,
+    cell: egui::Rect,
+    space: Space,
+    color: egui::Color32,
+    display: DisplaySize,
+) {
+    let font = FontId::new(scaled(14.0, display), FontFamily::Proportional);
+    let left = painter.layout_no_wrap("a".to_owned(), font.clone(), color);
+    let right = painter.layout_no_wrap("b".to_owned(), font, color);
+    let left_size = left.size();
+    let right_size = right.size();
+    let gap = scaled(space_icon_gap(space), display);
+    let total = left_size.x + gap + right_size.x;
+    let top = cell.center().y - left_size.y / 2.0;
+    let left_x = cell.center().x - total / 2.0;
+    painter.galley(Pos2::new(left_x, top), left, color);
+    painter.galley(Pos2::new(left_x + left_size.x + gap, top), right, color);
+}
+
+/// Draws the alignment mark: a dashed vertical line standing on a triangular foot.
+fn draw_align_icon(
+    painter: &egui::Painter,
+    cell: egui::Rect,
+    color: egui::Color32,
+    display: DisplaySize,
+) {
+    let x = cell.center().x;
+    let top = cell.top() + scaled(6.0, display);
+    let apex = cell.bottom() - scaled(9.0, display);
+    let dash = scaled(4.0, display);
+    let period = scaled(7.0, display);
+    let stroke = egui::Stroke::new(scaled(1.0, display), color);
+    let mut y = top;
+    while y < apex {
+        painter.line_segment(
+            [Pos2::new(x, y), Pos2::new(x, (y + dash).min(apex))],
+            stroke,
+        );
+        y += period;
+    }
+    let half = scaled(4.0, display);
+    let base = cell.bottom() - scaled(3.0, display);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(x - half, base),
+            Pos2::new(x + half, base),
+            Pos2::new(x, apex),
+        ],
+        color,
+        egui::Stroke::NONE,
+    ));
 }
 
 /// Size formula previews are measured at before scaling to their cell.
@@ -6377,8 +6414,6 @@ const PALETTE_POPUP_WIDTH: f32 = 800.0;
 /// Size of one entry cell in the always-visible palette rows. Thin strokes are easy to miss,
 /// so the cell is the click target and carries slack in both directions.
 const PALETTE_CELL: egui::Vec2 = egui::Vec2::new(48.0, 40.0);
-/// Space entries carry a name instead of a glyph, so their cell is wider.
-const PALETTE_SPACE_CELL: egui::Vec2 = egui::Vec2::new(96.0, 40.0);
 /// Side of one preview cell inside a palette button; the button is as tall as one cell and
 /// two cells wide, so its outline keeps the previews in proportion.
 const PALETTE_BUTTON_CELL: f32 = 34.0;
@@ -6396,7 +6431,7 @@ const PALETTE_POPUP_MARGIN: f32 = 16.0;
 fn palette_popup_width(screen_width: f32, display: DisplaySize) -> f32 {
     scaled(PALETTE_POPUP_WIDTH, display)
         .min(screen_width - PALETTE_POPUP_MARGIN)
-        .max(scaled(PALETTE_SPACE_CELL.x, display))
+        .max(scaled(PALETTE_CELL.x, display))
 }
 
 /// One palette's grid laid out for a popup: the entry cells and the height they take.
@@ -6519,11 +6554,8 @@ impl ToolbarTargets {
 }
 
 /// The cell one entry is drawn in.
-fn palette_cell_size(item: PaletteItem, display: DisplaySize) -> egui::Vec2 {
-    match item {
-        PaletteItem::Space(_) | PaletteItem::Align => PALETTE_SPACE_CELL * display.scale(),
-        _ => PALETTE_CELL * display.scale(),
-    }
+fn palette_cell_size(display: DisplaySize) -> egui::Vec2 {
+    PALETTE_CELL * display.scale()
 }
 
 /// Height the rows take together, from the top of the first row to the bottom of the lowest.
@@ -6559,7 +6591,7 @@ fn palette_rows(
         let mut line_start = true;
         for (column_index, column) in palette.columns.iter().enumerate() {
             for (item_index, item) in column.iter().enumerate() {
-                let size = palette_cell_size(*item, display);
+                let size = palette_cell_size(display);
                 let mut step = if line_start {
                     0.0
                 } else if item_index == 0 && column_index > 0 {
@@ -9284,20 +9316,18 @@ mod tests {
         );
         assert_eq!(
             palette_popup_width(40.0, DisplaySize::Medium),
-            PALETTE_SPACE_CELL.x
+            PALETTE_CELL.x
         );
     }
 
     #[test]
-    fn the_display_sizes_scale_cells_spaces_and_buttons_by_one_factor() {
+    fn the_display_sizes_scale_cells_and_buttons_by_one_factor() {
         assert_eq!(DisplaySize::default(), DisplaySize::Medium);
         assert_eq!(DisplaySize::ALL.map(DisplaySize::label), ["小", "中", "大"]);
-        let cell = |display: DisplaySize| palette_cell_size(PaletteItem::symbol('x'), display);
-        let space = |display: DisplaySize| palette_cell_size(PaletteItem::Align, display);
+        let cell = |display: DisplaySize| palette_cell_size(display);
         let button = |display: DisplaySize| scaled(PALETTE_BUTTON_CELL, display);
         // The default tier is exactly the size the toolbar shipped with.
         assert_eq!(cell(DisplaySize::Medium), PALETTE_CELL);
-        assert_eq!(space(DisplaySize::Medium), PALETTE_SPACE_CELL);
         assert_eq!(button(DisplaySize::Medium), PALETTE_BUTTON_CELL);
         for pair in DisplaySize::ALL.windows(2) {
             let [smaller, larger] = pair else {
@@ -9305,13 +9335,10 @@ mod tests {
             };
             assert!(cell(*smaller).x < cell(*larger).x);
             assert!(cell(*smaller).y < cell(*larger).y);
-            assert!(space(*smaller).x < space(*larger).x);
-            assert!(space(*smaller).y < space(*larger).y);
             assert!(button(*smaller) < button(*larger));
         }
         let scale = DisplaySize::Large.scale();
         assert_eq!(cell(DisplaySize::Large), PALETTE_CELL * scale);
-        assert_eq!(space(DisplaySize::Large), PALETTE_SPACE_CELL * scale);
         assert_eq!(button(DisplaySize::Large), PALETTE_BUTTON_CELL * scale);
     }
 
@@ -9359,17 +9386,14 @@ mod tests {
     }
 
     #[test]
-    fn space_entries_get_a_wider_cell() {
+    fn space_entries_use_the_normal_cell() {
         let rows = palette_rows(palettes(), Pos2::ZERO, 20_000.0, DisplaySize::Medium);
         let mut saw_space = false;
         for row in &rows {
             for (item, rect) in &row.cells {
-                match item {
-                    PaletteItem::Space(_) | PaletteItem::Align => {
-                        assert_eq!(rect.width(), PALETTE_SPACE_CELL.x);
-                        saw_space = true;
-                    }
-                    _ => assert_eq!(rect.width(), PALETTE_CELL.x),
+                assert_eq!(rect.size(), PALETTE_CELL, "{item:?}");
+                if matches!(item, PaletteItem::Space(_) | PaletteItem::Align) {
+                    saw_space = true;
                 }
             }
         }
@@ -10610,6 +10634,21 @@ mod toolbar_tests {
         })
     }
 
+    /// The spacing palette's button: the symbol row's second button, right of the relations one.
+    fn spacing_palette_button(ctx: &egui::Context, display: DisplaySize) -> Rect {
+        let mut buttons = palette_buttons(ctx, display);
+        buttons.sort_by(|a, b| {
+            (a.top(), a.left())
+                .partial_cmp(&(b.top(), b.left()))
+                .expect("layout coordinates compare")
+        });
+        let relations = buttons.first().expect("the relations button");
+        *buttons
+            .iter()
+            .find(|rect| rect.top() == relations.top() && rect.left() > relations.left())
+            .expect("the spacing button follows the relations button")
+    }
+
     /// Every widget of exactly `size` on `order`'s layer.
     fn widgets_of_size(ctx: &egui::Context, size: egui::Vec2, order: egui::Order) -> Vec<Rect> {
         ctx.viewport(|v| {
@@ -10944,30 +10983,23 @@ mod toolbar_tests {
     }
 
     #[test]
-    fn the_spacing_palette_preview_keeps_its_labels_apart() {
+    fn the_spacing_palette_preview_draws_icons_at_the_normal_width() {
         let ctx = headless_context();
         let mut app = headless_app();
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
-        // The preview shows the first two entries of the spacing palette: the alignment mark
-        // drawn as its label, then the zero-width space. Both are label cells, and each takes
-        // the width its label needs.
-        let labels = text_rects(&shapes, |text| {
-            text.ends_with(" space") || text == "alignment mark"
-        });
-        assert_eq!(
-            labels.len(),
-            2,
-            "the spacing palette button previews the alignment mark and a space: {labels:?}"
-        );
-        let (first, second) = (&labels[0], &labels[1]);
         assert!(
-            !first.1.intersects(second.1),
-            "the two preview labels overlap: {:?} at {:?} and {:?} at {:?}",
-            first.0,
-            first.1,
-            second.0,
-            second.1
+            text_rects(&shapes, |text| {
+                text.ends_with(" space") || text == "alignment mark"
+            })
+            .is_empty(),
+            "the spacing palette draws icons, not its entry names"
+        );
+        let spacing = spacing_palette_button(&ctx, DisplaySize::Medium);
+        assert_eq!(
+            spacing.size(),
+            egui::vec2(2.0 * PALETTE_BUTTON_CELL + 8.0, PALETTE_BUTTON_CELL),
+            "the spacing button keeps a symbol button's size"
         );
     }
 
@@ -11254,9 +11286,15 @@ mod toolbar_tests {
         settle(&ctx, &mut app);
         press(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
         settle(&ctx, &mut app);
+        let cell = first_widget(&ctx, PALETTE_CELL, egui::Order::Foreground)
+            .expect("the spacing palette opens its grid");
+        click(&ctx, &mut app, cell.center());
         assert!(
-            widget_rect(&ctx, PALETTE_SPACE_CELL, egui::Order::Foreground).is_some(),
-            "Right moves from the relations button to the spacing palette's 96 px cells"
+            matches!(
+                &app.editor.math().body,
+                mt_core::Node::Row(row) if row.iter().any(|node| matches!(node, mt_core::Node::Align))
+            ),
+            "Right moves from the relations button to the spacing palette's alignment mark"
         );
     }
 
@@ -11555,28 +11593,40 @@ mod toolbar_tests {
         let ctx = headless_context();
         let mut app = headless_app();
         settle(&ctx, &mut app);
-        let shapes = frame(&ctx, &mut app, vec![]);
-        let labels = text_rects(&shapes, |text| text.ends_with(" space"));
-        let first = labels
-            .first()
-            .expect("the preview labels its space entries");
-        let button = palette_button_rect(&ctx, first.1.center())
-            .expect("the preview labels sit inside their button");
-        // The button's own left padding, left of the first cell's content.
-        let inside_left_edge = Pos2::new(button.left() + 2.0, button.center().y);
+        let spacing = spacing_palette_button(&ctx, DisplaySize::Medium);
+        // The button's own left padding, left of the first icon.
+        let inside_left_edge = Pos2::new(spacing.left() + 2.0, spacing.center().y);
         assert!(!egui::Popup::is_any_open(&ctx));
         click(&ctx, &mut app, inside_left_edge);
         assert!(
             egui::Popup::is_any_open(&ctx),
-            "a click left of the label must open the spacing palette"
+            "a click left of the icons opens the spacing palette"
         );
-        // The popup lays its grid out on the frame after it opens. The spacing palette is the
-        // only one with 96 px cells, so finding one proves the click opened this palette and
-        // not a neighbour.
-        frame(&ctx, &mut app, vec![]);
+        // The popup lays its grid out on the frame after it opens. Its entries draw icons and
+        // share the normal cell; the first entry is the alignment mark, so inserting it proves
+        // this palette opened and not a neighbour.
+        let shapes = frame(&ctx, &mut app, vec![]);
         assert!(
-            widget_rect(&ctx, PALETTE_SPACE_CELL, egui::Order::Foreground).is_some(),
-            "the opened grid must be the spacing palette's"
+            text_rects(&shapes, |text| {
+                text.ends_with(" space") || text == "alignment mark"
+            })
+            .is_empty(),
+            "the grid draws icons, not its entry names"
+        );
+        assert_eq!(
+            widgets_of_size(&ctx, PALETTE_CELL, egui::Order::Foreground).len(),
+            11,
+            "the spacing palette's eleven entries share the normal cell"
+        );
+        let cell = first_widget(&ctx, PALETTE_CELL, egui::Order::Foreground)
+            .expect("the spacing palette lays out its grid");
+        click(&ctx, &mut app, cell.center());
+        assert!(
+            matches!(
+                &app.editor.math().body,
+                mt_core::Node::Row(row) if row.iter().any(|node| matches!(node, mt_core::Node::Align))
+            ),
+            "the opened grid's first entry is the alignment mark"
         );
     }
 
@@ -11682,7 +11732,7 @@ mod toolbar_tests {
         let buttons = palette_buttons(&ctx, DisplaySize::Large);
         assert_eq!(buttons.len(), 19, "大档仍画出两个面板行的全部按钮");
         assert!(buttons.iter().all(|rect| rect.height() == button_height));
-        let cell = palette_cell_size(PaletteItem::symbol('x'), DisplaySize::Large);
+        let cell = palette_cell_size(DisplaySize::Large);
         let category_cell =
             first_widget(&ctx, cell, egui::Order::Background).expect("分类条格子用大档");
         assert!(category_cell.right() <= 900.0, "分类条格子没有超出窗口");
@@ -11719,7 +11769,7 @@ mod toolbar_tests {
             buttons.iter().all(|rect| screen_rect.contains_rect(*rect)),
             "大档下面板按钮完整落在默认窗口内"
         );
-        let cell = palette_cell_size(PaletteItem::symbol('x'), DisplaySize::Large);
+        let cell = palette_cell_size(DisplaySize::Large);
         let cells = widgets_of_size(&ctx, cell, egui::Order::Background);
         assert!(!cells.is_empty(), "分类条画出了格子");
         assert!(
