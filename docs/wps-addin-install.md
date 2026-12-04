@@ -70,7 +70,7 @@ Get-CimInstance Win32_Process -Filter "Name='mathtype-rs.exe'" |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 ```
 
-Windows 安装包的卸载程序会先停桥再删除自启动项。`apps\wps-addin\uninstall.ps1` 只删除自启动项，运行中的桥用上面的命令结束。桥不在运行时不需要处理，下次登录由自启动项重新拉起。
+Windows 安装包的卸载程序会先停桥再删除自启动项。`apps\wps-addin\uninstall.ps1` 删除加载项文件与自启动项，但不结束运行中的桥，运行中的桥用上面的命令结束。桥不在运行时不需要处理，下次登录由自启动项重新拉起。
 
 ## 验证
 
