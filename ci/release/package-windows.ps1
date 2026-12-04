@@ -215,7 +215,7 @@ if (-not (Test-Path $setup)) { Fail "未生成安装包 $setup" }
 $tmp = Join-Path $env:TEMP ('mathtype-rs-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $savedAppData = $env:APPDATA
-$savedHosts = $env:MATHTYPE_RS_TEST_HOSTS
+$savedHosts = $env:MATHTYPE_RS_TEST_SKIP_HOSTS
 $officeRoot = 'HKCU:\Software\Microsoft\Office'
 $officeExisted = Test-Path -LiteralPath $officeRoot
 $wordMarker = Join-Path $officeRoot '16.0\Word'
@@ -233,7 +233,7 @@ try {
 
     # 装到临时目录，避免本地开发机上覆盖同名安装。固定宿主为 Word 与 WPS，
     # 运行器上可能预装的 LibreOffice 不参与，结果可重复。
-    $env:MATHTYPE_RS_TEST_HOSTS = 'word,wps'
+    $env:MATHTYPE_RS_TEST_SKIP_HOSTS = 'libreoffice'
     $process = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
         "/DIR=`"$installDir`"", "/LOG=`"$setupLog`""
@@ -279,7 +279,7 @@ try {
     if (-not $logon) { throw '静默安装后缺少转换桥自启动项' }
     # 注册表里存的是解析后的长路径，安装目录可能来自 8.3 短名，按 Windows 的
     # 路径等价规则比较。
-    $expectedTarget = [IO.Path]::GetFullPath((Join-Path $installDir 'mathtype-rs.exe'))
+    $expectedTarget = (Resolve-Path -LiteralPath (Join-Path $installDir 'mathtype-rs.exe')).Path
     $logonMatches = $false
     if ($logon.MathTypeRsBridge -match '^"(.*)" --serve 8760$') {
         $logonMatches = [String]::Equals(
@@ -334,7 +334,7 @@ catch {
 }
 finally {
     $env:APPDATA = $savedAppData
-    $env:MATHTYPE_RS_TEST_HOSTS = $savedHosts
+    $env:MATHTYPE_RS_TEST_SKIP_HOSTS = $savedHosts
     Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
     if (-not $wordMarkerExisted) {
         Remove-Item -Path $wordMarker -Recurse -Force -ErrorAction SilentlyContinue

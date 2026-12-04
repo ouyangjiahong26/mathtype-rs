@@ -75,8 +75,11 @@ begin
   if CurStep = ssPostInstall then
   begin
     if not RunPowerShell('') then
-      RaiseException('配置 Word、WPS 与 LibreOffice 加载项失败。安装日志见 ' +
-        ExpandConstant('{app}\install-log.txt') + '。');
+    begin
+      MsgBox('配置 Word、WPS 与 LibreOffice 加载项失败。安装日志见 ' +
+        ExpandConstant('{app}\install-log.txt') + '。', mbError, MB_OK);
+      Abort;
+    end;
   end;
 end;
 
