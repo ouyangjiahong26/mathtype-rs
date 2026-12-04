@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
 //! Equation editor: palette toolbar, canvas editing, format conversion.
 //!
 //! Three ways in:
@@ -11,6 +13,8 @@
 
 mod batch;
 mod clipboard;
+#[cfg(windows)]
+mod console;
 mod define_spacing;
 mod docx;
 mod equation_source;
@@ -171,6 +175,10 @@ pub(crate) fn validate_scale(scale: f64) -> Result<f64, String> {
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The graphical subsystem attaches no console. Take the parent's back when there is one,
+    // and point the streams at NUL when there is not, before the first line is printed.
+    #[cfg(windows)]
+    console::attach_parent_console();
     if args.first().map(String::as_str) == Some("--print-routes") {
         println!("{}", serve::routes_json());
         return Ok(());
