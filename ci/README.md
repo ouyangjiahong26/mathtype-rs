@@ -19,7 +19,7 @@
 
 推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余七个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在七个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。推送 `v*` 标签时，`build-linux` 与 `build-windows` 等待 `validate-release` 通过后再打包，`release` 等待前面八个作业全部通过后执行。
 
-`.github/workflows/review-gate.yml` 在 `pull_request_review` 事件中运行，只接受 `cislunarspace-bot` 对当前 head 的 `APPROVED`。它确认评审仍是对该 head 的最新状态且 head 未移动后，用 `gh workflow run` 在 PR head 分支上派发 `ci.yml`。`ci.yml` 的 `workflow_dispatch` 接收 `pr_number` 与 `head_sha`，每个必需作业在 checkout 之后用 `.github/actions/require-bot-approval` 核对派发 head 与当前 head 一致，且 bot 对 `head_sha` 的最近一次评审为 `APPROVED`。不一致或未批准时该作业失败，`report-checks` 随之为对应检查写 `failure` 提交状态，规则集挡住合并。作业被跳过时该检查仍算通过，所以核对必须留在每个必需作业内。
+`.github/workflows/review-gate.yml` 在 `pull_request_review` 事件中运行，只接受 `cislunarspace-bot` 对当前 head 的 `APPROVED`。它确认评审仍是对该 head 的最新状态且 head 未移动后，用 `gh workflow run` 在 PR head 分支上派发 `ci.yml`。`ci.yml` 的 `workflow_dispatch` 接收 `pr_number` 与 `head_sha`，每个必需作业在 checkout 之后用 `.github/actions/require-bot-approval` 核对派发 head 与当前 head 一致，且 bot 对 `head_sha` 的最近一次评审为 `APPROVED`。不一致或未批准时该作业失败，`report-checks` 随之为对应检查写 `failure` 提交状态，规则集挡住合并。核对放在每个必需作业内，作业在 checkout 之后即失败，不进入耗时步骤。
 
 `.github/workflows/publish-crates.yml` 通过手动触发（`workflow_dispatch`）运行，分 `preflight`、`publish` 两阶段将 14 个库 crate 按拓扑顺序发布到 crates.io，或按逆向拓扑顺序执行版本撤回（yank）。
 
