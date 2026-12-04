@@ -136,20 +136,23 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     env:
-      # 五个 Euclid 字母面打包成 zip 的 base64。未配置时按无内嵌字体构建。
-      FONTS_B64: ${{ secrets.MATHTYPE_FONTS_ZIP_B64 }}
+      # 五个 Euclid 字母面打包成 zip 再 base64，Secret 有 48 KB 上限，所以拆成三段。
+      # 未配置时按无内嵌字体构建。
+      FONTS_A: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
+      FONTS_B: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
+      FONTS_C: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: 准备内嵌字体
         run: |
-          if [ -z "${FONTS_B64:-}" ]; then
-            echo "未配置 MATHTYPE_FONTS_ZIP_B64，按无内嵌字体构建"
+          if [ -z "${FONTS_A:-}" ]; then
+            echo "未配置 MATHTYPE_FONTS_ZIP_B64_A/B/C，按无内嵌字体构建"
             exit 0
           fi
           mkdir -p crates/mt-render/assets/fonts/mathtype
-          printf '%s' "$FONTS_B64" | base64 -d > "$RUNNER_TEMP/fonts.zip"
+          printf '%s%s%s' "$FONTS_A" "$FONTS_B" "$FONTS_C" | base64 -d > "$RUNNER_TEMP/fonts.zip"
           unzip -o "$RUNNER_TEMP/fonts.zip" -d crates/mt-render/assets/fonts/mathtype
       - name: 在 Debian 12 容器里构建
         run: |
@@ -168,8 +171,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'pull_request'
     runs-on: windows-latest
     env:
-      # 五个 Euclid 字母面打包成 zip 的 base64。未配置时按无内嵌字体构建。
-      FONTS_B64: ${{ secrets.MATHTYPE_FONTS_ZIP_B64 }}
+      # 五个 Euclid 字母面打包成 zip 再 base64，Secret 有 48 KB 上限，所以拆成三段。
+      # 未配置时按无内嵌字体构建。
+      FONTS_A: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
+      FONTS_B: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
+      FONTS_C: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -180,12 +186,13 @@ jobs:
       - name: 准备内嵌字体
         shell: pwsh
         run: |
-          if (-not $env:FONTS_B64) {
-            Write-Host '未配置 MATHTYPE_FONTS_ZIP_B64，按无内嵌字体构建'
+          if (-not $env:FONTS_A) {
+            Write-Host '未配置 MATHTYPE_FONTS_ZIP_B64_A/B/C，按无内嵌字体构建'
             exit 0
           }
           New-Item -ItemType Directory -Force crates/mt-render/assets/fonts/mathtype | Out-Null
-          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\fonts.zip", [Convert]::FromBase64String($env:FONTS_B64))
+          $payload = $env:FONTS_A + $env:FONTS_B + $env:FONTS_C
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\fonts.zip", [Convert]::FromBase64String($payload))
           Expand-Archive -Force "$env:RUNNER_TEMP\fonts.zip" -DestinationPath crates/mt-render/assets/fonts/mathtype
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/release/package-windows.ps1
       - uses: actions/upload-artifact@v4
