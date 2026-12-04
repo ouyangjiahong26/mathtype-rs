@@ -4,347 +4,319 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=1080, height=1920, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>mathtype-rs 竖屏宣传片：一个公式的往返</title>
+<title>mathtype-rs 竖屏宣传片：装不了 MathType 的地方</title>
 <style>
   @font-face { font-family: "PromoSansSC"; font-weight: 400; src: local("Noto Sans CJK SC Regular"), url("/sysfonts/NotoSansCJK-Regular.ttc") format("truetype"); }
   @font-face { font-family: "PromoSansSC"; font-weight: 500; src: local("Noto Sans CJK SC Medium"), url("/sysfonts/NotoSansCJK-Medium.ttc") format("truetype"); }
   @font-face { font-family: "PromoSansSC"; font-weight: 700; src: local("Noto Sans CJK SC Bold"), url("/sysfonts/NotoSansCJK-Bold.ttc") format("truetype"); }
   @font-face { font-family: "PromoSansSC"; font-weight: 900; src: local("Noto Sans CJK SC Black"), url("/sysfonts/NotoSansCJK-Black.ttc") format("truetype"); }
-  @font-face { font-family: "PromoInter"; font-weight: 100 900; src: url("assets/fonts/InterVariable.ttf") format("truetype"); }
   @font-face { font-family: "PromoMono"; font-weight: 100 800; src: url("assets/fonts/JetBrainsMono-Variable.ttf") format("truetype"); }
 
+  :root {
+    --page: #0B1220;
+    --surface: #141C2B;
+    --ink: #E9EFF4;
+    --muted: #9AA7B4;
+    --rule: #22303F;
+    --silver: #BFD0DA;
+    --pass: #6FBF8E;
+    --fail: #F08A82;
+    --paper: #FBFAF7;
+    --paper-ink: #032550;
+    --paper-rule: #DADEE2;
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; font-synthesis: none; -webkit-font-smoothing: antialiased; }
-  html, body { width: 1080px; height: 1920px; overflow: hidden; background: #07070A; color: #F5F5F7; font-family: "PromoSansSC", sans-serif; }
-  #viewport { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: #07070A; }
+  html, body { width: 1080px; height: 1920px; overflow: hidden; background: var(--page); color: var(--ink); font-family: "PromoSansSC", sans-serif; }
+  #viewport { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--page); }
   .layer { position: absolute; inset: 0; pointer-events: none; }
-  .stage-bg { background: radial-gradient(ellipse 80% 55% at 50% 50%, #101016 0%, #0B0B10 50%, #07070A 100%); }
-  .stage-grain { background-repeat: repeat; background-size: 256px 256px; }
   .scene { position: absolute; inset: 0; display: none; overflow: hidden; }
 
-  /* 纸面场景：透视容器里放一张按 docx 版式重排的论文页。页面用 CSS zoom 按显示尺寸排版，
-     推近时 Chromium 直接按大尺寸栅格化，正文不糊。 */
-  #paper-stage { isolation: isolate; background: radial-gradient(ellipse 80% 55% at 50% 50%, #101016 0%, #0B0B10 50%, #07070A 100%); }
-  #persp { position: absolute; inset: 0; perspective: 2600px; }
-  #rig { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-  #paper-wrap { zoom: 5; }
-  #paper-wrap .page { border-radius: 14px; box-shadow: 0 0 0 1px rgba(0,0,0,0.04), 0 40px 120px rgba(0,0,0,0.55); }
-  #light { mix-blend-mode: multiply; }
-  #warm { mix-blend-mode: soft-light; }
-  /* 标题区压暗：标题始终压在黑场上，不压在纸面上。 */
-  #scrim { background: linear-gradient(to bottom, rgba(7,7,10,0.96) 0px, rgba(7,7,10,0.88) 540px, rgba(7,7,10,0) 760px); }
-  #dim { background: #07070A; }
-
-  #sel-box { position: absolute; border: 1.5px solid #8A8A90; display: none; }
-  #sel-box i { position: absolute; width: 11px; height: 11px; background: #FFFFFF; border: 1.5px solid #8A8A90; }
-
-  .tile-shadow { position: absolute; display: none; pointer-events: none; transform-origin: 50% 50%; }
-  #tile { position: absolute; display: none; background: #FFFFFF; transform-origin: 50% 50%; }
-  #tile svg { position: absolute; display: block; }
-
-  #ribbon-card { position: absolute; left: 130px; top: 548px; width: 820px; height: 318px; display: none;
-    background: #FFFFFF; border-radius: 22px; overflow: hidden; box-shadow: 0 40px 120px rgba(0,0,0,0.55); }
-  .ribbon-header {
-    height: 54px; background: #F2F3F7; border-bottom: 1px solid #E2E4EA;
-    display: flex; align-items: center; justify-content: space-between; padding: 0 24px;
-  }
-  .ribbon-tab {
-    display: inline-flex; align-items: center; height: 44px; padding: 0 20px; margin-top: 10px;
-    border-radius: 10px 10px 0 0; background: #FFFFFF; border-bottom: 3px solid #A78BFA;
-    font-family: "PromoInter", sans-serif; font-weight: 700; font-size: 22px;
-    letter-spacing: -0.02em; color: #1D1D22;
-  }
-  .ribbon-source { font-family: "PromoSansSC", sans-serif; font-size: 20px; font-weight: 500; color: #7A828C; }
-  .ribbon-svg-wrap { width: 100%; line-height: 0; }
-  .ribbon-svg-wrap svg { width: 100%; height: auto; display: block; }
-  .ui-pointer { position: absolute; left: 0; top: 0; width: 56px; height: 56px; display: none; transform-origin: 7px 4px;
-    filter: drop-shadow(0 6px 16px rgba(0,0,0,0.38)); }
-
-  /* 英雄产品与核心亮点场景（4.0～7.0 s） */
-  #hero-cam { position: absolute; inset: 0; transform-origin: 540px 880px; }
-  #hero-rule {
-    position: absolute; left: 430px; top: 440px; width: 220px; height: 6px;
-    border-radius: 3px; background: #A78BFA; transform-origin: 50% 50%;
-  }
-  #hero-cards {
-    position: absolute; left: 160px; top: 572px; width: 760px;
-    display: flex; flex-direction: column; gap: 24px;
-  }
-  .hero-card {
-    position: relative; width: 760px; border-radius: 24px; padding: 28px 34px;
-    background: linear-gradient(180deg, #1C1C28 0%, #14141E 100%);
-    border: 1.5px solid rgba(255,255,255,0.16);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.10), 0 24px 60px rgba(0,0,0,0.48);
-    display: flex; align-items: flex-start; gap: 24px;
-  }
-  .hero-card.featured {
-    padding: 30px 34px;
-    background: linear-gradient(135deg, #241D3A 0%, #171526 100%);
-    border: 2px solid #A78BFA;
-    box-shadow: inset 0 1px 0 rgba(167,139,250,0.28), 0 28px 72px rgba(0,0,0,0.56);
-  }
-  .hc-idx {
-    flex: 0 0 64px; padding-top: 6px;
-    font-family: "PromoInter", sans-serif; font-weight: 700; font-size: 38px;
-    line-height: 1; letter-spacing: -0.02em; color: #A78BFA;
-  }
-  .hc-body { flex: 1; min-width: 0; }
-  .hc-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-  .hc-title {
-    font-family: "PromoInter", "PromoSansSC", sans-serif; font-weight: 700; font-size: 46px;
-    line-height: 1.18; letter-spacing: -0.02em; color: #FFFFFF; white-space: nowrap;
-  }
-  .hero-card.featured .hc-title { font-size: 50px; }
-  .hc-badge {
-    flex: 0 0 auto; padding: 7px 16px; border-radius: 999px;
-    background: rgba(167,139,250,0.18); border: 1px solid rgba(167,139,250,0.65);
-    font-family: "PromoSansSC", sans-serif; font-size: 23px; font-weight: 600;
-    color: #DDD6FE; white-space: nowrap;
-  }
-  .hc-desc {
-    margin-top: 12px; font-family: "PromoInter", "PromoSansSC", sans-serif;
-    font-size: 27px; font-weight: 500; line-height: 1.35; color: #C7C7D1; white-space: nowrap;
-  }
-  .hero-card.featured .hc-desc { color: #E2E0F0; margin-top: 16px; }
-  .hc-flow {
-    margin-top: 24px; display: flex; align-items: center; gap: 14px;
-  }
-  .flow-chip {
-    padding: 9px 18px; border-radius: 12px; font-size: 24px; font-weight: 600; white-space: nowrap;
-  }
-  .flow-tex {
-    font-family: "PromoMono", monospace; background: #101018;
-    border: 1px solid rgba(255,255,255,0.22); color: #F5F5F7;
-  }
-  .flow-docx {
-    font-family: "PromoInter", "PromoSansSC", sans-serif; background: #FFFFFF;
-    color: #111116; box-shadow: 0 6px 18px rgba(0,0,0,0.32);
-  }
-  .flow-mid {
-    flex: 1; position: relative; height: 48px; display: flex;
-    align-items: center; justify-content: center;
-  }
-  .flow-pdf-skip {
-    position: absolute; top: -12px; left: 50%; transform: translateX(-50%);
-    display: inline-block; padding: 2px 10px;
-    font-family: "PromoMono", monospace; font-size: 21px; font-weight: 600;
-    color: #8E8EA0; letter-spacing: 0.04em;
-  }
-  .flow-pdf-strike {
-    position: absolute; left: 2px; right: 2px; top: 50%; height: 3px;
-    background: #A78BFA; border-radius: 2px; transform-origin: 0 50%;
-  }
-  .flow-track {
-    width: 100%; height: 14px; display: flex; align-items: center;
-  }
-  .flow-line {
-    flex: 1; height: 4px; border-radius: 2px; background: #A78BFA; transform-origin: 0 50%;
-  }
-  .flow-chev { flex: 0 0 auto; width: 14px; height: 14px; margin-left: -4px; }
-
-  /* 文字层 */
-  .title { position: absolute; left: 0; right: 0; display: none; text-align: center; }
-  .mask-line { overflow: hidden; padding: 0.2em 0.12em; margin: -0.2em -0.12em; display: flex; justify-content: center; align-items: baseline; white-space: pre; }
+  .title { position: absolute; display: none; }
+  .mask-line { overflow: hidden; padding: 0.14em 0.10em; margin: -0.14em -0.10em; display: flex; align-items: baseline; white-space: pre; }
   .mask-glyph { display: inline-block; }
-  .h-mixed { font-family: "PromoInter", "PromoSansSC", sans-serif; font-weight: 700; letter-spacing: -0.02em; font-feature-settings: "ss01" 1, "cv11" 1; line-height: 1.2; color: #F5F5F7; }
-  .h-zh { font-family: "PromoSansSC", sans-serif; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; color: #F5F5F7; }
-  .h-black { font-family: "PromoSansSC", sans-serif; font-weight: 900; letter-spacing: 0.02em; line-height: 1.2; color: #F5F5F7; }
-  .h-sub { font-family: "PromoInter", "PromoSansSC", sans-serif; font-weight: 500; letter-spacing: -0.01em; line-height: 1.3; color: #C7C7CC; }
+  .h-main { font-weight: 700; letter-spacing: -0.035em; line-height: 1.06; color: var(--ink); }
 
-  #t-can-underline {
-    position: absolute; left: 312px; top: 520px; width: 456px; height: 8px;
-    border-radius: 4px; background: #A78BFA; transform-origin: 0 50%; display: none;
+  /* 纸面场景 */
+  #paper-panel { position: absolute; overflow: hidden; }
+  #paper-rig { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  #paper-wrap { position: relative; }
+  #paper-wrap .page { background: var(--paper); color: var(--paper-ink); }
+  #paper-shade { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+  #paper-dim { position: absolute; inset: 0; background: var(--page); opacity: 0; pointer-events: none; }
+  #paper-fade-top {
+    position: absolute; left: 0; right: 0; top: 0; height: 120px; pointer-events: none;
+    background: linear-gradient(to bottom, var(--page) 0, rgba(11,18,32,0) 100%);
   }
+  #paper-fade-bottom {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 160px; pointer-events: none;
+    background: linear-gradient(to top, var(--page) 0, rgba(11,18,32,0) 100%);
+  }
+  #sel-box { position: absolute; border: 1.5px solid var(--muted); display: none; }
+  #sel-box i { position: absolute; width: 10px; height: 10px; background: var(--paper); border: 1.5px solid var(--muted); }
+  #tile { position: absolute; display: none; background: var(--paper); border: 1px solid var(--paper-rule); border-radius: 16px; overflow: hidden; }
+  #tile svg { position: absolute; display: block; }
+  #pointer { position: absolute; left: 0; top: 0; width: 52px; height: 52px; display: none;
+    transform-origin: 7px 5px; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.35)); }
+  #fail-mark { position: absolute; left: 0; top: 0; width: 72px; height: 72px; display: none; opacity: 0; }
 
-  /* 第 3 镜：真实编辑器卡片 */
-  #editor-card {
-    position: absolute; left: 150px; top: 655px; width: 780px; height: 485px;
-    border-radius: 24px; overflow: hidden; background: #FFFFFF;
-    box-shadow: 0 40px 120px rgba(0,0,0,0.55);
+  /* 微信聊天 */
+  #wechat {
+    position: absolute; left: 60px; top: 430px; width: 960px; height: 1060px;
+    background: #EDEDED; border-radius: 20px; overflow: hidden; opacity: 0;
+    box-shadow: 0 30px 90px rgba(0,0,0,0.55);
   }
+  .wx-head { height: 104px; padding: 0 30px; display: flex; align-items: center; gap: 18px; background: #F7F7F7; border-bottom: 1px solid #DCDCDC; color: #111; }
+  .wx-back { width: 24px; height: 24px; border-left: 3px solid #111; border-bottom: 3px solid #111; transform: rotate(45deg); border-radius: 2px; opacity: 0.75; }
+  .wx-name { font-size: 36px; font-weight: 600; }
+  #chat-body { position: absolute; left: 0; right: 0; top: 104px; bottom: 0; }
+  .wx-row { position: absolute; display: flex; align-items: flex-start; gap: 16px; opacity: 0; }
+  .wx-row.me { right: 28px; flex-direction: row-reverse; }
+  .wx-row.teacher { left: 28px; }
+  .wx-avatar { flex: 0 0 auto; width: 64px; height: 64px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 700; color: #FFF; }
+  .wx-avatar.teacher { background: #4A6FA5; }
+  .wx-avatar.me { background: #7A828C; }
+  .wx-body { position: relative; max-width: 660px; }
+  .wx-bubble { position: relative; padding: 22px 26px; border-radius: 12px; font-size: 40px; line-height: 1.45; color: #111; }
+  .wx-bubble.teacher { background: #FFFFFF; }
+  .wx-bubble::before { content: ""; position: absolute; top: 24px; width: 0; height: 0; border-top: 10px solid transparent; border-bottom: 10px solid transparent; }
+  .wx-bubble.teacher::before { left: -10px; border-right: 11px solid #FFFFFF; }
+  .wx-file-card { display: flex; align-items: center; gap: 20px; padding: 22px 26px; border-radius: 12px; background: #FFFFFF; color: #111; min-width: 480px; }
+  #chat-pdf .wx-body::after {
+    content: ""; position: absolute; right: -10px; top: 34px; width: 0; height: 0;
+    border-top: 10px solid transparent; border-bottom: 10px solid transparent; border-left: 11px solid #FFFFFF;
+  }
+  .wx-file-icon { width: 54px; height: 70px; flex: 0 0 auto; }
+  .wx-file-name { font-size: 34px; font-weight: 500; }
+  .wx-file-meta { margin-top: 6px; font-size: 26px; color: #9AA0A6; }
+  .wx-typing { display: flex; align-items: center; gap: 12px; height: 84px; padding: 0 30px; }
+  .wx-typing i { width: 13px; height: 13px; border-radius: 50%; background: #9AA0A6; }
+  #chat-typing { left: 108px; top: 560px; }
+  #chat-msg2 { left: 108px; top: 560px; }
+  #chat-pdf { right: 108px; top: 300px; }
+
+  /* 平台失败 */
+  #pf-word { position: absolute; left: 0; right: 0; top: 700px; text-align: center; font-size: 220px; font-weight: 700; letter-spacing: -0.045em; line-height: 1.0; }
+  #pf-mark { position: absolute; left: 0; right: 0; top: 960px; display: flex; justify-content: center; align-items: center; gap: 24px; opacity: 0; }
+  #pf-mark .pf-label { position: relative; font-size: 72px; font-weight: 500; letter-spacing: -0.02em; color: var(--muted); }
+  #pf-mark svg { width: 76px; height: 76px; display: block; }
+  #pf-strike { position: absolute; left: 0; top: 50%; height: 8px; width: 100%; border-radius: 4px; background: var(--fail); transform-origin: 0 50%; }
+  #pf-doc { position: absolute; left: 120px; top: 1110px; width: 840px; height: 400px; background: var(--paper); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
+  #pf-doc-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+
+  /* 产品揭示 */
+  #hero-cam { position: absolute; inset: 0; transform-origin: 540px 860px; }
+  #hero-lockup { position: absolute; left: 120px; top: 760px; width: 840px; line-height: 0; opacity: 0; }
+  #hero-lockup svg { width: 840px; height: auto; display: block; }
+  #hero-rule { position: absolute; left: 50%; top: 1074px; width: 360px; height: 6px; border-radius: 3px; background: var(--silver); transform-origin: 50% 50%; opacity: 0; }
+  #hero-slogan { position: absolute; left: 0; right: 0; top: 1120px; text-align: center; font-size: 112px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.12; }
+
+  /* 编辑器 */
+  #editor-card { position: absolute; left: 60px; top: 540px; width: 960px; height: 800px; border: 1px solid var(--rule); border-radius: 16px; overflow: hidden; background: #FFFFFF; }
   #editor-zoom-stage { position: absolute; left: 0; top: 0; width: 1800px; height: 1120px; transform-origin: 0 0; }
   #editor-zoom-stage img { position: absolute; left: 0; top: 0; width: 1800px; height: 1120px; display: none; }
-  #editor-caret { position: absolute; width: 7px; border-radius: 3.5px; background: #A78BFA; display: none; }
-  .editor-morph-svg { position: absolute; left: 48px; top: 44px; display: none; pointer-events: none; }
-  #shot3-save-wrap { position: absolute; left: 0; right: 0; top: 1200px; display: none; justify-content: center; }
-  #shot3-save-pill {
-    display: inline-block; padding: 12px 28px; border-radius: 999px;
-    background: #14141B; border: 1px solid rgba(255,255,255,0.14);
-    font-family: "PromoMono", "PromoSansSC", monospace; font-size: 28px; font-weight: 500;
-    color: #E5E5EA; letter-spacing: 0.02em;
+  #editor-caret { position: absolute; width: 6px; border-radius: 3px; background: var(--paper-ink); display: none; }
+  #save-pill {
+    position: absolute; right: 28px; bottom: 26px; display: none; padding: 12px 26px; border-radius: 999px;
+    background: var(--page); border: 1px solid var(--rule); font-family: "PromoMono", monospace;
+    font-size: 26px; font-weight: 500; color: var(--ink);
   }
 
-  /* 第 4 镜小标签 */
-  #shot4-tag-wrap { position: absolute; left: 0; right: 0; top: 1338px; display: none; justify-content: center; }
-  #shot4-tag {
-    display: inline-block; padding: 10px 26px; border-radius: 999px;
-    background: #14141B; border: 1px solid rgba(255,255,255,0.12);
-    font-family: "PromoInter", "PromoSansSC", sans-serif; font-size: 28px; font-weight: 500;
-    color: #A1A1AA; letter-spacing: 0.01em;
+  /* 两种转换结果的对比 */
+  .cmp-title { position: relative; display: block; left: 90px; top: 400px; width: 900px; }
+  .cmp-flow { position: absolute; left: 90px; top: 660px; display: flex; align-items: center; gap: 16px; opacity: 0; }
+  .cmp-chip {
+    display: inline-flex; align-items: center; padding: 12px 20px; border-radius: 10px;
+    background: var(--surface); border: 1px solid var(--rule);
+    font-family: "PromoMono", "PromoSansSC", monospace; font-size: 30px; color: var(--ink); white-space: nowrap;
   }
+  .cmp-arrow { display: flex; align-items: center; gap: 10px; font-family: "PromoMono", monospace; font-size: 26px; color: var(--muted); }
+  .cmp-arrow .bar { width: 40px; height: 3px; background: var(--rule); border-radius: 2px; }
+  .cmp-doc {
+    position: absolute; left: 90px; top: 790px; width: 900px; height: 720px;
+    background: var(--paper); border-radius: 14px; overflow: hidden; opacity: 0;
+    box-shadow: 0 30px 90px rgba(0,0,0,0.5);
+  }
+  .cmp-doc-head { height: 64px; display: flex; align-items: center; padding: 0 28px; border-bottom: 1px solid var(--paper-rule); font-family: "PromoMono", monospace; font-size: 24px; color: #7A828C; }
+  .cmp-doc-body { position: absolute; left: 0; right: 0; top: 64px; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 40px; padding: 0 34px; }
+  .cmp-row { display: flex; align-items: center; gap: 24px; }
+  .cmp-row .num { flex: 0 0 auto; font-family: "Times New Roman", serif; font-size: 28px; color: #5A6672; }
+  .cmp-row img { display: block; }
+  .cmp-badge { position: absolute; left: 34px; bottom: 30px; display: flex; align-items: center; gap: 14px; opacity: 0; }
+  .cmp-badge svg { width: 44px; height: 44px; display: block; }
+  .cmp-badge span { font-size: 32px; font-weight: 600; }
+  .cmp-pointer { position: absolute; left: 0; top: 0; width: 52px; height: 52px; display: none; z-index: 6; transform-origin: 7px 5px; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.3)); }
+  .cmp-mark { position: absolute; left: 0; top: 0; width: 84px; height: 84px; display: none; z-index: 7; }
 
-  /* 第 5 镜：平台推切 */
-  #shot5-cam { position: absolute; inset: 0; transform-origin: 540px 920px; }
-  #shot5-word {
-    position: absolute; left: 0; right: 0; top: 530px; text-align: center;
-    font-family: "PromoInter", sans-serif; font-weight: 750; font-size: 168px;
-    letter-spacing: -0.03em; font-feature-settings: "ss01" 1, "cv11" 1;
-    line-height: 1.1; color: #F5F5F7;
-  }
-  #shot5-doc {
-    position: absolute; left: 360px; top: 825px; width: 360px; height: 490px;
-    border-radius: 18px; overflow: hidden; background: #FFFFFF;
-    box-shadow: 0 40px 120px rgba(0,0,0,0.55);
-  }
-  #shot5-doc-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  /* 三个平台 */
+  #ok-list { position: absolute; left: 50%; top: 700px; display: flex; flex-direction: column; align-items: center; gap: 44px; opacity: 0; transform-origin: 50% 50%; }
+  .ok-item { display: flex; align-items: center; gap: 26px; font-size: 104px; font-weight: 700; letter-spacing: -0.03em; }
+  .ok-item svg { width: 62px; height: 62px; display: block; }
 
-  /* 第 6 镜：收束 */
-  #shot6-cam { position: absolute; inset: 0; transform-origin: 540px 880px; }
-  #shot6-formula { position: absolute; left: 160px; top: 740px; width: 760px; height: 147px; }
-  #shot6-formula svg { width: 100%; height: 100%; display: block; overflow: visible; }
-  .en-brand {
-    font-family: "PromoInter", sans-serif; font-weight: 700;
-    letter-spacing: -0.03em; font-feature-settings: "ss01" 1, "cv11" 1;
-    line-height: 1.08; color: #F5F5F7;
-  }
-  #fade-black { background: #000; opacity: 0; }
+  /* 收束 */
+  #o-formula { position: absolute; left: 140px; top: 560px; width: 800px; }
+  #o-formula svg { width: 100%; height: auto; display: block; overflow: visible; }
+  #o-lockup { position: absolute; left: 140px; top: 720px; width: 800px; line-height: 0; opacity: 0; }
+  #o-lockup svg { width: 800px; height: auto; display: block; }
+  #o-slogan { position: absolute; left: 0; right: 0; top: 986px; text-align: center; font-size: 108px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.16; }
+  #o-sub { position: absolute; left: 0; right: 0; top: 1170px; text-align: center; font-size: 32px; color: var(--muted); opacity: 0; }
+  #o-note { position: absolute; left: 0; right: 0; top: 1230px; text-align: center; font-size: 24px; color: var(--muted); opacity: 0; }
+
+  #grain { opacity: 0.02; }
+  #fade { background: var(--page); opacity: 0; }
   #safe-overlay { display: none; }
-  #safe-overlay .sz-band { position: absolute; }
-  #safe-overlay .sz-tag {
-    position: absolute; font-family: "PromoMono", monospace; font-size: 20px; font-weight: 600;
-    color: #F5F5F7; padding: 5px 12px; border-radius: 6px; letter-spacing: 0.02em;
-  }
+  #safe-overlay .sz-band { position: absolute; border: 2px dashed var(--fail); }
+  #safe-overlay .sz-tag { position: absolute; font-family: "PromoMono", monospace; font-size: 20px; color: var(--page); background: var(--fail); padding: 4px 10px; border-radius: 4px; }
 </style>
 </head>
 <body>
 <div id="viewport">
-  <div class="layer stage-bg"></div>
-
-  <!-- 纸面场景：第 1、3、5 镜（0～3.5 s，6～8 s，11～14 s） -->
   <section class="scene" id="scene-paper">
-    <div class="layer" id="paper-stage">
-      <div id="persp"><div id="rig"><div id="paper-wrap"></div></div></div>
-      <div class="layer" id="light"></div>
-      <div class="layer" id="warm"></div>
-      <div class="layer" id="dim"></div>
+    <div id="paper-panel">
+      <div id="paper-rig"><div id="paper-wrap"></div></div>
+      <div id="paper-shade"></div>
+      <div id="paper-dim"></div>
+      <div id="paper-fade-top"></div>
+      <div id="paper-fade-bottom"></div>
     </div>
-    <div class="layer" id="scrim"></div>
     <div id="sel-box"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-    <div class="tile-shadow" id="tile-shadow-ambient"></div>
-    <div class="tile-shadow" id="tile-shadow-core"></div>
     <div id="tile"></div>
-    <div id="ribbon-card">
-      <div class="ribbon-header"><span class="ribbon-tab">mathtype-rs</span><span class="ribbon-source">WPS 加载项</span></div>
-      <div class="ribbon-svg-wrap" id="ribbon-svg-host"></div>
+    <div id="pointer">
+      <svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
+        <path d="M7 4 L7 28 L13.6 22.2 L18.2 31.5 L22.2 29.6 L17.6 20.4 L26 20.4 Z" fill="#FFFFFF" stroke="#032550" stroke-width="2" stroke-linejoin="round"/>
+      </svg>
     </div>
-    <svg class="ui-pointer" id="pointer" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
-      <path d="M7 4 L7 28 L13.6 22.2 L18.2 31.5 L22.2 29.6 L17.6 20.4 L26 20.4 Z" fill="#FFFFFF" stroke="#18181F" stroke-width="2" stroke-linejoin="round"/>
-    </svg>
+    <div id="fail-mark">
+      <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="32" cy="32" r="28" fill="#F08A82"/>
+        <path d="M22 22 L42 42 M42 22 L22 42" stroke="#0B1220" stroke-width="7" stroke-linecap="round"/>
+      </svg>
+    </div>
   </section>
 
-  <!-- 英雄产品与核心亮点场景：第 2 镜（4～7 s） -->
-  <section class="scene" id="scene-hero">
-    <div id="hero-cam">
-      <div class="title" id="hero-brand" style="top:298px;display:block"><div class="mask-line en-brand" style="font-size:112px"></div></div>
-      <div id="hero-rule"></div>
-      <div class="title" id="hero-sub" style="top:468px;display:block"><div class="mask-line h-sub" style="font-size:42px;color:#A1A1AA"></div></div>
-      <div id="hero-cards">
-        <div class="hero-card" id="hc-1">
-          <div class="hc-idx">01</div>
-          <div class="hc-body">
-            <div class="hc-head"><div class="hc-title">点一下 直接改公式</div></div>
-            <div class="hc-desc">自带独立编辑器 &nbsp;WPS 和 Linux 都能用</div>
+  <section class="scene" id="scene-chat">
+    <div id="wechat">
+      <div class="wx-head"><span class="wx-back"></span><span class="wx-name">导师</span></div>
+      <div id="chat-body">
+        <div class="wx-row me" id="chat-pdf">
+          <div class="wx-avatar me">我</div>
+          <div class="wx-body">
+            <div class="wx-file-card">
+              <svg class="wx-file-icon" viewBox="0 0 34 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M5 2H21L29 10V42H5Z" stroke="#111" stroke-width="2" stroke-linejoin="round"/>
+                <path d="M21 2V10H29" stroke="#111" stroke-width="2" stroke-linejoin="round"/>
+                <path d="M10 24H24M10 30H22" stroke="#111" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              <div><div class="wx-file-name">论文初稿.pdf</div><div class="wx-file-meta">2.4 MB</div></div>
+            </div>
           </div>
         </div>
-        <div class="hero-card featured" id="hc-2">
-          <div class="hc-idx">02</div>
-          <div class="hc-body">
-            <div class="hc-head">
-              <div class="hc-title">LaTeX 直转 Word</div>
-              <span class="hc-badge">不用先转 PDF</span>
-            </div>
-            <div class="hc-flow">
-              <span class="flow-chip flow-tex">main.tex</span>
-              <div class="flow-mid">
-                <span class="flow-pdf-skip">PDF<span class="flow-pdf-strike" id="flow-pdf-strike"></span></span>
-                <div class="flow-track">
-                  <div class="flow-line" id="flow-line"></div>
-                  <svg class="flow-chev" id="flow-chev" viewBox="0 0 14 14" xmlns="http://www.w3.org/2000/svg"><path d="M3 2 L10 7 L3 12" fill="none" stroke="#A78BFA" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </div>
-              </div>
-              <span class="flow-chip flow-docx">论文.docx</span>
-            </div>
-            <div class="hc-desc">公式为可编辑 MathType &nbsp;编号引用全保留</div>
-          </div>
+        <div class="wx-row teacher" id="chat-typing">
+          <div class="wx-avatar teacher">师</div>
+          <div class="wx-body"><div class="wx-bubble teacher wx-typing"><i></i><i></i><i></i></div></div>
         </div>
-        <div class="hero-card" id="hc-3">
-          <div class="hc-idx">03</div>
-          <div class="hc-body">
-            <div class="hc-head"><div class="hc-title">原样写回 MathType</div></div>
-            <div class="hc-desc">编号引用不乱 &nbsp;发回去对方照样能改</div>
-          </div>
+        <div class="wx-row teacher" id="chat-msg2">
+          <div class="wx-avatar teacher">师</div>
+          <div class="wx-body"><div class="wx-bubble teacher">发 Word 给我，公式要 MathType 格式。</div></div>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- 编辑器场景：第 4 镜（8～11 s） -->
+  <section class="scene" id="scene-fail">
+    <div id="pf-word"></div>
+    <div id="pf-mark">
+      <span class="pf-label">MathType<span id="pf-strike"></span></span>
+      <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="32" cy="32" r="28" fill="none" stroke="#F08A82" stroke-width="5"/>
+        <path d="M22 22 L42 42 M42 22 L22 42" stroke="#F08A82" stroke-width="6" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div id="pf-doc"><div id="pf-doc-inner"></div></div>
+  </section>
+
+  <section class="scene" id="scene-hero">
+    <div id="hero-cam">
+      <div id="hero-lockup"></div>
+      <div id="hero-rule"></div>
+      <div class="title" id="hero-slogan"><div class="mask-line h-main" style="font-size:112px"></div></div>
+    </div>
+  </section>
+
   <section class="scene" id="scene-editor">
     <div id="editor-card">
       <div id="editor-zoom-stage">
-        <img id="edit-img-1" src="assets/editor/edit-01-window.png" alt="">
-        <img id="edit-img-2" src="assets/editor/edit-02-window.png" alt="">
-        <img id="edit-img-3" src="assets/editor/edit-03-window.png" alt="">
-        <img id="edit-img-4" src="assets/editor/edit-04-window.png" alt="">
-        <img id="edit-img-5" src="assets/editor/edit-05-window.png" alt="">
+        <img id="edit-img-1" src="assets/editor-euler/edit-01-window.png" alt="">
+        <img id="edit-img-2" src="assets/editor-euler/edit-02-window.png" alt="">
+        <img id="edit-img-3" src="assets/editor-euler/edit-03-window.png" alt="">
+        <img id="edit-img-4" src="assets/editor-euler/edit-04-window.png" alt="">
+        <img id="edit-img-5" src="assets/editor-euler/edit-05-window.png" alt="">
         <div id="editor-caret"></div>
       </div>
-      <div class="editor-morph-svg" id="editor-svg-before"></div>
-      <div class="editor-morph-svg" id="editor-svg-after"></div>
+      <div id="save-pill">Ctrl + S &nbsp;已保存</div>
     </div>
-    <div id="shot3-save-wrap"><span id="shot3-save-pill">Ctrl + S &nbsp;已保存</span></div>
   </section>
 
-  <!-- 平台场景：第 5 镜（14～16 s） -->
+  <section class="scene" id="scene-pandoc">
+    <div class="title cmp-title" id="pandoc-title"><div class="mask-line h-main" style="font-size:76px"></div></div>
+    <div class="cmp-flow">
+      <span class="cmp-chip">main.tex</span>
+      <span class="cmp-arrow"><span class="bar"></span>pandoc</span>
+      <span class="cmp-chip">论文.docx</span>
+    </div>
+    <div class="cmp-pointer" id="pandoc-pointer"><svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg"><path d="M7 4 L7 28 L13.6 22.2 L18.2 31.5 L22.2 29.6 L17.6 20.4 L26 20.4 Z" fill="#FFFFFF" stroke="#032550" stroke-width="2" stroke-linejoin="round"/></svg></div>
+    <div class="cmp-mark" id="pandoc-mark"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#F08A82"/><path d="M22 22 L42 42 M42 22 L22 42" stroke="#0B1220" stroke-width="7" stroke-linecap="round"/></svg></div>
+    <div class="cmp-doc" id="pandoc-doc">
+      <div class="cmp-doc-head">论文.docx</div>
+      <div class="cmp-doc-body" id="pandoc-body"></div>
+      <div class="cmp-badge" id="pandoc-badge">
+        <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="none" stroke="#F08A82" stroke-width="5"/><path d="M22 22 L42 42 M42 22 L22 42" stroke="#F08A82" stroke-width="6" stroke-linecap="round"/></svg>
+        <span style="color:#F08A82">Word 自带公式</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" id="scene-mtrs">
+    <div class="title cmp-title" id="mtrs-title"><div class="mask-line h-main" style="font-size:76px"></div></div>
+    <div class="cmp-flow" id="mtrs-flow">
+      <span class="cmp-chip">main.tex</span>
+      <span class="cmp-arrow"><span class="bar"></span>mathtype-rs</span>
+      <span class="cmp-chip">论文.docx</span>
+    </div>
+    <div class="cmp-pointer" id="mtrs-pointer"><svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg"><path d="M7 4 L7 28 L13.6 22.2 L18.2 31.5 L22.2 29.6 L17.6 20.4 L26 20.4 Z" fill="#FFFFFF" stroke="#032550" stroke-width="2" stroke-linejoin="round"/></svg></div>
+    <div class="cmp-mark" id="mtrs-mark"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#6FBF8E"/><path d="M20 33 L29 42 L45 24" stroke="#0B1220" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="cmp-doc" id="mtrs-doc">
+      <div class="cmp-doc-head">论文.docx</div>
+      <div class="cmp-doc-body" id="mtrs-body"></div>
+      <div class="cmp-badge" id="mtrs-badge">
+        <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="none" stroke="#6FBF8E" stroke-width="5"/><path d="M20 33 L29 42 L45 24" stroke="#6FBF8E" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span style="color:#6FBF8E">MathType 对象</span>
+      </div>
+    </div>
+  </section>
+
   <section class="scene" id="scene-platform">
-    <div id="shot5-cam">
-      <div id="shot5-word"></div>
-      <div id="shot5-doc"><div id="shot5-doc-inner"></div></div>
-    </div>
+    <div id="ok-list"></div>
   </section>
 
-  <!-- 收束场景：第 6 镜（16～20 s） -->
   <section class="scene" id="scene-outro">
-    <div id="shot6-cam">
-      <div id="shot6-formula"></div>
-      <div class="title" id="shot6-brand" style="top:955px;display:block"><div class="mask-line en-brand" style="font-size:112px"></div></div>
-      <div class="title" id="shot6-sub" style="top:1090px;display:block"><div class="mask-line h-sub" style="font-size:44px;color:#8E8E93"></div></div>
-      <div class="title" id="shot6-slogan" style="top:1100px;display:block"><div class="mask-line h-zh" style="font-size:108px"></div></div>
-    </div>
+    <div id="o-formula"></div>
+    <div id="o-lockup"></div>
+    <div class="title" id="o-slogan"><div class="mask-line h-main" style="font-size:108px"></div></div>
+    <div id="o-sub">开源免费 · Windows · Linux · WPS · LibreOffice</div>
+    <div id="o-note">独立实现，与 MathType 厂商无关联</div>
   </section>
 
-  <!-- 文字层 -->
-  <div class="title" id="t1a" style="top:318px"><div class="mask-line h-mixed" style="font-size:108px"></div></div>
-  <div class="title" id="t1b" style="top:470px"><div class="mask-line h-sub" style="font-size:64px"></div></div>
-  <div class="title" id="t-cant" style="top:318px"><div class="mask-line h-black" style="font-size:160px"></div></div>
-  <div class="title" id="t-can" style="top:318px"><div class="mask-line h-black" style="font-size:160px"></div></div>
-  <div id="t-can-underline"></div>
-  <div class="title" id="t3a" style="top:308px"><div class="mask-line h-zh" style="font-size:104px"></div></div>
-  <div class="title" id="t4a" style="top:308px"><div class="mask-line h-zh" style="font-size:124px"></div></div>
-  <div id="shot4-tag-wrap"><span id="shot4-tag">MathType 原生格式 &nbsp;编号未变</span></div>
-  <div class="title" id="t4b" style="top:1418px"><div class="mask-line h-sub" style="font-size:56px"></div></div>
-  <div class="title" id="t5sub" style="top:1418px"><div class="mask-line h-sub" style="font-size:44px;color:#8E8E93"></div></div>
+  <div class="title" id="t1" style="left:0;right:0;top:1300px"><div class="mask-line h-main" style="font-size:150px"></div></div>
 
-  <div class="layer stage-grain" id="grain"></div>
-  <div class="layer" id="fade-black"></div>
+  <div class="layer" id="grain"></div>
+  <div class="layer" id="fade"></div>
   <div class="layer" id="safe-overlay">
-    <div class="sz-band" style="left:0;right:0;top:0;height:250px;background:rgba(255,59,48,0.14);border-bottom:3px dashed #FF3B30"></div>
-    <div class="sz-tag" style="left:28px;top:266px;background:rgba(200,40,32,0.88)">SAFE TOP y = 250 px</div>
-    <div class="sz-band" style="left:0;right:0;top:960px;border-top:2px dotted #FFD60A"></div>
-    <div class="sz-tag" style="left:28px;top:976px;background:rgba(82,66,180,0.88)">HALF SCREEN y = 960 px</div>
-    <div class="sz-band" style="left:940px;top:960px;right:0;bottom:0;background:rgba(255,59,48,0.14);border-left:3px dashed #FF3B30"></div>
-    <div class="sz-tag" style="left:708px;top:1022px;background:rgba(200,40,32,0.88)">MAX x = 940 px</div>
-    <div class="sz-band" style="left:0;right:0;top:1536px;bottom:0;background:rgba(255,59,48,0.14);border-top:3px dashed #FF3B30"></div>
-    <div class="sz-tag" style="left:28px;top:1482px;background:rgba(200,40,32,0.88)">SAFE BOTTOM y = 1536 px</div>
+    <div class="sz-band" style="left:0;right:0;top:0;height:250px"></div>
+    <div class="sz-tag" style="left:20px;top:258px">SAFE TOP y = 250 px</div>
+    <div class="sz-band" style="left:0;right:0;bottom:0;height:384px"></div>
+    <div class="sz-tag" style="left:20px;bottom:396px">SAFE BOTTOM y = 1536 px</div>
+    <div class="sz-band" style="left:940px;top:960px;right:0;bottom:384px"></div>
+    <div class="sz-tag" style="right:20px;top:968px">MAX x = 940 px</div>
   </div>
 </div>
 
@@ -352,7 +324,6 @@
 (function () {
   "use strict";
 
-  // ---------- 基础工具 ----------
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
   function lerp(a, b, k) { return a + (b - a) * k; }
   function invLerp(a, b, v) { if (b === a) return v >= b ? 1 : 0; return clamp((v - a) / (b - a), 0, 1); }
@@ -378,26 +349,30 @@
       return sy(u);
     };
   }
-  // 需求单第四节的缓动
   var easeEnter = bezier(0.16, 1, 0.3, 1);
   var easeExit = bezier(0.7, 0, 0.84, 0);
   var easeCamera = bezier(0.65, 0, 0.35, 1);
   function seg(t, a, b, ease) { return (ease || easeCamera)(invLerp(a, b, t)); }
   function show(el, on) { el.style.display = on ? "block" : "none"; }
 
-  var ACCENT = "#A78BFA";
-
-  // ---------- 文字遮罩显现（与第一版一致：升起、去模糊、逐字错开 45 ms） ----------
-  function buildGlyphs(line, text) {
-    line.innerHTML = "";
+  function buildGlyphs(container, text, spec) {
+    container.innerHTML = "";
     var spans = [];
-    var parts = text.match(/[A-Za-z0-9]+|\s|./g);
-    parts.forEach(function (p) {
-      var s = document.createElement("span");
-      s.className = "mask-glyph";
-      s.textContent = p;
-      line.appendChild(s);
-      spans.push(s);
+    text.split("\n").forEach(function (line) {
+      var row = document.createElement("div");
+      row.className = "mask-line";
+      row.style.fontSize = spec.size + "px";
+      row.style.lineHeight = spec.lineHeight || 1.1;
+      if (spec.center) row.style.justifyContent = "center";
+      var parts = line.match(/[A-Za-z0-9]+|\s|./g) || [];
+      parts.forEach(function (p) {
+        var s = document.createElement("span");
+        s.className = "mask-glyph";
+        s.textContent = p;
+        row.appendChild(s);
+        spans.push(s);
+      });
+      container.appendChild(row);
     });
     return spans;
   }
@@ -407,8 +382,8 @@
       var e = endS - (n - 1 - i) * staggerS;
       var p = easeEnter(invLerp(e - durS, e, t));
       spans[i].style.opacity = p.toFixed(4);
-      spans[i].style.transform = "translate3d(0," + ((1 - p) * 1.05).toFixed(4) + "em,0)";
-      var b = (1 - p) * 8;
+      spans[i].style.transform = "translate3d(0," + ((1 - p) * 1.02).toFixed(4) + "em,0)";
+      var b = (1 - p) * 7;
       spans[i].style.filter = b > 0.03 ? "blur(" + b.toFixed(2) + "px)" : "none";
     }
   }
@@ -421,99 +396,81 @@
   function resetBlock(el) { el.style.opacity = "1"; el.style.transform = "none"; el.style.filter = "none"; }
 
   var titles = {
-    t1a: { el: document.getElementById("t1a"), text: "MathType 公式" },
-    t1b: { el: document.getElementById("t1b"), text: "在 WPS 和 Linux 上" },
-    tcant: { el: document.getElementById("t-cant"), text: "改不了" },
-    tcan: { el: document.getElementById("t-can"), text: "能改了" },
-    herobrand: { el: document.getElementById("hero-brand"), text: "mathtype-rs" },
-    herosub: { el: document.getElementById("hero-sub"), text: "开源免费  论文公式工具" },
-    t3a: { el: document.getElementById("t3a"), text: "独立编辑器 直接改" },
-    t4a: { el: document.getElementById("t4a"), text: "原样写回" },
-    t4b: { el: document.getElementById("t4b"), text: "发回去 对方照样能改" },
-    t5sub: { el: document.getElementById("t5sub"), text: "同一份论文文档" },
-    s6brand: { el: document.getElementById("shot6-brand"), text: "mathtype-rs" },
-    s6sub: { el: document.getElementById("shot6-sub"), text: "开源免费" },
-    s6slogan: { el: document.getElementById("shot6-slogan"), text: "公式在哪 都能改" }
+    t1: { el: document.getElementById("t1"), text: "没反应", size: 150, center: true },
+    heroslogan: { el: document.getElementById("hero-slogan"), text: "公式照样改", size: 112, center: true },
+    pandocTitle: { el: document.getElementById("pandoc-title"), text: "别人转的\n是 Word 自带公式", size: 76, lineHeight: 1.22 },
+    mtrsTitle: { el: document.getElementById("mtrs-title"), text: "我们转的\n是 MathType 对象", size: 76, lineHeight: 1.22 },
+    oslogan: { el: document.getElementById("o-slogan"), text: "公式在哪 都能改", size: 108, center: true }
   };
   Object.keys(titles).forEach(function (k) {
-    titles[k].spans = buildGlyphs(titles[k].el.querySelector(".mask-line"), titles[k].text);
+    titles[k].spans = buildGlyphs(titles[k].el, titles[k].text, titles[k]);
   });
 
-  // ---------- 元素 ----------
-  var scenePaper = document.getElementById("scene-paper");
-  var sceneHero = document.getElementById("scene-hero");
-  var sceneEditor = document.getElementById("scene-editor");
-  var scenePlatform = document.getElementById("scene-platform");
-  var sceneOutro = document.getElementById("scene-outro");
-  var persp = document.getElementById("persp");
-  var rig = document.getElementById("rig");
-  var paperWrap = document.getElementById("paper-wrap");
-  var light = document.getElementById("light");
-  var warm = document.getElementById("warm");
-  var dim = document.getElementById("dim");
-  var selBox = document.getElementById("sel-box");
-  var shadowAmbient = document.getElementById("tile-shadow-ambient");
-  var shadowCore = document.getElementById("tile-shadow-core");
-  var tile = document.getElementById("tile");
-  var ribbonCard = document.getElementById("ribbon-card");
-  var ribbonSvgHost = document.getElementById("ribbon-svg-host");
-  var heroCam = document.getElementById("hero-cam");
-  var heroRule = document.getElementById("hero-rule");
-  var heroCards = [document.getElementById("hc-1"), document.getElementById("hc-2"), document.getElementById("hc-3")];
-  var flowPdfStrike = document.getElementById("flow-pdf-strike");
-  var flowLine = document.getElementById("flow-line");
-  var flowChev = document.getElementById("flow-chev");
-  var pointer = document.getElementById("pointer");
-  var tCanUnderline = document.getElementById("t-can-underline");
-  var editorCard = document.getElementById("editor-card");
-  var editorZoomStage = document.getElementById("editor-zoom-stage");
-  var editorImgs = [1, 2, 3, 4, 5].map(function (i) { return document.getElementById("edit-img-" + i); });
-  var editorCaret = document.getElementById("editor-caret");
-  var editorSvgBeforeWrap = document.getElementById("editor-svg-before");
-  var editorSvgAfterWrap = document.getElementById("editor-svg-after");
-  var shot3SaveWrap = document.getElementById("shot3-save-wrap");
-  var shot4TagWrap = document.getElementById("shot4-tag-wrap");
-  var shot5Cam = document.getElementById("shot5-cam");
-  var shot5Word = document.getElementById("shot5-word");
-  var shot5Doc = document.getElementById("shot5-doc");
-  var shot5DocInner = document.getElementById("shot5-doc-inner");
-  var shot6Cam = document.getElementById("shot6-cam");
-  var shot6Formula = document.getElementById("shot6-formula");
-  var fadeBlack = document.getElementById("fade-black");
-  var safeOverlay = document.getElementById("safe-overlay");
+  var $ = function (id) { return document.getElementById(id); };
+  var scenePaper = $("scene-paper"), sceneChat = $("scene-chat"), sceneFail = $("scene-fail");
+  var sceneHero = $("scene-hero"), sceneEditor = $("scene-editor"), scenePandoc = $("scene-pandoc");
+  var sceneMtrs = $("scene-mtrs"), scenePlatform = $("scene-platform"), sceneOutro = $("scene-outro");
+  var paperPanel = $("paper-panel"), paperRig = $("paper-rig"), paperWrap = $("paper-wrap");
+  var paperShade = $("paper-shade"), paperDim = $("paper-dim"), selBox = $("sel-box");
+  var tile = $("tile"), pointer = $("pointer"), failMark = $("fail-mark");
+  var wechat = $("wechat"), chatPdf = $("chat-pdf"), chatTyping = $("chat-typing"), chatMsg2 = $("chat-msg2");
+  var pfWord = $("pf-word"), pfMark = $("pf-mark"), pfStrike = $("pf-strike"), pfDoc = $("pf-doc"), pfDocInner = $("pf-doc-inner");
+  var heroCam = $("hero-cam"), heroLockup = $("hero-lockup"), heroRule = $("hero-rule");
+  var editorCard = $("editor-card"), editorZoomStage = $("editor-zoom-stage");
+  var editorImgs = [1, 2, 3, 4, 5].map(function (i) { return $("edit-img-" + i); });
+  var editorCaret = $("editor-caret"), savePill = $("save-pill");
+  var pandocDoc = $("pandoc-doc"), pandocBadge = $("pandoc-badge"), pandocFlow = document.querySelector("#scene-pandoc .cmp-flow");
+  var pandocPointer = $("pandoc-pointer"), pandocMark = $("pandoc-mark");
+  var mtrsDoc = $("mtrs-doc"), mtrsBadge = $("mtrs-badge"), mtrsFlow = $("mtrs-flow");
+  var mtrsPointer = $("mtrs-pointer"), mtrsMark = $("mtrs-mark");
+  var okList = $("ok-list"), oFormula = $("o-formula"), oLockup = $("o-lockup");
+  var fadeEl = $("fade"), safeOverlay = $("safe-overlay");
 
-  var PAPER_ZOOM = 5;
-  var geo = null;        // 运行时测量的页面坐标
-  var editMeta = null;   // 编辑器光标与包围盒元数据
-  var shot6Paths = [];   // 收束镜描边路径清单
-  var svgBefore = null, svgAfter = null, slotEl = null, slotRecess = null, numberEl = null, xrefEl = null, editBtn = null;
+  var DURATION = 33.0;
+  var geo = null, editMeta = null, outroPaths = [];
+  var svgBefore = null, svgAfter = null, slotEl = null, slotRecess = null, numberEl = null, xrefEl = null;
+  var tileBefore = null, tileAfter = null;
 
-  // ---------- 素材加载 ----------
   function fetchText(url) { return fetch(url).then(function (r) { if (!r.ok) throw new Error(url); return r.text(); }); }
   function parseSvg(markup) { return new DOMParser().parseFromString(markup, "image/svg+xml").documentElement; }
-
-  // 公式 SVG 是字形轮廓路径，统一按点数缩放：每 pt 对应多少 CSS px 由调用方给出。
-  function sizeSvg(svg, pxPerPt) {
+  function sizeSvg(svg, pxPerUnit) {
     var vb = svg.getAttribute("viewBox").split(/\s+/).map(Number);
-    svg.setAttribute("width", (vb[2] * pxPerPt).toFixed(3));
-    svg.setAttribute("height", (vb[3] * pxPerPt).toFixed(3));
+    svg.setAttribute("width", (vb[2] * pxPerUnit).toFixed(3));
+    svg.setAttribute("height", (vb[3] * pxPerUnit).toFixed(3));
     svg.style.overflow = "visible";
-    return { w: vb[2] * pxPerPt, h: vb[3] * pxPerPt };
+    return { w: vb[2] * pxPerUnit, h: vb[3] * pxPerUnit };
   }
   function inkSvg(svg, color) {
     svg.querySelectorAll("path, rect").forEach(function (p) { p.setAttribute("fill", color); });
   }
+  function addFormulaRow(body, src, number, maxW, maxH) {
+    var row = document.createElement("div");
+    row.className = "cmp-row";
+    var num = document.createElement("span");
+    num.className = "num";
+    num.textContent = number;
+    var img = new Image();
+    img.alt = "";
+    img.onload = function () {
+      var k = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
+      img.style.width = (img.naturalWidth * k).toFixed(2) + "px";
+      img.style.height = (img.naturalHeight * k).toFixed(2) + "px";
+    };
+    img.src = src;
+    row.appendChild(num);
+    row.appendChild(img);
+    body.appendChild(row);
+  }
 
   function loadAssets() {
     return Promise.all([
-      fetchText("assets/thesis/thesis-page.html"),
-      fetchText("assets/formulas/eq31-before.svg"),
-      fetchText("assets/formulas/eq31-after.svg"),
-      fetchText("assets/ui/ribbon-edit-group.svg"),
-      fetchText("assets/editor/edit-meta.json")
+      fetchText("assets/thesis/thesis-page-euler.html"),
+      fetchText("assets/formulas-euler/eq31-before.svg"),
+      fetchText("assets/formulas-euler/eq31-after.svg"),
+      fetchText("assets/editor-euler/edit-meta.json"),
+      fetchText("/brand/lockup-dark.svg")
     ]).then(function (res) {
-      editMeta = JSON.parse(res[4]);
-      // 论文页：取原页面的样式与 #page，去掉作用于 html、body 的规则，图片路径改到素材目录。
+      editMeta = JSON.parse(res[3]);
       var doc = new DOMParser().parseFromString(res[0], "text/html");
       var css = doc.querySelector("style").textContent.replace(/html,\s*body\s*\{[^}]*\}/, "");
       var style = document.createElement("style");
@@ -525,8 +482,6 @@
       });
       paperWrap.appendChild(document.importNode(page, true));
 
-      // 公式 (3.1) 的预览图换成同源的矢量轮廓（mathtype-rs 排版的同一条公式），
-      // 宽度按嵌入对象尺寸 133.6 pt，修改后的公式按同一比例变宽。
       var row = paperWrap.querySelector('[data-eq="3.1"]');
       var img = row.querySelector("img");
       slotEl = document.createElement("div");
@@ -534,76 +489,66 @@
       slotEl.style.cssText = "position:absolute;left:calc(4156 * var(--twip));top:50%;transform:translate(-50%,-50%);line-height:0";
       slotRecess = document.createElement("div");
       slotRecess.id = "slot-recess";
-      slotRecess.style.cssText = "position:absolute;inset:-3px -6px;background:rgba(14,14,22,0.045);border:1.2px dashed rgba(120,120,132,0.42);border-radius:3px;opacity:0;pointer-events:none";
+      slotRecess.style.cssText = "position:absolute;inset:-3px -6px;background:rgba(3,37,80,0.05);border:1px dashed rgba(90,102,114,0.45);border-radius:3px;opacity:0;pointer-events:none";
       svgBefore = parseSvg(res[1]);
       svgAfter = parseSvg(res[2]);
-      var ptPx = 96 / 72;
-      var beforeVbW = Number(svgBefore.getAttribute("viewBox").split(/\s+/)[2]);
-      var unit = (133.6 * ptPx) / beforeVbW;          // 页面坐标里每个 SVG 单位的 px（zoom 前）
+      var unit = (12 / 24) * (96 / 72);
       sizeSvg(svgBefore, unit);
       sizeSvg(svgAfter, unit);
-      inkSvg(svgBefore, "#000000");
-      inkSvg(svgAfter, "#000000");
+      inkSvg(svgBefore, "#032550");
+      inkSvg(svgAfter, "#032550");
       slotEl.appendChild(slotRecess);
       slotEl.appendChild(svgBefore);
       slotEl.appendChild(svgAfter);
       row.replaceChild(slotEl, img);
       numberEl = row.querySelector(".number");
       xrefEl = paperWrap.querySelector('[data-anim="xref"]');
-      if (xrefEl) {
-        xrefEl.style.borderRadius = "3px";
-        xrefEl.style.padding = "0 3px";
-      }
-      if (numberEl) {
-        numberEl.style.borderRadius = "3px";
-        numberEl.style.padding = "0 3px";
-      }
+      if (xrefEl) { xrefEl.style.borderRadius = "3px"; xrefEl.style.padding = "0 3px"; }
+      if (numberEl) { numberEl.style.borderRadius = "3px"; numberEl.style.padding = "0 3px"; }
 
-      var ribbonSvg = parseSvg(res[3]);
-      ribbonSvgHost.appendChild(ribbonSvg);
-      editBtn = ribbonSvgHost.querySelector('.ribbon-button[data-id="edit_equation"]');
+      tileBefore = svgBefore.cloneNode(true);
+      tileAfter = svgAfter.cloneNode(true);
+      tile.appendChild(tileBefore);
+      tile.appendChild(tileAfter);
+      inkSvg(tileBefore, "#032550");
+      inkSvg(tileAfter, "#032550");
 
-      // 浮起的公式块里各放一份同样的公式，颜色单独控制。
-      tile.appendChild(svgBefore.cloneNode(true));
-      tile.appendChild(svgAfter.cloneNode(true));
-      tile.children[0].id = "tile-before";
-      tile.children[1].id = "tile-after";
-
-      // 第 3 镜过渡卡片用的前后公式 SVG（684 px 宽，与悬浮卡片一致）。
-      var morphBef = parseSvg(res[1]);
-      var morphAft = parseSvg(res[2]);
-      var vbBef = morphBef.getAttribute("viewBox").split(/\s+/).map(Number);
-      var vbAft = morphAft.getAttribute("viewBox").split(/\s+/).map(Number);
-      morphBef.setAttribute("width", "684");
-      morphBef.setAttribute("height", (684 * vbBef[3] / vbBef[2]).toFixed(2));
-      morphAft.setAttribute("width", "684");
-      morphAft.setAttribute("height", (684 * vbAft[3] / vbAft[2]).toFixed(2));
-      inkSvg(morphBef, "#000000");
-      inkSvg(morphAft, "#000000");
-      editorSvgBeforeWrap.appendChild(morphBef);
-      editorSvgAfterWrap.appendChild(morphAft);
-
-      // 第 5 镜缩略论文卡：克隆论文页（显示修改后公式），缩放到 360 px 宽。
       var pageClone = paperWrap.querySelector(".page").cloneNode(true);
       var cloneSvgs = pageClone.querySelectorAll("#eq-slot svg");
       if (cloneSvgs.length >= 2) {
-        cloneSvgs[0].style.display = "none";
-        cloneSvgs[1].style.display = "block";
+        cloneSvgs[0].style.display = "block";
+        cloneSvgs[1].style.display = "none";
       }
       var cloneRecess = pageClone.querySelector("#slot-recess");
       if (cloneRecess) cloneRecess.style.display = "none";
-      shot5DocInner.appendChild(pageClone);
-      shot5DocInner.style.transform = "scale(" + (360 / 793.733).toFixed(6) + ")";
+      pfDocInner.appendChild(pageClone);
+      pfDocInner.style.transform = "scale(0.62)";
+      pfDocInner.style.left = "30px";
+      pfDocInner.style.top = "-30px";
 
-      // 第 6 镜描边公式：将 eq31-after.svg 中的 rect（分数线与根号横线）转为闭合 path，统一做描边动画。
+      [["eq-3.1-omml.png", "(3.1)"], ["eq-3.2-omml.png", "(3.2)"], ["eq-3.3-omml.png", "(3.3)"]].forEach(function (it) {
+        addFormulaRow($("pandoc-body"), "assets/thesis/" + it[0], it[1], 690, 150);
+      });
+      [["eq-3.1-euler.png", "(3.1)"], ["eq-3.2-period.png", "(3.2)"], ["eq-3.3-general.png", "(3.3)"]].forEach(function (it) {
+        addFormulaRow($("mtrs-body"), "assets/thesis/" + it[0], it[1], 690, 150);
+      });
+
+      var checkSvg = '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="none" stroke="#6FBF8E" stroke-width="5"/><path d="M20 33 L29 42 L45 24" stroke="#6FBF8E" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      ["Windows", "Linux", "WPS"].forEach(function (name) {
+        var item = document.createElement("div");
+        item.className = "ok-item";
+        item.innerHTML = checkSvg + "<span>" + name + "</span>";
+        okList.appendChild(item);
+      });
+
       var s6Svg = parseSvg(res[2]);
       var s6Vb = s6Svg.getAttribute("viewBox").split(/\s+/).map(Number);
-      var s6H = 760 * s6Vb[3] / s6Vb[2];
-      shot6Formula.style.height = s6H.toFixed(2) + "px";
-      s6Svg.setAttribute("width", "760");
+      var s6H = 800 * s6Vb[3] / s6Vb[2];
+      oFormula.style.height = s6H.toFixed(2) + "px";
+      s6Svg.setAttribute("width", "800");
       s6Svg.setAttribute("height", s6H.toFixed(2));
       s6Svg.style.overflow = "visible";
-      var strokeW = (2.0 * s6Vb[2] / 760).toFixed(3);
+      var strokeW = (1.6 * s6Vb[2] / 800).toFixed(3);
       var ns = "http://www.w3.org/2000/svg";
       Array.prototype.slice.call(s6Svg.querySelectorAll("rect")).forEach(function (rc) {
         var x = Number(rc.getAttribute("x")), y = Number(rc.getAttribute("y"));
@@ -613,322 +558,231 @@
         rc.parentNode.replaceChild(p, rc);
       });
       s6Svg.querySelectorAll("path").forEach(function (p) {
-        p.setAttribute("fill", "#F5F5F7");
-        p.setAttribute("stroke", "#F5F5F7");
+        p.setAttribute("fill", "#E9EFF4");
+        p.setAttribute("stroke", "#E9EFF4");
         p.setAttribute("stroke-width", strokeW);
         p.setAttribute("stroke-linecap", "round");
         p.setAttribute("stroke-linejoin", "round");
       });
-      shot6Formula.appendChild(s6Svg);
+      oFormula.appendChild(s6Svg);
+
+      oLockup.appendChild(parseSvg(res[4]));
+      heroLockup.appendChild(parseSvg(res[4]));
     });
   }
 
-  // 在恒等变换下测量页面坐标（含 zoom）。之后所有镜头都用这些坐标算机位，不手填。
   function measure() {
-    rig.style.transform = "none";
     scenePaper.style.display = "block";
+    paperPanel.style.left = "0px"; paperPanel.style.top = "0px";
+    paperPanel.style.width = "1080px"; paperPanel.style.height = "1920px";
+    paperRig.style.transform = "none";
     function rectOf(el) {
       var r = el.getBoundingClientRect();
       return { x: r.left, y: r.top, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
     }
+    var page = rectOf(paperWrap.querySelector(".page"));
+    var shift = { x: page.x, y: page.y };
+    function rel(el) {
+      var r = rectOf(el);
+      return { x: r.x - shift.x, y: r.y - shift.y, w: r.w, h: r.h, cx: r.cx - shift.x, cy: r.cy - shift.y };
+    }
     svgAfter.style.display = "none";
-    var before = rectOf(svgBefore);
+    var before = rel(svgBefore);
     svgBefore.style.display = "none";
     svgAfter.style.display = "block";
-    var after = rectOf(svgAfter);
+    var after = rel(svgAfter);
     svgAfter.style.display = "none";
     svgBefore.style.display = "block";
-    var page = rectOf(paperWrap.querySelector(".page"));
-    var num = rectOf(numberEl);
-    var heading = rectOf(paperWrap.querySelector('[data-anim="heading"]'));
-    var hit = editBtn.querySelector("rect.hit");
-    var svgEl = ribbonSvgHost.querySelector("svg");
-    var vb = svgEl.getAttribute("viewBox").split(/\s+/).map(Number);
-    var k = 820 / vb[2];
-    var hitX = Number(hit.getAttribute("x")), hitY = Number(hit.getAttribute("y"));
-    var hitW = Number(hit.getAttribute("width")), hitH = Number(hit.getAttribute("height"));
-    var btnVb = { x: hitX + hitW / 2, y: hitY + hitH * 0.42 };
-    var btn = {
-      x: 130 + btnVb.x * k,
-      y: 602 + btnVb.y * k
-    };
-    geo = { before: before, after: after, page: page, num: num, heading: heading, btn: btn, btnVb: btnVb };
+    var number = rel(numberEl);
+    var xref = rel(xrefEl);
+    var content = rel(paperWrap.querySelector(".para"));
+    geo = { pageW: page.w, pageH: page.h, before: before, after: after, number: number, xref: xref, contentLeft: content.x };
     scenePaper.style.display = "none";
 
-    // 测出第 6 镜所有路径长度
     sceneOutro.style.display = "block";
-    shot6Paths = Array.prototype.map.call(shot6Formula.querySelectorAll("path"), function (p) {
+    outroPaths = Array.prototype.map.call(oFormula.querySelectorAll("path"), function (p) {
       return { el: p, len: Math.max(1, p.getTotalLength()) };
     });
     sceneOutro.style.display = "none";
   }
 
-  // ---------- 机位 ----------
-  // 机位描述：页面坐标里的目标点 (tx, ty) 放到屏幕 (sx, sy)，缩放 s，俯仰 tilt 与偏航 yaw（度）。
-  function applyCamera(c) {
-    persp.style.perspectiveOrigin = c.sx.toFixed(2) + "px " + c.sy.toFixed(2) + "px";
-    rig.style.transform =
-      "translate3d(" + c.sx.toFixed(3) + "px," + c.sy.toFixed(3) + "px,0) " +
-      "rotateX(" + c.tilt.toFixed(4) + "deg) rotateY(" + c.yaw.toFixed(4) + "deg) " +
-      "scale(" + c.s.toFixed(5) + ") translate3d(" + (-c.tx).toFixed(3) + "px," + (-c.ty).toFixed(3) + "px,0)";
+  function applyCam(c) {
+    paperRig.style.transform = "translate3d(" + c.x.toFixed(3) + "px," + c.y.toFixed(3) + "px,0) scale(" + c.s.toFixed(6) + ")";
+  }
+  function camAt(panel, scale, pageX, pageY, screenX, screenY) {
+    return { s: scale, x: screenX - scale * pageX, y: screenY - scale * pageY };
   }
   function mixCam(a, b, k) {
-    var o = {};
-    for (var key in a) o[key] = lerp(a[key], b[key], k);
-    return o;
+    return { x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), s: lerp(a.s, b.s, k) };
   }
-  // 正视（tilt 与 yaw 为 0）时页面点的屏幕位置，用于公式块与槽位的精确交接。
-  function projectFlat(c, px, py) { return { x: c.sx + c.s * (px - c.tx), y: c.sy + c.s * (py - c.ty) }; }
-
-  function camPaper(t) {
-    var g = geo, b = g.before;
-    // 第 1 镜（0～3.5 s）：从整页落在光里，推到公式特写（公式约占屏宽 70%，避开右下角互动区）。
-    var wide = { tx: b.cx, ty: b.cy + 160, sx: 540, sy: 1040, s: 0.255, tilt: 22, yaw: -8 };
-    var macro = { tx: b.cx, ty: b.cy, sx: 520, sy: 1020, s: 760 / b.w, tilt: 5, yaw: -2 };
-    var macroFlat = { tx: b.cx, ty: b.cy, sx: 520, sy: 1020, s: 760 / b.w * 1.01, tilt: 0, yaw: 0 };
-    var macroHold = { tx: b.cx, ty: b.cy, sx: 520, sy: 1020, s: 760 / b.w * 1.02, tilt: 0, yaw: 0 };
-    if (t < 1.6) return mixCam(wide, macro, seg(t, 0, 1.6));
-    if (t < 2.1) return mixCam(macro, macroFlat, seg(t, 1.6, 2.1));
-    if (t < 3.5) return mixCam(macroFlat, macroHold, seg(t, 2.1, 3.5));
-
-    // 第 3 镜（7.0～9.0 s）：功能条落在上方，公式在 y ≈ 1045 处留足呼吸间隔，7.50 s 点击后离面抬起。
-    var macroFlat2 = { tx: b.cx, ty: b.cy, sx: 520, sy: 1045, s: 760 / b.w, tilt: 0, yaw: 0 };
-    var recede = { tx: b.cx, ty: b.cy, sx: 520, sy: 1155, s: 760 / b.w * 0.78, tilt: 14, yaw: -3 };
-    var recedeEnd = { tx: b.cx, ty: b.cy, sx: 520, sy: 1165, s: 760 / b.w * 0.76, tilt: 15, yaw: -3.5 };
-    if (t < 7.5) return macroFlat2;
-    if (t < 8.2) return mixCam(macroFlat2, recede, seg(t, 7.5, 8.2));
-    if (t < 9.0) return mixCam(recede, recedeEnd, seg(t, 8.2, 9.0));
-
-    // 第 5 镜（11.0～14.0 s）：整行入镜（公式与编号同框），12.0 s 准拍落回后小幅环绕拉远。
-    var colCx = b.cx, landTy = b.cy + 26;
-    var landS = 0.335;
-    var approach = { tx: colCx, ty: landTy + 20, sx: 520, sy: 935, s: landS * 0.90, tilt: 14, yaw: -5 };
-    var land = { tx: colCx, ty: landTy, sx: 520, sy: 935, s: landS, tilt: 0, yaw: 0 };
-    var landHold = { tx: colCx, ty: landTy, sx: 520, sy: 935, s: landS * 1.012, tilt: 0, yaw: 0 };
-    var orbit = { tx: colCx, ty: landTy, sx: 520, sy: 950, s: landS * 0.95, tilt: 10, yaw: -12 };
-    if (t < 12.0) return mixCam(approach, land, seg(t, 11.0, 12.0));
-    if (t < 12.5) return mixCam(land, landHold, seg(t, 12.0, 12.5));
-    return mixCam(landHold, orbit, seg(t, 12.5, 14.0));
+  function setPanel(p) {
+    paperPanel.style.left = p.x + "px";
+    paperPanel.style.top = p.y + "px";
+    paperPanel.style.width = p.w + "px";
+    paperPanel.style.height = p.h + "px";
   }
 
-  // ---------- 纸面场景 ----------
-  function setSpotlight(cx, cy, rx, ry, poolDark, extraDark) {
-    var d = clamp(poolDark, 0, 1);
-    light.style.background =
-      "radial-gradient(ellipse " + rx.toFixed(1) + "px " + ry.toFixed(1) + "px at " + cx.toFixed(1) + "px " + cy.toFixed(1) + "px," +
-      "rgba(10,10,14,0) 0%, rgba(10,10,14,0) 28%, rgba(10,10,14," + (0.24 * d).toFixed(3) + ") 46%," +
-      "rgba(10,10,14," + (0.60 * d).toFixed(3) + ") 64%, rgba(10,10,14," + (0.88 * d).toFixed(3) + ") 82%, rgba(10,10,14," + d.toFixed(3) + ") 100%)";
-    warm.style.background =
-      "radial-gradient(ellipse " + rx.toFixed(1) + "px " + ry.toFixed(1) + "px at " + cx.toFixed(1) + "px " + cy.toFixed(1) + "px," +
-      "rgba(255,244,228,0.14) 0%, rgba(255,244,228,0.06) 40%, rgba(255,244,228,0) 75%)";
-    dim.style.opacity = clamp(extraDark, 0, 1).toFixed(4);
+  // 竖屏帧内：上边留给字幕与小标题，公式落在画面中部偏下。
+  var PANEL_1 = { x: 40, y: 380, w: 1000, h: 900 };
+  var PANEL_6 = { x: 40, y: 300, w: 1000, h: 1000 };
+
+  function camPaperShot1(t) {
+    var panel = PANEL_1;
+    var wideS = Math.min((panel.w - 60) / geo.pageW, (panel.h - 60) / geo.pageH);
+    var wide = camAt(panel, wideS, geo.pageW / 2, geo.pageH / 2, panel.w / 2, panel.h * 0.42);
+    var macroS = (panel.w * 0.86) / geo.before.w;
+    var macro = camAt(panel, macroS, geo.before.cx, geo.before.cy, panel.w / 2, panel.h * 0.52);
+    var macroFlat = camAt(panel, macroS * 1.01, geo.before.cx, geo.before.cy, panel.w / 2, panel.h * 0.52);
+    if (t < 1.5) return mixCam(wide, macro, seg(t, 0.0, 1.5));
+    if (t < 2.0) return mixCam(macro, macroFlat, seg(t, 1.5, 2.0));
+    return macroFlat;
   }
 
-  function placeSelBox(r, alpha, color) {
+  function camPaperShot6(t) {
+    var panel = PANEL_6;
+    var C = geo.contentLeft;
+    var N = geo.number.x + geo.number.w;
+    var s = Math.min(2.0, (panel.w - 80) / (N - C));
+    var x = 40 - s * C;
+    var y = panel.h * 0.46 - s * geo.before.cy;
+    return { s: s, x: x, y: y };
+  }
+
+  function placeSelBox(r, alpha) {
     var pad = 10;
-    selBox.style.display = alpha > 0.001 ? "block" : "none";
-    selBox.style.left = (r.x - pad).toFixed(2) + "px";
-    selBox.style.top = (r.y - pad).toFixed(2) + "px";
-    selBox.style.width = (r.w + pad * 2).toFixed(2) + "px";
-    selBox.style.height = (r.h + pad * 2).toFixed(2) + "px";
+    show(selBox, alpha > 0.001);
+    selBox.style.left = (r.left - pad).toFixed(2) + "px";
+    selBox.style.top = (r.top - pad).toFixed(2) + "px";
+    selBox.style.width = (r.width + pad * 2).toFixed(2) + "px";
+    selBox.style.height = (r.height + pad * 2).toFixed(2) + "px";
     selBox.style.opacity = alpha.toFixed(4);
-    selBox.style.borderColor = color;
-    var hs = selBox.children, W = r.w + pad * 2, H = r.h + pad * 2;
+    var hs = selBox.children, W = r.width + pad * 2, H = r.height + pad * 2;
     var pts = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
     for (var i = 0; i < 8; i++) {
-      hs[i].style.left = (pts[i][0] * W - 7).toFixed(2) + "px";
-      hs[i].style.top = (pts[i][1] * H - 7).toFixed(2) + "px";
-      hs[i].style.borderColor = color;
+      hs[i].style.left = (pts[i][0] * W - 6).toFixed(2) + "px";
+      hs[i].style.top = (pts[i][1] * H - 6).toFixed(2) + "px";
     }
   }
 
-  // 公式块：r 为屏幕矩形（公式墨迹框），lift 0～1 控制留白、圆角与双层接触阴影。
-  function placeTile(r, lift, which, ink) {
-    show(tile, true);
-    var padX = 48 * lift, padY = 44 * lift;
-    var left = r.x - padX, top = r.y - padY, w = r.w + padX * 2, h = r.h + padY * 2;
-    var rad = (28 * lift).toFixed(2) + "px";
+  function placeTile(r, which, ink, alpha) {
+    show(tile, alpha > 0.001);
+    var pad = 44;
+    var left = r.left - pad, top = r.top - pad, w = r.width + pad * 2, h = r.height + pad * 2;
     tile.style.left = left.toFixed(2) + "px";
     tile.style.top = top.toFixed(2) + "px";
     tile.style.width = w.toFixed(2) + "px";
     tile.style.height = h.toFixed(2) + "px";
-    tile.style.borderRadius = rad;
-    tile.style.boxShadow = lift > 0.002 ? "0 1px 2px rgba(0,0,0,0.08)" : "none";
-
-    if (lift > 0.002) {
-      show(shadowAmbient, true);
-      show(shadowCore, true);
-      [shadowAmbient, shadowCore].forEach(function (sh) {
-        sh.style.left = left.toFixed(2) + "px";
-        sh.style.top = top.toFixed(2) + "px";
-        sh.style.width = w.toFixed(2) + "px";
-        sh.style.height = h.toFixed(2) + "px";
-        sh.style.borderRadius = rad;
-      });
-      shadowAmbient.style.background = "rgba(7,7,14," + (0.16 + 0.28 * lift).toFixed(4) + ")";
-      shadowAmbient.style.filter = "blur(" + (12 + 36 * lift).toFixed(1) + "px)";
-      shadowAmbient.style.transform =
-        "translate3d(" + (8 * lift).toFixed(2) + "px," + (18 + 62 * lift).toFixed(2) + "px,0) scale(" + (1 + 0.05 * lift).toFixed(4) + ")";
-      shadowCore.style.background = "rgba(7,7,14," + (0.36 - 0.16 * lift).toFixed(4) + ")";
-      shadowCore.style.filter = "blur(" + (4 + 18 * lift).toFixed(1) + "px)";
-      shadowCore.style.transform =
-        "translate3d(" + (3 * lift).toFixed(2) + "px," + (4 + 28 * lift).toFixed(2) + "px,0) scale(" + (0.98 + 0.04 * lift).toFixed(4) + ")";
-    } else {
-      show(shadowAmbient, false);
-      show(shadowCore, false);
-    }
-
-    var tb = tile.children[0], ta = tile.children[1];
-    var src = which === "after" ? geo.after : geo.before;
-    var k = r.w / (src.w);
-    [tb, ta].forEach(function (svg, i) {
-      var on = (i === 0) === (which !== "after");
-      svg.style.display = on ? "block" : "none";
-      if (!on) return;
-      var vb = svg.getAttribute("viewBox").split(/\s+/).map(Number);
-      svg.setAttribute("width", r.w.toFixed(3));
-      svg.setAttribute("height", (r.w * vb[3] / vb[2]).toFixed(3));
-      svg.style.left = padX.toFixed(2) + "px";
-      svg.style.top = padY.toFixed(2) + "px";
-      inkSvg(svg, ink);
-    });
-    return k;
+    tile.style.opacity = alpha.toFixed(4);
+    var on = which === "after" ? tileAfter : tileBefore;
+    var off = which === "after" ? tileBefore : tileAfter;
+    on.style.display = "block";
+    off.style.display = "none";
+    var vb = on.getAttribute("viewBox").split(/\s+/).map(Number);
+    on.setAttribute("width", r.width.toFixed(3));
+    on.setAttribute("height", (r.width * vb[3] / vb[2]).toFixed(3));
+    on.style.left = pad.toFixed(2) + "px";
+    on.style.top = pad.toFixed(2) + "px";
+    inkSvg(on, ink);
   }
 
-  function greyInk(k) {
-    var v = Math.round(lerp(0, 168, k));
-    return "rgb(" + v + "," + v + "," + Math.round(lerp(0, 172, k)) + ")";
+  function setSpotlight(cx, cy, rx, ry) {
+    paperShade.style.background =
+      "radial-gradient(ellipse " + rx.toFixed(1) + "px " + ry.toFixed(1) + "px at " + cx.toFixed(1) + "px " + cy.toFixed(1) + "px," +
+      "rgba(11,18,32,0) 0%, rgba(11,18,32,0) 34%, rgba(11,18,32,0.34) 58%, rgba(11,18,32,0.82) 82%, rgba(11,18,32,1) 100%)";
   }
 
   function renderPaper(t) {
     show(scenePaper, true);
-    var c = camPaper(t);
-    applyCamera(c);
-    var b = geo.before;
-    var afterEdit = t >= 11.0;
-    svgBefore.style.display = afterEdit ? "none" : "block";
-    svgAfter.style.display = afterEdit ? "block" : "none";
-    var slotScreen = slotEl.getBoundingClientRect();
-    var paperBlur = 0, extraDark = 0;
+    var shot1 = t < 3.0;
+    var panel = shot1 ? PANEL_1 : PANEL_6;
+    setPanel(panel);
+    var panelRect = paperPanel.getBoundingClientRect();
 
-    show(selBox, false); show(shadowAmbient, false); show(shadowCore, false); show(tile, false); show(ribbonCard, false); show(pointer, false);
+    applyCam(shot1 ? camPaperShot1(t) : camPaperShot6(t));
+
+    show(selBox, false);
+    show(tile, false);
+    show(pointer, false);
+    show(failMark, false);
+    paperShade.style.opacity = "0";
+    paperDim.style.opacity = "0";
     slotRecess.style.opacity = "0";
-    numberEl.style.color = "#000000";
+    numberEl.style.color = "#032550";
     numberEl.style.backgroundColor = "transparent";
     if (xrefEl) {
-      xrefEl.style.color = "#000000";
+      xrefEl.style.color = "#032550";
       xrefEl.style.backgroundColor = "transparent";
     }
-    var slotInk = "#000000";
 
-    if (t < 3.5) {
-      // 第 1 镜（0～3.5 s）：开灯后双击公式无效，公式褪成冷灰“改不了”，3.38～3.5 s 压暗进入黑场间隔。
-      extraDark = 1 - seg(t, 0.0, 0.55, easeEnter);
-      if (t >= 3.38) extraDark = Math.max(extraDark, seg(t, 3.38, 3.50, easeExit));
-      var grey = seg(t, 2.15, 2.48, easeEnter);
-      slotInk = greyInk(grey * 0.75);
+    var afterEdit = !shot1 && t >= 17.8;
+    if (!shot1 && t < 17.8) {
+      svgBefore.style.display = "none";
+      svgAfter.style.display = "block";
+      svgBefore.style.opacity = "0";
+      svgAfter.style.opacity = "0";
+    } else {
+      svgBefore.style.display = afterEdit ? "none" : "block";
+      svgAfter.style.display = afterEdit ? "block" : "none";
+      svgBefore.style.opacity = "1";
+      svgAfter.style.opacity = "1";
+    }
+    var slotInk = "#032550";
+    var r = slotEl.getBoundingClientRect();
 
-      if (t >= 1.45 && t < 3.2) {
+    if (shot1) {
+      var grey = seg(t, 1.85, 2.18, easeEnter);
+      slotInk = grey > 0.001
+        ? "rgb(" + Math.round(lerp(3, 154, grey)) + "," + Math.round(lerp(37, 167, grey)) + "," + Math.round(lerp(80, 180, grey)) + ")"
+        : "#032550";
+
+      if (t >= 1.2 && t < 2.9) {
         show(pointer, true);
-        var p0 = { x: 1000, y: 1600 };
-        var p1 = { x: slotScreen.left + slotScreen.width * 0.62, y: slotScreen.top + slotScreen.height * 0.66 };
-        var mIn = seg(t, 1.45, 1.92, easeEnter);
+        var p0 = { x: 900, y: 1500 };
+        var p1 = { x: r.left + r.width * 0.62, y: r.top + r.height * 0.66 };
+        var mIn = seg(t, 1.2, 1.62, easeEnter);
         var pos = { x: lerp(p0.x, p1.x, mIn), y: lerp(p0.y, p1.y, mIn) };
         var press = 0;
-        [2.0, 2.16].forEach(function (tc) { press = Math.max(press, 1 - Math.abs(t - tc) / 0.06); });
-        var ps = 1 - 0.14 * clamp(press, 0, 1);
-        var pa = (1 - seg(t, 2.85, 3.15, easeExit)) * seg(t, 1.45, 1.65, easeEnter);
-        pointer.style.transform = "translate3d(" + (pos.x - 7).toFixed(2) + "px," + (pos.y - 4).toFixed(2) + "px,0) scale(" + ps.toFixed(4) + ")";
+        [1.62, 1.78].forEach(function (tc) { press = Math.max(press, 1 - Math.abs(t - tc) / 0.06); });
+        var pa = (1 - seg(t, 2.6, 2.9, easeExit)) * seg(t, 1.2, 1.4, easeEnter);
+        pointer.style.transform = "translate3d(" + (pos.x - 7).toFixed(2) + "px," + (pos.y - 5).toFixed(2) + "px,0) scale(" + (1 - 0.14 * clamp(press, 0, 1)).toFixed(4) + ")";
         pointer.style.opacity = pa.toFixed(4);
       }
 
-      if (t >= 2.0) {
-        var sr1 = { x: slotScreen.left, y: slotScreen.top, w: slotScreen.width, h: slotScreen.height };
-        placeSelBox(sr1, seg(t, 2.0, 2.03) * (1 - seg(t, 3.38, 3.50, easeExit)), "#8A8A90");
-      }
-    } else if (t < 9.0) {
-      // 第 3 镜（7.0～9.0 s）：mathtype-rs 工具栏在上方展开，7.50 s 按下“编辑公式”，公式离面抬起。
-      slotInk = greyInk(0.75);
+      [1.62, 1.78].forEach(function (tc, i) {
+        var life = i === 0 ? 0.26 : 0.85;
+        var a = seg(t, tc, tc + 0.06, easeEnter) * (1 - seg(t, tc + life * 0.55, tc + life, easeExit));
+        if (a > 0.001) {
+          show(failMark, true);
+          var fx = r.left + r.width * 0.62, fy = r.top + r.height * 0.66;
+          failMark.style.transform = "translate3d(" + (fx - 14).toFixed(2) + "px," + (fy - 60).toFixed(2) + "px,0) scale(" + lerp(0.6, 1.0, seg(t, tc, tc + 0.12, easeEnter)).toFixed(3) + ")";
+          failMark.style.opacity = a.toFixed(4);
+        }
+      });
 
-      if (t < 7.55) {
-        var sr2 = { x: slotScreen.left, y: slotScreen.top, w: slotScreen.width, h: slotScreen.height };
-        placeSelBox(sr2, t < 7.5 ? 1 : 1 - seg(t, 7.5, 7.55), "#8A8A90");
-      }
+      if (t >= 1.62) placeSelBox(r, seg(t, 1.62, 1.65) * (1 - seg(t, 2.85, 2.98, easeExit)));
 
-      if (t < 7.9) {
-        show(ribbonCard, true);
-        var rin = seg(t, 7.0, 7.22, easeEnter), rout = t >= 7.6 ? seg(t, 7.6, 7.88, easeExit) : 0;
-        ribbonCard.style.opacity = (rin * (1 - rout)).toFixed(4);
-        ribbonCard.style.transform = "translate3d(0," + ((1 - rin) * -28 - rout * 28).toFixed(2) + "px,0)";
-        ribbonCard.style.filter = (1 - rin) + rout > 0.01 ? "blur(" + (((1 - rin) + rout) * 6).toFixed(2) + "px)" : "none";
-        var pressed = t >= 7.48;
-        var hit = editBtn.querySelector("rect.hit");
-        hit.setAttribute("fill", pressed ? "rgba(167,139,250,0.20)" : "transparent");
-        editBtn.style.setProperty("--icon-accent", pressed ? ACCENT : "#2F6DB5");
-        var bs = 1 - 0.04 * clamp(1 - Math.abs(t - 7.52) / 0.07, 0, 1);
-        editBtn.style.transformOrigin = geo.btnVb.x.toFixed(2) + "px " + geo.btnVb.y.toFixed(2) + "px";
-        editBtn.style.transformBox = "view-box";
-        editBtn.setAttribute("transform", "");
-        editBtn.style.transform = "scale(" + bs.toFixed(4) + ")";
-      }
-
-      if (t < 7.88) {
-        show(pointer, true);
-        var pStart = { x: 640, y: 1020 };
-        var p2 = geo.btn;
-        var pm = seg(t, 7.0, 7.44, easeEnter);
-        var px = lerp(pStart.x, p2.x, pm), py = lerp(pStart.y, p2.y, pm);
-        var pPress = clamp(1 - Math.abs(t - 7.5) / 0.06, 0, 1);
-        var pScale = 1 - 0.14 * pPress;
-        var pOp = seg(t, 7.0, 7.12, easeEnter) * (1 - seg(t, 7.6, 7.85, easeExit));
-        pointer.style.transform = "translate3d(" + (px - 7).toFixed(2) + "px," + (py - 4).toFixed(2) + "px,0) scale(" + pScale.toFixed(4) + ")";
-        pointer.style.opacity = pOp.toFixed(4);
-      }
-
-      if (t >= 7.5) {
-        var lift = seg(t, 7.5, 8.2, easeEnter);
-        var cDock = camPaper(7.5);
-        var dockTL = projectFlat(cDock, b.x, b.y);
-        var dock = { x: dockTL.x, y: dockTL.y, w: b.w * cDock.s, h: b.h * cDock.s };
-        var floatW = 684, floatH = floatW * b.h / b.w;
-        var floatR = { x: 540 - floatW / 2, y: 955 - floatH / 2, w: floatW, h: floatH };
-        var r = {
-          x: lerp(dock.x, floatR.x, lift), y: lerp(dock.y, floatR.y, lift),
-          w: lerp(dock.w, floatR.w, lift), h: lerp(dock.h, floatR.h, lift)
-        };
-        var drift = Math.sin(Math.max(0, t - 8.2) * 1.6) * 4 * (1 - seg(t, 8.65, 9.0));
-        r.y += drift;
-        var inkK = 1 - seg(t, 7.5, 7.75, easeEnter);
-        placeTile(r, lift, "before", greyInk(0.75 * inkK));
-        slotInk = "rgba(0,0,0,0)";
-        slotRecess.style.opacity = lift.toFixed(4);
-        paperBlur = 4.5 * lift;
-        extraDark = 0.18 * lift + 0.78 * seg(t, 8.62, 8.98);
-      }
+      var shadeOn = seg(t, 1.15, 1.55, easeEnter);
+      paperShade.style.opacity = shadeOn.toFixed(4);
+      setSpotlight(r.left + r.width / 2 - panelRect.left, r.top + r.height / 2 - panelRect.top,
+        Math.max(r.width * 0.92, 300), Math.max(r.height * 2.6, 220));
     } else {
-      // 第 5 镜（11.0～14.0 s）：改好的公式从画面中央飞回槽位，12.0 s 准拍触地。
-      var cLand = camPaper(12.0);
-      var a = geo.after;
-      var landTL = projectFlat(cLand, a.x, a.y);
-      var landR = { x: landTL.x, y: landTL.y, w: a.w * cLand.s, h: a.h * cLand.s };
-      if (t < 12.0) {
-        var fly = seg(t, 11.0, 12.0);
-        var fw = 684, fh = fw * a.h / a.w;
-        var startR = { x: 540 - fw / 2, y: 955 - fh / 2, w: fw, h: fh };
+      if (t < 17.8) {
+        var fly = seg(t, 17.0, 17.8);
+        var fw = 660, fh = fw * geo.after.h / geo.after.w;
+        var startR = { left: panel.x + panel.w / 2 - fw / 2, top: panel.y + panel.h * 0.52 - fh / 2, width: fw, height: fh };
+        var landR = { left: r.left, top: r.top, width: r.width, height: r.height };
         var r2 = {
-          x: lerp(startR.x, landR.x, fly), y: lerp(startR.y, landR.y, fly),
-          w: lerp(startR.w, landR.w, fly), h: lerp(startR.h, landR.h, fly)
+          left: lerp(startR.left, landR.left, fly), top: lerp(startR.top, landR.top, fly),
+          width: lerp(startR.width, landR.width, fly), height: lerp(startR.height, landR.height, fly)
         };
-        placeTile(r2, 1 - fly, "after", "#000000");
-        slotInk = "rgba(0,0,0,0)";
+        placeTile(r2, "after", "#032550", 1);
+        svgAfter.style.opacity = "0";
         slotRecess.style.opacity = (1 - fly).toFixed(4);
-        paperBlur = 4.5 * (1 - fly);
-        extraDark = 0.90 * (1 - seg(t, 11.0, 11.45, easeEnter));
       }
-      var flash = seg(t, 12.0, 12.12, easeEnter) * (1 - seg(t, 12.45, 12.95, easeEnter));
+      var flash = seg(t, 17.8, 17.92, easeEnter) * (1 - seg(t, 18.25, 18.75, easeEnter));
       if (flash > 0.001) {
-        var hiCol = "rgb(" + Math.round(lerp(0, 124, flash)) + "," + Math.round(lerp(0, 58, flash)) + "," + Math.round(lerp(0, 237, flash)) + ")";
-        var hiBg = "rgba(167,139,250," + (0.20 * flash).toFixed(4) + ")";
+        var hiCol = "rgb(" + Math.round(lerp(3, 31, flash)) + "," + Math.round(lerp(37, 111, flash)) + "," + Math.round(lerp(80, 74, flash)) + ")";
+        var hiBg = "rgba(31,111,74," + (0.12 * flash).toFixed(4) + ")";
         numberEl.style.color = hiCol;
         numberEl.style.backgroundColor = hiBg;
         if (xrefEl) {
@@ -939,114 +793,99 @@
     }
 
     inkSvg(afterEdit ? svgAfter : svgBefore, slotInk);
-    paperWrap.style.filter = paperBlur > 0.02 ? "blur(" + (paperBlur / PAPER_ZOOM / Math.max(c.s, 0.05)).toFixed(3) + "px)" : "none";
-
-    var lcx = slotScreen.left + slotScreen.width / 2, lcy = slotScreen.top + slotScreen.height / 2;
-    var rx = Math.max(slotScreen.width * 0.85, 520), ry = Math.max(slotScreen.height * 2.05, 320), poolDark = 0.96;
-    if (t >= 7.5 && t < 9.0) {
-      rx *= 1.18;
-      ry *= 1.35;
-      poolDark = 0.94;
-    } else if (t >= 11.0) {
-      lcx = 520;
-      lcy = 960;
-      rx = 740;
-      ry = 560;
-      poolDark = 0.94;
-    }
-    setSpotlight(lcx, lcy, rx, ry, poolDark, extraDark);
   }
 
-  // ---------- 第 2 镜：英雄产品与三大亮点卡片（4.0 ～ 7.0 s） ----------
+  function showRow(el, p) {
+    if (p <= 0.001) { el.style.visibility = "hidden"; return; }
+    el.style.visibility = "visible";
+    el.style.opacity = p.toFixed(4);
+    el.style.transform = "translate3d(0," + ((1 - p) * 16).toFixed(2) + "px,0) scale(" + lerp(0.97, 1.0, p).toFixed(4) + ")";
+  }
+
+  function renderChat(t) {
+    show(sceneChat, true);
+    var outP = seg(t, 5.72, 6.0, easeExit);
+    wechat.style.opacity = (1 - outP).toFixed(4);
+    wechat.style.transform = "translate3d(0,0,0) scale(" + lerp(0.99, 1.0, seg(t, 3.0, 3.2, easeEnter)).toFixed(5) + ")";
+    wechat.style.filter = outP > 0.01 ? "blur(" + (5 * outP).toFixed(2) + "px)" : "none";
+
+    // 文件消息在切点就已经发出，避免切点那一帧是一张空聊天卡。
+    showRow(chatPdf, 1);
+
+    var typingOn = t >= 3.3 && t < 3.78;
+    chatTyping.style.display = typingOn ? "flex" : "none";
+    if (typingOn) {
+      chatTyping.style.visibility = "visible";
+      chatTyping.style.opacity = "1";
+      chatTyping.style.transform = "none";
+      var dots = chatTyping.querySelectorAll("i");
+      for (var i = 0; i < dots.length; i++) {
+        var phase = 0.5 + 0.5 * Math.cos((t * 6.0 - i * 0.24) * 2 * Math.PI);
+        dots[i].style.opacity = (0.25 + 0.75 * phase).toFixed(4);
+      }
+    }
+    showRow(chatMsg2, seg(t, 3.78, 4.0, easeEnter));
+  }
+
+  function renderFail(t) {
+    show(sceneFail, true);
+    var word, start;
+    if (t < 8.0) { word = "WPS"; start = 6.0; } else { word = "Linux"; start = 8.0; }
+    pfWord.textContent = word;
+
+    var outP = t >= 9.86 ? seg(t, 9.86, 9.99, easeExit) : 0;
+    pfWord.style.opacity = (1 - outP).toFixed(4);
+    pfWord.style.transform = "translate3d(0," + (-outP * 20).toFixed(2) + "px,0)";
+    pfWord.style.filter = outP > 0.01 ? "blur(" + (5 * outP).toFixed(2) + "px)" : "none";
+
+    var markIn = seg(t, start + 0.12, start + 0.34, easeEnter);
+    pfMark.style.opacity = (markIn * (1 - outP)).toFixed(4);
+    pfMark.style.transform = "translate3d(0," + ((1 - markIn) * 16).toFixed(2) + "px,0)";
+    pfStrike.style.transform = "scaleX(" + seg(t, start + 0.5, start + 0.78, easeEnter).toFixed(4) + ")";
+
+    var docIn = seg(t, 6.0, 6.4, easeEnter);
+    var docOut = t >= 9.86 ? seg(t, 9.86, 9.99, easeExit) : 0;
+    pfDoc.style.opacity = (docIn * (1 - docOut)).toFixed(4);
+    pfDoc.style.transform = "translate3d(0," + ((1 - docIn) * 24 - docOut * 18).toFixed(2) + "px,0)";
+  }
+
   function renderHero(t) {
     show(sceneHero, true);
-    var push = lerp(1.0, 1.018, seg(t, 4.0, 7.0, easeCamera));
-    var outP = t >= 6.82 ? seg(t, 6.82, 6.99, easeExit) : 0;
-    var hScale = push * lerp(1.0, 0.985, outP);
-    heroCam.style.transform = "scale(" + hScale.toFixed(5) + ")";
+    var brandIn = seg(t, 10.0, 10.3, easeEnter);
+    heroLockup.style.opacity = "1";
+    heroLockup.style.transform = "translate3d(0,0,0) scale(" + lerp(0.992, 1.0, brandIn).toFixed(5) + ")";
+
+    var ruleP = seg(t, 12.5, 12.86, easeEnter);
+    heroRule.style.opacity = ruleP > 0.002 ? "1" : "0";
+    heroRule.style.transform = "translate(-50%,0) scaleX(" + ruleP.toFixed(4) + ")";
+
+    var sloganP = seg(t, 10.55, 10.86, easeEnter);
+    show(titles.heroslogan.el, true);
+    titles.heroslogan.el.style.transform = "translate3d(0," + ((1 - sloganP) * 24).toFixed(2) + "px,0)";
+    revealSpans(titles.heroslogan.spans, t, 10.86, 0.30, 0.026);
+
+    var push = lerp(1.0, 1.03, seg(t, 10.0, 14.0, easeCamera));
+    var outP = t >= 13.8 ? seg(t, 13.8, 13.98, easeExit) : 0;
+    heroCam.style.transform = "scale(" + (push * lerp(1.0, 0.99, outP)).toFixed(5) + ")";
     heroCam.style.opacity = (1 - outP).toFixed(4);
-    heroCam.style.filter = outP > 0.01 ? "blur(" + (5 * outP).toFixed(2) + "px)" : "none";
-
-    // 4.0 s 大落拍：mathtype-rs 品牌标、紫线与副标题
-    var bP = seg(t, 4.0, 4.26, easeEnter);
-    titles.herobrand.el.style.transform = "scale(" + lerp(1.06, 1.0, bP).toFixed(5) + ")";
-    revealSpans(titles.herobrand.spans, t, 4.24, 0.28, 0.016);
-
-    var rP = seg(t, 4.05, 4.38, easeEnter);
-    heroRule.style.transform = "scaleX(" + rP.toFixed(4) + ")";
-    heroRule.style.opacity = rP > 0.002 ? "1" : "0";
-
-    revealSpans(titles.herosub.spans, t, 4.42, 0.28, 0.014);
-
-    // 三张大号高对比亮点卡片分别踩在 4.0 / 4.5 / 5.0 s 拍点落定，并保持完整静止阅读到 6.82 s
-    var cardStarts = [4.04, 4.44, 4.94];
-    for (var i = 0; i < heroCards.length; i++) {
-      var p = seg(t, cardStarts[i], cardStarts[i] + 0.30, easeEnter);
-      var card = heroCards[i];
-      card.style.opacity = p.toFixed(4);
-      card.style.transform = "translate3d(0," + ((1 - p) * 32).toFixed(2) + "px,0) scale(" + lerp(0.975, 1.0, p).toFixed(5) + ")";
-      card.style.filter = p < 0.995 ? "blur(" + ((1 - p) * 5).toFixed(2) + "px)" : "none";
-    }
-
-    // 亮点 02（LaTeX 直转 Word）内部动效：4.66～4.96 s 划掉 PDF 并拉出直达箭头
-    var strikeP = seg(t, 4.66, 4.92, easeEnter);
-    flowPdfStrike.style.transform = "translateY(-50%) rotate(-10deg) scaleX(" + strikeP.toFixed(4) + ")";
-    flowPdfStrike.style.opacity = strikeP > 0.002 ? "1" : "0";
-
-    var lineP = seg(t, 4.72, 5.04, easeEnter);
-    flowLine.style.transform = "scaleX(" + lineP.toFixed(4) + ")";
-    flowLine.style.opacity = lineP > 0.002 ? "1" : "0";
-    flowChev.style.opacity = seg(t, 4.96, 5.08, easeEnter).toFixed(4);
+    heroCam.style.filter = outP > 0.01 ? "blur(" + (4 * outP).toFixed(2) + "px)" : "none";
   }
 
-  // ---------- 第 4 镜：独立编辑器里直接改（9.0 ～ 11.0 s） ----------
-  var EDIT_TIMES = [9.0, 9.5, 9.75, 10.0, 10.25];
+  var EDIT_TIMES = [14.0, 14.35, 14.6, 15.0, 15.4];
   function renderEditor(t) {
     show(sceneEditor, true);
-    var b = geo.before, a = geo.after;
-    var befH = 684 * b.h / b.w;
-    var aftH = 684 * a.h / a.w;
-    var cardTop, cardH, cardR;
-    if (t < 9.32) {
-      var mIn = seg(t, 9.0, 9.32, easeEnter);
-      cardTop = lerp(955 - befH / 2 - 44, 655, mIn);
-      cardH = lerp(befH + 88, 485, mIn);
-      cardR = lerp(28, 24, mIn);
-    } else if (t < 10.72) {
-      cardTop = 655;
-      cardH = 485;
-      cardR = 24;
-    } else {
-      var mOut = seg(t, 10.72, 11.0, easeEnter);
-      cardTop = lerp(655, 955 - aftH / 2 - 44, mOut);
-      cardH = lerp(485, aftH + 88, mOut);
-      cardR = lerp(24, 28, mOut);
-    }
-    editorCard.style.top = cardTop.toFixed(2) + "px";
-    editorCard.style.height = cardH.toFixed(2) + "px";
-    editorCard.style.borderRadius = cardR.toFixed(2) + "px";
+    var outP = t >= 16.78 ? seg(t, 16.78, 16.98, easeExit) : 0;
+    editorCard.style.opacity = (1 - outP).toFixed(4);
+    editorCard.style.transform = "scale(" + lerp(0.992, 1.0, seg(t, 14.0, 14.2, easeEnter)).toFixed(5) + ")";
+    editorCard.style.filter = outP > 0.01 ? "blur(" + (5 * outP).toFixed(2) + "px)" : "none";
 
-    var befOp = t < 9.30 ? 1 - seg(t, 9.06, 9.26, easeEnter) : 0;
-    var aftOp = t >= 10.72 ? seg(t, 10.76, 10.95, easeEnter) : 0;
-    editorSvgBeforeWrap.style.display = befOp > 0.002 ? "block" : "none";
-    editorSvgBeforeWrap.style.opacity = befOp.toFixed(4);
-    editorSvgBeforeWrap.style.top = ((cardH - befH) / 2).toFixed(2) + "px";
-    editorSvgAfterWrap.style.display = aftOp > 0.002 ? "block" : "none";
-    editorSvgAfterWrap.style.opacity = aftOp.toFixed(4);
-    editorSvgAfterWrap.style.top = ((cardH - aftH) / 2).toFixed(2) + "px";
-
-    var winOp = t < 9.32 ? seg(t, 9.06, 9.30, easeEnter) : (t >= 10.72 ? 1 - seg(t, 10.72, 10.94, easeExit) : 1);
-    var winBlur = t >= 10.72 ? seg(t, 10.72, 10.94, easeExit) * 6 : (1 - seg(t, 9.06, 9.30, easeEnter)) * 4;
-    editorZoomStage.style.opacity = clamp(winOp, 0, 1).toFixed(4);
-    editorZoomStage.style.filter = winBlur > 0.03 ? "blur(" + winBlur.toFixed(2) + "px)" : "none";
-
-    var baseScale = 780 / 1800;
-    var z = lerp(1.0, 1.2, seg(t, 9.32, 10.65, easeCamera));
-    var ox = 40, oy = 820;
+    var baseScale = 960 / 1800;
+    var z = lerp(1.0, 1.12, seg(t, 14.3, 16.6, easeCamera));
+    var ox = 420, oy = 840;
     var tx = ox * baseScale * (1 - z);
     var ty = oy * baseScale * (1 - z);
     editorZoomStage.style.transform =
-      "translate3d(" + tx.toFixed(2) + "px," + ty.toFixed(2) + "px,0) scale(" + (baseScale * z).toFixed(5) + ")";
+      "translate3d(" + tx.toFixed(2) + "px," + ty.toFixed(2) + "px,0) scale(" + (baseScale * z).toFixed(6) + ")";
 
     var idx = 0;
     for (var i = 0; i < EDIT_TIMES.length; i++) {
@@ -1059,88 +898,105 @@
     var cb = editMeta.states[idx].caret_bbox;
     if (cb) {
       editorCaret.style.display = "block";
-      editorCaret.style.left = (cb[0] - 2) + "px";
+      editorCaret.style.left = (cb[0] - 1) + "px";
       editorCaret.style.top = cb[1] + "px";
       editorCaret.style.height = cb[3] + "px";
-      var typingActive = t >= 9.45 && t < 10.35;
-      var caretOp = typingActive ? 1.0 : 0.4 + 0.6 * (0.5 + 0.5 * Math.cos(t * 2 * Math.PI));
-      editorCaret.style.opacity = caretOp.toFixed(4);
+      var typingActive = t >= 14.3 && t < 15.7;
+      editorCaret.style.opacity = (typingActive ? 1.0 : 0.35 + 0.65 * (0.5 + 0.5 * Math.cos(t * 2 * Math.PI))).toFixed(4);
     } else {
       editorCaret.style.display = "none";
     }
 
-    if (t >= 10.45 && t < 10.95) {
-      shot3SaveWrap.style.display = "flex";
-      var spIn = seg(t, 10.45, 10.58, easeEnter);
-      var spOut = t >= 10.78 ? seg(t, 10.78, 10.95, easeExit) : 0;
-      shot3SaveWrap.style.opacity = (spIn * (1 - spOut)).toFixed(4);
-      shot3SaveWrap.style.transform = "translate3d(0," + ((1 - spIn) * 18 - spOut * 14).toFixed(2) + "px,0)";
+    if (t >= 16.2 && t < 16.9) {
+      show(savePill, true);
+      var spIn = seg(t, 16.2, 16.34, easeEnter);
+      var spOut = t >= 16.62 ? seg(t, 16.62, 16.8, easeExit) : 0;
+      savePill.style.opacity = (spIn * (1 - spOut)).toFixed(4);
+      savePill.style.transform = "translate3d(0," + ((1 - spIn) * 14 - spOut * 12).toFixed(2) + "px,0)";
     } else {
-      shot3SaveWrap.style.display = "none";
+      show(savePill, false);
     }
   }
 
-  // ---------- 第 5 镜：平台逐拍推切（14.0 ～ 16.0 s） ----------
+  function renderCompare(t, scene, doc, badge, flow, title, start, end) {
+    show(scene, true);
+    show(title.el, true);
+    title.el.style.opacity = "1";
+    revealSpans(title.spans, t, start + 0.1, 0.22, 0.02);
+    flow.style.opacity = "1";
+
+    var docP = seg(t, start, start + 0.26, easeEnter);
+    var outP = t >= end - 0.22 ? seg(t, end - 0.22, end - 0.02, easeExit) : 0;
+    doc.style.opacity = (1 - outP).toFixed(4);
+    doc.style.transform = "translate3d(0," + (-outP * 20).toFixed(2) + "px,0) scale(" + lerp(0.994, 1.0, docP).toFixed(5) + ")";
+    doc.style.filter = outP > 0.01 ? "blur(" + (5 * outP).toFixed(2) + "px)" : "none";
+
+    var badgeP = seg(t, start + 0.9, start + 1.2, easeEnter);
+    badge.style.opacity = (badgeP * (1 - outP)).toFixed(4);
+    badge.style.transform = "translate3d(0," + ((1 - badgeP) * 16).toFixed(2) + "px,0)";
+  }
+
+  function renderDoubleClick(t, body, pointerEl, markEl, tIn, tOut) {
+    var row = body.children[0];
+    if (!row) { show(pointerEl, false); show(markEl, false); return; }
+    var r = row.getBoundingClientRect();
+    var target = { x: r.left + r.width * 0.56, y: r.top + r.height * 0.62 };
+    var start = { x: target.x + 300, y: target.y + 380 };
+    var moveIn = seg(t, tIn, tIn + 0.42, easeEnter);
+    var fadeOut = seg(t, tOut - 0.22, tOut, easeExit);
+
+    if (t >= tIn && t < tOut) {
+      show(pointerEl, true);
+      var pos = { x: lerp(start.x, target.x, moveIn), y: lerp(start.y, target.y, moveIn) };
+      var press = 0;
+      [tIn + 0.45, tIn + 0.6].forEach(function (tc) { press = Math.max(press, 1 - Math.abs(t - tc) / 0.06); });
+      pointerEl.style.transform = "translate3d(" + (pos.x - 7).toFixed(2) + "px," + (pos.y - 5).toFixed(2) + "px,0) scale(" + (1 - 0.14 * clamp(press, 0, 1)).toFixed(4) + ")";
+      pointerEl.style.opacity = (1 - fadeOut).toFixed(4);
+    } else {
+      show(pointerEl, false);
+    }
+
+    var markIn = seg(t, tIn + 0.62, tIn + 0.82, easeEnter);
+    if (markIn > 0.001 && t < tOut) {
+      show(markEl, true);
+      markEl.style.transform = "translate3d(" + (target.x - 30).toFixed(2) + "px," + (target.y - 86).toFixed(2) + "px,0) scale(" + lerp(0.66, 1.0, markIn).toFixed(3) + ")";
+      markEl.style.opacity = (markIn * (1 - fadeOut)).toFixed(4);
+    } else {
+      show(markEl, false);
+    }
+  }
+
+  function renderPandoc(t) {
+    renderCompare(t, scenePandoc, pandocDoc, pandocBadge, pandocFlow, titles.pandocTitle, 19.5, 24.0);
+    renderDoubleClick(t, $("pandoc-body"), pandocPointer, pandocMark, 21.0, 24.0);
+  }
+  function renderMtrs(t) {
+    renderCompare(t, sceneMtrs, mtrsDoc, mtrsBadge, mtrsFlow, titles.mtrsTitle, 24.0, 28.0);
+    renderDoubleClick(t, $("mtrs-body"), mtrsPointer, mtrsMark, 25.4, 28.0);
+  }
+
   function renderPlatform(t) {
     show(scenePlatform, true);
-    var camS = lerp(1.0, 1.03, seg(t, 14.0, 16.0, easeCamera));
-    shot5Cam.style.transform = "scale(" + camS.toFixed(5) + ")";
-
-    // 三拍分配：14.0 Windows (1 拍)、14.5 Linux (1 拍)、15.0 WPS (2 拍)
-    var word, localT, wordDur;
-    if (t < 14.5) {
-      word = "Windows"; localT = t - 14.0; wordDur = 0.5;
-    } else if (t < 15.0) {
-      word = "Linux"; localT = t - 14.5; wordDur = 0.5;
-    } else {
-      word = "WPS"; localT = t - 15.0; wordDur = 1.0;
+    var outP = seg(t, 30.2, 30.48, easeExit);
+    okList.style.opacity = (1 - outP).toFixed(4);
+    okList.style.transform = "translate(-50%,0)";
+    var items = okList.children;
+    for (var i = 0; i < items.length; i++) {
+      var p = i === 0 ? 1 : seg(t, 28.0 + i * 0.5, 28.26 + i * 0.5, easeEnter);
+      items[i].style.opacity = p.toFixed(4);
+      items[i].style.transform = "translate3d(0," + ((1 - p) * 20).toFixed(2) + "px,0)";
+      items[i].style.filter = (1 - p) * 5 > 0.03 ? "blur(" + ((1 - p) * 5).toFixed(2) + "px)" : "none";
     }
-    shot5Word.textContent = word;
-    var pushP = easeEnter(invLerp(0.0, 0.35, localT));
-    var wScale = lerp(1.08, 1.0, pushP);
-    var wOp = lerp(0.45, 1.0, easeEnter(invLerp(0.0, 0.08, localT)));
-    var wBlur = (1 - easeEnter(invLerp(0.0, 0.14, localT))) * 6;
-    var exitStart = wordDur === 1.0 ? 0.85 : 0.4;
-    if (localT > exitStart) {
-      var outP = easeExit(invLerp(exitStart, wordDur, localT));
-      wOp = 1 - outP;
-      wScale = lerp(1.0, 0.94, outP);
-      wBlur = outP * 7;
-    }
-    shot5Word.style.opacity = clamp(wOp, 0, 1).toFixed(4);
-    shot5Word.style.transform = "scale(" + wScale.toFixed(5) + ")";
-    shot5Word.style.filter = wBlur > 0.03 ? "blur(" + wBlur.toFixed(2) + "px)" : "none";
-
-    var docIn = seg(t, 14.0, 14.35, easeEnter);
-    var docOut = t >= 15.82 ? seg(t, 15.82, 16.0, easeExit) : 0;
-    var docScale = lerp(1.06, 1.0, docIn) * lerp(1.0, 0.96, docOut);
-    var docOp = docIn * (1 - docOut);
-    var docBlur = (1 - docIn) * 4 + docOut * 6;
-    shot5Doc.style.opacity = clamp(docOp, 0, 1).toFixed(4);
-    shot5Doc.style.transform = "scale(" + docScale.toFixed(5) + ")";
-    shot5Doc.style.filter = docBlur > 0.03 ? "blur(" + docBlur.toFixed(2) + "px)" : "none";
   }
 
-  // ---------- 第 7 镜：公式描边与标语收束（16.0 ～ 20.0 s） ----------
   function renderOutro(t) {
     show(sceneOutro, true);
-    var camS = t < 18.0
-      ? lerp(0.985, 1.03, seg(t, 16.0, 18.0, easeCamera))
-      : lerp(1.03, 1.0, seg(t, 18.0, 18.32, easeEnter));
-    shot6Cam.style.transform = "scale(" + camS.toFixed(5) + ")";
-
-    var shiftP = t >= 18.0 ? seg(t, 18.0, 18.32, easeEnter) : 0;
-    var shiftY = (-128 * shiftP).toFixed(2);
-    shot6Formula.style.transform = "translate3d(0," + shiftY + "px,0)";
-    titles.s6brand.el.style.transform = "translate3d(0," + shiftY + "px,0)";
-    titles.s6sub.el.style.transform = "translate3d(0," + shiftY + "px,0)";
-
-    var fillP = easeEnter(invLerp(17.15, 17.50, t));
+    var fillP = easeEnter(invLerp(31.0, 31.32, t));
     var strokeFade = 1 - fillP;
-    for (var i = 0; i < shot6Paths.length; i++) {
-      var item = shot6Paths[i];
-      var pStart = 16.0 + i * 0.020;
-      var pEnd = pStart + 0.38;
+    for (var i = 0; i < outroPaths.length; i++) {
+      var item = outroPaths[i];
+      var pStart = 30.34 + i * 0.016;
+      var pEnd = pStart + 0.32;
       var drawP = easeEnter(invLerp(pStart, pEnd, t));
       item.el.style.strokeDasharray = item.len.toFixed(2);
       item.el.style.strokeDashoffset = ((1 - drawP) * item.len).toFixed(2);
@@ -1148,93 +1004,32 @@
       item.el.style.fillOpacity = fillP.toFixed(4);
     }
 
-    revealSpans(titles.s6brand.spans, t, 17.0, 0.35, 0.022);
-    revealSpans(titles.s6sub.spans, t, 17.5, 0.36, 0.036);
-    revealSpans(titles.s6slogan.spans, t, 18.30, 0.20, 0.020);
+    var formulaOut = seg(t, 31.0, 31.4, easeExit);
+    oFormula.style.opacity = (1 - formulaOut).toFixed(4);
+    oFormula.style.transform = "translate3d(0," + (-20 * formulaOut).toFixed(2) + "px,0)";
+
+    var lockIn = seg(t, 30.8, 31.15, easeEnter);
+    oLockup.style.opacity = lockIn.toFixed(4);
+    oLockup.style.transform = "translate3d(0," + ((1 - lockIn) * 18).toFixed(2) + "px,0) scale(" + lerp(0.985, 1.0, lockIn).toFixed(5) + ")";
+
+    var sloganP = seg(t, 31.15, 31.45, easeEnter);
+    show(titles.oslogan.el, true);
+    titles.oslogan.el.style.transform = "translate3d(0," + ((1 - sloganP) * 20).toFixed(2) + "px,0)";
+    revealSpans(titles.oslogan.spans, t, 31.5, 0.24, 0.02);
+
+    $("o-sub").style.opacity = seg(t, 31.82, 32.06, easeEnter).toFixed(4);
+    $("o-note").style.opacity = seg(t, 31.94, 32.18, easeEnter).toFixed(4);
   }
 
-  // ---------- 文字 ----------
   function renderTitles(t) {
-    ["t1a", "t1b", "tcant", "tcan", "t3a", "t4a", "t4b", "t5sub"].forEach(function (k) { show(titles[k].el, false); });
-    show(tCanUnderline, false);
-    shot4TagWrap.style.display = "none";
-
-    // 第 1 镜前半（0～2.2 s）：介绍痛点对象
-    if (t < 2.25) {
-      [["t1a", 0.85], ["t1b", 1.25]].forEach(function (it) {
-        var o = titles[it[0]];
-        show(o.el, true);
-        revealSpans(o.spans, t, it[1], 0.42, 0.035);
-        if (t >= 1.92) exitBlock(o.el, t, 1.92, 2.20); else resetBlock(o.el);
-      });
-    }
-
-    // 第 1 镜后半（2.05～3.5 s）：大字“改不了”在 2.50 s 落定并冷停，3.50 s 干脆切断进黑场
-    if (t >= 2.05 && t < 3.5) {
-      var oc = titles.tcant;
-      show(oc.el, true);
-      revealSpans(oc.spans, t, 2.50, 0.36, 0.04);
-      if (t >= 3.38) exitBlock(oc.el, t, 3.38, 3.50); else resetBlock(oc.el);
-    }
-
-    // 第 3 镜（7.50～9.0 s）：回到页面按下“编辑公式”后，“能改了”于 8.00 s 强拍落定
-    if (t >= 7.48 && t < 9.0) {
-      var ocan = titles.tcan;
-      show(ocan.el, true);
-      revealSpans(ocan.spans, t, 8.00, 0.42, 0.04);
-      var ul = easeEnter(invLerp(7.75, 8.12, t));
-      show(tCanUnderline, ul > 0.001);
-      if (t >= 8.75) {
-        exitBlock(ocan.el, t, 8.75, 8.98);
-        var uOut = easeExit(invLerp(8.75, 8.98, t));
-        tCanUnderline.style.opacity = (1 - uOut).toFixed(4);
-        tCanUnderline.style.transform = "translate3d(0," + (-28 * uOut).toFixed(2) + "px,0) scaleX(" + ul.toFixed(4) + ")";
-        tCanUnderline.style.filter = uOut > 0.01 ? "blur(" + (6 * uOut).toFixed(2) + "px)" : "none";
-      } else {
-        resetBlock(ocan.el);
-        tCanUnderline.style.opacity = ul > 0.001 ? "1" : "0";
-        tCanUnderline.style.transform = "scaleX(" + ul.toFixed(4) + ")";
-        tCanUnderline.style.filter = "none";
-      }
-    }
-
-    // 第 4 镜（9.0～11.0 s）
-    if (t >= 9.0 && t < 11.0) {
-      var o3 = titles.t3a;
-      show(o3.el, true);
-      revealSpans(o3.spans, t, 9.38, 0.32, 0.020);
-      if (t >= 10.74) exitBlock(o3.el, t, 10.74, 10.98); else resetBlock(o3.el);
-    }
-
-    // 第 5 镜（11.0～14.0 s）
-    if (t >= 11.0 && t < 14.0) {
-      [["t4a", 11.5], ["t4b", 13.0]].forEach(function (it) {
-        var o = titles[it[0]];
-        show(o.el, true);
-        revealSpans(o.spans, t, it[1], 0.45, 0.035);
-        if (t >= 13.68) exitBlock(o.el, t, 13.68, 13.98); else resetBlock(o.el);
-      });
-      if (t >= 12.45) {
-        shot4TagWrap.style.display = "flex";
-        var tagIn = seg(t, 12.45, 12.75, easeEnter);
-        var tagOut = t >= 13.68 ? seg(t, 13.68, 13.98, easeExit) : 0;
-        var tagBlur = (1 - tagIn) * 6 + tagOut * 6;
-        shot4TagWrap.style.opacity = (tagIn * (1 - tagOut)).toFixed(4);
-        shot4TagWrap.style.transform = "translate3d(0," + ((1 - tagIn) * 18 - tagOut * 20).toFixed(2) + "px,0)";
-        shot4TagWrap.style.filter = tagBlur > 0.03 ? "blur(" + tagBlur.toFixed(2) + "px)" : "none";
-      }
-    }
-
-    // 第 6 镜（14.0～16.0 s）
-    if (t >= 14.0 && t < 16.0) {
-      var o5 = titles.t5sub;
-      show(o5.el, true);
-      revealSpans(o5.spans, t, 14.45, 0.4, 0.038);
-      if (t >= 15.82) exitBlock(o5.el, t, 15.82, 16.0); else resetBlock(o5.el);
+    show(titles.t1.el, false);
+    if (t >= 2.1 && t < 3.0) {
+      show(titles.t1.el, true);
+      revealSpans(titles.t1.spans, t, 2.46, 0.32, 0.036);
+      if (t >= 2.9) exitBlock(titles.t1.el, t, 2.9, 3.0); else resetBlock(titles.t1.el);
     }
   }
 
-  // ---------- 颗粒 ----------
   (function grain() {
     var size = 256, cv = document.createElement("canvas");
     cv.width = cv.height = size;
@@ -1243,15 +1038,16 @@
       seed = (seed * 1664525 + 1013904223) >>> 0;
       var lum = ((seed >>> 24) & 0xff) > 127 ? 255 : 0;
       d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = lum;
-      d[i * 4 + 3] = 4;
+      d[i * 4 + 3] = 5;
     }
     ctx.putImageData(img, 0, 0);
-    document.getElementById("grain").style.backgroundImage = "url(" + cv.toDataURL("image/png") + ")";
+    $("grain").style.backgroundImage = "url(" + cv.toDataURL("image/png") + ")";
+    $("grain").style.backgroundRepeat = "repeat";
   })();
 
-  // ---------- 入口 ----------
   var safeOn = false;
   window.setSafeZone = function (on) { safeOn = !!on; };
+  window.SAFE_RECT = { left: 0, top: 250, right: 1080, bottom: 1536 };
 
   var ready = null;
   function ensureReady() {
@@ -1269,23 +1065,25 @@
   }
 
   window.seek = function (rawT) {
-    var t = clamp(Number(rawT) || 0, 0, 20);
+    var t = clamp(Number(rawT) || 0, 0, DURATION);
     return ensureReady().then(function () {
-      show(scenePaper, false); show(sceneHero, false); show(sceneEditor, false); show(scenePlatform, false); show(sceneOutro, false);
-      if (t < 3.5) renderPaper(t);
-      else if (t < 4.0) { /* 0.5 s 纯净黑场呼吸间隔 */ }
-      else if (t < 7.0) renderHero(t);
-      else if (t < 9.0) renderPaper(t);
-      else if (t < 11.0) renderEditor(t);
-      else if (t < 14.0) renderPaper(t);
-      else if (t < 16.0) renderPlatform(t);
+      show(scenePaper, false); show(sceneChat, false); show(sceneFail, false);
+      show(sceneHero, false); show(sceneEditor, false); show(scenePandoc, false);
+      show(sceneMtrs, false); show(scenePlatform, false); show(sceneOutro, false);
+      if (t < 3.0) renderPaper(t);
+      else if (t < 6.0) renderChat(t);
+      else if (t < 10.0) renderFail(t);
+      else if (t < 14.0) renderHero(t);
+      else if (t < 17.0) renderEditor(t);
+      else if (t < 19.5) renderPaper(t);
+      else if (t < 24.0) renderPandoc(t);
+      else if (t < 28.0) renderMtrs(t);
+      else if (t < 30.5) renderPlatform(t);
       else renderOutro(t);
       renderTitles(t);
-      fadeBlack.style.opacity = t > 19.4 ? invLerp(19.4, 19.95, t).toFixed(4) : "0";
+      fadeEl.style.opacity = t > 32.3 ? invLerp(32.3, 32.94, t).toFixed(4) : "0";
       safeOverlay.style.display = safeOn ? "block" : "none";
-      var activeImgs = Array.prototype.slice.call(
-        document.querySelectorAll('.scene[style*="block"] img')
-      );
+      var activeImgs = Array.prototype.slice.call(document.querySelectorAll('.scene[style*="block"] img'));
       return Promise.all([
         document.fonts.ready,
         Promise.all(activeImgs.map(function (img) {

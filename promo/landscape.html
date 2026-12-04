@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=1920, height=1080, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>mathtype-rs 横屏宣传片：一个公式的往返</title>
+<title>mathtype-rs 横屏宣传片：装不了 MathType 的地方</title>
 <style>
   /* 标识体系：assets/brand/ 与 docs/brand/tokens.css 的深色角色。
      画面只使用墨、次级、线与面，银色只出现在记号里。 */
@@ -38,10 +38,9 @@
   .mask-line { overflow: hidden; padding: 0.14em 0.10em; margin: -0.14em -0.10em; display: flex; align-items: baseline; white-space: pre; }
   .mask-glyph { display: inline-block; }
   .h-main { font-weight: 700; letter-spacing: -0.035em; line-height: 1.06; color: var(--ink); }
-  .h-kicker { font-weight: 500; letter-spacing: 0.01em; line-height: 1.2; color: var(--muted); }
   .h-sub { font-weight: 400; letter-spacing: -0.01em; line-height: 1.4; color: var(--muted); }
 
-  /* 纸面场景：第 1、4、6 镜共用同一张按 docx 版式重排的论文页。 */
+  /* 纸面场景：第 1、6 镜共用同一张按 docx 版式重排的论文页。 */
   #paper-panel { position: absolute; overflow: hidden; }
   #paper-rig { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   #paper-wrap { position: relative; }
@@ -52,105 +51,91 @@
     position: absolute; left: 0; top: 0; bottom: 0; width: 90px; pointer-events: none;
     background: linear-gradient(to right, var(--page) 0, rgba(11,18,32,0) 100%);
   }
-
   #sel-box { position: absolute; border: 1.5px solid var(--muted); display: none; }
   #sel-box i { position: absolute; width: 10px; height: 10px; background: var(--paper); border: 1.5px solid var(--muted); }
-
   #tile { position: absolute; display: none; background: var(--paper); border: 1px solid var(--paper-rule); border-radius: 16px; overflow: hidden; }
   #tile svg { position: absolute; display: block; }
-
   #pointer { position: absolute; left: 0; top: 0; width: 44px; height: 44px; display: none;
     transform-origin: 6px 4px; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.35)); }
+  /* 双击失败的红叉，落在光标处。 */
+  #fail-mark { position: absolute; left: 0; top: 0; width: 64px; height: 64px; display: none; opacity: 0; }
 
-  /* 第 3 镜：和导师的聊天。 */
-  #chat-kicker {
-    position: absolute; left: 160px; top: 206px; font-family: "PromoMono", monospace;
-    font-size: 22px; letter-spacing: 0.04em; color: var(--muted); opacity: 0;
+  /* 第 2 镜：微信聊天。 */
+  #wechat {
+    position: absolute; left: 600px; top: 66px; width: 780px; height: 940px;
+    background: #EDEDED; border-radius: 16px; overflow: hidden; opacity: 0;
+    box-shadow: 0 30px 90px rgba(0,0,0,0.55);
   }
-  #chat-card {
-    position: absolute; left: 1010px; top: 180px; width: 760px; height: 580px;
-    background: var(--surface); border: 1px solid var(--rule); border-radius: 14px;
-    overflow: hidden; opacity: 0;
+  .wx-head {
+    height: 92px; padding: 0 28px; display: flex; align-items: center; gap: 16px;
+    background: #F7F7F7; border-bottom: 1px solid #DCDCDC; color: #111;
   }
-  .chat-head {
-    height: 72px; border-bottom: 1px solid var(--rule); padding: 0 26px;
-    display: flex; align-items: baseline; gap: 14px;
+  .wx-back { width: 22px; height: 22px; border-left: 3px solid #111; border-bottom: 3px solid #111; transform: rotate(45deg); border-radius: 2px; opacity: 0.75; }
+  .wx-name { font-size: 32px; font-weight: 600; letter-spacing: 0; }
+  #chat-body { position: absolute; left: 0; right: 0; top: 92px; bottom: 0; padding: 26px 26px; }
+  .wx-row { position: absolute; display: flex; align-items: flex-start; gap: 14px; opacity: 0; }
+  .wx-row.me { right: 26px; flex-direction: row-reverse; }
+  .wx-row.teacher { left: 26px; }
+  .wx-avatar {
+    flex: 0 0 auto; width: 56px; height: 56px; border-radius: 6px; display: flex;
+    align-items: center; justify-content: center; font-size: 26px; font-weight: 700; color: #FFF;
   }
-  .chat-name { font-size: 26px; font-weight: 700; color: var(--ink); }
-  .chat-sub { font-size: 17px; color: var(--muted); }
-  #chat-body { position: absolute; left: 0; right: 0; top: 72px; bottom: 0; }
-  .chat-bubble {
-    position: absolute; padding: 16px 20px; border-radius: 14px;
-    font-size: 25px; line-height: 1.5; letter-spacing: -0.01em; opacity: 0;
+  .wx-avatar.teacher { background: #4A6FA5; }
+  .wx-avatar.me { background: #7A828C; }
+  .wx-body { position: relative; max-width: 560px; }
+  .wx-bubble {
+    position: relative; padding: 20px 24px; border-radius: 10px;
+    font-size: 34px; line-height: 1.45; letter-spacing: 0; color: #111;
   }
-  .from-user { background: var(--ink); color: var(--page); border-bottom-right-radius: 4px; }
-  .from-teacher { background: #1B2637; border: 1px solid var(--rule); color: var(--ink); border-bottom-left-radius: 4px; }
-  #chat-msg1 { right: 24px; top: 110px; width: 620px; }
-  #chat-msg2 { left: 24px; top: 228px; width: 660px; }
-  #chat-msg3 { right: 24px; top: 420px; width: 420px; }
-  #chat-pdf {
-    position: absolute; right: 24px; top: 24px; width: 300px; height: 74px;
-    display: flex; align-items: center; gap: 14px; padding: 12px 16px;
-    background: var(--paper); color: var(--paper-ink); border-radius: 10px; opacity: 0;
+  .wx-bubble.teacher { background: #FFFFFF; }
+  .wx-bubble.me { background: #95EC69; }
+  .wx-bubble::before {
+    content: ""; position: absolute; top: 20px; width: 0; height: 0;
+    border-top: 9px solid transparent; border-bottom: 9px solid transparent;
   }
-  .chat-file-icon { width: 34px; height: 44px; flex: 0 0 auto; }
-  .chat-file-name { font-size: 19px; font-weight: 600; line-height: 1.25; }
-  .chat-file-meta { margin-top: 4px; font-size: 14px; color: #5A6672; }
-  #chat-typing {
-    left: 24px; top: 228px; width: 96px; height: 52px; display: none;
-    align-items: center; justify-content: center; gap: 8px;
+  .wx-bubble.teacher::before { left: -9px; border-right: 10px solid #FFFFFF; }
+  .wx-bubble.me::before { right: -9px; border-left: 10px solid #95EC69; }
+  .wx-file-card {
+    display: flex; align-items: center; gap: 18px; padding: 18px 24px; border-radius: 10px;
+    background: #FFFFFF; color: #111; min-width: 400px;
   }
-  #chat-typing i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: 0.3; }
-  #chat-thought-wrap { position: absolute; left: 150px; top: 300px; width: 780px; opacity: 0; }
-  .chat-thought-kicker {
-    font-family: "PromoMono", monospace; font-size: 22px; letter-spacing: 0.04em;
-    color: var(--muted); margin-bottom: 18px;
+  .wx-file-icon { width: 48px; height: 62px; flex: 0 0 auto; }
+  .wx-file-name { font-size: 28px; font-weight: 500; }
+  .wx-file-meta { margin-top: 4px; font-size: 22px; color: #9AA0A6; }
+  #chat-pdf .wx-body::after {
+    content: ""; position: absolute; right: -9px; top: 30px; width: 0; height: 0;
+    border-top: 9px solid transparent; border-bottom: 9px solid transparent; border-left: 10px solid #FFFFFF;
   }
-  #chat-thought { position: relative; display: none; }
-  #chat-thought .mask-line { display: block; white-space: pre-wrap; }
-  #chat-thought .mask-glyph { display: inline-block; }
+  .wx-typing { display: flex; align-items: center; gap: 9px; height: 62px; padding: 0 22px; }
+  .wx-typing i { width: 10px; height: 10px; border-radius: 50%; background: #9AA0A6; }
+  #chat-msg2 { left: 96px; top: 356px; }
+  #chat-pdf { right: 96px; top: 210px; }
+  #chat-typing { left: 96px; top: 356px; }
 
-  /* 第 4 镜：LaTeX 直转 Word。 */
+  /* 第 3、9 镜：平台。 */
+  #pf-word { position: absolute; left: 160px; top: 330px; font-size: 190px; font-weight: 700; letter-spacing: -0.045em; line-height: 1.0; color: var(--ink); }
+  #pf-mark { position: absolute; left: 164px; top: 600px; display: flex; align-items: center; gap: 22px; opacity: 0; }
+  #pf-mark .pf-label { font-size: 54px; font-weight: 500; letter-spacing: -0.02em; color: var(--muted); }
+  #pf-mark svg { width: 62px; height: 62px; display: block; }
+  #pf-strike { position: absolute; left: 0; top: 50%; height: 6px; width: 100%; border-radius: 3px; background: var(--fail); transform-origin: 0 50%; }
+  #pf-doc { position: absolute; left: 1080px; top: 250px; width: 720px; height: 560px;
+    background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; }
+  #pf-doc-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+
+  /* 第 4 镜：产品揭示。 */
   #hero-cam { position: absolute; inset: 0; transform-origin: 960px 540px; }
-  #hero-lockup { position: absolute; left: 160px; top: 96px; width: 560px; line-height: 0; opacity: 0; }
-  #hero-lockup svg { width: 560px; height: auto; display: block; }
-  #hero-sub { position: absolute; left: 162px; top: 306px; font-size: 38px; font-weight: 400; line-height: 1.35; color: var(--muted); opacity: 0; }
-  #product-headline {
-    position: absolute; left: 160px; top: 386px; font-size: 64px; font-weight: 700;
-    letter-spacing: -0.035em; line-height: 1.15; color: var(--ink); opacity: 0;
-  }
-  #product-flow {
-    position: absolute; left: 980px; top: 260px; width: 760px; height: 360px;
-    background: var(--surface); border: 1px solid var(--rule); border-radius: 12px;
-    padding: 30px 32px; opacity: 0;
-  }
-  .product-flow-kicker {
-    font-family: "PromoMono", monospace; font-size: 20px; letter-spacing: 0.04em;
-    color: var(--muted);
-  }
-  .product-flow-row { margin-top: 34px; display: flex; align-items: flex-start; gap: 18px; }
-  .product-arrow { flex: 1; height: 64px; display: flex; align-items: center; }
-  .product-line { flex: 1; height: 2px; background: var(--muted); transform-origin: 0 50%; }
-  .product-chev { width: 12px; height: 12px; margin-left: -2px; }
-  .product-flow-note { margin-top: 30px; font-size: 23px; line-height: 1.5; color: var(--muted); }
-  .flow-file { display: flex; flex-direction: column; align-items: center; gap: 8px; flex: 0 0 auto; }
-  .flow-tile {
-    height: 64px; display: flex; align-items: center; justify-content: center;
-    background: var(--paper); border: 1px solid var(--paper-rule); border-radius: 8px;
-  }
-  .flow-tile-latex { width: 120px; }
-  .flow-tile-latex img { width: 100px; height: auto; display: block; }
-  .flow-tile-word { width: 64px; }
-  .flow-tile-word img { width: 52px; height: 52px; display: block; }
-  .flow-name {
-    font-family: "PromoMono", "PromoSansSC", monospace; font-size: 16px; font-weight: 500;
-    letter-spacing: 0.01em; color: var(--muted); white-space: nowrap;
+  #hero-lockup { position: absolute; left: 300px; top: 300px; width: 700px; line-height: 0; opacity: 0; }
+  #hero-lockup svg { width: 700px; height: auto; display: block; }
+  #hero-slogan { position: absolute; left: 0; right: 0; top: 610px; text-align: center; font-size: 116px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.1; }
+  #hero-rule {
+    position: absolute; left: 50%; top: 596px; width: 320px; height: 5px; border-radius: 3px;
+    background: var(--silver); transform-origin: 50% 50%; opacity: 0;
   }
 
   /* 第 5 镜：真实编辑器。 */
-  #editor-caption { position: absolute; left: 215px; top: 56px; font-size: 25px; font-weight: 500; letter-spacing: 0.01em; color: var(--muted); }
+  #editor-caption { position: absolute; left: 215px; top: 52px; }
   #editor-card {
-    position: absolute; left: 215px; top: 92px; width: 1490px; height: 928px;
+    position: absolute; left: 215px; top: 96px; width: 1490px; height: 928px;
     border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; background: #FFFFFF;
   }
   #editor-zoom-stage { position: absolute; left: 0; top: 0; width: 1800px; height: 1120px; transform-origin: 0 0; }
@@ -163,24 +148,51 @@
     font-size: 22px; font-weight: 500; color: var(--ink); letter-spacing: 0.02em;
   }
 
-  /* 第 7 镜：平台推切。 */
-  #p-word { position: absolute; left: 160px; top: 290px; font-size: 180px; font-weight: 700; letter-spacing: -0.045em; line-height: 1.0; color: var(--ink); }
-  #p-caption { position: absolute; left: 164px; top: 548px; font-size: 36px; font-weight: 400; color: var(--muted); }
-  #p-rule { position: absolute; left: 164px; top: 510px; width: 300px; height: 2px; background: var(--rule); transform-origin: 0 50%; }
-  #p-doc {
-    position: absolute; left: 1100px; top: 270px; width: 700px; height: 500px;
-    background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; overflow: hidden;
+  /* 第 7、8 镜：两种转换结果对比。 */
+  .cmp-col { position: absolute; left: 160px; top: 232px; width: 560px; }
+  .cmp-title { position: relative; display: block; }
+  .cmp-flow { margin-top: 54px; display: flex; flex-direction: column; gap: 18px; opacity: 0; }
+  .cmp-chip {
+    display: inline-flex; align-items: center; gap: 12px; padding: 12px 20px; border-radius: 10px;
+    background: var(--surface); border: 1px solid var(--rule); width: fit-content;
+    font-family: "PromoMono", "PromoSansSC", monospace; font-size: 28px; color: var(--ink);
   }
-  #p-doc-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .cmp-arrow { display: flex; align-items: center; gap: 12px; padding-left: 8px; font-family: "PromoMono", monospace; font-size: 24px; color: var(--muted); }
+  .cmp-arrow .bar { width: 3px; height: 44px; background: var(--rule); border-radius: 2px; }
+  .cmp-doc {
+    position: absolute; left: 840px; top: 96px; width: 940px; height: 892px;
+    background: var(--paper); border-radius: 12px; overflow: hidden; opacity: 0;
+    box-shadow: 0 30px 90px rgba(0,0,0,0.5);
+  }
+  .cmp-doc-head {
+    height: 60px; display: flex; align-items: center; padding: 0 26px;
+    border-bottom: 1px solid var(--paper-rule); font-family: "PromoMono", monospace;
+    font-size: 22px; color: #7A828C;
+  }
+  .cmp-doc-body { position: absolute; left: 0; right: 0; top: 60px; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 34px; padding: 0 40px; }
+  .cmp-row { display: flex; align-items: center; gap: 28px; }
+  .cmp-row .num { flex: 0 0 auto; font-family: "Times New Roman", serif; font-size: 26px; color: #5A6672; }
+  .cmp-row img { display: block; }
+  .cmp-pointer { position: absolute; left: 0; top: 0; width: 44px; height: 44px; display: none; z-index: 6; transform-origin: 6px 4px; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.3)); }
+  .cmp-mark { position: absolute; left: 0; top: 0; width: 72px; height: 72px; display: none; z-index: 7; }
+  .cmp-badge { position: absolute; left: 40px; bottom: 34px; display: flex; align-items: center; gap: 14px; opacity: 0; }
+  .cmp-badge svg { width: 40px; height: 40px; display: block; }
+  .cmp-badge span { font-size: 30px; font-weight: 600; letter-spacing: -0.01em; }
 
-  /* 第 8 镜：收束。 */
-  #o-formula { position: absolute; left: 510px; top: 100px; width: 900px; }
+  /* 第 9 镜：平台可行。 */
+  #ok-word { position: absolute; left: 0; right: 0; top: 420px; text-align: center; font-size: 150px; font-weight: 700; letter-spacing: -0.045em; line-height: 1.0; }
+  #ok-list { position: absolute; left: 50%; top: 470px; display: flex; align-items: center; gap: 56px; opacity: 0; transform-origin: 50% 50%; }
+  .ok-item { display: flex; align-items: center; gap: 20px; font-size: 92px; font-weight: 700; letter-spacing: -0.03em; }
+  .ok-item svg { width: 54px; height: 54px; display: block; }
+
+  /* 第 10 镜：收束。 */
+  #o-formula { position: absolute; left: 560px; top: 150px; width: 800px; }
   #o-formula svg { width: 100%; height: auto; display: block; overflow: visible; }
-  #o-lockup { position: absolute; left: 580px; top: 300px; width: 760px; line-height: 0; opacity: 0; }
+  #o-lockup { position: absolute; left: 580px; top: 400px; width: 760px; line-height: 0; opacity: 0; }
   #o-lockup svg { width: 760px; height: auto; display: block; }
-  #o-slogan { position: absolute; left: 0; right: 0; top: 604px; text-align: center; font-size: 96px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.16; color: var(--ink); }
-  #o-sub { position: absolute; left: 0; right: 0; top: 760px; text-align: center; font-size: 30px; font-weight: 400; color: var(--muted); }
-  #o-note { position: absolute; left: 0; right: 0; top: 812px; text-align: center; font-size: 21px; font-weight: 400; letter-spacing: 0.01em; color: var(--muted); opacity: 0; }
+  #o-slogan { position: absolute; left: 0; right: 0; top: 690px; text-align: center; font-size: 104px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.16; }
+  #o-sub { position: absolute; left: 0; right: 0; top: 856px; text-align: center; font-size: 28px; font-weight: 400; color: var(--muted); opacity: 0; }
+  #o-note { position: absolute; left: 0; right: 0; top: 906px; text-align: center; font-size: 20px; font-weight: 400; letter-spacing: 0.01em; color: var(--muted); opacity: 0; }
 
   #grain { opacity: 0.018; }
   #fade { background: var(--page); opacity: 0; }
@@ -191,7 +203,7 @@
 </head>
 <body>
 <div id="viewport">
-  <!-- 纸面场景：第 1、4、6 镜 -->
+  <!-- 纸面场景：第 1、6 镜 -->
   <section class="scene" id="scene-paper">
     <div id="paper-panel">
       <div id="paper-rig"><div id="paper-wrap"></div></div>
@@ -206,107 +218,144 @@
         <path d="M7 4 L7 28 L13.6 22.2 L18.2 31.5 L22.2 29.6 L17.6 20.4 L26 20.4 Z" fill="#FFFFFF" stroke="#032550" stroke-width="2" stroke-linejoin="round"/>
       </svg>
     </div>
+    <div id="fail-mark">
+      <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="32" cy="32" r="28" fill="#F08A82"/>
+        <path d="M22 22 L42 42 M42 22 L22 42" stroke="#0B1220" stroke-width="7" stroke-linecap="round"/>
+      </svg>
+    </div>
   </section>
 
-  <!-- 第 3 镜：和导师的聊天 -->
+  <!-- 第 2 镜：微信聊天 -->
   <section class="scene" id="scene-chat">
-    <div id="chat-kicker">论文指导</div>
-    <div id="chat-card">
-      <div class="chat-head"><span class="chat-name">导师</span><span class="chat-sub">在线</span></div>
+    <div id="wechat">
+      <div class="wx-head"><span class="wx-back"></span><span class="wx-name">导师</span></div>
       <div id="chat-body">
-        <div id="chat-pdf">
-          <svg class="chat-file-icon" viewBox="0 0 34 44" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M5 2H21L29 10V42H5Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-            <path d="M21 2V10H29" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-            <path d="M10 24H24M10 30H22" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          </svg>
-          <div><div class="chat-file-name">论文初稿.pdf</div><div class="chat-file-meta">PDF · 2.4 MB</div></div>
+        <div class="wx-row me" id="chat-pdf">
+          <div class="wx-avatar me">我</div>
+          <div class="wx-body">
+            <div class="wx-file-card">
+              <svg class="wx-file-icon" viewBox="0 0 34 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M5 2H21L29 10V42H5Z" stroke="#111" stroke-width="2" stroke-linejoin="round"/>
+                <path d="M21 2V10H29" stroke="#111" stroke-width="2" stroke-linejoin="round"/>
+                <path d="M10 24H24M10 30H22" stroke="#111" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              <div><div class="wx-file-name">论文初稿.pdf</div><div class="wx-file-meta">2.4 MB</div></div>
+            </div>
+          </div>
         </div>
-        <div id="chat-msg1" class="chat-bubble from-user">报告老师，我已经将论文初稿写好，请您审阅</div>
-        <div id="chat-typing" class="chat-bubble from-teacher"><i></i><i></i><i></i></div>
-        <div id="chat-msg2" class="chat-bubble from-teacher">用 Word 调好格式发给我，公式要用 MathType 格式的，不要用 Word 自带公式格式，PDF 批注不太方便</div>
-        <div id="chat-msg3" class="chat-bubble from-user">明白，老师，我去处理一下。</div>
+        <div class="wx-row teacher" id="chat-typing">
+          <div class="wx-avatar teacher">师</div>
+          <div class="wx-body"><div class="wx-bubble teacher wx-typing"><i></i><i></i><i></i></div></div>
+        </div>
+        <div class="wx-row teacher" id="chat-msg2">
+          <div class="wx-avatar teacher">师</div>
+          <div class="wx-body"><div class="wx-bubble teacher">发 Word 给我，公式要 MathType 格式。</div></div>
+        </div>
       </div>
     </div>
-    <div id="chat-thought-wrap">
-      <div class="chat-thought-kicker">内心</div>
-      <div class="title" id="chat-thought"><div class="mask-line h-main" style="font-size:46px;line-height:1.35"></div></div>
-    </div>
   </section>
 
-  <!-- 第 4 镜：LaTeX 直转 Word -->
+  <!-- 第 3 镜：装不了 MathType -->
+  <section class="scene" id="scene-fail">
+    <div id="pf-word"></div>
+    <div id="pf-mark">
+      <span class="pf-label" style="position:relative">MathType<span id="pf-strike"></span></span>
+      <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="32" cy="32" r="28" fill="none" stroke="#F08A82" stroke-width="5"/>
+        <path d="M22 22 L42 42 M42 22 L22 42" stroke="#F08A82" stroke-width="6" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div id="pf-doc"><div id="pf-doc-inner"></div></div>
+  </section>
+
+  <!-- 第 4 镜：产品揭示 -->
   <section class="scene" id="scene-hero">
     <div id="hero-cam">
       <div id="hero-lockup"></div>
-      <div id="hero-sub">把公式变成可编辑的 MathType 对象。</div>
-      <div id="product-headline">公式，还是 MathType</div>
-      <div id="product-flow">
-        <div class="product-flow-kicker">LaTeX 直转 Word</div>
-        <div class="product-flow-row">
-          <div class="flow-file">
-            <div class="flow-tile flow-tile-latex"><img src="assets/ui/latex-logo.svg" alt="LaTeX"></div>
-            <span class="flow-name">main.tex</span>
-          </div>
-          <div class="product-arrow">
-            <div class="product-line" id="product-line"></div>
-            <svg class="product-chev" id="product-chev" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M2.5 1.5 L9 6 L2.5 10.5" fill="none" stroke="#E9EFF4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </div>
-          <div class="flow-file">
-            <div class="flow-tile flow-tile-word"><img src="assets/ui/word-docx.png" alt="Word"></div>
-            <span class="flow-name">论文.docx</span>
-          </div>
-        </div>
-        <div class="product-flow-note">公式是 MathType 对象 · 编号与引用保留</div>
-      </div>
+      <div id="hero-rule"></div>
+      <div class="title" id="hero-slogan"><div class="mask-line h-main" style="font-size:116px"></div></div>
     </div>
   </section>
 
   <!-- 第 5 镜：编辑器里直接改 -->
   <section class="scene" id="scene-editor">
-    <div id="editor-caption">独立编辑器 · 真实界面</div>
     <div id="editor-card">
       <div id="editor-zoom-stage">
-        <img id="edit-img-1" src="assets/editor/edit-01-window.png" alt="">
-        <img id="edit-img-2" src="assets/editor/edit-02-window.png" alt="">
-        <img id="edit-img-3" src="assets/editor/edit-03-window.png" alt="">
-        <img id="edit-img-4" src="assets/editor/edit-04-window.png" alt="">
-        <img id="edit-img-5" src="assets/editor/edit-05-window.png" alt="">
+        <img id="edit-img-1" src="assets/editor-euler/edit-01-window.png" alt="">
+        <img id="edit-img-2" src="assets/editor-euler/edit-02-window.png" alt="">
+        <img id="edit-img-3" src="assets/editor-euler/edit-03-window.png" alt="">
+        <img id="edit-img-4" src="assets/editor-euler/edit-04-window.png" alt="">
+        <img id="edit-img-5" src="assets/editor-euler/edit-05-window.png" alt="">
         <div id="editor-caret"></div>
       </div>
       <div id="save-pill">Ctrl + S &nbsp;已保存</div>
     </div>
   </section>
 
-  <!-- 第 7 镜：平台推切 -->
-  <section class="scene" id="scene-platform">
-    <div id="p-word"></div>
-    <div id="p-rule"></div>
-    <div id="p-caption">同一份论文文档</div>
-    <div id="p-doc"><div id="p-doc-inner"></div></div>
+  <!-- 第 6 镜：原样写回（复用纸面场景） -->
+
+  <!-- 第 7 镜：别人转出的公式 -->
+  <section class="scene" id="scene-pandoc">
+    <div class="cmp-col">
+      <div class="title cmp-title" id="pandoc-title"><div class="mask-line h-main" style="font-size:72px;line-height:1.2"></div></div>
+      <div class="cmp-flow">
+        <span class="cmp-chip">main.tex</span>
+        <span class="cmp-arrow"><span class="bar"></span>pandoc</span>
+        <span class="cmp-chip">论文.docx</span>
+      </div>
+    </div>
+    <div class="cmp-pointer" id="pandoc-pointer"><svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg"><path d="M7 4 L7 28 L13.6 22.2 L18.2 31.5 L22.2 29.6 L17.6 20.4 L26 20.4 Z" fill="#FFFFFF" stroke="#032550" stroke-width="2" stroke-linejoin="round"/></svg></div>
+    <div class="cmp-mark" id="pandoc-mark"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#F08A82"/><path d="M22 22 L42 42 M42 22 L22 42" stroke="#0B1220" stroke-width="7" stroke-linecap="round"/></svg></div>
+    <div class="cmp-doc" id="pandoc-doc">
+      <div class="cmp-doc-head">论文.docx</div>
+      <div class="cmp-doc-body" id="pandoc-body"></div>
+      <div class="cmp-badge" id="pandoc-badge">
+        <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="none" stroke="#F08A82" stroke-width="5"/><path d="M22 22 L42 42 M42 22 L22 42" stroke="#F08A82" stroke-width="6" stroke-linecap="round"/></svg>
+        <span style="color:#F08A82">Word 自带公式</span>
+      </div>
+    </div>
   </section>
 
-  <!-- 第 8 镜：收束与标语 -->
+  <!-- 第 8 镜：mathtype-rs 转出的公式 -->
+  <section class="scene" id="scene-mtrs">
+    <div class="cmp-col">
+      <div class="title cmp-title" id="mtrs-title"><div class="mask-line h-main" style="font-size:72px;line-height:1.2"></div></div>
+      <div class="cmp-flow" id="mtrs-flow">
+        <span class="cmp-chip">main.tex</span>
+        <span class="cmp-arrow"><span class="bar"></span>mathtype-rs</span>
+        <span class="cmp-chip">论文.docx</span>
+      </div>
+    </div>
+    <div class="cmp-pointer" id="mtrs-pointer"><svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg"><path d="M7 4 L7 28 L13.6 22.2 L18.2 31.5 L22.2 29.6 L17.6 20.4 L26 20.4 Z" fill="#FFFFFF" stroke="#032550" stroke-width="2" stroke-linejoin="round"/></svg></div>
+    <div class="cmp-mark" id="mtrs-mark"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#6FBF8E"/><path d="M20 33 L29 42 L45 24" stroke="#0B1220" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="cmp-doc" id="mtrs-doc">
+      <div class="cmp-doc-head">论文.docx</div>
+      <div class="cmp-doc-body" id="mtrs-body"></div>
+      <div class="cmp-badge" id="mtrs-badge">
+        <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="none" stroke="#6FBF8E" stroke-width="5"/><path d="M20 33 L29 42 L45 24" stroke="#6FBF8E" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span style="color:#6FBF8E">MathType 对象</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 第 9 镜：三个平台 -->
+  <section class="scene" id="scene-platform">
+    <div id="ok-word"></div>
+    <div id="ok-list"></div>
+  </section>
+
+  <!-- 第 10 镜：收束与标语 -->
   <section class="scene" id="scene-outro">
     <div id="o-formula"></div>
     <div id="o-lockup"></div>
-    <div id="o-slogan"></div>
+    <div class="title" id="o-slogan"><div class="mask-line h-main" style="font-size:104px"></div></div>
     <div id="o-sub">开源免费 · Windows · Linux · WPS · LibreOffice</div>
     <div id="o-note">独立实现，与 MathType 厂商无关联</div>
   </section>
 
   <!-- 文字层 -->
-  <div class="title" id="t1-kicker" style="left:160px;top:246px"><div class="mask-line h-kicker" style="font-size:26px"></div></div>
-  <div class="title" id="t1a" style="left:158px;top:300px"><div class="mask-line h-main" style="font-size:96px"></div></div>
-  <div class="title" id="t1b" style="left:160px;top:430px"><div class="mask-line h-sub" style="font-size:44px"></div></div>
-  <div class="title" id="t1cant" style="left:158px;top:404px"><div class="mask-line h-main" style="font-size:150px"></div></div>
-
-  <div class="title" id="t6-kicker" style="left:140px;top:278px"><div class="mask-line h-kicker" style="font-size:26px"></div></div>
-  <div class="title" id="t6a" style="left:138px;top:330px"><div class="mask-line h-main" style="font-size:92px"></div></div>
-  <div class="title" id="t6b" style="left:140px;top:462px"><div class="mask-line h-sub" style="font-size:34px"></div></div>
-  <div id="t6tag" style="position:absolute;left:140px;top:552px;display:none;align-items:center;gap:10px;padding:10px 18px;background:var(--surface);border:1px solid var(--rule);border-radius:8px;">
-    <span style="width:8px;height:8px;border-radius:50%;background:var(--pass);display:inline-block"></span>
-    <span style="font-size:24px;font-weight:500;color:var(--pass);white-space:nowrap">MathType 原生格式 · 编号未变</span>
-  </div>
+  <div class="title" id="t1" style="left:158px;top:400px"><div class="mask-line h-main" style="font-size:150px"></div></div>
 
   <div class="layer" id="grain"></div>
   <div class="layer" id="fade"></div>
@@ -353,16 +402,24 @@
   function show(el, on) { el.style.display = on ? "block" : "none"; }
 
   // ---------- 文字遮罩显现 ----------
-  function buildGlyphs(line, text) {
-    line.innerHTML = "";
+  function buildGlyphs(container, text, spec) {
+    container.innerHTML = "";
     var spans = [];
-    var parts = text.match(/[A-Za-z0-9]+|\s|./g);
-    parts.forEach(function (p) {
-      var s = document.createElement("span");
-      s.className = "mask-glyph";
-      s.textContent = p;
-      line.appendChild(s);
-      spans.push(s);
+    text.split("\n").forEach(function (line) {
+      var row = document.createElement("div");
+      row.className = "mask-line";
+      row.style.fontSize = spec.size + "px";
+      row.style.lineHeight = spec.lineHeight || 1.08;
+      if (spec.center) row.style.justifyContent = "center";
+      var parts = line.match(/[A-Za-z0-9]+|\s|./g) || [];
+      parts.forEach(function (p) {
+        var s = document.createElement("span");
+        s.className = "mask-glyph";
+        s.textContent = p;
+        row.appendChild(s);
+        spans.push(s);
+      });
+      container.appendChild(row);
     });
     return spans;
   }
@@ -385,72 +442,42 @@
   }
   function resetBlock(el) { el.style.opacity = "1"; el.style.transform = "none"; el.style.filter = "none"; }
 
+  // size 与 lineHeight 原来写在每行的内联样式里，改用逐字 span 重排后由这里补回。
   var titles = {
-    t1k: { el: document.getElementById("t1-kicker"), text: "WPS · Linux · LibreOffice" },
-    t1a: { el: document.getElementById("t1a"), text: "MathType 公式" },
-    t1b: { el: document.getElementById("t1b"), text: "在 WPS 和 Linux 上" },
-    t1cant: { el: document.getElementById("t1cant"), text: "改不了" },
-    chatthought: { el: document.getElementById("chat-thought"), text: "LaTeX 转 Word 可以，公式怎么变成 MathType 格式？" },
-    t6k: { el: document.getElementById("t6-kicker"), text: "写回论文" },
-    t6a: { el: document.getElementById("t6a"), text: "原样写回" },
-    t6b: { el: document.getElementById("t6b"), text: "发回去，对方照样能改" }
+    t1: { el: document.getElementById("t1"), text: "没反应", size: 150 },
+    heroslogan: { el: document.getElementById("hero-slogan"), text: "公式照样改", size: 116, center: true },
+    pandocTitle: { el: document.getElementById("pandoc-title"), text: "别人转的\n是 Word 自带公式", size: 72, lineHeight: 1.2 },
+    mtrsTitle: { el: document.getElementById("mtrs-title"), text: "我们转的\n是 MathType 对象", size: 72, lineHeight: 1.2 },
+    oslogan: { el: document.getElementById("o-slogan"), text: "公式在哪 都能改", size: 104, center: true }
   };
   Object.keys(titles).forEach(function (k) {
-    titles[k].spans = buildGlyphs(titles[k].el.querySelector(".mask-line"), titles[k].text);
+    titles[k].spans = buildGlyphs(titles[k].el, titles[k].text, titles[k]);
   });
 
   // ---------- 元素 ----------
-  var scenePaper = document.getElementById("scene-paper");
-  var sceneChat = document.getElementById("scene-chat");
-  var sceneHero = document.getElementById("scene-hero");
-  var sceneEditor = document.getElementById("scene-editor");
-  var scenePlatform = document.getElementById("scene-platform");
-  var sceneOutro = document.getElementById("scene-outro");
-  var paperPanel = document.getElementById("paper-panel");
-  var paperRig = document.getElementById("paper-rig");
-  var paperWrap = document.getElementById("paper-wrap");
-  var paperShade = document.getElementById("paper-shade");
-  var paperDim = document.getElementById("paper-dim");
-  var selBox = document.getElementById("sel-box");
-  var tile = document.getElementById("tile");
-  var pointer = document.getElementById("pointer");
-  var chatKicker = document.getElementById("chat-kicker");
-  var chatCard = document.getElementById("chat-card");
-  var chatPdf = document.getElementById("chat-pdf");
-  var chatMsg1 = document.getElementById("chat-msg1");
-  var chatTyping = document.getElementById("chat-typing");
-  var chatMsg2 = document.getElementById("chat-msg2");
-  var chatMsg3 = document.getElementById("chat-msg3");
-  var chatThoughtWrap = document.getElementById("chat-thought-wrap");
-  var heroCam = document.getElementById("hero-cam");
-  var heroLockup = document.getElementById("hero-lockup");
-  var heroSub = document.getElementById("hero-sub");
-  var productHeadline = document.getElementById("product-headline");
-  var productFlow = document.getElementById("product-flow");
-  var productLine = document.getElementById("product-line");
-  var productChev = document.getElementById("product-chev");
-  var editorCaption = document.getElementById("editor-caption");
-  var editorCard = document.getElementById("editor-card");
-  var editorZoomStage = document.getElementById("editor-zoom-stage");
-  var editorImgs = [1, 2, 3, 4, 5].map(function (i) { return document.getElementById("edit-img-" + i); });
-  var editorCaret = document.getElementById("editor-caret");
-  var savePill = document.getElementById("save-pill");
-  var pWord = document.getElementById("p-word");
-  var pRule = document.getElementById("p-rule");
-  var pDoc = document.getElementById("p-doc");
-  var pDocInner = document.getElementById("p-doc-inner");
-  var oFormula = document.getElementById("o-formula");
-  var oLockup = document.getElementById("o-lockup");
-  var oSlogan = document.getElementById("o-slogan");
-  var oSub = document.getElementById("o-sub");
-  var oNote = document.getElementById("o-note");
-  var fadeEl = document.getElementById("fade");
-  var safeOverlay = document.getElementById("safe-overlay");
-  var t6tag = document.getElementById("t6tag");
+  var $ = function (id) { return document.getElementById(id); };
+  var scenePaper = $("scene-paper"), sceneChat = $("scene-chat"), sceneFail = $("scene-fail");
+  var sceneHero = $("scene-hero"), sceneEditor = $("scene-editor"), scenePandoc = $("scene-pandoc");
+  var sceneMtrs = $("scene-mtrs"), scenePlatform = $("scene-platform"), sceneOutro = $("scene-outro");
+  var paperPanel = $("paper-panel"), paperRig = $("paper-rig"), paperWrap = $("paper-wrap");
+  var paperShade = $("paper-shade"), paperDim = $("paper-dim"), selBox = $("sel-box");
+  var tile = $("tile"), pointer = $("pointer"), failMark = $("fail-mark");
+  var wechat = $("wechat"), chatPdf = $("chat-pdf"), chatTyping = $("chat-typing"), chatMsg2 = $("chat-msg2");
+  var pfWord = $("pf-word"), pfMark = $("pf-mark"), pfStrike = $("pf-strike"), pfDoc = $("pf-doc"), pfDocInner = $("pf-doc-inner");
+  var heroCam = $("hero-cam"), heroLockup = $("hero-lockup"), heroRule = $("hero-rule");
+  var editorCard = $("editor-card"), editorZoomStage = $("editor-zoom-stage");
+  var editorImgs = [1, 2, 3, 4, 5].map(function (i) { return $("edit-img-" + i); });
+  var editorCaret = $("editor-caret"), savePill = $("save-pill");
+  var pandocDoc = $("pandoc-doc"), pandocBadge = $("pandoc-badge"), pandocFlow = document.querySelector("#scene-pandoc .cmp-flow");
+  var pandocPointer = $("pandoc-pointer"), pandocMark = $("pandoc-mark");
+  var mtrsPointer = $("mtrs-pointer"), mtrsMark = $("mtrs-mark");
+  var mtrsDoc = $("mtrs-doc"), mtrsBadge = $("mtrs-badge"), mtrsFlow = $("mtrs-flow");
+  var okWord = $("ok-word"), okList = $("ok-list");
+  var oFormula = $("o-formula"), oLockup = $("o-lockup");
+  var fadeEl = $("fade"), safeOverlay = $("safe-overlay");
 
-  var geo = null;
-  var editMeta = null;
-  var outroPaths = [];
+  var DURATION = 33.0;
+  var geo = null, editMeta = null, outroPaths = [];
   var svgBefore = null, svgAfter = null, slotEl = null, slotRecess = null, numberEl = null, xrefEl = null;
   var tileBefore = null, tileAfter = null;
 
@@ -469,12 +496,32 @@
     svg.querySelectorAll("path, rect").forEach(function (p) { p.setAttribute("fill", color); });
   }
 
+  // 把公式图按最大宽度等比放进文档卡的一行。
+  function addFormulaRow(body, src, number, maxW, maxH) {
+    var row = document.createElement("div");
+    row.className = "cmp-row";
+    var num = document.createElement("span");
+    num.className = "num";
+    num.textContent = number;
+    var img = new Image();
+    img.alt = "";
+    img.onload = function () {
+      var k = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
+      img.style.width = (img.naturalWidth * k).toFixed(2) + "px";
+      img.style.height = (img.naturalHeight * k).toFixed(2) + "px";
+    };
+    img.src = src;
+    row.appendChild(num);
+    row.appendChild(img);
+    body.appendChild(row);
+  }
+
   function loadAssets() {
     return Promise.all([
-      fetchText("assets/thesis/thesis-page.html"),
-      fetchText("assets/formulas/eq31-before.svg"),
-      fetchText("assets/formulas/eq31-after.svg"),
-      fetchText("assets/editor/edit-meta.json"),
+      fetchText("assets/thesis/thesis-page-euler.html"),
+      fetchText("assets/formulas-euler/eq31-before.svg"),
+      fetchText("assets/formulas-euler/eq31-after.svg"),
+      fetchText("assets/editor-euler/edit-meta.json"),
       fetchText("/brand/lockup-dark.svg")
     ]).then(function (res) {
       editMeta = JSON.parse(res[3]);
@@ -491,7 +538,8 @@
       });
       paperWrap.appendChild(document.importNode(page, true));
 
-      // 公式 (3.1) 换成同源的矢量轮廓，宽度按嵌入对象尺寸 133.6 pt。
+      // 公式 (3.1) 换成同源的矢量轮廓。docx 里这条公式按 12 磅排版，
+      // 渲染用 24 磅，所以缩放系数是 12/24 再乘 pt→px。
       var row = paperWrap.querySelector('[data-eq="3.1"]');
       var img = row.querySelector("img");
       slotEl = document.createElement("div");
@@ -502,8 +550,6 @@
       slotRecess.style.cssText = "position:absolute;inset:-3px -6px;background:rgba(3,37,80,0.05);border:1px dashed rgba(90,102,114,0.45);border-radius:3px;opacity:0;pointer-events:none";
       svgBefore = parseSvg(res[1]);
       svgAfter = parseSvg(res[2]);
-      // 正文小四为 12 pt，公式同字号。公式 SVG 以 24 pt 生成，等效缩放为 12/24。
-      // 不能按 133.6 pt 的嵌入框宽度缩放，否则公式只有 10.55 pt，比正文小一圈。
       var ptPx = 96 / 72;
       var unit = (12 / 24) * ptPx;
       sizeSvg(svgBefore, unit);
@@ -516,14 +562,8 @@
       row.replaceChild(slotEl, img);
       numberEl = row.querySelector(".number");
       xrefEl = paperWrap.querySelector('[data-anim="xref"]');
-      if (xrefEl) {
-        xrefEl.style.borderRadius = "3px";
-        xrefEl.style.padding = "0 3px";
-      }
-      if (numberEl) {
-        numberEl.style.borderRadius = "3px";
-        numberEl.style.padding = "0 3px";
-      }
+      if (xrefEl) { xrefEl.style.borderRadius = "3px"; xrefEl.style.padding = "0 3px"; }
+      if (numberEl) { numberEl.style.borderRadius = "3px"; numberEl.style.padding = "0 3px"; }
 
       // 浮起的公式块。
       tileBefore = svgBefore.cloneNode(true);
@@ -533,28 +573,48 @@
       inkSvg(tileBefore, "#032550");
       inkSvg(tileAfter, "#032550");
 
-      // 第 7 镜的论文缩略卡：克隆论文页，显示修改后的公式。
+      // 第 3 镜的论文缩略卡：克隆论文页，显示修改前的公式。
       var pageClone = paperWrap.querySelector(".page").cloneNode(true);
       var cloneSvgs = pageClone.querySelectorAll("#eq-slot svg");
       if (cloneSvgs.length >= 2) {
-        cloneSvgs[0].style.display = "none";
-        cloneSvgs[1].style.display = "block";
+        cloneSvgs[0].style.display = "block";
+        cloneSvgs[1].style.display = "none";
       }
       var cloneRecess = pageClone.querySelector("#slot-recess");
       if (cloneRecess) cloneRecess.style.display = "none";
-      pDocInner.appendChild(pageClone);
-      pDocInner.style.transform = "scale(0.88)";
-      pDocInner.style.top = "-100px";
+      pfDocInner.appendChild(pageClone);
+      pfDocInner.style.transform = "scale(0.82)";
+      pfDocInner.style.top = "-60px";
 
-      // 第 8 镜描边公式：把 rect 分数线转成闭合 path，统一做描边动画。
+      // 第 7、8 镜：两种转换结果，公式图都来自真实产物。
+      // 第 7 镜用 pandoc 输出 docx 里的 OMML 公式，第 8 镜用 mathtype-rs 输出 docx 里的嵌入对象预览图。
+      var pandocBody = $("pandoc-body");
+      [["eq-3.1-omml.png", "(3.1)"], ["eq-3.2-omml.png", "(3.2)"], ["eq-3.3-omml.png", "(3.3)"]].forEach(function (it) {
+        addFormulaRow(pandocBody, "assets/thesis/" + it[0], it[1], 600, 150);
+      });
+      var mtrsBody = $("mtrs-body");
+      [["eq-3.1-euler.png", "(3.1)"], ["eq-3.2-period.png", "(3.2)"], ["eq-3.3-general.png", "(3.3)"]].forEach(function (it) {
+        addFormulaRow(mtrsBody, "assets/thesis/" + it[0], it[1], 600, 150);
+      });
+
+      // 第 9 镜：三个平台与对勾。
+      var checkSvg = '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="none" stroke="#6FBF8E" stroke-width="5"/><path d="M20 33 L29 42 L45 24" stroke="#6FBF8E" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      ["Windows", "Linux", "WPS"].forEach(function (name) {
+        var item = document.createElement("div");
+        item.className = "ok-item";
+        item.innerHTML = checkSvg + "<span>" + name + "</span>";
+        okList.appendChild(item);
+      });
+
+      // 第 10 镜描边公式：把 rect 分数线转成闭合 path，统一做描边动画。
       var s6Svg = parseSvg(res[2]);
       var s6Vb = s6Svg.getAttribute("viewBox").split(/\s+/).map(Number);
-      var s6H = 900 * s6Vb[3] / s6Vb[2];
+      var s6H = 800 * s6Vb[3] / s6Vb[2];
       oFormula.style.height = s6H.toFixed(2) + "px";
-      s6Svg.setAttribute("width", "900");
+      s6Svg.setAttribute("width", "800");
       s6Svg.setAttribute("height", s6H.toFixed(2));
       s6Svg.style.overflow = "visible";
-      var strokeW = (1.5 * s6Vb[2] / 900).toFixed(3);
+      var strokeW = (1.6 * s6Vb[2] / 800).toFixed(3);
       var ns = "http://www.w3.org/2000/svg";
       Array.prototype.slice.call(s6Svg.querySelectorAll("rect")).forEach(function (rc) {
         var x = Number(rc.getAttribute("x")), y = Number(rc.getAttribute("y"));
@@ -619,7 +679,6 @@
     paperRig.style.transform = "translate3d(" + c.x.toFixed(3) + "px," + c.y.toFixed(3) + "px,0) scale(" + c.s.toFixed(6) + ")";
   }
   function camAt(panel, scale, pageX, pageY, screenX, screenY) {
-    // 机位坐标相对纸面面板，translate 与 scale 都作用在面板内部。
     return { s: scale, x: screenX - scale * pageX, y: screenY - scale * pageY };
   }
   function mixCam(a, b, k) {
@@ -632,18 +691,18 @@
     paperPanel.style.height = p.h + "px";
   }
 
-  var PANEL_1 = { x: 1040, y: 60, w: 800, h: 960 };
-  var PANEL_6 = { x: 680, y: 40, w: 1160, h: 1000 };
+  var PANEL_1 = { x: 880, y: 60, w: 960, h: 960 };
+  var PANEL_6 = { x: 620, y: 40, w: 1220, h: 1000 };
 
   function camPaperShot1(t) {
     var panel = PANEL_1;
     var wideS = Math.min((panel.w - 96) / geo.pageW, (panel.h - 96) / geo.pageH);
     var wide = camAt(panel, wideS, geo.pageW / 2, geo.pageH / 2, panel.w / 2, panel.h / 2);
-    var macroS = (panel.w * 0.80) / geo.before.w;
-    var macro = camAt(panel, macroS, geo.before.cx, geo.before.cy, panel.w / 2, panel.h * 0.52);
-    var macroFlat = camAt(panel, macroS * 1.01, geo.before.cx, geo.before.cy, panel.w / 2, panel.h * 0.52);
-    if (t < 1.6) return mixCam(wide, macro, seg(t, 0.0, 1.6));
-    if (t < 2.1) return mixCam(macro, macroFlat, seg(t, 1.6, 2.1));
+    var macroS = (panel.w * 0.78) / geo.before.w;
+    var macro = camAt(panel, macroS, geo.before.cx, geo.before.cy, panel.w / 2, panel.h * 0.5);
+    var macroFlat = camAt(panel, macroS * 1.01, geo.before.cx, geo.before.cy, panel.w / 2, panel.h * 0.5);
+    if (t < 1.5) return mixCam(wide, macro, seg(t, 0.0, 1.5));
+    if (t < 2.0) return mixCam(macro, macroFlat, seg(t, 1.5, 2.0));
     return macroFlat;
   }
 
@@ -651,7 +710,6 @@
     var panel = PANEL_6;
     var C = geo.contentLeft;
     var N = geo.number.x + geo.number.w;
-    // 左侧留 100 px 给渐变收边，右侧留 60 px 给编号。
     var s = Math.min(2.0, (panel.w - 160) / (N - C));
     var x = 100 - s * C;
     var y = panel.h * 0.52 - s * geo.before.cy;
@@ -659,8 +717,6 @@
   }
 
   // ---------- 纸面场景 ----------
-  function slotScreen() { return slotEl.getBoundingClientRect(); }
-
   function placeSelBox(r, alpha) {
     var pad = 8;
     show(selBox, alpha > 0.001);
@@ -677,7 +733,6 @@
     }
   }
 
-  // r 为公式墨迹框，pad 为纸块留白。
   function placeTile(r, which, ink, alpha) {
     show(tile, alpha > 0.001);
     var pad = 40;
@@ -707,16 +762,17 @@
 
   function renderPaper(t) {
     show(scenePaper, true);
-    var shot = t < 3.5 ? 1 : 6;
-    var panel = shot === 1 ? PANEL_1 : PANEL_6;
+    var shot1 = t < 3.0;
+    var panel = shot1 ? PANEL_1 : PANEL_6;
     setPanel(panel);
     var panelRect = paperPanel.getBoundingClientRect();
 
-    applyCam(shot === 1 ? camPaperShot1(t) : camPaperShot6(t));
+    applyCam(shot1 ? camPaperShot1(t) : camPaperShot6(t));
 
     show(selBox, false);
     show(tile, false);
     show(pointer, false);
+    show(failMark, false);
     paperShade.style.opacity = "0";
     paperDim.style.opacity = "0";
     slotRecess.style.opacity = "0";
@@ -726,11 +782,9 @@
       xrefEl.style.color = "#032550";
       xrefEl.style.backgroundColor = "transparent";
     }
-    t6tag.style.display = "none";
 
-    var afterEdit = shot === 6 && t >= 19.8;
-    if (shot === 6 && t < 19.8) {
-      // 飞回过程中槽位留空，但仍用修改后公式的尺寸量出落点。
+    var afterEdit = !shot1 && t >= 17.8;
+    if (!shot1 && t < 17.8) {
       svgBefore.style.display = "none";
       svgAfter.style.display = "block";
       svgBefore.style.opacity = "0";
@@ -743,36 +797,52 @@
     }
     var slotInk = "#032550";
 
-    var r = slotScreen();
+    var r = slotEl.getBoundingClientRect();
 
-    if (shot === 1) {
-      var grey = seg(t, 2.15, 2.48, easeEnter);
-      slotInk = grey > 0.001 ? "rgb(" + Math.round(lerp(3, 154, grey)) + "," + Math.round(lerp(37, 167, grey)) + "," + Math.round(lerp(80, 180, grey)) + ")" : "#032550";
+    if (shot1) {
+      // 第 1 镜：双击公式没有反应，公式褪灰，光标处闪出红叉。
+      var grey = seg(t, 1.85, 2.18, easeEnter);
+      slotInk = grey > 0.001
+        ? "rgb(" + Math.round(lerp(3, 154, grey)) + "," + Math.round(lerp(37, 167, grey)) + "," + Math.round(lerp(80, 180, grey)) + ")"
+        : "#032550";
 
-      if (t >= 1.45 && t < 3.2) {
+      if (t >= 1.2 && t < 2.9) {
         show(pointer, true);
-        var p0 = { x: 1600, y: 900 };
+        var p0 = { x: 1600, y: 940 };
         var p1 = { x: r.left + r.width * 0.62, y: r.top + r.height * 0.66 };
-        var mIn = seg(t, 1.45, 1.92, easeEnter);
+        var mIn = seg(t, 1.2, 1.62, easeEnter);
         var pos = { x: lerp(p0.x, p1.x, mIn), y: lerp(p0.y, p1.y, mIn) };
         var press = 0;
-        [2.0, 2.16].forEach(function (tc) { press = Math.max(press, 1 - Math.abs(t - tc) / 0.06); });
+        [1.62, 1.78].forEach(function (tc) { press = Math.max(press, 1 - Math.abs(t - tc) / 0.06); });
         var ps = 1 - 0.14 * clamp(press, 0, 1);
-        var pa = (1 - seg(t, 2.85, 3.15, easeExit)) * seg(t, 1.45, 1.65, easeEnter);
+        var pa = (1 - seg(t, 2.6, 2.9, easeExit)) * seg(t, 1.2, 1.4, easeEnter);
         pointer.style.transform = "translate3d(" + (pos.x - 6).toFixed(2) + "px," + (pos.y - 4).toFixed(2) + "px,0) scale(" + ps.toFixed(4) + ")";
         pointer.style.opacity = pa.toFixed(4);
       }
 
-      if (t >= 2.0) placeSelBox(r, seg(t, 2.0, 2.03) * (1 - seg(t, 3.38, 3.50, easeExit)));
+      // 两下点击各闪一个红叉，第二次停留到 2.6 s。
+      [1.62, 1.78].forEach(function (tc, i) {
+        var life = i === 0 ? 0.26 : 0.85;
+        var a = seg(t, tc, tc + 0.06, easeEnter) * (1 - seg(t, tc + life * 0.55, tc + life, easeExit));
+        if (a > 0.001) {
+          show(failMark, true);
+          var fx = r.left + r.width * 0.62, fy = r.top + r.height * 0.66;
+          failMark.style.transform = "translate3d(" + (fx - 12).toFixed(2) + "px," + (fy - 52).toFixed(2) + "px,0) scale(" + lerp(0.6, 1.0, seg(t, tc, tc + 0.12, easeEnter)).toFixed(3) + ")";
+          failMark.style.opacity = a.toFixed(4);
+        }
+      });
 
-      var shadeOn = seg(t, 1.35, 1.75, easeEnter);
+      if (t >= 1.62) placeSelBox(r, seg(t, 1.62, 1.65) * (1 - seg(t, 2.85, 2.98, easeExit)));
+
+      var shadeOn = seg(t, 1.15, 1.55, easeEnter);
       paperShade.style.opacity = shadeOn.toFixed(4);
       setSpotlight(r.left + r.width / 2 - panelRect.left, r.top + r.height / 2 - panelRect.top,
         Math.max(r.width * 0.86, 240), Math.max(r.height * 2.4, 170));
     } else {
-      if (t < 19.8) {
-        var fly = seg(t, 19.0, 19.8);
-        var fw = 680, fh = fw * geo.after.h / geo.after.w;
+      // 第 6 镜：改好的公式飞回原位，编号与引用同时高亮。
+      if (t < 17.8) {
+        var fly = seg(t, 17.0, 17.8);
+        var fw = 620, fh = fw * geo.after.h / geo.after.w;
         var startR = {
           left: panel.x + panel.w / 2 - fw / 2,
           top: panel.y + panel.h * 0.52 - fh / 2,
@@ -787,7 +857,7 @@
         svgAfter.style.opacity = "0";
         slotRecess.style.opacity = (1 - fly).toFixed(4);
       }
-      var flash = seg(t, 19.8, 19.92, easeEnter) * (1 - seg(t, 20.25, 20.75, easeEnter));
+      var flash = seg(t, 17.8, 17.92, easeEnter) * (1 - seg(t, 18.25, 18.75, easeEnter));
       if (flash > 0.001) {
         var hiCol = "rgb(" + Math.round(lerp(3, 31, flash)) + "," + Math.round(lerp(37, 111, flash)) + "," + Math.round(lerp(80, 74, flash)) + ")";
         var hiBg = "rgba(31,111,74," + (0.12 * flash).toFixed(4) + ")";
@@ -798,105 +868,109 @@
           xrefEl.style.backgroundColor = hiBg;
         }
       }
-      if (t >= 20.2) {
-        t6tag.style.display = "flex";
-        var tagIn = seg(t, 20.2, 20.5, easeEnter);
-        var tagOut = t >= 21.2 ? seg(t, 21.2, 21.45, easeExit) : 0;
-        t6tag.style.opacity = (tagIn * (1 - tagOut)).toFixed(4);
-        t6tag.style.transform = "translate3d(0," + ((1 - tagIn) * 16 - tagOut * 18).toFixed(2) + "px,0)";
-        t6tag.style.filter = (1 - tagIn) + tagOut > 0.01 ? "blur(" + (((1 - tagIn) + tagOut) * 5).toFixed(2) + "px)" : "none";
-      }
     }
 
     inkSvg(afterEdit ? svgAfter : svgBefore, slotInk);
   }
 
-  function showBubble(el, p) {
+  // ---------- 第 2 镜：微信聊天 ----------
+  function showRow(el, p) {
     if (p <= 0.001) { el.style.visibility = "hidden"; return; }
     el.style.visibility = "visible";
     el.style.opacity = p.toFixed(4);
-    el.style.transform = "translate3d(0," + ((1 - p) * 12).toFixed(2) + "px,0)";
+    el.style.transform = "translate3d(0," + ((1 - p) * 14).toFixed(2) + "px,0) scale(" + lerp(0.97, 1.0, p).toFixed(4) + ")";
   }
 
-  // ---------- 第 3 镜：和导师的聊天 ----------
   function renderChat(t) {
     show(sceneChat, true);
-    var cardIn = seg(t, 4.0, 4.3, easeEnter);
-    var outP = seg(t, 13.0, 13.35, easeExit);
-    var thoughtP = seg(t, 10.6, 10.9, easeEnter);
-    var dim = 1 - 0.62 * thoughtP;
-    var cardOp = cardIn * (1 - outP) * dim;
-    chatCard.style.opacity = cardOp.toFixed(4);
-    chatCard.style.transform = "translate3d(0," + ((1 - cardIn) * 18).toFixed(2) + "px,0) scale(" + lerp(0.985, 1.0, cardIn).toFixed(5) + ")";
-    chatCard.style.filter = outP > 0.01 ? "blur(" + (5 * outP).toFixed(2) + "px)" : "none";
-    chatKicker.style.opacity = (seg(t, 4.05, 4.3, easeEnter) * (1 - outP)).toFixed(4);
+    var cardIn = seg(t, 3.0, 3.2, easeEnter);
+    var outP = seg(t, 5.72, 6.0, easeExit);
+    wechat.style.opacity = (1 - outP).toFixed(4);
+    wechat.style.transform = "translate3d(0,0,0) scale(" + lerp(0.99, 1.0, cardIn).toFixed(5) + ")";
+    wechat.style.filter = outP > 0.01 ? "blur(" + (5 * outP).toFixed(2) + "px)" : "none";
 
-    showBubble(chatPdf, seg(t, 4.35, 4.55, easeEnter));
-    showBubble(chatMsg1, seg(t, 4.65, 4.85, easeEnter));
+    // 文件消息在切点就已经发出，避免切点那一帧是一张空聊天卡。
+    showRow(chatPdf, 1);
 
-    var typingOn = t >= 5.55 && t < 6.2;
+    var typingOn = t >= 3.3 && t < 3.78;
     chatTyping.style.display = typingOn ? "flex" : "none";
     if (typingOn) {
+      chatTyping.style.visibility = "visible";
       chatTyping.style.opacity = "1";
       chatTyping.style.transform = "none";
-      for (var i = 0; i < chatTyping.children.length; i++) {
-        var phase = 0.5 + 0.5 * Math.cos((t * 7.0 - i * 0.22) * 2 * Math.PI);
-        chatTyping.children[i].style.opacity = (0.25 + 0.75 * phase).toFixed(4);
+      for (var i = 0; i < chatTyping.querySelectorAll("i").length; i++) {
+        var dot = chatTyping.querySelectorAll("i")[i];
+        var phase = 0.5 + 0.5 * Math.cos((t * 6.0 - i * 0.24) * 2 * Math.PI);
+        dot.style.opacity = (0.25 + 0.75 * phase).toFixed(4);
       }
     }
 
-    showBubble(chatMsg2, seg(t, 6.2, 6.45, easeEnter));
-    showBubble(chatMsg3, seg(t, 9.4, 9.6, easeEnter));
-
-    var thoughtOn = t >= 10.6;
-    chatThoughtWrap.style.opacity = (thoughtP * (1 - seg(t, 13.0, 13.35, easeExit))).toFixed(4);
-    show(titles.chatthought.el, thoughtOn);
-    if (thoughtOn) {
-      revealSpans(titles.chatthought.spans, t, 11.2, 0.35, 0.018);
-      if (t >= 13.0) exitBlock(titles.chatthought.el, t, 13.0, 13.35);
-    }
+    showRow(chatMsg2, seg(t, 3.78, 4.0, easeEnter));
   }
 
-  // ---------- 第 4 镜：LaTeX 直转 Word ----------
+  // ---------- 第 3 镜：装不了 MathType ----------
+  function renderFail(t) {
+    show(sceneFail, true);
+    var word, start;
+    if (t < 8.0) { word = "WPS"; start = 6.0; } else { word = "Linux"; start = 8.0; }
+    pfWord.textContent = word;
+
+    var localT = t - start;
+    var inP = seg(t, start, start + 0.2, easeEnter);
+    var outP = t >= 9.86 ? seg(t, 9.86, 9.99, easeExit) : 0;
+    pfWord.style.opacity = (1 - outP).toFixed(4);
+    pfWord.style.transform = "translate3d(" + (-outP * 18).toFixed(2) + "px,0,0)";
+    pfWord.style.filter = outP > 0.01 ? "blur(" + (5 * outP).toFixed(2) + "px)" : "none";
+
+    // 平台名下方：「MathType」被划掉，右侧红叉。
+    var markIn = seg(t, start + 0.12, start + 0.34, easeEnter);
+    pfMark.style.opacity = (markIn * (1 - outP)).toFixed(4);
+    pfMark.style.transform = "translate3d(0," + ((1 - markIn) * 14).toFixed(2) + "px,0)";
+    var strikeP = seg(t, start + 0.5, start + 0.78, easeEnter);
+    pfStrike.style.transform = "scaleX(" + strikeP.toFixed(4) + ")";
+
+    var docIn = seg(t, 6.0, 6.4, easeEnter);
+    var docOut = t >= 9.86 ? seg(t, 9.86, 9.99, easeExit) : 0;
+    pfDoc.style.opacity = (docIn * (1 - docOut)).toFixed(4);
+    pfDoc.style.transform = "translate3d(0," + ((1 - docIn) * 22 - docOut * 16).toFixed(2) + "px,0)";
+  }
+
+  // ---------- 第 4 镜：产品揭示 ----------
   function renderHero(t) {
     show(sceneHero, true);
-    var brandIn = seg(t, 13.5, 13.8, easeEnter);
-    heroLockup.style.opacity = brandIn.toFixed(4);
-    heroLockup.style.transform = "translate3d(0," + ((1 - brandIn) * 14).toFixed(2) + "px,0)";
-    var subIn = seg(t, 13.6, 13.9, easeEnter);
-    heroSub.style.opacity = subIn.toFixed(4);
-    heroSub.style.transform = "translate3d(0," + ((1 - subIn) * 12).toFixed(2) + "px,0)";
-    var headIn = seg(t, 13.75, 14.05, easeEnter);
-    productHeadline.style.opacity = headIn.toFixed(4);
-    productHeadline.style.transform = "translate3d(0," + ((1 - headIn) * 16).toFixed(2) + "px,0)";
-    var flowIn = seg(t, 13.7, 14.0, easeEnter);
-    productFlow.style.opacity = flowIn.toFixed(4);
-    productFlow.style.transform = "translate3d(0," + ((1 - flowIn) * 18).toFixed(2) + "px,0)";
-    var lineP = seg(t, 14.0, 14.4, easeEnter);
-    productLine.style.transform = "scaleX(" + lineP.toFixed(4) + ")";
-    productChev.style.opacity = seg(t, 14.32, 14.45, easeEnter).toFixed(4);
+    var brandIn = seg(t, 10.0, 10.3, easeEnter);
+    heroLockup.style.opacity = "1";
+    heroLockup.style.transform = "translate3d(0,0,0) scale(" + lerp(0.992, 1.0, brandIn).toFixed(5) + ")";
 
-    var push = lerp(1.0, 1.012, seg(t, 13.5, 16.0, easeCamera));
-    var outP = t >= 15.8 ? seg(t, 15.8, 15.98, easeExit) : 0;
+    var sloganP = seg(t, 10.55, 10.86, easeEnter);
+    show(titles.heroslogan.el, true);
+    titles.heroslogan.el.style.transform = "translate3d(0," + ((1 - sloganP) * 22).toFixed(2) + "px,0)";
+    revealSpans(titles.heroslogan.spans, t, 10.86, 0.30, 0.026);
+
+    var ruleP = seg(t, 12.5, 12.86, easeEnter);
+    heroRule.style.opacity = ruleP > 0.002 ? "1" : "0";
+    heroRule.style.transform = "translate(-50%,0) scaleX(" + ruleP.toFixed(4) + ")";
+
+    var push = lerp(1.0, 1.032, seg(t, 10.0, 14.0, easeCamera));
+    var outP = t >= 13.8 ? seg(t, 13.8, 13.98, easeExit) : 0;
     heroCam.style.transform = "scale(" + (push * lerp(1.0, 0.99, outP)).toFixed(5) + ")";
     heroCam.style.opacity = (1 - outP).toFixed(4);
     heroCam.style.filter = outP > 0.01 ? "blur(" + (4 * outP).toFixed(2) + "px)" : "none";
   }
 
   // ---------- 第 5 镜：编辑器 ----------
-  var EDIT_TIMES = [16.0, 16.6, 16.9, 17.2, 17.5];
+  var EDIT_TIMES = [14.0, 14.35, 14.6, 15.0, 15.4];
   function renderEditor(t) {
     show(sceneEditor, true);
-    var inP = seg(t, 16.0, 16.2, easeEnter);
-    var outP = t >= 18.6 ? seg(t, 18.6, 18.98, easeExit) : 0;
-    editorCaption.style.opacity = (inP * (1 - outP)).toFixed(4);
-    editorCard.style.opacity = (inP * (1 - outP)).toFixed(4);
-    editorCard.style.transform = "scale(" + lerp(0.985, 1.0, inP).toFixed(5) + ")";
+    var inP = seg(t, 14.0, 14.2, easeEnter);
+    var outP = t >= 16.78 ? seg(t, 16.78, 16.98, easeExit) : 0;
+    editorCard.style.opacity = (1 - outP).toFixed(4);
+    editorCard.style.transform = "scale(" + lerp(0.992, 1.0, inP).toFixed(5) + ")";
     editorCard.style.filter = outP > 0.01 ? "blur(" + (5 * outP).toFixed(2) + "px)" : "none";
 
     var baseScale = 1490 / 1800;
-    var z = lerp(1.0, 1.14, seg(t, 16.3, 18.4, easeCamera));
-    var ox = 151, oy = 696;
+    var z = lerp(1.0, 1.10, seg(t, 14.3, 16.6, easeCamera));
+    var ox = 400, oy = 830;
     var tx = ox * baseScale * (1 - z);
     var ty = oy * baseScale * (1 - z);
     editorZoomStage.style.transform =
@@ -916,17 +990,17 @@
       editorCaret.style.left = (cb[0] - 1) + "px";
       editorCaret.style.top = cb[1] + "px";
       editorCaret.style.height = cb[3] + "px";
-      var typingActive = t >= 16.5 && t < 17.8;
+      var typingActive = t >= 14.3 && t < 15.7;
       var caretOp = typingActive ? 1.0 : 0.35 + 0.65 * (0.5 + 0.5 * Math.cos(t * 2 * Math.PI));
       editorCaret.style.opacity = caretOp.toFixed(4);
     } else {
       editorCaret.style.display = "none";
     }
 
-    if (t >= 17.8 && t < 18.5) {
+    if (t >= 16.2 && t < 16.9) {
       show(savePill, true);
-      var spIn = seg(t, 17.8, 17.92, easeEnter);
-      var spOut = t >= 18.3 ? seg(t, 18.3, 18.48, easeExit) : 0;
+      var spIn = seg(t, 16.2, 16.34, easeEnter);
+      var spOut = t >= 16.62 ? seg(t, 16.62, 16.8, easeExit) : 0;
       savePill.style.opacity = (spIn * (1 - spOut)).toFixed(4);
       savePill.style.transform = "translate3d(0," + ((1 - spIn) * 12 - spOut * 10).toFixed(2) + "px,0)";
     } else {
@@ -934,49 +1008,95 @@
     }
   }
 
-  // ---------- 第 7 镜：平台推切 ----------
-  function renderPlatform(t) {
-    show(scenePlatform, true);
-    var word, localT, wordDur;
-    if (t < 22.0) { word = "Windows"; localT = t - 21.5; wordDur = 0.5; }
-    else if (t < 22.5) { word = "Linux"; localT = t - 22.0; wordDur = 0.5; }
-    else { word = "WPS"; localT = t - 22.5; wordDur = 1.0; }
-    pWord.textContent = word;
+  // ---------- 第 7、8 镜：转换结果对比 ----------
+  function renderCompare(t, scene, doc, badge, flow, title, start, end) {
+    show(scene, true);
+    show(title.el, true);
+    // 切点即见完整对比版面，标题与文档只做很轻的推近，避免每次换镜都从黑场淡入。
+    var titleP = seg(t, start, start + 0.24, easeEnter);
+    title.el.style.opacity = "1";
+    title.el.style.transform = "translate3d(0,0,0)";
+    revealSpans(title.spans, t, start + 0.1, 0.22, 0.02);
 
-    var pushP = easeEnter(invLerp(0.0, 0.35, localT));
-    var wScale = lerp(1.06, 1.0, pushP);
-    var wOp = lerp(0.4, 1.0, easeEnter(invLerp(0.0, 0.08, localT)));
-    var wBlur = (1 - easeEnter(invLerp(0.0, 0.14, localT))) * 5;
-    var exitStart = wordDur === 1.0 ? 0.85 : 0.4;
-    if (localT > exitStart) {
-      var outP = easeExit(invLerp(exitStart, wordDur, localT));
-      wOp = 1 - outP;
-      wScale = lerp(1.0, 0.96, outP);
-      wBlur = outP * 6;
-    }
-    pWord.style.opacity = clamp(wOp, 0, 1).toFixed(4);
-    pWord.style.transform = "scale(" + wScale.toFixed(5) + ")";
-    pWord.style.filter = wBlur > 0.03 ? "blur(" + wBlur.toFixed(2) + "px)" : "none";
+    flow.style.opacity = "1";
+    flow.style.transform = "translate3d(0,0,0)";
 
-    var ruleP = seg(t, 21.5, 21.85, easeEnter);
-    pRule.style.transform = "scaleX(" + ruleP.toFixed(4) + ")";
+    var docP = seg(t, start, start + 0.26, easeEnter);
+    var outP = t >= end - 0.22 ? seg(t, end - 0.22, end - 0.02, easeExit) : 0;
+    doc.style.opacity = (1 - outP).toFixed(4);
+    doc.style.transform = "translate3d(0," + (-outP * 18).toFixed(2) + "px,0) scale(" + lerp(0.994, 1.0, docP).toFixed(5) + ")";
+    doc.style.filter = outP > 0.01 ? "blur(" + (5 * outP).toFixed(2) + "px)" : "none";
 
-    var docIn = seg(t, 21.5, 21.85, easeEnter);
-    var docOut = t >= 23.3 ? seg(t, 23.3, 23.5, easeExit) : 0;
-    pDoc.style.opacity = (docIn * (1 - docOut)).toFixed(4);
-    pDoc.style.transform = "translate3d(0," + ((1 - docIn) * 18 - docOut * 14).toFixed(2) + "px,0)";
-    pDoc.style.filter = (1 - docIn) * 4 + docOut > 0.03 ? "blur(" + ((1 - docIn) * 4 + docOut * 5).toFixed(2) + "px)" : "none";
+    var badgeP = seg(t, start + 0.9, start + 1.2, easeEnter);
+    badge.style.opacity = (badgeP * (1 - outP)).toFixed(4);
+    badge.style.transform = "translate3d(0," + ((1 - badgeP) * 14).toFixed(2) + "px,0)";
   }
 
-  // ---------- 第 8 镜：收束 ----------
+  // 双击公式那一下：指针从右下移入第一行公式，点两下后浮出对错标记。
+  function renderDoubleClick(t, body, pointerEl, markEl, tIn, tOut) {
+    var row = body.children[0];
+    if (!row) { show(pointerEl, false); show(markEl, false); return; }
+    var r = row.getBoundingClientRect();
+    var target = { x: r.left + r.width * 0.56, y: r.top + r.height * 0.62 };
+    var start = { x: target.x + 430, y: target.y + 300 };
+    var moveIn = seg(t, tIn, tIn + 0.42, easeEnter);
+    var fadeOut = seg(t, tOut - 0.22, tOut, easeExit);
+
+    if (t >= tIn && t < tOut) {
+      show(pointerEl, true);
+      var pos = { x: lerp(start.x, target.x, moveIn), y: lerp(start.y, target.y, moveIn) };
+      var press = 0;
+      [tIn + 0.45, tIn + 0.6].forEach(function (tc) { press = Math.max(press, 1 - Math.abs(t - tc) / 0.06); });
+      pointerEl.style.transform = "translate3d(" + (pos.x - 6).toFixed(2) + "px," + (pos.y - 4).toFixed(2) + "px,0) scale(" + (1 - 0.14 * clamp(press, 0, 1)).toFixed(4) + ")";
+      pointerEl.style.opacity = (1 - fadeOut).toFixed(4);
+    } else {
+      show(pointerEl, false);
+    }
+
+    // 第二次点击后浮出标记，停留到本镜结束。
+    var markIn = seg(t, tIn + 0.62, tIn + 0.82, easeEnter);
+    if (markIn > 0.001 && t < tOut) {
+      show(markEl, true);
+      markEl.style.transform = "translate3d(" + (target.x - 26).toFixed(2) + "px," + (target.y - 74).toFixed(2) + "px,0) scale(" + lerp(0.66, 1.0, markIn).toFixed(3) + ")";
+      markEl.style.opacity = (markIn * (1 - fadeOut)).toFixed(4);
+    } else {
+      show(markEl, false);
+    }
+  }
+
+  function renderPandoc(t) {
+    renderCompare(t, scenePandoc, pandocDoc, pandocBadge, pandocFlow, titles.pandocTitle, 19.5, 24.0);
+    renderDoubleClick(t, $("pandoc-body"), pandocPointer, pandocMark, 21.0, 24.0);
+  }
+  function renderMtrs(t) {
+    renderCompare(t, sceneMtrs, mtrsDoc, mtrsBadge, mtrsFlow, titles.mtrsTitle, 24.0, 28.0);
+    renderDoubleClick(t, $("mtrs-body"), mtrsPointer, mtrsMark, 25.4, 28.0);
+  }
+
+  // ---------- 第 9 镜：三个平台 ----------
+  function renderPlatform(t) {
+    show(scenePlatform, true);
+    var outP = seg(t, 30.2, 30.48, easeExit);
+    okList.style.opacity = (1 - outP).toFixed(4);
+    okList.style.transform = "translate(-50%,0)";
+    var items = okList.children;
+    for (var i = 0; i < items.length; i++) {
+      var p = i === 0 ? 1 : seg(t, 28.0 + i * 0.5, 28.26 + i * 0.5, easeEnter);
+      items[i].style.opacity = p.toFixed(4);
+      items[i].style.transform = "translate3d(0," + ((1 - p) * 18).toFixed(2) + "px,0)";
+      items[i].style.filter = (1 - p) * 5 > 0.03 ? "blur(" + ((1 - p) * 5).toFixed(2) + "px)" : "none";
+    }
+  }
+
+  // ---------- 第 10 镜：收束 ----------
   function renderOutro(t) {
     show(sceneOutro, true);
-    var fillP = easeEnter(invLerp(24.6, 24.9, t));
+    var fillP = easeEnter(invLerp(31.0, 31.32, t));
     var strokeFade = 1 - fillP;
     for (var i = 0; i < outroPaths.length; i++) {
       var item = outroPaths[i];
-      var pStart = 23.5 + i * 0.020;
-      var pEnd = pStart + 0.38;
+      var pStart = 30.34 + i * 0.016;
+      var pEnd = pStart + 0.32;
       var drawP = easeEnter(invLerp(pStart, pEnd, t));
       item.el.style.strokeDasharray = item.len.toFixed(2);
       item.el.style.strokeDashoffset = ((1 - drawP) * item.len).toFixed(2);
@@ -984,62 +1104,31 @@
       item.el.style.fillOpacity = fillP.toFixed(4);
     }
 
-    // 公式在品牌出现后收掉，成品画面只留标识、标语与平台行。
-    var formulaOut = seg(t, 24.8, 25.3, easeExit);
+    // 公式在品牌出现后收掉，成品画面只留标识与标语。
+    var formulaOut = seg(t, 31.0, 31.4, easeExit);
     oFormula.style.opacity = (1 - formulaOut).toFixed(4);
-    oFormula.style.transform = "translate3d(0," + (-20 * formulaOut).toFixed(2) + "px,0)";
+    oFormula.style.transform = "translate3d(0," + (-18 * formulaOut).toFixed(2) + "px,0)";
 
-    var lockIn = seg(t, 24.4, 24.8, easeEnter);
+    var lockIn = seg(t, 30.8, 31.15, easeEnter);
     oLockup.style.opacity = lockIn.toFixed(4);
     oLockup.style.transform = "translate3d(0," + ((1 - lockIn) * 16).toFixed(2) + "px,0) scale(" + lerp(0.985, 1.0, lockIn).toFixed(5) + ")";
 
-    var sloganP = seg(t, 25.5, 25.8, easeEnter);
-    if (!oSlogan.textContent) {
-      oSlogan.innerHTML = "";
-      var sp = document.createElement("span");
-      sp.className = "mask-glyph";
-      sp.textContent = "公式在哪 都能改";
-      oSlogan.appendChild(sp);
-      oSlogan._slogan = sp;
-    }
-    if (oSlogan._slogan) {
-      var p = sloganP;
-      oSlogan._slogan.style.opacity = p.toFixed(4);
-      oSlogan._slogan.style.transform = "translate3d(0," + ((1 - p) * 0.5).toFixed(4) + "em,0)";
-      oSlogan._slogan.style.filter = (1 - p) > 0.03 ? "blur(" + ((1 - p) * 6).toFixed(2) + "px)" : "none";
-    }
-    oSub.style.opacity = seg(t, 25.8, 26.05, easeEnter).toFixed(4);
-    oNote.style.opacity = seg(t, 25.95, 26.2, easeEnter).toFixed(4);
+    var sloganP = seg(t, 31.15, 31.45, easeEnter);
+    show(titles.oslogan.el, true);
+    titles.oslogan.el.style.transform = "translate3d(0," + ((1 - sloganP) * 18).toFixed(2) + "px,0)";
+    revealSpans(titles.oslogan.spans, t, 31.5, 0.24, 0.02);
+
+    $("o-sub").style.opacity = seg(t, 31.82, 32.06, easeEnter).toFixed(4);
+    $("o-note").style.opacity = seg(t, 31.94, 32.18, easeEnter).toFixed(4);
   }
 
   // ---------- 文字 ----------
   function renderTitles(t) {
-    if (t < 19.0 || t >= 21.5) t6tag.style.display = "none";
-    ["t1k", "t1a", "t1b", "t1cant", "t6k", "t6a", "t6b"].forEach(function (k) { show(titles[k].el, false); });
-
-    if (t < 2.25) {
-      show(titles.t1k.el, true); revealSpans(titles.t1k.spans, t, 0.55, 0.30, 0.018);
-      show(titles.t1a.el, true); revealSpans(titles.t1a.spans, t, 0.92, 0.38, 0.030);
-      show(titles.t1b.el, true); revealSpans(titles.t1b.spans, t, 1.34, 0.34, 0.022);
-      if (t >= 1.92) {
-        exitBlock(titles.t1k.el, t, 1.92, 2.20);
-        exitBlock(titles.t1a.el, t, 1.92, 2.20);
-        exitBlock(titles.t1b.el, t, 1.92, 2.20);
-      }
-    }
-    if (t >= 2.05 && t < 3.5) {
-      show(titles.t1cant.el, true);
-      revealSpans(titles.t1cant.spans, t, 2.50, 0.36, 0.040);
-      if (t >= 3.38) exitBlock(titles.t1cant.el, t, 3.38, 3.50); else resetBlock(titles.t1cant.el);
-    }
-
-    if (t >= 19.0 && t < 21.5) {
-      show(titles.t6k.el, true); revealSpans(titles.t6k.spans, t, 19.18, 0.24, 0.014);
-      show(titles.t6a.el, true); revealSpans(titles.t6a.spans, t, 19.48, 0.34, 0.028);
-      show(titles.t6b.el, true); revealSpans(titles.t6b.spans, t, 19.95, 0.34, 0.016);
-      if (t >= 21.2) {
-        ["t6k", "t6a", "t6b"].forEach(function (k) { exitBlock(titles[k].el, t, 21.2, 21.45); });
-      }
+    show(titles.t1.el, false);
+    if (t >= 2.1 && t < 3.0) {
+      show(titles.t1.el, true);
+      revealSpans(titles.t1.spans, t, 2.46, 0.32, 0.036);
+      if (t >= 2.9) exitBlock(titles.t1.el, t, 2.9, 3.0); else resetBlock(titles.t1.el);
     }
   }
 
@@ -1055,8 +1144,8 @@
       d[i * 4 + 3] = 5;
     }
     ctx.putImageData(img, 0, 0);
-    document.getElementById("grain").style.backgroundImage = "url(" + cv.toDataURL("image/png") + ")";
-    document.getElementById("grain").style.backgroundRepeat = "repeat";
+    $("grain").style.backgroundImage = "url(" + cv.toDataURL("image/png") + ")";
+    $("grain").style.backgroundRepeat = "repeat";
   })();
 
   // ---------- 入口 ----------
@@ -1080,20 +1169,23 @@
   }
 
   window.seek = function (rawT) {
-    var t = clamp(Number(rawT) || 0, 0, 28);
+    var t = clamp(Number(rawT) || 0, 0, DURATION);
     return ensureReady().then(function () {
-      show(scenePaper, false); show(sceneChat, false); show(sceneHero, false);
-      show(sceneEditor, false); show(scenePlatform, false); show(sceneOutro, false);
-      if (t < 3.5) renderPaper(t);
-      else if (t < 4.0) { /* 0.5 s 黑场间隔 */ }
-      else if (t < 13.5) renderChat(t);
-      else if (t < 16.0) renderHero(t);
-      else if (t < 19.0) renderEditor(t);
-      else if (t < 21.5) renderPaper(t);
-      else if (t < 23.5) renderPlatform(t);
+      show(scenePaper, false); show(sceneChat, false); show(sceneFail, false);
+      show(sceneHero, false); show(sceneEditor, false); show(scenePandoc, false);
+      show(sceneMtrs, false); show(scenePlatform, false); show(sceneOutro, false);
+      if (t < 3.0) renderPaper(t);
+      else if (t < 6.0) renderChat(t);
+      else if (t < 10.0) renderFail(t);
+      else if (t < 14.0) renderHero(t);
+      else if (t < 17.0) renderEditor(t);
+      else if (t < 19.5) renderPaper(t);
+      else if (t < 24.0) renderPandoc(t);
+      else if (t < 28.0) renderMtrs(t);
+      else if (t < 30.5) renderPlatform(t);
       else renderOutro(t);
       renderTitles(t);
-      fadeEl.style.opacity = t > 27.4 ? invLerp(27.4, 27.95, t).toFixed(4) : "0";
+      fadeEl.style.opacity = t > 32.3 ? invLerp(32.3, 32.94, t).toFixed(4) : "0";
       safeOverlay.style.display = safeOn ? "block" : "none";
       var activeImgs = Array.prototype.slice.call(document.querySelectorAll('.scene[style*="block"] img'));
       return Promise.all([

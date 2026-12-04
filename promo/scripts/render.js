@@ -197,9 +197,11 @@ async function inspectBounds(page) {
       "#tile", "#ribbon-card", ".hero-card",
       "#t-can-underline", "#editor-card", "#shot3-save-pill",
       "#shot4-tag", "#shot5-doc",
-      "#chat-card", "#chat-pdf", "#chat-msg1", "#chat-msg2", "#chat-msg3",
+      "#wechat", "#chat-pdf", "#chat-msg2",
+      "#pf-word", "#pf-mark", "#pf-doc",
       "#product-flow", "#product-headline",
-      "#p-doc", "#o-lockup", "#t6tag",
+      "#p-doc", "#o-lockup", "#o-formula", "#t6tag",
+      ".cmp-col", ".cmp-doc", "#ok-list",
       '#paper-wrap [data-eq="3.1"] .number', '#paper-wrap [data-anim="xref"]'
     ]) {
       const skipOff = sel.startsWith("#paper-wrap");
@@ -253,67 +255,61 @@ async function renderQaFrames(page, opts) {
   fs.mkdirSync(framesDir, { recursive: true });
   await page.evaluate(() => window.setSafeZone(false));
 
+  // 横屏 33 s：十幕的落点、切点与字幕稳定帧，帧号按 30 fps 抽取。
   const landscapeQaSpecs = [
-    { frame: 15, role: "shot1-intro", audit: true },
-    { frame: 45, role: "shot1-dblclick", audit: false },
-    { frame: 75, role: "shot1-cant-settle", audit: true },
-    { frame: 120, role: "chat-open", audit: false },
-    { frame: 135, role: "chat-pdf", audit: true },
-    { frame: 160, role: "chat-msg1", audit: true },
-    { frame: 190, role: "chat-teacher", audit: true },
-    { frame: 285, role: "chat-reply", audit: true },
-    { frame: 330, role: "chat-thought", audit: true },
-    { frame: 405, role: "chat-exit", audit: false },
-    { frame: 450, role: "product-flow", audit: true },
-    { frame: 495, role: "editor-open", audit: true },
-    { frame: 510, role: "editor-typing", audit: true },
-    { frame: 540, role: "editor-saved", audit: true },
-    { frame: 570, role: "writeback-fly", audit: false },
-    { frame: 600, role: "writeback-land", audit: true },
-    { frame: 630, role: "writeback-settle", audit: true },
-    { frame: 660, role: "platform-windows", audit: true },
-    { frame: 690, role: "platform-wps", audit: true },
-    { frame: 720, role: "outro-lockup", audit: true },
-    { frame: 786, role: "poster", audit: true },
-    { frame: 839, role: "end", audit: false }
+    { frame: 30, role: "shot1-intro", audit: true },
+    { frame: 50, role: "shot1-dblclick", audit: false },
+    { frame: 72, role: "shot1-no-response", audit: true },
+    { frame: 90, role: "cut-3.0-chat", audit: false },
+    { frame: 100, role: "chat-pdf", audit: true },
+    { frame: 132, role: "chat-teacher", audit: true },
+    { frame: 178, role: "chat-hold", audit: true },
+    { frame: 180, role: "cut-6.0-wps", audit: false },
+    { frame: 210, role: "fail-wps", audit: true },
+    { frame: 250, role: "fail-linux", audit: true },
+    { frame: 300, role: "cut-10.0-hero", audit: false },
+    { frame: 322, role: "hero-slogan", audit: true },
+    { frame: 410, role: "hero-hold", audit: true },
+    { frame: 420, role: "cut-14.0-editor", audit: false },
+    { frame: 440, role: "editor-typed", audit: true },
+    { frame: 480, role: "editor-saved", audit: true },
+    { frame: 510, role: "cut-17.0-writeback", audit: false },
+    { frame: 546, role: "writeback-land", audit: true },
+    { frame: 585, role: "cut-19.5-pandoc", audit: false },
+    { frame: 620, role: "pandoc-badge", audit: true },
+    { frame: 700, role: "pandoc-hold", audit: true },
+    { frame: 720, role: "cut-24.0-mtrs", audit: false },
+    { frame: 770, role: "mtrs-badge", audit: true },
+    { frame: 830, role: "cut-28.0-platform", audit: false },
+    { frame: 890, role: "platform-all", audit: true },
+    { frame: 915, role: "cut-30.5-outro", audit: false },
+    { frame: 950, role: "outro-slogan", audit: true },
+    { frame: 966, role: "poster", audit: true },
+    { frame: 989, role: "end", audit: false }
   ];
 
-  const qaSpecs = opts.qaPreset === "landscape" ? landscapeQaSpecs : [
-    { frame: 36, role: "shot1-intro", audit: true },
-    { frame: 60, role: "shot1-dblclick", audit: false },
-    { frame: 84, role: "shot1-cant-settle", audit: true },
-    { frame: 104, role: "cut3p5-prev", audit: false },
-    { frame: 105, role: "interval-start", audit: false },
-    { frame: 112, role: "interval-mid-black", audit: false },
-    { frame: 119, role: "cut04s-prev", audit: false },
-    { frame: 120, role: "cut04s-drop", audit: false },
-    { frame: 132, role: "shot2-card1", audit: true },
-    { frame: 147, role: "shot2-card2-latex", audit: true },
-    { frame: 168, role: "shot2-cards-settle", audit: true },
-    { frame: 204, role: "shot2-cards-hold-end", audit: true },
-    { frame: 209, role: "cut07s-prev", audit: false },
-    { frame: 210, role: "cut07s-next", audit: false },
-    { frame: 225, role: "shot3-click", audit: false },
-    { frame: 249, role: "shot3-can-settle", audit: true },
-    { frame: 269, role: "cut09s-prev", audit: false },
-    { frame: 270, role: "cut09s-next", audit: false },
-    { frame: 288, role: "shot4-edit-semi", audit: true },
-    { frame: 300, role: "shot4-edit-comma", audit: true },
-    { frame: 309, role: "shot4-edit-sigma", audit: true },
-    { frame: 318, role: "shot4-saved", audit: true },
-    { frame: 329, role: "cut11s-prev", audit: false },
-    { frame: 330, role: "cut11s-next", audit: false },
-    { frame: 345, role: "shot5-flyback", audit: false },
-    { frame: 366, role: "shot5-land-pulse", audit: true },
-    { frame: 396, role: "shot5-settle", audit: true },
-    { frame: 426, role: "shot6-windows", audit: true },
-    { frame: 441, role: "shot6-linux", audit: true },
-    { frame: 462, role: "shot6-wps", audit: true },
-    { frame: 501, role: "shot7-stroke", audit: false },
-    { frame: 528, role: "shot7-brand", audit: true },
-    { frame: 564, role: "shot7-poster-settle", audit: true },
-    { frame: 599, role: "end-black", audit: false }
+  // 竖屏 33 s：与横屏同一套叙事，帧号按 30 fps 抽取，审计只看稳定帧。
+  const verticalQaSpecs = [
+    { frame: 30, role: "shot1-intro", audit: true },
+    { frame: 50, role: "shot1-dblclick", audit: false },
+    { frame: 72, role: "shot1-no-response", audit: true },
+    { frame: 100, role: "chat-pdf", audit: true },
+    { frame: 132, role: "chat-teacher", audit: true },
+    { frame: 210, role: "fail-wps", audit: true },
+    { frame: 250, role: "fail-linux", audit: true },
+    { frame: 322, role: "hero-slogan", audit: true },
+    { frame: 440, role: "editor-typed", audit: true },
+    { frame: 480, role: "editor-saved", audit: true },
+    { frame: 546, role: "writeback-land", audit: true },
+    { frame: 620, role: "pandoc-badge", audit: true },
+    { frame: 770, role: "mtrs-badge", audit: true },
+    { frame: 890, role: "platform-all", audit: true },
+    { frame: 950, role: "outro-slogan", audit: true },
+    { frame: 966, role: "poster", audit: true },
+    { frame: 989, role: "end", audit: false }
   ];
+
+  const qaSpecs = opts.qaPreset === "landscape" ? landscapeQaSpecs : verticalQaSpecs;
 
   const manifest = [];
   const violations = [];
@@ -436,8 +432,10 @@ async function renderSubframe180FpsParallel(base, firstPage, opts) {
     console.log(`[poster] t=${opts.posterTime.toFixed(3)}s -> ${opts.posterOut}`);
   }
 
+  // 临时目录带上页面与尺寸：横竖屏帧号区间相同，混用会把另一版的子帧当成已完成而跳过。
+  const tag = `${path.basename(opts.pagePath, ".html")}-${opts.width}x${opts.height}`;
   const tmpSubDir = opts.outFile
-    ? path.join(os.tmpdir(), `mt-promo-v2-subframes-${startFrame}-${endFrame}`)
+    ? path.join(os.tmpdir(), `mt-promo-v2-subframes-${tag}-${startFrame}-${endFrame}`)
     : opts.outDir;
   fs.mkdirSync(tmpSubDir, { recursive: true });
 

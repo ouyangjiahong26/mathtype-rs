@@ -1,243 +1,296 @@
 {
-  "version": "v2",
-  "duration_s": 20.0,
+  "version": "vertical-v2",
+  "duration_s": 33.0,
   "fps_final": 60,
   "fps_draft": 30,
   "bpm": 120.0,
-  "poster_t_s": 18.8,
+  "poster_t_s": 32.4,
   "music": {
-    "file": "assets/audio/music-bed-v2.wav",
-    "title": "Cat Walk (Mixkit #371, Arulo)",
-    "integrated_lufs": -16.0
+    "file": "",
+    "title": "无底轨，只保留拟音与旁白",
+    "integrated_lufs": -14.0
   },
   "shots": [
     {
       "shot": 1,
       "start_s": 0.0,
-      "end_s": 3.5,
-      "name": "卡住"
+      "end_s": 3.0,
+      "name": "双击打不开"
     },
     {
       "shot": 2,
-      "start_s": 3.5,
-      "end_s": 4.0,
-      "name": "黑场间隔"
+      "start_s": 3.0,
+      "end_s": 6.0,
+      "name": "导师的微信"
     },
     {
       "shot": 3,
-      "start_s": 4.0,
-      "end_s": 7.0,
-      "name": "产品与三大亮点"
+      "start_s": 6.0,
+      "end_s": 10.0,
+      "name": "装不了 MathType"
     },
     {
       "shot": 4,
-      "start_s": 7.0,
-      "end_s": 9.0,
-      "name": "点一下 能改了"
+      "start_s": 10.0,
+      "end_s": 14.0,
+      "name": "产品揭示"
     },
     {
       "shot": 5,
-      "start_s": 9.0,
-      "end_s": 11.0,
-      "name": "真实编辑器直接改"
+      "start_s": 14.0,
+      "end_s": 17.0,
+      "name": "编辑器直接改"
     },
     {
       "shot": 6,
-      "start_s": 11.0,
-      "end_s": 14.0,
+      "start_s": 17.0,
+      "end_s": 19.5,
       "name": "原样写回"
     },
     {
       "shot": 7,
-      "start_s": 14.0,
-      "end_s": 16.0,
-      "name": "平台推切"
+      "start_s": 19.5,
+      "end_s": 24.0,
+      "name": "别人转出的公式"
     },
     {
       "shot": 8,
-      "start_s": 16.0,
-      "end_s": 20.0,
+      "start_s": 24.0,
+      "end_s": 28.0,
+      "name": "LaTeX 直转 Word"
+    },
+    {
+      "shot": 9,
+      "start_s": 28.0,
+      "end_s": 30.5,
+      "name": "平台推切"
+    },
+    {
+      "shot": 10,
+      "start_s": 30.5,
+      "end_s": 33.0,
       "name": "收束与标语"
     }
   ],
-  "edit_states": [
+  "voice": [
     {
-      "t_s": 9.0,
-      "image": "assets/editor/edit-01-window.png",
-      "label": "f(x)"
+      "id": "vo1",
+      "t_s": 0.5,
+      "note": "双击打不开"
     },
     {
-      "t_s": 9.5,
-      "image": "assets/editor/edit-02-window.png",
-      "label": "f(x;)"
+      "id": "vo2",
+      "t_s": 3.2,
+      "note": "导师的消息"
     },
     {
-      "t_s": 9.75,
-      "image": "assets/editor/edit-03-window.png",
-      "label": "f(x; μ)"
+      "id": "vo3",
+      "t_s": 6.2,
+      "note": "WPS 用不了、Linux 装不上"
     },
     {
-      "t_s": 10.0,
-      "image": "assets/editor/edit-04-window.png",
-      "label": "f(x; μ,)"
+      "id": "vo4",
+      "t_s": 10.2,
+      "note": "产品揭示"
     },
     {
-      "t_s": 10.25,
-      "image": "assets/editor/edit-05-window.png",
-      "label": "f(x; μ, σ)"
+      "id": "vo5",
+      "t_s": 14.2,
+      "note": "点开就能改，原样写回"
+    },
+    {
+      "id": "vo6",
+      "t_s": 19.7,
+      "note": "别人转出的公式不是 MathType"
+    },
+    {
+      "id": "vo7",
+      "t_s": 24.3,
+      "note": "mathtype-rs 转出 MathType 原生对象"
+    },
+    {
+      "id": "vo8",
+      "t_s": 28.1,
+      "note": "三个平台"
+    },
+    {
+      "id": "vo9",
+      "t_s": 31.1,
+      "note": "标语"
     }
   ],
   "cues": [
     {
-      "t_s": 2.0,
+      "t_s": 1.6,
       "sfx": "assets/audio/sfx/muted-click.wav",
-      "start_s": 1.9967,
-      "gain_db": -11.5,
+      "start_s": 1.5967,
+      "gain_db": -17.5,
       "note": "首次点击无效"
     },
     {
-      "t_s": 2.16,
+      "t_s": 1.76,
       "sfx": "assets/audio/sfx/muted-click.wav",
-      "start_s": 2.1567,
-      "gain_db": -13.0,
+      "start_s": 1.7567,
+      "gain_db": -19.0,
       "note": "双击无效"
     },
     {
-      "t_s": 4.0,
-      "sfx": "assets/audio/sfx/zoom-impact.wav",
-      "start_s": 3.552,
-      "gain_db": -10.5,
-      "note": "黑场过渡呼气并在 4.0 s 重拍落定 mathtype-rs 与亮点 01"
+      "t_s": 3.0,
+      "sfx": "assets/audio/sfx/tech-slide.wav",
+      "start_s": 2.878,
+      "gain_db": -20.0,
+      "note": "聊天窗口进入"
     },
     {
-      "t_s": 4.5,
-      "sfx": "assets/audio/sfx/tech-slide.wav",
-      "start_s": 4.378,
-      "gain_db": -14.5,
-      "note": "亮点 02 LaTeX 直转 Word 落拍切入"
+      "t_s": 3.25,
+      "sfx": "assets/audio/sfx/ui-select.wav",
+      "start_s": 3.235,
+      "gain_db": -22.0,
+      "note": "导师消息气泡"
     },
     {
-      "t_s": 5.0,
-      "sfx": "assets/audio/sfx/tech-slide.wav",
-      "start_s": 4.878,
-      "gain_db": -15.0,
-      "note": "亮点 03 原样写回 MathType 落拍切入"
+      "t_s": 6.0,
+      "sfx": "assets/audio/sfx/short-sweep.wav",
+      "start_s": 5.668,
+      "gain_db": -22.0,
+      "note": "切到论文页"
     },
     {
-      "t_s": 7.0,
-      "sfx": "assets/audio/sfx/tech-slide.wav",
-      "start_s": 6.878,
-      "gain_db": -16.0,
-      "note": "切回论文页并展开 mathtype-rs 加载项条"
+      "t_s": 6.5,
+      "sfx": "assets/audio/sfx/ui-select.wav",
+      "start_s": 6.485,
+      "gain_db": -20.0,
+      "note": "WPS 图标"
     },
     {
       "t_s": 7.5,
-      "sfx": "assets/audio/sfx/ui-click.wav",
-      "start_s": 7.497,
-      "gain_db": -9.5,
-      "note": "按下编辑公式"
+      "sfx": "assets/audio/sfx/ui-select.wav",
+      "start_s": 7.485,
+      "gain_db": -20.0,
+      "note": "Linux 图标"
     },
     {
-      "t_s": 7.68,
-      "sfx": "assets/audio/sfx/air-woosh.wav",
-      "start_s": 7.019,
-      "gain_db": -13.5,
-      "note": "公式离面抬起"
-    },
-    {
-      "t_s": 9.0,
-      "sfx": "assets/audio/sfx/tech-slide.wav",
-      "start_s": 8.878,
-      "gain_db": -14.5,
-      "note": "展开真实独立编辑器"
-    },
-    {
-      "t_s": 9.5,
-      "sfx": "assets/audio/sfx/typing.wav",
-      "slice_from_s": 0.096,
-      "slice_len_s": 0.14,
-      "gain_db": -10.5,
-      "note": "键入 ;"
-    },
-    {
-      "t_s": 9.75,
-      "sfx": "assets/audio/sfx/typing.wav",
-      "slice_from_s": 0.469,
-      "slice_len_s": 0.14,
-      "gain_db": -11.0,
-      "note": "键入 μ"
+      "t_s": 8.5,
+      "sfx": "assets/audio/sfx/muted-click.wav",
+      "start_s": 8.4967,
+      "gain_db": -18.0,
+      "note": "安装失败"
     },
     {
       "t_s": 10.0,
-      "sfx": "assets/audio/sfx/typing.wav",
-      "slice_from_s": 0.971,
-      "slice_len_s": 0.14,
-      "gain_db": -11.5,
-      "note": "键入 ,"
-    },
-    {
-      "t_s": 10.25,
-      "sfx": "assets/audio/sfx/typing.wav",
-      "slice_from_s": 1.504,
-      "slice_len_s": 0.14,
-      "gain_db": -10.8,
-      "note": "键入 σ"
-    },
-    {
-      "t_s": 10.5,
-      "sfx": "assets/audio/sfx/ui-select.wav",
-      "start_s": 10.485,
-      "gain_db": -11.5,
-      "note": "Ctrl + S 已保存"
-    },
-    {
-      "t_s": 11.3,
-      "sfx": "assets/audio/sfx/air-woosh.wav",
-      "start_s": 10.639,
-      "gain_db": -14.0,
-      "note": "改好的公式飞回论文页"
-    },
-    {
-      "t_s": 12.0,
-      "sfx": "assets/audio/sfx/paper-land.wav",
-      "start_s": 11.9885,
+      "sfx": "assets/audio/sfx/zoom-impact.wav",
+      "start_s": 9.552,
       "gain_db": -10.0,
-      "note": "公式准拍落回原位"
-    },
-    {
-      "t_s": 12.02,
-      "sfx": "assets/audio/sfx/ui-select.wav",
-      "start_s": 12.005,
-      "gain_db": -14.5,
-      "note": "编号 (3.1) 与交叉引用高亮"
+      "note": "产品揭示"
     },
     {
       "t_s": 14.0,
-      "sfx": "assets/audio/sfx/short-sweep.wav",
-      "start_s": 13.668,
-      "gain_db": -16.5,
-      "note": "Windows"
+      "sfx": "assets/audio/sfx/tech-slide.wav",
+      "start_s": 13.878,
+      "gain_db": -17.0,
+      "note": "展开编辑器"
     },
     {
-      "t_s": 14.5,
-      "sfx": "assets/audio/sfx/short-sweep.wav",
-      "start_s": 14.168,
-      "gain_db": -17.0,
-      "note": "Linux"
+      "t_s": 14.6,
+      "sfx": "assets/audio/sfx/typing.wav",
+      "slice_from_s": 0.096,
+      "slice_len_s": 0.14,
+      "gain_db": -14.5,
+      "note": "键入 +"
     },
     {
       "t_s": 15.0,
+      "sfx": "assets/audio/sfx/typing.wav",
+      "slice_from_s": 0.469,
+      "slice_len_s": 0.14,
+      "gain_db": -15.0,
+      "note": "键入 1"
+    },
+    {
+      "t_s": 15.4,
+      "sfx": "assets/audio/sfx/typing.wav",
+      "slice_from_s": 0.971,
+      "slice_len_s": 0.14,
+      "gain_db": -15.5,
+      "note": "键入 ="
+    },
+    {
+      "t_s": 15.8,
+      "sfx": "assets/audio/sfx/typing.wav",
+      "slice_from_s": 1.504,
+      "slice_len_s": 0.14,
+      "gain_db": -14.8,
+      "note": "键入 0"
+    },
+    {
+      "t_s": 16.2,
+      "sfx": "assets/audio/sfx/ui-select.wav",
+      "start_s": 16.185,
+      "gain_db": -18.0,
+      "note": "Ctrl + S 已保存"
+    },
+    {
+      "t_s": 17.0,
+      "sfx": "assets/audio/sfx/air-woosh.wav",
+      "start_s": 16.339,
+      "gain_db": -17.0,
+      "note": "公式飞回论文页"
+    },
+    {
+      "t_s": 17.8,
+      "sfx": "assets/audio/sfx/paper-land.wav",
+      "start_s": 17.7885,
+      "gain_db": -10.0,
+      "note": "公式落回原位"
+    },
+    {
+      "t_s": 17.82,
+      "sfx": "assets/audio/sfx/ui-select.wav",
+      "start_s": 17.805,
+      "gain_db": -18.0,
+      "note": "编号与引用高亮"
+    },
+    {
+      "t_s": 19.5,
+      "sfx": "assets/audio/sfx/tech-slide.wav",
+      "start_s": 19.378,
+      "gain_db": -18.0,
+      "note": "对比卡片进入"
+    },
+    {
+      "t_s": 24.0,
+      "sfx": "assets/audio/sfx/zoom-impact.wav",
+      "start_s": 23.552,
+      "gain_db": -10.0,
+      "note": "MathType 原生对象落定"
+    },
+    {
+      "t_s": 28.0,
       "sfx": "assets/audio/sfx/short-sweep.wav",
-      "start_s": 14.668,
-      "gain_db": -16.0,
+      "start_s": 27.668,
+      "gain_db": -21.0,
+      "note": "Windows"
+    },
+    {
+      "t_s": 28.5,
+      "sfx": "assets/audio/sfx/short-sweep.wav",
+      "start_s": 28.168,
+      "gain_db": -22.0,
+      "note": "Linux"
+    },
+    {
+      "t_s": 29.0,
+      "sfx": "assets/audio/sfx/short-sweep.wav",
+      "start_s": 28.668,
+      "gain_db": -21.0,
       "note": "WPS"
     },
     {
-      "t_s": 18.0,
+      "t_s": 30.5,
       "sfx": "assets/audio/sfx/sub-impact.wav",
-      "start_s": 17.905,
+      "start_s": 30.405,
       "gain_db": -9.5,
-      "note": "结尾重音与标语落定"
+      "note": "品牌落定"
     }
   ]
 }
