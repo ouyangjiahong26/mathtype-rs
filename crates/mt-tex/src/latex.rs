@@ -830,10 +830,11 @@ fn render_styled(styled: &Styled, out: &mut String, ctx: Ctx, report: &mut Repor
             "LaTeX has no positional offset on a subtree",
         );
     }
-    if styled
-        .class
-        .is_some_and(|class| class_macro(class).is_none())
-    {
+    // `Op` over literal text is carried by `\operatorname`, which reads back as the same wrapper.
+    let class_carried = styled.class.is_some_and(|class| {
+        class_macro(class).is_some() || (class == Class::Op && matches!(styled.body, Node::Text(_)))
+    });
+    if styled.class.is_some() && !class_carried {
         report.lose(
             path.to_string(),
             "Styled.class",

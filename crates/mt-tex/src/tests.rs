@@ -2206,7 +2206,18 @@ fn latex_reports_the_style_fields_and_table_properties_it_drops() {
 
 #[test]
 fn a_lossless_equation_reports_no_losses() {
-    let math = parse("\\frac{a}{b}+x").unwrap();
-    let written = crate::to_latex(&math);
-    assert!(written.report.is_empty(), "{:?}", written.report.losses);
+    for source in [
+        "\\frac{a}{b}+x",
+        "\\operatorname{foo}",
+        "\\left(x\\right)",
+        "\\begin{matrix}a & b\\\\c & d\\end{matrix}",
+    ] {
+        let math = parse(source).unwrap();
+        let written = crate::to_latex(&math);
+        assert!(
+            written.report.is_empty(),
+            "{source}: {:?}",
+            written.report.losses
+        );
+    }
 }
