@@ -52,11 +52,11 @@ def ask_numbering_settings(ctx, document, style, start):
 
 
 def ask_style_preset(ctx, document, presets):
-    """Ask which style preset to apply (the shared “重设公式首选项” command).
+    """Ask which style preset to apply (the shared “格式化公式” command).
 
     `presets` are `(id, label)` pairs; the dialog lists the labels and returns
     the id, or None on cancel."""
-    dialog = _Dialog(ctx, document, "重设公式首选项", 320, 110)
+    dialog = _Dialog(ctx, document, "格式化公式", 320, 110)
     try:
         dialog.label("样式预设", 10, 14)
         presets_box = dialog.control("listbox", 90, 10, 210, 70)

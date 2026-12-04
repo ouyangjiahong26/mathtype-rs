@@ -5,7 +5,7 @@
 /// The `onAction` values are member names of the add-in object, which Office looks up with
 /// `GetIDsOfNames` and calls through `Invoke`; `getImage` names the one callback that answers
 /// every button's icon (see [`crate::icons`]). The command surface is the one every add-in shares
-/// (ADR 0007): five groups, nineteen commands, in this order. The 公式编号设置 and 重设公式首选项
+/// (ADR 0007): five groups, nineteen commands, in this order. The 公式编号设置 and 格式化公式
 /// commands are menus here, with the four numbering styles or the four style presets as their
 /// entries: Word's object model has no input box to ask with. The modify-break command draws
 /// its own small dialog instead, because its values are free text.
@@ -109,7 +109,7 @@ pub const CUSTOM_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
                   supertip="把选区中的 LaTeX 排版渲染为 PNG，写到文档所在目录。"/>
         </group>
         <group id="MathTypeRsDocumentGroup" label="文档">
-          <menu id="btnFormatEquations" label="重设公式首选项…"
+          <menu id="btnFormatEquations" label="格式化公式…"
                   getImage="GetImage"
                   screentip="重设已有公式对象的首选项"
                   supertip="选择样式预设，把文档里每个公式对象的字号、样式与间距换成该预设，结果另存为 &lt;名&gt;-formatted.docx，原文档不变。">
@@ -295,7 +295,7 @@ mod tests {
                         "导出 PNG"
                     ]
                 ),
-                ("文档", vec!["重设公式首选项…", "批量转换…", "导出网页"]),
+                ("文档", vec!["格式化公式…", "批量转换…", "导出网页"]),
                 ("服务", vec!["检查转换服务"]),
             ]
         );

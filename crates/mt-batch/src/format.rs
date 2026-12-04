@@ -1,12 +1,17 @@
-//! Document-level preference reset: every embedded equation object rewritten to a style preset.
+//! Document-level preference reset: embedded equation objects rewritten to equation preferences.
 //!
 //! Unlike the batch conversion, this operation changes no carrier and no document markup. Each
-//! object's `Equation Native` stream is read, its tree is written back with the preset's
-//! preferences, and the stream is replaced inside the same compound file. The object's other
-//! streams, its preview, size and ProgID, the document XML and every other part stay as they
-//! were. Objects that hold no equation stream (an embedded workbook, say) are not formula
-//! objects and are skipped. A formula object whose stream cannot be read or written is recorded
-//! in [`Failure`] and the run goes on, the same shape the batch report uses.
+//! object's `Equation Native` stream is read, its tree is written back with the new preferences,
+//! and the stream is replaced inside the same compound file. The object's other streams, its
+//! preview, size and ProgID, the document XML and every other part stay as they were. Objects
+//! that hold no equation stream (an embedded workbook, say) are not formula objects and are
+//! skipped. A formula object whose stream cannot be read or written is recorded in [`Failure`]
+//! and the run goes on, the same shape the batch report uses.
+//!
+//! A run covers every formula object or the caller's selection. A selection is given as
+//! document-order ordinals within the whole-document list, or as the data parts of the selected
+//! objects. The latter is what a host sends: it knows which objects are selected but not how to
+//! number them among the objects whose streams a reader can open.
 
 use std::fmt::Write as _;
 
@@ -16,7 +21,20 @@ use mt_mtef::Preferences;
 
 use crate::{Entry, Failure, Progress};
 
+/// The objects a preference reset covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatScope<'a> {
+    /// Every embedded equation object of the document.
+    All,
+    /// The objects at these 1-based ordinals, counted in document order among the objects a
+    /// whole-document run would cover.
+    Indices(&'a [usize]),
+    /// The objects whose data part is one of these names.
+    Parts(&'a [String]),
+}
+
 /// What a preference reset produced.
+#[derive(Debug)]
 pub struct FormatOutcome {
     /// The per-item summary.
     pub report: FormatReport,
@@ -25,8 +43,9 @@ pub struct FormatOutcome {
 }
 
 /// The summary of a finished (or aborted) preference reset.
+#[derive(Debug)]
 pub struct FormatReport {
-    /// The name of the preset the objects were set to.
+    /// The name of the baseline the objects were set to.
     pub preset: String,
     /// Formula objects the run covered.
     pub total: usize,
@@ -44,8 +63,8 @@ impl FormatReport {
     /// The human-readable report.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
-        let _ = writeln!(out, "重设公式首选项报告");
-        let _ = writeln!(out, "预设: {}", self.preset);
+        let _ = writeln!(out, "格式化公式报告");
+        let _ = writeln!(out, "基准: {}", self.preset);
         let _ = writeln!(
             out,
             "公式总数: {}，成功: {}，失败: {}，中止: {}",
@@ -130,19 +149,83 @@ fn holds_an_equation(document: &Document, part: &Option<String>) -> bool {
     }
 }
 
-/// Executes the reset item by item.
+/// Narrows the whole-document targets to the caller's selection, keeping document order.
 ///
-/// The `progress` callback is invoked before each object; returning `false` aborts the run,
-/// keeping everything already rewritten.
+/// An empty selection covers nothing. An ordinal or part that names no target is an error: the
+/// caller's idea of the document does not match this one, and rewriting a neighbouring object
+/// would be worse than stopping.
+fn select_targets<'a>(
+    all: &'a [Target],
+    scope: FormatScope<'_>,
+) -> Result<Vec<&'a Target>, String> {
+    let chosen = match scope {
+        FormatScope::All => return Ok(all.iter().collect()),
+        FormatScope::Indices(indices) => {
+            let mut chosen = vec![false; all.len()];
+            for &index in indices {
+                let position = index
+                    .checked_sub(1)
+                    .filter(|position| *position < all.len())
+                    .ok_or_else(|| {
+                        format!(
+                            "formula object {index} is not among the {} format target(s)",
+                            all.len()
+                        )
+                    })?;
+                chosen[position] = true;
+            }
+            chosen
+        }
+        FormatScope::Parts(parts) => {
+            let mut chosen = vec![false; all.len()];
+            for part in parts {
+                let position = all
+                    .iter()
+                    .position(|target| target.part.as_deref() == Some(part.as_str()))
+                    .ok_or_else(|| format!("{part} is not a format target in this document"))?;
+                chosen[position] = true;
+            }
+            chosen
+        }
+    };
+    Ok(all
+        .iter()
+        .enumerate()
+        .filter(|(position, _)| chosen[*position])
+        .map(|(_, target)| target)
+        .collect())
+}
+
+/// Executes the reset over every embedded equation object.
+///
+/// This is the whole-document form of [`format_equations_with_scope`], kept with the original
+/// public signature for callers that do not select objects.
 pub fn format_equations(
     bytes: &[u8],
     preferences: &Preferences,
     preset_name: &str,
     progress: &mut dyn FnMut(&Progress) -> bool,
 ) -> Result<FormatOutcome, String> {
+    format_equations_with_scope(bytes, preferences, preset_name, FormatScope::All, progress)
+}
+
+/// Executes the reset item by item.
+///
+/// The `progress` callback is invoked before each object; returning `false` aborts the run,
+/// keeping everything already rewritten. Its `index` counts the objects this run covers, so a
+/// selection reports `1/2`, `2/2` even when the selected objects are the third and fifth of the
+/// document. The report's entries and failures keep the document-order ordinal.
+pub fn format_equations_with_scope(
+    bytes: &[u8],
+    preferences: &Preferences,
+    preset_name: &str,
+    scope: FormatScope<'_>,
+    progress: &mut dyn FnMut(&Progress) -> bool,
+) -> Result<FormatOutcome, String> {
     let mut document =
         Document::open(bytes).map_err(|error| format!("cannot open the document: {error}"))?;
-    let targets = targets(&document);
+    let all = targets(&document);
+    let targets = select_targets(&all, scope)?;
     let total = targets.len();
     let mut report = FormatReport {
         preset: preset_name.to_owned(),
@@ -155,9 +238,9 @@ pub fn format_equations(
     if total == 0 {
         return Ok(FormatOutcome { report, docx: None });
     }
-    for target in &targets {
+    for (position, target) in targets.iter().enumerate() {
         let go_on = progress(&Progress {
-            index: target.index,
+            index: position + 1,
             total,
             location: target.location.clone(),
         });

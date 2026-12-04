@@ -2091,7 +2091,7 @@ test('a document without equation objects writes nothing', async () => {
 
   assert.deepStrictEqual(host.state.writes, []);
   assert.strictEqual(host.state.alerts.length, 1);
-  assert.match(host.state.alerts[0], /没有公式对象/);
+  assert.match(host.state.alerts[0], /没有找到可格式化的公式对象/);
 });
 
 test('a document whose objects all failed reports them without writing', async () => {
@@ -2146,6 +2146,117 @@ test('lists every failed object, not just the first five', async () => {
 
   assert.strictEqual(host.state.alerts.length, 1);
   assert.match(host.state.alerts[0], /错误 7/);
+});
+
+test('selection ordinals count equation objects in the selected range', () => {
+  const host = makeHost();
+  const shapes = [
+    { OLEFormat: { ProgID: 'Equation.DSMT4' }, Range: { Start: 10, End: 11 } },
+    { OLEFormat: { ProgID: 'MathTypeRs.Equation.1' }, Range: { Start: 20, End: 21 } },
+    { OLEFormat: { ProgID: 'Excel.Sheet.12' }, Range: { Start: 25, End: 26 } },
+    { OLEFormat: { ProgID: 'Equation.DSMT4' }, Range: { Start: 30, End: 31 } },
+  ];
+  host.app.ActiveDocument.InlineShapes = {
+    Count: shapes.length,
+    Item(index) { return shapes[index - 1]; },
+  };
+  host.app.Selection.Range = { Start: 9, End: 22 };
+  const context = load(host, () => {
+    throw new Error('no request expected');
+  });
+  const first = context.selectedEquationOrdinals(host.app);
+  assert.deepStrictEqual([...first.ordinals], [1, 2]);
+  assert.strictEqual(first.count, 3);
+
+  host.app.Selection.Range = { Start: 29, End: 32 };
+  const second = context.selectedEquationOrdinals(host.app);
+  assert.deepStrictEqual([...second.ordinals], [3]);
+  assert.strictEqual(second.count, 3);
+});
+
+test('formats only the equations the selection covers', async () => {
+  const host = makeHost();
+  const shapes = [
+    { OLEFormat: { ProgID: 'Equation.DSMT4' }, Range: { Start: 10, End: 11 } },
+    { OLEFormat: { ProgID: 'MathTypeRs.Equation.1' }, Range: { Start: 20, End: 21 } },
+    { OLEFormat: { ProgID: 'Equation.DSMT4' }, Range: { Start: 30, End: 31 } },
+  ];
+  host.app.ActiveDocument.InlineShapes = {
+    Count: shapes.length,
+    Item(index) { return shapes[index - 1]; },
+  };
+  host.app.Selection.Range = { Start: 9, End: 22 };
+  const docx = Buffer.from('FORMATTED').toString('base64');
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return {
+      status: 200,
+      body: JSON.stringify({
+        report: { preset: '剪贴板公式', total: 2, succeeded: 2, failures: [] },
+        docx,
+      }),
+    };
+  });
+  context.window.prompt = (question) => {
+    if (/范围/.test(question)) return 'selection';
+    if (/基准/.test(question)) return 'clipboard';
+    return '';
+  };
+  context.OnFormatEquations({});
+  await flush();
+
+  assert.match(
+    host.state.requests[0],
+    /\/format-equations\?from=clipboard&only=1,2&count=3&progid=MathTypeRs%2CEquation\.DSMT4$/
+  );
+  assert.strictEqual(host.state.writes.length, 1);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /选中的 2 个公式/);
+  assert.match(host.state.alerts[0], /剪贴板公式/);
+});
+
+test('a selection without an equation sends no request', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.InlineShapes = {
+    Count: 1,
+    Item() {
+      return { OLEFormat: { ProgID: 'Equation.DSMT4' }, Range: { Start: 40, End: 41 } };
+    },
+  };
+  host.app.Selection.Range = { Start: 0, End: 5 };
+  const context = load(host, () => {
+    throw new Error('no request expected');
+  });
+  context.window.prompt = (question) => (/范围/.test(question) ? 'selection' : 'clipboard');
+  context.OnFormatEquations({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.requests, []);
+  assert.deepStrictEqual(host.state.writes, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /选区里没有公式对象/);
+});
+
+test('formats from the editor new-equation preferences', async () => {
+  const host = makeHost();
+  const docx = Buffer.from('FORMATTED').toString('base64');
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return {
+      status: 200,
+      body: JSON.stringify({
+        report: { preset: '新公式偏好', total: 1, succeeded: 1, failures: [] },
+        docx,
+      }),
+    };
+  });
+  const answers = ['document', 'new-equation'];
+  context.window.prompt = () => answers.shift();
+  context.OnFormatEquations({});
+  await flush();
+
+  assert.match(host.state.requests[0], /\/format-equations\?from=new-equation$/);
+  assert.strictEqual(host.state.writes.length, 1);
 });
 
 test('exports the document as an HTML page beside it', async () => {
@@ -2403,7 +2514,7 @@ test('numbering commands live in the numbering group', () => {
   const groups = ribbonGroups();
   const labels = (label) => groups.find((group) => group.attrs.label === label).buttons.map((b) => b.label);
   assert.deepStrictEqual(labels('编号'), ['下一章', '下一节', '修改章节断点…', '交叉引用', '公式编号设置']);
-  assert.deepStrictEqual(labels('文档'), ['重设公式首选项…', '批量转换…', '导出网页']);
+  assert.deepStrictEqual(labels('文档'), ['格式化公式…', '批量转换…', '导出网页']);
 });
 
 test('every ribbon button names its action, icon and tooltips', () => {

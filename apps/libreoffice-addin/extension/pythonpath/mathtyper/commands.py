@@ -385,7 +385,7 @@ def format_equations_flow(doc, bridge, writer):
     preset = writer.ask_style_preset(doc)
     if preset is None:
         return
-    path = _output_path(doc, writer, "-formatted.docx", "重设公式首选项")
+    path = _output_path(doc, writer, "-formatted.docx", "格式化公式")
     answer = bridge.format_equations(writer.docx_bytes(doc), preset)
     report = answer.get("report", {})
     failures = report.get("failures", [])
@@ -433,7 +433,7 @@ COMMANDS = [
     Command("equation_to_latex", "转为 LaTeX", equation_to_latex_flow),
     Command("toggle_tex", "智能切换", toggle_tex_flow),
     Command("export_png", "导出 PNG", export_png_flow),
-    Command("format_equations", "重设公式首选项…", format_equations_flow),
+    Command("format_equations", "格式化公式…", format_equations_flow),
     Command("batch_convert", "批量转换…", batch_convert_flow),
     Command("export_html", "导出网页", export_html_flow),
     Command("check_service", "检查转换服务", check_service_flow),
@@ -482,7 +482,7 @@ ENGLISH = {
     "转为 LaTeX": "Convert to LaTeX",
     "智能切换": "Toggle TeX",
     "导出 PNG": "Export PNG",
-    "重设公式首选项…": "Reset Equation Preferences…",
+    "格式化公式…": "Format Equations…",
     "批量转换…": "Batch Convert…",
     "导出网页": "Export Web Page",
     "检查转换服务": "Check Conversion Service",

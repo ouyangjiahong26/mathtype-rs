@@ -38,7 +38,9 @@ use mt_render::metrics::FaceMetrics;
 
 mod format;
 
-pub use format::{FormatOutcome, FormatReport, format_equations};
+pub use format::{
+    FormatOutcome, FormatReport, FormatScope, format_equations, format_equations_with_scope,
+};
 
 /// The form every formula is converted into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
