@@ -1697,36 +1697,84 @@ pub(crate) fn clipboard_write(request: Request) -> Reply {
 /// request blocks for the whole editing session and answers `{"latex": "..."}`.
 pub(crate) fn compose(request: Request) -> Reply {
     let seed = request.param("seed").unwrap_or_default();
-    let edited = match sessions::edit_equation_session("compose", 0, &seed) {
+    let session = request
+        .param("token")
+        .map(|token| sessions::register_session(&token));
+    let mut revision = 0_u64;
+    let mut applied: Option<String> = None;
+    let outcome = match &session {
+        Some(session) => {
+            let mut on_save = |latex: &str| -> Result<(), String> {
+                revision += 1;
+                applied = Some(latex.to_owned());
+                sessions::publish_save(session, revision, latex.as_bytes());
+                println!("compose -> saved revision {revision}");
+                Ok(())
+            };
+            sessions::edit_equation_session_watched("compose", 0, &seed, Some(&mut on_save))
+        }
+        None => sessions::edit_equation_session("compose", 0, &seed),
+    };
+    let edited = match outcome {
         Ok(Some(edited)) => edited,
         Ok(None) => {
+            if let Some(session) = &session {
+                sessions::finish_session(session, true, None);
+            }
             println!("compose -> cancelled");
             return Reply::json(
                 200,
                 Json::object()
                     .string("latex", "")
-                    .boolean("cancelled", true),
+                    .boolean("cancelled", true)
+                    .number("revision", revision),
             );
         }
-        Err(reply) => return reply,
+        Err(reply) => {
+            if let Some(session) = &session {
+                let message = String::from_utf8_lossy(&reply.body).into_owned();
+                sessions::finish_session(session, false, Some(message));
+            }
+            return reply;
+        }
     };
     if edited.trim().is_empty() {
+        if let Some(session) = &session {
+            sessions::finish_session(session, false, Some("编辑器没有产出公式".to_owned()));
+        }
         return Reply::text(400, "编辑器没有产出公式");
     }
     let latex = match mt_tex::parse(&edited) {
         Ok(math) => mt_tex::to_latex(&math).value,
         Err(error) => {
-            return Reply::text(
-                400,
-                &format!(
-                    "the composed equation does not parse at byte {}: {}",
-                    error.offset, error.message
-                ),
+            let message = format!(
+                "the composed equation does not parse at byte {}: {}",
+                error.offset, error.message
             );
+            if let Some(session) = &session {
+                sessions::finish_session(session, false, Some(message.clone()));
+            }
+            return Reply::text(400, &message);
         }
     };
+    // A save the live poll did not see (the editor saved and closed at once) is published
+    // here so a poller can still fetch it.
+    if applied.as_deref() != Some(edited.as_str()) {
+        revision += 1;
+        if let Some(session) = &session {
+            sessions::publish_save(session, revision, edited.as_bytes());
+        }
+    }
+    if let Some(session) = &session {
+        sessions::finish_session(session, false, None);
+    }
     println!("compose -> {} bytes of LaTeX", latex.len());
-    Reply::json(200, Json::object().string("latex", &latex))
+    Reply::json(
+        200,
+        Json::object()
+            .string("latex", &latex)
+            .number("revision", revision),
+    )
 }
 
 /// The part behind the object's preview picture, `word/media/image1.png` for instance.
@@ -2910,6 +2958,50 @@ exit 0
         let reply = call("POST", "/compose", b"");
         assert_eq!(reply.status, 500, "{}", text(&reply));
         unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_compose_save_is_published_before_the_editor_closes() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        unsafe {
+            std::env::set_var("MATHTYPE_RS_EDITOR", fake_editor_saving_twice("a+b", "c+d"));
+        }
+        let token = format!("live-compose-{}", std::process::id());
+        let target = format!("/compose?token={token}");
+        let editor = std::thread::spawn(move || call("POST", &target, b""));
+
+        let mut published = String::new();
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(100));
+            let json = poll_session(&token);
+            if json.contains("\"revision\":1") {
+                published = json;
+                break;
+            }
+        }
+        assert!(
+            published.contains("\"active\":true"),
+            "the first save was not published during the session: {published}"
+        );
+        let reply = session_document(Request::parse(
+            &format!("token={token}&revision=1"),
+            Vec::new(),
+        ));
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        assert_eq!(String::from_utf8_lossy(&reply.body), "a+b");
+
+        let reply = editor.join().expect("the request thread finished");
+        unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+        assert_eq!(reply.status, 200, "{} — {}", reply.status, text(&reply));
+        assert!(text(&reply).contains("\"revision\":2"), "{}", text(&reply));
+        assert!(
+            text(&reply).contains("\"latex\":\"c+d\""),
+            "{}",
+            text(&reply)
+        );
     }
 
     #[cfg(unix)]

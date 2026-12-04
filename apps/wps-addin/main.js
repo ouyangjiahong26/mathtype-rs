@@ -420,19 +420,23 @@ function caretParagraphIndex(app) {
   return 0;
 }
 
-// POST /compose and answer with the LaTeX the user typed in the editor.
-function bridgeCompose(onDone) {
-  bridgeXhr('POST', '/compose', '',
-    { contentType: 'text/plain; charset=utf-8', timeout: 3600000 },
-    function (err, response) {
-      if (err) { onDone(err, null); return; }
-      try {
-        var answer = JSON.parse(response.responseText);
-        onDone(null, answer.latex || '');
-      } catch (e) {
-        onDone(new Error('编辑器返回了无法解析的结果：' + (e && e.message ? e.message : e)), null);
-      }
-    });
+// POST /compose?token=... and answer the editor's final result. The token publishes
+// every save the editor makes while it stays open, so a save reaches the document
+// before the editor closes.
+function bridgeCompose(token, onDone) {
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', BRIDGE_BASE + '/compose?token=' + encodeURIComponent(token), true);
+  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
+  xhr.timeout = 3600000;
+  bridgeArm(xhr, function (err, response) {
+    if (err) { onDone(err, null); return; }
+    try {
+      onDone(null, JSON.parse(response.responseText));
+    } catch (e) {
+      onDone(new Error('编辑器返回了无法解析的结果：' + (e && e.message ? e.message : e)), null);
+    }
+  });
+  xhr.send('');
 }
 
 // The bridge makes the object at the file level and answers with a receipt.
@@ -528,48 +532,188 @@ function bridgeSnippet(form, latex, bookmark, onDone) {
   xhr.send('');
 }
 
-// Import the snippet at the caret. The document stays open and unsaved edits stay
-// put. Numbered forms carry a fresh bookmark and a field; the host's field update
-// gives the equation its real sequence number.
-function insertSnippetEquation(form, latex, onDone) {
-  var app = hostApp();
-  var doc = app.ActiveDocument;
+// A saved text may arrive as one byte per character; decode the UTF-8 the file holds.
+function utf8FromBinaryString(binary) {
+  try { return decodeURIComponent(escape(binary)); } catch (e) { return binary; }
+}
+
+function freshComposeBookmarkName() {
+  return 'MTCompose' + Date.now() + Math.floor(Math.random() * 1000);
+}
+
+// The snippet one save produces: its docx bytes and, for numbered forms, the
+// bookmark that wraps the number.
+function fetchSnippet(form, latex, onDone) {
   var numbered = form === 'numbered-left' || form === 'numbered-right';
-  var bookmark = numbered ? freshEquationBookmark(doc) : null;
+  var bookmark = numbered ? freshEquationBookmark(hostApp().ActiveDocument) : null;
   bridgeSnippet(form, latex, bookmark, function (err, snippet) {
-    if (err) { onDone(err); return; }
+    if (err) { onDone(err, null); return; }
+    onDone(null, {
+      bytes: snippet.bytes,
+      baseline: snippet.baseline,
+      numbered: numbered,
+      bookmarkName: bookmark ? bookmark.name : null
+    });
+  });
+}
+
+// Remove the live session's anchor, optionally removing the equation itself when
+// the session was cancelled.
+function dropComposeAnchor(live, keepContent) {
+  var doc = hostApp().ActiveDocument;
+  try {
+    if (!doc.Bookmarks || !doc.Bookmarks.Exists(live.bookmarkName)) return;
+    var bookmark = doc.Bookmarks.Item(live.bookmarkName);
+    if (keepContent) bookmark.Delete(); else bookmark.Range.Delete();
+  } catch (e) { /* nothing to remove */ }
+}
+
+// Put the caret at the previous save's equation, deleting it first, so a later save
+// replaces the equation instead of stacking another copy. The first save starts at
+// the current caret.
+function selectComposeAnchor(live, onDone) {
+  var app = hostApp();
+  if (!live.inserted) { onDone(null, app.Selection.Start); return; }
+  try {
+    var doc = app.ActiveDocument;
+    var bookmark = doc.Bookmarks.Item(live.bookmarkName);
+    var start = bookmark.Range.Start;
+    bookmark.Range.Delete();
+    doc.Range(start, start).Select();
+    onDone(null, start);
+  } catch (e) {
+    onDone(new Error('无法定位上一次插入的公式：' + (e && e.message ? e.message : e)), 0);
+  }
+}
+
+function markComposeAnchor(live, start, end) {
+  try {
+    if (end > start) {
+      var doc = hostApp().ActiveDocument;
+      doc.Bookmarks.Add(live.bookmarkName, doc.Range(start, end));
+    }
+  } catch (e) { /* the next save falls back to the caret */ }
+}
+
+// Import one save's snippet. Numbered forms get the host field update just for the
+// new number's bookmark, with a whole-document fallback.
+function applyComposeLatex(live, latex, onDone) {
+  if (isBlank(latex)) { onDone(null); return; }
+  live.applying = true;
+  fetchSnippet(live.form, latex, function (err, snippet) {
+    if (err) { live.applying = false; onDone(err); return; }
     var path = tempPath('.docx');
     try {
       writeBinaryFile(path, snippet.bytes);
     } catch (e2) {
+      live.applying = false;
       onDone(new Error('无法写入临时片段：' + (e2 && e2.message ? e2.message : e2)));
       return;
     }
-    try {
-      app.Selection.InsertFile(path);
-      if (numbered) {
-        // The snippet caches number 1; the host's own field engine knows the real
-        // sequence. Update just the new number's field first, so a long document does
-        // not pay for a whole-body field pass; fall back to the document on hosts that
-        // do not expose the bookmark range.
-        try {
-          app.ActiveDocument.Bookmarks.Item(bookmark.name).Range.Fields.Update();
-        } catch (e3) {
-          try { app.ActiveDocument.Fields.Update(); } catch (e4) { /* the label stays cached */ }
-        }
+    selectComposeAnchor(live, function (err2, start) {
+      if (err2) {
+        removeTempFile(path);
+        live.applying = false;
+        onDone(err2);
+        return;
       }
-      onDone(null);
-    } catch (e4) {
-      onDone(new Error('无法插入公式：' + (e4 && e4.message ? e4.message : e4)));
-    } finally {
-      removeTempFile(path);
+      var app = hostApp();
+      try {
+        app.Selection.InsertFile(path);
+        var end = app.Selection.End;
+        markComposeAnchor(live, start, end);
+        live.inserted = true;
+        live.lastLatex = latex;
+        if (snippet.numbered) {
+          try {
+            app.ActiveDocument.Bookmarks.Item(snippet.bookmarkName).Range.Fields.Update();
+          } catch (e3) {
+            try { app.ActiveDocument.Fields.Update(); } catch (e4) { /* cached label */ }
+          }
+        }
+        onDone(null);
+      } catch (e5) {
+        onDone(new Error('无法插入公式：' + (e5 && e5.message ? e5.message : e5)));
+      } finally {
+        removeTempFile(path);
+        live.applying = false;
+      }
+    });
+  });
+}
+
+// Poll the compose session for a save the editor published while it stays open.
+function pollComposeSession(live) {
+  if (live.done) return;
+  bridgeGet('/session?token=' + encodeURIComponent(live.token), function (err, text) {
+    if (live.done) return;
+    var status = null;
+    if (!err) {
+      try { status = JSON.parse(text); } catch (e) { status = null; }
+    }
+    if (!status) {
+      live.pollTimer = setTimeout(function () { pollComposeSession(live); }, 500);
+      return;
+    }
+    if (status.revision > live.appliedRevision && !live.applying) {
+      bridgeGetBinary('/session/document?token=' + encodeURIComponent(live.token) +
+        '&revision=' + status.revision, function (err2, binary) {
+        if (live.done) return;
+        if (err2) {
+          live.pollTimer = setTimeout(function () { pollComposeSession(live); }, 300);
+          return;
+        }
+        live.appliedRevision = status.revision;
+        applyComposeLatex(live, utf8FromBinaryString(binary), function () {
+          if (!live.done) {
+            live.pollTimer = setTimeout(function () { pollComposeSession(live); }, 200);
+          }
+        });
+      });
+      return;
+    }
+    if (status.active) {
+      live.pollTimer = setTimeout(function () { pollComposeSession(live); }, 200);
     }
   });
 }
 
-// Insert one equation object in the requested form. The object is imported from a
-// one-paragraph docx at the caret, so the document is never closed and unsaved edits
-// are never discarded.
+// The editor closed: apply its last state, remove the temporary anchor, and clean up
+// an insertion the user cancelled.
+function finalizeCompose(live, answer) {
+  if (live.applying) {
+    setTimeout(function () { finalizeCompose(live, answer); }, 50);
+    return;
+  }
+  if (answer.cancelled) {
+    if (live.inserted) dropComposeAnchor(live, false);
+    inserting = false;
+    return;
+  }
+  if (isBlank(answer.latex)) {
+    if (live.inserted) dropComposeAnchor(live, true);
+    inserting = false;
+    return;
+  }
+  if (!live.inserted || answer.latex !== live.lastLatex) {
+    applyComposeLatex(live, answer.latex, function (err) {
+      if (err) {
+        inserting = false;
+        alert(abandonedInsertionMessage('公式未插入。\n' + err.message, answer.latex));
+        return;
+      }
+      dropComposeAnchor(live, true);
+      inserting = false;
+    });
+    return;
+  }
+  dropComposeAnchor(live, true);
+  inserting = false;
+}
+
+// Insert one equation object in the requested form. The editor publishes every save
+// while it stays open, and each one is imported into the document, so Ctrl+S shows
+// the equation without closing the editor and without saving the document.
 function insertEquationObject(form) {
   if (inserting) return;
   if (activating) { alert('公式正在编辑器中编辑，请保存或取消后再插入。'); return; }
@@ -586,15 +730,33 @@ function insertEquationObject(form) {
     alert('进程内插入只支持 Word 文档（.docx）。请把文档另存为 .docx 后再插入。');
     return;
   }
+  var token = 'compose-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
+  var live = {
+    token: token,
+    form: form,
+    bookmarkName: freshComposeBookmarkName(),
+    inserted: false,
+    applying: false,
+    done: false,
+    lastLatex: '',
+    appliedRevision: 0,
+    pollTimer: null
+  };
   inserting = true;
-  bridgeCompose(function (err, latex) {
-    if (err) { inserting = false; alert(bridgeFailureMessage(err)); return; }
-    if (isBlank(latex)) { inserting = false; return; } // empty session: nothing to insert
-    insertSnippetEquation(form, latex, function (err2) {
+  bridgeCompose(token, function (err, answer) {
+    if (err) {
+      live.done = true;
+      if (live.pollTimer) { clearTimeout(live.pollTimer); live.pollTimer = null; }
+      if (live.inserted) dropComposeAnchor(live, true);
       inserting = false;
-      if (err2) alert(abandonedInsertionMessage('公式未插入。\n' + err2.message, latex));
-    });
+      alert(bridgeFailureMessage(err));
+      return;
+    }
+    live.done = true;
+    if (live.pollTimer) { clearTimeout(live.pollTimer); live.pollTimer = null; }
+    finalizeCompose(live, answer);
   });
+  pollComposeSession(live);
 }
 
 // Close the document without saving so the bridge can rewrite the file, then

@@ -80,6 +80,10 @@ function makeHost() {
     fieldsUpdated: 0,
     insertFails: false,
     fieldsUpdateFails: false,
+    selectionStart: 0,
+    selectionEnd: 0,
+    bookmarks: new Map(),
+    rangeDeletes: [],
     writeFails: null,
     selected: 0,
   };
@@ -115,6 +119,43 @@ function makeHost() {
       Update() {
         state.fieldsUpdated += 1;
         if (state.fieldsUpdateFails) throw new Error('field update refused');
+      },
+    },
+    Range(start, end) {
+      return {
+        Start: start,
+        End: end,
+        Select() {
+          state.selectionStart = start;
+          state.selectionEnd = start;
+        },
+      };
+    },
+    Bookmarks: {
+      Add(name, range) {
+        state.bookmarks.set(name, { Start: range.Start, End: range.End });
+      },
+      Exists(name) {
+        return state.bookmarks.has(name);
+      },
+      Item(name) {
+        const bookmark = state.bookmarks.get(name);
+        if (!bookmark) throw new Error('no such bookmark: ' + name);
+        return {
+          Range: {
+            Start: bookmark.Start,
+            End: bookmark.End,
+            Delete() {
+              state.rangeDeletes.push({ start: bookmark.Start, end: bookmark.End });
+              state.bookmarks.delete(name);
+              state.selectionStart = bookmark.Start;
+              state.selectionEnd = bookmark.Start;
+            },
+          },
+          Delete() {
+            state.bookmarks.delete(name);
+          },
+        };
       },
     },
     Close() {
@@ -155,6 +196,12 @@ function makeHost() {
     Selection: {
       Text: 'x',
       Range: { Text: 'x' },
+      get Start() {
+        return state.selectionStart;
+      },
+      get End() {
+        return state.selectionEnd;
+      },
       Paragraphs: {
         Item() {
           return lastParagraph();
@@ -168,7 +215,12 @@ function makeHost() {
       },
       InsertFile(path) {
         if (state.insertFails) throw new Error('import refused');
-        state.inserted.push({ path, data: state.files[path], closed: state.closed });
+        const data = state.files[path];
+        const start = state.selectionStart;
+        const end = start + String(data || '').length;
+        state.selectionStart = end;
+        state.selectionEnd = end;
+        state.inserted.push({ path, data, closed: state.closed, start, end });
       },
     },
     Documents: {
@@ -409,6 +461,73 @@ test('a field update refusal still leaves the imported equation', async () => {
   assert.strictEqual(host.state.inserted.length, 1);
   assert.deepStrictEqual(host.state.alerts, []);
   assert.strictEqual(host.state.closed, false);
+});
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+test('writes each editor save into the document before the editor closes', async () => {
+  const host = makeHost();
+  let revision = 0;
+  let active = true;
+  let text = '';
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) return { defer: true };
+    if (url.indexOf('/session/document') >= 0) return { status: 200, body: text };
+    if (url.indexOf('/session?') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({ revision, active, cancelled: false }),
+      };
+    }
+    if (url.indexOf('/snippet') >= 0) return { status: 200, body: 'SNIPPET' };
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  revision = 1;
+  text = 'x+1';
+  await sleep(320);
+  assert.strictEqual(host.state.inserted.length, 1, 'the first save is in the document');
+  assert.strictEqual(host.state.bookmarks.size, 1, 'the equation has a live anchor');
+  revision = 2;
+  text = 'x+2';
+  await sleep(320);
+  assert.strictEqual(host.state.inserted.length, 2, 'the second save replaced it');
+  assert.strictEqual(host.state.rangeDeletes.length, 1, 'the old anchor was deleted first');
+  active = false;
+  context.__release('/compose', { status: 200, body: '{"latex":"x+2","revision":2}' });
+  await sleep(140);
+  assert.strictEqual(host.state.inserted.length, 2, 'closing did not insert a third copy');
+  assert.strictEqual(host.state.bookmarks.size, 0, 'the live anchor is gone');
+});
+
+test('removes the live equation when the editor is cancelled after a save', async () => {
+  const host = makeHost();
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) return { defer: true };
+    if (url.indexOf('/session/document') >= 0) return { status: 200, body: 'x+1' };
+    if (url.indexOf('/session?') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({ revision: 1, active: true, cancelled: false }),
+      };
+    }
+    if (url.indexOf('/snippet') >= 0) return { status: 200, body: 'SNIPPET' };
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  await sleep(320);
+  assert.strictEqual(host.state.inserted.length, 1);
+  context.__release('/compose', {
+    status: 200,
+    body: '{"latex":"","cancelled":true,"revision":1}',
+  });
+  await sleep(140);
+  assert.strictEqual(host.state.rangeDeletes.length, 1, 'the saved equation is removed');
+  assert.strictEqual(host.state.bookmarks.size, 0);
 });
 
 function recordRequests(host) {
