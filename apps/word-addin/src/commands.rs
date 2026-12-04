@@ -93,41 +93,6 @@ fn paste_equation(
     }))
 }
 
-/// Inserts the equation markup through Word's XML insertion, falling back to the clipboard.
-///
-/// The clipboard route hands Word an HTML fragment; Word's HTML math importer supplies
-/// `m:sty="p"` for bare variable runs, so a LaTeX round trip gains `\mathrm`. `Range.InsertXML`
-/// inserts the OMML as authored and keeps the implicit italic. Hosts that reject the fragment
-/// keep the clipboard path.
-fn insert_equation(
-    application: &Object,
-    selection: &Object,
-    markup: &str,
-    latex: &str,
-) -> Result<(), windows::core::Error> {
-    let document = word::active_document(application)?;
-    let equations = word::equations(&document)?;
-    let before = word::count(&equations)?;
-    let inserted = selection
-        .get_object("Range")
-        .and_then(|range| range.call("InsertXML", vec![Variant::bstr(markup)]))
-        .and_then(|_| {
-            let equations = word::equations(&document)?;
-            if word::count(&equations)? == before + 1 {
-                Ok(())
-            } else {
-                Err(windows::core::Error::new(
-                    E_FAIL,
-                    "InsertXML did not insert an equation",
-                ))
-            }
-        });
-    match inserted {
-        Ok(()) => Ok(()),
-        Err(_) => paste_equation(application, selection, markup, latex),
-    }
-}
-
 /// Turns the selected LaTeX into a native Word equation.
 pub fn to_equation(application: &Object) -> Outcome {
     let selection =
@@ -138,8 +103,8 @@ pub fn to_equation(application: &Object) -> Outcome {
     let latex = selected_latex(&selection)?;
     let math = mt_tex::parse(&latex).map_err(|error| format!("not LaTeX: {error}"))?;
     let markup = mt_omml::write(&math);
-    insert_equation(application, &selection, &markup, &latex)
-        .map_err(failed("the equation could not be inserted"))?;
+    paste_equation(application, &selection, &markup, &latex)
+        .map_err(failed("the equation could not be pasted"))?;
     Ok(format!("equation inserted: {latex}"))
 }
 
