@@ -61,7 +61,7 @@
 
   /* 微信聊天 */
   #wechat {
-    position: absolute; left: 60px; top: 430px; width: 960px; height: 1060px;
+    position: absolute; left: 60px; top: 430px; width: 860px; height: 1060px;
     background: #EDEDED; border-radius: 20px; overflow: hidden; opacity: 0;
     box-shadow: 0 30px 90px rgba(0,0,0,0.55);
   }
@@ -96,11 +96,11 @@
 
   /* 平台失败 */
   #pf-word { position: absolute; left: 0; right: 0; top: 700px; text-align: center; font-size: 220px; font-weight: 700; letter-spacing: -0.045em; line-height: 1.0; }
-  #pf-mark { position: absolute; left: 0; right: 0; top: 960px; display: flex; justify-content: center; align-items: center; gap: 24px; opacity: 0; }
+  #pf-mark { position: absolute; left: 50%; top: 960px; display: flex; align-items: center; gap: 24px; opacity: 0; transform: translateX(-50%); }
   #pf-mark .pf-label { position: relative; font-size: 72px; font-weight: 500; letter-spacing: -0.02em; color: var(--muted); }
   #pf-mark svg { width: 76px; height: 76px; display: block; }
   #pf-strike { position: absolute; left: 0; top: 50%; height: 8px; width: 100%; border-radius: 4px; background: var(--fail); transform-origin: 0 50%; }
-  #pf-doc { position: absolute; left: 120px; top: 1110px; width: 840px; height: 400px; background: var(--paper); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
+  #pf-doc { position: absolute; left: 120px; top: 1110px; width: 800px; height: 400px; background: var(--paper); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
   #pf-doc-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 
   /* 产品揭示 */
@@ -111,7 +111,7 @@
   #hero-slogan { position: absolute; left: 0; right: 0; top: 1120px; text-align: center; font-size: 112px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.12; }
 
   /* 编辑器 */
-  #editor-card { position: absolute; left: 60px; top: 540px; width: 960px; height: 800px; border: 1px solid var(--rule); border-radius: 16px; overflow: hidden; background: #FFFFFF; }
+  #editor-card { position: absolute; left: 60px; top: 520px; width: 860px; height: 800px; border: 1px solid var(--rule); border-radius: 16px; overflow: hidden; background: #FFFFFF; }
   #editor-zoom-stage { position: absolute; left: 0; top: 0; width: 1800px; height: 1120px; transform-origin: 0 0; }
   #editor-zoom-stage img { position: absolute; left: 0; top: 0; width: 1800px; height: 1120px; display: none; }
   #editor-caret { position: absolute; width: 6px; border-radius: 3px; background: var(--paper-ink); display: none; }
@@ -132,7 +132,7 @@
   .cmp-arrow { display: flex; align-items: center; gap: 10px; font-family: "PromoMono", monospace; font-size: 26px; color: var(--muted); }
   .cmp-arrow .bar { width: 40px; height: 3px; background: var(--rule); border-radius: 2px; }
   .cmp-doc {
-    position: absolute; left: 90px; top: 790px; width: 900px; height: 720px;
+    position: absolute; left: 90px; top: 790px; width: 840px; height: 720px;
     background: var(--paper); border-radius: 14px; overflow: hidden; opacity: 0;
     box-shadow: 0 30px 90px rgba(0,0,0,0.5);
   }
@@ -245,11 +245,11 @@
   <section class="scene" id="scene-editor">
     <div id="editor-card">
       <div id="editor-zoom-stage">
-        <img id="edit-img-1" src="assets/editor-euler/edit-01-window.png" alt="">
-        <img id="edit-img-2" src="assets/editor-euler/edit-02-window.png" alt="">
-        <img id="edit-img-3" src="assets/editor-euler/edit-03-window.png" alt="">
-        <img id="edit-img-4" src="assets/editor-euler/edit-04-window.png" alt="">
-        <img id="edit-img-5" src="assets/editor-euler/edit-05-window.png" alt="">
+        <img id="edit-img-1" src="assets/editor/edit-01-window.png" alt="">
+        <img id="edit-img-2" src="assets/editor/edit-02-window.png" alt="">
+        <img id="edit-img-3" src="assets/editor/edit-03-window.png" alt="">
+        <img id="edit-img-4" src="assets/editor/edit-04-window.png" alt="">
+        <img id="edit-img-5" src="assets/editor/edit-05-window.png" alt="">
         <div id="editor-caret"></div>
       </div>
       <div id="save-pill">Ctrl + S &nbsp;已保存</div>
@@ -464,10 +464,10 @@
 
   function loadAssets() {
     return Promise.all([
-      fetchText("assets/thesis/thesis-page-euler.html"),
-      fetchText("assets/formulas-euler/eq31-before.svg"),
-      fetchText("assets/formulas-euler/eq31-after.svg"),
-      fetchText("assets/editor-euler/edit-meta.json"),
+      fetchText("assets/thesis/thesis-page.html"),
+      fetchText("assets/formulas/eq31-before.svg"),
+      fetchText("assets/formulas/eq31-after.svg"),
+      fetchText("assets/editor/edit-meta.json"),
       fetchText("/brand/lockup-dark.svg")
     ]).then(function (res) {
       editMeta = JSON.parse(res[3]);
@@ -631,8 +631,8 @@
     var wideS = Math.min((panel.w - 60) / geo.pageW, (panel.h - 60) / geo.pageH);
     var wide = camAt(panel, wideS, geo.pageW / 2, geo.pageH / 2, panel.w / 2, panel.h * 0.42);
     var macroS = (panel.w * 0.86) / geo.before.w;
-    var macro = camAt(panel, macroS, geo.before.cx, geo.before.cy, panel.w / 2, panel.h * 0.52);
-    var macroFlat = camAt(panel, macroS * 1.01, geo.before.cx, geo.before.cy, panel.w / 2, panel.h * 0.52);
+    var macro = camAt(panel, macroS, geo.before.cx, geo.before.cy, panel.w / 2, panel.h * 0.40);
+    var macroFlat = camAt(panel, macroS * 1.01, geo.before.cx, geo.before.cy, panel.w / 2, panel.h * 0.40);
     if (t < 1.5) return mixCam(wide, macro, seg(t, 0.0, 1.5));
     if (t < 2.0) return mixCam(macro, macroFlat, seg(t, 1.5, 2.0));
     return macroFlat;
@@ -644,7 +644,7 @@
     var N = geo.number.x + geo.number.w;
     var s = Math.min(2.0, (panel.w - 80) / (N - C));
     var x = 40 - s * C;
-    var y = panel.h * 0.46 - s * geo.before.cy;
+    var y = panel.h * 0.36 - s * geo.before.cy;
     return { s: s, x: x, y: y };
   }
 
@@ -840,7 +840,7 @@
 
     var markIn = seg(t, start + 0.12, start + 0.34, easeEnter);
     pfMark.style.opacity = (markIn * (1 - outP)).toFixed(4);
-    pfMark.style.transform = "translate3d(0," + ((1 - markIn) * 16).toFixed(2) + "px,0)";
+    pfMark.style.transform = "translate(-50%," + ((1 - markIn) * 16).toFixed(2) + "px)";
     pfStrike.style.transform = "scaleX(" + seg(t, start + 0.5, start + 0.78, easeEnter).toFixed(4) + ")";
 
     var docIn = seg(t, 6.0, 6.4, easeEnter);
@@ -879,7 +879,7 @@
     editorCard.style.transform = "scale(" + lerp(0.992, 1.0, seg(t, 14.0, 14.2, easeEnter)).toFixed(5) + ")";
     editorCard.style.filter = outP > 0.01 ? "blur(" + (5 * outP).toFixed(2) + "px)" : "none";
 
-    var baseScale = 960 / 1800;
+    var baseScale = 860 / 1800;
     var z = lerp(1.0, 1.12, seg(t, 14.3, 16.6, easeCamera));
     var ox = 420, oy = 840;
     var tx = ox * baseScale * (1 - z);
@@ -1046,8 +1046,9 @@
   })();
 
   var safeOn = false;
+  // 竖屏不设 SAFE_RECT：render.js 的 inspectBounds 会走竖屏专用的两条检查，
+  // 上边 250 px、下边 1536 px，以及半屏以下右侧 940 px 之外的空区。
   window.setSafeZone = function (on) { safeOn = !!on; };
-  window.SAFE_RECT = { left: 0, top: 250, right: 1080, bottom: 1536 };
 
   var ready = null;
   function ensureReady() {

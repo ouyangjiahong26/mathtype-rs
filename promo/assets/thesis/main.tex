@@ -1,22 +1,22 @@
 \documentclass{ctexrep}
 \usepackage{amsmath}
 \begin{document}
-\chapter{模型建立与数值求解}
-\section{误差模型}
-设随机误差项服从正态分布，其概率密度函数为
+\chapter{旋转因子的表示}
+\section{欧拉恒等式}
+复指数信号是分析正弦稳态响应的基础。令相角取半个周期，欧拉公式给出
 \begin{equation}
-f(x) = \frac{1}{\sqrt{2\pi\sigma^2}} \exp\left(-\frac{(x-\mu)^2}{2\sigma^2}\right)
-\label{eq:normal}
+e^{i\pi} = -1
+\label{eq:euler}
 \end{equation}
-对式~\eqref{eq:normal} 在全实数域上积分，可得
+由式~\eqref{eq:euler} 可知，旋转因子转满一周后回到原处，即
 \begin{equation}
-\int_{-\infty}^{+\infty} e^{-x^2}\,dx = \sqrt{\pi}
-\label{eq:gauss}
+e^{i(\theta+2\pi)} = e^{i\theta}
+\label{eq:period}
 \end{equation}
-\section{流体控制方程}
-对于不可压缩粘性流体，动量守恒方程写为
+\section{一般形式}
+把幂指数换成一般角，欧拉公式写成
 \begin{equation}
-\rho \left(\frac{\partial \mathbf{u}}{\partial t} + \mathbf{u} \cdot \nabla \mathbf{u}\right) = -\nabla p + \mu \nabla^2 \mathbf{u}
-\label{eq:ns}
+e^{i\theta} = \cos\theta + i\sin\theta
+\label{eq:general}
 \end{equation}
 \end{document}

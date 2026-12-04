@@ -193,19 +193,17 @@ async function inspectBounds(page) {
       if (anyPathVis) pushRect("#shot6-formula", "shot6-formula", "eq(3.1)", s6f.getBoundingClientRect());
     }
 
+    // 只列两版页面里实际存在的元素。新增幕时把它的容器加进来，删幕时一并删掉。
     for (const sel of [
-      "#tile", "#ribbon-card", ".hero-card",
-      "#t-can-underline", "#editor-card", "#shot3-save-pill",
-      "#shot4-tag", "#shot5-doc",
+      "#tile", "#editor-card", "#save-pill",
       "#wechat", "#chat-pdf", "#chat-msg2",
       "#pf-word", "#pf-mark", "#pf-doc",
-      "#product-flow", "#product-headline",
-      "#p-doc", "#o-lockup", "#o-formula", "#t6tag",
+      "#o-lockup", "#o-formula",
       ".cmp-col", ".cmp-doc", "#ok-list",
       '#paper-wrap [data-eq="3.1"] .number', '#paper-wrap [data-anim="xref"]'
     ]) {
       const skipOff = sel.startsWith("#paper-wrap");
-      // 横屏的论文页是面板内的文档内容，允许被面板裁切；标题安全区只管版式元素。
+      // 论文页是面板内的文档内容，允许被面板裁切；标题安全区只管版式元素。
       if (safe && skipOff) continue;
       for (const node of document.querySelectorAll(sel)) {
         if (!isVis(node)) continue;

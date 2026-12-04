@@ -62,30 +62,24 @@ npm run draft             # 30 fps 草稿，一分钟出片，用来对节奏
 promo/
 ├── landscape.html          # 横屏单页渲染工程，1920 × 1080，window.seek(t) 逐帧计算
 ├── index.html              # 竖屏单页渲染工程，1080 × 1920
-├── cover.html              # 旧版竖屏封面页，现行封面改由 index.html 的收束帧渲染
 ├── timeline-landscape.json # 横屏分镜、旁白落点、拟音时间点
 ├── timeline.json           # 竖屏同源时间线，响度目标不同
 ├── package.json            # 快捷脚本
 ├── assets/
 │   ├── audio/vo/           # 旁白清单 vo-lines.json 与实测时长 vo-meta.json
 │   ├── audio/sfx/          # 拟音元数据 sfx-cues.json，音频原件不入库
-│   ├── editor/             # 竖屏用的真实编辑器 5 态截图与 edit-meta.json
-│   ├── editor-euler/       # 横屏用的欧拉恒等式 5 态截图与 edit-meta.json
-│   ├── formulas/           # 竖屏用的正态分布公式 SVG 与 TeX
-│   ├── formulas-euler/     # 横屏用的欧拉恒等式 SVG 与 TeX
-│   ├── thesis/             # 论文样张页、公式预览图、main.tex、三份 docx
-│   ├── fonts/              # Inter、JetBrains Mono 与 SIL OFL 许可
-│   └── ui/                 # 加载项按钮、LaTeX 与 Word 格式标志、NOTICE
+│   ├── editor/             # 两版共用的真实编辑器 5 态截图与 edit-meta.json
+│   ├── formulas/           # 欧拉恒等式修改前后的 SVG 与 TeX，两版共用
+│   ├── thesis/             # 论文样张页、公式预览图、main.tex、两份对照 docx
+│   └── fonts/              # Inter、JetBrains Mono 与 SIL OFL 许可
 ├── scripts/
 │   ├── render.js           # 静帧、QA、30 fps 草稿、180 fps 子帧混合 60 fps 成片
 │   ├── verify_final.py     # 成片核验，按尺寸、帧数、切点切换横竖屏
 │   ├── build_voice_mix.py  # 旁白合成与混音
-│   ├── make_assets.py      # 由 mathtype-rs 生成公式 SVG 与加载项按钮矢量
+│   ├── make_assets.py      # 由 mathtype-rs 生成两条公式 SVG
 │   ├── capture_edit.py     # 在 Xvfb 上驱动真实编辑器截取 5 个编辑态
 │   ├── xvfb_editor.py      # 私有 Xvfb 虚拟显示与 XTEST 按键驱动
-│   ├── draw_icons.py       # 加载项矢量图标定义
-│   ├── build_mix.py        # 拟音派生与混音
-│   └── build_music.py      # 旧版配乐剪辑，两版现已不用音乐底轨
+│   └── build_mix.py        # 拟音派生与混音
 └── dist/                   # 封面与配文入库，mp4 由脚本本地生成
 ```
 
@@ -155,14 +149,13 @@ promo/
 
 ```bash
 # 需要先在仓库根目录构建 target/release/mathtype-rs
-python3 scripts/make_assets.py       # 两套公式 SVG（竖屏正态分布、横屏欧拉恒等式）
-python3 scripts/capture_edit.py      # 竖屏编辑器 5 态
-python3 scripts/capture_edit.py --euler   # 横屏编辑器 5 态
+python3 scripts/make_assets.py      # 欧拉恒等式修改前后的两条 SVG
+python3 scripts/capture_edit.py     # 真实编辑器的 5 个编辑态，两版共用
 
 # 两份对照 docx
 cd assets/thesis
-mathtype-rs docx main-euler.tex -o thesis-euler.docx --preset school-thesis --equation-numbering chapter
-pandoc main-euler.tex -o thesis-euler-pandoc.docx
+mathtype-rs docx main.tex -o thesis-euler.docx --preset school-thesis --equation-numbering chapter
+pandoc main.tex -o thesis-euler-pandoc.docx
 ```
 
 旁白文本或音色改过之后，用 `npm run audio:vo` 与 `npm run audio:landscape:vo` 强制重新合成。
@@ -170,15 +163,14 @@ pandoc main-euler.tex -o thesis-euler-pandoc.docx
 ## 素材来源与许可边界
 
 - 标识：直接引用 `../assets/brand/lockup-dark.svg`，记号与字标都已转路径，不依赖查看者安装字体。颜色按 `../docs/brand/tokens.css` 的角色取值。标记不重画、不改渐变次序、不加投影。
-- 格式标志：`assets/ui/latex-logo.svg` 由 TeX Live 的 `\LaTeX` 排版后经 `pdftocairo` 转成路径。`assets/ui/word-docx.png` 取自 Microsoft Fluent 文件类型图标 `docx_64x64.png`。两枚标志只用于说明 LaTeX 与 Word 文档格式，不用于标识 mathtype-rs 自身，也不表示 LaTeX Project 或 Microsoft 对产品的背书，权利归各自所有者，来源与边界见 [assets/ui/NOTICE](assets/ui/NOTICE)。
 - 字体：`assets/fonts/` 下的 Inter 与 JetBrains Mono 均为 SIL OFL 1.1 许可，许可原文同目录附带。中文使用系统安装的 Noto Sans CJK SC。不得引用仓库 `assets/fonts/mathtype/` 下的字体。
-- 界面与公式素材：论文样张、公式 SVG、真实编辑器截图、三份 docx 均由本仓库构建的 `mathtype-rs` 实际运行生成。
+- 界面与公式素材：论文样张、公式 SVG、真实编辑器截图、两份 docx 均由本仓库构建的 `mathtype-rs` 实际运行生成。
 - 旁白：由 `scripts/build_voice_mix.py` 调用 `edge-tts` 合成，音频原件不入库，只提交文本、音色与实测时长。旁白文本是本工程自己的文案。
 - 音效：使用 Mixkit Sound Effects Free License 的 8 个音效，按 [sfx-cues.json](assets/audio/sfx/sfx-cues.json) 的 `mixkit_id` 下载后裁到 `duration_s`，峰值归一到 -6 dBFS。按该许可，音频可嵌入成品视频公开发布，独立音频原件不得放进公开仓库供单独下载，因此 `assets/audio/` 下只入库元数据 JSON。
 - 事实边界：成片与配文所述能力均对应本仓库实际实现。LaTeX 转 Word 依赖 `pandoc` 负责正文结构转换，公式编号域与正文公式交叉引用需配合 `--preset` 样张版式预设生成，细节见 [docs/cli.md](../docs/cli.md)。
 
 ## 已知限制
 
-- 编辑器截图取自 0.9.0 的界面，工具栏面板按钮上的预览大小不一（issue #104）。修完之后跑一次 `capture_edit.py` 与 `capture_edit.py --euler`，再重渲两版即可，脚本不用改。
+- 编辑器截图取自 0.9.0 的界面。界面改动后跑一次 `python3 scripts/capture_edit.py`，再重渲两版即可，脚本与页面都不用改。issue #117 记着这件事，它阻塞 1.0.0。
 - 成片是本地文件，PR 里看不到视频，评审只能看静帧、QA 抽帧与代码。
-- 旧版竖屏封面页 `cover.html` 与配乐脚本 `build_music.py` 保留在仓库里，现行流程不再使用。
+- 竖屏把内容压在上边 250 px 到下边 1536 px 之间，半屏以下还要避开右侧 940 px 之外的平台按钮区，所以竖屏的卡片比横屏窄，编辑器画面也有裁切。

@@ -1,6 +1,0 @@
-格式标志的使用边界
-
-- latex-logo.svg：用 TeX Live 的 \LaTeX 排版后经 pdftocairo 转成路径，仅用于说明 LaTeX 格式。LaTeX 是 LaTeX Project 的商标。
-- word-docx.png：Microsoft Fluent 文件类型图标 docx_64x64.png，来源 https://res.cdn.office.net/assets/mail/file-icon/png/docx_64x64.png，仅用于说明 Word 文档格式。Microsoft 与 Word 是 Microsoft Corporation 的商标。
-
-两枚标志都不用于标识 mathtype-rs 自身，也不表示 LaTeX Project 或 Microsoft 对产品的背书。

@@ -282,11 +282,11 @@
   <section class="scene" id="scene-editor">
     <div id="editor-card">
       <div id="editor-zoom-stage">
-        <img id="edit-img-1" src="assets/editor-euler/edit-01-window.png" alt="">
-        <img id="edit-img-2" src="assets/editor-euler/edit-02-window.png" alt="">
-        <img id="edit-img-3" src="assets/editor-euler/edit-03-window.png" alt="">
-        <img id="edit-img-4" src="assets/editor-euler/edit-04-window.png" alt="">
-        <img id="edit-img-5" src="assets/editor-euler/edit-05-window.png" alt="">
+        <img id="edit-img-1" src="assets/editor/edit-01-window.png" alt="">
+        <img id="edit-img-2" src="assets/editor/edit-02-window.png" alt="">
+        <img id="edit-img-3" src="assets/editor/edit-03-window.png" alt="">
+        <img id="edit-img-4" src="assets/editor/edit-04-window.png" alt="">
+        <img id="edit-img-5" src="assets/editor/edit-05-window.png" alt="">
         <div id="editor-caret"></div>
       </div>
       <div id="save-pill">Ctrl + S &nbsp;已保存</div>
@@ -518,10 +518,10 @@
 
   function loadAssets() {
     return Promise.all([
-      fetchText("assets/thesis/thesis-page-euler.html"),
-      fetchText("assets/formulas-euler/eq31-before.svg"),
-      fetchText("assets/formulas-euler/eq31-after.svg"),
-      fetchText("assets/editor-euler/edit-meta.json"),
+      fetchText("assets/thesis/thesis-page.html"),
+      fetchText("assets/formulas/eq31-before.svg"),
+      fetchText("assets/formulas/eq31-after.svg"),
+      fetchText("assets/editor/edit-meta.json"),
       fetchText("/brand/lockup-dark.svg")
     ]).then(function (res) {
       editMeta = JSON.parse(res[3]);
