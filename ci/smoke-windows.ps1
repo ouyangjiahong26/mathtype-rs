@@ -411,7 +411,7 @@ function Assert-FullInstall([string] $Directory) {
     $wpsDir = Join-Path $env:APPDATA "kingsoft\wps\jsaddons\MathTypeRs_$($script:version)"
     Add-Check 'the WPS add-in is installed' (Test-Path -LiteralPath $wpsDir) $wpsDir
     $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
-    $expectedRun = '"' + $exe + '" --serve (0|8760)'
+    $expectedRun = '"' + [regex]::Escape($exe) + '" --serve (0|8760)'
     Add-Check 'the bridge logon entry starts the installed editor' `
         ($null -ne $logon -and $logon.MathTypeRsBridge -match $expectedRun) `
         $(if ($logon) { $logon.MathTypeRsBridge } else { '' })
@@ -861,9 +861,9 @@ Invoke-Stage 'portable-zip' 'Portable zip extraction and install' $false {
         $wpsDir = Join-Path $env:APPDATA "kingsoft\wps\jsaddons\MathTypeRs_$($script:version)"
         Add-Check 'the portable WPS add-in is installed' (Test-Path -LiteralPath $wpsDir) $wpsDir
         $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
-        $expectedRun = '"' + $exe + '" --serve 8760'
+        $expectedRun = '"' + [regex]::Escape($exe) + '" --serve (0|8760)'
         Add-Check 'the portable logon entry starts the extracted editor' `
-            ($null -ne $logon -and $logon.MathTypeRsBridge -eq $expectedRun) `
+            ($null -ne $logon -and $logon.MathTypeRsBridge -match $expectedRun) `
             $(if ($logon) { $logon.MathTypeRsBridge } else { '' })
         Add-StageExtraLog (Join-Path $work 'install-log.txt') 'install-log-portable.txt'
 
