@@ -141,12 +141,6 @@ function bridgeStagingDirectory() {
 
 function bridgeStagingPath(extension) {
   var dir = bridgeStagingDirectory();
-  var exists = true;
-  try { exists = !!hostApp().FileSystem.Exists(dir); } catch (e) { exists = true; }
-  // The bridge creates its staging directory at startup. If it is not there yet,
-  // fall back to the system temporary root; the copy is registered with the bridge
-  // before /activate, so the path policy admits it either way.
-  if (!exists) return tempPath(extension);
   var sep = dir.indexOf('\\') >= 0 ? '\\' : '/';
   return dir + sep + 'mathtype-rs-' + new Date().getTime() + extension;
 }
