@@ -6,7 +6,7 @@ LibreOffice Writer 里插入、编辑与转换 mathtype-rs 公式的扩展。加
 
 - LibreOffice 7.0 及以上，含 Math 组件（`libreoffice-math`）
 - Python 脚本支持：Debian/Ubuntu 装 `python3-uno` 与 `libreoffice-script-provider-python`
-- `mathtype-rs` 可执行文件在 PATH 中（应用自带命令行与回环 HTTP，见 `apps/mathtype`）。构建产物可以链进 `~/.local/bin`：`ln -s <仓库>/target/debug/mathtype-rs ~/.local/bin/`
+- 安装包装好编辑器后会把绝对路径写进用户数据目录的 `install.json`，扩展按它启动桥。从源码运行时设置 `MATHTYPE_RS_BRIDGE` 指向构建产物。
 
 ## 转换桥怎么起来
 
@@ -14,7 +14,7 @@ LibreOffice Writer 里插入、编辑与转换 mathtype-rs 公式的扩展。加
 
 - 第一次插入或编辑公式时，扩展先探活 `/health`，桥不在就拉起一个，之后复用，空闲 15 分钟自动退出，不留下常驻进程。
 - 确认桥在应答：点“服务”组的“检查转换服务”，或打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。
-- 桥没起来时先确认 `mathtype-rs` 在 `PATH` 中（终端执行 `command -v mathtype-rs` 应有输出），或用环境变量 `MATHTYPE_RS_BRIDGE` 指向可执行文件。也可以手工运行 `mathtype-rs --serve 8760` 排查。
+- 桥没起来时先看用户数据目录的 `install.json` 是否存在、`editor` 是否指向现有文件，也可以用环境变量 `MATHTYPE_RS_BRIDGE` 覆盖。也可以手工运行 `mathtype-rs --serve 8760` 排查。
 - 与 WPS 加载项共用同一个桥：Linux 上由 systemd 用户单元常驻，Windows 上由登录自启动项拉起，已有桥时直接复用。
 
 ## 安装
@@ -71,7 +71,7 @@ LibreOffice Writer 里插入、编辑与转换 mathtype-rs 公式的扩展。加
 
 编号是 Writer 自己的字段（`MTEqn` 编号范围字段），删掉或插入编号公式后按 F9 更新字段即重排。引用是 `ZEqnNum` 书签上的引用字段，随之更新。章号与节号取自 Writer 的章节编号，`chapter`、`section` 样式会把大纲级别 1、2 的章节编号设成阿拉伯数字。
 
-读取公式对象的命令（编辑、复制、转为 LaTeX、导出 PNG）从已保存的文件读对象，文档有未保存改动时先保存。文档级命令（重设公式首选项、批量转换、导出网页、导出 PNG）的结果写在文档旁边，文档从未保存时先保存。桥无法启动时命令会给出明确提示（检查 PATH 或设置 `MATHTYPE_RS_BRIDGE`）。
+读取公式对象的命令（编辑、复制、转为 LaTeX、导出 PNG）从已保存的文件读对象，文档有未保存改动时先保存。文档级命令（重设公式首选项、批量转换、导出网页、导出 PNG）的结果写在文档旁边，文档从未保存时先保存。桥无法启动时命令会给出明确提示（安装配置缺失或指向不存在的文件时，提示重新安装或设置 `MATHTYPE_RS_BRIDGE`）。
 
 ## 编号与引用
 

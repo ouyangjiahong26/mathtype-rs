@@ -58,6 +58,27 @@ fn font_size(object: &Object) -> Option<f64> {
 /// What a command reports: the message for the status bar, or why it could not run.
 pub type Outcome = Result<String, String>;
 
+/// The editor in `directory`, when the installer put it beside the add-in.
+fn editor_in(directory: &Path) -> Option<PathBuf> {
+    let path = directory.join("mathtype-rs.exe");
+    path.is_file().then_some(path)
+}
+
+/// The editor installed beside this add-in.
+///
+/// The installer stages the DLL and the editor in one directory, so the module path is enough.
+/// PATH is not consulted: a same-named program elsewhere must not be run for the host.
+fn editor_executable() -> Result<PathBuf, String> {
+    let directory = crate::icons::library_directory()
+        .map_err(|error| format!("cannot find the Word add-in directory: {error}"))?;
+    editor_in(&directory).ok_or_else(|| {
+        format!(
+            "mathtype-rs.exe is not next to the Word add-in ({}). Build the editor beside the DLL or reinstall mathtype-rs.",
+            directory.join("mathtype-rs.exe").display()
+        )
+    })
+}
+
 /// Names the step that failed, for the message the user is shown.
 pub(crate) fn failed(operation: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |error| format!("{operation}: {error}")
@@ -1153,7 +1174,8 @@ pub fn numbering_settings(application: &Object, style: mt_numbering::NumberStyle
             .and_then(|stem| stem.to_str())
             .unwrap_or("document")
     ));
-    let status = std::process::Command::new("mathtype-rs")
+    let editor = editor_executable()?;
+    let status = std::process::Command::new(&editor)
         .arg("number")
         .arg(&input)
         .arg("--style")
@@ -1161,7 +1183,7 @@ pub fn numbering_settings(application: &Object, style: mt_numbering::NumberStyle
         .arg("--out")
         .arg(&out)
         .status()
-        .map_err(|error| format!("mathtype-rs could not be run (is it on PATH?): {error}"))?;
+        .map_err(|error| format!("{} could not be run: {error}", editor.display()))?;
     if !status.success() {
         return Err(format!(
             "mathtype-rs number failed with {}: {}",
@@ -1611,7 +1633,23 @@ fn image_path(directory: &str, name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, DEFAULT_SIZE, image_path, render_size, usable_size};
+    use super::{Command, DEFAULT_SIZE, editor_in, image_path, render_size, usable_size};
+
+    #[test]
+    fn the_editor_is_looked_for_beside_the_addin() {
+        let directory = std::env::temp_dir().join(format!(
+            "mathtype-rs-word-addin-editor-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("scratch directory");
+        assert!(editor_in(&directory).is_none());
+
+        let editor = directory.join("mathtype-rs.exe");
+        std::fs::write(&editor, b"").expect("editor file");
+        assert_eq!(editor_in(&directory), Some(editor));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 
     #[test]
     fn the_member_ids_are_unique() {

@@ -9,3 +9,13 @@ if command -v unopkg >/dev/null 2>&1; then
         unopkg remove org.cislunarspace.mathtyper.addin
     fi
 fi
+
+data_dir=""
+if [ -n "${XDG_DATA_HOME:-}" ] && [ "${XDG_DATA_HOME#/}" != "$XDG_DATA_HOME" ]; then
+    data_dir="$XDG_DATA_HOME/mathtype-rs"
+elif [ -n "${HOME:-}" ]; then
+    data_dir="$HOME/.local/share/mathtype-rs"
+fi
+if [ -n "$data_dir" ]; then
+    rm -f "$data_dir/install.json"
+fi

@@ -70,6 +70,18 @@ function Assert-Shortcut([string] $Path, [string] $Label, [string] $Pattern, [st
     }
 }
 
+function Assert-InstallConfig([string] $Path, [string] $InstallDir, [string] $Label) {
+    if (-not (Test-Path -LiteralPath $Path)) { throw "$Label 缺少安装路径配置：$Path" }
+    $config = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json
+    # 安装目录来自 8.3 短名时，安装进程写的是展开后的长路径。GUID 目录名唯一且没有
+    # 短名形式，按它比较后缀，避开 RUNNER~1 与 runneradmin 的差异。
+    $marker = Split-Path -Leaf (Split-Path -Parent $InstallDir)
+    $pattern = [regex]::Escape("$marker\$(Split-Path -Leaf $InstallDir)\mathtype-rs.exe") + '$'
+    if ($config.editor -notmatch $pattern) {
+        throw "$Label 安装路径配置为 '$($config.editor)'，预期指向 $InstallDir 下的 mathtype-rs.exe"
+    }
+}
+
 function Fail([string] $Message) {
     Write-Error $Message
     if ($script:stage -and (Test-Path -LiteralPath $script:stage)) {
@@ -340,6 +352,9 @@ try {
     $actual = (& $installed --version | Out-String).Trim()
     if ($actual -ne $expected) { throw "安装后的可执行文件 --version 输出为 '$actual'，预期 '$expected'" }
 
+    $installConfig = Join-Path $env:APPDATA 'mathtype-rs\install.json'
+    Assert-InstallConfig $installConfig $installDir '完整安装'
+
     $log = Get-Content -Raw -LiteralPath (Join-Path $installDir 'install-log.txt')
     if ($log -notmatch 'Word=True') { throw '安装日志没有记录检测到 Word' }
     if ($log -notmatch 'WPS=True') { throw '安装日志没有记录检测到 WPS' }
@@ -400,6 +415,7 @@ try {
         Start-Sleep -Milliseconds 500
     }
     if (Test-Path -LiteralPath $installDir) { throw "卸载后安装目录仍存在：$installDir" }
+    if (Test-Path -LiteralPath $installConfig) { throw "卸载后仍存在安装路径配置：$installConfig" }
 
     foreach ($key in @(
             'HKCU:\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin',
@@ -432,6 +448,7 @@ try {
     }
     $wpsDir2 = Join-Path $env:APPDATA "kingsoft\wps\jsaddons\MathTypeRs_$version"
     if (-not (Test-Path -LiteralPath $wpsDir2)) { throw '只装 WPS 的场景没有安装 WPS 加载项' }
+    Assert-InstallConfig $installConfig $installDir2 '只装 WPS 的场景'
     $uninstaller2 = Join-Path $installDir2 'unins000.exe'
     Invoke-SetupProcess $uninstaller2 @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
@@ -442,10 +459,41 @@ try {
         Start-Sleep -Milliseconds 500
     }
     if (Test-Path -LiteralPath $installDir2) { throw '只装 WPS 的场景卸载后安装目录仍存在' }
+    if (Test-Path -LiteralPath $installConfig) { throw '只装 WPS 的场景卸载后仍存在安装路径配置' }
     if (Test-Path -LiteralPath $wpsDir2) { throw '只装 WPS 的场景卸载后 WPS 目录仍存在' }
     if (Test-Path -LiteralPath $desktopShortcut) { throw '只装 WPS 的场景卸载后桌面仍存在快捷方式' }
     if (Test-Path -LiteralPath $startMenuShortcut) { throw '只装 WPS 的场景卸载后开始菜单仍存在快捷方式' }
     if (Test-Path -LiteralPath $uninstallKey) { throw '只装 WPS 的场景卸载后仍存在卸载条目' }
+
+    # 第三段：只装 Word 的机器。跳过 WPS 与 LibreOffice，Word 注册与安装路径配置仍写入。
+    $env:MATHTYPE_RS_TEST_SKIP_HOSTS = 'wps,libreoffice'
+    $installDir3 = Join-Path $tmp 'app3'
+    $setupLog3 = Join-Path $tmp 'setup-install-word.log'
+    Invoke-SetupProcess $setup @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+        "/DIR=`"$installDir3`"", "/LOG=`"$setupLog3`""
+    ) $setupLog3 300
+    $log3 = Get-Content -Raw -LiteralPath (Join-Path $installDir3 'install-log.txt')
+    if ($log3 -notmatch 'WPS=False') { throw '只装 Word 的场景没有把 WPS 判为不存在' }
+    if ($log3 -notmatch 'skipped WPS add-in') { throw '只装 Word 的场景没有跳过 WPS 加载项' }
+    if (-not (Test-Path -LiteralPath 'HKCU:\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin')) {
+        throw '只装 Word 的场景没有安装 Word 加载项'
+    }
+    Assert-InstallConfig $installConfig $installDir3 '只装 Word 的场景'
+    $uninstaller3 = Join-Path $installDir3 'unins000.exe'
+    Invoke-SetupProcess $uninstaller3 @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+        "/LOG=`"$(Join-Path $tmp 'setup-uninstall-word.log')`""
+    ) (Join-Path $tmp 'setup-uninstall-word.log') 300
+    for ($i = 0; $i -lt 60; $i++) {
+        if (-not (Test-Path -LiteralPath $installDir3)) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (Test-Path -LiteralPath $installDir3) { throw '只装 Word 的场景卸载后安装目录仍存在' }
+    if (Test-Path -LiteralPath $installConfig) { throw '只装 Word 的场景卸载后仍存在安装路径配置' }
+    if (Test-Path -LiteralPath 'HKCU:\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin') {
+        throw '只装 Word 的场景卸载后仍存在 Word 加载项注册'
+    }
 }
 catch {
     $failed = $true
