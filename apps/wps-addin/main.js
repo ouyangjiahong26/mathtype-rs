@@ -133,10 +133,11 @@ function bridgeStagingDirectory() {
   // A legacy bridge has no such field and keeps the old shared temporary directory.
   var discovery = readBridgeDiscovery();
   if (discovery && discovery.staging) return discovery.staging;
+  // A legacy bridge has no per-user staging directory. Write the copy directly in the
+  // temporary root and register it before /activate; a new bridge always supplies staging.
   var dir = '';
   try { dir = hostApp().Env.GetTempPath(); } catch (e) { dir = ''; }
-  if (dir && !/[\\\/]$/.test(dir)) dir += dir.indexOf('\\') >= 0 ? '\\' : '/';
-  return dir + 'mathtype-rs-bridge';
+  return dir.replace(/[\\\/]+$/, '');
 }
 
 function bridgeStagingPath(extension) {

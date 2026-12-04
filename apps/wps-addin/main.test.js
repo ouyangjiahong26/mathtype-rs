@@ -967,7 +967,7 @@ test('edits a copy in the temp directory while the document stays open', async (
   await flush();
 
   assert.strictEqual(host.state.activateSawClosed, false, 'the document is still open during /activate');
-  assert.match(host.state.activatePath, /^C:\\temp\\mathtype-rs-bridge\\mathtype-rs-\d+\.docx$/);
+  assert.match(host.state.activatePath, /^C:\\temp\\mathtype-rs-\d+\.docx$/);
   assert.strictEqual(parameterFrom(host.state.activateUrl, 'out'), host.state.activatePath);
   assert.strictEqual(host.state.copyAtActivate, 'ORIGINAL', 'the copy holds the document');
   assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL', 'the original is untouched');
