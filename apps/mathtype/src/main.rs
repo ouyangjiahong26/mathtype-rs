@@ -310,7 +310,7 @@ fn main() -> eframe::Result<()> {
         if let Err(error) = clipboard::copy(
             &math,
             &mt_mtef::default_preferences(),
-            settings::ClipboardFormats::all(),
+            settings::ClipboardTargets::all(),
         ) {
             eprintln!("{error}");
             std::process::exit(2);
@@ -1188,8 +1188,6 @@ struct App {
     function_input: String,
     /// Why the last function name was refused, if it was.
     function_message: Option<String>,
-    /// Why the last clipboard choice was refused, if it was.
-    clipboard_message: Option<String>,
     /// True while the formula-preference load dialog is up.
     preset_load_dialog: bool,
     preset_load_path: String,
@@ -1778,7 +1776,6 @@ impl App {
             shortcut_page: shortcuts::Page::default(),
             function_input: String::new(),
             function_message: None,
-            clipboard_message: None,
             preset_load_dialog: false,
             preset_load_path: String::new(),
             preset_load_use_for_new: true,
@@ -2569,11 +2566,11 @@ impl App {
         )
     }
 
-    /// Put the selection on the clipboard in the formats the preferences select, or the whole
+    /// Put the selection on the clipboard in the format the preferences select, or the whole
     /// equation when nothing is selected (manual 6.9, 8.3.2).
     fn copy(&mut self) {
         let preferences = self.current_preferences();
-        let formats = self.settings.clipboard;
+        let formats = settings::ClipboardTargets::only(self.settings.clipboard);
         self.copy_to(|math| clipboard::copy(math, &preferences, formats));
     }
 
@@ -2592,7 +2589,7 @@ impl App {
     /// Copy the selection and delete it. A clipboard that refuses leaves the equation alone.
     fn cut(&mut self) {
         let preferences = self.current_preferences();
-        let formats = self.settings.clipboard;
+        let formats = settings::ClipboardTargets::only(self.settings.clipboard);
         self.cut_to(|math| clipboard::copy(math, &preferences, formats));
     }
 
@@ -3832,30 +3829,22 @@ impl App {
         }
     }
 
-    /// The clipboard formats Cut and Copy write.
+    /// The clipboard format Cut and Copy write.
     fn settings_clipboard_page(&mut self, ui: &mut egui::Ui) {
-        ui.label("复制与剪切写进剪贴板的格式，至少保留一种。");
+        ui.label("复制与剪切写进剪贴板的格式。");
         let previous = self.settings.clipboard;
-        let mut formats = previous;
-        for (label, selected) in [
-            ("MathType 数据（MTEF）", &mut formats.mtef),
-            ("HTML（MathML 与 OMML）", &mut formats.html),
-            ("LaTeX 纯文本", &mut formats.latex),
-            ("PNG 位图", &mut formats.png),
+        let mut chosen = previous;
+        for (format, label) in [
+            (settings::ClipboardFormat::Mtef, "MathType 数据（MTEF）"),
+            (settings::ClipboardFormat::Html, "HTML（MathML 与 OMML）"),
+            (settings::ClipboardFormat::Latex, "LaTeX 纯文本"),
+            (settings::ClipboardFormat::Png, "PNG 位图"),
         ] {
-            ui.checkbox(selected, label);
+            ui.radio_value(&mut chosen, format, label);
         }
-        match clipboard_choice(formats) {
-            Ok(formats) if formats != previous => {
-                self.settings.clipboard = formats;
-                self.clipboard_message = None;
-                self.store_settings();
-            }
-            Ok(_) => {}
-            Err(message) => self.clipboard_message = Some(message),
-        }
-        if let Some(message) = &self.clipboard_message {
-            ui.colored_label(MT_FAILURE, message);
+        if chosen != previous {
+            self.settings.clipboard = chosen;
+            self.store_settings();
         }
     }
 
@@ -4871,7 +4860,7 @@ impl eframe::App for App {
                     }
                     if ui
                         .button(self.settings.shortcuts.labelled("复制", shortcuts::Command::Copy))
-                        .on_hover_text("选中的内容，没有选区时是整个公式。四种格式同时进剪贴板")
+                        .on_hover_text("选中的内容，没有选区时是整个公式。按“剪切与复制”设置写一种格式")
                         .clicked()
                     {
                         self.copy();
@@ -5705,18 +5694,6 @@ fn draw_ruler(
 /// A workspace colour as an egui colour.
 fn workspace_color(color: [u8; 3]) -> Color32 {
     Color32::from_rgb(color[0], color[1], color[2])
-}
-
-/// The clipboard formats after a choice: the new selection, or a refusal when it would leave
-/// nothing for Cut and Copy to write.
-fn clipboard_choice(
-    requested: settings::ClipboardFormats,
-) -> Result<settings::ClipboardFormats, String> {
-    if requested.count() == 0 {
-        Err("至少保留一种剪贴板格式".to_owned())
-    } else {
-        Ok(requested)
-    }
 }
 
 /// The background a slot wears in nesting view.
@@ -8917,7 +8894,7 @@ mod tests {
     fn clipboard_payload_carries_all_four_formats() {
         let math = mt_tex::parse("a+\\frac{b}{c}").unwrap();
         let preferences = mt_mtef::default_preferences();
-        let payload = clipboard::payload(&math, &preferences, settings::ClipboardFormats::all())
+        let payload = clipboard::payload(&math, &preferences, settings::ClipboardTargets::all())
             .expect("payload builds");
         assert_eq!(payload.latex.as_deref(), Some("a+\\frac{b}{c}"));
         let html = payload
@@ -8958,7 +8935,7 @@ mod tests {
     #[test]
     fn clipboard_payload_carries_only_the_selected_formats() {
         let math = mt_tex::parse("a+b").unwrap();
-        let formats = settings::ClipboardFormats {
+        let formats = settings::ClipboardTargets {
             mtef: true,
             html: false,
             latex: false,
@@ -9561,7 +9538,6 @@ mod test_support {
             shortcut_page: shortcuts::Page::default(),
             function_input: String::new(),
             function_message: None,
-            clipboard_message: None,
             preset_load_dialog: false,
             preset_load_path: String::new(),
             preset_load_use_for_new: true,
@@ -12506,27 +12482,6 @@ mod preference_tests {
         let output = ctx.run_ui(input(), |ui| app.show_preset_save_dialog(ui.ctx()));
         output.drop_without_applying_deltas();
         assert!(app.preset_save_dialog, "the save dialog stays open");
-    }
-
-    #[test]
-    fn the_clipboard_choice_keeps_at_least_one_format() {
-        let none = settings::ClipboardFormats {
-            mtef: false,
-            html: false,
-            latex: false,
-            png: false,
-        };
-        assert_eq!(
-            clipboard_choice(none).unwrap_err(),
-            "至少保留一种剪贴板格式"
-        );
-        let only_latex = settings::ClipboardFormats {
-            mtef: false,
-            html: false,
-            latex: true,
-            png: false,
-        };
-        assert_eq!(clipboard_choice(only_latex), Ok(only_latex));
     }
 }
 

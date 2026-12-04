@@ -1,7 +1,8 @@
 //! 剪贴板多格式互通（#12）。
 //!
-//! 复制一条公式时同时提供四种格式：自有 MTEF 字节、HTML（MathML 与 OMML 并存，浏览器
-//! 与 Word 各取所需）、LaTeX 纯文本、PNG 位图回退。粘贴时按优先级降级取用：
+//! 复制一条公式时可以写四种格式：自有 MTEF 字节、HTML（MathML 与 OMML 并存，浏览器
+//! 与 Word 各取所需）、LaTeX 纯文本、PNG 位图回退。编辑器按设置只写一种，命令行与桥端点
+//! 写四种。粘贴时按优先级降级取用：
 //! MTEF、纯文本表格、HTML、纯文本，位图不进入公式树。纯文本是制表符分隔的多行表格时，
 //! 粘贴成矩阵而不是一条公式。
 //!
@@ -31,7 +32,7 @@ pub struct Payload {
 pub fn payload(
     math: &mt_core::Math,
     preferences: &mt_mtef::Preferences,
-    formats: super::settings::ClipboardFormats,
+    formats: super::settings::ClipboardTargets,
 ) -> Result<Payload, String> {
     let latex = formats.latex.then(|| mt_tex::to_latex(math));
     let html = formats
@@ -91,7 +92,7 @@ fn stage_owner_script() -> Result<PathBuf, String> {
 pub fn copy(
     math: &mt_core::Math,
     preferences: &mt_mtef::Preferences,
-    formats: super::settings::ClipboardFormats,
+    formats: super::settings::ClipboardTargets,
 ) -> Result<(), String> {
     let payload = payload(math, preferences, formats)?;
     windows::copy(&payload)
@@ -102,7 +103,7 @@ pub fn copy(
 pub fn copy(
     math: &mt_core::Math,
     preferences: &mt_mtef::Preferences,
-    formats: super::settings::ClipboardFormats,
+    formats: super::settings::ClipboardTargets,
 ) -> Result<(), String> {
     let payload = payload(math, preferences, formats)?;
     let script = stage_owner_script()?;
