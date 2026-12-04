@@ -482,25 +482,10 @@ function requireSavedDocument(doc, action) {
   var saved = true;
   try { saved = doc.Saved !== false; } catch (e) { saved = true; }
   if (saved) return true;
-  var save = false;
-  try {
-    save = wps.confirm('文档有未保存的修改（兼容模式打开也会这样标记）。\n' +
-      action + '前必须保存。\n现在保存并继续吗？取消则先手动保存，或另存为 .docx 后重试。');
-  } catch (e2) { save = false; }
-  if (!save) return false;
-  try {
-    doc.Save();
-  } catch (e3) {
-    alert('保存失败：' + (e3 && e3.message ? e3.message : e3) + '\n请手动保存后再试。');
-    return false;
-  }
-  var cleared = true;
-  try { cleared = doc.Saved !== false; } catch (e4) { cleared = false; }
-  if (!cleared) {
-    alert('保存后 WPS 仍把文档标记为未保存。请另存为 Word 文档（.docx）后再试。');
-    return false;
-  }
-  return true;
+  alert('文档有未保存的修改（兼容模式打开也会这样标记）。\n' +
+        action + '前请先保存文档（Ctrl+S）。\n' +
+        '如果保存后仍被标记为未保存，请另存为 Word 文档（.docx）后重试。');
+  return false;
 }
 
 function insertEquationObject(form) {
