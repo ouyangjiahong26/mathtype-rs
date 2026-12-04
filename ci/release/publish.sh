@@ -158,44 +158,50 @@ done
     sha256sum --check --quiet SHA256SUMS
 )
 
-[ -f CHANGELOG.md ] || fail "未找到 CHANGELOG.md"
-SECTION="$(extract_changelog_section "$VERSION")"
-if [ -z "$SECTION" ]; then
-    fail "CHANGELOG.md 缺少 v$VERSION 小节或小节正文为空"
-fi
+CURATED_NOTES="docs/releases/$TAG.md"
+if [ -f "$CURATED_NOTES" ]; then
+    [ -s "$CURATED_NOTES" ] || fail "发布说明文件为空：$CURATED_NOTES"
+    cp "$CURATED_NOTES" "$OUT/release-notes.md"
+else
+    [ -f CHANGELOG.md ] || fail "未找到 CHANGELOG.md"
+    SECTION="$(extract_changelog_section "$VERSION")"
+    if [ -z "$SECTION" ]; then
+        fail "CHANGELOG.md 缺少 v$VERSION 小节或小节正文为空"
+    fi
 
-{
-    printf '%s\n\n' "$SECTION"
-    printf '## 安装\n\n'
-    printf 'Linux amd64：\n\n'
-    printf '```bash\n'
-    printf 'sudo apt install ./%s\n' "$DEB_NAME"
-    printf 'mathtype-rs-install-addons\n'
-    printf '```\n\n'
-    printf '也可以解压 tar 包直接运行：\n\n'
-    printf '```bash\n'
-    printf 'tar -xzf %s\n' "$LINUX_NAME"
-    printf 'mkdir -p ~/.local/bin\n'
-    printf 'mv mathtype-rs ~/.local/bin/\n'
-    printf 'export PATH="$HOME/.local/bin:$PATH"\n'
-    printf 'mathtype-rs --version\n'
-    printf '```\n\n'
-    printf 'Linux 包在 Debian 12 上构建，需要 glibc 2.35 或更高，Ubuntu 22.04、Debian 12 及更新版本满足。\n\n'
-    printf 'Windows x64 安装包：\n\n'
-    printf '```powershell\n'
-    printf '.\\%s /SILENT\n' "$SETUP_NAME"
-    printf '```\n\n'
-    printf '免安装包解压后运行 install.ps1 配置加载项：\n\n'
-    printf '```powershell\n'
-    printf 'Expand-Archive %s -DestinationPath $env:LOCALAPPDATA\\Programs\\mathtype-rs\n' "$WINDOWS_NAME"
-    printf 'powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\\Programs\\mathtype-rs\\install.ps1\n'
-    printf '```\n\n'
-    printf '安装包尚未代码签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。\n\n'
-    printf '用 SHA256SUMS 校验下载：\n\n'
-    printf '```bash\n'
-    printf 'sha256sum --check SHA256SUMS\n'
-    printf '```\n'
-} > "$OUT/release-notes.md"
+    {
+        printf '%s\n\n' "$SECTION"
+        printf '## 安装\n\n'
+        printf 'Linux amd64：\n\n'
+        printf '```bash\n'
+        printf 'sudo apt install ./%s\n' "$DEB_NAME"
+        printf 'mathtype-rs-install-addons\n'
+        printf '```\n\n'
+        printf '也可以解压 tar 包直接运行：\n\n'
+        printf '```bash\n'
+        printf 'tar -xzf %s\n' "$LINUX_NAME"
+        printf 'mkdir -p ~/.local/bin\n'
+        printf 'mv mathtype-rs ~/.local/bin/\n'
+        printf 'export PATH="$HOME/.local/bin:$PATH"\n'
+        printf 'mathtype-rs --version\n'
+        printf '```\n\n'
+        printf 'Linux 包在 Debian 12 上构建，需要 glibc 2.35 或更高，Ubuntu 22.04、Debian 12 及更新版本满足。\n\n'
+        printf 'Windows x64 安装包：\n\n'
+        printf '```powershell\n'
+        printf '.\\%s /SILENT\n' "$SETUP_NAME"
+        printf '```\n\n'
+        printf '免安装包解压后运行 install.ps1 配置加载项：\n\n'
+        printf '```powershell\n'
+        printf 'Expand-Archive %s -DestinationPath $env:LOCALAPPDATA\\Programs\\mathtype-rs\n' "$WINDOWS_NAME"
+        printf 'powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\\Programs\\mathtype-rs\\install.ps1\n'
+        printf '```\n\n'
+        printf '安装包尚未代码签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。\n\n'
+        printf '用 SHA256SUMS 校验下载：\n\n'
+        printf '```bash\n'
+        printf 'sha256sum --check SHA256SUMS\n'
+        printf '```\n'
+    } > "$OUT/release-notes.md"
+fi
 
 if [ "$DRY_RUN" = "1" ]; then
     echo "RELEASE_DRY_RUN=1，未创建 Release。生成的文件："
