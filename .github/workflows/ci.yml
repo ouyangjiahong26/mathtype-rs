@@ -103,6 +103,14 @@ jobs:
           restore-prefixes: |
             cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-dev-
             cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-clippy-
+      - name: 准备测试字体
+        uses: ./.github/actions/prepare-fonts
+        with:
+          required: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          dest: assets/fonts/mathtype
+          fonts-a: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
+          fonts-b: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
+          fonts-c: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
       - run: cargo test --workspace --no-fail-fast
       - name: 组装并检查项目站点
         run: |
@@ -209,10 +217,11 @@ jobs:
             cargo-target-debian-12-bookworm-${{ env.RUST_TOOLCHAIN }}-release-
           clean-on-restore: "false"
       # 五个 Euclid 字母面打包编码后约 131 KB，超过 GitHub Secret 的 48 KB 上限，按三段传入。
-      # 未配置密钥时清空目标目录并以退出码 0 放行，按无内嵌字体构建。
+      # 拉取请求未配置密钥时按无内嵌字体构建，标签发布缺失密钥直接失败。
       - name: 准备内嵌字体
         uses: ./.github/actions/prepare-fonts
         with:
+          required: ${{ startsWith(github.ref, 'refs/tags/v') }}
           fonts-a: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
           fonts-b: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
           fonts-c: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
@@ -287,10 +296,11 @@ jobs:
           restore-prefixes: |
             cargo-target-windows-${{ env.RUST_TOOLCHAIN }}-release-crt-static-
       # 五个 Euclid 字母面打包编码后约 131 KB，超过 GitHub Secret 的 48 KB 上限，按三段传入。
-      # 未配置密钥时清空目标目录并以退出码 0 放行，按无内嵌字体构建。
+      # 拉取请求未配置密钥时按无内嵌字体构建，标签发布缺失密钥直接失败。
       - name: 准备内嵌字体
         uses: ./.github/actions/prepare-fonts
         with:
+          required: ${{ startsWith(github.ref, 'refs/tags/v') }}
           fonts-a: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
           fonts-b: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
           fonts-c: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}

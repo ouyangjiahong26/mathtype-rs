@@ -77,6 +77,32 @@ if [ "$ACTUAL" != "$EXPECTED" ]; then
     exit 1
 fi
 
+if [ "${#EMBED[@]}" -gt 0 ]; then
+    REPORT="$("$BIN" --font-report)"
+    UNVERIFIED=()
+    for face in \
+        "Euclid Math One" \
+        "Euclid Math One Bold" \
+        "Euclid Math Two" \
+        "Euclid Fraktur" \
+        "Euclid Fraktur Bold"; do
+        if ! printf '%s\n' "$REPORT" | awk -v face="$face" '
+            $0 == face { inside = 1; embedded = 0; genuine = 0; found = 1; next }
+            /^[^ ]/ { inside = 0 }
+            inside && $0 == "  source: embedded in the executable" { embedded = 1 }
+            inside && $0 == "  status: the face MathType draws this slot with" { genuine = 1 }
+            END { exit !(found && embedded && genuine) }
+        '; then
+            UNVERIFIED+=("$face")
+        fi
+    done
+    if [ "${#UNVERIFIED[@]}" -gt 0 ]; then
+        unverified_list="$(printf '%s、' "${UNVERIFIED[@]}")"
+        echo "错误：发布构建内嵌的字母面缺少或不是 MathType 的字面：${unverified_list%、}" >&2
+        exit 1
+    fi
+fi
+
 MAX_GLIBC="$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -Vu | tail -1 || true)"
 if [ -z "$MAX_GLIBC" ]; then
     echo "错误：无法从 $BIN 读取 GLIBC 符号版本" >&2

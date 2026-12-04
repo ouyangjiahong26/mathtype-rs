@@ -157,6 +157,34 @@ if ($actual -ne $expected) {
     Fail "可执行文件 --version 输出为“$actual”，预期“$expected”"
 }
 
+if ($embedFonts) {
+    $report = (& $exe --font-report | Out-String) -split "\r?\n"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $expectedFaces = @('Euclid Math One', 'Euclid Math One Bold', 'Euclid Math Two', 'Euclid Fraktur', 'Euclid Fraktur Bold')
+    $unverified = @()
+    foreach ($face in $expectedFaces) {
+        $inside = $false
+        $found = $false
+        $embedded = $false
+        $genuine = $false
+        foreach ($line in $report) {
+            if ($line -match '^\S') {
+                $inside = $line.Trim() -eq $face
+                if ($inside) { $found = $true }
+                continue
+            }
+            if (-not $inside) { continue }
+            $trimmed = $line.Trim()
+            if ($trimmed -eq 'source: embedded in the executable') { $embedded = $true }
+            if ($trimmed -eq 'status: the face MathType draws this slot with') { $genuine = $true }
+        }
+        if (-not ($found -and $embedded -and $genuine)) { $unverified += $face }
+    }
+    if ($unverified.Count -gt 0) {
+        Fail "发布构建内嵌的字母面缺少或不是 MathType 的字面：$($unverified -join '、')"
+    }
+}
+
 $appsStage = Join-Path $stage 'apps'
 $oxtStage = Join-Path $appsStage 'libreoffice-addin'
 New-Item -ItemType Directory -Force -Path $oxtStage | Out-Null
