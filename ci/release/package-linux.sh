@@ -19,7 +19,16 @@ STAGE="$OUT/linux-stage"
 rm -rf "$OUT"
 mkdir -p "$STAGE"
 
-cargo build --release --locked -p mathtype-rs --bin mathtype-rs
+# 放入五个 Euclid 字母面时把字体编进可执行文件，发布包自带 MathType 的字形。
+EMBED=()
+if [ -f "crates/mt-render/assets/fonts/mathtype/eumat1.ttf" ]; then
+    EMBED=(--features euclid-fonts)
+    echo "内嵌 Euclid 字母面：$EMBED"
+else
+    echo "未放入 crates/mt-render/assets/fonts/mathtype/，按无内嵌字体构建"
+fi
+
+cargo build --release --locked -p mathtype-rs --bin mathtype-rs "${EMBED[@]}"
 
 BIN="target/release/mathtype-rs"
 EXPECTED="mathtype-rs $VERSION"

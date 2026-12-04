@@ -50,7 +50,16 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 # 静态链接 MSVC 运行库，压缩包不依赖目标机另装 VC++ 运行库。
 $env:RUSTFLAGS = '-C target-feature=+crt-static'
 
-cargo build --release --locked -p mathtype-rs --bin mathtype-rs
+# 放入五个 Euclid 字母面时把字体编进可执行文件，发布包自带 MathType 的字形。
+$features = @()
+if (Test-Path 'crates/mt-render/assets/fonts/mathtype/eumat1.ttf') {
+    $features = @('--features', 'euclid-fonts')
+    Write-Host "内嵌 Euclid 字母面：$features"
+} else {
+    Write-Host '未放入 crates/mt-render/assets/fonts/mathtype/，按无内嵌字体构建'
+}
+
+cargo build --release --locked -p mathtype-rs --bin mathtype-rs @features
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }

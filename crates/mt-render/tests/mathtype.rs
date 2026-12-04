@@ -21,7 +21,7 @@ fn style() -> LayoutStyle {
 /// The directory the MathType letter faces are committed to, or `None` when it is absent.
 fn committed_letter_faces() -> Option<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/mathtype");
-    dir.is_dir().then_some(dir)
+    dir.join("eumat1.ttf").is_file().then_some(dir)
 }
 
 /// Metrics drawn with the committed letter faces, or `None` when the checkout has no such fonts.
@@ -38,7 +38,7 @@ macro_rules! letter_face_metrics {
         match metrics() {
             Some(metrics) => metrics,
             None => {
-                eprintln!("skipping: this checkout has no assets/fonts/mathtype directory");
+                eprintln!("skipping: this checkout has no assets/fonts/mathtype/eumat1.ttf");
                 return;
             }
         }

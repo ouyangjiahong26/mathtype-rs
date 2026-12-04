@@ -470,6 +470,20 @@ pub enum FaceSource {
     Directory(std::path::PathBuf),
     /// A file the machine's font lookup returned.
     System(std::path::PathBuf),
+    /// Bytes compiled into the executable by the `euclid-fonts` feature.
+    Embedded,
+}
+
+/// The five Euclid letter faces, compiled into the executable when the `euclid-fonts`
+/// feature is on. The files are not in the repository; a release build puts them under
+/// `assets/fonts/mathtype/` before enabling the feature.
+#[cfg(feature = "euclid-fonts")]
+mod embedded {
+    pub const EUCLID_MATH_ONE: &[u8] = include_bytes!("../assets/fonts/mathtype/eumat1.ttf");
+    pub const EUCLID_MATH_ONE_BOLD: &[u8] = include_bytes!("../assets/fonts/mathtype/eumat1b.ttf");
+    pub const EUCLID_MATH_TWO: &[u8] = include_bytes!("../assets/fonts/mathtype/eumat2.ttf");
+    pub const EUCLID_FRAKTUR: &[u8] = include_bytes!("../assets/fonts/mathtype/eufrak.ttf");
+    pub const EUCLID_FRAKTUR_BOLD: &[u8] = include_bytes!("../assets/fonts/mathtype/eufrakb.ttf");
 }
 
 /// The identity a font file records about itself.
@@ -575,6 +589,9 @@ impl std::fmt::Display for FaceReport {
                 }
                 FaceSource::System(path) => {
                     writeln!(f, "  source: system {}", path.display())?;
+                }
+                FaceSource::Embedded => {
+                    writeln!(f, "  source: embedded in the executable")?;
                 }
             }
             writeln!(f, "  family: {} / {}", identity.family, identity.subfamily)?;
@@ -682,6 +699,32 @@ impl Faces {
         faces.load_dir(dir);
         Some(faces)
     }
+
+    /// Fill the letter slots from the bytes compiled into the executable.
+    #[cfg(feature = "euclid-fonts")]
+    fn load_embedded(&mut self) {
+        for (slot, data) in [
+            (Slot::Script, embedded::EUCLID_MATH_ONE),
+            (Slot::BoldScript, embedded::EUCLID_MATH_ONE_BOLD),
+            (Slot::DoubleStruck, embedded::EUCLID_MATH_TWO),
+            (Slot::Fraktur, embedded::EUCLID_FRAKTUR),
+            (Slot::BoldFraktur, embedded::EUCLID_FRAKTUR_BOLD),
+        ] {
+            if let Some(face) = parse_face(data) {
+                self.set_slot(
+                    slot,
+                    Loaded {
+                        face,
+                        source: FaceSource::Embedded,
+                    },
+                );
+            }
+        }
+    }
+
+    /// No-op when the `euclid-fonts` feature is off.
+    #[cfg(not(feature = "euclid-fonts"))]
+    fn load_embedded(&mut self) {}
 
     /// Fill every slot `dir` has a file for.
     fn load_dir(&mut self, dir: &Path) {
@@ -828,6 +871,7 @@ impl Faces {
     /// Read the configured and installed faces without consulting the process cache.
     fn load_owned() -> Self {
         let mut faces = Self::latin_modern().expect("the bundled Latin Modern Math font parses");
+        faces.load_embedded();
         if let Some(dir) = std::env::var_os(FONT_DIR_ENV) {
             let dir = std::path::PathBuf::from(dir);
             faces.directory = Some(dir.clone());
@@ -1793,11 +1837,11 @@ mod tests {
 
     /// The MathType letter faces checked into this repository, or `None` when it has none.
     ///
-    /// The fonts are development storage, not part of the published package, so a checkout of the
-    /// package legitimately has no such directory. Tests that need them skip and say why.
+    /// The fonts are development storage, not part of the repository or the published package, so
+    /// a checkout legitimately has no such file. Tests that need them skip and say why.
     fn committed_letter_faces() -> Option<PathBuf> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/mathtype");
-        dir.is_dir().then_some(dir)
+        dir.join("eumat1.ttf").is_file().then_some(dir)
     }
 
     /// The directory the committed letter faces are in, or a skipped test when there is none.
@@ -1806,7 +1850,7 @@ mod tests {
             match committed_letter_faces() {
                 Some(dir) => dir,
                 None => {
-                    eprintln!("skipping: this checkout has no assets/fonts/mathtype directory");
+                    eprintln!("skipping: this checkout has no assets/fonts/mathtype/eumat1.ttf");
                     return;
                 }
             }

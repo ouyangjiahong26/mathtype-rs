@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
-# 标签流水线的发布收尾：收集两个平台的包，生成 SHA256SUMS 与 Release 载荷，
-# 上传到项目 generic 包仓库并创建 GitLab Release。
-# 设 RELEASE_DRY_RUN=1 时只生成载荷，不上传、不创建 Release。
+# 标签发布收尾：收集两个平台的包，生成 SHA256SUMS 与 Release 说明，
+# 用 gh 创建或更新 GitHub Release 并上传三个附件。
+# 设 RELEASE_DRY_RUN=1 时只生成文件，不调用 gh。
 #
-# 依赖环境变量：CI_COMMIT_TAG。上传时另需 CI_API_V4_URL、CI_PROJECT_ID、CI_JOB_TOKEN。
+# 依赖环境变量：GITHUB_REF_NAME（或 TAG）。非 dry-run 时另需 GH_TOKEN。
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$(release_root)"
 
-TAG="${CI_COMMIT_TAG:?缺少 CI_COMMIT_TAG}"
+TAG="${TAG:-${GITHUB_REF_NAME:-}}"
+if [ -z "$TAG" ]; then
+    echo "错误：缺少 GITHUB_REF_NAME 或 TAG" >&2
+    exit 1
+fi
 if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "错误：Release 标签必须是 vMAJOR.MINOR.PATCH：$TAG" >&2
     exit 1
@@ -18,12 +22,8 @@ VERSION="${TAG#v}"
 
 DRY_RUN="${RELEASE_DRY_RUN:-0}"
 if [ "$DRY_RUN" != "1" ]; then
-    : "${CI_API_V4_URL:?缺少 CI_API_V4_URL}"
-    : "${CI_PROJECT_ID:?缺少 CI_PROJECT_ID}"
-    : "${CI_JOB_TOKEN:?缺少 CI_JOB_TOKEN}"
+    : "${GH_TOKEN:?缺少 GH_TOKEN}"
 fi
-API="${CI_API_V4_URL:-https://jihulab.com/api/v4}"
-PID="${CI_PROJECT_ID:-0}"
 
 OUT="release-out"
 shopt -s nullglob
@@ -93,82 +93,19 @@ fi
     printf '```\n'
 } > "$OUT/release-notes.md"
 
-node - "$TAG" "$VERSION" "$OUT" "$API" "$PID" SHA256SUMS "$LINUX_NAME" "$WINDOWS_NAME" <<'NODE'
-const fs = require("fs");
-const [tag, version, outDir, api, projectId, ...names] = process.argv.slice(2);
-const assetUrl = (name) =>
-    `${api}/projects/${projectId}/packages/generic/mathtype-rs/${version}/${name}`;
-const body = {
-    tag_name: tag,
-    name: version,
-    description: fs.readFileSync(`${outDir}/release-notes.md`, "utf8"),
-    assets: {
-        links: names.map((name) => ({
-            name,
-            url: assetUrl(name),
-            direct_asset_path: `/${name}`,
-        })),
-    },
-};
-fs.writeFileSync(`${outDir}/release-create.json`, JSON.stringify(body, null, 2) + "\n");
-NODE
-
 if [ "$DRY_RUN" = "1" ]; then
-    echo "RELEASE_DRY_RUN=1，未上传。生成的文件："
-    ls -l "$OUT/SHA256SUMS" "$OUT/release-notes.md" "$OUT/release-create.json" "$OUT/$LINUX_NAME" "$OUT/$WINDOWS_NAME"
+    echo "RELEASE_DRY_RUN=1，未创建 Release。生成的文件："
+    ls -l "$OUT/SHA256SUMS" "$OUT/release-notes.md" "$OUT/$LINUX_NAME" "$OUT/$WINDOWS_NAME"
     exit 0
 fi
 
-PKG_BASE="${API}/projects/${PID}/packages/generic/mathtype-rs/${VERSION}"
-package_status() {
-    curl -sS -o /dev/null -w '%{http_code}' \
-        --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-        "${PKG_BASE}/$1"
-}
-upload() {
-    local name="$1" status
-    status="$(package_status "$name")"
-    case "$status" in
-        200)
-            local existing
-            existing="$(mktemp)"
-            if ! curl -fsS --retry 3 --retry-delay 5 \
-                --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-                -o "$existing" \
-                "${PKG_BASE}/${name}"; then
-                rm -f "$existing"
-                echo "错误：下载已存在的 $name 失败" >&2
-                exit 1
-            fi
-            if cmp -s "$OUT/$name" "$existing"; then
-                rm -f "$existing"
-                echo "已存在且内容一致，跳过 $name"
-                return
-            fi
-            rm -f "$existing"
-            echo "错误：包仓库里的 $name 与本次构建不同。先在 Packages 页面删除 mathtype-rs ${VERSION} 下的 $name 再重跑。" >&2
-            exit 1
-            ;;
-        404) ;;
-        *)
-            echo "错误：查询 $name 返回 HTTP $status" >&2
-            exit 1
-            ;;
-    esac
-    echo "上传 $name"
-    if ! curl -fsS --retry 3 --retry-delay 5 \
-        --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-        --upload-file "$OUT/$name" \
-        "${PKG_BASE}/${name}" >/dev/null; then
-        echo "错误：上传 $name 失败。若包仓库里已有同名文件，先在 Packages 页面删除 mathtype-rs ${VERSION} 下的 $name 再重跑。" >&2
-        exit 1
-    fi
-}
+REPO="${GITHUB_REPOSITORY:-ouyangjiahong26/mathtype-rs}"
+if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+    gh release edit "$TAG" --repo "$REPO" --title "$VERSION" --notes-file "$OUT/release-notes.md"
+else
+    gh release create "$TAG" --repo "$REPO" --title "$VERSION" --notes-file "$OUT/release-notes.md" --verify-tag
+fi
+gh release upload "$TAG" --repo "$REPO" --clobber \
+    "$OUT/SHA256SUMS" "$OUT/$LINUX_NAME" "$OUT/$WINDOWS_NAME"
 
-upload SHA256SUMS
-upload "$LINUX_NAME"
-upload "$WINDOWS_NAME"
-
-node ci/release/create-release.mjs "$API" "$PID" "$TAG" "$OUT/release-create.json"
-
-echo "Release $TAG 已创建或更新，三个附件在 ${PKG_BASE}"
+echo "Release $TAG 已创建或更新：https://github.com/$REPO/releases/tag/$TAG"

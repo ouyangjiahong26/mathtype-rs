@@ -1,7 +1,7 @@
 ---
 name: Bug
 about: 记录现有预期行为的失效
-title: '[BUG] '
+title: "[BUG] "
 labels: bug
 ---
 

@@ -15,3 +15,9 @@ png = "0.18"
 
 [dev-dependencies]
 mt-tex = { workspace = true }
+
+[features]
+# 把五个 Euclid 字母面编进可执行文件。开启时要求
+# crates/mt-render/assets/fonts/mathtype/ 下有 eumat1.ttf、eumat1b.ttf、eumat2.ttf、
+# eufrak.ttf 与 eufrakb.ttf，发布构建从私有来源放入。
+euclid-fonts = []

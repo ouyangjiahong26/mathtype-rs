@@ -3,6 +3,7 @@
 ![mathtype-rs](assets/banner.svg)
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#许可)
+[![CI](https://github.com/ouyangjiahong26/mathtype-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/ouyangjiahong26/mathtype-rs/actions/workflows/ci.yml)
 
 用 Rust 重建的公式编辑与互通能力，对标商业公式编辑器 MathType 的功能面与文档互通能力。
 
@@ -29,13 +30,13 @@
 
 ```bash
 # 从仓库安装命令
-cargo install --git https://jihulab.com/cislunarspace/mathtype-rs mathtype-rs
+cargo install --git https://github.com/ouyangjiahong26/mathtype-rs mathtype-rs
 
-# 或者下载 GitLab Release 的预编译包，Linux amd64 与 Windows x64 都有
-# https://jihulab.com/cislunarspace/mathtype-rs/-/releases
+# 或者下载 GitHub Release 的预编译包，Linux amd64 与 Windows x64 都有
+# https://github.com/ouyangjiahong26/mathtype-rs/releases
 
 # 或者克隆后自行构建，二进制在 target/release/mathtype-rs
-git clone https://jihulab.com/cislunarspace/mathtype-rs
+git clone https://github.com/ouyangjiahong26/mathtype-rs
 cd mathtype-rs
 cargo build --release
 ```
@@ -83,7 +84,7 @@ mathtype-rs --serve 8760
 ## 致谢
 
 - [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math)：随 `mt-render` 分发的数学字体，采用 GUST Font License 与 LPPL 1.3c 双重许可，许可证原文见 `crates/mt-render/assets/fonts/LM-MATH-LICENSE.txt`。
-- MathType 的 Euclid Math One、Euclid Math Two、Euclid Fraktur、粗体变体：留在仓库 `assets/fonts/mathtype/` 的开发用字母面，不随发布包分发，仅限本私有仓库内部使用，来源与范围见同目录 `NOTICE`。
+- MathType 的 Euclid Math One、Euclid Math Two、Euclid Fraktur 与粗体变体：不放在源码仓库与 crate 源码包里。预览从本机 MathType 安装或 `MATHTYPE_RS_FONT_DIR` 读取，发布产物可以内嵌，依据 MathType EULA 2.4.2，来源与范围见 `assets/fonts/mathtype/NOTICE`。
 - [Noto Serif CJK SC](https://github.com/notofonts/noto-cjk)：`mt-render` 测试用的汉字子集 `crates/mt-render/tests/data/cjk-subset.otf`，采用 SIL Open Font License 1.1，来源与许可证原文见同目录 `NOTICE`。
 - [quick-xml](https://github.com/tafia/quick-xml)：`mt-mathml` 与 `mt-omml` 用它解析不可信 XML，读取器直接在借用切片上工作。
 - [cfb](https://github.com/mdsteele/rust-cfb)：`mt-mtef` 用它读写 OLE 复合文件容器。
@@ -94,4 +95,4 @@ mathtype-rs --serve 8760
 
 ## 许可
 
-MIT OR Apache-2.0，见 `LICENSE-MIT` 与 `LICENSE-APACHE`。随包分发的 Latin Modern Math 字体按 GUST Font License 与 LPPL 1.3c 授权，与上述代码许可无关。MathType 字体按 MathType EULA 使用，只存放在本私有仓库供开发使用，不进发布包，不得对外再分发。
+MIT OR Apache-2.0，见 `LICENSE-MIT` 与 `LICENSE-APACHE`。随包分发的 Latin Modern Math 字体按 GUST Font License 与 LPPL 1.3c 授权，与上述代码许可无关。MathType 的 Euclid 字体按 MathType EULA 使用，不放在源码仓库或 crate 源码包里，不得单独再分发，也不得修改。随发布产物分发依据 EULA 2.4.2。
