@@ -329,10 +329,7 @@ fn a_short_grown_parenthesis_is_one_continuous_stroke() {
         "the parenthesis covers {extent} points, expected {need}"
     );
 
-    let options = RenderOptions {
-        scale: 8.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(8.0);
     let image = render(&tree, &style, metrics.faces(), &options);
     // The stem runs the middle of the parenthesis. A gap there leaves the strip blank, which is
     // what the two hook pieces did when the joint closed too far.
@@ -382,10 +379,7 @@ fn a_tall_radical_is_one_stretched_symbol_glyph() {
     assert_eq!(font, Font::Symbol);
     assert!(yscale > 1.0, "the glyph stretches to cover its radicand");
 
-    let options = RenderOptions {
-        scale: 4.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(4.0);
     let image = render(&tree, &style(12.0), metrics.faces(), &options);
     // The overbar starts at the radical's advance, so ink left of it can only be the radical
     // glyph itself. Counting the whole picture would also pass on the radicand's ink.
@@ -493,10 +487,7 @@ fn a_tall_bar_is_assembled_from_fences_pieces() {
             .all(|(ch, face)| *ch == '|' && *face == PieceFace::Fences),
         "a bar takes its segments from the Fences face: {pieces:?}"
     );
-    let options = RenderOptions {
-        scale: 8.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(8.0);
     let image = render(&tree, &style(12.0), metrics.faces(), &options);
     assert!(stem_width(&image) > 0, "the Fences pieces left no ink");
 }
@@ -506,10 +497,7 @@ fn a_tall_bracket_is_assembled_from_symbol_pieces() {
     let Some(metrics) = fence_metrics() else {
         return;
     };
-    let options = RenderOptions {
-        scale: 8.33,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(8.33);
     let mut widths = Vec::new();
     // Two rows are short enough for the stretched base glyph; three rows already assemble.
     for rows in 3..=6 {
@@ -580,10 +568,7 @@ fn a_tall_fence_does_not_step_sideways_between_its_pieces() {
     let Some(metrics) = fence_metrics() else {
         return;
     };
-    let options = RenderOptions {
-        scale: 8.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(8.0);
     for delim in [Delim::Bracket, Delim::Paren, Delim::Brace] {
         let tree = layout(&fenced(delim, 4), &metrics, &style(12.0));
         let image = render(&tree, &style(12.0), metrics.faces(), &options);
@@ -597,10 +582,7 @@ fn a_tall_parenthesis_mirrors_across_the_fence() {
     let Some(metrics) = fence_metrics() else {
         return;
     };
-    let options = RenderOptions {
-        scale: 8.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(8.0);
     let tree = layout(&fenced(Delim::Paren, 4), &metrics, &style(12.0));
     let image = render(&tree, &style(12.0), metrics.faces(), &options);
     let (x0, _, _, _) = mt_render::image_bounds(&tree, &style(12.0), metrics.faces(), &options);
@@ -642,10 +624,7 @@ fn an_assembled_delimiter_reaches_every_backend() {
         return;
     };
     let tree = layout(&fenced(Delim::Paren, 3), &metrics, &style(12.0));
-    let options = RenderOptions {
-        scale: 4.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(4.0);
 
     let svg = render_svg(&tree, &style(12.0), metrics.faces(), &options);
     assert!(svg.contains("<path"), "the pieces are drawn as outlines");
@@ -673,10 +652,7 @@ fn an_angle_bracket_is_drawn_with_strokes() {
         }
     });
     assert_eq!(strokes, 2, "one stroke per bracket side");
-    let options = RenderOptions {
-        scale: 4.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(4.0);
     let image = render(&tree, &style(12.0), metrics.faces(), &options);
     let inked = image
         .rgba
@@ -695,10 +671,7 @@ fn every_backend_draws_the_same_assembly() {
         return;
     };
     let tree = layout(&fenced(Delim::Brace, 3), &metrics, &style(12.0));
-    let options = RenderOptions {
-        scale: 3.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(3.0);
     let (x0, y0, x1, y1) = mt_render::image_bounds(&tree, &style(12.0), metrics.faces(), &options);
     let (width, height) = (x1 - x0, y1 - y0);
 
@@ -760,10 +733,7 @@ fn without_the_face_a_tall_bracket_stretches_its_base_glyph() {
     });
     assert_eq!(pieces, 0, "no pieces without the face");
     assert!(grown > 0, "the base glyph grows instead");
-    let options = RenderOptions {
-        scale: 4.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(4.0);
     let inked = render(&tree, &style(12.0), metrics.faces(), &options)
         .rgba
         .chunks_exact(4)
@@ -800,10 +770,7 @@ fn a_tall_left_delimiter_starts_its_ink_on_the_base_glyphs_bearing() {
     let Some(metrics) = fence_metrics() else {
         return;
     };
-    let options = RenderOptions {
-        scale: 8.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(8.0);
     for delim in [Delim::Paren, Delim::Bracket, Delim::Brace] {
         let base = metrics.ink_left(delim.open().expect("a drawn delimiter"), Font::Upright);
         let base = base.unwrap_or(0.0);

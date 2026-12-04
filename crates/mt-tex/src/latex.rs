@@ -160,6 +160,8 @@ fn render(node: &Node, out: &mut String, ctx: Ctx) {
             escape_text(text, out);
             out.push('}');
         }
+        // A node variant this version does not know has no LaTeX spelling.
+        _ => {}
     }
 }
 
@@ -182,6 +184,8 @@ fn render_labeled_arrow(arrow: &mt_core::LabeledArrow, out: &mut String, ctx: Ct
             | ArrowKind::LargeOverSmallHarpoons
             | ArrowKind::SmallOverLargeHarpoons => "\\rightleftharpoons",
             ArrowKind::Right => "\\rightarrow",
+            // An arrow shape this version does not know is written as the plain right arrow.
+            _ => "\\rightarrow",
         });
         if let Some(over) = &arrow.over {
             let mut wrapped = String::from("\\overset{");
@@ -216,6 +220,8 @@ fn render_labeled_arrow(arrow: &mt_core::LabeledArrow, out: &mut String, ctx: Ct
         | ArrowKind::LargeOverSmallHarpoons
         | ArrowKind::SmallOverLargeHarpoons => "xrightleftharpoons",
         ArrowKind::Right => "xrightarrow",
+        // An arrow shape this version does not know is written as the plain right arrow.
+        _ => "xrightarrow",
     };
     push_macro(out, name);
     if let Some(under) = &arrow.under {
@@ -392,12 +398,7 @@ fn render_char_node(ch: &Char, out: &mut String, ctx: Ctx) {
     let mapped;
     let ch = match symbols::script_letter(ch.ch) {
         Some(letter) if ctx.flavor == Flavor::Standard => {
-            mapped = Char {
-                style_ref: None,
-                ch: letter,
-                class: Class::Ord,
-                font: Font::Script,
-            };
+            mapped = Char::new(letter, Class::Ord, Font::Script);
             &mapped
         }
         _ => ch,
@@ -729,6 +730,8 @@ fn accent_macro(kind: AccentKind, under: bool, flavor: Flavor) -> &'static str {
             // Reached only through `stacked_mark`, which handles these kinds itself.
             "overset"
         }
+        // An accent this version does not know is written as stacked material.
+        _ => "overset",
     }
 }
 
@@ -838,6 +841,8 @@ fn style_macro(style: MathStyle) -> &'static str {
         MathStyle::Symbol | MathStyle::SubSymbol | MathStyle::User1 | MathStyle::User2 => {
             "\\displaystyle"
         }
+        // A size class this version does not know is written at full size.
+        _ => "\\displaystyle",
     }
 }
 
@@ -879,6 +884,8 @@ fn push_font_wrapper(font: Font, out: &mut String, flavor: Flavor, spaced: bool)
             | Font::EuclidSymbolBoldItalic
             | Font::EuclidExtra
             | Font::EuclidExtraBold => &[],
+            // A face this version does not know has no dialect control word.
+            _ => &[],
         },
         Flavor::Standard => match font {
             Font::DoubleStruck => &["mathbb"],
@@ -910,6 +917,8 @@ fn push_font_wrapper(font: Font, out: &mut String, flavor: Flavor, spaced: bool)
             | Font::EuclidSymbolBoldItalic
             | Font::EuclidExtra
             | Font::EuclidExtraBold => &[],
+            // A face this version does not know has no standard macro either.
+            _ => &[],
         },
     };
     for name in names {
@@ -1009,6 +1018,8 @@ fn environment_name(matrix: &Matrix, flavor: Flavor) -> &'static str {
         }
         MatrixKind::Pile => "gathered",
         MatrixKind::Array | MatrixKind::LongDivision => "array",
+        // A table kind this version does not know is written as a plain matrix.
+        _ => "matrix",
     }
 }
 
@@ -1024,6 +1035,8 @@ fn column_spec(matrix: &Matrix) -> String {
                 // A relation or decimal alignment has no array column letter: `aligned` carries it
                 // with its alignment points, so a plain array falls back to centred columns.
                 Side::AtRelation | Side::AtDecimal => 'c',
+                // An alignment this version does not know falls back to centred columns.
+                _ => 'c',
             })
             .collect();
     }
@@ -1033,6 +1046,8 @@ fn column_spec(matrix: &Matrix) -> String {
         Side::Center => 'c',
         Side::Right => 'r',
         Side::AtRelation | Side::AtDecimal => 'c',
+        // An alignment this version does not know falls back to centred columns.
+        _ => 'c',
     };
     std::iter::repeat_n(ch, count).collect()
 }
@@ -1052,6 +1067,8 @@ fn delim_open_tex(delim: Delim, flavor: Flavor) -> String {
         Delim::Arrow if flavor == Flavor::Standard => "\\rightarrow",
         Delim::Arrow => "→",
         Delim::DoubleBar => "\\|",
+        // A delimiter this version does not know is written as an empty delimiter.
+        _ => ".",
     }
     .to_owned()
 }
@@ -1071,6 +1088,8 @@ fn delim_close_tex(delim: Delim, flavor: Flavor) -> String {
         Delim::Arrow if flavor == Flavor::Standard => "\\rightarrow",
         Delim::Arrow => "→",
         Delim::DoubleBar => "\\|",
+        // A delimiter this version does not know is written as an empty delimiter.
+        _ => ".",
     }
     .to_owned()
 }
@@ -1155,5 +1174,7 @@ fn space_tex(space: Space) -> &'static str {
         Space::NegativeThin => "\\!",
         Space::NegativeMedium => "\\hspace{-0.2222em}",
         Space::NegativeThick => "\\hspace{-0.2778em}",
+        // A spacing kind this version does not know writes no space.
+        _ => "",
     }
 }

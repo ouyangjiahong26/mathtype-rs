@@ -17,6 +17,7 @@ use crate::spacing::Spacing;
 /// [`Default`] is the identity mapping: every slot keeps the face the tree already carries, which
 /// is the classic look (italic variables, upright everything else).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct StyleFonts {
     /// Literal text runs.
     pub text: Font,
@@ -56,6 +57,65 @@ impl Default for StyleFonts {
 }
 
 impl StyleFonts {
+    /// The identity mapping, one face per functional style slot.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The face literal text runs are set in.
+    pub fn with_text(mut self, font: Font) -> Self {
+        self.text = font;
+        self
+    }
+
+    /// The face function names are set in.
+    pub fn with_function(mut self, font: Font) -> Self {
+        self.function = font;
+        self
+    }
+
+    /// The face ordinary letters are set in.
+    pub fn with_variable(mut self, font: Font) -> Self {
+        self.variable = font;
+        self
+    }
+
+    /// The face lowercase Greek letters are set in.
+    pub fn with_greek(mut self, font: Font) -> Self {
+        self.greek = font;
+        self
+    }
+
+    /// The face operators, relations and punctuation are set in.
+    pub fn with_symbol(mut self, font: Font) -> Self {
+        self.symbol = font;
+        self
+    }
+
+    /// The face bold letters and digits are set in.
+    pub fn with_vector(mut self, font: Font) -> Self {
+        self.vector = font;
+        self
+    }
+
+    /// The face upright digits are set in.
+    pub fn with_number(mut self, font: Font) -> Self {
+        self.number = font;
+        self
+    }
+
+    /// The face of the first user style.
+    pub fn with_user1(mut self, font: Font) -> Self {
+        self.user1 = font;
+        self
+    }
+
+    /// The face of the second user style.
+    pub fn with_user2(mut self, font: Font) -> Self {
+        self.user2 = font;
+        self
+    }
+
     /// The face a character with `class` and tree font `font` is drawn in.
     ///
     /// Bold italic is explicit formatting: an equation stream names it with an explicit font
@@ -150,6 +210,8 @@ impl StyleFonts {
         match style {
             StyleRef::User1 => self.user1,
             StyleRef::User2 => self.user2,
+            // A user style this version does not know has no slot and keeps the plain face.
+            _ => Font::Upright,
         }
     }
 
@@ -190,6 +252,7 @@ fn is_greek(ch: char) -> bool {
 /// with; the defaults are MathType's, whose typesize table sets 7, 5 and 18 points at a 12 point
 /// full size.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct LayoutStyle {
     /// Font size in points at full size.
     pub size: f64,
@@ -223,6 +286,66 @@ impl LayoutStyle {
         }
     }
 
+    /// The style set at `size` points, keeping the other values.
+    pub fn with_size(mut self, size: f64) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// The size factor of material one level deep.
+    pub fn with_script_scale(mut self, scale: f64) -> Self {
+        self.script_scale = scale;
+        self
+    }
+
+    /// The size factor of material two or more levels deep.
+    pub fn with_script_script_scale(mut self, scale: f64) -> Self {
+        self.script_script_scale = scale;
+        self
+    }
+
+    /// The size factor of a large operator's own glyph.
+    pub fn with_symbol_scale(mut self, scale: f64) -> Self {
+        self.symbol_scale = scale;
+        self
+    }
+
+    /// The size factor of a large operator's glyph inside a script.
+    pub fn with_sub_symbol_scale(mut self, scale: f64) -> Self {
+        self.sub_symbol_scale = scale;
+        self
+    }
+
+    /// The size factor of the first user-defined size.
+    pub fn with_user1_scale(mut self, scale: f64) -> Self {
+        self.user1_scale = scale;
+        self
+    }
+
+    /// The size factor of the second user-defined size.
+    pub fn with_user2_scale(mut self, scale: f64) -> Self {
+        self.user2_scale = scale;
+        self
+    }
+
+    /// The spacing table.
+    pub fn with_spacing(mut self, spacing: Spacing) -> Self {
+        self.spacing = spacing;
+        self
+    }
+
+    /// The functional style slots.
+    pub fn with_fonts(mut self, fonts: StyleFonts) -> Self {
+        self.fonts = fonts;
+        self
+    }
+
+    /// The nesting level the equation starts at.
+    pub fn with_level(mut self, level: u8) -> Self {
+        self.level = level;
+        self
+    }
+
     /// Size factor applied at `level`: full at 0, `script_scale` at 1, `script_script_scale`
     /// from 2 onwards.
     pub fn scale(&self, level: u8) -> f64 {
@@ -252,6 +375,8 @@ impl LayoutStyle {
             MathStyle::SubSymbol => self.sub_symbol_scale,
             MathStyle::User1 => self.user1_scale,
             MathStyle::User2 => self.user2_scale,
+            // A size class this version does not know resolves at full size.
+            _ => 1.0,
         };
         self.size * factor
     }

@@ -1274,14 +1274,9 @@ fn a_western_formula_is_unaffected_by_the_cjk_rule() {
 #[test]
 fn styled_edges_keep_their_own_classes() {
     let styled = |body: Node, class: Option<Class>| {
-        Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body,
-            style: None,
-            font: Some(Font::Bold),
-            class,
-        }))
+        let mut styled = Styled::new(body).with_font(Font::Bold);
+        styled.class = class;
+        Node::Styled(Box::new(styled))
     };
     // `\mathbf{a)}`: the right edge is `)`, a Close atom, so no CJK gap follows it, just as `a)`
     // without the style gets none.
@@ -1528,22 +1523,8 @@ impl FontMetrics for GrowingDelimiters {
             return None;
         }
         Some(match level {
-            1 => GlyphVariant {
-                advance: 0.5,
-                height: 1.2,
-                depth: 0.4,
-                inset: 0.0,
-                ink_left: 0.0,
-                top_left: None,
-            },
-            2 => GlyphVariant {
-                advance: 0.6,
-                height: 2.0,
-                depth: 0.5,
-                inset: 0.0,
-                ink_left: 0.0,
-                top_left: None,
-            },
+            1 => GlyphVariant::new(0.5, 1.2, 0.4, 0.0),
+            2 => GlyphVariant::new(0.6, 2.0, 0.5, 0.0),
             _ => return None,
         })
     }
@@ -1650,13 +1631,10 @@ impl FontMetrics for Pieces {
             (PieceFace::Symbol, '\u{F0D6}') => (0.549, 0.913, 0.038, 0.0, 0.041, Some(0.472)),
             _ => return None,
         };
-        Some(GlyphVariant {
-            advance,
-            height,
-            depth,
-            inset,
-            ink_left,
-            top_left,
+        let variant = GlyphVariant::new(advance, height, depth, ink_left).with_inset(inset);
+        Some(match top_left {
+            Some(top_left) => variant.with_top_left(top_left),
+            None => variant,
         })
     }
 }
@@ -1702,14 +1680,8 @@ impl FontMetrics for SegmentOnlySymbol {
         if face != PieceFace::Symbol {
             return None;
         }
-        (ch == '\u{F0EF}').then_some(GlyphVariant {
-            advance: 0.494,
-            height: 0.926,
-            depth: 0.082,
-            inset: 0.205,
-            ink_left: 0.205,
-            top_left: None,
-        })
+        (ch == '\u{F0EF}')
+            .then_some(GlyphVariant::new(0.494, 0.926, 0.082, 0.205).with_inset(0.205))
     }
 }
 
@@ -1898,14 +1870,9 @@ fn a_negative_space_before_an_open_character_keeps_its_cell() {
 fn a_negative_space_before_a_wrapped_fence_keeps_its_left_bearing() {
     // `\mathbf{\left[\frac{a}{b}\right]}` arrives as a styled body, and a grouped construct as a
     // row. The clamp has to reach the opening delimiter through either wrapper.
-    let styled = Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: fenced_body(Delim::Bracket, 6),
-        style: None,
-        font: Some(Font::Bold),
-        class: None,
-    }));
+    let styled = Node::Styled(Box::new(
+        Styled::new(fenced_body(Delim::Bracket, 6)).with_font(Font::Bold),
+    ));
     let row = Node::Row(vec![fenced_body(Delim::Bracket, 6), Node::variable('y')]);
     for wrapped in [styled, row] {
         let laid = lay_with(
@@ -3871,14 +3838,9 @@ fn limits_nodes_do_not_enlarge_their_base() {
     // `\lim` is an operator without a display glyph of its own (the model marks it `Op`), and
     // `\overset` is ordinary material: neither grows.
     let cases = lay(Node::Limits(Box::new(Limits {
-        base: Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: Node::text("lim"),
-            style: None,
-            font: None,
-            class: Some(Class::Op),
-        })),
+        base: Node::Styled(Box::new(
+            Styled::new(Node::text("lim")).with_class(Class::Op),
+        )),
         over: None,
         under: Some(Node::variable('x')),
         align: Side::Center,
@@ -3933,28 +3895,18 @@ fn limits_align_inside_the_widest_part() {
 
 #[test]
 fn styled_overrides_style_font_and_class() {
-    let boxes = lay(Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: Node::variable('x'),
-        style: Some(MathStyle::Script),
-        font: Some(Font::Bold),
-        class: None,
-    })));
+    let boxes = lay(Node::Styled(Box::new(
+        Styled::new(Node::variable('x'))
+            .with_style(MathStyle::Script)
+            .with_font(Font::Bold),
+    )));
     close(glyph(&boxes, 'x').size, script_size());
     assert_eq!(glyph(&boxes, 'x').font, Font::Bold);
 
     let inner = || frac_of(Node::variable('a'), Node::variable('b'));
     let plain = lay(Node::row([inner(), Node::variable('n')]));
     let overridden = lay(Node::row([
-        Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: inner(),
-            style: None,
-            font: None,
-            class: Some(Class::Ord),
-        })),
+        Node::Styled(Box::new(Styled::new(inner()).with_class(Class::Ord))),
         Node::variable('n'),
     ]));
     close(plain.width() - overridden.width(), c::THIN_KERN * 10.0);
@@ -4150,14 +4102,7 @@ impl FontMetrics for BraceFace {
             2 => 2.0,
             _ => return None,
         };
-        Some(GlyphVariant {
-            advance,
-            height: 0.0,
-            depth: 0.353,
-            inset: 0.0,
-            ink_left: 0.0,
-            top_left: None,
-        })
+        Some(GlyphVariant::new(advance, 0.0, 0.353, 0.0))
     }
 }
 
@@ -4344,14 +4289,10 @@ fn a_short_grown_fence_draws_its_base_glyph_stretched() {
 
 /// A character wrapped in a size class and a recorded size, as the style commands produce.
 fn sized(style: Option<MathStyle>, size: Option<Size>) -> LBox {
-    lay(Node::Styled(Box::new(Styled {
-        nudge: None,
-        body: Node::variable('x'),
-        style,
-        font: None,
-        class: None,
-        size,
-    })))
+    let mut styled = Styled::new(Node::variable('x'));
+    styled.style = style;
+    styled.size = size;
+    lay(Node::Styled(Box::new(styled)))
 }
 
 #[test]
@@ -4381,88 +4322,69 @@ fn a_recorded_point_size_replaces_the_class() {
 fn a_user_style_draws_in_the_face_its_slot_names() {
     let mut style = style();
     style.fonts.user1 = Font::Bold;
-    let math = Math::new(Node::Char(mt_core::Char {
-        ch: 'x',
-        class: Class::Ord,
-        font: Font::Italic,
-        style_ref: Some(StyleRef::User1),
-    }));
+    let math = Math::new(Node::Char(
+        mt_core::Char::new('x', Class::Ord, Font::Italic).with_style_ref(StyleRef::User1),
+    ));
     let laid = layout(&math, &ApproxMetrics, &style);
     assert_eq!(glyph(&laid, 'x').font, Font::Bold);
 }
 
 #[test]
 fn a_script_class_steps_the_slots_inside_it_down() {
-    let sup = lay(Node::Styled(Box::new(Styled {
-        nudge: None,
-        body: Node::Scripts(Box::new(Scripts {
+    let sup = lay(Node::Styled(Box::new(
+        Styled::new(Node::Scripts(Box::new(Scripts {
             base: Node::variable('x'),
             sub: None,
             sup: Some(Node::variable('y')),
             precedes: false,
-        })),
-        style: Some(MathStyle::Script),
-        font: None,
-        class: None,
-        size: None,
-    })));
+        })))
+        .with_style(MathStyle::Script),
+    )));
     close(glyph(&sup, 'x').size, script_size());
     close(glyph(&sup, 'y').size, script_script_size());
 }
 
 #[test]
 fn a_script_class_sets_the_arguments_of_a_template_at_its_level() {
-    let laid = lay(Node::Styled(Box::new(Styled {
-        nudge: None,
-        body: Node::Frac(Box::new(Frac {
+    let laid = lay(Node::Styled(Box::new(
+        Styled::new(Node::Frac(Box::new(Frac {
             num: Node::variable('a'),
             den: Node::variable('b'),
             kind: FracKind::Bar,
             small: false,
-        })),
-        style: Some(MathStyle::Script),
-        font: None,
-        class: None,
-        size: None,
-    })));
+        })))
+        .with_style(MathStyle::Script),
+    )));
     close(glyph(&laid, 'a').size, script_size());
     close(glyph(&laid, 'b').size, script_size());
 }
 
 #[test]
 fn a_symbol_class_steps_its_scripts_to_the_subscript() {
-    let laid = lay(Node::Styled(Box::new(Styled {
-        nudge: None,
-        body: Node::Scripts(Box::new(Scripts {
+    let laid = lay(Node::Styled(Box::new(
+        Styled::new(Node::Scripts(Box::new(Scripts {
             base: Node::variable('x'),
             sub: None,
             sup: Some(Node::variable('y')),
             precedes: false,
-        })),
-        style: Some(MathStyle::Symbol),
-        font: None,
-        class: None,
-        size: None,
-    })));
+        })))
+        .with_style(MathStyle::Symbol),
+    )));
     close(glyph(&laid, 'x').size, 15.0);
     close(glyph(&laid, 'y').size, script_size());
 }
 
 #[test]
 fn a_sub_symbol_class_steps_its_scripts_to_the_sub_subscript() {
-    let laid = lay(Node::Styled(Box::new(Styled {
-        nudge: None,
-        body: Node::Scripts(Box::new(Scripts {
+    let laid = lay(Node::Styled(Box::new(
+        Styled::new(Node::Scripts(Box::new(Scripts {
             base: Node::variable('x'),
             sub: None,
             sup: Some(Node::variable('y')),
             precedes: false,
-        })),
-        style: Some(MathStyle::SubSymbol),
-        font: None,
-        class: None,
-        size: None,
-    })));
+        })))
+        .with_style(MathStyle::SubSymbol),
+    )));
     close(glyph(&laid, 'x').size, 10.0);
     close(glyph(&laid, 'y').size, script_script_size());
 }
@@ -4634,14 +4556,9 @@ fn the_area_volume_and_loop_integrals_lay_out_as_large_operators() {
 #[test]
 fn a_nudge_shifts_the_glyph_without_changing_the_row_width() {
     let plain = lay(Node::variable('x'));
-    let nudged = lay(Node::Styled(Box::new(Styled {
-        body: Node::variable('x'),
-        style: None,
-        font: None,
-        class: None,
-        size: None,
-        nudge: Some(mt_core::Nudge { dx: 16, dy: 32 }),
-    })));
+    let nudged = lay(Node::Styled(Box::new(
+        Styled::new(Node::variable('x')).with_nudge(mt_core::Nudge::new(16, 32)),
+    )));
     let before = glyph(&plain, 'x');
     let after = glyph(&nudged, 'x');
     close(after.x - before.x, 0.5);
@@ -4652,14 +4569,9 @@ fn a_nudge_shifts_the_glyph_without_changing_the_row_width() {
 
 #[test]
 fn a_nudge_moves_the_caret_anchors_with_its_glyphs() {
-    let math = Math::new(Node::row([Node::Styled(Box::new(Styled {
-        body: Node::row([Node::variable('x')]),
-        style: None,
-        font: None,
-        class: None,
-        size: None,
-        nudge: Some(mt_core::Nudge { dx: 32, dy: 0 }),
-    }))]));
+    let math = Math::new(Node::row([Node::Styled(Box::new(
+        Styled::new(Node::row([Node::variable('x')])).with_nudge(mt_core::Nudge::new(32, 0)),
+    ))]));
     let (_, anchors) = mt_layout::layout_with_anchors(&math, &ApproxMetrics, &style());
     let inner = anchors
         .iter()

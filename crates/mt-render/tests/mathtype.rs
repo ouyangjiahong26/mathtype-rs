@@ -173,10 +173,7 @@ fn the_preview_width_follows_the_letter_face_advance() {
 fn the_math_type_faces_change_the_drawn_pixels() {
     let mathtype = letter_face_metrics!();
     let latin = FaceMetrics::parse(MATH_FONT, 0).expect("Latin Modern parses");
-    let options = RenderOptions {
-        scale: 4.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(4.0);
     for (font, letter) in [
         (Font::Script, 'A'),
         (Font::DoubleStruck, 'A'),
@@ -274,10 +271,7 @@ fn a_text_face_supplies_the_width_and_pixels() {
         tree.width()
     );
     let latin = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled font parses");
-    let options = RenderOptions {
-        scale: 4.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(4.0);
     let after = render(&tree, &style(), metrics.faces(), &options);
     let before = render(&tree, &style(), latin.faces(), &options);
     assert!(

@@ -14,6 +14,7 @@ use crate::PieceFace;
 /// Leaves are always placed inside an [`Box::HBox`] that carries their extents, so
 /// [`Box::width`], [`Box::height`] and [`Box::depth`] are exact for every box layout returns.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Box {
     /// Horizontal sequence, laid out left to right.
     HBox {
@@ -86,6 +87,83 @@ pub enum Box {
 }
 
 impl Box {
+    /// A horizontal sequence with the given extents.
+    pub fn hbox(items: Vec<Box>, width: f64, height: f64, depth: f64) -> Self {
+        Box::HBox {
+            items,
+            width,
+            height,
+            depth,
+        }
+    }
+
+    /// A vertical sequence with the given extents.
+    pub fn vbox(items: Vec<Box>, width: f64, height: f64, depth: f64) -> Self {
+        Box::VBox {
+            items,
+            width,
+            height,
+            depth,
+        }
+    }
+
+    /// One glyph, positioned by the baseline point of its left edge.
+    #[allow(clippy::too_many_arguments)]
+    pub fn glyph(
+        ch: char,
+        font: Font,
+        x: f64,
+        y: f64,
+        size: f64,
+        yscale: f64,
+        xscale: f64,
+        variant: u16,
+    ) -> Self {
+        Box::Glyph {
+            ch,
+            font,
+            x,
+            y,
+            size,
+            yscale,
+            xscale,
+            variant,
+        }
+    }
+
+    /// One tall piece of a delimiter, positioned by the baseline point of its left edge.
+    pub fn fence_glyph(face: PieceFace, ch: char, x: f64, y: f64, size: f64) -> Self {
+        Box::FenceGlyph {
+            face,
+            ch,
+            x,
+            y,
+            size,
+        }
+    }
+
+    /// A stroked polyline.
+    pub fn stroke(points: Vec<[f64; 2]>, thickness: f64) -> Self {
+        Box::Stroke { points, thickness }
+    }
+
+    /// A filled rectangle, dashed when it is an empty slot's placeholder.
+    pub fn rule(x: f64, y: f64, width: f64, height: f64, depth: f64, dashed: bool) -> Self {
+        Box::Rule {
+            x,
+            y,
+            width,
+            height,
+            depth,
+            dashed,
+        }
+    }
+
+    /// Horizontal advance without ink.
+    pub fn kern(width: f64) -> Self {
+        Box::Kern { width }
+    }
+
     /// Horizontal extent in points.
     ///
     /// Zero for a bare glyph or stroke, whose extent lives in the box that encloses it.

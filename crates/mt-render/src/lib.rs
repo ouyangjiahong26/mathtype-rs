@@ -36,6 +36,7 @@ use raster::Mask;
 
 /// How the tree is turned into pixels or points.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct RenderOptions {
     /// Device pixels per point, e.g. `3.0` for a 216 dpi export.
     pub scale: f64,
@@ -59,6 +60,35 @@ impl Default for RenderOptions {
 }
 
 impl RenderOptions {
+    /// The default options: one pixel per point, no background, black ink.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The options at `scale` device pixels per point.
+    pub fn with_scale(mut self, scale: f64) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// The padding around the ink, in em of the full size.
+    pub fn with_padding_em(mut self, padding_em: f64) -> Self {
+        self.padding_em = padding_em;
+        self
+    }
+
+    /// The ink colour.
+    pub fn with_foreground(mut self, foreground: [u8; 4]) -> Self {
+        self.foreground = foreground;
+        self
+    }
+
+    /// The background colour, or `None` for a transparent background.
+    pub fn with_background(mut self, background: Option<[u8; 4]>) -> Self {
+        self.background = background;
+        self
+    }
+
     /// The padding this value stands for, the same on both axes.
     pub fn padding(&self) -> Padding {
         Padding::uniform(self.padding_em)
@@ -71,6 +101,7 @@ impl RenderOptions {
 /// padding while keeping the vertical air that places its baseline, so the functions that take a
 /// [`Padding`] let the caller set the two axes apart.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Padding {
     /// Padding left and right of the ink box.
     pub horizontal_em: f64,
@@ -79,12 +110,29 @@ pub struct Padding {
 }
 
 impl Padding {
+    /// The padding on each axis, in em of the full size.
+    pub fn new(horizontal_em: f64, vertical_em: f64) -> Self {
+        Self {
+            horizontal_em,
+            vertical_em,
+        }
+    }
+
     /// The same padding on both axes.
     pub fn uniform(em: f64) -> Self {
-        Self {
-            horizontal_em: em,
-            vertical_em: em,
-        }
+        Self::new(em, em)
+    }
+
+    /// The horizontal padding.
+    pub fn with_horizontal(mut self, em: f64) -> Self {
+        self.horizontal_em = em;
+        self
+    }
+
+    /// The vertical padding.
+    pub fn with_vertical(mut self, em: f64) -> Self {
+        self.vertical_em = em;
+        self
     }
 }
 
@@ -99,6 +147,7 @@ pub struct Image {
 
 /// Why a render could not be encoded.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum RenderError {
     /// PNG encoding failed.
     Png(String),
@@ -230,6 +279,7 @@ fn collect(tree: &LBox, faces: &Faces) -> Vec<Item> {
                 dashed: *dashed,
             });
         }
+        // A box variant this version does not know draws nothing.
         _ => {}
     });
     items

@@ -40,11 +40,7 @@ pub fn parse(input: &str) -> Result<Math, ParseError> {
     if let Some(ch) = parser.peek() {
         return Err(parser.err(&format!("unexpected `{ch}` after the end of the equation")));
     }
-    Ok(Math {
-        body: Node::Row(row),
-        style: MathStyle::Full,
-        inline: false,
-    })
+    Ok(Math::new(Node::Row(row)))
 }
 
 /// Remove one layer of math delimiters and report the byte offset of the remaining text.
@@ -250,14 +246,7 @@ impl Parser {
         }
         if let Some(style) = pending_style {
             let body = group_node(out);
-            out = vec![Node::Styled(Box::new(Styled {
-                nudge: None,
-                size: None,
-                body,
-                style: Some(style),
-                font: None,
-                class: None,
-            }))];
+            out = vec![Node::Styled(Box::new(Styled::new(body).with_style(style)))];
         }
         self.depth -= 1;
         Ok(out)
@@ -472,14 +461,9 @@ impl Parser {
                         limits: true,
                     })))
                 } else {
-                    Ok(Node::Styled(Box::new(Styled {
-                        nudge: None,
-                        size: None,
-                        body,
-                        style: None,
-                        font: None,
-                        class: Some(Class::Op),
-                    })))
+                    Ok(Node::Styled(Box::new(
+                        Styled::new(body).with_class(Class::Op),
+                    )))
                 }
             }
             "text" | "textrm" | "textnormal" | "textbf" | "textit" | "texttt" | "textsf" => {
@@ -511,14 +495,7 @@ impl Parser {
                         ch.class = class;
                         Ok(Node::Char(ch))
                     }
-                    other => Ok(Node::Styled(Box::new(Styled {
-                        nudge: None,
-                        size: None,
-                        body: other,
-                        style: None,
-                        font: None,
-                        class: Some(class),
-                    }))),
+                    other => Ok(Node::Styled(Box::new(Styled::new(other).with_class(class)))),
                 }
             }
             "hspace" => self.parse_hspace(),
@@ -599,12 +576,7 @@ impl Parser {
                         message: format!("`\\{name}` needs a delimiter"),
                         offset: start,
                     })?;
-                    return Ok(Node::Char(mt_core::Char {
-                        style_ref: None,
-                        ch,
-                        class,
-                        font: Font::Upright,
-                    }));
+                    return Ok(Node::Char(mt_core::Char::new(ch, class, Font::Upright)));
                 }
                 if let Some((ch, limits)) = symbols::big_op(&name) {
                     let base = char_node_with(ch, Class::Op, Font::Upright);
@@ -1022,12 +994,7 @@ fn char_node(ch: char) -> Node {
 }
 
 fn char_node_with(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(mt_core::Char {
-        ch,
-        class,
-        font,
-        style_ref: None,
-    })
+    Node::Char(mt_core::Char::new(ch, class, font))
 }
 
 /// Atom class for a plain character typed directly in math mode.
@@ -1043,25 +1010,11 @@ pub(crate) fn char_class(ch: char) -> Class {
 }
 
 fn styled_style(style: MathStyle, body: Node) -> Node {
-    Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body,
-        style: Some(style),
-        font: None,
-        class: None,
-    }))
+    Node::Styled(Box::new(Styled::new(body).with_style(style)))
 }
 
 fn styled_font(font: Font, body: Node) -> Node {
-    Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body,
-        style: None,
-        font: Some(font),
-        class: None,
-    }))
+    Node::Styled(Box::new(Styled::new(body).with_font(font)))
 }
 
 fn style_control(name: &str) -> Option<MathStyle> {

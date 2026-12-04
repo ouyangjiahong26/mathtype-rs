@@ -112,14 +112,10 @@ fn number_and_greek_slots_restyle_their_roles() {
 #[test]
 fn a_plain_uppercase_greek_letter_matches_its_upright_override() {
     let plain = Math::new(Node::char_with('Δ', Class::Ord, mt_core::Font::Upright));
-    let upright = Math::new(Node::Styled(Box::new(mt_core::Styled {
-        nudge: None,
-        size: None,
-        body: Node::char_with('Δ', Class::Ord, mt_core::Font::Upright),
-        style: None,
-        font: Some(mt_core::Font::Upright),
-        class: None,
-    })));
+    let upright = Math::new(Node::Styled(Box::new(
+        mt_core::Styled::new(Node::char_with('Δ', Class::Ord, mt_core::Font::Upright))
+            .with_font(mt_core::Font::Upright),
+    )));
     let mut style = LayoutStyle::display(10.0);
     style.fonts.greek = mt_core::Font::Script;
     let plain_glyph = first_glyph(&layout(&plain, &ApproxMetrics, &style));
@@ -237,14 +233,9 @@ fn text_runs_follow_the_text_slot_not_the_variable_rules() {
 
 #[test]
 fn styled_overrides_win_over_the_slots() {
-    let math = Math::new(Node::Styled(Box::new(mt_core::Styled {
-        nudge: None,
-        size: None,
-        body: Node::variable('x'),
-        style: None,
-        font: Some(mt_core::Font::Fraktur),
-        class: None,
-    })));
+    let math = Math::new(Node::Styled(Box::new(
+        mt_core::Styled::new(Node::variable('x')).with_font(mt_core::Font::Fraktur),
+    )));
     let mut bold = LayoutStyle::display(10.0);
     bold.fonts.variable = mt_core::Font::Bold;
     let (ch, font) = first_glyph(&layout(&math, &ApproxMetrics, &bold));

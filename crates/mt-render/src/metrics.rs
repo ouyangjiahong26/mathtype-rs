@@ -465,6 +465,7 @@ fn spec_of(label: &str) -> Option<&'static Spec> {
 
 /// Where a preview face came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FaceSource {
     /// A file under the directory [`FONT_DIR_ENV`] names.
     Directory(std::path::PathBuf),
@@ -488,6 +489,7 @@ mod embedded {
 
 /// The identity a font file records about itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FaceIdentity {
     /// Family name, name ID 1.
     pub family: String,
@@ -501,8 +503,29 @@ pub struct FaceIdentity {
     pub units_per_em: u16,
 }
 
+impl FaceIdentity {
+    /// The identity `family`, `subfamily`, `version` and `postscript` name, at
+    /// `units_per_em` design units per em.
+    pub fn new(
+        family: impl Into<String>,
+        subfamily: impl Into<String>,
+        version: impl Into<String>,
+        postscript: impl Into<String>,
+        units_per_em: u16,
+    ) -> Self {
+        Self {
+            family: family.into(),
+            subfamily: subfamily.into(),
+            version: version.into(),
+            postscript: postscript.into(),
+            units_per_em,
+        }
+    }
+}
+
 /// What one preview slot resolved to.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FaceEntry {
     slot: &'static str,
     source: Option<FaceSource>,
@@ -533,6 +556,7 @@ impl FaceEntry {
 }
 
 /// What every preview slot resolved to, for checking a machine's fonts.
+#[non_exhaustive]
 pub struct FaceReport {
     directory: Option<std::path::PathBuf>,
     entries: Vec<FaceEntry>,
@@ -633,6 +657,7 @@ struct Loaded {
 /// [`Font`] first and falls back to the main face. A CJK character is drawn from the CJK face.
 /// Metrics go through the same lookup, so a laid-out box and the picture drawn from it always use
 /// the same glyph.
+#[non_exhaustive]
 pub struct Faces {
     main: Face<'static>,
     text: [Option<Loaded>; 4],
@@ -1147,6 +1172,8 @@ impl Faces {
                 let face = self.slot(Slot::Fences)?;
                 fence_glyph(face, ch).map(|glyph| (face, glyph))
             }
+            // A piece face this version does not know has no glyphs.
+            _ => None,
         }
     }
 }
@@ -1531,6 +1558,7 @@ fn matches_face(face: &Face<'_>, family: &str, style: Option<(bool, bool)>) -> b
 }
 
 /// Metrics read from the faces a preview is drawn with.
+#[non_exhaustive]
 pub struct FaceMetrics {
     faces: Arc<Faces>,
     axis_height: f64,
@@ -1777,14 +1805,12 @@ fn variant_metrics(face: &Face<'static>, glyph: GlyphId) -> Option<GlyphVariant>
     }
     let advance = f64::from(face.glyph_hor_advance(glyph)?) / units;
     let bounds = face.glyph_bounding_box(glyph)?;
-    Some(GlyphVariant {
+    Some(GlyphVariant::new(
         advance,
-        height: (f64::from(bounds.y_max) / units).max(0.0),
-        depth: (-f64::from(bounds.y_min) / units).max(0.0),
-        inset: 0.0,
-        ink_left: f64::from(bounds.x_min) / units,
-        top_left: None,
-    })
+        (f64::from(bounds.y_max) / units).max(0.0),
+        (-f64::from(bounds.y_min) / units).max(0.0),
+        f64::from(bounds.x_min) / units,
+    ))
 }
 
 /// How far below a radical glyph's top edge its flat top is measured, in em. The standard
