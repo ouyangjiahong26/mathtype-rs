@@ -973,6 +973,26 @@ test('edits a copy in the temp directory while the document stays open', async (
   assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL', 'the original is untouched');
 });
 
+test('stages the copy in the directory named by the discovery file', async () => {
+  const host = makeHost();
+  host.state.files[DISCOVERY_PATH] = discoveryFile(43210, 'secret-token');
+  const context = load(
+    host,
+    activateResponder(host, { status: 200, body: '{"ok":true}' })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.match(
+    host.state.activatePath,
+    /^C:\\temp\\mathtype-rs-bridge\\mathtype-rs-\d+\.docx$/
+  );
+  assert.strictEqual(
+    parameterFrom(host.state.activateUrl, 'out'),
+    host.state.activatePath
+  );
+});
+
 test('writes the edited copy back to the original path and reopens it once', async () => {
   const host = makeHost();
   const context = load(
