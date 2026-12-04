@@ -117,6 +117,8 @@ jobs:
         run: |
           bash ci/pages/build.sh
           bash ci/pages/check.sh
+      - name: 校验冒烟证据检查器
+        run: bash ci/release/check-smoke-evidence.sh --self-test
       - name: 保存缓存前清理工作区包产物
         if: steps.cargo-cache.outputs.target-cache-hit != 'true'
         run: bash ci/clean-workspace-target.sh
@@ -385,9 +387,12 @@ jobs:
           post build-linux "${{ needs['build-linux'].result }}"
           post build-windows "${{ needs['build-windows'].result }}"
 
+  # 标签发布在人工核对同一次运行的 Windows 宿主冒烟证据后批准。仓库设置给该环境配置
+  # 必需审批人，未批准时本作业不会创建或更新 GitHub Release。
   release:
     name: release
     if: startsWith(github.ref, 'refs/tags/v')
+    environment: release
     needs:
       - validate-release
       - fmt

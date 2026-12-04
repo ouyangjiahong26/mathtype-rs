@@ -6,8 +6,10 @@
 .DESCRIPTION
     One command that does real work from end to end:
 
-      1. builds the server (`cargo build -p mathtype-ole-server`) and checks it is warning free
-      2. registers it (install.ps1, -Scope $Scope) and checks what was written in that same hive
+      1. builds the server (`cargo build -p mathtype-ole-server`) and checks it is warning free,
+         or with -Installed uses the server and editor the release installer placed in -InstallDir
+      2. registers it (install.ps1, -Scope $Scope) and checks what was written in that same hive,
+         or with -Installed checks the registration the installer already wrote
       3. starts Word, creates a document and inserts the object with
          `$doc.InlineShapes.AddOLEObject("MathTypeRs.Equation.1")`
       4. activates it with `$shape.OLEFormat.DoVerb(-2)` and waits for a `mathtype-rs` editor process,
@@ -18,7 +20,8 @@
       7. saves the document, closes Word, reopens the document, and checks the equation is still
          there — both through automation and by reading the object's own streams out of the saved
          file with `mathtype-ole-server.exe --read-stream/--read-native`
-      8. unregisters (uninstall.ps1) and prints PASS or FAIL with the values it saw
+      8. unregisters (uninstall.ps1) and prints PASS or FAIL with the values it saw, or with
+         -Installed checks the registration was left in place
 
     WPS 文字 is exercised as far as this machine allows: automation is attempted once and whatever
     it says is reported, and the document is then opened with wps.exe directly. Activating an
@@ -39,6 +42,18 @@
     HKLM and needs an elevated shell, User is HKCU. It is passed straight to install.ps1 and
     uninstall.ps1 so the step 2 checks and the step 9 "no longer registered" check read the same
     hive the scripts wrote.
+
+.PARAMETER Installed
+    Exercise the server and editor the release installer placed in -InstallDir instead of the
+    build under target\. Neither install.ps1 nor uninstall.ps1 is run: step 2 reads back the
+    registration the installer wrote, and step 9 checks that it was left in place.
+
+.PARAMETER InstallDir
+    Installation directory to read the server and editor from with -Installed, for example
+    C:\Program Files\mathtype-rs.
+
+.PARAMETER ScreenshotPath
+    Where the WPS window screenshot goes. Defaults to a file under %TEMP%.
 #>
 [CmdletBinding()]
 param(
@@ -48,7 +63,11 @@ param(
     [int] $ObjectTimeoutSeconds = 60,
 
     [ValidateSet('Machine', 'User')]
-    [string] $Scope = 'Machine'
+    [string] $Scope = 'Machine',
+
+    [switch] $Installed,
+    [string] $InstallDir = '',
+    [string] $ScreenshotPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,8 +76,23 @@ $progId      = 'MathTypeRs.Equation.1'
 $classId     = '{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}'
 $targetLatex = '\frac{a}{b}+\sqrt{x_i^2}'
 $root        = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$server      = Join-Path $root "target\$Configuration\mathtype-ole-server.exe"
 $tempDir     = Join-Path $env:TEMP 'mathtype-ole-server'
+if ($Installed) {
+    if (-not $InstallDir) {
+        Write-Host '[FAIL] -Installed needs -InstallDir' -ForegroundColor Red
+        exit 1
+    }
+    if (-not (Test-Path -LiteralPath $InstallDir)) {
+        Write-Host "[FAIL] the installation directory does not exist: $InstallDir" -ForegroundColor Red
+        exit 1
+    }
+    $InstallDir = (Resolve-Path -LiteralPath $InstallDir).Path
+    $server = Join-Path $InstallDir 'mathtype-rs-ole-server.exe'
+    $editor = Join-Path $InstallDir 'mathtype-rs.exe'
+} else {
+    $server = Join-Path $root "target\$Configuration\mathtype-ole-server.exe"
+    $editor = $null
+}
 $pointer     = Join-Path $tempDir 'current-handoff.txt'
 $handoffLog  = Join-Path $tempDir 'handoff-log.txt'
 $log         = Join-Path $tempDir 'server.log'
@@ -67,7 +101,11 @@ $log         = Join-Path $tempDir 'server.log'
 $stamp        = Get-Date -Format 'yyyyMMdd-HHmmss'
 $docx         = Join-Path $tempDir "verify-equation-$stamp.docx"
 $bin          = Join-Path $tempDir "verify-equation-$stamp.bin"
-$shot        = Join-Path $tempDir 'wps-window.png'
+$shot        = if ($ScreenshotPath) { $ScreenshotPath } else { Join-Path $tempDir 'wps-window.png' }
+$shotDir     = Split-Path -Parent $shot
+if ($shotDir -and -not (Test-Path -LiteralPath $shotDir)) {
+    New-Item -ItemType Directory -Force -Path $shotDir | Out-Null
+}
 $utf8NoBom   = New-Object System.Text.UTF8Encoding($false)
 
 $script:Failures = New-Object System.Collections.Generic.List[string]
@@ -127,30 +165,52 @@ function Invoke-Native([string]$File, [string[]]$Arguments) {
 }
 
 # ---------------------------------------------------------------------------------------------
-Step '1. build'
-$build = Invoke-Native 'cargo' @('build', '-p', 'mathtype-ole-server', '--manifest-path', (Join-Path $root 'Cargo.toml'))
-$buildText = $build.Text
-if ($build.ExitCode -ne 0) {
-    Fail "cargo build -p mathtype-ole-server failed:`n$buildText"
-    Show-Log
-    Stop-EditorProcesses
-    exit 1
-}
-Ok 'cargo build -p mathtype-ole-server succeeded'
-$warnings = @($build.Output | Where-Object { $_ -match '^warning' })
-if ($warnings.Count -gt 0) {
-    Fail "the build is not warning free: $($warnings -join ' | ')"
+Step '1. server'
+if ($Installed) {
+    Write-Host "    using the installed server: $server"
+    if (-not (Test-Path -LiteralPath $server)) {
+        Fail "the installation has no OLE server at $server"
+        exit 1
+    }
+    if (-not (Test-Path -LiteralPath $editor)) {
+        Fail "the installation has no editor at $editor"
+        exit 1
+    }
+    $registration = Invoke-Native $server @('--registration')
+    if ($registration.ExitCode -ne 0) {
+        Fail "the installed server did not report its registration: $($registration.Text)"
+        exit 1
+    }
+    Ok 'the installed server ran and reported its registration'
 } else {
-    Ok 'the build is warning free'
-}
-if (-not (Test-Path -LiteralPath $server)) {
-    Fail "the build produced no server at $server"
-    exit 1
+    $build = Invoke-Native 'cargo' @('build', '-p', 'mathtype-ole-server', '--manifest-path', (Join-Path $root 'Cargo.toml'))
+    $buildText = $build.Text
+    if ($build.ExitCode -ne 0) {
+        Fail "cargo build -p mathtype-ole-server failed:`n$buildText"
+        Show-Log
+        Stop-EditorProcesses
+        exit 1
+    }
+    Ok 'cargo build -p mathtype-ole-server succeeded'
+    $warnings = @($build.Output | Where-Object { $_ -match '^warning' })
+    if ($warnings.Count -gt 0) {
+        Fail "the build is not warning free: $($warnings -join ' | ')"
+    } else {
+        Ok 'the build is warning free'
+    }
+    if (-not (Test-Path -LiteralPath $server)) {
+        Fail "the build produced no server at $server"
+        exit 1
+    }
 }
 
 # ---------------------------------------------------------------------------------------------
-Step '2. register'
-& (Join-Path $PSScriptRoot 'install.ps1') -Configuration $Configuration -Scope $Scope | ForEach-Object { Write-Host "    $_" }
+Step '2. registration'
+if (-not $Installed) {
+    & (Join-Path $PSScriptRoot 'install.ps1') -Configuration $Configuration -Scope $Scope | ForEach-Object { Write-Host "    $_" }
+} else {
+    Write-Host "    reading the registration the installer wrote under $Scope"
+}
 # Read back from the hive the install actually wrote to, so both this step and step 9 are real
 # assertions and neither passes against a hive the scripts never touched.
 $classes  = if ($Scope -eq 'Machine') { 'HKLM:\Software\Classes' } else { 'HKCU:\Software\Classes' }
@@ -165,7 +225,12 @@ Write-Host "    ProgID             : $registeredProgId"
 Write-Host "    LocalServer32      : $localServer"
 Write-Host "    ProgID -> CLSID    : $progIdClass"
 Write-Host "    Insertable present : $insertable"
-if ($localServer -notlike "*mathtype-ole-server.exe*" -or $localServer -notlike '*-Embedding*') {
+if ($Installed) {
+    $expectedServer = '"' + $server + '" -Embedding'
+    if ($localServer -ne $expectedServer) {
+        Fail "LocalServer32 names '$localServer' instead of the installed server '$expectedServer'"
+    } else { Ok 'LocalServer32 names the installed server with -Embedding' }
+} elseif ($localServer -notlike "*mathtype-ole-server.exe*" -or $localServer -notlike '*-Embedding*') {
     Fail "LocalServer32 is not the server with -Embedding: $localServer"
 } else { Ok 'LocalServer32 names the server with -Embedding' }
 if ($progIdClass -ne $classId) { Fail "the ProgID points at $progIdClass" } else { Ok 'the ProgID points at the registered class' }
@@ -547,9 +612,14 @@ public struct RECT { public int Left, Top, Right, Bottom; }
 }
 
 # ---------------------------------------------------------------------------------------------
-Step '9. unregister'
-& (Join-Path $PSScriptRoot 'uninstall.ps1') -Scope $Scope | ForEach-Object { Write-Host "    $_" }
-if (Test-Path -LiteralPath $classKey) { Fail "the class is still registered under $Scope" } else { Ok "the class is no longer registered under $Scope" }
+Step '9. registration after the run'
+if ($Installed) {
+    if (Test-Path -LiteralPath $classKey) { Ok "the installed class remains registered under $Scope" }
+    else { Fail "the installed class disappeared from $Scope" }
+} else {
+    & (Join-Path $PSScriptRoot 'uninstall.ps1') -Scope $Scope | ForEach-Object { Write-Host "    $_" }
+    if (Test-Path -LiteralPath $classKey) { Fail "the class is still registered under $Scope" } else { Ok "the class is no longer registered under $Scope" }
+}
 
 Stop-EditorProcesses
 
@@ -564,7 +634,11 @@ foreach ($note in $script:Notes) { Write-Host "[note] $note" -ForegroundColor Ye
 
 Write-Host ''
 Write-Host 'To see WPS 文字 activate the object by hand:'
-Write-Host "  1. run  .\install.ps1 -Configuration $Configuration -Scope $Scope"
+if ($Installed) {
+    Write-Host "  1. the release installer already registered $server"
+} else {
+    Write-Host "  1. run  .\install.ps1 -Configuration $Configuration -Scope $Scope"
+}
 Write-Host "  2. open $docx in WPS 文字 (Start-Process `"$($wpsExe.FullName)`" `"$docx`")"
 Write-Host '  3. double-click the equation in the page'
 Write-Host '  4. expect: a mathtype-ole-server.exe process, then a mathtype-rs.exe editor window with the'

@@ -14,13 +14,28 @@
       5. the document must hold exactly one equation
       6. Object.ConvertSelectionToLatex() must put \frac{a}{b} back as document text
       7. TeXToggle and ExportSelectionPng must work too
-      8. Word closes without saving, uninstall.ps1 runs
+      8. an embedded equation object is inserted and set in the body size
+      9. the numbered-equation commands write their SEQ and REF fields
+     10. copying an embedded equation and pasting it must produce a native Word equation
+     11. the document must save, close and reopen with the equation still in it
+     12. Word closes, uninstall.ps1 runs
 
     The script always cleans up: Word is closed and the add-in unregistered even when a check
     fails.
+
+.PARAMETER Installed
+    Exercise an add-in that is already installed and registered by the release installer instead
+    of building and registering the checkout. install.ps1 and uninstall.ps1 are not run, so the
+    installed registration is left exactly as it was found.
+
+.PARAMETER InstallDir
+    Installation directory to check with -Installed, for example C:\Program Files\mathtype-rs.
 #>
 [CmdletBinding()]
-param()
+param(
+    [switch] $Installed,
+    [string] $InstallDir = ''
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -28,6 +43,12 @@ $progId = 'MathTypeRs.Addin'
 $here = $PSScriptRoot
 $latex = '\frac{a}{b}'
 $addinKey = "HKCU:\Software\Microsoft\Office\Word\Addins\$progId"
+
+if ($Installed) {
+    if (-not $InstallDir) { throw '-Installed needs -InstallDir' }
+    if (-not (Test-Path -LiteralPath $InstallDir)) { throw "the installation directory does not exist: $InstallDir" }
+    $InstallDir = (Resolve-Path -LiteralPath $InstallDir).Path
+}
 
 $checks = New-Object System.Collections.Generic.List[object]
 
@@ -59,21 +80,34 @@ function Set-SelectedText {
 $word = $null
 $document = $null
 $exported = $null
+$docx = $null
+$pastedNative = $false
 
 Write-Host '--- 1. build ---'
-# cargo writes its progress and its warnings to stderr, which PowerShell turns into error records;
-# they are captured rather than raised so the transcript shows what the build actually said.
-$previousPreference = $ErrorActionPreference
-$ErrorActionPreference = 'Continue'
-$buildText = (& cargo build -p mathtype-word-addin --release 2>&1 | ForEach-Object { "$_" } | Out-String)
-$buildExit = $LASTEXITCODE
-$ErrorActionPreference = $previousPreference
-Write-Host $buildText.Trim()
-Test-It 'cargo build -p mathtype-word-addin --release succeeded' ($buildExit -eq 0) "exit code $buildExit"
-Test-It 'the build reports no warnings' (-not ($buildText -match 'warning')) ''
+if ($Installed) {
+    $library = Join-Path $InstallDir 'mathtype-rs-word-addin.dll'
+    $images = Join-Path $InstallDir 'images'
+    Test-It 'the installed add-in library exists' (Test-Path -LiteralPath $library) $library
+    Test-It 'the installed ribbon images exist' (Test-Path -LiteralPath $images) $images
+} else {
+    # cargo writes its progress and its warnings to stderr, which PowerShell turns into error
+    # records; they are captured rather than raised so the transcript shows what the build said.
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $buildText = (& cargo build -p mathtype-word-addin --release 2>&1 | ForEach-Object { "$_" } | Out-String)
+    $buildExit = $LASTEXITCODE
+    $ErrorActionPreference = $previousPreference
+    Write-Host $buildText.Trim()
+    Test-It 'cargo build -p mathtype-word-addin --release succeeded' ($buildExit -eq 0) "exit code $buildExit"
+    Test-It 'the build reports no warnings' (-not ($buildText -match 'warning')) ''
+}
 
 Write-Host '--- 2. install ---'
-& (Join-Path $here 'install.ps1') | Out-Host
+if ($Installed) {
+    Write-Host "using the registration the installer wrote for $InstallDir"
+} else {
+    & (Join-Path $here 'install.ps1') | Out-Host
+}
 Test-It 'the add-in is registered for Word' (Test-Path -LiteralPath $addinKey) $addinKey
 
 try {
@@ -194,13 +228,84 @@ try {
     Write-Host ("message: " + $message)
     $refFields = @($document.Fields | Where-Object { $_.Code.Text -match 'REF ZEqnNum' })
     Test-It 'the cross-reference carries a REF field' ($refFields.Count -ge 1) ("fields=" + $document.Fields.Count)
+
+    Write-Host '--- 10. copy and paste ---'
+    if (-not $registered) {
+        Write-Host '  (skipped: the object server is not registered, so no embedded equation exists to copy)'
+    } elseif ($document.InlineShapes.Count -ge 1) {
+        $document.InlineShapes.Item(1).Range.Select()
+        $message = $addinObject.CopyEquation()
+        Write-Host ("message: " + $message)
+        $copied = $message.Contains('equation copied')
+        $omathsBefore = $document.OMaths.Count
+        if ($copied) {
+            # Paste at the end of the document: the equation has to arrive as a native Word
+            # equation, which is what the clipboard's Office Math branch is for (#79).
+            $end = $document.Content
+            $end.Collapse(0)
+            $end.Select()
+            $word.Selection.Paste()
+            $pastedNative = $document.OMaths.Count -eq ($omathsBefore + 1)
+        }
+        Test-It 'the equation was copied to the clipboard' $copied ("message=" + $message)
+        Test-It 'the copied equation pastes back as a native equation' `
+            ($copied -and $pastedNative) `
+            ("OMaths.Count=" + $document.OMaths.Count + " InlineShapes=" + $document.InlineShapes.Count)
+    } else {
+        Test-It 'an embedded equation is available to copy' $false ("InlineShapes=" + $document.InlineShapes.Count)
+    }
+
+    Write-Host '--- 11. save, close, reopen ---'
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $docx = Join-Path $env:TEMP "mathtype-word-verify-$stamp.docx"
+    $saved = $false
+    try {
+        [string] $savePath = $docx
+        [int] $saveFormat = 16
+        $document.SaveAs2([ref] $savePath, [ref] $saveFormat)
+        $document.Close(0)
+        $document = $null
+        $saved = Test-Path -LiteralPath $docx
+        Test-It 'the document was saved' $saved $docx
+    } catch {
+        Test-It 'the document was saved' $false $_.Exception.Message
+    }
+    if ($saved) {
+        if ($null -ne $word) {
+            try { $word.Quit() } catch { Write-Host ("quitting Word failed: " + $_.Exception.Message) }
+            $word = $null
+            [GC]::Collect()
+            [GC]::WaitForPendingFinalizers()
+        }
+        $word2 = $null
+        try {
+            $word2 = New-Object -ComObject Word.Application
+            $word2.DisplayAlerts = 0
+            $doc2 = $word2.Documents.Open($docx, $false, $true)
+            Test-It 'the saved document reopens' ($null -ne $doc2) $docx
+            if ($registered) {
+                Test-It 'the reopened document still holds the equation object' `
+                    ($doc2.InlineShapes.Count -ge 1) ("InlineShapes=" + $doc2.InlineShapes.Count)
+            }
+            if ($pastedNative) {
+                Test-It 'the reopened document still holds the pasted equation' `
+                    ($doc2.OMaths.Count -ge 1) ("OMaths.Count=" + $doc2.OMaths.Count)
+            }
+            $doc2.Close(0)
+            $word2.Quit()
+            $word2 = $null
+        } catch {
+            Test-It 'the saved document reopens' $false $_.Exception.Message
+            if ($null -ne $word2) { try { $word2.Quit() } catch { } }
+        }
+    }
 }
 catch {
     Write-Host ("the run stopped early: " + $_.Exception.Message)
     Test-It 'the test ran to completion' $false $_.Exception.Message
 }
 finally {
-    Write-Host '--- 10. clean up ---'
+    Write-Host '--- 12. clean up ---'
     # Every equation object opens its editor when it is inserted; the ones this run started
     # must not be left open behind the script.
     Get-Process mathtype-rs, mathtype-ole-server -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -212,8 +317,13 @@ finally {
         [Runtime.InteropServices.Marshal]::ReleaseComObject($word) | Out-Null
     }
     if ($null -ne $exported -and (Test-Path -LiteralPath $exported)) { Remove-Item -LiteralPath $exported -Force }
-    & (Join-Path $here 'uninstall.ps1') | Out-Host
-    Test-It 'the add-in is unregistered' (-not (Test-Path -LiteralPath $addinKey)) $addinKey
+    if ($null -ne $docx -and (Test-Path -LiteralPath $docx)) { Remove-Item -LiteralPath $docx -Force }
+    if ($Installed) {
+        Test-It 'the installed add-in is still registered' (Test-Path -LiteralPath $addinKey) $addinKey
+    } else {
+        & (Join-Path $here 'uninstall.ps1') | Out-Host
+        Test-It 'the add-in is unregistered' (-not (Test-Path -LiteralPath $addinKey)) $addinKey
+    }
 }
 
 $failed = @($checks | Where-Object { -not $_.Ok })
