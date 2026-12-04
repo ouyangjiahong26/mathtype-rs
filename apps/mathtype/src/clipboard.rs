@@ -8,10 +8,15 @@
 //! X11 的剪贴板需要一个存活的属主进程来服务多个 target，`clipboard_owner.py` 就是这个
 //! 属主（公式负载只有几 KB，不需要 INCR）。Wayland 应用经合成器桥接读取 X 属主的内容。
 
+#[cfg(not(windows))]
 use std::path::PathBuf;
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 
 use mt_core::{Math, Matrix, MatrixKind, Node, Side};
+
+#[cfg(windows)]
+mod windows;
 
 /// 一条公式的剪贴板负载，只构造选中的格式。
 #[derive(Default)]
@@ -70,6 +75,7 @@ fn html_fragment(mathml: &str, omml: &str) -> String {
 }
 
 /// 取剪贴板属主脚本（随二进制部署）并写到临时目录，返回其路径。
+#[cfg(not(windows))]
 fn stage_owner_script() -> Result<PathBuf, String> {
     let path = std::env::temp_dir().join(format!(
         "mathtype-clipboard-owner-{}.py",
@@ -80,7 +86,19 @@ fn stage_owner_script() -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// 把一条公式按选中的格式写入系统剪贴板。
+#[cfg(windows)]
+pub fn copy(
+    math: &mt_core::Math,
+    preferences: &mt_mtef::Preferences,
+    formats: super::settings::ClipboardFormats,
+) -> Result<(), String> {
+    let payload = payload(math, preferences, formats)?;
+    windows::copy(&payload)
+}
+
 /// 把一条公式按选中的格式写入系统剪贴板。属主进程接管剪贴板直到有程序替换它。
+#[cfg(not(windows))]
 pub fn copy(
     math: &mt_core::Math,
     preferences: &mt_mtef::Preferences,
@@ -125,6 +143,7 @@ pub fn copy(
 /// a process that has already exited never put the payload anywhere. Saying the copy succeeded
 /// would leave the caller pasting an empty clipboard, and a cut would delete the selection with
 /// nothing to put back.
+#[cfg(not(windows))]
 fn run_owner(program: &str, arguments: &[std::ffi::OsString]) -> Result<(), String> {
     let mut command = Command::new(program);
     command
@@ -200,6 +219,7 @@ impl Paste {
 
 /// 读取系统剪贴板并解析，按 MTEF、纯文本表格、HTML、纯文本的顺序降级。
 /// `image/png` 等位图格式无法还原成树，返回带说明的错误。
+#[cfg(not(windows))]
 pub fn paste() -> Result<Paste, String> {
     let targets = clipboard_targets()?;
     let offers = |name: &str| targets.iter().any(|offered| offered == name);
@@ -311,6 +331,12 @@ fn parse_cell(cell: &str) -> Node {
     }
 }
 
+/// 读取系统剪贴板并解析，按 MTEF、纯文本表格、HTML、纯文本的顺序降级。
+#[cfg(windows)]
+pub fn paste() -> Result<Paste, String> {
+    windows::paste()
+}
+
 /// 取出 HTML 中的 MathML 部分（detect 只认纯文本形态，HTML 里先剥离标签外的说明）。
 fn strip_html(html: &str) -> String {
     if !html.contains('<') {
@@ -339,6 +365,7 @@ fn strip_html(html: &str) -> String {
 }
 
 /// 列出剪贴板当前提供的 target。
+#[cfg(not(windows))]
 fn clipboard_targets() -> Result<Vec<String>, String> {
     let output = Command::new("xclip")
         .args(["-selection", "clipboard", "-t", "TARGETS", "-o"])
@@ -356,6 +383,7 @@ fn clipboard_targets() -> Result<Vec<String>, String> {
 }
 
 /// 读取剪贴板中一个 target 的字节。
+#[cfg(not(windows))]
 fn clipboard_read(target: &str) -> Result<Vec<u8>, String> {
     let output = Command::new("xclip")
         .args(["-selection", "clipboard", "-t", target, "-o"])
@@ -367,6 +395,89 @@ fn clipboard_read(target: &str) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
+/// Wrap an HTML fragment in the `HTML Format` header Windows applications expect.
+#[cfg(any(windows, test))]
+fn cf_html(fragment: &str) -> String {
+    let blank = header(0, 0, 0, 0);
+    let start_html = blank.len();
+    let end_html = start_html + fragment.len();
+    let start_fragment = start_html
+        + fragment
+            .find("<!--StartFragment-->")
+            .map_or(0, |at| at + 20);
+    let end_fragment = start_html
+        + fragment
+            .find("<!--EndFragment-->")
+            .unwrap_or(fragment.len());
+    format!(
+        "{}{fragment}",
+        header(start_html, end_html, start_fragment, end_fragment)
+    )
+}
+
+/// The `HTML Format` header, with the offsets written as ten decimal digits.
+#[cfg(any(windows, test))]
+fn header(
+    start_html: usize,
+    end_html: usize,
+    start_fragment: usize,
+    end_fragment: usize,
+) -> String {
+    format!(
+        "Version:1.0\r\nStartHTML:{start_html:010}\r\nEndHTML:{end_html:010}\r\n\
+         StartFragment:{start_fragment:010}\r\nEndFragment:{end_fragment:010}\r\n"
+    )
+}
+
+/// The fragment inside a `HTML Format` block, falling back to the first tag.
+#[cfg(any(windows, test))]
+fn cf_html_fragment(bytes: &[u8]) -> &[u8] {
+    let text = std::str::from_utf8(bytes).ok();
+    if let Some(text) = text {
+        if let (Some(start), Some(end)) = (
+            header_offset(text, "StartFragment:"),
+            header_offset(text, "EndFragment:"),
+        ) {
+            if start < end && end <= bytes.len() {
+                return &bytes[start..end];
+            }
+        }
+    }
+    match bytes.iter().position(|byte| *byte == b'<') {
+        Some(at) => &bytes[at..],
+        None => bytes,
+    }
+}
+
+/// One decimal offset from an `HTML Format` header.
+#[cfg(any(windows, test))]
+fn header_offset(text: &str, key: &str) -> Option<usize> {
+    let at = text.find(key)? + key.len();
+    let digits = text[at..].trim_start();
+    let end = digits.find(|ch: char| !ch.is_ascii_digit())?;
+    digits[..end].parse().ok()
+}
+
+/// UTF-16 text with its terminating NUL, as `CF_UNICODETEXT` expects.
+#[cfg(any(windows, test))]
+fn utf16_bytes(text: &str) -> Vec<u8> {
+    text.encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+/// The text of a `CF_UNICODETEXT` block.
+#[cfg(any(windows, test))]
+fn utf16_text(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .take_while(|unit| *unit != 0)
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,6 +486,7 @@ mod tests {
         mt_tex::to_latex(&mt_core::Math::new(cell.clone()))
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn an_owner_that_exits_reports_the_copy_as_failed() {
         // `false` starts and exits at once, the way the owner does when the interpreter is
@@ -482,5 +594,32 @@ mod tests {
         };
         assert_eq!(matrix.row_count(), 2);
         assert_eq!(matrix.col_count(), 2);
+    }
+
+    #[test]
+    fn unicode_text_round_trips_without_its_terminator() {
+        let bytes = utf16_bytes("x^2");
+        assert_eq!(utf16_text(&bytes), "x^2");
+        assert_eq!(utf16_text(&bytes[..2]), "x");
+    }
+
+    #[test]
+    fn an_html_format_block_yields_the_fragment_between_its_offsets() {
+        let fragment = "<!--StartFragment--><math></math><!--EndFragment-->";
+        let block = cf_html(fragment);
+        assert!(block.starts_with("Version:1.0\r\n"));
+        assert_eq!(cf_html_fragment(block.as_bytes()), b"<math></math>");
+    }
+
+    #[test]
+    fn a_degenerate_html_range_falls_back_to_the_first_tag() {
+        let block = b"StartFragment:0000000005\r\nEndFragment:0000000005\r\n<html></html>";
+        assert_eq!(cf_html_fragment(block), b"<html></html>");
+    }
+
+    #[test]
+    fn an_html_format_block_without_offsets_falls_back_to_the_first_tag() {
+        let block = b"Version:1.0\r\nStartHTML:0000000000\r\n\r\n<html></html>";
+        assert_eq!(cf_html_fragment(block), b"<html></html>");
     }
 }
