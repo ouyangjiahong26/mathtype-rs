@@ -1,5 +1,5 @@
 //! The editor's saved preferences: the functions typing recognises, the workspace colours, the
-//! clipboard formats, and where the equation preferences for new equations live.
+//! clipboard format, and where the equation preferences for new equations live.
 //!
 //! The file is plain text so it can be read and edited by hand, in the style of the formula
 //! library and the style preset files:
@@ -17,10 +17,7 @@
 //! empty-slot-width = 1
 //!
 //! [clipboard]
-//! mtef = true
-//! html = true
-//! latex = true
-//! png = true
+//! format = mtef
 //!
 //! [shortcuts]
 //! zoom.200 = Ctrl+K
@@ -102,7 +99,42 @@ impl Default for Workspace {
     }
 }
 
-/// The formats Cut and Copy write to the clipboard.
+/// The clipboard format the editor's Cut and Copy write, chosen in the settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClipboardFormat {
+    /// MathType's own stream, which pastes back into this editor losslessly.
+    #[default]
+    Mtef,
+    /// HTML wrapping MathML and OMML, for browsers and word processors.
+    Html,
+    /// LaTeX source as plain text.
+    Latex,
+    /// A PNG bitmap fallback.
+    Png,
+}
+
+impl ClipboardFormat {
+    /// Every format, in the order the settings file names them.
+    pub const ALL: [Self; 4] = [Self::Mtef, Self::Html, Self::Latex, Self::Png];
+
+    /// The name the settings file uses for this format.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Mtef => "mtef",
+            Self::Html => "html",
+            Self::Latex => "latex",
+            Self::Png => "png",
+        }
+    }
+
+    /// The format the settings file names with `key`.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|format| format.key() == key)
+    }
+}
+
+/// A set of formats a clipboard write carries. The editor writes the one chosen in the settings;
+/// the command line and the bridge write all of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipboardFormats {
     /// MathType's own stream, which pastes back into this editor losslessly.
@@ -115,14 +147,8 @@ pub struct ClipboardFormats {
     pub png: bool,
 }
 
-impl Default for ClipboardFormats {
-    fn default() -> Self {
-        Self::all()
-    }
-}
-
 impl ClipboardFormats {
-    /// Every format, the behaviour before the preference existed.
+    /// Every format, the behaviour of the command line and the bridge.
     pub const fn all() -> Self {
         Self {
             mtef: true,
@@ -132,9 +158,14 @@ impl ClipboardFormats {
         }
     }
 
-    /// How many formats are selected.
-    pub const fn count(self) -> usize {
-        self.mtef as usize + self.html as usize + self.latex as usize + self.png as usize
+    /// The set holding just `format`.
+    pub const fn only(format: ClipboardFormat) -> Self {
+        Self {
+            mtef: matches!(format, ClipboardFormat::Mtef),
+            html: matches!(format, ClipboardFormat::Html),
+            latex: matches!(format, ClipboardFormat::Latex),
+            png: matches!(format, ClipboardFormat::Png),
+        }
     }
 }
 
@@ -144,7 +175,7 @@ impl ClipboardFormats {
 pub struct Settings {
     pub functions: Vec<String>,
     pub workspace: Workspace,
-    pub clipboard: ClipboardFormats,
+    pub clipboard: ClipboardFormat,
     pub shortcuts: Keymap,
 }
 
@@ -153,7 +184,7 @@ impl Default for Settings {
         Self {
             functions: factory_functions(),
             workspace: Workspace::default(),
-            clipboard: ClipboardFormats::default(),
+            clipboard: ClipboardFormat::default(),
             shortcuts: Keymap::factory(),
         }
     }
@@ -247,10 +278,7 @@ impl Settings {
             self.workspace.empty_slot_width
         ));
         out.push_str("\n[clipboard]\n");
-        out.push_str(&format!("mtef = {}\n", self.clipboard.mtef));
-        out.push_str(&format!("html = {}\n", self.clipboard.html));
-        out.push_str(&format!("latex = {}\n", self.clipboard.latex));
-        out.push_str(&format!("png = {}\n", self.clipboard.png));
+        out.push_str(&format!("format = {}\n", self.clipboard.key()));
         out.push_str("\n[shortcuts]\n");
         out.push_str(&self.shortcuts.to_text());
         out
@@ -276,6 +304,8 @@ fn parse_settings(text: &str) -> Result<Settings, SettingsError> {
     let mut section = Section::None;
     let mut seen = Vec::new();
     let mut shortcuts = Vec::new();
+    let mut clipboard_format = None;
+    let mut legacy_clipboard = [false; ClipboardFormat::ALL.len()];
     for (index, raw) in text.lines().enumerate() {
         let line = index + 1;
         let trimmed = raw.trim();
@@ -352,17 +382,32 @@ fn parse_settings(text: &str) -> Result<Settings, SettingsError> {
             }
             Section::Clipboard => {
                 let (key, value) = split_key(line, trimmed)?;
-                let selected = boolean(line, key, value)?;
                 match key {
-                    "mtef" => settings.clipboard.mtef = selected,
-                    "html" => settings.clipboard.html = selected,
-                    "latex" => settings.clipboard.latex = selected,
-                    "png" => settings.clipboard.png = selected,
+                    "format" => {
+                        clipboard_format = Some(ClipboardFormat::from_key(value).ok_or_else(
+                            || {
+                                error(
+                                    line,
+                                    format!(
+                                        "unknown clipboard format '{value}' (mtef, html, latex, png)"
+                                    ),
+                                )
+                            },
+                        )?);
+                    }
+                    "mtef" | "html" | "latex" | "png" => {
+                        let selected = boolean(line, key, value)?;
+                        let index = ClipboardFormat::ALL
+                            .iter()
+                            .position(|format| format.key() == key)
+                            .expect("the four legacy keys name the four formats");
+                        legacy_clipboard[index] = selected;
+                    }
                     other => {
                         return Err(error(
                             line,
                             format!(
-                                "unknown key '{other}' in section [clipboard] (mtef, html, latex, png)"
+                                "unknown key '{other}' in section [clipboard] (format, mtef, html, latex, png)"
                             ),
                         ));
                     }
@@ -372,9 +417,13 @@ fn parse_settings(text: &str) -> Result<Settings, SettingsError> {
     }
     settings.shortcuts =
         Keymap::from_overrides(&shortcuts).map_err(|(line, message)| error(line, message))?;
-    if settings.clipboard.count() == 0 {
-        return Err(error(0, "no clipboard format is selected".to_owned()));
-    }
+    settings.clipboard = clipboard_format.unwrap_or_else(|| {
+        legacy_clipboard
+            .iter()
+            .position(|selected| *selected)
+            .map(|index| ClipboardFormat::ALL[index])
+            .unwrap_or_default()
+    });
     Ok(settings)
 }
 
@@ -456,11 +505,11 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_hold_the_writer_s_function_names_and_all_clipboard_formats() {
+    fn the_defaults_hold_the_writer_s_function_names_and_the_mtef_clipboard_format() {
         let settings = Settings::default();
         assert!(settings.functions.iter().any(|name| name == "sin"));
         assert!(settings.functions.iter().any(|name| name == "tanh"));
-        assert_eq!(settings.clipboard, ClipboardFormats::all());
+        assert_eq!(settings.clipboard, ClipboardFormat::Mtef);
         assert_eq!(settings.workspace, Workspace::default());
     }
 
@@ -472,7 +521,7 @@ mod tests {
         };
         settings.workspace.background = [1, 2, 3];
         settings.workspace.empty_slot_width = 2.5;
-        settings.clipboard.png = false;
+        settings.clipboard = ClipboardFormat::Png;
         let text = settings.to_text();
         let back = parse_settings(&text).expect("the written form parses");
         assert_eq!(back, settings);
@@ -491,7 +540,7 @@ mod tests {
             functions: vec!["Pr".to_owned()],
             ..Settings::default()
         };
-        settings.clipboard.latex = false;
+        settings.clipboard = ClipboardFormat::Latex;
         settings.save(&path).expect("the settings save");
         assert_eq!(Settings::load(&path).expect("the settings load"), settings);
     }
@@ -533,11 +582,79 @@ mod tests {
     }
 
     #[test]
-    fn the_clipboard_needs_one_format() {
-        let error =
+    fn the_clipboard_format_round_trips() {
+        for format in ClipboardFormat::ALL {
+            let settings = Settings {
+                clipboard: format,
+                ..Settings::default()
+            };
+            let back = parse_settings(&settings.to_text()).expect("the written form parses");
+            assert_eq!(back.clipboard, format);
+        }
+    }
+
+    #[test]
+    fn a_legacy_clipboard_section_takes_the_first_selected_format() {
+        let settings =
+            parse_settings("[clipboard]\nmtef = false\nhtml = false\nlatex = true\npng = true\n")
+                .expect("the old four flags still parse");
+        assert_eq!(settings.clipboard, ClipboardFormat::Latex);
+
+        let settings =
             parse_settings("[clipboard]\nmtef = false\nhtml = false\nlatex = false\npng = false\n")
-                .expect_err("an empty clipboard is rejected");
-        assert!(error.message.contains("clipboard"), "{error}");
+                .expect("an empty old selection falls back to the default");
+        assert_eq!(settings.clipboard, ClipboardFormat::Mtef);
+    }
+
+    #[test]
+    fn a_format_key_wins_over_legacy_flags() {
+        let settings =
+            parse_settings("[clipboard]\nformat = png\nmtef = true\n").expect("both keys parse");
+        assert_eq!(settings.clipboard, ClipboardFormat::Png);
+    }
+
+    #[test]
+    fn the_writer_set_holds_only_the_chosen_format() {
+        for (format, expected) in [
+            (
+                ClipboardFormat::Mtef,
+                ClipboardFormats {
+                    mtef: true,
+                    html: false,
+                    latex: false,
+                    png: false,
+                },
+            ),
+            (
+                ClipboardFormat::Html,
+                ClipboardFormats {
+                    mtef: false,
+                    html: true,
+                    latex: false,
+                    png: false,
+                },
+            ),
+            (
+                ClipboardFormat::Latex,
+                ClipboardFormats {
+                    mtef: false,
+                    html: false,
+                    latex: true,
+                    png: false,
+                },
+            ),
+            (
+                ClipboardFormat::Png,
+                ClipboardFormats {
+                    mtef: false,
+                    html: false,
+                    latex: false,
+                    png: true,
+                },
+            ),
+        ] {
+            assert_eq!(ClipboardFormats::only(format), expected);
+        }
     }
 
     #[test]
