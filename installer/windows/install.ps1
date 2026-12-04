@@ -117,7 +117,7 @@ function Invoke-Step([string] $Description, [scriptblock] $Action) {
     try {
         & $Action
     } catch {
-        Write-Log "step failed: $Description: $($_.Exception.Message)"
+        Write-Log "step failed: ${Description}: $($_.Exception.Message)"
         throw
     }
 }
