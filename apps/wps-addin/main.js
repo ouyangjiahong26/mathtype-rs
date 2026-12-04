@@ -488,88 +488,111 @@ function requireSavedDocument(doc, action) {
   return false;
 }
 
+// A bookmark name unique in the open document: MathType's ZEqnNum prefix and a
+// six-digit number, the range its own objects use.
+function freshEquationBookmark(doc) {
+  for (var attempt = 0; attempt < 20; attempt++) {
+    var digits = String(100000 + Math.floor(Math.random() * 900000));
+    var name = 'ZEqnNum' + digits;
+    try {
+      if (doc.Bookmarks && typeof doc.Bookmarks.Exists === 'function' && doc.Bookmarks.Exists(name)) continue;
+    } catch (e) { /* no bookmark collection on this build */ }
+    return { name: name, id: parseInt(digits, 10) };
+  }
+  var fallback = Date.now() % 1000000;
+  return { name: 'ZEqnNum' + fallback, id: fallback };
+}
+
+// POST /snippet and answer with the one-paragraph docx bytes and the preview's
+// baseline in EMU.
+function bridgeSnippet(form, latex, bookmark, onDone) {
+  var query = '/snippet?latex=' + encodeURIComponent(latex) +
+    '&form=' + encodeURIComponent(form);
+  if (bookmark) {
+    query += '&bookmark=' + encodeURIComponent(bookmark.name) +
+      '&id=' + bookmark.id + '&number=1';
+  }
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', BRIDGE_BASE + query, true);
+  xhr.overrideMimeType('text/plain; charset=x-user-defined');
+  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
+  xhr.timeout = 60000;
+  bridgeArm(xhr, function (err, response) {
+    if (err) { onDone(err, null); return; }
+    var baseline = 0;
+    try {
+      baseline = parseInt(response.getResponseHeader('X-MathType-Baseline-EMU') || '0', 10) || 0;
+    } catch (e) { baseline = 0; }
+    onDone(null, { bytes: response.responseText, baseline: baseline });
+  });
+  xhr.send('');
+}
+
+// Import the snippet at the caret. The document stays open and unsaved edits stay
+// put. Numbered forms carry a fresh bookmark and a field; the host's field update
+// gives the equation its real sequence number.
+function insertSnippetEquation(form, latex, onDone) {
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  var numbered = form === 'numbered-left' || form === 'numbered-right';
+  var bookmark = numbered ? freshEquationBookmark(doc) : null;
+  bridgeSnippet(form, latex, bookmark, function (err, snippet) {
+    if (err) { onDone(err); return; }
+    var path = tempPath('.docx');
+    try {
+      writeBinaryFile(path, snippet.bytes);
+    } catch (e2) {
+      onDone(new Error('无法写入临时片段：' + (e2 && e2.message ? e2.message : e2)));
+      return;
+    }
+    try {
+      app.Selection.InsertFile(path);
+      if (numbered) {
+        // The snippet caches number 1; the host's own field engine knows the real
+        // sequence. Update just the new number's field first, so a long document does
+        // not pay for a whole-body field pass; fall back to the document on hosts that
+        // do not expose the bookmark range.
+        try {
+          app.ActiveDocument.Bookmarks.Item(bookmark.name).Range.Fields.Update();
+        } catch (e3) {
+          try { app.ActiveDocument.Fields.Update(); } catch (e4) { /* the label stays cached */ }
+        }
+      }
+      onDone(null);
+    } catch (e4) {
+      onDone(new Error('无法插入公式：' + (e4 && e4.message ? e4.message : e4)));
+    } finally {
+      removeTempFile(path);
+    }
+  });
+}
+
+// Insert one equation object in the requested form. The object is imported from a
+// one-paragraph docx at the caret, so the document is never closed and unsaved edits
+// are never discarded.
 function insertEquationObject(form) {
   if (inserting) return;
   if (activating) { alert('公式正在编辑器中编辑，请保存或取消后再插入。'); return; }
   var app = hostApp();
   var doc = app.ActiveDocument;
-  if (!doc || !doc.FullName || !doc.Path) {
-    alert('请先保存文档，再插入公式。');
+  if (!doc) return;
+  // The object is imported into the open document, so a binary .wps/.doc cannot keep
+  // it in a form the bridge reads back. An unsaved document may still be saved as .docx.
+  var path = '';
+  try { path = String(doc.Path || ''); } catch (e0) { path = ''; }
+  var name = '';
+  try { name = String(doc.FullName || ''); } catch (e1) { name = ''; }
+  if (path && !/\.docx$/i.test(name)) {
+    alert('进程内插入只支持 Word 文档（.docx）。请把文档另存为 .docx 后再插入。');
     return;
   }
-  // The bridge edits the file on disk and the insert closes the document first, so
-  // unsaved text cannot survive. Require a save instead of offering to drop it.
-  if (!requireSavedDocument(doc, '插入公式')) return;
-  // The caret must name a paragraph before the editor opens; it is read again after
-  // the session, when the file on disk and the caret agree.
-  if (!caretParagraphIndex(app)) {
-    alert('无法定位插入点，请将光标放在正文段落中再试。');
-    return;
-  }
-  // The editor runs in its own process while the WPS window stays editable. Record
-  // which document this command started on, so the return path refuses another one.
-  var session = {
-    fullPath: doc.FullName
-  };
   inserting = true;
   bridgeCompose(function (err, latex) {
     if (err) { inserting = false; alert(bridgeFailureMessage(err)); return; }
     if (isBlank(latex)) { inserting = false; return; } // empty session: nothing to insert
-    // Only the document this command started on may be closed and rewritten. The
-    // user may have switched documents while the editor was open.
-    var current = sameDocumentAsSession(app, session);
-    if (!current) {
+    insertSnippetEquation(form, latex, function (err2) {
       inserting = false;
-      alert(abandonedInsertionMessage('文档已切换，公式未插入。请回到原文档后重试。', latex));
-      return;
-    }
-    // Text typed during the session and not saved would be lost when the document is
-    // closed for the write. Keep it and ask for a save instead of discarding it.
-    var unsavedNow = false;
-    try { unsavedNow = current.Saved === false; } catch (e2) { unsavedNow = false; }
-    if (unsavedNow) {
-      inserting = false;
-      alert(abandonedInsertionMessage('公式未插入：文档在编辑公式期间有未保存的修改。请先保存文档，再重新插入。', latex));
-      return;
-    }
-    // Everything in memory is on disk, so the caret still names the paragraph the
-    // bridge will see.
-    var para = caretParagraphIndex(app);
-    if (!para) {
-      inserting = false;
-      alert(abandonedInsertionMessage('无法定位插入点，请将光标放在正文段落中再试。', latex));
-      return;
-    }
-    var fullPath = session.fullPath;
-    // The bridge replaces the file on disk. WPS keeps an open document locked on
-    // Windows, so close it first to release the lock, then reopen it once the
-    // write has finished or failed.
-    if (!closeDocumentForBridge(app, current)) {
-      inserting = false;
-      alert(abandonedInsertionMessage('无法关闭文档，公式未插入。请关闭文档后重试。', latex));
-      return;
-    }
-    bridgeRegister(fullPath, function (registerErr) {
-      if (registerErr) {
-        inserting = false;
-        var reopenedAfterRegister = reopenDocument(app, fullPath);
-        var failure = abandonedInsertionMessage(
-          '公式未插入。\n' + bridgeFailureMessage(registerErr), latex);
-        if (!reopenedAfterRegister) failure += '\n\n' + closedDocumentMessage(fullPath);
-        alert(failure);
-        return;
-      }
-      bridgeObjectize(fullPath, latex, form, para, function (err2) {
-        inserting = false;
-        var reopened = reopenDocument(app, fullPath);
-        if (err2) {
-          var failure = abandonedInsertionMessage('公式未插入。\n' + bridgeFailureMessage(err2), latex);
-          if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
-          alert(failure);
-          return;
-        }
-        if (!reopened) alert('公式已写入。' + closedDocumentMessage(fullPath));
-      });
+      if (err2) alert(abandonedInsertionMessage('公式未插入。\n' + err2.message, latex));
     });
   });
 }

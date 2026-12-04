@@ -941,28 +941,46 @@ pub(crate) fn object(request: Request) -> Reply {
     )
 }
 
-/// POST /snippet?latex=<latex>[&form=inline|display] — a one-paragraph docx holding the equation
-/// as an embedded `Equation.DSMT4` object.
+/// POST /snippet?latex=<latex>[&form=inline|display|numbered-left|numbered-right]
 ///
-/// LibreOffice refuses unknown-CLSID objects through the UNO creator but places them fine
-/// through its own docx importer, so the add-in inserts this snippet with
-/// `insertDocumentFromURL` (ADR 0005). The snippet is a whole docx container so the importer's
-/// object path (compound file, preview, content types, relationships) runs exactly as it does
-/// for a Word document.
+/// A one-paragraph docx holding the equation as an embedded `Equation.DSMT4` object, used by a
+/// host that can import a whole document at the caret. LibreOffice's importer refuses
+/// unknown-CLSID objects through the UNO creator but places them fine through its docx importer
+/// (ADR 0005), and WPS's `Selection.InsertFile` does the same.
 ///
-/// Writer's importer ignores `w:position` on an object run, so the lowering an inline equation
-/// needs cannot travel inside the docx. The `X-MathType-Baseline-EMU` response header carries
-/// it instead: the distance in EMU from the preview's bottom edge up to the equation's baseline,
-/// which the add-in applies to the object after the import. A `form=display` snippet is centred
-/// by its box and reports 0.
+/// `form=display` centres the paragraph. The numbered forms carry the center and side tab stops,
+/// a leading tab, the object and a field with `bookmark`, so the host can number the equation
+/// and cross-reference it without a file-level rewrite. The response header
+/// `X-MathType-Baseline-EMU` carries the distance from the preview's bottom edge up to the
+/// equation's baseline for hosts that drop `w:position` on an imported object run. WPS honours
+/// `w:position`, so the object run also carries the lowering.
 pub(crate) fn snippet(request: Request) -> Reply {
     let Some(latex) = request.param("latex") else {
         return Reply::text(400, "missing ?latex=");
     };
     let form = request.param("form").unwrap_or_else(|| "inline".to_owned());
-    if form != "inline" && form != "display" {
-        return Reply::text(400, "?form= must be inline or display");
+    let numbered = form == "numbered-left" || form == "numbered-right";
+    if form != "inline" && form != "display" && !numbered {
+        return Reply::text(
+            400,
+            "?form= must be inline, display, numbered-left or numbered-right",
+        );
     }
+    let bookmark = request
+        .param("bookmark")
+        .unwrap_or_else(|| "ZEqnNum100000".to_owned());
+    let id = request
+        .param("id")
+        .and_then(|value| value.parse::<i32>().ok())
+        .unwrap_or(1000);
+    let number = request
+        .param("number")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(1);
+    let number_style = request
+        .param("style")
+        .and_then(|name| mt_numbering::NumberStyle::parse(&name))
+        .unwrap_or(mt_numbering::NumberStyle::Plain);
     let math = match mt_tex::parse(&latex) {
         Ok(math) => math,
         Err(error) => {
@@ -994,10 +1012,10 @@ pub(crate) fn snippet(request: Request) -> Reply {
         return Reply::text(500, "the preview is not a PNG");
     };
     let to_emu = |pixels: u32| ((pixels as f64 / 3.0) * 12700.0).round() as u32;
-    let baseline_emu = if form == "inline" {
-        (baseline_pt * 12700.0).round() as u32
-    } else {
+    let baseline_emu = if form == "display" {
         0
+    } else {
+        (baseline_pt * 12700.0).round() as u32
     };
     let preview = mt_docx::ImageData {
         bytes: picture,
@@ -1005,10 +1023,8 @@ pub(crate) fn snippet(request: Request) -> Reply {
         content_type: "image/png".to_owned(),
         name: "equation.png".to_owned(),
         extent_emu: (to_emu(pixel_width), to_emu(pixel_height)),
-        // Writer drops this lowering from an object run, so it travels in the header below
-        // and the add-in applies it to the object after the import. Word paths never see this
-        // snippet; their baseline comes from the batch renderer's own measurement.
-        baseline_emu: 0,
+        // WPS honours this; Writer drops it and reads the header instead.
+        baseline_emu,
     };
     let runs = match document.new_equation_object_runs(
         &math,
@@ -1021,9 +1037,52 @@ pub(crate) fn snippet(request: Request) -> Reply {
             return Reply::text(500, &format!("building the object failed: {error}"));
         }
     };
-    // The blank document has exactly one (empty) paragraph; the object's runs go at its end.
+    let tab_run = "<w:r xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:tab/></w:r>";
+    let (properties, body) = if form == "display" {
+        ("<w:jc w:val=\"center\"/>".to_owned(), runs)
+    } else if numbered {
+        let side = if form == "numbered-left" {
+            mt_numbering::Side::Left
+        } else {
+            mt_numbering::Side::Right
+        };
+        let field = mt_numbering::bookmarked_numbering_field_runs_at(
+            number_style,
+            1,
+            1,
+            number,
+            &bookmark,
+            id,
+        );
+        if form == "numbered-right" {
+            (
+                mt_numbering::tabs_runs(side),
+                format!("{tab_run}{runs}{tab_run}{field}"),
+            )
+        } else {
+            (
+                mt_numbering::tabs_runs(side),
+                format!("{field}{tab_run}{runs}"),
+            )
+        }
+    } else {
+        (String::new(), runs)
+    };
+    // The blank document has exactly one (empty) paragraph.
     let block = document.blocks().len().saturating_sub(1);
-    if let Err(error) = document.insert_fragment(mt_docx::Position::ParagraphEnd { block }, &runs) {
+    if !properties.is_empty() {
+        let paragraph_properties = format!("<w:pPr>{properties}</w:pPr>");
+        if let Err(error) = document.insert_fragment(
+            mt_docx::Position::ParagraphPropertiesStart { block },
+            &paragraph_properties,
+        ) {
+            return Reply::text(
+                500,
+                &format!("placing the paragraph format failed: {error}"),
+            );
+        }
+    }
+    if let Err(error) = document.insert_fragment(mt_docx::Position::ParagraphEnd { block }, &body) {
         return Reply::text(500, &format!("placing the object failed: {error}"));
     }
     let docx = match document.into_bytes() {

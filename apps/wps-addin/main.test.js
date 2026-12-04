@@ -76,6 +76,10 @@ function makeHost() {
     files: { 'C:\\docs\\locked.docx': 'ORIGINAL' },
     writes: [],
     removed: [],
+    inserted: [],
+    fieldsUpdated: 0,
+    insertFails: false,
+    fieldsUpdateFails: false,
     writeFails: null,
     selected: 0,
   };
@@ -105,6 +109,12 @@ function makeHost() {
       Count: 1,
       Item() {
         return equationShape;
+      },
+    },
+    Fields: {
+      Update() {
+        state.fieldsUpdated += 1;
+        if (state.fieldsUpdateFails) throw new Error('field update refused');
       },
     },
     Close() {
@@ -155,6 +165,10 @@ function makeHost() {
         Item() {
           return equationShape;
         },
+      },
+      InsertFile(path) {
+        if (state.insertFails) throw new Error('import refused');
+        state.inserted.push({ path, data: state.files[path], closed: state.closed });
       },
     },
     Documents: {
@@ -245,327 +259,157 @@ function load(host, respond, sourceOverride) {
   return context;
 }
 
-function fileWritesAreLocked(host, answer) {
+function insertResponder(host, options) {
+  const settings = options || {};
   return (url) => {
-    if (url.indexOf('/objectize') >= 0) {
-      host.state.objectizeSawClosed = host.state.closed;
-      return answer;
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) {
+      if (settings.composeNetwork) return { network: true };
+      const latex = settings.latex === undefined ? 'x+1' : settings.latex;
+      return { status: 200, body: JSON.stringify({ latex }) };
     }
-    return { status: 200, body: '{"latex":"x+1"}' };
+    if (url.indexOf('/snippet') >= 0) {
+      if (settings.snippetStatus) return { status: settings.snippetStatus, body: 'refused' };
+      return { status: 200, body: settings.snippet || 'SNIPPET' };
+    }
+    return { status: 200, body: '{"ok":true}' };
   };
 }
 
-test('closes the document before the bridge rewrites it, then reopens it', async () => {
+test('inserts through a snippet while the document stays open and unsaved', async () => {
   const host = makeHost();
-  const context = load(host, fileWritesAreLocked(host, { status: 200, body: '{"ok":true}' }));
+  host.app.ActiveDocument.Saved = false;
+  const context = load(host, insertResponder(host, {}));
   context.insertEquationObject('inline');
-  await new Promise((resolve) => setImmediate(resolve));
-  await new Promise((resolve) => setImmediate(resolve));
-  await new Promise((resolve) => setImmediate(resolve));
+  await flush();
 
-  assert.strictEqual(host.state.objectizeSawClosed, true, 'the document is still open during /objectize');
-  assert.strictEqual(host.state.reopened, 1, 'the document is reopened');
-  assert.strictEqual(host.state.openedPath, 'C:\\docs\\locked.docx');
+  assert.strictEqual(host.state.closed, false, 'the document is never closed');
+  assert.strictEqual(host.state.reopened, 0, 'the document is never reopened');
+  assert.strictEqual(host.state.inserted.length, 1, 'the snippet is imported');
+  assert.strictEqual(host.state.inserted[0].data, 'SNIPPET');
+  assert.strictEqual(host.state.inserted[0].closed, false);
+  assert.strictEqual(host.state.fieldsUpdated, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+  assert.ok(
+    host.state.requests.some((url) => /\/snippet\?latex=x%2B1&form=inline/.test(url)),
+    'the inline snippet is requested'
+  );
+  assert.ok(
+    !host.state.requests.some((url) => url.indexOf('/objectize') >= 0),
+    'the file-level insert is gone'
+  );
+  assert.strictEqual(host.state.removed.length, 1, 'the temp snippet is removed');
+});
+
+test('sends the display form to the snippet endpoint', async () => {
+  const host = makeHost();
+  const context = load(host, insertResponder(host, {}));
+  context.insertEquationObject('display');
+  await flush();
+
+  assert.strictEqual(host.state.inserted.length, 1);
+  assert.ok(host.state.requests.some((url) => /form=display/.test(url)));
+  assert.strictEqual(host.state.closed, false);
+});
+
+test('gives a numbered snippet a fresh bookmark and updates fields', async () => {
+  const host = makeHost();
+  const context = load(host, insertResponder(host, {}));
+  context.insertEquationObject('numbered-right');
+  await flush();
+
+  assert.strictEqual(host.state.inserted.length, 1);
+  const request = host.state.requests.find((url) => url.indexOf('/snippet') >= 0);
+  assert.match(request, /form=numbered-right/);
+  assert.match(request, /&bookmark=ZEqnNum\d{6}&/);
+  assert.match(request, /&id=\d+&number=1/);
+  assert.strictEqual(host.state.fieldsUpdated, 1, 'the host renumbers the field');
+  assert.strictEqual(host.state.closed, false);
+});
+
+test('imports into an unsaved document that has no path', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Path = '';
+  host.app.ActiveDocument.FullName = '文档1';
+  const context = load(host, insertResponder(host, {}));
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.inserted.length, 1);
   assert.deepStrictEqual(host.state.alerts, []);
 });
 
-test('reopens the document and reports a server error when the bridge returns 500', async () => {
+test('refuses a binary wps document before opening the editor', async () => {
   const host = makeHost();
-  const context = load(
-    host,
-    fileWritesAreLocked(host, { status: 500, body: 'cannot write: os error 32' })
-  );
-  context.insertEquationObject('inline');
-  for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve));
-
-  assert.strictEqual(host.state.reopened, 1, 'the document is reopened after a failed write');
-  assert.strictEqual(host.state.alerts.length, 1);
-  assert.match(host.state.alerts[0], /服务器错误/);
-  assert.match(host.state.alerts[0], /os error 32/);
-  assert.doesNotMatch(host.state.alerts[0], /无法连接本地转换服务/);
-  const kept = host.state.writes.filter((write) => /\.tex$/.test(write.path));
-  assert.strictEqual(kept.length, 1, 'the failed insert keeps the composed LaTeX');
-  assert.strictEqual(kept[0].data, 'x+1');
-  assert.ok(host.state.alerts[0].includes(kept[0].path));
-});
-
-test('reports an unreachable bridge when the request never gets a status', async () => {
-  const host = makeHost();
-  const context = load(host, fileWritesAreLocked(host, { network: true }));
-  context.insertEquationObject('inline');
-  for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve));
-
-  assert.strictEqual(host.state.reopened, 1, 'the document is reopened after a failed write');
-  assert.strictEqual(host.state.alerts.length, 1);
-  assert.match(host.state.alerts[0], /无法连接本地转换服务/);
-  assert.match(host.state.alerts[0], /mathtype-rs --serve 0/);
-});
-
-// The install scripts swap the quoted placeholder for the platform they install
-// on. Replacing the quoted form is the contract the scripts rely on, so the test
-// does the same replacement.
-function installedFor(platform) {
-  const placeholder = "'__MATHTYPE_RS_BRIDGE_PLATFORM__'";
-  assert.strictEqual(source.split(placeholder).length - 1, 1, 'main.js carries exactly one bridge platform placeholder');
-  return source.replace(placeholder, "'" + platform + "'");
-}
-
-function unreachableMessage(context) {
-  return context.bridgeUnreachableMessage('网络错误');
-}
-
-test('an unstamped source copy explains how the bridge starts on both platforms', () => {
-  const host = makeHost();
-  const context = load(host, () => ({ network: true }));
-  const message = unreachableMessage(context);
-
-  assert.match(message, /HKCU/);
-  assert.match(message, /MathTypeRsBridge/);
-  assert.match(message, /mathtype-rs-bridge\.service/);
-  assert.match(message, /mathtype-rs --serve 0/);
-  assert.match(message, /详细信息：网络错误/);
-});
-
-test('a Windows install names its Run entry and how to query it', () => {
-  const host = makeHost();
-  const context = load(host, () => ({ network: true }), installedFor('windows'));
-  const message = unreachableMessage(context);
-
-  assert.match(message, /HKCU 的 Run 键 MathTypeRsBridge/);
-  assert.match(message, /Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' MathTypeRsBridge/);
-  assert.match(message, /mathtype-rs --serve 0/);
-  assert.doesNotMatch(message, /systemctl/);
-});
-
-test('a Linux install names its systemd unit and how to check it', () => {
-  const host = makeHost();
-  const context = load(host, () => ({ network: true }), installedFor('linux'));
-  const message = unreachableMessage(context);
-
-  assert.match(message, /systemd 用户单元 mathtype-rs-bridge\.service/);
-  assert.match(message, /systemctl --user status mathtype-rs-bridge/);
-  assert.match(message, /mathtype-rs --serve 0/);
-  assert.doesNotMatch(message, /MathTypeRsBridge/);
-});
-
-test('tells the user which file to open when the document cannot be reopened after a failure', async () => {
-  const host = makeHost();
-  host.app.Documents.Open = () => {
-    throw new Error('cannot reopen');
-  };
-  const context = load(
-    host,
-    fileWritesAreLocked(host, { status: 500, body: 'cannot write: os error 32' })
-  );
-  context.insertEquationObject('inline');
-  for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve));
-
-  assert.strictEqual(host.state.reopened, 0);
-  assert.strictEqual(host.state.alerts.length, 1);
-  assert.match(host.state.alerts[0], /os error 32/);
-  assert.match(host.state.alerts[0], /C:\\docs\\locked\.docx/);
-  assert.match(host.state.alerts[0], /手动打开/);
-});
-
-test('blocks the editor and names the save and docx paths when the document is unsaved', async () => {
-  const host = makeHost();
-  host.app.ActiveDocument.Saved = false;
-  let requests = 0;
-  const context = load(host, () => {
-    requests += 1;
-    return { status: 200, body: '{"latex":"x+1"}' };
-  });
+  host.app.ActiveDocument.FullName = 'C:\\docs\\notes.wps';
+  const context = load(host, insertResponder(host, {}));
   context.insertEquationObject('inline');
   await flush();
 
-  assert.strictEqual(requests, 0, 'no bridge request was sent');
-  assert.strictEqual(host.state.closed, false, 'the document was never closed');
-  assert.match(host.state.alerts[0], /保存/);
+  assert.strictEqual(host.state.requests.length, 0);
+  assert.strictEqual(host.state.inserted.length, 0);
   assert.match(host.state.alerts[0], /\.docx/);
 });
 
-test('leaves the document open when the compose request fails', async () => {
+test('a cancelled session inserts nothing', async () => {
   const host = makeHost();
-  const context = load(host, (url) => {
-    if (url.indexOf('/compose') >= 0) return { status: 503, body: 'editor unavailable' };
-    return { status: 200, body: '{"latex":"x+1"}' };
-  });
+  const context = load(host, insertResponder(host, { latex: '' }));
   context.insertEquationObject('inline');
-  for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve));
+  await flush();
 
-  assert.strictEqual(host.state.closed, false, 'the document was never closed');
+  assert.strictEqual(host.state.inserted.length, 0);
+  assert.ok(!host.state.requests.some((url) => url.indexOf('/snippet') >= 0));
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('a refused snippet keeps the composed LaTeX', async () => {
+  const host = makeHost();
+  const context = load(host, insertResponder(host, { snippetStatus: 500 }));
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.inserted.length, 0);
+  assert.strictEqual(host.state.closed, false);
+  assert.match(host.state.alerts[0], /公式未插入/);
+  assert.match(host.state.alerts[0], /mathtype-rs-\d+\.tex/);
+});
+
+test('an import failure keeps the composed LaTeX and removes the snippet', async () => {
+  const host = makeHost();
+  host.state.insertFails = true;
+  const context = load(host, insertResponder(host, {}));
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.inserted.length, 0);
+  assert.strictEqual(host.state.closed, false);
+  assert.match(host.state.alerts[0], /无法插入公式/);
+  assert.match(host.state.alerts[0], /mathtype-rs-\d+\.tex/);
+  assert.strictEqual(host.state.removed.length, 1, 'the snippet is removed in finally');
+});
+
+test('an unreachable bridge is reported before any snippet request', async () => {
+  const host = makeHost();
+  const context = load(host, insertResponder(host, { composeNetwork: true }));
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.inserted.length, 0);
   assert.strictEqual(host.state.alerts.length, 1);
-  assert.match(host.state.alerts[0], /服务器错误/);
-  assert.match(host.state.alerts[0], /editor unavailable/);
+  assert.ok(!host.state.requests.some((url) => url.indexOf('/snippet') >= 0));
 });
 
-test('refuses to insert without a paragraph before opening the editor', async () => {
+test('a field update refusal still leaves the imported equation', async () => {
   const host = makeHost();
-  host.app.Selection.Paragraphs.Item = () => ({ Range: { Start: 42 } });
-  let requests = 0;
-  const context = load(host, () => {
-    requests += 1;
-    return { status: 200, body: '{"latex":"x+1"}' };
-  });
-  context.insertEquationObject('inline');
+  host.state.fieldsUpdateFails = true;
+  const context = load(host, insertResponder(host, {}));
+  context.insertEquationObject('numbered-left');
   await flush();
 
-  assert.strictEqual(requests, 0, 'no bridge request was sent');
-  assert.strictEqual(host.state.closed, false, 'the document was never closed');
-  assert.strictEqual(host.state.alerts.length, 1);
-  assert.match(host.state.alerts[0], /无法定位插入点/);
+  assert.strictEqual(host.state.inserted.length, 1);
+  assert.deepStrictEqual(host.state.alerts, []);
+  assert.strictEqual(host.state.closed, false);
 });
-
-test('aborts and keeps the equation when the document becomes unsaved during the editor session', async () => {
-  const host = makeHost();
-  let objectized = 0;
-  const context = load(host, (url) => {
-    if (url.indexOf('/compose') >= 0) {
-      host.app.ActiveDocument.Saved = false;
-      return { status: 200, body: '{"latex":"x+1"}' };
-    }
-    if (url.indexOf('/objectize') >= 0) objectized += 1;
-    return { status: 200, body: '{"ok":true}' };
-  });
-  context.insertEquationObject('inline');
-  await flush();
-
-  assert.strictEqual(objectized, 0, 'nothing is inserted');
-  assert.strictEqual(host.state.closed, false, 'the document stays open');
-  assert.strictEqual(host.app.ActiveDocument.Saved, false, 'the edit is not marked saved');
-  assert.strictEqual(host.state.confirmed, 0, 'no discard is offered');
-  const kept = host.state.writes.filter((write) => /\.tex$/.test(write.path));
-  assert.strictEqual(kept.length, 1, 'the composed LaTeX goes to a temp file');
-  assert.strictEqual(kept[0].data, 'x+1');
-  assert.match(host.state.alerts[0], /保存/);
-  assert.ok(host.state.alerts[0].includes(kept[0].path));
-});
-
-test('keeps the document open and keeps the equation when another document is active after the session', async () => {
-  const host = makeHost();
-  host.app.ActiveDocument.Saved = true;
-  let objectized = 0;
-  const context = load(host, (url) => {
-    if (url.indexOf('/compose') >= 0) {
-      host.app.ActiveDocument = {
-        FullName: 'C:\\docs\\other.docx',
-        Path: 'C:\\docs',
-        Saved: true,
-        Close() {
-          host.state.closed = true;
-        },
-      };
-      return { status: 200, body: '{"latex":"x+1"}' };
-    }
-    if (url.indexOf('/objectize') >= 0) objectized += 1;
-    return { status: 200, body: '{"ok":true}' };
-  });
-  context.insertEquationObject('inline');
-  await flush();
-
-  assert.strictEqual(objectized, 0, 'nothing is inserted');
-  assert.strictEqual(host.state.closed, false, 'no document is closed');
-  assert.strictEqual(host.state.files['C:\\docs\\locked.docx'], 'ORIGINAL');
-  assert.match(host.state.alerts[0], /文档已切换/);
-  const kept = host.state.writes.filter((write) => /\.tex$/.test(write.path));
-  assert.strictEqual(kept.length, 1);
-  assert.strictEqual(kept[0].data, 'x+1');
-  assert.ok(host.state.alerts[0].includes(kept[0].path));
-});
-
-test('keeps non-ASCII LaTeX as UTF-8 when the insertion is abandoned', async () => {
-  const host = makeHost();
-  host.app.ActiveDocument.Saved = true;
-  const latex = '\\text{中}';
-  const context = load(host, (url) => {
-    if (url.indexOf('/compose') >= 0) {
-      host.app.ActiveDocument = {
-        FullName: 'C:\\docs\\other.docx',
-        Path: 'C:\\docs',
-        Saved: true,
-        Close() {
-          host.state.closed = true;
-        },
-      };
-      return { status: 200, body: JSON.stringify({ latex }) };
-    }
-    return { status: 200, body: '{"ok":true}' };
-  });
-  context.insertEquationObject('inline');
-  await flush();
-
-  const kept = host.state.writes.filter((write) => /\.tex$/.test(write.path));
-  assert.strictEqual(kept.length, 1);
-  assert.strictEqual(kept[0].data, Buffer.from(latex, 'utf8').toString('latin1'));
-});
-
-test('does not ask about edits saved during the editor session', async () => {
-  const host = makeHost();
-  host.app.ActiveDocument.Saved = true;
-  let objectizeUrl = null;
-  let sawClosed = null;
-  const context = load(host, (url) => {
-    if (url.indexOf('/compose') >= 0) {
-      host.state.files['C:\\docs\\locked.docx'] = 'SAVED-EDIT';
-      return { status: 200, body: '{"latex":"x+1"}' };
-    }
-    if (url.indexOf('/objectize') >= 0) {
-      objectizeUrl = url;
-      sawClosed = host.state.closed;
-    }
-    return { status: 200, body: '{"ok":true}' };
-  });
-  context.insertEquationObject('inline');
-  await flush();
-
-  assert.strictEqual(host.state.confirmed, 0, 'a saved edit is not discarded by the insert');
-  assert.strictEqual(sawClosed, true, 'the document is closed for the write');
-  assert.match(objectizeUrl, /path=C%3A%5Cdocs%5Clocked\.docx/);
-  assert.strictEqual(host.state.reopened, 1);
-});
-
-test('closes the current document wrapper and recomputes the paragraph after the session', async () => {
-  const host = makeHost();
-  host.app.ActiveDocument.Saved = true;
-  let closedCurrent = 0;
-  let objectizeUrl = null;
-  const context = load(host, (url) => {
-    if (url.indexOf('/compose') >= 0) {
-      host.state.paragraphs.push({ Range: { Start: 10 } });
-      host.app.Selection.Paragraphs.Item = () => ({ Range: { Start: 10 } });
-      host.app.ActiveDocument = {
-        FullName: 'C:\\docs\\locked.docx',
-        Path: 'C:\\docs',
-        Saved: true,
-        Paragraphs: {
-          get Count() {
-            return host.state.paragraphs.length;
-          },
-          Item(index) {
-            return host.state.paragraphs[index - 1];
-          },
-        },
-        Close() {
-          closedCurrent += 1;
-          host.state.closed = true;
-        },
-      };
-      return { status: 200, body: '{"latex":"x+1"}' };
-    }
-    if (url.indexOf('/objectize') >= 0) objectizeUrl = url;
-    return { status: 200, body: '{"ok":true}' };
-  });
-  context.insertEquationObject('inline');
-  await flush();
-
-  assert.strictEqual(closedCurrent, 1, 'the wrapper active after the session is closed');
-  assert.match(objectizeUrl, /[?&]para=2(&|$)/, 'the paragraph is taken from the document as it is now');
-  assert.strictEqual(host.state.reopened, 1);
-});
-
-// The break commands write the reset paragraph at the file level, like the insert
-// commands: the host cannot keep a paragraph the add-in typed once the next bridge
-// write closes the document, so the bridge writes it and the document is reopened.
 
 function recordRequests(host) {
   return (url) => {
