@@ -60,27 +60,33 @@ Linux 上的加载项由两个 systemd 用户单元拉起转换桥与加载项�
 
 ### 从源码构建完整预览
 
-默认构建不带 MathType 的 Euclid 字母面，预览会回退到 Latin Modern Math，花体与双线体与 MathType 有差异。字体不随仓库分发，要从源码得到与发布包一致的预览，本机需要已有 MathType 安装，把五个文件复制到被忽略的目录后开启特性：
+默认构建不带 MathType 的 Euclid 字母面，预览会回退到 Latin Modern Math，花体与双线体与 MathType 有差异。字体不随仓库分发，需要本机已有 MathType 安装。一条命令把五个文件取到被忽略的构建目录：
 
 ```bash
-mkdir -p crates/mt-render/assets/fonts/mathtype
-src="${MATHTYPE_FONTS:-/c/Program Files (x86)/MathType/Fonts/TrueType}"
-cp "$src"/eumat1.ttf "$src"/eumat1b.ttf "$src"/eumat2.ttf "$src"/eufrak.ttf "$src"/eufrakb.ttf \
-  crates/mt-render/assets/fonts/mathtype/
+tools/fetch-fonts.sh
 cargo build --release -p mathtype-rs --features euclid-fonts
 target/release/mathtype-rs --font-report
 ```
 
-Windows PowerShell 里对应的复制步骤：
+Windows：
 
 ```powershell
-$src = "${env:ProgramFiles(x86)}\MathType\Fonts\TrueType"
-Copy-Item "$src\eumat1.ttf","$src\eumat1b.ttf","$src\eumat2.ttf","$src\eufrak.ttf","$src\eufrakb.ttf" crates\mt-render\assets\fonts\mathtype\
+powershell -ExecutionPolicy Bypass -File tools\fetch-fonts.ps1
+cargo build --release -p mathtype-rs --features euclid-fonts
+target\release\mathtype-rs.exe --font-report
 ```
 
-`--font-report` 里五个字母面应显示 `source: embedded in the executable`。字体目录在 `.gitignore` 里，不会被误提交。64 位 MathType 的字体可能在 `C:\Program Files\MathType\Fonts\TrueType`。
+脚本在常见安装位置找 MathType，复制 `eumat1`、`eumat1b`、`eumat2`、`eufrak`、`eufrakb` 五个文件，并按 SHA-256 核对版本。找不到时打印安装指引。字体装在别处时用 `MATHTYPE_RS_FONT_DIR` 指定目录：
 
-没有 MathType 的用户可以先装官方试用版。按 EULA 2.4，试用到期后字体仍保留在本机，复制后再构建。构建出的二进制携带字体，对外分发时按 EULA 2.4.2 处理，不得单独再分发字体文件。
+```bash
+MATHTYPE_RS_FONT_DIR="/path/to/MathType/Fonts/TrueType" tools/fetch-fonts.sh
+```
+
+没有 MathType 的机器可以装官方试用版：
+
+<https://www.mathtype.com/download/>
+
+按 EULA 2.4，试用到期后字体仍保留在本机，装完再运行脚本即可。`--font-report` 里五个字母面应显示 `source: embedded in the executable`。字体目录在 `.gitignore` 里，不会被提交。构建产物携带字体，对外分发时按 EULA 2.4.2 处理，不得单独再分发字体文件。
 
 三个加载项也可以从源码构建：Word 加载项与对象服务器要在 Windows 上编译，WPS 加载项是 `apps/wps-addin` 的脚本与功能区文件，LibreOffice 扩展用 `python3 apps/libreoffice-addin/build_oxt.py` 打包。把编辑器与三类加载项合成一个安装包的方案见 issue #73。
 
