@@ -1,0 +1,222 @@
+# GitHub Actions：格式、lint、测试与发布。
+#
+# Linux 作业跑在 GitHub 托管的 ubuntu-24.04，Windows 作业跑在 windows-latest。
+# 测试用到的 soffice 与 python3-uno 由各作业现装，版本跟随 Ubuntu 24.04 的 LibreOffice。
+# 发布构建的 Linux 包在 Debian 12 容器里编译，产物 glibc 下限 2.35。
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-clippy-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-clippy-
+      - run: bash ci/clean-workspace-target.sh
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+      - name: 安装 LibreOffice
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libreoffice-writer libreoffice-draw libreoffice-math
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-test-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-test-
+      - run: bash ci/clean-workspace-target.sh
+      - run: cargo test --workspace --no-fail-fast
+
+  test-addin-python:
+    name: test-addin-python
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+      - name: 安装 LibreOffice 与 UNO
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libreoffice-writer libreoffice-draw libreoffice-math \
+            python3-uno libreoffice-script-provider-python
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-addin-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-addin-
+      - run: bash ci/clean-workspace-target.sh
+      - run: cargo build -p mathtype-rs --bin mathtype-rs
+      - run: |
+          PYTHONPATH=apps/libreoffice-addin/extension/pythonpath \
+            python3 -m unittest discover -s apps/libreoffice-addin/tests -p "test_*.py"
+
+  check-windows:
+    name: check-windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/check-windows.ps1
+
+  validate-release:
+    name: validate-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: TAG="${{ github.ref_name }}" bash ci/release/validate.sh
+
+  build-linux:
+    name: build-linux
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    env:
+      # 五个 Euclid 字母面打包成 zip 的 base64。未配置时按无内嵌字体构建。
+      FONTS_B64: ${{ secrets.MATHTYPE_FONTS_ZIP_B64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 准备内嵌字体
+        run: |
+          if [ -z "${FONTS_B64:-}" ]; then
+            echo "未配置 MATHTYPE_FONTS_ZIP_B64，按无内嵌字体构建"
+            exit 0
+          fi
+          mkdir -p crates/mt-render/assets/fonts/mathtype
+          printf '%s' "$FONTS_B64" | base64 -d > "$RUNNER_TEMP/fonts.zip"
+          unzip -o "$RUNNER_TEMP/fonts.zip" -d crates/mt-render/assets/fonts/mathtype
+      - name: 在 Debian 12 容器里构建
+        run: |
+          docker run --rm \
+            -v "$PWD:/work" -w /work \
+            rust:1.99.1-bookworm \
+            bash -c "apt-get update && apt-get install -y --no-install-recommends binutils && bash ci/clean-workspace-target.sh && bash ci/release/package-linux.sh && chown -R $(id -u):$(id -g) /work"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: release-out/*.tar.gz
+          if-no-files-found: error
+
+  build-windows:
+    name: build-windows
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'pull_request'
+    runs-on: windows-latest
+    env:
+      # 五个 Euclid 字母面打包成 zip 的 base64。未配置时按无内嵌字体构建。
+      FONTS_B64: ${{ secrets.MATHTYPE_FONTS_ZIP_B64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+      - name: 准备内嵌字体
+        shell: pwsh
+        run: |
+          if (-not $env:FONTS_B64) {
+            Write-Host '未配置 MATHTYPE_FONTS_ZIP_B64，按无内嵌字体构建'
+            exit 0
+          }
+          New-Item -ItemType Directory -Force crates/mt-render/assets/fonts/mathtype | Out-Null
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\fonts.zip", [Convert]::FromBase64String($env:FONTS_B64))
+          Expand-Archive -Force "$env:RUNNER_TEMP\fonts.zip" -DestinationPath crates/mt-render/assets/fonts/mathtype
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/release/package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: release-out/*.zip
+          if-no-files-found: error
+
+  release:
+    name: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - validate-release
+      - fmt
+      - clippy
+      - test
+      - test-addin-python
+      - check-windows
+      - build-linux
+      - build-windows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-out
+          merge-multiple: true
+      - run: bash ci/release/publish.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

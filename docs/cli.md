@@ -105,7 +105,7 @@ mathtype-rs format-equations doc.docx --preset 紧凑 --out out.docx --json
 
 ## LaTeX 到 docx
 
-完整教程见 <https://mathtype-rs-ffc9f2.pages.jihulab.net>，源文件是 [tutorial/latex-to-docx.html](tutorial/latex-to-docx.html)。站点访问级别为 private，打开需要登录有仓库权限的极狐账号。教程讲四个阶段的分工、产物结构、字体来源与当前边界，参数与预设键仍以本节为准。
+完整教程见 [tutorial/latex-to-docx.html](tutorial/latex-to-docx.html)，部署在 <https://ouyangjiahong26.github.io/mathtype-rs/>。教程讲四个阶段的分工、产物结构、字体来源与当前边界，参数与预设键仍以本节为准。
 
 ```bash
 mathtype-rs docx main.tex -o out.docx --preset school-thesis \

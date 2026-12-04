@@ -33,3 +33,7 @@ ctrlc = "3"
 [dev-dependencies]
 zip = { version = "9.0", default-features = false, features = ["deflate"] }
 cfb = "0.15"
+
+[features]
+# 传递给 mt-render，发布构建在放入字体的机器上开启。
+euclid-fonts = ["mt-render/euclid-fonts"]

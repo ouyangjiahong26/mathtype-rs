@@ -50,7 +50,16 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 # 静态链接 MSVC 运行库，压缩包不依赖目标机另装 VC++ 运行库。
 $env:RUSTFLAGS = '-C target-feature=+crt-static'
 
-cargo build --release --locked -p mathtype-rs --bin mathtype-rs
+# 放入五个 Euclid 字母面时把字体编进可执行文件，发布包自带 MathType 的字形。
+$features = @()
+if (Test-Path 'crates/mt-render/assets/fonts/mathtype/eumat1.ttf') {
+    $features = @('--features', 'euclid-fonts')
+    Write-Host "内嵌 Euclid 字母面：$features"
+} else {
+    Write-Host '未放入 crates/mt-render/assets/fonts/mathtype/，按无内嵌字体构建'
+}
+
+cargo build --release --locked -p mathtype-rs --bin mathtype-rs @features
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
@@ -179,9 +188,19 @@ try {
         # 安装脚本给当前用户写一条登录自启动项，指向包内的可执行文件。卸载要把它清掉：
         # 这条检查在共享 Windows runner 上证明往返不残留，也证明路径解析正确。
         $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-        $expectedLogon = '"' + (Join-Path $tmp 'mathtype-rs.exe') + '" --serve 8760'
+        # TEMP 可能是 8.3 短名，Join-Path 得到短名路径，注册表里存的是 Resolve-Path 的长名。
+        # 逐字比较会不相等，按 Windows 的路径等价规则比较。
+        $expectedTarget = (Join-Path $tmp 'mathtype-rs.exe')
         $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
-        if (-not $logon -or $logon.MathTypeRsBridge -ne $expectedLogon) {
+        $logonMatches = $false
+        if ($logon -and $logon.MathTypeRsBridge -match '^"(.*)" --serve 8760$') {
+            $logonMatches = [String]::Equals(
+                [IO.Path]::GetFullPath($Matches[1]),
+                [IO.Path]::GetFullPath($expectedTarget),
+                [StringComparison]::OrdinalIgnoreCase
+            )
+        }
+        if (-not $logonMatches) {
             Write-Error "install.ps1 未写自启动项 MathTypeRsBridge，或指向不对：$($logon.MathTypeRsBridge)"
             exit 1
         }
