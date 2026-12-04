@@ -58,6 +58,32 @@ Linux 上的加载项由两个 systemd 用户单元拉起转换桥与加载项�
 - [docs/wps-addin-linux-install.md](docs/wps-addin-linux-install.md)：Linux 上的 WPS 加载项，含与 Windows 的差异
 - [docs/word-addin-install.md](docs/word-addin-install.md)：Windows 上的 Word 加载项与公式对象服务器
 
+### 从源码构建完整预览
+
+默认构建不带 MathType 的 Euclid 字母面，预览会回退到 Latin Modern Math，花体与双线体与 MathType 有差异。字体不随仓库分发，要从源码得到与发布包一致的预览，本机需要已有 MathType 安装，把五个文件复制到被忽略的目录后开启特性：
+
+```bash
+mkdir -p crates/mt-render/assets/fonts/mathtype
+src="${MATHTYPE_FONTS:-/c/Program Files (x86)/MathType/Fonts/TrueType}"
+cp "$src"/eumat1.ttf "$src"/eumat1b.ttf "$src"/eumat2.ttf "$src"/eufrak.ttf "$src"/eufrakb.ttf \
+  crates/mt-render/assets/fonts/mathtype/
+cargo build --release -p mathtype-rs --features euclid-fonts
+target/release/mathtype-rs --font-report
+```
+
+Windows PowerShell 里对应的复制步骤：
+
+```powershell
+$src = "${env:ProgramFiles(x86)}\MathType\Fonts\TrueType"
+Copy-Item "$src\eumat1.ttf","$src\eumat1b.ttf","$src\eumat2.ttf","$src\eufrak.ttf","$src\eufrakb.ttf" crates\mt-render\assets\fonts\mathtype\
+```
+
+`--font-report` 里五个字母面应显示 `source: embedded in the executable`。字体目录在 `.gitignore` 里，不会被误提交。64 位 MathType 的字体可能在 `C:\Program Files\MathType\Fonts\TrueType`。
+
+没有 MathType 的用户可以先装官方试用版。按 EULA 2.4，试用到期后字体仍保留在本机，复制后再构建。构建出的二进制携带字体，对外分发时按 EULA 2.4.2 处理，不得单独再分发字体文件。
+
+三个加载项也可以从源码构建：Word 加载项与对象服务器要在 Windows 上编译，WPS 加载项是 `apps/wps-addin` 的脚本与功能区文件，LibreOffice 扩展用 `python3 apps/libreoffice-addin/build_oxt.py` 打包。把编辑器与三类加载项合成一个安装包的方案见 issue #73。
+
 ## 还能做什么
 
 | 能力 | 命令或入口 |
