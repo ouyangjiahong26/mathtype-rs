@@ -11,7 +11,7 @@
 | `test` | ubuntu-24.04 | 安装 LibreOffice，恢复缓存并清理工作区产物后运行 `cargo test --workspace --no-fail-fast`，再运行 `ci/pages/build.sh` 与 `ci/pages/check.sh` |
 | `test-addin-python` | ubuntu-24.04 | 安装 LibreOffice 及 UNO 组件，构建 `mathtype-rs` 后跑加载项的 unittest 与 UNO 测试 |
 | `check-windows` | windows-latest | 恢复缓存并清理工作区产物后运行 `ci/check-windows.ps1`，检查并测试 `mathtype-word-addin` |
-| `semver` | ubuntu-24.04 | 用 `cargo-semver-checks` 以 crates.io 上的 0.9.0 为基线检查 14 个库 crate 的公开 API |
+| `semver` | ubuntu-24.04 | 用 `cargo-semver-checks` 按各 crate 在 crates.io 上的最近发布版本检查 14 个库 crate 的公开 API，1.1.0 发布前为 0.9.0 |
 | `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节（仅标签） |
 | `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 的 tar.gz 与 deb，标签与派发运行上传构件 |
 | `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，配置密钥时做 Authenticode 签名并上传签名报告，标签与派发运行上传构件 |
@@ -28,7 +28,7 @@
 
 ## 公开 API 检查
 
-`semver` 作业用 `obi1kenobi/cargo-semver-checks-action@v2` 检查 14 个库 crate 的公开 API，`fetch-depth: 0` 检出完整历史，`package` 输入按发布清单逐个列出 crate。基线固定为 crates.io 上实际存在的 0.9.0。1.0.0 只发布过 GitHub Release 与 `v1.0.0` 标签，从未进入 crates.io，不能用作注册表基线。0.9.0 到 1.1.0 是主版本变化，1.1.0 的破坏性改动在这条基线下成立。决策见 `docs/adr/0014-public-api-freeze-at-1.1.md`。
+`semver` 作业用 `obi1kenobi/cargo-semver-checks-action@v2` 检查 14 个库 crate 的公开 API，`fetch-depth: 0` 检出完整历史，`package` 输入按发布清单逐个列出 crate。动作按各 crate 在 crates.io 上的最近发布版本比对，1.1.0 发布前是 0.9.0。1.0.0 只发布过 GitHub Release 与 `v1.0.0` 标签，从未进入 crates.io，不能用作注册表基线。0.9.0 到 1.1.0 是主版本变化，1.1.0 的破坏性改动在这条基线下成立。决策见 `docs/adr/0014-public-api-freeze-at-1.1.md`。
 
 本地按同一基线检查：
 

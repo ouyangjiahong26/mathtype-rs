@@ -16,7 +16,7 @@ cargo test -p mt-core
 
 ## 公开 API 检查
 
-`semver` 作业用 `cargo-semver-checks` 检查 14 个库 crate 的公开 API，基线是 crates.io 上实际存在的 0.9.0。1.0.0 只发布过 GitHub Release 与标签，从未进入 crates.io，不能作为注册表基线。本地运行同一项检查：
+`semver` 作业用 `cargo-semver-checks` 检查 14 个库 crate 的公开 API，按各 crate 在 crates.io 上的最近发布版本比对。1.1.0 发布前这个版本是 0.9.0；1.0.0 只发布过 GitHub Release 与标签，从未进入 crates.io，不能作为注册表基线。本地运行同一项检查：
 
 ```bash
 cargo install cargo-semver-checks --locked
