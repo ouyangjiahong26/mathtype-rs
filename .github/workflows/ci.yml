@@ -311,6 +311,44 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  # workflow_dispatch 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查。
+  # 该作业按七个作业的结果写同名提交状态，规则集按提交状态判定。
+  report-checks:
+    name: report-checks
+    if: always() && github.event_name == 'workflow_dispatch'
+    needs:
+      - fmt
+      - clippy
+      - test
+      - test-addin-python
+      - check-windows
+      - build-linux
+      - build-windows
+    runs-on: ubuntu-24.04
+    permissions:
+      statuses: write
+    steps:
+      - name: 写七个必需检查的提交状态
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          post() {
+            if [ "$2" = "success" ]; then state=success; else state=failure; fi
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+              -f state="$state" \
+              -f context="$1" \
+              -f description="CI $2" \
+              -f target_url="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
+          }
+          post fmt "${{ needs.fmt.result }}"
+          post clippy "${{ needs.clippy.result }}"
+          post test "${{ needs.test.result }}"
+          post test-addin-python "${{ needs['test-addin-python'].result }}"
+          post check-windows "${{ needs['check-windows'].result }}"
+          post build-linux "${{ needs['build-linux'].result }}"
+          post build-windows "${{ needs['build-windows'].result }}"
+
   release:
     name: release
     if: startsWith(github.ref, 'refs/tags/v')

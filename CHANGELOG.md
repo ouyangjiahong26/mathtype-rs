@@ -11,7 +11,7 @@
 
 ### 发布与 CI
 
-- PR 的 CI 改为 bot 批准当前 head 后由 `review-gate` 派发，push 不再启动检查（#109）
+- PR 的 CI 改为 bot 批准当前 head 后由 `review-gate` 派发，push 不再启动检查，派发运行结束时写七个必需检查的提交状态（#109）
 
 ## v0.9.0
 

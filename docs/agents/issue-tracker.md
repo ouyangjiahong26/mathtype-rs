@@ -53,7 +53,7 @@ gh auth status
 
 评审结论跟着最后一轮 diff 走。push 后旧的批准会因 ruleset 的 `dismiss_stale_reviews_on_push` 失效，需要重新评审。
 
-bot 批准当前 head 后，`review-gate` 工作流在 PR head 分支上派发 `ci.yml`，七个必需检查随之启动。push 后不启动 CI，等下一轮批准。
+bot 批准当前 head 后，`review-gate` 工作流在 PR head 分支上派发 `ci.yml`。派发运行的作业检查不进入 PR 的检查列表，运行结束由 `report-checks` 为七个必需检查写提交状态，规则集按提交状态判定。push 后不启动 CI，等下一轮批准。
 
 ## 分支规则
 
