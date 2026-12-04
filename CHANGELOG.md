@@ -15,6 +15,10 @@
 
 - `\mathrm{...}` 经 OMML 写出时保留正体，Word 与命令行的 LaTeX 往返不再丢 `\mathrm`（#89）
 
+### 加载项
+
+- Windows 安装包把编辑器绝对路径写进 `%APPDATA%\mathtype-rs\install.json`，Word 加载项从自身 DLL 目录找 `mathtype-rs.exe`，LibreOffice 扩展按配置启动转换桥，加载项都不再依赖 PATH（#128）
+
 ### 发布与 CI
 
 - PR 的 CI 改为 bot 批准当前 head 后由 `review-gate` 派发，push 不再启动检查，派发运行结束时写七个必需检查的提交状态（#109）
