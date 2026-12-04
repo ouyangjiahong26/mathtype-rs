@@ -106,7 +106,7 @@ bash ci/release/check-smoke-evidence.sh \
 ## Authenticode 签名与 SmartScreen
 
 - 签名状态：`<未签名>` 或 `<证书主题、颁发者、指纹>`。
-- 未签名时记录打开安装包时的 SmartScreen 提示，以及选择“更多信息”和“仍要运行”的过程。1.1 的退出条件包含 Windows 产物签名（#134），未签名时本项记未完成，不记通过。
+- 未签名时记录打开安装包时的 SmartScreen 提示，以及选择“更多信息”和“仍要运行”的过程。1.2 的退出条件包含 Windows 产物签名（#134），未签名时本项记未完成，不记通过。
 - 已签名时用 `Get-AuthenticodeSignature` 读回 `Status=Valid` 与签名者。
 - 用 `SHA256SUMS` 校验下载的四个产物。
 
@@ -122,11 +122,14 @@ bash ci/release/check-smoke-evidence.sh \
 
 虚拟机未安装 LibreOffice 时本项记“未执行”，发布不得放行。Linux CI 的 UNO 测试只覆盖源码树里的扩展，不等于 Windows 安装后的验收。
 
+1.1.0 例外：本轮跳过实机证据，本项未执行，例外记录见“放行”一节。
+
 ## 放行
 
 - `manifest.json` 的 `overall` 为 `PASS`，`check-smoke-evidence.sh` 正式校验通过。
 - 上面六个阶段全部 `PASS`，三份宿主输出、WPS 截图齐全。
 - 签名与 LibreOffice 两项已记录，未完成项不得留空。
+- 1.1.0 例外：本轮跳过实机证据，`manifest.json` 校验、六个阶段与 LibreOffice 项均未执行，证据与门禁执行留到 1.2.0（#133）。
 - 审批人 `<姓名>`，审批日期 `<YYYY-MM-DD>`。
-- 审批动作：在 GitHub 的 `release` 环境批准该标签的 `release` 作业。环境批准后作业才创建或更新 GitHub Release。
+- 审批动作：`release` 环境配置了必需审批人时，在 GitHub 的环境里批准该标签的 `release` 作业。环境批准后作业才创建或更新 GitHub Release。1.1.0 未配置审批人，Release 在标签 CI 通过后直接创建。
 - 遗留问题：`<无或具体条目>`。

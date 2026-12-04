@@ -4,9 +4,9 @@
 
 v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `GitLab !NNN` 都是极狐 GitLab 的 issue 与合并请求编号。
 
-## [Unreleased]
+## v1.1.0
 
-1.1.0 是 crates.io 上第一个 1.x 版本。1.0.0 只发布过 GitHub Release 与标签，从未发布到 crates.io。14 个库 crate 的公开 API 在这一版收口，并从 1.1.0 起冻结。
+1.1.0 是 crates.io 上第一个 1.x 版本。1.0.0 只发布过 GitHub Release 与标签，从未发布到 crates.io。编辑器统一了工具栏按钮与弹出面板的预览，帮助菜单、剪贴板格式与状态栏按计划调整。转换桥增加调用方令牌与发现文件，三个加载项改读发现文件。14 个库 crate 的公开 API 在这一版收口，并从 1.1.0 起冻结。Windows 产物本轮未做 Authenticode 签名，安装到编辑的宿主冒烟证据留到 1.2.0。
 
 ### 编辑器
 
@@ -15,15 +15,6 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 - 间距与省略号面板的对齐标记与五档空格改为窗口层绘制的示意图标，按钮与弹窗格宽回到普通尺寸，悬停名称不变（#115）
 - 帮助菜单的三个条目点击后写入状态栏说明，“怎么输入”改为讲画布键入与面板插入，不再提已移除的 LaTeX 输入行（#112）
 - 弹出面板按每个视觉行统一预览墨迹高，宽矩阵与水平省略号按内容加宽格子，墨迹按中线居中，槽位框保持可辨（#106）
-
-### 加载项
-
-- WPS 加载项在 `.doc`、`.wps` 与加密的 `.docx` 上执行插入或编号命令时，转换桥提示另存为未加密的 `.docx`，不再返回底层 zip 解压错误（#153）
-
-### 发布与 CI
-
-- Windows 安装包与三个可执行文件接入 Authenticode 签名，配置证书时签名，仓库变量 `SIGN_WINDOWS=required` 时缺证书让标签构建失败，发布说明按实际签名状态生成（#134）
-- Windows 与 LibreOffice 的安装到编辑冒烟进入发布门禁，证据清单校验日志、截图与产物 SHA256，发布作业在人工核对同一次运行的产物后批准（#133）
 
 ### 转换桥
 
@@ -34,6 +25,7 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 
 ### 加载项与安装
 
+- WPS 加载项在 `.doc`、`.wps` 与加密的 `.docx` 上执行插入或编号命令时，转换桥提示另存为未加密的 `.docx`，不再返回底层 zip 解压错误（#153）
 - LibreOffice、WPS、Word 加载项改为读取发现文件里的端口与令牌，所有请求带 `Authorization`，收到 401 时重读发现文件并重试一次。读不到发现文件时仍回退 8760 旧协议。WPS 在文件级命令前登记当前文档，临时副本放到桥暂存目录（#129）
 - WPS 的 Windows 登录自启动项与 Linux systemd 用户单元改用 `--serve 0`。安装脚本把发现文件目录写进 `main.js`。卸载脚本清理 `bridge.json`（#129）
 
@@ -46,9 +38,23 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 - 转换器的错误类型加 `#[non_exhaustive]` 并实现 `mt_core::ConvertError`，可按类别与输入位置归类（#131）
 - 新增 `cargo-semver-checks` 门禁，基线取 crates.io 上最近发布的 0.9.0（#131）
 
+### 发布与 CI
+
+- Windows 安装包与三个可执行文件接入 Authenticode 签名，配置证书时签名，仓库变量 `SIGN_WINDOWS=required` 时缺证书让标签构建失败，发布说明按实际签名状态生成（#134）
+- Windows 与 LibreOffice 的安装到编辑冒烟进入发布门禁，证据清单校验日志、截图与产物 SHA256，发布作业在人工核对同一次运行的产物后批准（#133）
+
 ### 文档
 
 - 新增从 0.9 到 1.1 的迁移指南与四格式能力表，列出破坏性变更、逐 crate 写法与各属性在 MTEF、LaTeX、MathML、OMML 之间的往返情况，见 `docs/migrations/v0.9-to-1.1.md`（#131）
+
+### 升级须知
+
+- 工作区 17 个包升到 1.1.0，14 个库 crate 的依赖声明从 1.0 改为 1.1。1.0.0 没有发布到 crates.io，注册表上从 0.9.0 直接升到 1.1.0，依赖写 `1.1`。
+- `mt-edit` 的 `Template` 与 `PaletteItem` 加了 `#[non_exhaustive]`，`Palette` 与 `PaletteItem` 的显示名移出库 crate，改用稳定 ID。下游的穷举匹配、结构体字面量与界面文案要跟着改，迁移写法见 `docs/migrations/v0.9-to-1.1.md`。
+- 四个转换器的写出函数返回 `mt_core::Written<T>`，`mt_mtef::Report` 改用 `mt_core::Report`，`lost` 计数改为 `losses` 列表。`mt_batch::Entry` 与 `mt_html::Output` 增加损失列表字段。
+- 转换桥改为令牌认证与发现文件。旧版加载项连新桥会在数据端点收到 401，新版加载项连旧桥会在发现文件缺失时回退 8760。加载项与安装脚本已同步更新。
+- Windows 产物本轮仍未做 Authenticode 签名，下载后按 `SHA256SUMS` 校验，SmartScreen 提示时选“更多信息”，再选“仍要运行”。签名的启用与宿主冒烟证据留到 1.2.0（#133、#134）。
+- Euclid 字体仍按 ADR 0013 处理，发布包不内嵌，crates.io 源码包不含字体，预览回退 Latin Modern Math。书面确认截止 2026-12-31。
 
 ## v1.0.0
 
