@@ -3240,12 +3240,12 @@ impl App {
         }
     }
 
-    /// Record a success for the status bar's message area.
     /// The field categories of the records the MTEF reader could not keep, for status messages.
     fn object_lost_fields(&self) -> String {
         Loss::fields(&self.object_lost).join("、")
     }
 
+    /// Record a success for the status bar's message area.
     fn report(&mut self, message: String) {
         self.message = Some(StatusMessage {
             text: message,

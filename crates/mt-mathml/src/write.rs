@@ -77,6 +77,13 @@ fn node(out: &mut String, value: &Node, report: &mut Report, path: &Path) {
         Node::Text(text) => text_node(out, "m:mtext", &text.text, text.font),
         Node::Space(space) => empty_element(out, "m:mspace", &[("width", space_width(*space))]),
         Node::Frac(fraction) => {
+            if fraction.small {
+                report.lose(
+                    path.to_string(),
+                    "Frac.small",
+                    "MathML has no fraction size preset flag, so the smaller size is not written",
+                );
+            }
             let mut attrs: Vec<(&str, &str)> = Vec::new();
             match fraction.kind {
                 FracKind::Bar => {}
@@ -136,21 +143,33 @@ fn node(out: &mut String, value: &Node, report: &mut Report, path: &Path) {
             }
         }
         Node::LabeledArrow(arrow) => {
-            let base = Node::Char(Char::new(
+            let base = Char::new(
                 arrow.arrow.glyph().unwrap_or('\u{2192}'),
                 mt_core::Class::Rel,
                 mt_core::Font::Upright,
-            ));
-            attached(
-                out,
-                &base,
-                arrow.under.as_ref(),
-                arrow.over.as_ref(),
-                true,
-                &[],
-                report,
-                path,
             );
+            // The arrow glyph is not a slot; the upper text is slot 0 and the lower
+            // text is slot 1, so the loss paths follow `LabeledArrow::slot` rather than
+            // the synthetic base/under/over order of `attached`.
+            match (arrow.under.as_ref(), arrow.over.as_ref()) {
+                (None, None) => character_node(out, &base),
+                (under, over) => {
+                    let name = match (under, over) {
+                        (Some(_), Some(_)) => "m:munderover",
+                        (None, Some(_)) => "m:mover",
+                        _ => "m:munder",
+                    };
+                    open(out, name, &[]);
+                    character_node(out, &base);
+                    if let Some(under) = under {
+                        node(out, under, report, &path.child(usize::from(over.is_some())));
+                    }
+                    if let Some(over) = over {
+                        node(out, over, report, &path.child(0));
+                    }
+                    close(out, name);
+                }
+            }
         }
         Node::Limits(limits) => {
             let align = side_name(limits.align);

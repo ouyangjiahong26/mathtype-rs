@@ -131,7 +131,6 @@ fn paste_equation(
     }))
 }
 
-/// Turns the selected LaTeX into a native Word equation.
 /// What a command appends to its status message when the target format drops fields.
 fn loss_warning(report: &mt_core::Report) -> String {
     if report.losses.is_empty() {
@@ -144,6 +143,7 @@ fn loss_warning(report: &mt_core::Report) -> String {
     }
 }
 
+/// Turns the selected LaTeX into a native Word equation.
 pub fn to_equation(application: &Object) -> Outcome {
     let selection =
         word::selection(application).map_err(failed("the selection could not be read"))?;

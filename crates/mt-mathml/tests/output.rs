@@ -307,6 +307,43 @@ fn mathml_reports_the_fields_it_cannot_carry() {
 }
 
 #[test]
+fn mathml_reports_small_fractions_and_labeled_arrow_slots() {
+    use mt_core::{ArrowKind, LabeledArrow, Size, Styled};
+
+    let small = Node::Frac(Box::new(
+        Frac::new(Node::variable('n'), Node::variable('d')).with_small(true),
+    ));
+    let over = Node::Styled(Box::new(
+        Styled::new(Node::variable('a')).with_size(Size::delta(1.0)),
+    ));
+    let under = Node::Styled(Box::new(
+        Styled::new(Node::variable('b')).with_size(Size::delta(2.0)),
+    ));
+    let arrow = Node::LabeledArrow(Box::new(
+        LabeledArrow::new(ArrowKind::Right)
+            .with_over(over)
+            .with_under(under),
+    ));
+    let written = mt_mathml::write(&Math::new(Node::row([small, arrow])));
+    let losses: Vec<(&str, &str)> = written
+        .report
+        .losses
+        .iter()
+        .map(|loss| (loss.field, loss.path.as_str()))
+        .collect();
+    for (field, path) in [
+        ("Frac.small", "0"),
+        ("Styled.size", "1.0"),
+        ("Styled.size", "1.1"),
+    ] {
+        assert!(
+            losses.contains(&(field, path)),
+            "missing loss {field} at {path}: {losses:?}"
+        );
+    }
+}
+
+#[test]
 fn a_lossless_equation_reports_no_losses() {
     let math = parse("<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>").unwrap();
     let written = mt_mathml::write(&math);
