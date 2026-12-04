@@ -135,6 +135,7 @@ MATHTYPE_RS_FONT_DIR="/path/to/MathType/Fonts/TrueType" tools/fetch-fonts.sh
 - [docs/testing.md](docs/testing.md)：验证命令、外部依赖与 CI
 - [docs/tutorial/latex-to-docx.html](docs/tutorial/latex-to-docx.html)：LaTeX 到 docx 的四阶段教程
 - [docs/adr](docs/adr)：架构决策记录
+- [docs/templates](docs/templates)：文档、ADR、注释与提交信息的骨架
 - [GLOSSARY.md](GLOSSARY.md)：领域词汇，提到领域概念时以它为准
 - [AGENTS.md](AGENTS.md)：协作与写作约定
 
