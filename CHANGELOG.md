@@ -16,6 +16,7 @@
 ### 发布与 CI
 
 - PR 的 CI 改为 bot 批准当前 head 后由 `review-gate` 派发，push 不再启动检查，派发运行结束时写七个必需检查的提交状态（#109）
+- 新增项目主页与 404 页，教程迁到 `/tutorial/latex-to-docx/` 子路径，Pages 改为组装 `public/` 后发布，`test` 作业运行站点构建与检查（#116）
 
 ## v0.9.0
 

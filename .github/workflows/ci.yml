@@ -104,6 +104,10 @@ jobs:
             cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-dev-
             cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-clippy-
       - run: cargo test --workspace --no-fail-fast
+      - name: 组装并检查项目站点
+        run: |
+          bash ci/pages/build.sh
+          bash ci/pages/check.sh
       - name: 保存缓存前清理工作区包产物
         if: steps.cargo-cache.outputs.target-cache-hit != 'true'
         run: bash ci/clean-workspace-target.sh
