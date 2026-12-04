@@ -39,6 +39,7 @@
 
 ## 仓库约定
 
+- 14 个库 crate 的公开 API 从 1.1.0 起冻结，新增能力走可加性路径，破坏性改动进 2.0.0。边界与基线见 `docs/adr/0014-public-api-freeze-at-1.1.md`，0.9 到 1.1 的写法变化见 `docs/migrations/v0.9-to-1.1.md`。
 - `mt-core` 的树形结构是冻结契约：其它 crate 只读它，不改它。确需扩展时先改契约再加功能。字符到原子类的分类按格式约定放在 `mt_core::faces`：MTEF 读写与预览用 MathType 约定，`mt-mathml` 与 `mt-omml` 用标记语言约定，这四侧直接调用，不各抄一份字符表。Symbol 面判定同样在这里，供 MTEF 读写与预览共用。字面的取值同样在这里定义：公式流里以 typeface 或显式字体定义命名的字面在 `mt_core::Font` 里各占一个变体（含 Fences、Euclid、Euclid Symbol、Euclid Extra），新增这样的字面先在这个枚举里定名，再到各 crate 接线。汉字面按字符判定另行处理。输入侧（LaTeX 源码解析与编辑器键入）有自己的约定，另行处理。
 - 每个 crate 自带测试，验证命令为 `cargo test -p <crate>`。
 - 新增第三方依赖需要在提交说明里给出理由。
