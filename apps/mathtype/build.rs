@@ -27,15 +27,16 @@ fn main() {
     fs::write(&rc, "1 ICON \"icon.ico\"\n").expect("write icon.rc");
 
     let rc_exe = find_rc().expect("rc.exe from the Windows SDK");
-    let status = std::process::Command::new(rc_exe)
+    let output = std::process::Command::new(rc_exe)
         .current_dir(&out)
-        .args(["/fo", "res", "/nologo", "icon.rc"])
-        .arg("/outicon.res")
-        .status()
+        .args(["/nologo", "/fo", "res", "/icon.res", "icon.rc"])
+        .output()
         .expect("run rc.exe");
     assert!(
-        status.success(),
-        "rc.exe failed to compile the icon resource"
+        output.status.success(),
+        "rc.exe failed to compile the icon resource:\n{}",
+        String::from_utf8_lossy(&output.stdout).to_string()
+            + &String::from_utf8_lossy(&output.stderr)
     );
 
     println!("cargo:rustc-link-arg={}", out.join("icon.res").display());
