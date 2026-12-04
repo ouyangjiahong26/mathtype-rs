@@ -12,8 +12,8 @@
 | `test-addin-python` | ubuntu-24.04 | 安装 LibreOffice 及 UNO 组件，构建 `mathtype-rs` 后跑加载项的 unittest 与 UNO 测试 |
 | `check-windows` | windows-latest | 恢复缓存并清理工作区产物后运行 `ci/check-windows.ps1`，检查并测试 `mathtype-word-addin` |
 | `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节（仅标签） |
-| `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 的 tar.gz 与 deb，标签与拉取请求上传构件 |
-| `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，标签与拉取请求上传构件 |
+| `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 的 tar.gz 与 deb，标签、拉取请求与派发运行上传构件 |
+| `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，标签、拉取请求与派发运行上传构件 |
 | `release` | ubuntu-24.04 | 汇总两个平台的四个产物，创建或幂等更新 GitHub Release（仅标签） |
 
 推送 `main`、拉取请求、手动触发时，`validate-release` 与 `release` 跳过，其余七个作业并行产出 `.github/rulesets/main.json` 要求的同名状态检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`），其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。推送 `v*` 标签时，`build-linux` 与 `build-windows` 等待 `validate-release` 通过后再打包，`release` 等待前面八个作业全部通过后执行。
