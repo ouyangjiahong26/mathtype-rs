@@ -7,6 +7,25 @@
 use super::http::{Json, Reply, Request};
 use super::sessions;
 
+/// The first bytes of an OLE2 compound document, [MS-CFB] section 2.2. Word 97-2003 `.doc`
+/// and WPS's binary `.wps` start with it, and so does an encrypted OOXML package. None is the
+/// OOXML package this bridge rewrites.
+const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+/// Open a document an add-in handed over. A legacy binary container is reported as the
+/// save-as step the user needs, not as the zip error its bytes produce.
+fn open_document(bytes: &[u8]) -> Result<mt_docx::Document, String> {
+    mt_docx::Document::open(bytes).map_err(|error| {
+        if bytes.starts_with(&OLE2_MAGIC) {
+            "文档是 Word 97-2003 或 WPS 的二进制格式（.doc、.wps），也可能是加密的 .docx。\
+             转换服务只能改写未加密的 .docx，请另存为 Word 文档（.docx）后再试。"
+                .to_owned()
+        } else {
+            format!("the document does not open: {error}")
+        }
+    })
+}
+
 /// GET /health — the add-ins' readiness probe.
 pub(crate) fn health(_request: Request) -> Reply {
     Reply::text(200, "ok")
@@ -577,8 +596,7 @@ fn locate_equation(
     index: usize,
     filters: &[String],
 ) -> Result<(mt_docx::Document, ObjectTarget, String), String> {
-    let document = mt_docx::Document::open(bytes)
-        .map_err(|error| format!("the document does not open: {error}"))?;
+    let document = open_document(bytes)?;
     let target = document
         .equations()
         .into_iter()
@@ -962,9 +980,9 @@ pub(crate) fn objectize(request: Request) -> Reply {
         },
         None => request.body.clone(),
     };
-    let mut document = match mt_docx::Document::open(&document_bytes) {
+    let mut document = match open_document(&document_bytes) {
         Ok(document) => document,
-        Err(error) => return bad(format!("the document does not open: {error}")),
+        Err(message) => return bad(message),
     };
 
     // The caret's paragraph, as the host counts paragraphs (tables included, document order).
@@ -1132,9 +1150,9 @@ pub(crate) fn modify_break_at(request: Request) -> Reply {
         },
         None => request.body.clone(),
     };
-    let mut document = match mt_docx::Document::open(&document_bytes) {
+    let mut document = match open_document(&document_bytes) {
         Ok(document) => document,
-        Err(error) => return bad(format!("the document does not open: {error}")),
+        Err(message) => return bad(message),
     };
     let Some((block, _)) = document.paragraphs().nth(para - 1) else {
         return bad(format!("paragraph {para} is not in the document"));
@@ -1219,9 +1237,9 @@ pub(crate) fn break_at(request: Request) -> Reply {
         },
         None => request.body.clone(),
     };
-    let mut document = match mt_docx::Document::open(&document_bytes) {
+    let mut document = match open_document(&document_bytes) {
         Ok(document) => document,
-        Err(error) => return bad(format!("the document does not open: {error}")),
+        Err(message) => return bad(message),
     };
     let Some((block, _)) = document.paragraphs().nth(para - 1) else {
         return bad(format!("paragraph {para} is not in the document"));
@@ -1271,8 +1289,7 @@ fn read_equation_object(
     index: usize,
     filters: &[String],
 ) -> Result<mt_core::Math, String> {
-    let document = mt_docx::Document::open(bytes)
-        .map_err(|error| format!("the document does not open: {error}"))?;
+    let document = open_document(bytes)?;
     document
         .equations()
         .into_iter()
@@ -2702,6 +2719,38 @@ exit 0
             writer.write_all(data.as_bytes()).expect("write part");
         }
         writer.finish().expect("close container").into_inner()
+    }
+
+    #[test]
+    fn a_legacy_binary_document_is_reported_as_a_save_as_step() {
+        let legacy = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1a compound document";
+        let reply = call("POST", "/objectize?para=1&form=inline&latex=x", legacy);
+        assert_eq!(reply.status, 400);
+        let message = text(&reply);
+        assert!(message.contains(".wps"), "names the WPS format: {message}");
+        assert!(
+            message.contains(".docx"),
+            "names the target format: {message}"
+        );
+        assert!(
+            !message.contains("zip"),
+            "no raw container error: {message}"
+        );
+    }
+
+    #[test]
+    fn another_unreadable_document_keeps_the_open_error() {
+        let reply = call(
+            "POST",
+            "/objectize?para=1&form=inline&latex=x",
+            b"neither a package nor a compound document",
+        );
+        assert_eq!(reply.status, 400);
+        assert!(
+            text(&reply).contains("the document does not open"),
+            "{}",
+            text(&reply)
+        );
     }
 
     #[test]
