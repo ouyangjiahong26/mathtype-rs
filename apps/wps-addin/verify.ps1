@@ -83,7 +83,7 @@ try {
     $actual = @($groups | ForEach-Object {
         [string]$_.label + ':' + @($_.SelectNodes("./*[local-name()='button']")).Count
     })
-    $expected = @('插入公式:4', '编号:4', '编辑与转换:4', '文档:2', '服务:1')
+    $expected = @('插入公式:4', '编号:5', '编辑与转换:6', '文档:3', '服务:1')
     if (($actual -join '|') -eq ($expected -join '|')) {
         Ok "ribbon groups: $($actual -join '，')"
     } else {
