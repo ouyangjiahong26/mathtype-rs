@@ -215,10 +215,13 @@ if (-not (Test-Path $setup)) { Fail "未生成安装包 $setup" }
 $tmp = Join-Path $env:TEMP ('mathtype-rs-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $savedAppData = $env:APPDATA
+$savedHosts = $env:MATHTYPE_RS_TEST_HOSTS
 $officeRoot = 'HKCU:\Software\Microsoft\Office'
 $officeExisted = Test-Path -LiteralPath $officeRoot
 $wordMarker = Join-Path $officeRoot '16.0\Word'
 $wordMarkerExisted = Test-Path -LiteralPath $wordMarker
+$installDir = Join-Path $tmp 'app'
+$setupLog = Join-Path $tmp 'setup-install.log'
 $failed = $false
 
 try {
@@ -228,9 +231,9 @@ try {
     # 模拟一台装了 Word 的机器。Word 不在 runner 上，只验证注册步骤被走到。
     New-Item -Path $wordMarker -Force | Out-Null
 
-    # 装到临时目录，避免本地开发机上覆盖同名安装。
-    $installDir = Join-Path $tmp 'app'
-    $setupLog = Join-Path $tmp 'setup-install.log'
+    # 装到临时目录，避免本地开发机上覆盖同名安装。固定宿主为 Word 与 WPS，
+    # 运行器上可能预装的 LibreOffice 不参与，结果可重复。
+    $env:MATHTYPE_RS_TEST_HOSTS = 'word,wps'
     $process = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
         "/DIR=`"$installDir`"", "/LOG=`"$setupLog`""
@@ -319,9 +322,19 @@ try {
 catch {
     $failed = $true
     Write-Error $_.Exception.Message
+    $installLog = Join-Path $installDir 'install-log.txt'
+    if (Test-Path -LiteralPath $installLog) {
+        Write-Host '--- install-log.txt ---'
+        Get-Content -Raw -LiteralPath $installLog | Write-Host
+    }
+    if (Test-Path -LiteralPath $setupLog) {
+        Write-Host '--- setup log (tail) ---'
+        Get-Content -LiteralPath $setupLog -Tail 40 | Write-Host
+    }
 }
 finally {
     $env:APPDATA = $savedAppData
+    $env:MATHTYPE_RS_TEST_HOSTS = $savedHosts
     Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
     if (-not $wordMarkerExisted) {
         Remove-Item -Path $wordMarker -Recurse -Force -ErrorAction SilentlyContinue

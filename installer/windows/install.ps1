@@ -186,9 +186,20 @@ if (-not (Test-Path -LiteralPath $oxt)) { throw "missing LibreOffice extension: 
 Set-Content -LiteralPath $logPath -Value '' -Encoding UTF8
 Write-Log "mathtype-rs $((& $editor --version) -replace '^mathtype-rs ', '') at $root"
 
-$word = Test-WordInstalled
-$wps = Test-WpsInstalled
-$soffice = Find-Soffice
+# 测试可以在运行器上固定检测结果，避免预装宿主让冒烟测试不可重复。
+# 正常安装不设这个变量，按实际检测结果走。
+$override = $env:MATHTYPE_RS_TEST_HOSTS
+if ($override) {
+    $names = @($override -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() })
+    $word = $names -contains 'word'
+    $wps = $names -contains 'wps'
+    $soffice = if ($names -contains 'libreoffice') { Find-Soffice } else { $null }
+    Write-Log "host detection overridden by MATHTYPE_RS_TEST_HOSTS=$override"
+} else {
+    $word = Test-WordInstalled
+    $wps = Test-WpsInstalled
+    $soffice = Find-Soffice
+}
 Write-Log ('detected Word={0} WPS={1} LibreOffice={2}' -f $word, $wps, [bool]$soffice)
 
 if ($word) {
@@ -197,6 +208,10 @@ if ($word) {
     }
     Invoke-Step 'register OLE object server for the current user' {
         & (Join-Path $oleScripts 'install.ps1') -Server $oleServer -Editor $editor -Scope User
+    }
+    $oleClassId = (& $oleServer --registration | Where-Object { $_ -like 'clsid=*' }) -replace '^clsid=', ''
+    if (-not (Test-Path -LiteralPath "HKCU:\Software\Classes\CLSID\$oleClassId")) {
+        throw "OLE registration did not create HKCU:\Software\Classes\CLSID\$oleClassId"
     }
 } else {
     Write-Log 'skipped Word add-in: Word not detected'
