@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mathtype-rs：让 Word、WPS、LibreOffice 文档里的公式可编辑</title>
+<meta name="description" content="mathtype-rs 把 Word、WPS、LibreOffice 文档里的 MathType 公式变成可编辑对象，也能把 LaTeX 源码转成带编号与交叉引用的 docx。Windows x64 与 Linux amd64 有发布包。">
+<link rel="canonical" href="https://ouyangjiahong26.github.io/mathtype-rs/">
+<meta property="og:title" content="mathtype-rs：让文档里的公式可编辑">
+<meta property="og:description" content="桌面编辑器与 Word、WPS、LibreOffice 加载项共用一套公式树，命令行把 LaTeX 转成带编号与交叉引用的 docx。">
+<meta property="og:image" content="https://ouyangjiahong26.github.io/mathtype-rs/assets/brand/social-preview.png">
+<meta property="og:image:alt" content="mathtype-rs 标识与社交预览图">
+<meta property="og:url" content="https://ouyangjiahong26.github.io/mathtype-rs/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="zh_CN">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="Canvas">
+<link rel="icon" href="assets/brand/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/brand/tokens.css">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "mathtype-rs",
+  "applicationCategory": "ProductivityApplication",
+  "operatingSystem": "Windows x64, Linux amd64",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "CNY"
+  },
+  "downloadUrl": "https://github.com/ouyangjiahong26/mathtype-rs/releases/latest",
+  "codeRepository": "https://github.com/ouyangjiahong26/mathtype-rs",
+  "license": [
+    "https://github.com/ouyangjiahong26/mathtype-rs/blob/main/LICENSE-MIT",
+    "https://github.com/ouyangjiahong26/mathtype-rs/blob/main/LICENSE-APACHE"
+  ],
+  "description": "mathtype-rs 把 Word、WPS、LibreOffice 文档里的 MathType 公式变成可编辑对象，也能把 LaTeX 源码转成带编号与交叉引用的 docx。"
+}
+</script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="./" aria-label="mathtype-rs 主页">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/brand/lockup-dark.svg">
+        <img src="assets/brand/lockup-light.svg" alt="mathtype-rs" width="488" height="156">
+      </picture>
+    </a>
+    <nav class="site-nav" aria-label="主导航">
+      <ul>
+        <li><a href="#roundtrip">四步写回</a></li>
+        <li><a href="#evidence">能力与证据</a></li>
+        <li><a href="#install">安装</a></li>
+        <li><a href="tutorial/latex-to-docx/">教程</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">mathtype-rs</p>
+        <h1 id="hero-title">Linux 版 WPS 文字里，双击 MathType 公式没有反应。</h1>
+        <p class="lede">装上 mathtype-rs，在文档工具栏点“编辑公式”，公式在桌面编辑器里打开。改完按 Ctrl+S 写回原位，编号与正文交叉引用不动。</p>
+        <p class="scope">入口分三类：桌面编辑器，Word、WPS、LibreOffice 三个加载项，命令行。Windows x64 与 Linux amd64 有发布包，macOS 没有发布包。</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">下载 Windows x64 版</a>
+          <a class="button" href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">下载 Linux amd64 版</a>
+          <a class="button secondary" href="tutorial/latex-to-docx/">读 LaTeX 到 docx 教程</a>
+          <a class="button ghost" href="#roundtrip">看四步写回</a>
+        </div>
+        <p class="attribution">mathtype-rs 是独立实现，与 MathType 的厂商没有关联。MathType 是 Design Science 的商标，这里只在说明兼容的对象格式时使用。</p>
+        <noscript>
+          <p class="scope">脚本关闭时，页面内容仍可阅读，截图链接直接打开大图，命令可以直接选中复制。</p>
+        </noscript>
+      </div>
+      <figure class="figure-card">
+        <a class="figure-zoom" href="assets/images/editor-final-1800.png" data-lightbox data-full="assets/images/editor-final-1800.png" data-alt="mathtype-rs 桌面编辑器窗口，编辑区显示欧拉恒等式 e 的 iπ 次方加 1 等于 0">
+          <picture>
+            <source type="image/avif" srcset="assets/images/editor-final-900.avif 900w, assets/images/editor-final-1800.avif 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem">
+            <source type="image/webp" srcset="assets/images/editor-final-900.webp 900w, assets/images/editor-final-1800.webp 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem">
+            <img src="assets/images/editor-final-900.png" srcset="assets/images/editor-final-900.png 900w, assets/images/editor-final-1800.png 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem" width="1800" height="1080" alt="mathtype-rs 桌面编辑器窗口，编辑区显示欧拉恒等式 e 的 iπ 次方加 1 等于 0" loading="eager" decoding="async" fetchpriority="high">
+          </picture>
+        </a>
+        <figcaption>真实界面：mathtype-rs 桌面编辑器，公式已改为 e^{iπ} + 1 = 0。截图来自 promo/assets/editor/edit-05-window.png。</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="roundtrip" class="section" aria-labelledby="roundtrip-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="roundtrip-title">一个公式的往返</h2>
+        <p>宣传片《一个公式的往返》把过程拆成四步。每一步的图注写明素材是真实截图、按版式重排、按加载项命令面重绘，还是由 mathtype-rs 排版或渲染。</p>
+      </div>
+      <div class="steps-wrap">
+        <ol class="steps">
+          <li class="step">
+            <h3>论文页里的公式 (3.1)</h3>
+            <p>main.tex 里的欧拉公式是 e^{iπ} = −1。在 docx 里它是 Equation.DSMT4 对象，预览由 mathtype-rs 渲染。</p>
+            <figure class="figure formula">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="assets/images/eq31-before-dark.svg">
+                <img src="assets/images/eq31-before.svg" alt="论文公式 (3.1) 的渲染，e 的 iπ 次方等于负 1" width="119" height="46" loading="lazy" decoding="async">
+              </picture>
+              <figcaption>由 mathtype-rs 渲染的论文公式 (3.1)，对应 promo/assets/thesis/main.tex 的 eq:euler。</figcaption>
+            </figure>
+          </li>
+          <li class="step">
+            <h3>加载项里的“编辑公式”</h3>
+            <p>选中公式，点功能区里的“编辑公式”。加载项把公式交给转换桥，桌面编辑器打开同一条公式。</p>
+            <figure class="figure">
+              <div class="command-entry">
+                <picture>
+                  <source media="(prefers-color-scheme: dark)" srcset="assets/images/edit-equation-dark.png">
+                  <img src="assets/images/edit-equation.png" alt="加载项“编辑公式”图标" width="32" height="32" loading="lazy" decoding="async">
+                </picture>
+                <span>编辑公式</span>
+              </div>
+              <figcaption>按加载项命令面重绘的“编辑公式”图标，不是宿主截图。素材来自 apps/wps-addin/images/edit_equation.png。</figcaption>
+            </figure>
+          </li>
+          <li class="step">
+            <h3>在编辑器里逐键修改</h3>
+            <p>光标落在公式里，把 e^{iπ} = −1 改成 e^{iπ} + 1 = 0。画布随键入即时更新。</p>
+            <div class="figure-pair">
+              <figure class="figure">
+                <a class="figure-zoom" href="assets/images/editor-start-1800.png" data-lightbox data-full="assets/images/editor-start-1800.png" data-alt="mathtype-rs 桌面编辑器窗口，编辑区显示修改前的欧拉公式 e 的 iπ 次方等于负 1">
+                  <picture>
+                    <source type="image/avif" srcset="assets/images/editor-start-900.avif 900w, assets/images/editor-start-1800.avif 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem">
+                    <source type="image/webp" srcset="assets/images/editor-start-900.webp 900w, assets/images/editor-start-1800.webp 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem">
+                    <img src="assets/images/editor-start-900.png" srcset="assets/images/editor-start-900.png 900w, assets/images/editor-start-1800.png 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem" width="1800" height="1080" alt="mathtype-rs 桌面编辑器窗口，编辑区显示修改前的欧拉公式 e 的 iπ 次方等于负 1" loading="lazy" decoding="async">
+                  </picture>
+                </a>
+                <figcaption>真实界面：编辑前 e^{iπ} = −1。截图来自 promo/assets/editor/edit-01-window.png。</figcaption>
+              </figure>
+              <figure class="figure">
+                <a class="figure-zoom" href="assets/images/editor-final-1800.png" data-lightbox data-full="assets/images/editor-final-1800.png" data-alt="mathtype-rs 桌面编辑器窗口，编辑区显示修改后的欧拉恒等式 e 的 iπ 次方加 1 等于 0">
+                  <picture>
+                    <source type="image/avif" srcset="assets/images/editor-final-900.avif 900w, assets/images/editor-final-1800.avif 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem">
+                    <source type="image/webp" srcset="assets/images/editor-final-900.webp 900w, assets/images/editor-final-1800.webp 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem">
+                    <img src="assets/images/editor-final-900.png" srcset="assets/images/editor-final-900.png 900w, assets/images/editor-final-1800.png 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem" width="1800" height="1080" alt="mathtype-rs 桌面编辑器窗口，编辑区显示修改后的欧拉恒等式 e 的 iπ 次方加 1 等于 0" loading="lazy" decoding="async">
+                  </picture>
+                </a>
+                <figcaption>真实界面：编辑后 e^{iπ} + 1 = 0。截图来自 promo/assets/editor/edit-05-window.png。</figcaption>
+              </figure>
+            </div>
+          </li>
+          <li class="step">
+            <h3>原样写回</h3>
+            <p>按 Ctrl+S 写回。对象仍是 Equation.DSMT4，编号 (3.1) 与正文引用 (3.1) 指向同一书签。文档其余部件不动。</p>
+            <figure class="figure">
+              <a class="figure-zoom" href="assets/images/paper-page-1800.png" data-lightbox data-full="assets/images/paper-page-1800.png" data-alt="按 thesis-euler.docx 版式重排的论文页，公式 (3.1) 与正文引用 (3.1) 对应">
+                <picture>
+                  <source type="image/avif" srcset="assets/images/paper-page-900.avif 900w, assets/images/paper-page-1800.avif 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 24rem">
+                  <source type="image/webp" srcset="assets/images/paper-page-900.webp 900w, assets/images/paper-page-1800.webp 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 24rem">
+                  <img src="assets/images/paper-page-900.png" srcset="assets/images/paper-page-900.png 900w, assets/images/paper-page-1800.png 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 24rem" width="900" height="1273" alt="按 thesis-euler.docx 版式重排的论文页，公式 (3.1) 与正文引用 (3.1) 对应" loading="lazy" decoding="async">
+                </picture>
+              </a>
+              <figcaption>按 thesis-euler.docx 版式重排的论文页，不是 Word 截图。公式 (3.1) 与正文引用 (3.1) 同步。</figcaption>
+            </figure>
+            <div class="writeback">
+              <div class="writeback-row">
+                <picture>
+                  <source media="(prefers-color-scheme: dark)" srcset="assets/images/eq31-after-dark.svg">
+                  <img src="assets/images/eq31-after.svg" alt="写回后的公式渲染，e 的 iπ 次方加 1 等于 0" width="150" height="46" loading="lazy" decoding="async">
+                </picture>
+                <span class="eq-number">(3.1)</span>
+              </div>
+              <p class="writeback-ref">由式 (3.1) 可知，旋转因子转满一周后回到原处，即</p>
+            </div>
+            <p>公式由 mathtype-rs 渲染。编号与正文引用按 thesis-euler.docx 版式重排，两处都指向 (3.1)。</p>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section id="compare" class="section" aria-labelledby="compare-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="compare-title">LaTeX 到 Word 的分水岭</h2>
+        <p>同一份 main.tex，pandoc 直接转出的公式是 OMML，mathtype-rs 转出的是 Equation.DSMT4 嵌入对象。两份 docx 都用当前 main.tex 现场生成，mathtype-rs 一侧用 releases/latest 的发布包，不用示意图冒充实拍。</p>
+      </div>
+      <div class="compare">
+        <div class="compare-card">
+          <h3>pandoc 直接转</h3>
+          <p>公式是 Word 原生 OMML。双击进入 Word 公式编辑器，编号与交叉引用按 pandoc 的输出。</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>复制</button></div>
+            <pre><code>pandoc promo/assets/thesis/main.tex -o /tmp/pandoc.docx
+unzip -p /tmp/pandoc.docx word/document.xml | grep -o '&lt;m:oMath' | wc -l</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>预期结果：计数大于 0，document.xml 里是 m:oMath 节点。</p>
+          <figure class="figure formula">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/images/eq-3.1-omml-dark.png">
+              <img src="assets/images/eq-3.1-omml.png" alt="pandoc 直接转出的欧拉公式 (3.1) 的 OMML 渲染" width="536" height="208" loading="lazy" decoding="async">
+            </picture>
+            <figcaption>由 pandoc 生成的 OMML 公式 (3.1) 渲染，素材来自 promo/assets/thesis/eq-3.1-omml.png。</figcaption>
+          </figure>
+        </div>
+        <div class="compare-card">
+          <h3>mathtype-rs 转</h3>
+          <p>公式换成 Equation.DSMT4 嵌入对象，带 MathType 编号域。接收方有能打开这个对象的服务时可以双击编辑。</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>复制</button></div>
+            <pre><code>mathtype-rs docx promo/assets/thesis/main.tex -o thesis-euler.docx --preset school-thesis --equation-numbering chapter
+unzip -p thesis-euler.docx word/document.xml | grep -o 'Equation.DSMT4' | wc -l</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>预期结果：计数大于 0，document.xml 里出现 Equation.DSMT4。</p>
+          <figure class="figure formula">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="assets/images/eq-3.1-euler-dark.png">
+              <img src="assets/images/eq-3.1-euler.png" alt="mathtype-rs 写回的 Equation.DSMT4 对象预览，欧拉公式 e 的 iπ 次方等于负 1" width="312" height="144" loading="lazy" decoding="async">
+            </picture>
+            <figcaption>由 mathtype-rs 写回的 Equation.DSMT4 对象预览，素材来自 promo/assets/thesis/eq-3.1-euler.png。</figcaption>
+          </figure>
+        </div>
+      </div>
+      <details>
+        <summary>Windows PowerShell 等价写法</summary>
+        <div class="code-block">
+          <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>复制</button></div>
+          <pre><code>Copy-Item .\thesis-euler.docx $env:TEMP\thesis-euler.zip -Force
+Expand-Archive $env:TEMP\thesis-euler.zip $env:TEMP\thesis-euler -Force
+(Select-String -Path $env:TEMP\thesis-euler\word\document.xml -Pattern 'Equation.DSMT4' -AllMatches).Matches.Count</code></pre>
+          <p class="copy-status" role="status" aria-live="polite"></p>
+        </div>
+        <p>把 thesis-euler 换成 pandoc，模式换成 m:oMath，就是 OMML 那一侧的等价检查。</p>
+      </details>
+      <p>主页不直接提供这两份 docx 的下载，只给 main.tex、公式预览与命令。读者可以自己生成并核对。</p>
+    </div>
+  </section>
+
+  <section id="evidence" class="section" aria-labelledby="evidence-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="evidence-title">能力与证据</h2>
+        <p>每条断言给一条能跑的命令或可复现的手工步骤。命令在 releases/latest 的发布包上运行。GUI 的两条承诺用手工步骤证明，编辑器与写回后的画面见上面的四步。</p>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <caption>能力、命令或手工步骤、预期结果</caption>
+          <thead>
+            <tr><th scope="col">断言</th><th scope="col">命令或手工步骤</th><th scope="col">预期结果</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>写回后对象是 Equation.DSMT4 嵌入对象。</td>
+              <td>
+                <div class="cmd"><code>mathtype-rs batch-convert doc.docx --to ole --mode replace
+unzip -p doc-converted.docx word/document.xml | grep -o 'Equation.DSMT4' | wc -l</code><button type="button" class="copy" data-copy>复制</button></div>
+              </td>
+              <td>计数大于 0。写入的是 MathType 嵌入对象，不是 Office 公式。</td>
+            </tr>
+            <tr>
+              <td>单条公式在 LaTeX 与 OMML 等格式之间转换。</td>
+              <td>
+                <div class="cmd"><code>mathtype-rs '\frac{a}{b}' --to omml
+mathtype-rs '\frac{a}{b}' --to latex</code><button type="button" class="copy" data-copy>复制</button></div>
+              </td>
+              <td>第一条输出含 m:oMath，第二条输出是 \frac{a}{b}。--to 还可取 mathml、mtef、svg、png、emf、eps。</td>
+            </tr>
+            <tr>
+              <td>LaTeX 到 docx 生成公式对象与编号域。</td>
+              <td>
+                <div class="cmd"><code>mathtype-rs docx promo/assets/thesis/main.tex -o thesis-euler.docx --preset school-thesis --equation-numbering chapter
+unzip -p thesis-euler.docx word/document.xml | grep -o 'SEQ MTEqn' | wc -l</code><button type="button" class="copy" data-copy>复制</button></div>
+              </td>
+              <td>命令打印“已应用样张版式”和公式条数，SEQ MTEqn 计数大于 0。</td>
+            </tr>
+            <tr>
+              <td>发布二进制内嵌五个 Euclid 字母面。</td>
+              <td><div class="cmd"><code>mathtype-rs --font-report</code><button type="button" class="copy" data-copy>复制</button></div></td>
+              <td>五个字母面显示 source: embedded in the executable。</td>
+            </tr>
+            <tr>
+              <td>接收方仍可编辑。</td>
+              <td>Word 接收方需要本机能打开 Equation.DSMT4 的服务，通常是 MathType。WPS 或 LibreOffice 接收方装 mathtype-rs 后，通过加载项经转换桥编辑。</td>
+              <td>双击对象或点工具栏入口能打开公式，改完能保存回文档。</td>
+            </tr>
+            <tr>
+              <td>编号与交叉引用不变。</td>
+              <td>在 Word 里按 Ctrl+A 再按 F9 更新域，检查行间公式编号与正文引用。</td>
+              <td>编号连续，引用仍指向对应公式，正文没有重排成别的编号。</td>
+            </tr>
+            <tr>
+              <td>写回只动目标公式。</td>
+              <td>写回前记录 word/embeddings 下的对象数，写回后再数一次，并检查其他公式的预览与正文段落。</td>
+              <td>对象数不变，其他公式与正文段落不动。</td>
+            </tr>
+            <tr>
+              <td>Linux 版 WPS 的双击限制。</td>
+              <td>在 Linux 版 WPS 文字里双击一条公式。</td>
+              <td>没有反应。入口是工具栏的“编辑公式”按钮。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <details>
+        <summary>Windows PowerShell 等价写法</summary>
+        <div class="code-block">
+          <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>复制</button></div>
+          <pre><code>mathtype-rs '\frac{a}{b}' --to omml
+mathtype-rs '\frac{a}{b}' --to latex
+Copy-Item doc-converted.docx $env:TEMP\converted.zip -Force
+Expand-Archive $env:TEMP\converted.zip $env:TEMP\converted -Force
+(Select-String -Path $env:TEMP\converted\word\document.xml -Pattern 'Equation.DSMT4' -AllMatches).Matches.Count
+(mathtype-rs --font-report | Select-String 'source: embedded in the executable').Count</code></pre>
+          <p class="copy-status" role="status" aria-live="polite"></p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section id="latex-to-docx" class="section" aria-labelledby="latex-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="latex-title">从 main.tex 到 论文.docx</h2>
+        <p>这条流水线把 LaTeX 正文交给 pandoc，再按样张版式重排，最后把 Office 公式换成 MathType 嵌入对象。</p>
+      </div>
+      <div class="prose">
+        <h3>输入</h3>
+        <p>主文件是 promo/assets/thesis/main.tex，里面有三条 equation：欧拉恒等式、周期性与一般形式。命令按主文件所在目录递归展开 \input，读出公式的 label 与 eqref。正文里的封面、目录、分页与参考文献命令在交给 pandoc 前去掉。</p>
+        <div class="math-example">
+          <div class="math-block">
+            <math xmlns="http://www.w3.org/1998/Math/MathML" display="block" aria-label="欧拉公式，e 的 iπ 次方等于负 1">
+              <mrow>
+                <msup>
+                  <mi>e</mi>
+                  <mrow><mi>i</mi><mi>π</mi></mrow>
+                </msup>
+                <mo>=</mo>
+                <mo>−</mo>
+                <mn>1</mn>
+              </mrow>
+            </math>
+          </div>
+          <pre class="latex-source"><code>e^{i\pi} = -1</code></pre>
+        </div>
+        <h3>命令</h3>
+        <div class="code-block">
+          <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>复制</button></div>
+          <pre><code>mathtype-rs docx promo/assets/thesis/main.tex -o 论文.docx --preset school-thesis --equation-numbering chapter</code></pre>
+          <p class="copy-status" role="status" aria-live="polite"></p>
+        </div>
+        <p>pandoc 是运行时依赖，默认从 PATH 找。--preset 才生成公式编号与交叉引用，--equation-numbering chapter 按章编号。school-thesis 是特定样张版式，不是通用模板。带参考文献时再加 --bibliography refs.bib 与 --csl /path/to/gb-t-7714-2015-numeric.csl，两个文件都由读者准备，仓库不附带 CSL 文件。</p>
+        <h3>产物</h3>
+        <p>输出是一个 docx。公式对象在 word/embeddings/oleObjectN.bin，预览图在 word/media/imageN.png，正文与对象形状在 word/document.xml。行间公式的编号是 MathType 原生域，带 ZEqnNum 编号书签。</p>
+        <h3>核对</h3>
+        <div class="code-block">
+          <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>复制</button></div>
+          <pre><code>unzip -l 论文.docx 'word/embeddings/*'
+unzip -p 论文.docx word/document.xml | grep -o 'SEQ MTEqn' | wc -l</code></pre>
+          <p class="copy-status" role="status" aria-live="polite"></p>
+        </div>
+        <p>嵌入对象数应与命令打印的公式条数相等。用 Word 打开后，检查章节版式、页码、题注与参考文献位置。公式位置显示预览图，双击能进入有权限打开 Equation.DSMT4 的服务。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="install" class="section" aria-labelledby="install-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="install-title">安装与平台</h2>
+        <p>下载按钮统一指向 releases/latest，不写死版本号。Windows 与 Linux 的产物、宿主矩阵与限制如下。</p>
+      </div>
+      <div class="install-grid">
+        <div class="install-card">
+          <h3>Windows x64</h3>
+          <p>安装包装好编辑器、Word 加载项、OLE 对象服务器、WPS 加载项与 LibreOffice 扩展。按用户安装，不需要管理员权限。</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>复制</button></div>
+            <pre><code>.\mathtype-rs-&lt;版本&gt;-windows-x64-setup.exe /SILENT</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>免安装包解压后运行 install.ps1。</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>复制</button></div>
+            <pre><code>Expand-Archive mathtype-rs-&lt;版本&gt;-windows-x64.zip -DestinationPath $env:LOCALAPPDATA\Programs\mathtype-rs
+powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\Programs\mathtype-rs\install.ps1</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>安装包没有代码签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。从“应用和功能”卸载，免安装包用 install.ps1 -Uninstall 卸载。</p>
+        </div>
+        <div class="install-card">
+          <h3>Linux amd64</h3>
+          <p>deb 安装编辑器、WPS 加载项文件、LibreOffice 扩展与转换桥用户单元。包在 Debian 12 上构建，需要 glibc 2.35 或更高。</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>复制</button></div>
+            <pre><code>sudo apt install ./mathtype-rs_&lt;版本&gt;_amd64.deb
+mathtype-rs-install-addons</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>tar.gz 免安装。解压后把可执行文件放进 PATH 内的目录，再用 --binary 交给 WPS 安装脚本，LibreOffice 扩展用 unopkg 注册。</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>复制</button></div>
+            <pre><code>tar -xzf mathtype-rs-&lt;版本&gt;-linux-amd64.tar.gz
+mkdir -p ~/.local/bin
+mv mathtype-rs ~/.local/bin/
+apps/wps-addin/install-linux.sh --binary "$HOME/.local/bin/mathtype-rs"
+unopkg add -f apps/libreoffice-addin/mathtype-rs-libreoffice-addin.oxt
+export PATH="$HOME/.local/bin:$PATH"
+mathtype-rs --version</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>卸载时先运行 apps/wps-addin/uninstall-linux.sh 与 unopkg remove org.cislunarspace.mathtyper.addin 清掉用户级注册，再删除 ~/.local/bin/mathtype-rs。这两条要解压目录里的脚本，保留该目录或重新解压后再运行。deb 卸载前运行 mathtype-rs-remove-addons，再卸载包。</p>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <caption>宿主矩阵</caption>
+          <thead>
+            <tr><th scope="col">操作系统</th><th scope="col">宿主</th><th scope="col">能否</th><th scope="col">输入与产物</th><th scope="col">GUI 依赖</th><th scope="col">入口</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Windows x64</td><td>Word</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面编辑器需要图形环境</td><td>Word 加载项，双击对象</td></tr>
+            <tr><td>Windows x64</td><td>WPS</td><td>能</td><td>docx 里的 MathType 对象</td><td>同上</td><td>WPS 加载项</td></tr>
+            <tr><td>Windows x64</td><td>LibreOffice</td><td>能</td><td>docx 里的 MathType 对象</td><td>同上</td><td>LibreOffice 扩展</td></tr>
+            <tr><td>Windows x64</td><td>命令行</td><td>能</td><td>tex 到 docx，单条公式转换</td><td>无</td><td>终端</td></tr>
+            <tr><td>Linux amd64</td><td>WPS</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面环境与 OpenGL</td><td>WPS 加载项，工具栏“编辑公式”</td></tr>
+            <tr><td>Linux amd64</td><td>LibreOffice</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面环境与 OpenGL</td><td>LibreOffice 扩展</td></tr>
+            <tr><td>Linux amd64</td><td>命令行</td><td>能</td><td>tex 到 docx，单条公式转换</td><td>无</td><td>终端</td></tr>
+            <tr><td>macOS</td><td>无发布包</td><td>不能</td><td>不适用</td><td>不适用</td><td>没有发布包</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="prose">
+        <h3>边界</h3>
+        <ul>
+          <li>没有 macOS 发布包。桌面编辑器与命令行的 macOS 源码构建支持状态没有在发布验收里覆盖。</li>
+          <li>Windows 安装包未签名，首次运行会被 SmartScreen 拦一次。</li>
+          <li>Linux 版 WPS 双击公式没有反应，入口是工具栏的“编辑公式”按钮。</li>
+          <li>Linux 版 WPS 第一次加载加载项需要在界面里确认一次。</li>
+          <li>Linux 上 WPS 写回时文档会短暂关闭再打开。加载项让转换桥直接改磁盘上的副本，不调用宿主的保存。</li>
+          <li>Linux 图形编辑器需要桌面环境与 OpenGL，走 Wayland 或 X11。</li>
+          <li>LaTeX 到 docx 的输入是 .tex，文档级批量转换的输入是 .docx。</li>
+          <li>接收方编辑按宿主区分。Word 接收方需要能打开 Equation.DSMT4 的服务，通常是 MathType。WPS 或 LibreOffice 接收方装 mathtype-rs 后，通过加载项经转换桥编辑。</li>
+        </ul>
+        <details>
+          <summary>从源码构建完整预览</summary>
+          <p>默认构建不带五个 Euclid 字母面，预览回退 Latin Modern Math，花体与双线体与 MathType 有差异。发布构建内嵌五个字母面。</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>复制</button></div>
+            <pre><code>tools/fetch-fonts.sh
+cargo build --release -p mathtype-rs --features euclid-fonts
+target/release/mathtype-rs --font-report</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>Windows 用 tools\fetch-fonts.ps1。字体按 MathType EULA 使用，不单独再分发。字体目录在 .gitignore 里，不会提交。</p>
+        </details>
+        <details>
+          <summary>验证与卸载</summary>
+          <p>Windows 安装后在 PowerShell 里用完整路径运行版本检查，并在 Word、WPS、LibreOffice 里确认加载项出现。卸载从“应用和功能”走，免安装包用 install.ps1 -Uninstall。</p>
+          <pre><code>&amp; "$env:LOCALAPPDATA\Programs\mathtype-rs\mathtype-rs.exe" --version</code></pre>
+          <p>Linux 安装后检查版本与转换桥用户单元。</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>复制</button></div>
+            <pre><code>mathtype-rs --version
+systemctl --user status mathtype-rs-bridge.service
+# deb
+mathtype-rs-remove-addons
+sudo apt remove mathtype-rs
+# tar.gz，在解压目录里运行
+apps/wps-addin/uninstall-linux.sh
+unopkg remove org.cislunarspace.mathtyper.addin
+rm ~/.local/bin/mathtype-rs</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section id="more" class="section" aria-labelledby="more-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="more-title">继续读</h2>
+        <p>教程是站内子路径。其他文档链接到 GitHub 的 blob 地址，不复制进站点。</p>
+      </div>
+      <ul class="link-grid">
+        <li><a href="tutorial/latex-to-docx/">从 LaTeX 到 docx</a><span>四个阶段的教程，站内页面。</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/cli.md">命令行</a><span>全部参数、默认值与示例。</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/architecture.md">架构</a><span>设计约束、crate 地图与格式互通。</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/testing.md">测试</a><span>验证命令、外部依赖与 CI。</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/word-addin-install.md">Word 加载项安装</a><span>Windows 上的 Word 加载项与对象服务器。</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/wps-addin-install.md">WPS 加载项安装</a><span>Windows 上的 WPS 加载项。</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/wps-addin-linux-install.md">Linux WPS 加载项安装</a><span>Linux 上的差异与激活步骤。</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/tree/main/docs/adr">架构决策记录</a><span>已定下的接口与取舍。</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/CHANGELOG.md">CHANGELOG</a><span>逐版本变更。</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/releases">GitHub Releases</a><span>发布产物与各版本的说明。</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/promo/README.md">宣传片与素材</a><span>素材来源、生成命令与许可边界。</span></li>
+        <li><a href="assets/brand/NOTICE">标识资产来源</a><span>记号、字标与按钮图标的出处与许可。</span></li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-grid">
+    <div>
+      <h2>许可</h2>
+      <p>代码采用 MIT OR Apache-2.0，见 <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/LICENSE-MIT">LICENSE-MIT</a> 与 <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/LICENSE-APACHE">LICENSE-APACHE</a>。</p>
+      <p>Latin Modern Math 随 mt-render 分发，采用 GUST Font License 与 LPPL 1.3c，许可证原文见 <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/crates/mt-render/assets/fonts/LM-MATH-LICENSE.txt">LM-MATH-LICENSE.txt</a>。</p>
+      <p>MathType 的 Euclid 字体按 MathType EULA 2.4.2 随发布产物分发，不得单独再分发，也不得修改。源码仓库与 crate 源码包不含这些字体。</p>
+      <p>宣传片音频原件不随仓库或站点分发。页面素材的出处写在图注与 docs/site/README.md。</p>
+    </div>
+    <div>
+      <h2>商标与独立实现</h2>
+      <p>MathType 是 Design Science 的商标，现属 Wiris。mathtype-rs 是独立实现，与上述厂商没有关联。MathType 这个名称只在说明兼容的对象格式时使用。</p>
+      <p>标识、横幅与按钮图标的来源与许可见 <a href="assets/brand/NOTICE">assets/brand/NOTICE</a>。</p>
+      <p>本站不使用网络字体、第三方 CDN 与统计脚本。主题只跟随系统，不提供手动切换。</p>
+    </div>
+  </div>
+</footer>
+
+<dialog id="lightbox" class="lightbox" aria-labelledby="lightbox-title">
+  <div class="lightbox-inner">
+    <div class="lightbox-head">
+      <h2 id="lightbox-title">大图预览</h2>
+      <button type="button" class="copy" data-close>关闭</button>
+    </div>
+    <img id="lightbox-image" src="assets/images/editor-final-1800.png" alt="mathtype-rs 桌面编辑器窗口" width="1800" height="1080" loading="lazy" decoding="async">
+  </div>
+</dialog>
+</body>
+</html>

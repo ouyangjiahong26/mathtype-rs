@@ -1,0 +1,1030 @@
+/* mathtype-rs 项目主页样式。
+   颜色只取 assets/brand/tokens.css 的角色变量，字体只取 tokens.css 的字体栈。
+   版式：内容最大 72 rem，正文最大 54 rem。 */
+
+:root {
+  --content: 72rem;
+  --prose: 54rem;
+  --gutter: clamp(1rem, 4vw, 2rem);
+  --gap: clamp(1.25rem, 3vw, 2.5rem);
+  --radius: 8px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: light dark;
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--step-2);
+  line-height: 1.7;
+  text-rendering: optimizeLegibility;
+  overflow-x: clip;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+[id] {
+  scroll-margin-top: 5rem;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+figure,
+table,
+pre {
+  margin-block-start: 0;
+}
+
+ul,
+ol {
+  padding-inline-start: 1.4rem;
+}
+
+li {
+  margin-block: 0.3rem;
+}
+
+code,
+kbd,
+samp {
+  font-family: var(--font-code);
+  font-size: 0.92em;
+}
+
+:not(pre) > code {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 0.08em 0.3em;
+  overflow-wrap: anywhere;
+}
+
+pre {
+  margin-block: 0;
+  padding: 1rem;
+  overflow-x: auto;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-code);
+  font-size: var(--step-1);
+  line-height: 1.55;
+}
+
+pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: inherit;
+  font-size: inherit;
+  overflow-wrap: normal;
+}
+
+.wrap {
+  width: min(100% - 2 * var(--gutter), var(--content));
+  margin-inline: auto;
+}
+
+.prose {
+  max-width: var(--prose);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  inset-block-start: -5rem;
+  inset-inline-start: 1rem;
+  z-index: 20;
+  padding: 0.6rem 1rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: 0 0 var(--radius) var(--radius);
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  inset-block-start: 0;
+}
+
+/* 页头 */
+
+.site-header {
+  border-block-end: 1px solid var(--rule);
+  background: var(--page);
+}
+
+.header-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding-block: 0.65rem;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.brand img {
+  display: block;
+  width: auto;
+  height: 2rem;
+}
+
+.site-nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.site-nav a {
+  display: inline-block;
+  padding-block: 0.35rem;
+  border-block-end: 1px solid transparent;
+  font-size: var(--step-1);
+  text-decoration: none;
+}
+
+.site-nav a:hover {
+  border-block-end-color: var(--ink);
+}
+
+/* 首屏 */
+
+.hero {
+  padding-block: clamp(1.75rem, 5vw, 3.5rem);
+}
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  gap: var(--gap);
+  align-items: center;
+}
+
+.hero-copy {
+  min-width: 0;
+}
+
+.eyebrow {
+  margin-block-end: 0.5rem;
+  color: var(--muted);
+  font-size: var(--step-1);
+  letter-spacing: 0.08em;
+}
+
+.hero h1 {
+  margin-block-end: 0.9rem;
+  font-family: var(--font-read);
+  font-size: clamp(1.7rem, 3.3vw, 3rem);
+  line-height: 1.18;
+}
+
+.lede {
+  margin-block-end: 0.8rem;
+  font-family: var(--font-read);
+  font-size: clamp(1.05rem, 1.8vw, var(--step-3));
+  line-height: 1.65;
+}
+
+.scope,
+.attribution {
+  margin-block-end: 0.6rem;
+  color: var(--muted);
+  font-size: var(--step-1);
+  line-height: 1.6;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-block: 1.25rem 0.9rem;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0.55rem 1rem;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: var(--page);
+  font-family: var(--font-ui);
+  font-size: var(--step-2);
+  line-height: 1.3;
+  text-decoration: none;
+  text-align: center;
+}
+
+.button:hover {
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.button.secondary {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.button.secondary:hover {
+  background: var(--ink);
+  color: var(--page);
+}
+
+.button.ghost {
+  background: transparent;
+  border-color: var(--rule);
+  color: var(--ink);
+}
+
+.button.ghost:hover {
+  border-color: var(--ink);
+}
+
+/* 图与卡片 */
+
+.figure {
+  margin: 0;
+}
+
+.figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.figure.formula img {
+  width: auto;
+  max-width: 100%;
+  border: 0;
+  background: none;
+}
+
+.figure figcaption {
+  margin-block-start: 0.55rem;
+  color: var(--muted);
+  font-size: var(--step-1);
+  line-height: 1.6;
+}
+
+.figure-card {
+  margin: 0;
+  padding: 0.6rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.figure-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.figure-card figcaption {
+  margin-block-start: 0.55rem;
+  color: var(--muted);
+  font-size: var(--step-1);
+  line-height: 1.6;
+}
+
+.figure-zoom {
+  display: block;
+  text-decoration: none;
+}
+
+.figure-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+/* 章节 */
+
+.section {
+  padding-block: clamp(2.25rem, 6vw, 4.5rem);
+  border-block-start: 1px solid var(--rule);
+}
+
+.section:first-of-type {
+  border-block-start: 0;
+}
+
+.section-head {
+  max-width: var(--prose);
+  margin-block-end: 1.5rem;
+}
+
+.section-head p {
+  color: var(--muted);
+}
+
+.section h2 {
+  margin-block-end: 0.6rem;
+  font-family: var(--font-read);
+  font-size: var(--step-4);
+  line-height: 1.25;
+}
+
+.section h3 {
+  margin-block-end: 0.4rem;
+  font-size: var(--step-3);
+  line-height: 1.35;
+}
+
+.section p {
+  margin-block-end: 0.9rem;
+}
+
+/* 四步 */
+
+.steps-wrap {
+  container-type: inline-size;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.step {
+  min-width: 0;
+  padding-block-start: 0.9rem;
+  border-block-start: 2px solid var(--ink);
+}
+
+.step::before {
+  counter-increment: step;
+  content: "0" counter(step);
+  display: block;
+  margin-block-end: 0.35rem;
+  color: var(--muted);
+  font-family: var(--font-code);
+  font-size: var(--step-1);
+}
+
+.step p {
+  margin-block-end: 0.8rem;
+}
+
+.step .figure,
+.step .figure-card,
+.step .writeback {
+  margin-block-start: 0.8rem;
+}
+
+/* 加载项入口 */
+
+.command-entry {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: var(--step-2);
+}
+
+.command-entry img {
+  width: 2rem;
+  height: 2rem;
+}
+
+/* 写回示意 */
+
+.writeback {
+  padding: 1rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.writeback-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.writeback-row img {
+  width: min(100%, 28rem);
+  height: auto;
+}
+
+.eq-number {
+  font-family: var(--font-read);
+  font-size: var(--step-3);
+}
+
+.writeback-ref {
+  margin-block: 0.75rem 0;
+  font-family: var(--font-read);
+  font-size: var(--step-2);
+}
+
+/* 对照 */
+
+.compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+
+.compare-card {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.compare-card h3 {
+  margin-block-end: 0.5rem;
+}
+
+/* 代码块与复制 */
+
+.code-block {
+  margin-block: 1rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.code-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.4rem 0.6rem;
+  border-block-end: 1px solid var(--rule);
+}
+
+.code-label {
+  color: var(--muted);
+  font-family: var(--font-code);
+  font-size: var(--step-1);
+}
+
+.copy {
+  padding: 0.25rem 0.55rem;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--step-1);
+  cursor: pointer;
+}
+
+.copy:hover {
+  border-color: var(--ink);
+}
+
+.copy-status {
+  min-height: 1.4em;
+  margin: 0.25rem 0.6rem 0.6rem;
+  color: var(--muted);
+  font-size: var(--step-1);
+}
+
+.cmd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+.cmd code {
+  display: block;
+  flex: 1 1 12rem;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 表格 */
+
+.table-scroll {
+  margin-block: 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--step-1);
+  line-height: 1.6;
+}
+
+caption {
+  padding: 0.5rem 0.75rem;
+  color: var(--muted);
+  text-align: start;
+}
+
+th,
+td {
+  padding: 0.65rem 0.75rem;
+  border-block-end: 1px solid var(--rule);
+  text-align: start;
+  vertical-align: top;
+}
+
+th {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+/* 展开项 */
+
+details {
+  margin-block: 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+summary {
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: var(--step-2);
+}
+
+details > *:not(summary) {
+  margin-block-start: 0.75rem;
+}
+
+/* 公式示例 */
+
+.math-example {
+  margin-block: 1.25rem;
+}
+
+.math-block {
+  overflow-x: auto;
+  padding-block: 0.6rem;
+  font-family: var(--font-math);
+  font-size: 1.25rem;
+}
+
+math {
+  font-family: var(--font-math);
+}
+
+.math-block math {
+  display: block;
+  margin-inline: auto;
+}
+
+.latex-source {
+  margin-block-start: 0.4rem;
+  color: var(--muted);
+  font-size: var(--step-1);
+}
+
+/* 安装 */
+
+.install-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+
+.install-card {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.install-card h3 {
+  margin-block-end: 0.5rem;
+}
+
+/* 继续读 */
+
+.link-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25rem 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.link-grid li {
+  margin: 0;
+}
+
+.link-grid a {
+  font-size: var(--step-2);
+}
+
+.link-grid span {
+  display: block;
+  color: var(--muted);
+  font-size: var(--step-1);
+  line-height: 1.5;
+}
+
+/* 页脚 */
+
+.site-footer {
+  padding-block: 2rem;
+  border-block-start: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: var(--step-1);
+  line-height: 1.7;
+}
+
+.footer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+
+.site-footer h2 {
+  margin-block-end: 0.5rem;
+  color: var(--ink);
+  font-size: var(--step-2);
+}
+
+.site-footer a {
+  color: var(--ink);
+}
+
+.site-footer p {
+  margin-block-end: 0.6rem;
+}
+
+/* 大图对话框 */
+
+.lightbox {
+  width: min(96vw, 100rem);
+  max-width: none;
+  max-height: 94vh;
+  padding: 0;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.lightbox::backdrop {
+  background: var(--page);
+  opacity: 0.9;
+}
+
+.lightbox-inner {
+  padding: 0.75rem;
+}
+
+.lightbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-block-end: 0.75rem;
+}
+
+.lightbox-head h2 {
+  margin: 0;
+  font-size: var(--step-3);
+}
+
+.lightbox img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 80vh;
+  margin-inline: auto;
+  object-fit: contain;
+}
+
+/* 响应式 */
+
+@media (min-width: 48rem) {
+  .steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 44rem) {
+  .steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 60rem) {
+  .hero-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 48rem) {
+  .compare,
+  .install-grid,
+  .footer-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .link-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 30rem) {
+  .figure-pair {
+    grid-template-columns: 1fr;
+  }
+
+  .link-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 24rem) {
+  :root {
+    --gutter: 1rem;
+  }
+
+  .hero .actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  table {
+    font-size: 0.85rem;
+  }
+}
+
+/* 滚动驱动动画只作用于四步卡片，静态与不支持时内容完整可见 */
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .step {
+      animation: step-in linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 30%;
+    }
+  }
+}
+
+@keyframes step-in {
+  from {
+    opacity: 0.72;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  @view-transition {
+    navigation: none;
+  }
+}
+
+/* 高对比 */
+
+@media (prefers-contrast: more) {
+  :root {
+    --rule: currentColor;
+  }
+
+  a {
+    text-decoration-thickness: 2px;
+  }
+
+  .button,
+  .copy,
+  details,
+  .code-block,
+  .table-scroll,
+  table,
+  pre {
+    border-width: 2px;
+  }
+
+  :focus-visible {
+    outline-width: 3px;
+  }
+}
+
+/* 强制颜色 */
+
+@media (forced-colors: active) {
+  .button {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+
+  .button.secondary,
+  .button.ghost {
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  a {
+    color: LinkText;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  .figure-card,
+  .compare-card,
+  .writeback,
+  .install-card,
+  details,
+  .code-block,
+  .table-scroll {
+    border-color: CanvasText;
+  }
+
+  .copy {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+
+  img {
+    forced-color-adjust: none;
+  }
+}
+
+/* 打印 */
+
+@media print {
+  :root {
+    color-scheme: light;
+    --page: Canvas;
+    --surface: Canvas;
+    --ink: CanvasText;
+    --muted: GrayText;
+    --rule: GrayText;
+    --silver: GrayText;
+    --pass: CanvasText;
+    --fail: CanvasText;
+  }
+
+  body {
+    font-size: 11pt;
+    line-height: 1.5;
+  }
+
+  .site-nav,
+  .skip-link,
+  .actions,
+  .copy,
+  .copy-status,
+  .lightbox {
+    display: none !important;
+  }
+
+  .section {
+    padding-block: 1.25rem;
+  }
+
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+
+  pre,
+  table,
+  figure,
+  details,
+  .step,
+  .code-block,
+  .writeback,
+  .compare-card,
+  .install-card {
+    break-inside: avoid;
+  }
+
+  a {
+    text-decoration: underline;
+  }
+
+  a[href^="http"]::after {
+    content: " (" attr(href) ")";
+    font-size: 0.85em;
+  }
+}

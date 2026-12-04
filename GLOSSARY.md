@@ -70,7 +70,7 @@
 | 样式引用 (style reference) | 字符记下的功能样式身份，只用于 User 1 与 User 2，使这两个样式跟随样式槽的重定义。其余样式由结构性字面表达，Other 用显式字面 | `mt_core` 公式树 |
 | 字符样式 (character style) | 一个字符呈现所依据的属性合称。本仓库没有单独的类型，由已有概念分层承担。字符自带字体、原子类与样式引用，功能样式经样式槽解出字体，字号靠字号预设与尺寸覆盖，整棵子树的统一覆盖记在 `Styled` 上。只作用于下一个字符的样式（希腊符号、向量矩阵、User 1、User 2）是一次性样式，不改光标处当前的样式 | `mt_core::Char`、`mt_core::Styled`、`mt_core::StyleRef`、`mt_core::Font`、`mt_edit::OneShot` |
 | 数学字母变体 (math variant) | 字母在某种字面下的 Unicode 数学字母数字区码位。花体、双线体、哥特体由 MathType 的 Euclid 字母面按字形名取字形，没有字母面时由主字体按同一码位取字形，其余字面先还原成基础字母，再从正文字体取字形 | `mt_layout::math_variant`、`mt_render::metrics::Faces` |
-| 字母面 (letter face) | 数学字母变体对应的 MathType 字体文件。花体指 Script，花体粗体指 BoldScript，两者用 Euclid Math One。哥特体指 Fraktur，哥特体粗体指 BoldFraktur，两者用 Euclid Fraktur。双线体指 DoubleStruck，用 Euclid Math Two。运行时从 `MATHTYPE_RS_FONT_DIR` 读取，不进入发布包 | `mt_render::metrics::Faces` |
+| 字母面 (letter face) | 数学字母变体对应的 MathType 字体文件。花体指 Script，花体粗体指 BoldScript，两者用 Euclid Math One。哥特体指 Fraktur，哥特体粗体指 BoldFraktur，两者用 Euclid Fraktur。双线体指 DoubleStruck，用 Euclid Math Two。发布构建内嵌五个字母面，源码仓库与 crate 源码包不含字体，源码构建从 `MATHTYPE_RS_FONT_DIR` 读取 | `mt_render::metrics::Faces` |
 | 符号面 (symbol face) | MathType 用来画运算符、关系符、大运算符与部分普通符号的 Symbol 字体面。字符按 Adobe Symbol 编码的位置取字形，写 MTEF 时把这个位置写进字符记录。两个 phi 的位置按字体画出的字形取，与 Adobe Glyph List 给这两个位置的名字相反，`ϕ` 在 0x66，`φ` 在 0x6A。U+2223 `∣` 在编码里没有自身位置，取同形的 `bar` 的 0x7C。写 MTEF 与预览共用同一份判定，预览不按公式树里的字体选面 | `mt_core::faces` |
 | 希腊面 (Greek face) | MathType 画希腊字母的小写与大写希腊样式，字形与位置码都取 Symbol 字体。写 MTEF 时斜体面里的小写希腊字母用 typeface 4，正体面里的大写希腊字母用 typeface 5，字符记录带该字形在 Symbol 编码里的位置。位置表与预览共用 | `mt_core::faces` |
 | 汉字面 (CJK face) | 汉字、假名、全角形式使用的面。写 MTEF 时用 typeface 12，样式槽 12 指向字体定义 5 的宋体。预览对 CJK 字符优先用宋体，取不到时用本机的中文面 | `mt_core::faces`、`mt_render::metrics::Faces` |

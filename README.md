@@ -25,7 +25,7 @@ mathtype-rs 能直接把 LaTeX 源码转成 Word 文档。转出的公式就是�
 
 ```bash
 mathtype-rs docx main.tex -o out.docx --preset school-thesis \
-  --bibliography refs.bib --csl templates/gb-t-7714-2015-numeric.csl
+  --bibliography refs.bib --csl /path/to/gb-t-7714-2015-numeric.csl
 ```
 
 - **一条命令出 docx。** `\input` 递归展开，封面、目录、分页与参考文献命令交给 pandoc 前去掉。
@@ -46,7 +46,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 
 <https://github.com/ouyangjiahong26/mathtype-rs/releases>
 
-Windows 安装包按用户安装到 `%LOCALAPPDATA%\Programs\mathtype-rs`，不需要管理员权限，支持 `/SILENT` 与 `/VERYSILENT`。装完在开始菜单与桌面各有一个快捷方式，桌面项在安装向导的附加任务里默认勾选。它检测 Word、WPS 与 LibreOffice，只配置存在的宿主，检测结果写进 `%LOCALAPPDATA%\Programs\mathtype-rs\install-log.txt`。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载。
+Windows 安装包按用户安装到 `%LOCALAPPDATA%\Programs\mathtype-rs`，不需要管理员权限，支持 `/SILENT` 与 `/VERYSILENT`。装完在开始菜单与桌面各有一个快捷方式，桌面项在安装向导的附加任务里默认勾选。它检测 Word、WPS 与 LibreOffice，只配置存在的宿主，检测结果写进 `%LOCALAPPDATA%\Programs\mathtype-rs\install-log.txt`。用户数据在 `%APPDATA%\mathtype-rs`，升级与卸载默认保留，交互卸载结束时询问是否删除，静默卸载直接保留。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载。
 
 Linux deb：
 
@@ -130,10 +130,11 @@ MATHTYPE_RS_FONT_DIR="/path/to/MathType/Fonts/TrueType" tools/fetch-fonts.sh
 
 ## 文档
 
+- [项目主页](https://ouyangjiahong26.github.io/mathtype-rs/)：产品入口、四步写回、能力与证据、安装与平台
 - [docs/architecture.md](docs/architecture.md)：设计约束、crate 地图、格式互通、宿主集成、对象存储
 - [docs/cli.md](docs/cli.md)：命令行全部参数与示例
 - [docs/testing.md](docs/testing.md)：验证命令、外部依赖与 CI
-- [docs/tutorial/latex-to-docx.html](docs/tutorial/latex-to-docx.html)：LaTeX 到 docx 的四阶段教程
+- [从 LaTeX 到 docx 教程](https://ouyangjiahong26.github.io/mathtype-rs/tutorial/latex-to-docx/)：四阶段教程，站内子路径
 - [docs/adr](docs/adr)：架构决策记录
 - [docs/templates](docs/templates)：文档、ADR、注释与提交信息的骨架
 - [GLOSSARY.md](GLOSSARY.md)：领域词汇，提到领域概念时以它为准
@@ -142,7 +143,7 @@ MATHTYPE_RS_FONT_DIR="/path/to/MathType/Fonts/TrueType" tools/fetch-fonts.sh
 ## 致谢
 
 - [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math)：随 `mt-render` 分发的数学字体，采用 GUST Font License 与 LPPL 1.3c 双重许可，许可证原文见 `crates/mt-render/assets/fonts/LM-MATH-LICENSE.txt`。
-- MathType 的 Euclid Math One、Euclid Math Two、Euclid Fraktur 与粗体变体：不放在源码仓库与 crate 源码包里。预览从本机 MathType 安装或 `MATHTYPE_RS_FONT_DIR` 读取，发布产物可以内嵌，依据 MathType EULA 2.4.2，来源与范围见 `assets/fonts/mathtype/NOTICE`。
+- MathType 的 Euclid Math One、Euclid Math Two、Euclid Fraktur 与粗体变体：不放在源码仓库与 crate 源码包里。发布构建内嵌五个字母面，依据 MathType EULA 2.4.2，来源与范围见 `assets/fonts/mathtype/NOTICE`。源码构建从本机 MathType 安装或 `MATHTYPE_RS_FONT_DIR` 读取。
 - [Noto Serif CJK SC](https://github.com/notofonts/noto-cjk)：`mt-render` 测试用的汉字子集 `crates/mt-render/tests/data/cjk-subset.otf`，采用 SIL Open Font License 1.1，来源与许可证原文见同目录 `NOTICE`。
 - [quick-xml](https://github.com/tafia/quick-xml)：`mt-mathml` 与 `mt-omml` 用它解析不可信 XML，读取器直接在借用切片上工作。
 - [cfb](https://github.com/mdsteele/rust-cfb)：`mt-mtef` 用它读写 OLE 复合文件容器。

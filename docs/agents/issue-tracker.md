@@ -89,7 +89,7 @@ gh pr checks <编号>
 
 ## 产品验证
 
-本仓库的产品是 egui 桌面应用，没有浏览器可访问的预览环境：CI 不部署应用，Pages 只发布文档页。因此 `qa-loop` 的浏览器验证在这里不适用，产品验证用下面三类证据：
+本仓库的产品是 egui 桌面应用，没有浏览器可访问的预览环境：CI 不部署应用，Pages 只发布项目主页与教程。因此 `qa-loop` 的浏览器验证在这里不适用，产品验证用下面三类证据：
 
 - 面板字形对照图：`mathtype-rs palette-sheet target/visual` 把面板希腊字母与手动键入的同一字符画在同一行，并为每个模板条目出一张图，`templates.txt` 列出对应的面板与模板名。需要正版预览字体，GitHub 托管的运行器上没有，在装有字体的机器上跑。
 - 间距样张：`mathtype-rs spacing-sheet target/visual-spacing` 把同一固定公式按四个内置预设各出一张 PNG，`spacing-sheet.txt` 列出每张图使用的 30 项间距表。同样需要预览字体。
