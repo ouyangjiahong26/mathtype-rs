@@ -15,9 +15,9 @@
 | `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 的 tar.gz 与 deb，标签与派发运行上传构件 |
 | `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，配置密钥时做 Authenticode 签名并上传签名报告，标签与派发运行上传构件 |
 | `report-checks` | ubuntu-24.04 | 派发运行结束后按七个作业的结果写同名提交状态（仅派发） |
-| `release` | ubuntu-24.04 | 汇总两个平台的四个产物，创建或幂等更新 GitHub Release（仅标签） |
+| `release` | ubuntu-24.04，`release` 环境 | 汇总两个平台的四个产物，在人工核对冒烟证据并批准 `release` 环境后创建或幂等更新 GitHub Release（仅标签） |
 
-推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余七个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在七个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。推送 `v*` 标签时，`build-linux` 与 `build-windows` 等待 `validate-release` 通过后再打包，`release` 等待前面八个作业全部通过后执行。
+推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余七个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在七个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。推送 `v*` 标签时，`build-linux` 与 `build-windows` 等待 `validate-release` 通过后再打包，`release` 等待前面八个作业全部通过并在 `release` 环境批准后执行。
 
 `.github/workflows/review-gate.yml` 在 `pull_request_review` 事件中运行，只接受 `cislunarspace-bot` 对当前 head 的 `APPROVED`。它确认评审仍是对该 head 的最新状态且 head 未移动后，用 `gh workflow run` 在 PR head 分支上派发 `ci.yml`。`ci.yml` 的 `workflow_dispatch` 接收 `pr_number` 与 `head_sha`，每个必需作业在 checkout 之后用 `.github/actions/require-bot-approval` 核对派发 head 与当前 head 一致，且 bot 对 `head_sha` 的最近一次评审为 `APPROVED`。不一致或未批准时该作业失败，`report-checks` 随之为对应检查写 `failure` 提交状态，规则集挡住合并。核对放在每个必需作业内，作业在 checkout 之后即失败，不进入耗时步骤。
 
@@ -159,6 +159,40 @@ GITHUB_REF_NAME=v0.8.0 MATHTYPE_RS_SIGNED=true RELEASE_DRY_RUN=1 bash ci/release
 GH_TOKEN=<令牌> bash ci/release/publish.sh --tag v0.8.0 --rollback
 ```
 
+## Windows 宿主冒烟门禁
+
+GitHub 托管的 Windows 运行器没有 Word、WPS、LibreOffice 授权，`check-windows` 只编译并运行单元测试，`build-windows` 的安装冒烟用注册表与目录模拟宿主。安装到编辑的真实验收在干净的 Windows 虚拟机上由人执行，产物必须来自同一次标签 CI 运行。
+
+流程如下：
+
+1. 推送 `vMAJOR.MINOR.PATCH` 标签，等 CI 全部作业通过，`build-windows` 上传 `windows` 构件。
+2. 从该运行下载 `mathtype-rs-<版本>-windows-x64-setup.exe` 与 `mathtype-rs-<版本>-windows-x64.zip`，记下运行 URL。
+3. 从干净快照启动虚拟机，装好管理员账户、Word、WPS。需要验证 LibreOffice 时再装 LibreOffice。
+4. 按 `docs/releases/RELEASE_CHECKLIST.md` 运行 `ci/smoke-windows.ps1`，保存证据目录。
+5. 在 Linux 上运行 `ci/release/check-smoke-evidence.sh` 校验证据。
+6. 在 GitHub 的 `release` 环境批准该标签的 `release` 作业。作业在批准前不会创建或更新 Release。
+
+`ci/smoke-windows.ps1` 不构建任何东西，只用传入的安装包与 zip。参数为 `-Setup`、`-Zip`、`-RepoRoot`、`-EvidenceRoot`、`-Tag`、`-CiRunUrl`、`-SourceCommit`、`-Operator`、`-InstallDir`、`-PlanOnly`。预检要求管理员权限、64 位 Windows、检测到 Word、WPS、没有既有 mathtype-rs 安装、没有运行中的 Word、WPS、编辑器、对象服务器进程，且 8760 端口空闲。缺项时不进入任何阶段，仍写出 `manifest.json`、`logs/preflight.log`，`overall` 为 `FAIL`。
+
+阶段依次为 `install-full`、`word-smoke`、`ole-smoke`、`wps-smoke`、`uninstall-reinstall`、`portable-zip`。`word-smoke` 与 `ole-smoke` 调用仓库里的 `verify.ps1 -Installed`，不重新构建也不重新注册。`uninstall-reinstall` 先卸载并核对全部注册已清除，再完整安装一次。`portable-zip` 先移除安装版，再解压 zip 并运行其中的 `install.ps1`，核对注册指向解压目录后运行 `install.ps1 -Uninstall`。
+
+证据目录结构：
+
+```text
+<EvidenceRoot>/
+  manifest.json
+  logs/           各阶段转录、Inno Setup 日志、install-log、bridge 日志
+  screenshots/    WPS 首次启用与编辑截图，OLE 阶段的 WPS 窗口截图
+```
+
+`manifest.json` 记录版本、标签、源码提交、CI 运行 URL、安装包、zip 的 SHA256、机器名、Windows 版本、Word、WPS 版本、六个阶段的状态、人工标记、操作者、每个阶段的日志、截图及各自 SHA256。阶段全部 `PASS` 且预检通过时 `overall` 才为 `PASS`。
+
+WPS 个人版要求首次在界面里确认加载项。`wps-smoke` 阶段带 `-ManualConfirm`，启动 WPS 后提示操作者确认加载项、插入公式并双击编辑，确认后回车，脚本再等待转换桥日志里的健康探针并截图。该阶段在清单里标记 `manual=true`，并记录 `manual_confirmed_by`。没有截图或探针时阶段失败。
+
+LibreOffice 的 `.oxt` 不在脚本化阶段里安装。脚本设置 `MATHTYPE_RS_TEST_SKIP_HOSTS=libreoffice`，避免虚拟机上已有的 LibreOffice 改变其他阶段的结果。安装后的扩展启用、插入、编辑按检查单的 LibreOffice 一节手工验证。Linux CI 的 UNO 测试只覆盖源码树里的扩展，不等于 Windows 安装后的验收。
+
+脚本化阶段不需要 self-hosted runner。`release` 作业绑定仓库的 `release` 环境，管理员在该环境配置必需审批人后，标签 CI 的发布在人工批准前暂停。
+
 ## crates.io 发布
 
 14 个库 crate 按依赖拓扑顺序发布：
@@ -201,4 +235,4 @@ yank 只影响新的依赖解析，已有 `Cargo.lock` 锁定的版本不变。c
 
 `main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、七个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`）。规则已经应用，更新命令见 `docs/agents/issue-tracker.md`。
 
-管理员另在仓库设置发布凭据：可选仓库密钥 `MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C` 存放五个小写 Euclid `.ttf` 顶层打包编码后切分的三段 Base64 字符串供发布包内嵌字体，仓库密钥 `MATHTYPE_RS_SIGN_PFX_B64` 与 `MATHTYPE_RS_SIGN_PFX_PASSWORD` 存放 Windows 代码签名证书与密码，GitHub Environment `crates-io` 配置必需审批人与环境密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用。
+管理员另在仓库设置发布配置：可选仓库密钥 `MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C` 存放五个小写 Euclid `.ttf` 顶层打包编码后切分的三段 Base64 字符串供发布包内嵌字体，仓库密钥 `MATHTYPE_RS_SIGN_PFX_B64` 与 `MATHTYPE_RS_SIGN_PFX_PASSWORD` 存放 Windows 代码签名证书与密码，GitHub Environment `crates-io` 配置必需审批人与环境密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用，GitHub Environment `release` 配置必需审批人供标签 CI 的 `release` 作业在人工核对冒烟证据后放行。

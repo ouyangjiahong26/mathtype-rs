@@ -196,8 +196,15 @@ function Uninstall-Addons {
         }
     }
 
+    # The Windows host smoke skips LibreOffice so a VM that has it cannot change the scripted
+    # result. Honour the same switch here; removing an extension that was never installed makes
+    # unopkg exit non-zero and would fail an otherwise clean uninstall.
+    $skipHosts = @()
+    if ($env:MATHTYPE_RS_TEST_SKIP_HOSTS) {
+        $skipHosts = @($env:MATHTYPE_RS_TEST_SKIP_HOSTS -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() })
+    }
     $soffice = Find-Soffice
-    if ($soffice) {
+    if ($soffice -and -not ($skipHosts -contains 'libreoffice')) {
         $unopkg = Find-Unopkg $soffice
         if ($unopkg) {
             try {
@@ -207,6 +214,8 @@ function Uninstall-Addons {
                 }
             } catch { $failures += "LibreOffice: $($_.Exception.Message)" }
         }
+    } elseif ($skipHosts -contains 'libreoffice') {
+        Write-Log 'skipped LibreOffice extension removal: MATHTYPE_RS_TEST_SKIP_HOSTS'
     }
 
     if ($failures.Count -gt 0) {

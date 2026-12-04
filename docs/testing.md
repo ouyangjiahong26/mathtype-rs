@@ -63,3 +63,48 @@ Remove-Item .\test-signing.pfx, .\test-signing.cer -ErrorAction SilentlyContinue
 ```
 
 演练跑完检查 `$env:TEMP\mathtype-rs-signatures\summary.txt` 的状态为 `signed`，再把 `MATHTYPE_RS_REQUIRE_SIGNING` 改为 `false` 验证跳过签名的分支。CI 运行器上该目录是 `RUNNER_TEMP` 下的 `mathtype-rs-signatures`。
+
+## Windows 宿主冒烟门禁
+
+`check-windows` 只在托管运行器上编译并运行单元测试，`build-windows` 的安装冒烟用注册表与目录模拟宿主，两者都不能证明装完以后能在 Word 或 WPS 里编辑公式。发布前按 `docs/releases/RELEASE_CHECKLIST.md` 在干净 Windows 虚拟机上执行真实宿主验收，使用同一次标签 CI 运行产出的安装包与 zip。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-windows.ps1 -PlanOnly
+powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-windows.ps1 `
+  -Setup <setup.exe> `
+  -Zip <zip> `
+  -RepoRoot <源码目录> `
+  -EvidenceRoot <证据目录> `
+  -Tag vX.Y.Z `
+  -CiRunUrl <运行 URL>
+```
+
+`ci/smoke-windows.ps1` 的参数：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-Setup` | 无 | 同一次 CI 运行的安装包路径，必填 |
+| `-Zip` | 无 | 同一次运行的免安装包路径，必填 |
+| `-RepoRoot` | 脚本所在目录的上级 | 标签源码检出，用于三个 `verify.ps1` 与源码提交 |
+| `-EvidenceRoot` | 无 | 证据目录，必须不存在或为空，必填 |
+| `-Tag` | 无 | 发布标签，必须是 `vMAJOR.MINOR.PATCH`，必填 |
+| `-CiRunUrl` | `MATHTYPE_SMOKE_CI_RUN_URL` | 产物所属的 GitHub Actions 运行地址 |
+| `-SourceCommit` | `git rev-parse HEAD` | 40 位提交 SHA |
+| `-Operator` | 当前用户名 | 操作者 |
+| `-InstallDir` | 从 `install.json` 读取 | 完整模式安装目录 |
+| `-PlanOnly` | 关闭 | 只打印阶段与前提，不安装、不写证据 |
+
+六个阶段的内容与外部资源要求见 `ci/README.md` 的 Windows 宿主冒烟门禁一节。证据目录里的 `manifest.json` 由 `ci/release/check-smoke-evidence.sh` 校验，检查器需要 python3，核对必填字段、六个阶段、日志与截图的 SHA256、安装包与 zip 的 SHA256 是否与 `release-out` 同名文件一致：
+
+```bash
+bash ci/release/check-smoke-evidence.sh --self-test
+bash ci/release/check-smoke-evidence.sh --evidence <证据目录> --release-out <产物目录>
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--evidence` | 无 | 证据目录，正式校验必填 |
+| `--release-out` | 无 | 安装包与 zip 所在目录，正式校验必填 |
+| `--self-test` | 关闭 | 在临时目录运行正反样例，不读仓库文件 |
+
+`test` 作业运行 `--self-test`。真实的 Word、WPS、LibreOffice 验收需要授权、安装与虚拟机快照，GitHub 托管的运行器上不执行。LibreOffice 的 `.oxt` 安装后验证写在检查单里手工执行，Linux CI 的 UNO 测试不能替代。

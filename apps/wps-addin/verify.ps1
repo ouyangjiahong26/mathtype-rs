@@ -15,6 +15,24 @@
     The bridge log comes from the MATHTYPE_BRIDGE_LOG environment variable or an explicit
     -BridgeLog <path>; there is no default path, so the script never inspects a log it was not
     pointed at.
+
+.PARAMETER Installed
+    Exercise an add-in the release installer already placed in %APPDATA% instead of running
+    install.ps1 and uninstall.ps1. The installed files, manifests, version stamp and logon entry
+    are still checked; the installation is left in place.
+
+.PARAMETER InstallDir
+    Package directory to read the installation from with -Installed, for example
+    C:\Program Files\mathtype-rs.
+
+.PARAMETER ManualConfirm
+    Pause after starting WPS so a person can confirm the add-in in the WPS UI, insert an equation
+    and double-click it to edit. WPS personal builds require that first confirmation, and the
+    embedded browser gives no automation surface to drive it. The script waits for the add-in's
+    health probe after the pause and always captures the WPS window afterwards.
+
+.PARAMETER ScreenshotPath
+    Where to write the WPS window screenshot. Defaults to a file under %TEMP%.
 #>
 [CmdletBinding()]
 param(
@@ -22,7 +40,11 @@ param(
     [string]$BridgeLog  = $env:MATHTYPE_BRIDGE_LOG,
     [int]$LaunchTimeout = 150,
     [string]$AddinName  = 'MathTypeRs',
-    [string]$Version    = ''
+    [string]$Version    = '',
+    [switch]$Installed,
+    [string]$InstallDir = '',
+    [switch]$ManualConfirm,
+    [string]$ScreenshotPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,6 +53,13 @@ if (-not $BridgeLog) {
     exit 1
 }
 $SourceDir = $PSScriptRoot
+if ($Installed) {
+    if (-not $InstallDir) { Write-Host '[FAIL] -Installed needs -InstallDir' -ForegroundColor Red; exit 1 }
+    if (-not (Test-Path -LiteralPath $InstallDir)) { Write-Host "[FAIL] the installation directory does not exist: $InstallDir" -ForegroundColor Red; exit 1 }
+    $InstallDir = (Resolve-Path -LiteralPath $InstallDir).Path
+    $installedAddin = Join-Path $InstallDir 'apps\wps-addin'
+    if (Test-Path -LiteralPath (Join-Path $installedAddin 'version.ps1')) { $SourceDir = $installedAddin }
+}
 . (Join-Path $SourceDir 'version.ps1')
 $Version     = Get-AddinVersion -Explicit $Version -ScriptRoot $SourceDir
 $RealName    = "${AddinName}_$Version"
@@ -38,6 +67,7 @@ $LinkName    = "${AddinName}_"
 $JsAddonsDir = Join-Path $env:APPDATA 'kingsoft\wps\jsaddons'
 $TargetDir   = Join-Path $JsAddonsDir $RealName
 $LinkDir     = Join-Path $JsAddonsDir $LinkName
+if (-not $ScreenshotPath) { $ScreenshotPath = Join-Path $env:TEMP 'mathtype-wps-verify.png' }
 
 $script:Failures = New-Object System.Collections.Generic.List[string]
 function Fail([string]$m) { $script:Failures.Add($m) | Out-Null; Write-Host "[FAIL] $m" -ForegroundColor Red }
@@ -46,7 +76,11 @@ function Ok([string]$m)   { Write-Host "[ok]   $m" -ForegroundColor Green }
 function CountLike($lines, $pat) { @($lines | Where-Object { $_ -match $pat }).Count }
 
 Write-Host '=== 1. install ===' -ForegroundColor Cyan
-& (Join-Path $SourceDir 'install.ps1') -AddinName $AddinName -Version $Version
+if ($Installed) {
+    Write-Host "using the add-in the installer placed in $TargetDir"
+} else {
+    & (Join-Path $SourceDir 'install.ps1') -AddinName $AddinName -Version $Version
+}
 
 Write-Host '=== 2. files and manifests ===' -ForegroundColor Cyan
 
@@ -149,7 +183,7 @@ foreach ($stamped in @($mainjs, $jsmain)) {
 
 # The logon entry is what makes the bridge reachable after the next sign-in. Compare
 # it with the executable install.ps1 resolves, so a stale or foreign value fails here.
-$root = Split-Path -Parent (Split-Path -Parent $SourceDir)
+$root = if ($Installed) { $InstallDir } else { Split-Path -Parent (Split-Path -Parent $SourceDir) }
 $bridgeCandidates = @(
     (Join-Path $root 'mathtype-rs.exe'),
     (Join-Path $root 'target\release\mathtype-rs.exe')
@@ -170,9 +204,15 @@ if ($node) {
     & $node.Source --check $mainjs
     if ($LASTEXITCODE -eq 0) { Ok 'main.js passes node --check' }
     else { Fail 'main.js fails node --check' }
-    & $node.Source --test (Join-Path $SourceDir 'main.test.js')
-    if ($LASTEXITCODE -eq 0) { Ok 'main.js behaviour tests pass' }
-    else { Fail 'main.js behaviour tests fail' }
+    if ($Installed) {
+        # main.test.js builds the bridge from a source checkout; an installed package has no
+        # Cargo.toml next to it, so the source-tree behaviour tests stay with the CI checkout.
+        Write-Host '[note] installed mode: main.test.js is not run against the installed copy'
+    } else {
+        & $node.Source --test (Join-Path $SourceDir 'main.test.js')
+        if ($LASTEXITCODE -eq 0) { Ok 'main.js behaviour tests pass' }
+        else { Fail 'main.js behaviour tests fail' }
+    }
 
     # getImage names the icon file; resolve every button against the installed copy so a
     # missing or renamed image fails here instead of showing a blank button in the ribbon.
@@ -222,14 +262,24 @@ if ($running.Count -gt 0) {
 
 $lines = @(Get-Content -LiteralPath $BridgeLog -ErrorAction SilentlyContinue)
 if ($lines.Count -eq 0) { Fail "bridge log missing or empty: $BridgeLog" }
-$baseListen = CountLike $lines 'listening on'
+$script:baseListen = CountLike $lines 'listening on'
 # The add-in probes /health?src=wps-addin, so the marker is unambiguous and other
 # clients hitting the bridge cannot produce a false pass.
-$baseHealth = CountLike $lines 'src=wps-addin'
-Write-Host "[verify] bridge log baseline: listen=$baseListen health=$baseHealth"
+$script:baseHealth = CountLike $lines 'src=wps-addin'
+Write-Host "[verify] bridge log baseline: listen=$($script:baseListen) health=$($script:baseHealth)"
 
-$exe = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Kingsoft\WPS Office') -Recurse -Filter 'wps.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $exe) { Fail 'could not find wps.exe under %LOCALAPPDATA%\Kingsoft\WPS Office' }
+$wpsBases = @()
+if ($env:LOCALAPPDATA) { $wpsBases += (Join-Path $env:LOCALAPPDATA 'Kingsoft\WPS Office') }
+if ($env:ProgramFiles) { $wpsBases += (Join-Path $env:ProgramFiles 'Kingsoft\WPS Office') }
+if (${env:ProgramFiles(x86)}) { $wpsBases += (Join-Path ${env:ProgramFiles(x86)} 'Kingsoft\WPS Office') }
+$exe = $null
+foreach ($wpsBase in $wpsBases) {
+    if (-not (Test-Path -LiteralPath $wpsBase)) { continue }
+    $exe = Get-ChildItem -Path $wpsBase -Recurse -Filter 'wps.exe' -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($exe) { break }
+}
+if (-not $exe) { Fail 'could not find wps.exe under the WPS Office installation directories' }
 $started = $false
 if ($exe) {
     Start-Process -FilePath $exe.FullName | Out-Null
@@ -237,20 +287,84 @@ if ($exe) {
     Ok "started WPS via $($exe.FullName) (plain process, no COM)"
 }
 
-$matched = $null
-if ($started) {
-    $iters = [Math]::Ceiling($LaunchTimeout / 2)
+function Wait-ForHealthProbe([int]$TimeoutSeconds) {
+    $iters = [Math]::Ceiling($TimeoutSeconds / 2)
     for ($i = 0; $i -lt $iters; $i++) {
         Start-Sleep -Seconds 2
-        $lines = @(Get-Content -LiteralPath $BridgeLog -ErrorAction SilentlyContinue)
-        $l = CountLike $lines 'listening on'
-        $h = CountLike $lines 'src=wps-addin'
-        if ($l -gt $baseListen) { $baseListen = $l; $baseHealth = $h }  # log rotated; rebaseline
-        if ($h -gt $baseHealth) {
-            $matched = ($lines | Where-Object { $_ -match 'src=wps-addin' } | Select-Object -Last 1)
-            break
+        $probeLines = @(Get-Content -LiteralPath $BridgeLog -ErrorAction SilentlyContinue)
+        $l = CountLike $probeLines 'listening on'
+        $h = CountLike $probeLines 'src=wps-addin'
+        if ($l -gt $script:baseListen) { $script:baseListen = $l; $script:baseHealth = $h }  # log rotated; rebaseline
+        if ($h -gt $script:baseHealth) {
+            return ($probeLines | Where-Object { $_ -match 'src=wps-addin' } | Select-Object -Last 1)
         }
     }
+    return $null
+}
+
+function Save-WpsWindowScreenshot([string]$Path) {
+    try {
+        Add-Type -AssemblyName System.Drawing
+        if (-not ('Verify.WpsNative' -as [type])) {
+            Add-Type -Namespace Verify -Name WpsNative -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+public struct RECT { public int Left, Top, Right, Bottom; }
+'@
+        }
+        $process = Get-Process -Name wps -ErrorAction SilentlyContinue |
+            Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+        if (-not $process) { return $false }
+        $rect = New-Object 'Verify.WpsNative+RECT'
+        if (-not [Verify.WpsNative]::GetWindowRect($process.MainWindowHandle, [ref]$rect)) { return $false }
+        $width = $rect.Right - $rect.Left
+        $height = $rect.Bottom - $rect.Top
+        if ($width -le 0 -or $height -le 0) { return $false }
+        $directory = Split-Path -Parent $Path
+        if ($directory -and -not (Test-Path -LiteralPath $directory)) {
+            New-Item -ItemType Directory -Force -Path $directory | Out-Null
+        }
+        $bitmap = New-Object System.Drawing.Bitmap($width, $height)
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
+            $bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+        } finally {
+            $graphics.Dispose()
+            $bitmap.Dispose()
+        }
+        return (Test-Path -LiteralPath $Path)
+    } catch {
+        Write-Host "[verify] capturing the WPS window failed: $($_.Exception.Message)"
+        return $false
+    }
+}
+
+$matched = $null
+if ($started) {
+    if ($ManualConfirm) {
+        # WPS personal builds gate local add-ins behind a first-run confirmation in the UI, and
+        # the embedded browser cannot be automated. Wait for the window, then let the operator
+        # perform the three user-visible steps this gate is about.
+        $windowDeadline = (Get-Date).AddSeconds(90)
+        while ((Get-Date) -lt $windowDeadline -and
+            -not (Get-Process -Name wps -ErrorAction SilentlyContinue |
+                Where-Object { $_.MainWindowHandle -ne 0 })) {
+            Start-Sleep -Seconds 2
+        }
+        Write-Host ''
+        Write-Host 'Manual WPS steps:' -ForegroundColor Yellow
+        Write-Host '  1. If WPS asks to confirm the MathTypeRs add-in, confirm it.'
+        Write-Host '  2. Insert an inline equation with the MathTypeRs ribbon button.'
+        Write-Host '  3. Double-click the equation, change it in the mathtype-rs editor, save and close.'
+        Write-Host 'Leave the edited equation visible in the document.'
+        $answer = Read-Host 'Press Enter after the three steps are done (type skip to stop)'
+        if ($answer -match '^(skip|no)$') {
+            Fail 'the operator did not confirm the WPS first-enable, insert and edit steps'
+        } else {
+            Ok 'the operator confirmed WPS first enable, insert and edit by hand'
+        }
+    }
+    $matched = Wait-ForHealthProbe $LaunchTimeout
     if ($matched) {
         Ok "add-in health probe seen in bridge log: $matched"
         Write-Host "       matched line: $matched" -ForegroundColor Yellow
@@ -261,18 +375,36 @@ if ($started) {
     }
 }
 
-Write-Host '=== 4. close WPS and uninstall ===' -ForegroundColor Cyan
+$screenshotSaved = Save-WpsWindowScreenshot $ScreenshotPath
+if ($screenshotSaved) {
+    Ok "captured the WPS window to $ScreenshotPath"
+} elseif ($ManualConfirm) {
+    Fail "could not capture the WPS window to $ScreenshotPath"
+} else {
+    Write-Host "[verify] no WPS window screenshot was written to $ScreenshotPath"
+}
+
+Write-Host '=== 4. close WPS ===' -ForegroundColor Cyan
 Get-Process -Name wps -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 
-& (Join-Path $SourceDir 'uninstall.ps1') -AddinName $AddinName -Version $Version
+if ($Installed) {
+    if (Test-Path -LiteralPath $TargetDir) { Ok 'installed add-in directory remains in place' }
+    else { Fail "installed add-in directory disappeared: $TargetDir" }
+    $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
+    if ($logon) { Ok 'installed logon entry remains in place' }
+    else { Fail 'installed logon entry MathTypeRsBridge disappeared' }
+} else {
+    Write-Host '=== 4b. uninstall ===' -ForegroundColor Cyan
+    & (Join-Path $SourceDir 'uninstall.ps1') -AddinName $AddinName -Version $Version
 
-if (Test-Path -LiteralPath $TargetDir) { Fail "add-in directory still present after uninstall: $TargetDir" }
-else { Ok 'add-in directory removed' }
+    if (Test-Path -LiteralPath $TargetDir) { Fail "add-in directory still present after uninstall: $TargetDir" }
+    else { Ok 'add-in directory removed' }
 
-$logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
-if ($logon) { Fail "logon entry MathTypeRsBridge still present after uninstall: $($logon.MathTypeRsBridge)" }
-else { Ok 'logon entry removed' }
+    $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
+    if ($logon) { Fail "logon entry MathTypeRsBridge still present after uninstall: $($logon.MathTypeRsBridge)" }
+    else { Ok 'logon entry removed' }
+}
 
 Write-Host ''
 if ($script:Failures.Count -eq 0) {
