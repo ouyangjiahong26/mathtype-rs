@@ -3166,56 +3166,13 @@ impl App {
         });
     }
 
-    /// The bar along the bottom of the window: the current style, size and colour on the left,
-    /// each opening its definition on a click, then the message area where successes, failures
-    /// and the palette entry under the pointer speak.
+    /// The bar along the bottom of the window: the message area where successes, failures and
+    /// the palette entry under the pointer speak.
     fn draw_status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_centered(|ui| {
-            let style = ui
-                .selectable_label(false, self.style_name())
-                .on_hover_text("公式当前的样式；点击定义样式");
-            egui::Popup::menu(&style).show(|ui| self.style_choices(ui));
-            let size = ui
-                .selectable_label(false, self.size_name())
-                .on_hover_text("公式当前的档位与磅值；点击定义字号");
-            egui::Popup::menu(&size).show(|ui| self.size_choices(ui));
-            let colour = ui
-                .color_edit_button_srgba(&mut self.ink)
-                .on_hover_text("公式的颜色；点击换色");
-            if colour.changed() {
-                let ink = self.ink;
-                self.report(format!(
-                    "公式颜色改为 #{:02X}{:02X}{:02X}",
-                    ink.r(),
-                    ink.g(),
-                    ink.b()
-                ));
-            }
-            ui.separator();
             let (message, color) = self.status_line(ui.visuals().text_color());
             ui.add(egui::Label::new(egui::RichText::new(message).color(color)).truncate());
         });
-    }
-
-    /// The style item: the name of the functional style the caret or the selection is in.
-    fn style_name(&self) -> &'static str {
-        let shown = current_style(&self.editor);
-        STYLE_ITEMS
-            .iter()
-            .find(|(item, _)| Some(*item) == shown)
-            .map(|(_, name)| *name)
-            .unwrap_or("数学")
-    }
-
-    /// The size item: the current tier's name and the preset's point size, e.g. “标准 12 pt”.
-    fn size_name(&self) -> String {
-        let style = self.editor.typing_style().unwrap_or(MathStyle::Full);
-        let name = STYLE_CHOICES
-            .iter()
-            .find(|(choice, _)| *choice == style)
-            .map(|(_, name)| *name)
-            .unwrap_or("标准");
-        format!("{name} {:.0} pt", self.style.size)
     }
 
     /// The line the message area shows: the palette entry under the pointer, else the last
@@ -3236,8 +3193,8 @@ impl App {
         }
     }
 
-    /// The functional styles the Style menu and the status bar's style definition share, the
-    /// current one marked, followed by the two entries that open the define dialog.
+    /// The functional styles the Style menu offers, the current one marked, followed by the two
+    /// entries that open the define dialog and the ink picker.
     fn style_choices(&mut self, ui: &mut egui::Ui) {
         let shown = current_style(&self.editor);
         for (item, name) in STYLE_ITEMS {
@@ -3281,15 +3238,19 @@ impl App {
             ui.close();
         }
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.label("颜色");
-            ui.color_edit_button_srgba(&mut self.ink)
-                .on_hover_text("公式的颜色，画布与 SVG、PNG、EMF、EPS 导出跟着变");
+        let colour = ui.menu_button("颜色…", |ui| {
+            egui::color_picker::color_picker_color32(
+                ui,
+                &mut self.ink,
+                egui::color_picker::Alpha::Opaque,
+            );
         });
+        colour
+            .response
+            .on_hover_text("公式的颜色，画布与 SVG、PNG、EMF、EPS 导出跟着变");
     }
 
-    /// The size classes and the entries around them: the Size menu and the status bar's size
-    /// definition share them.
+    /// The size classes and the entries around them that the Size menu offers.
     fn size_choices(&mut self, ui: &mut egui::Ui) {
         let shown = self.editor.typing_style();
         for (style, name) in STYLE_CHOICES {
@@ -5104,9 +5065,16 @@ impl eframe::App for App {
                 ui.menu_button("格式", |ui| {
                     self.format_choices(ui);
                 });
-                ui.menu_button("样式", |ui| {
-                    self.style_choices(ui);
-                });
+                // The ink picker is a submenu. Clicks inside it must not close the style menu,
+                // so the menu closes only on clicks outside; entries close it themselves.
+                egui::containers::menu::MenuButton::new("样式")
+                    .config(
+                        egui::containers::menu::MenuConfig::new()
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                    )
+                    .ui(ui, |ui| {
+                        self.style_choices(ui);
+                    });
                 ui.menu_button("大小", |ui| {
                     self.size_choices(ui);
                     ui.separator();
@@ -12650,11 +12618,6 @@ mod status_bar_tests {
         );
     }
 
-    /// Press and release the primary button at `pos` on the bar alone.
-    fn click(ctx: &egui::Context, app: &mut App, pos: Pos2) {
-        click_with(frame, ctx, app, pos);
-    }
-
     /// Press and release the primary button at `pos` on the toolbar and the bar.
     fn click_window(ctx: &egui::Context, app: &mut App, pos: Pos2) {
         click_with(window_frame, ctx, app, pos);
@@ -12685,99 +12648,29 @@ mod status_bar_tests {
     }
 
     #[test]
-    fn the_bar_names_the_current_style_size_and_colour() {
+    fn the_bar_starts_with_the_message_area() {
         let ctx = headless_context();
         let mut app = headless_app();
+        app.report("已导出 PNG 到 equation.png".to_owned());
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
+        let message = text_shape(&shapes, "已导出 PNG 到 equation.png").expect("消息区画出消息");
+        let rect = message.galley.rect.translate(message.pos.to_vec2());
+        assert!(rect.left() < 16.0, "消息从状态栏左缘开始：{rect:?}");
         assert!(
-            label_center_below(&shapes, "数学", BAR_TOP).is_some(),
-            "样式项写出当前样式的名字"
+            rect.top() >= BAR_TOP && rect.bottom() <= 600.0,
+            "消息落在状态栏内：{rect:?}"
         );
-        // The default preset sets the full size to 12 points; the default typing tier is 标准.
-        let size =
-            label_center_below(&shapes, "标准 12 pt", BAR_TOP).expect("字号项写出档位与磅值");
-        assert!(
-            label_center_below(&shapes, "数学", BAR_TOP)
-                .expect("样式项")
-                .x
-                < size.x,
-            "样式在字号左边"
-        );
-        assert!(
-            rect_with_fill(&shapes, Color32::BLACK, BAR_TOP).is_some(),
-            "颜色项画出当前墨色的色块"
-        );
-        // Every label sits wholly inside the bar: one 26 px row holds the three items.
         for label in ["数学", "标准 12 pt"] {
-            let text = text_shape(&shapes, label).expect("状态栏画出这一项");
-            let rect = text.galley.rect.translate(text.pos.to_vec2());
             assert!(
-                rect.top() >= BAR_TOP && rect.bottom() <= 600.0,
-                "{label} 落在状态栏内：{rect:?}"
+                label_center_below(&shapes, label, BAR_TOP).is_none(),
+                "状态栏不再画“{label}”"
             );
         }
-    }
-
-    #[test]
-    fn clicking_the_style_item_opens_its_definition() {
-        let ctx = headless_context();
-        let mut app = headless_app();
-        settle(&ctx, &mut app);
-        let shapes = frame(&ctx, &mut app, vec![]);
-        let item = label_center_below(&shapes, "数学", BAR_TOP).expect("样式项");
-        click(&ctx, &mut app, item);
-        assert!(egui::Popup::is_any_open(&ctx), "单击样式项打开定义");
-        let shapes = frame(&ctx, &mut app, vec![]);
-        let choice = label_center(&shapes, "文本").expect("定义里列出手册的功能样式");
-        click(&ctx, &mut app, choice);
-        assert_eq!(
-            app.editor.typing_font(),
-            Font::Upright,
-            "选中的样式落到公式里"
-        );
-        let shapes = frame(&ctx, &mut app, vec![]);
         assert!(
-            label_center_below(&shapes, "文本", BAR_TOP).is_some(),
-            "样式项跟着改"
+            rect_with_fill(&shapes, Color32::BLACK, BAR_TOP).is_none(),
+            "状态栏不再画颜色色块"
         );
-    }
-
-    #[test]
-    fn clicking_the_size_item_opens_its_definition() {
-        let ctx = headless_context();
-        let mut app = headless_app();
-        settle(&ctx, &mut app);
-        let shapes = frame(&ctx, &mut app, vec![]);
-        let item = label_center_below(&shapes, "标准 12 pt", BAR_TOP).expect("字号项");
-        click(&ctx, &mut app, item);
-        assert!(egui::Popup::is_any_open(&ctx), "单击字号项打开定义");
-        let shapes = frame(&ctx, &mut app, vec![]);
-        assert!(
-            label_center(&shapes, "公式字号").is_some(),
-            "定义里带磅值滑杆"
-        );
-        let choice = label_center(&shapes, "下标").expect("定义里列出手册的七档字号");
-        click(&ctx, &mut app, choice);
-        assert_eq!(app.editor.typing_style(), Some(MathStyle::Script));
-        let shapes = frame(&ctx, &mut app, vec![]);
-        assert!(
-            label_center_below(&shapes, "下标 12 pt", BAR_TOP).is_some(),
-            "字号项跟着改"
-        );
-    }
-
-    #[test]
-    fn the_colour_item_shows_the_ink_and_opens_the_picker() {
-        let ctx = headless_context();
-        let mut app = headless_app();
-        settle(&ctx, &mut app);
-        let ink = Color32::from_rgb(200, 30, 40);
-        app.ink = ink;
-        let shapes = frame(&ctx, &mut app, vec![]);
-        let swatch = rect_with_fill(&shapes, ink, BAR_TOP).expect("色块跟着当前墨色");
-        click(&ctx, &mut app, swatch.center());
-        assert!(egui::Popup::is_any_open(&ctx), "单击颜色项打开拾色器");
     }
 
     #[test]
@@ -13502,6 +13395,18 @@ mod view_tests {
         found
     }
 
+    /// Whether any painted text starts with `prefix`.
+    fn text_starts_with(shapes: &[egui::epaint::ClippedShape], prefix: &str) -> bool {
+        fn find(shape: &egui::epaint::Shape, prefix: &str) -> bool {
+            match shape {
+                egui::epaint::Shape::Text(text) => text.galley.text().starts_with(prefix),
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().any(|shape| find(shape, prefix)),
+                _ => false,
+            }
+        }
+        shapes.iter().any(|clipped| find(&clipped.shape, prefix))
+    }
+
     /// A row with an explicit space and an alignment point, for the Show All tests.
     fn marked_row() -> Math {
         let mut matrix = mt_core::Matrix::empty(2, 1);
@@ -14057,6 +13962,17 @@ mod view_tests {
             .unwrap_or_else(|| panic!("{title}菜单"));
         click(ctx, app, menu);
         app_frame(ctx, app, vec![])
+    }
+
+    #[test]
+    fn the_style_menu_keeps_the_ink_picker() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let shapes = opened_menu(&ctx, &mut app, "样式");
+        let colour = label_center(&shapes, "颜色…").expect("样式菜单的颜色项");
+        click(&ctx, &mut app, colour);
+        let shapes = app_frame(&ctx, &mut app, vec![]);
+        assert!(text_starts_with(&shapes, "R "), "颜色项打开拾色器");
     }
 
     #[test]
