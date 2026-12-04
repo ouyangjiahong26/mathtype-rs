@@ -107,6 +107,11 @@ if (Test-Path -LiteralPath $resiliency) {
 Add-Type -AssemblyName System.Drawing
 $sourceDirectory = $ImagesSource
 $images = Join-Path (Split-Path -Parent $library) 'images'
+# A leftover ordinary file with the directory's name would block directory creation, so remove
+# it first. The directory is then asked for explicitly.
+if (Test-Path -LiteralPath $images -PathType Leaf) {
+    Remove-Item -LiteralPath $images -Force
+}
 New-Item -ItemType Directory -Force -Path $images | Out-Null
 foreach ($png in Get-ChildItem -LiteralPath $sourceDirectory -Filter '*.png' -File) {
     $source = New-Object System.Drawing.Bitmap $png.FullName
