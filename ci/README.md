@@ -187,7 +187,7 @@ GitHub 托管的 Windows 运行器没有 Word、WPS、LibreOffice 授权，`chec
 3. 从干净快照启动虚拟机，装好管理员账户、Word、WPS。需要验证 LibreOffice 时再装 LibreOffice。
 4. 按 `docs/releases/RELEASE_CHECKLIST.md` 运行 `ci/smoke-windows.ps1`，保存证据目录。
 5. 在 Linux 上运行 `ci/release/check-smoke-evidence.sh` 校验证据。
-6. 在 GitHub 的 `release` 环境批准该标签的 `release` 作业。作业在批准前不会创建或更新 Release。
+6. `release` 环境配置了必需审批人时，在 GitHub 的环境中批准该标签的 `release` 作业。作业在批准前不会创建或更新 Release。
 
 `ci/smoke-windows.ps1` 不构建任何东西，只用传入的安装包与 zip。参数为 `-Setup`、`-Zip`、`-RepoRoot`、`-EvidenceRoot`、`-Tag`、`-CiRunUrl`、`-SourceCommit`、`-Operator`、`-InstallDir`、`-PlanOnly`。预检要求管理员权限、64 位 Windows、检测到 Word、WPS、没有既有 mathtype-rs 安装、没有运行中的 Word、WPS、编辑器、对象服务器进程，且 8760 端口空闲。缺项时不进入任何阶段，仍写出 `manifest.json`、`logs/preflight.log`，`overall` 为 `FAIL`。
 
@@ -237,7 +237,7 @@ bash ci/release/publish-crates.sh --dry-run --verify-tag-head --tag v0.8.0
 
 已发布版本携带破坏性接口变化或无法正常编译时，对该版本执行 yank：
 
-- 工作流方式：手动触发 `Publish Crates` 工作流，填入目标 `tag`，将 `action` 选为 `yank`，在 `crates` 填入逗号分隔的受影响包名（留空表示全部 14 个库 crate）。可先勾选 `dry_run` 预览撤回顺序，确认无误后不勾选 `dry_run` 运行并在 `crates-io` 环境点击确认。
+- 工作流方式：手动触发 `Publish Crates` 工作流，填入目标 `tag`，将 `action` 选为 `yank`，在 `crates` 填入逗号分隔的受影响包名（留空表示全部 14 个库 crate）。可先勾选 `dry_run` 预览撤回顺序，确认无误后不勾选 `dry_run` 运行。若 `crates-io` 环境配置了审批人，再在环境里点击确认。
 - 本地命令行方式：检出对应标签提交并配置 `CARGO_REGISTRY_TOKEN` 后运行：
 
 ```sh
@@ -252,4 +252,4 @@ yank 只影响新的依赖解析，已有 `Cargo.lock` 锁定的版本不变。c
 
 `main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、七个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`）。规则已经应用，更新命令见 `docs/agents/issue-tracker.md`。`semver` 作业写同名提交状态，但尚未加入规则集的必需检查。
 
-管理员另在仓库设置发布配置：可选仓库密钥 `MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C` 存放五个小写 Euclid `.ttf` 顶层打包编码后切分的三段 Base64 字符串供发布包内嵌字体，仓库密钥 `MATHTYPE_RS_SIGN_PFX_B64` 与 `MATHTYPE_RS_SIGN_PFX_PASSWORD` 存放 Windows 代码签名证书与密码，GitHub Environment `crates-io` 配置必需审批人与环境密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用，GitHub Environment `release` 配置必需审批人供标签 CI 的 `release` 作业在人工核对冒烟证据后放行。
+管理员另在仓库设置发布配置。可选仓库密钥 `MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C` 存放五个小写 Euclid `.ttf` 顶层打包编码后切分的三段 Base64 字符串，供发布包内嵌字体。仓库密钥 `MATHTYPE_RS_SIGN_PFX_B64` 与 `MATHTYPE_RS_SIGN_PFX_PASSWORD` 存放 Windows 代码签名证书与密码。仓库密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用。`crates-io` 与 `release` 环境当前没有配置必需审批人，`release` 环境在首次标签发布时自动创建。配置审批人后，`Publish Crates` 的 `publish` 作业与标签 CI 的 `release` 作业会在批准后执行。
