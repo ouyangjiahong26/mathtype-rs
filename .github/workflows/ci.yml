@@ -13,6 +13,13 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number
+        required: false
+      head_sha:
+        description: Approved head SHA
+        required: true
 
 permissions:
   contents: read
@@ -26,8 +33,18 @@ env:
   RUST_TOOLCHAIN: 1.99.1
 
 jobs:
+  guard:
+    name: guard
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      github.event.inputs.head_sha == github.sha
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "CI head ${{ github.sha }}"
+
   fmt:
     name: fmt
+    needs: [guard]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -41,6 +58,7 @@ jobs:
 
   clippy:
     name: clippy
+    needs: [guard]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -64,6 +82,7 @@ jobs:
 
   test:
     name: test
+    needs: [guard]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -88,6 +107,7 @@ jobs:
 
   test-addin-python:
     name: test-addin-python
+    needs: [guard]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -117,6 +137,7 @@ jobs:
 
   check-windows:
     name: check-windows
+    needs: [guard]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -139,6 +160,7 @@ jobs:
 
   validate-release:
     name: validate-release
+    needs: [guard]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
@@ -151,9 +173,10 @@ jobs:
 
   build-linux:
     name: build-linux
-    needs: [validate-release]
+    needs: [guard, validate-release]
     if: >-
       !cancelled() &&
+      needs.guard.result == 'success' &&
       (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped')
     runs-on: ubuntu-24.04
     steps:
@@ -222,9 +245,10 @@ jobs:
 
   build-windows:
     name: build-windows
-    needs: [validate-release]
+    needs: [guard, validate-release]
     if: >-
       !cancelled() &&
+      needs.guard.result == 'success' &&
       (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped')
     runs-on: windows-latest
     steps:
