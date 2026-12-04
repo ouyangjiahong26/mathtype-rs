@@ -180,7 +180,6 @@ pub(crate) fn palette_short(id: &str) -> String {
 /// One entry's text.
 struct ItemText {
     name: String,
-    short: String,
     tooltip: String,
     description: String,
 }
@@ -221,8 +220,7 @@ fn item_texts() -> &'static HashMap<String, ItemText> {
                     id,
                     ItemText {
                         name,
-                        tooltip: short.clone(),
-                        short,
+                        tooltip: short,
                         description,
                     },
                 );
@@ -243,8 +241,9 @@ pub(crate) fn item_name(item: PaletteItem) -> String {
 }
 
 /// The compact label drawn inside the entry's cell, or the entry ID when the table has no entry.
+#[cfg(test)]
 pub(crate) fn item_short(item: PaletteItem) -> String {
-    item_text(item).map_or_else(|| item.id(), |text| text.short.clone())
+    item_text(item).map_or_else(|| item.id(), |text| text.tooltip.clone())
 }
 
 /// The tooltip shown when the pointer rests on the entry, or the entry ID when the table has no
@@ -506,7 +505,7 @@ mod tests {
             {
                 let text = item_text(item).unwrap_or_else(|| panic!("{} 没有文案", item.id()));
                 assert!(!text.name.is_empty(), "{} 的名称", item.id());
-                assert!(!text.short.is_empty(), "{} 的短名称", item.id());
+                assert!(!text.tooltip.is_empty(), "{} 的短名称", item.id());
                 assert!(!text.tooltip.is_empty(), "{} 的提示", item.id());
                 assert!(!text.description.is_empty(), "{} 的描述", item.id());
             }
