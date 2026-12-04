@@ -53,6 +53,8 @@ gh auth status
 
 评审结论跟着最后一轮 diff 走。push 后旧的批准会因 ruleset 的 `dismiss_stale_reviews_on_push` 失效，需要重新评审。
 
+bot 批准当前 head 后，`review-gate` 工作流在 PR head 分支上派发 `ci.yml`。派发运行的作业检查不进入 PR 的检查列表，运行结束由 `report-checks` 为七个必需检查写提交状态，规则集按提交状态判定。push 后不启动 CI，等下一轮批准。
+
 ## 分支规则
 
 `main` 的规则定义在 `.github/rulesets/main.json`，包括禁止删除与强制推送、要求线性历史、要求拉取请求、要求一个批准、要求会话解决、要求七个状态检查：`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`。线上规则集已经应用，修改文件后用 `PUT` 更新现有规则集，先读出 id：
@@ -76,12 +78,14 @@ gh api -X POST repos/ouyangjiahong26/mathtype-rs/rulesets \
 gh api repos/ouyangjiahong26/mathtype-rs/rulesets | jq -r '.[] | [.name,.enforcement] | @tsv'
 ```
 
-规则要求 PR 分支与 `main` 同步。落后时先更新分支再等检查重跑：
+规则要求 PR 分支与 `main` 同步。落后时先更新分支，再重新走一轮评审，由 `review-gate` 派发检查：
 
 ```sh
 gh pr update-branch <编号>
-gh pr checks <编号> --watch
+gh pr checks <编号>
 ```
+
+更新分支是向 PR 分支推送，旧的批准会失效。等 bot 对新 head 的评审结论，批准后 `review-gate` 自动派发 `ci.yml`。
 
 ## 产品验证
 
