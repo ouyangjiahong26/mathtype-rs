@@ -43,6 +43,9 @@ mod object;
 mod picture;
 #[cfg(windows)]
 mod server;
+// The size rules are plain data handling, so they are built and tested on every host even though
+// only the Windows object server uses them.
+mod size;
 #[cfg(windows)]
 mod storage;
 #[cfg(windows)]

@@ -79,6 +79,13 @@ const DISPID_SET_LATEX: i32 = 2;
 const DISPID_SAVE: i32 = 3;
 const DISPID_GET_SIZE: i32 = 4;
 const DISPID_GET_STATUS: i32 = 5;
+const DISPID_SET_SIZE_POINTS: i32 = 6;
+
+/// Smallest and largest full size the object accepts from automation, in points. The range is the
+/// one the Word add-in believes the host about, so a value that reaches here has already passed
+/// the same bounds on the other side of the call.
+const MIN_SIZE_POINTS: f64 = 4.0;
+const MAX_SIZE_POINTS: f64 = 200.0;
 
 /// The equation object a host embeds.
 #[implement(
@@ -201,7 +208,7 @@ impl Inner {
             latex,
             raw_native: None,
             preferences: None,
-            size_points: picture::DEFAULT_SIZE_POINTS,
+            size_points: crate::size::DEFAULT_POINTS,
             unparsed: false,
             dirty: false,
             closed: false,
@@ -225,11 +232,17 @@ impl Inner {
     fn restore(&mut self, latex: Option<Vec<u8>>, native: Option<Vec<u8>>) {
         self.raw_native = None;
         // Keep the preferences the equation stream was written with, so that saving writes the
-        // object back the way the document held it rather than with our defaults.
+        // object back the way the document held it rather than with our defaults, and lay the
+        // equation out at the full size that table declares.
         self.preferences = native
             .as_ref()
             .and_then(|bytes| mt_mtef::read(bytes).ok())
             .map(|parsed| parsed.header.preferences);
+        self.size_points = self
+            .preferences
+            .as_ref()
+            .and_then(crate::size::from_preferences)
+            .unwrap_or(crate::size::DEFAULT_POINTS);
         let text = latex.map(|raw| storage::text_of(&raw));
         if let Some(text) = &text {
             self.latex = text.clone();
@@ -330,7 +343,8 @@ impl EquationObject {
             return Ok(());
         }
         let latex = inner.latex.clone();
-        match Session::start(&latex) {
+        let size_points = inner.size_points;
+        match Session::start(&latex, size_points) {
             Ok(session) => {
                 trace::log(&format!(
                     "the editor is running (pid {})",
@@ -473,16 +487,15 @@ fn write_streams(inner: &RefCell<Inner>, commit: bool) -> Result<String, String>
         let Some(storage) = state.storage.clone() else {
             return Err("the object has no storage, so the equation stays in memory".to_owned());
         };
-        // Write the equation back with the preferences the loaded stream carried, so an
-        // embedded object round-trips the document's typesizes, spacings and styles; a stream
-        // this server could not read keeps its raw bytes, and anything else gets the defaults.
-        let native = state
-            .raw_native
-            .clone()
-            .unwrap_or_else(|| match &state.preferences {
-                Some(preferences) => mt_mtef::write_with_preferences(&state.math, preferences),
-                None => mt_mtef::write(&state.math),
-            });
+        // Write the equation back with the preferences the loaded stream carried, at the size the
+        // object lays out at, so an embedded object round-trips the document's spacings and
+        // styles and still declares the size it is drawn at; a stream this server could not read
+        // keeps its raw bytes.
+        let native = state.raw_native.clone().unwrap_or_else(|| {
+            let preferences =
+                crate::size::preferences_for(state.size_points, state.preferences.as_ref());
+            mt_mtef::write_with_preferences(&state.math, &preferences)
+        });
         (storage, native, state.latex.clone())
     };
     // The storage says whose it is and carries the class information stream, which is how a
@@ -602,6 +615,27 @@ impl EquationObject {
             "the text was kept but does not parse as LaTeX".to_owned()
         }
     }
+    /// Replace the full size the object lays out at, reporting an error string or nothing.
+    ///
+    /// The size the host last asked for is dropped: a box measured at the old size says nothing
+    /// about the equation as it is now, and the next save writes the new size into the stream.
+    fn set_size_points(&self, points: f64) -> String {
+        self.state.note_busy();
+        if !points.is_finite() || !(MIN_SIZE_POINTS..=MAX_SIZE_POINTS).contains(&points) {
+            return format!(
+                "the full size must be between {MIN_SIZE_POINTS} and {MAX_SIZE_POINTS} points"
+            );
+        }
+        let mut inner = self.inner.borrow_mut();
+        inner.size_points = points;
+        inner.extent = None;
+        inner.dirty = true;
+        inner.note(&format!("SetSizePoints: {points} points"));
+        drop(inner);
+        trace::log(&format!("SetSizePoints: {points} points"));
+        String::new()
+    }
+
     /// The object stays dirty afterwards: its streams are in the host's storage, but the host has
     /// not saved the document that holds them, and `IsDirty` is what asks it to.
     fn save_now(&self) -> String {
@@ -1401,6 +1435,13 @@ impl IDispatch_Impl for EquationObject_Impl {
                 variant::text(&self.set_latex(&text))
             }
             DISPID_SAVE => variant::text(&self.save_now()),
+            DISPID_SET_SIZE_POINTS => {
+                let argument = variant::argument(pdispparams, 0);
+                let Some(points) = variant::as_number(argument) else {
+                    return Err(Error::from_hresult(DISP_E_BADPARAMCOUNT));
+                };
+                variant::text(&self.set_size_points(points))
+            }
             _ => return Err(Error::from_hresult(DISP_E_MEMBERNOTFOUND)),
         };
         if !pvarresult.is_null() {
@@ -1428,6 +1469,8 @@ fn dispid_of(name: &str) -> i32 {
         DISPID_GET_SIZE
     } else if name.eq_ignore_ascii_case("GetStatus") {
         DISPID_GET_STATUS
+    } else if name.eq_ignore_ascii_case("SetSizePoints") {
+        DISPID_SET_SIZE_POINTS
     } else {
         DISPID_UNKNOWN
     }
@@ -1461,8 +1504,8 @@ fn default_equation() -> (Math, String) {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_LATEX, DISPID_GET_LATEX, DISPID_UNKNOWN, Inner, OLECLOSE_SAVEIFDIRTY,
-        default_equation, dispid_of, opens_editor, save_on_close,
+        DEFAULT_LATEX, DISPID_GET_LATEX, DISPID_SET_SIZE_POINTS, DISPID_UNKNOWN, Inner,
+        OLECLOSE_SAVEIFDIRTY, default_equation, dispid_of, opens_editor, save_on_close,
     };
     use windows::Win32::System::Ole::{
         OLECLOSE_NOSAVE, OLECLOSE_PROMPTSAVE, OLEIVERB_HIDE, OLEIVERB_OPEN, OLEIVERB_PRIMARY,
@@ -1481,6 +1524,8 @@ mod tests {
     fn automation_names_are_matched_without_regard_to_case() {
         assert_eq!(dispid_of("getlatex"), DISPID_GET_LATEX);
         assert_eq!(dispid_of("GetLatex"), DISPID_GET_LATEX);
+        assert_eq!(dispid_of("setsizepoints"), DISPID_SET_SIZE_POINTS);
+        assert_eq!(dispid_of("SetSizePoints"), DISPID_SET_SIZE_POINTS);
         assert_eq!(dispid_of("nonesuch"), DISPID_UNKNOWN);
     }
 
@@ -1506,6 +1551,59 @@ mod tests {
         assert!(opens_editor(7));
         // Hiding is not opening; the verb handling falls through to it.
         assert!(!opens_editor(OLEIVERB_HIDE.0));
+    }
+
+    #[test]
+    fn a_new_object_lays_out_at_the_default_full_size() {
+        let inner = Inner::new();
+        assert_eq!(inner.size_points, crate::size::DEFAULT_POINTS);
+    }
+
+    #[test]
+    fn restoring_takes_the_full_size_the_stream_declares() {
+        let (math, _) = default_equation();
+        // A bridge writes its objects at 12 points; a document may hold any size at all.
+        let stream = mt_mtef::write_with_preferences(&math, &mt_mtef::default_preferences_at(10.5));
+        let mut inner = Inner::new();
+        inner.restore(None, Some(stream));
+        assert!(
+            (inner.size_points - 10.5).abs() < 1e-9,
+            "{} points",
+            inner.size_points
+        );
+    }
+
+    #[test]
+    fn restoring_a_stream_without_a_usable_size_keeps_the_default() {
+        let mut preferences = mt_mtef::default_preferences();
+        preferences.sizes.clear();
+        let (math, _) = default_equation();
+        let stream = mt_mtef::write_with_preferences(&math, &preferences);
+        let mut inner = Inner::new();
+        inner.restore(None, Some(stream));
+        assert_eq!(inner.size_points, crate::size::DEFAULT_POINTS);
+    }
+
+    #[test]
+    fn setting_the_size_drops_the_box_the_host_asked_for() {
+        use crate::factory::ServerState;
+        use std::sync::Arc;
+
+        let object = super::EquationObject::new(Arc::new(ServerState::new()));
+        object.inner.borrow_mut().extent = Some((3600, 3600));
+        assert_eq!(object.set_size_points(12.0), "");
+        {
+            let inner = object.inner.borrow();
+            assert_eq!(inner.size_points, 12.0);
+            assert_eq!(
+                inner.extent, None,
+                "the old box no longer describes the picture"
+            );
+            assert!(inner.dirty, "the new size has to reach the stream");
+        }
+        // A size no font can have is refused and leaves the object as it was.
+        assert!(!object.set_size_points(0.0).is_empty());
+        assert_eq!(object.inner.borrow().size_points, 12.0);
     }
 
     #[test]

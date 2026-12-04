@@ -34,8 +34,25 @@ const MAX_SIZE: f64 = 200.0;
 /// size can have — including `NaN`, which compares false against every bound — falls back to the
 /// default instead.
 fn render_size(size: Option<f64>) -> f64 {
+    usable_size(size).unwrap_or(DEFAULT_SIZE)
+}
+
+/// The host's font size, when it is a size the layout engine can be given.
+///
+/// An equation object inserted at the selection takes this size, so the object and the body text
+/// around it are set in the same points. When the host names no usable size the object keeps its
+/// own default.
+fn usable_size(size: Option<f64>) -> Option<f64> {
     size.filter(|size| size.is_finite() && (MIN_SIZE..=MAX_SIZE).contains(size))
-        .unwrap_or(DEFAULT_SIZE)
+}
+
+/// The font size the host reports for `object`.
+fn font_size(object: &Object) -> Option<f64> {
+    object
+        .get_object("Font")
+        .and_then(|font| font.get("Size"))
+        .and_then(|size| size.number())
+        .ok()
 }
 
 /// What a command reports: the message for the status bar, or why it could not run.
@@ -379,11 +396,14 @@ fn missing_object_server() -> String {
 pub fn insert_inline_equation(application: &Object) -> Outcome {
     let selection =
         word::selection(application).map_err(failed("the selection could not be read"))?;
+    // An inline equation is set in the body text's own size. The size is read before the
+    // selection is replaced, because deleting the source takes the font it was set in with it.
+    let size = usable_size(font_size(&selection));
     match selected_latex(&selection) {
-        Ok(latex) => insert_object_with(&selection, &latex)
+        Ok(latex) => insert_object_with(&selection, &latex, size)
             .map(|_| format!("equation object inserted: {latex}")),
         Err(_) => {
-            let shape = insert_object_with(&selection, "")?;
+            let shape = insert_object_with(&selection, "", size)?;
             activate(&shape)?;
             Ok("empty equation object inserted and opened in its editor".to_string())
         }
@@ -397,7 +417,7 @@ pub fn insert_display_equation(application: &Object) -> Outcome {
     let selection =
         word::selection(application).map_err(failed("the selection could not be read"))?;
     let latex = selected_latex(&selection)?;
-    let shape = insert_object_with(&selection, &latex)?;
+    let shape = insert_object_with(&selection, &latex, None)?;
     isolate_paragraph(&shape)?;
     Ok(format!("display equation object inserted: {latex}"))
 }
@@ -407,7 +427,11 @@ pub fn insert_display_equation(application: &Object) -> Outcome {
 /// The document then holds a real OLE object rather than a picture of an equation: double-clicking
 /// it opens the editor that owns it, and saving there writes the edited equation back into the
 /// object, and so into the document.
-fn insert_object_with(selection: &Object, latex: &str) -> Result<Object, String> {
+fn insert_object_with(
+    selection: &Object,
+    latex: &str,
+    size_points: Option<f64>,
+) -> Result<Object, String> {
     // A host asked for an object class that is not registered may show a dialog and wait, so the
     // class is looked up before the host is asked to create anything.
     if !object_server_registered() {
@@ -447,7 +471,7 @@ fn insert_object_with(selection: &Object, latex: &str) -> Result<Object, String>
     // Only an object that took and stored the equation counts as inserted; otherwise the object is
     // removed and the source put back, so the document is not left with an empty object in place of
     // the equation.
-    if let Err(error) = hand_over(&shape, latex) {
+    if let Err(error) = hand_over(&shape, latex, size_points) {
         let _ = shape.call("Delete", Vec::new());
         return Err(format!("{error}{}", restore_source(selection)));
     }
@@ -536,7 +560,7 @@ fn restore_source(selection: &Object) -> String {
 /// later step. Both steps have to succeed and both members have to exist: an object that cannot
 /// take the source, or has nowhere to store it, is not handed the source at all, so a failure here
 /// is told apart from a success instead of being reported as one.
-fn hand_over(shape: &Object, latex: &str) -> Result<(), String> {
+fn hand_over(shape: &Object, latex: &str, size_points: Option<f64>) -> Result<(), String> {
     let format = shape
         .get_object("OLEFormat")
         .map_err(failed("the equation object could not be reached"))?;
@@ -552,13 +576,61 @@ fn hand_over(shape: &Object, latex: &str) -> Result<(), String> {
         }
         Err(error) => return Err(failed("the equation object did not take the LaTeX")(error)),
     }
-    match server.call("Save", Vec::new()) {
-        Ok(_) => Ok(()),
-        Err(error) if absent_member(&error) => Err(
-            "the equation object has nowhere to store the equation (no Save member)".to_string(),
-        ),
-        Err(error) => Err(failed("the equation object could not be stored")(error)),
+    if let Some(points) = size_points {
+        match server.call("SetSizePoints", vec![Variant::r8(points)]) {
+            Ok(_) => {}
+            Err(error) if absent_member(&error) => {
+                return Err(
+                    "the equation object does not take a size (no SetSizePoints member)"
+                        .to_string(),
+                );
+            }
+            Err(error) => {
+                return Err(failed("the equation object did not take the size")(error));
+            }
+        }
     }
+    match server.call("Save", Vec::new()) {
+        Ok(_) => {}
+        Err(error) if absent_member(&error) => {
+            return Err(
+                "the equation object has nowhere to store the equation (no Save member)"
+                    .to_string(),
+            );
+        }
+        Err(error) => return Err(failed("the equation object could not be stored")(error)),
+    }
+    fit_shape_to_equation(shape, &server)
+}
+
+/// Size the host's shape box to the picture the object actually draws, in points.
+///
+/// Word sizes an embedded object from the extent it read when the object was created. Changing the
+/// object's own size afterwards leaves that box alone, and the picture is then stretched to fill
+/// it, which is how an equation set at 12 points still looked like 18. Setting the inline shape's
+/// width and height makes the host ask the object for its size again.
+fn fit_shape_to_equation(shape: &Object, server: &Object) -> Result<(), String> {
+    let reported = server
+        .call("GetSize", Vec::new())
+        .map_err(failed("the equation object did not report its size"))?;
+    let reported = reported
+        .numbers()
+        .map_err(failed("the equation object did not report its size"))?;
+    let Some(&width) = reported.first() else {
+        return Err("the equation object did not report its size".to_string());
+    };
+    let Some(&height) = reported.get(1) else {
+        return Err("the equation object did not report its size".to_string());
+    };
+    if width <= 0.0 || height <= 0.0 {
+        return Ok(());
+    }
+    shape
+        .put("Width", Variant::r8(width))
+        .and_then(|()| shape.put("Height", Variant::r8(height)))
+        .map_err(failed(
+            "the equation object could not be sized like its picture",
+        ))
 }
 
 /// Whether an error says that the member is not there at all.
@@ -1539,7 +1611,7 @@ fn image_path(directory: &str, name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, DEFAULT_SIZE, image_path, render_size};
+    use super::{Command, DEFAULT_SIZE, image_path, render_size, usable_size};
 
     #[test]
     fn the_member_ids_are_unique() {
@@ -1603,5 +1675,15 @@ mod tests {
     fn a_size_outside_the_usable_range_falls_back_to_the_default() {
         assert_eq!(render_size(Some(3.9)), DEFAULT_SIZE);
         assert_eq!(render_size(Some(201.0)), DEFAULT_SIZE);
+    }
+
+    #[test]
+    fn an_insertion_keeps_only_a_size_the_host_can_mean() {
+        assert_eq!(usable_size(Some(12.0)), Some(12.0));
+        assert_eq!(usable_size(Some(10.5)), Some(10.5));
+        // `wdUndefined` and values no font can have leave the object at its own default.
+        assert_eq!(usable_size(Some(9_999_999.0)), None);
+        assert_eq!(usable_size(Some(f64::NAN)), None);
+        assert_eq!(usable_size(None), None);
     }
 }
