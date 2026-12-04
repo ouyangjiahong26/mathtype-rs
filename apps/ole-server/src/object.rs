@@ -267,7 +267,7 @@ impl Inner {
                     trace::log("taking the equation from the equation stream");
                     self.math = math;
                     if text.is_none() {
-                        self.latex = mt_tex::to_latex(&self.math);
+                        self.latex = mt_tex::to_latex(&self.math).value;
                         self.unparsed = false;
                     }
                     return;
@@ -494,7 +494,7 @@ fn write_streams(inner: &RefCell<Inner>, commit: bool) -> Result<String, String>
         let native = state.raw_native.clone().unwrap_or_else(|| {
             let preferences =
                 crate::size::preferences_for(state.size_points, state.preferences.as_ref());
-            mt_mtef::write_with_preferences(&state.math, &preferences)
+            mt_mtef::write_with_preferences(&state.math, &preferences).value
         });
         (storage, native, state.latex.clone())
     };
@@ -1517,7 +1517,7 @@ mod tests {
         let (math, latex) = default_equation();
         assert_eq!(latex, DEFAULT_LATEX);
         // The canonical spelling drops the spaces the default text carries.
-        assert_eq!(mt_tex::to_latex(&math), "y=x^2");
+        assert_eq!(mt_tex::to_latex(&math).value, "y=x^2");
     }
 
     #[test]
@@ -1563,7 +1563,8 @@ mod tests {
     fn restoring_takes_the_full_size_the_stream_declares() {
         let (math, _) = default_equation();
         // A bridge writes its objects at 12 points; a document may hold any size at all.
-        let stream = mt_mtef::write_with_preferences(&math, &mt_mtef::default_preferences_at(10.5));
+        let stream =
+            mt_mtef::write_with_preferences(&math, &mt_mtef::default_preferences_at(10.5)).value;
         let mut inner = Inner::new();
         inner.restore(None, Some(stream));
         assert!(
@@ -1578,7 +1579,7 @@ mod tests {
         let mut preferences = mt_mtef::default_preferences();
         preferences.sizes.clear();
         let (math, _) = default_equation();
-        let stream = mt_mtef::write_with_preferences(&math, &preferences);
+        let stream = mt_mtef::write_with_preferences(&math, &preferences).value;
         let mut inner = Inner::new();
         inner.restore(None, Some(stream));
         assert_eq!(inner.size_points, crate::size::DEFAULT_POINTS);
@@ -1609,7 +1610,7 @@ mod tests {
     #[test]
     fn restoring_keeps_the_preferences_the_stream_carried() {
         let (math, _) = default_equation();
-        let stream = mt_mtef::write(&math);
+        let stream = mt_mtef::write(&math).value;
         let expected_bytes = stream.clone();
         let expected = mt_mtef::read(&stream)
             .expect("the stream parses")
@@ -1625,7 +1626,7 @@ mod tests {
         // The retained preferences are what the save path passes to `write_with_preferences`,
         // so they must reproduce the stream the document held.
         assert_eq!(
-            mt_mtef::write_with_preferences(&inner.math, inner.preferences.as_ref().unwrap()),
+            mt_mtef::write_with_preferences(&inner.math, inner.preferences.as_ref().unwrap()).value,
             expected_bytes
         );
     }

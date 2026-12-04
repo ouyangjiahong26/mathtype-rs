@@ -73,7 +73,7 @@ mod tests {
     fn a_loaded_stream_names_the_size_it_was_written_at() {
         let math = mt_tex::parse("\\frac{a}{b}").expect("the equation parses");
         let stream = mt_mtef::write_with_preferences(&math, &mt_mtef::default_preferences_at(10.5));
-        let parsed = mt_mtef::read(&stream).expect("the stream parses");
+        let parsed = mt_mtef::read(&stream.value).expect("the stream parses");
         let size = from_preferences(&parsed.header.preferences).expect("the stream names its size");
         assert!((size - 10.5).abs() < 1e-9, "{size}");
     }

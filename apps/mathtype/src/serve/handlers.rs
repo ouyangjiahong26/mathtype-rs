@@ -693,7 +693,7 @@ fn locate_equation(
     };
     let parsed = mt_mtef::read(&equation_bytes)
         .map_err(|error| format!("the object's equation stream is unreadable: {error}"))?;
-    let seed = mt_tex::to_latex(&parsed.math);
+    let seed = mt_tex::to_latex(&parsed.math).value;
     Ok((
         document,
         ObjectTarget {
@@ -752,7 +752,7 @@ fn rewrite_equation(
     };
     let equation = mt_mtef::write_with_preferences(&math, &target.preferences);
     let rewritten = match target.compound {
-        true => match mt_mtef::ole::write_into_ole(&object_bytes, &equation) {
+        true => match mt_mtef::ole::write_into_ole(&object_bytes, &equation.value) {
             Ok(rewritten) => rewritten,
             Err(error) => {
                 return Err(Reply::text(
@@ -761,7 +761,7 @@ fn rewrite_equation(
                 ));
             }
         },
-        false => equation,
+        false => equation.value,
     };
     document.set_part(&target.part, rewritten);
     if let Some(preview) = preview_part(document, target.block, target.item) {
@@ -830,7 +830,7 @@ pub(crate) fn equation_of(request: Request) -> Reply {
     Reply::bytes(
         200,
         "text/plain; charset=utf-8",
-        mt_tex::to_latex(&math).into_bytes(),
+        mt_tex::to_latex(&math).value.into_bytes(),
     )
 }
 
@@ -858,7 +858,7 @@ pub(crate) fn object(request: Request) -> Reply {
     };
     let preferences = crate::insert_preferences();
     let mtef = mt_mtef::write_with_preferences(&math, &preferences);
-    let ole = match mt_mtef::create_ole(&mtef) {
+    let ole = match mt_mtef::create_ole(&mtef.value) {
         Ok(bytes) => bytes,
         Err(error) => {
             return Reply::text(500, &format!("building the object failed: {error}"));
@@ -1402,7 +1402,7 @@ pub(crate) fn equation(request: Request) -> Reply {
     match read_equation_object(&request.body, index, &request.equation_filters()) {
         Ok(math) => Reply::json(
             200,
-            Json::object().string("latex", &mt_tex::to_latex(&math)),
+            Json::object().string("latex", &mt_tex::to_latex(&math).value),
         ),
         Err(message) => Reply::text(400, &message),
     }
@@ -1453,7 +1453,7 @@ pub(crate) fn clipboard_write(request: Request) -> Reply {
         crate::settings::ClipboardTargets::all(),
     ) {
         Ok(()) => {
-            let latex = mt_tex::to_latex(&math);
+            let latex = mt_tex::to_latex(&math).value;
             Reply::json(
                 200,
                 Json::object().boolean("ok", true).string("latex", &latex),
@@ -1486,7 +1486,7 @@ pub(crate) fn compose(request: Request) -> Reply {
         return Reply::text(400, "编辑器没有产出公式");
     }
     let latex = match mt_tex::parse(&edited) {
-        Ok(math) => mt_tex::to_latex(&math),
+        Ok(math) => mt_tex::to_latex(&math).value,
         Err(error) => {
             return Reply::text(
                 400,
@@ -1758,7 +1758,7 @@ mod tests {
              <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
              xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><w:body>\
              <w:p><w:r><w:t>a</w:t></w:r>{omath}</w:p>{extra}</w:body></w:document>",
-            omath = mt_omml::write(&math)
+            omath = mt_omml::write(&math).value
         );
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default();
@@ -2328,7 +2328,7 @@ mod tests {
     #[test]
     fn binary_request_body_is_preserved() {
         let math = mt_tex::parse("\\frac{a}{b}").expect("parse latex");
-        let mtef = mt_mtef::write(&math);
+        let mtef = mt_mtef::write(&math).value;
         assert!(
             std::str::from_utf8(&mtef).is_err(),
             "the equation stream must be binary"
@@ -2336,7 +2336,7 @@ mod tests {
 
         let reply = call("POST", "/convert?from=mtef&to=latex", &mtef);
         assert_eq!(reply.status, 200, "{} — {}", reply.status, text(&reply));
-        assert_eq!(text(&reply), mt_tex::to_latex(&math));
+        assert_eq!(text(&reply), mt_tex::to_latex(&math).value);
     }
 
     /// Tests that point `MATHTYPE_RS_EDITOR` at a script must not race each other.
@@ -2448,7 +2448,7 @@ exit 0
         let equations = document.equations();
         assert_eq!(equations.len(), 1, "the object survived editing");
         assert_eq!(
-            mt_tex::to_latex(equations[0].math.as_ref().expect("the object parses")),
+            mt_tex::to_latex(equations[0].math.as_ref().expect("the object parses")).value,
             "a+b"
         );
         // The stream is still inside its compound file, and the preview became a real picture.
@@ -2466,7 +2466,7 @@ exit 0
             .expect("the compound file reads")
             .expect("the object stayed a compound file");
         assert_eq!(
-            mt_tex::to_latex(&mt_mtef::read(&stream).expect("stream reads").math),
+            mt_tex::to_latex(&mt_mtef::read(&stream).expect("stream reads").math).value,
             "a+b"
         );
         let preview = document
@@ -2545,7 +2545,7 @@ exit 0
             .expect("the wrapper reads")
             .expect("it holds an equation");
         assert_eq!(
-            mt_tex::to_latex(&mt_mtef::read(&stream).expect("stream reads").math),
+            mt_tex::to_latex(&mt_mtef::read(&stream).expect("stream reads").math).value,
             "a+b"
         );
     }
@@ -2638,7 +2638,7 @@ exit 0
         let document = mt_docx::Document::open(&rewritten).expect("rewritten container opens");
         let equations = document.equations();
         assert_eq!(
-            mt_tex::to_latex(equations[0].math.as_ref().expect("parses")),
+            mt_tex::to_latex(equations[0].math.as_ref().expect("parses")).value,
             "u+v"
         );
         let _ = std::fs::remove_file(&path);
@@ -2720,7 +2720,7 @@ exit 0
             .math
             .as_ref()
             .expect("the published object parses");
-        assert_eq!(mt_tex::to_latex(equation), "a+b");
+        assert_eq!(mt_tex::to_latex(equation).value, "a+b");
 
         let reply = editor.join().expect("the request thread finished");
         unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
@@ -2738,7 +2738,7 @@ exit 0
             mt_docx::Document::open(&base64_decode(encoded)).expect("the final document opens");
         let equations = document.equations();
         let equation = equations[0].math.as_ref().expect("the final object parses");
-        assert_eq!(mt_tex::to_latex(equation), "c+d");
+        assert_eq!(mt_tex::to_latex(equation).value, "c+d");
     }
 
     #[cfg(unix)]
@@ -2776,7 +2776,7 @@ exit 0
             .math
             .as_ref()
             .expect("the published object parses");
-        assert_eq!(mt_tex::to_latex(equation), "u+v");
+        assert_eq!(mt_tex::to_latex(equation).value, "u+v");
     }
 
     #[cfg(unix)]
@@ -2815,7 +2815,7 @@ exit 0
         let document = mt_docx::Document::open(&staged).expect("the copy opens");
         let equations = document.equations();
         let equation = equations[0].math.as_ref().expect("the object parses");
-        assert_eq!(mt_tex::to_latex(equation), "u+v");
+        assert_eq!(mt_tex::to_latex(equation).value, "u+v");
 
         let reply = editor.join().expect("the request thread finished");
         unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
@@ -2824,7 +2824,7 @@ exit 0
         let document = mt_docx::Document::open(&finished).expect("the finished copy opens");
         let equations = document.equations();
         let equation = equations[0].math.as_ref().expect("the object parses");
-        assert_eq!(mt_tex::to_latex(equation), "u*w");
+        assert_eq!(mt_tex::to_latex(equation).value, "u*w");
         let _ = std::fs::remove_file(&document_path);
         let _ = std::fs::remove_file(&copy_path);
     }
@@ -3265,7 +3265,7 @@ exit 0
         let equations = document.equations();
         assert_eq!(equations.len(), 1, "the object survived the save");
         let equation = equations[0].math.as_ref().expect("the object parses");
-        mt_tex::to_latex(equation)
+        mt_tex::to_latex(equation).value
     }
 
     #[test]
@@ -3347,7 +3347,7 @@ exit 0
             .expect("the compound file carries a stream");
         let mut math = mt_mtef::parse(&stream).expect("the stream reads");
         math.inline = true;
-        let rewritten = mt_mtef::ole::write_into_ole(&compound, &mt_mtef::write(&math))
+        let rewritten = mt_mtef::ole::write_into_ole(&compound, &mt_mtef::write(&math).value)
             .expect("the compound file is rewritten");
         document.set_part(part, rewritten);
         document.into_bytes().expect("the document is written")
@@ -3356,7 +3356,7 @@ exit 0
     fn ole_docx() -> Vec<u8> {
         use std::io::Write;
         let math = mt_tex::parse("\\frac{a+b}{c}").expect("the object equation parses");
-        let stream = mt_mtef::write(&math);
+        let stream = mt_mtef::write(&math).value;
         let bin = mt_mtef::ole::create_ole(&stream).expect("the compound file is written");
         let document = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
              <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \

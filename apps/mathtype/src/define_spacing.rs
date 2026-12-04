@@ -541,7 +541,7 @@ mod tests {
         let mut preferences = mt_mtef::default_preferences();
         edit(&mut preferences.spaces);
         let math = mt_tex::parse(source).expect("fixture parses");
-        mt_mtef::write_with_preferences(&math, &preferences)
+        mt_mtef::write_with_preferences(&math, &preferences).value
     }
 
     fn saved_preferences(app: &App) -> mt_mtef::Preferences {
@@ -758,7 +758,7 @@ mod tests {
             preferences.spaces[1],
             dimension(mt_mtef::Unit::Percent, "250")
         );
-        let copy = app.save_as_bytes(SaveFormat::Stream).expect("stream");
+        let (copy, _) = app.save_as_bytes(SaveFormat::Stream).expect("stream");
         let read = mt_mtef::read(&copy).expect("it reads");
         assert_eq!(read.header.preferences.spaces[0].value, "200");
     }

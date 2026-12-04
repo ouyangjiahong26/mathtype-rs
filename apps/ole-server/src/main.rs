@@ -197,7 +197,7 @@ fn read_native(file: &str) -> Result<String, String> {
             .ok_or_else(|| format!("{file} has no stream called {}", clsid::STREAM_NATIVE))?;
         let math = mt_mtef::parse(&bytes)
             .map_err(|error| format!("cannot read the equation stream: {error}"))?;
-        Ok(mt_tex::to_latex(&math))
+        Ok(mt_tex::to_latex(&math).value)
     })
 }
 

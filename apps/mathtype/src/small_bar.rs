@@ -113,7 +113,7 @@ impl SmallBar {
     /// Append `math` as the bar's last entry. The tree is canonicalised through LaTeX so the
     /// entry in memory is the one a reload produces.
     pub fn add(&mut self, math: &mt_core::Math) {
-        let latex = mt_tex::to_latex(math);
+        let latex = mt_tex::to_latex(math).value;
         if latex.trim().is_empty() {
             return;
         }

@@ -256,7 +256,7 @@ fn objects_docx(parts: &[(&str, &[u8])], omath: bool) -> Vec<u8> {
     if omath {
         let math = mt_tex::parse("x^2").expect("the fixture equation parses");
         document.push_str("<w:p>");
-        document.push_str(&mt_omml::write(&math));
+        document.push_str(&mt_omml::write(&math).value);
         document.push_str("</w:p>");
     }
     let mut rels = String::from(
@@ -299,7 +299,7 @@ fn objects_docx(parts: &[(&str, &[u8])], omath: bool) -> Vec<u8> {
 /// A container with one embedded equation object, the shape `format-equations` rewrites.
 fn equation_object_docx() -> Vec<u8> {
     let math = mt_tex::parse("\\sqrt{2}").expect("the fixture equation parses");
-    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).expect("the compound file");
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math).value).expect("the compound file");
     objects_docx(&[("word/embeddings/oleObject1.bin", ole.as_slice())], false)
 }
 
@@ -389,7 +389,7 @@ fn format_equations_rejects_an_unknown_preset_without_writing() {
 fn format_equations_records_a_broken_object_and_keeps_going() {
     let broken = mt_mtef::create_ole(&[0xde, 0xad, 0xbe, 0xef]).expect("the compound file");
     let math = mt_tex::parse("x^2").expect("the fixture equation parses");
-    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).expect("the compound file");
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math).value).expect("the compound file");
     let dir =
         std::env::temp_dir().join(format!("mathtype-format-cli-mixed-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

@@ -1159,6 +1159,8 @@ fn font_key(font: Font) -> &'static str {
         Font::EuclidSymbolBoldItalic => "euclid-symbol-bold-italic",
         Font::EuclidExtra => "euclid-extra",
         Font::EuclidExtraBold => "euclid-extra-bold",
+        // A face from a later version has no shortcut key of its own.
+        _ => "unknown",
     }
 }
 
@@ -1176,6 +1178,7 @@ fn space_key(space: Space) -> &'static str {
         Space::NegativeThin => "negative-thin",
         Space::NegativeMedium => "negative-medium",
         Space::NegativeThick => "negative-thick",
+        _ => "unknown",
     }
 }
 
@@ -1213,6 +1216,7 @@ fn delim_key(delim: Delim) -> String {
         Delim::Custom(ch) => return format!("custom-U+{:04X}", ch as u32),
         Delim::Arrow => "arrow",
         Delim::DoubleBar => "double-bar",
+        _ => "unknown",
     };
     key.to_owned()
 }
@@ -1226,6 +1230,7 @@ fn matrix_kind_key(kind: MatrixKind) -> &'static str {
         MatrixKind::Array => "array",
         MatrixKind::Pile => "pile",
         MatrixKind::LongDivision => "long-division",
+        _ => "unknown",
     }
 }
 
@@ -1265,6 +1270,7 @@ fn accent_key(kind: AccentKind) -> &'static str {
         AccentKind::CrossStrike => "cross-strike",
         AccentKind::Arc => "arc",
         AccentKind::JointStatus => "joint-status",
+        _ => "unknown",
     }
 }
 
@@ -1280,6 +1286,7 @@ fn arrow_key(arrow: ArrowKind) -> &'static str {
         ArrowKind::Harpoons => "harpoons",
         ArrowKind::LargeOverSmallHarpoons => "large-over-small-harpoons",
         ArrowKind::SmallOverLargeHarpoons => "small-over-large-harpoons",
+        _ => "unknown",
     }
 }
 
@@ -1348,6 +1355,7 @@ fn matrix_kind_name(kind: MatrixKind) -> &'static str {
         MatrixKind::Array => "数组",
         MatrixKind::Pile => "行栈",
         MatrixKind::LongDivision => "长除",
+        _ => "未知表格",
     }
 }
 
@@ -1386,6 +1394,7 @@ fn accent_name(kind: AccentKind) -> &'static str {
         AccentKind::CrossStrike => "交叉删除线",
         AccentKind::Arc => "弧",
         AccentKind::JointStatus => "联合状态",
+        _ => "未知重音",
     }
 }
 
@@ -1400,6 +1409,7 @@ fn arrow_name(kind: ArrowKind) -> &'static str {
         ArrowKind::Harpoons => "双鱼叉",
         ArrowKind::LargeOverSmallHarpoons => "上大下小双鱼叉",
         ArrowKind::SmallOverLargeHarpoons => "上小下大双鱼叉",
+        _ => "未知箭头",
     }
 }
 
@@ -2310,7 +2320,7 @@ mod tests {
     }
 
     fn latex(editor: &Editor) -> String {
-        mt_tex::to_latex(editor.math())
+        mt_tex::to_latex(editor.math()).value
     }
 
     #[test]

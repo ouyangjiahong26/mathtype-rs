@@ -34,13 +34,15 @@ pub fn payload(
     preferences: &mt_mtef::Preferences,
     formats: super::settings::ClipboardTargets,
 ) -> Result<Payload, String> {
-    let latex = formats.latex.then(|| mt_tex::to_latex(math));
-    let html = formats
-        .html
-        .then(|| html_fragment(&mt_mathml::write(math), &mt_omml::write(math)));
+    let latex = formats.latex.then(|| mt_tex::to_latex(math).into_value());
+    let html = formats.html.then(|| {
+        let mathml = mt_mathml::write(math).into_value();
+        let omml = mt_omml::write(math).into_value();
+        html_fragment(&mathml, &omml)
+    });
     let mtef = formats
         .mtef
-        .then(|| mt_mtef::write_with_preferences(math, preferences));
+        .then(|| mt_mtef::write_with_preferences(math, preferences).into_value());
     let png = if formats.png {
         let style = mt_style_preset::layout_style_from_sizes(preferences);
         Some(super::write_math_with_style(
@@ -484,7 +486,7 @@ mod tests {
     use super::*;
 
     fn cell_latex(cell: &mt_core::Node) -> String {
-        mt_tex::to_latex(&mt_core::Math::new(cell.clone()))
+        mt_tex::to_latex(&mt_core::Math::new(cell.clone())).into_value()
     }
 
     #[cfg(not(windows))]
@@ -576,7 +578,7 @@ mod tests {
     fn plain_text_that_is_not_a_table_parses_as_an_equation() {
         match parse_plain("\\frac{1}{2}") {
             Some(Paste::Equation(math)) => {
-                assert!(mt_tex::to_latex(&math).contains("\\frac"));
+                assert!(mt_tex::to_latex(&math).value.contains("\\frac"));
             }
             _ => panic!("expected an equation"),
         }
@@ -585,7 +587,7 @@ mod tests {
     #[test]
     fn a_table_pasted_as_one_equation_has_a_matrix_body() {
         let math = Paste::Table(parse_table("a\tb\nc\td").expect("a 2x2 table")).into_math();
-        let latex = mt_tex::to_latex(&math);
+        let latex = mt_tex::to_latex(&math).value;
         assert!(
             latex.contains("\\begin{matrix}"),
             "the command line prints a matrix: {latex}"

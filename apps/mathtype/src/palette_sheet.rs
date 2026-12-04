@@ -115,12 +115,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         }
         .ok_or_else(|| format!("typing {ch} inserted no character"))?;
         let math = Math::new(Node::row([
-            Node::Char(Char {
-                ch: *ch,
-                class: *class,
-                font: *font,
-                style_ref: None,
-            }),
+            Node::Char(Char::new(*ch, *class, *font)),
             Node::Space(Space::Quad),
             typed_node,
         ]));
