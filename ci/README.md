@@ -2,7 +2,7 @@
 
 ## 工作流
 
-`.github/workflows/ci.yml` 在推送 `main`、推送 `v*` 标签、拉取请求与手动触发时运行。PR 的 CI 由 `review-gate.yml` 在 bot 批准后通过 `workflow_dispatch` 派发，`pull_request` 触发器保留到后续 PR 移除。工作流按事件与拉取请求编号或引用名设置并发组，同一 PR 的推送或派发新运行会取消同类进行中的旧运行，`main` 分支与标签运行不取消。各作业分工如下：
+`.github/workflows/ci.yml` 在推送 `main`、推送 `v*` 标签与手动触发时运行。PR 的 CI 只在 bot 批准当前 head 后由 `review-gate.yml` 通过 `workflow_dispatch` 派发，推送 PR 分支不启动 CI。工作流按事件与拉取请求编号或引用名设置并发组，同一 PR 的派发新运行会取消同类进行中的旧运行，`main` 分支与标签运行不取消。各作业分工如下：
 
 | 作业 | 运行环境 | 内容 |
 | --- | --- | --- |

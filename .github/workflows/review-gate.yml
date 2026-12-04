@@ -1,5 +1,5 @@
 # 评审门禁：bot 对当前 head 批准后，在 PR head 分支上派发 CI。
-# 第二个 PR 移除 ci.yml 的 pull_request 触发器后，push 不再启动 CI。
+# PR 的 push 不启动 CI，只有这里的派发运行会产生必需检查。
 name: Review gate
 
 on:

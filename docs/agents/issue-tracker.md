@@ -33,7 +33,7 @@ gh auth status
 
 创建 PR：`gh pr create --title "..." --body-file body.md --base main`。正文模板见 `.github/PULL_REQUEST_TEMPLATE.md`，四节依次是关联 issue、背景、改动、验证、风险，按节填，不要自造结构。
 
-读取检查：`gh pr checks <编号>`。等待结束用 `gh pr checks <编号> --watch`。需要原始数据时用 `gh api "repos/ouyangjiahong26/mathtype-rs/commits/<sha>/check-runs"`。
+读取检查：`gh pr checks <编号>`。等待结束用 `gh pr checks <编号> --watch`。PR 的 CI 在 bot 批准当前 head 后由 `review-gate` 派发，批准前没有检查可读。需要原始数据时用 `gh api "repos/ouyangjiahong26/mathtype-rs/commits/<sha>/check-runs"`。
 
 评论、评审、打标签：`gh pr comment`、`gh pr review --approve|--request-changes`、`gh pr edit --add-label`。
 
