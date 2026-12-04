@@ -49,7 +49,7 @@ mathtype-rs '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 
 ## 字体与字形来源
 
-预览的变量、正文用本机的 Times New Roman，无衬线、等宽、符号、补充记号分别用 Arial、Courier New、Symbol、MT Extra，汉字用宋体（或本机的 Noto CJK 等中文面），Fences 留作 MTEF 里以 typeface 22 记录的字符所用，花体、双线体、哥特体用 MathType 的 Euclid 字母面，公式流里以显式字体定义命名的 Euclid、Euclid Symbol、Euclid Extra 各用同名字面。`assets/fonts/mathtype/` 里是仓库自带的五个 Euclid 字母面，其余字面从 `MATHTYPE_RS_FONT_DIR` 目录或本机字体目录读取，取不到时回退 Latin Modern Math 及其自带的数学字母变体字形。
+预览的变量、正文用本机的 Times New Roman，无衬线、等宽、符号、补充记号分别用 Arial、Courier New、Symbol、MT Extra，汉字用宋体（或本机的 Noto CJK 等中文面），Fences 留作 MTEF 里以 typeface 22 记录的字符所用，花体、双线体、哥特体用 MathType 的 Euclid 字母面，公式流里以显式字体定义命名的 Euclid、Euclid Symbol、Euclid Extra 各用同名字面。发布构建内嵌五个 Euclid 字母面，`--font-report` 把它们标为 `source: embedded in the executable`。源码仓库的 `assets/fonts/mathtype/` 只有 `NOTICE`，不含字体文件，其余字面从 `MATHTYPE_RS_FONT_DIR` 目录或本机字体目录读取，取不到时回退 Latin Modern Math 及其自带的数学字母变体字形。
 设置 `MATHTYPE_RS_FONT_DIR` 指向存放字体的目录可覆盖对应字面。
 字母面为 `eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`，正文为 `times.ttf`、`timesi.ttf`、`timesbd.ttf`、`timesbi.ttf`，无衬线为 `arial.ttf`、`ariali.ttf`、`arialbd.ttf`、`arialbi.ttf`，汉字为 `simsun.ttc` 或 `simsun.ttf`，另有 `cour.ttf`、`symbol.ttf`、`mtextra.ttf`、`fences.ttf`，Euclid 为 `euclid.ttf`、`euclidi.ttf`、`euclidb.ttf`、`euclidbi.ttf`，Euclid Symbol 为 `eucsym.ttf`、`eucsymi.ttf`、`eucsymb.ttf`、`eucsymbi.ttf`，Euclid Extra 为 `euextra.ttf`、`euextrab.ttf`。目录里没有汉字面时，按字体族查本机的宋体、Noto CJK、Source Han Serif、PingFang、Songti，字体集合按序号取简体中文面。
 目录里同时有 ViewPlus 的 `Tiger.ttf`、`Symbol Tiger.ttf`、`Mt Extra Tiger.ttf` 时，它们分别取代 Fences、Symbol、MT Extra 三个槽位的字面。这三款只在目录里选择，本机安装的同名字体不会被自动取用，`--font-report` 把它们标为替身。
@@ -107,11 +107,11 @@ mathtype-rs format-equations doc.docx --preset 紧凑 --out out.docx --json
 
 ## LaTeX 到 docx
 
-完整教程见 [tutorial/latex-to-docx.html](tutorial/latex-to-docx.html)，部署在 <https://ouyangjiahong26.github.io/mathtype-rs/>。教程讲四个阶段的分工、产物结构、字体来源与当前边界，参数与预设键仍以本节为准。
+完整教程见 [tutorial/latex-to-docx.html](tutorial/latex-to-docx.html)，部署在 <https://ouyangjiahong26.github.io/mathtype-rs/tutorial/latex-to-docx/>。教程讲四个阶段的分工、产物结构、字体来源与当前边界，参数与预设键仍以本节为准。
 
 ```bash
 mathtype-rs docx main.tex -o out.docx --preset school-thesis \
-  --bibliography refs.bib --csl templates/gb-t-7714-2015-numeric.csl
+  --bibliography refs.bib --csl /path/to/gb-t-7714-2015-numeric.csl
 ```
 
 `\input` 按主文件所在目录递归展开，封面环境、目录、分页与参考文献命令在交给 pandoc 前去掉，`\diffmark` 改写成 `\hl`。pandoc 默认用 `--from=latex --to=docx --citeproc`，二进制用 `--pandoc` 指定，找不到或执行失败时命令以非零退出并给出原因。
