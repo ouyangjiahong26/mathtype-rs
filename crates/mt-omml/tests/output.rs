@@ -1,7 +1,7 @@
 //! Output fixtures: namespace declarations and escaping in what the writers emit.
 
 use mt_core::{
-    Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Math, Node, Scripts, Sqrt,
+    Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Math, Node, Scripts, Sqrt, Styled,
 };
 use mt_omml::{parse, write, write_paragraph};
 
@@ -172,6 +172,86 @@ fn every_face_produces_run_properties() {
         write(&Math::new(Node::text("abc"))).contains("<m:t>abc</m:t>"),
         "{document}"
     );
+}
+
+#[test]
+fn an_upright_wrapper_marks_its_variables_upright() {
+    let equation = Math::new(Node::Styled(Box::new(Styled {
+        nudge: None,
+        size: None,
+        body: Node::row([Node::variable('x')]),
+        style: None,
+        font: Some(Font::Upright),
+        class: None,
+    })));
+    let document = write(&equation);
+    assert!(
+        document.contains("<m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>x</m:t></m:r>"),
+        "{document}"
+    );
+}
+
+#[test]
+fn an_upright_wrapper_marks_the_letters_of_its_templates_upright() {
+    let equation = Math::new(Node::Styled(Box::new(Styled {
+        nudge: None,
+        size: None,
+        body: Node::Frac(Box::new(Frac {
+            num: Node::variable('a'),
+            den: Node::variable('b'),
+            kind: FracKind::Bar,
+            small: false,
+        })),
+        style: None,
+        font: Some(Font::Upright),
+        class: None,
+    })));
+    let document = write(&equation);
+    for letter in ['a', 'b'] {
+        let run = format!("<m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>{letter}</m:t></m:r>");
+        assert!(document.contains(&run), "{document}");
+    }
+}
+
+#[test]
+fn an_inner_face_wrapper_stops_the_upright_marking() {
+    let equation = Math::new(Node::Styled(Box::new(Styled {
+        nudge: None,
+        size: None,
+        body: Node::Styled(Box::new(Styled {
+            nudge: None,
+            size: None,
+            body: Node::variable('x'),
+            style: None,
+            font: Some(Font::Bold),
+            class: None,
+        })),
+        style: None,
+        font: Some(Font::Upright),
+        class: None,
+    })));
+    let document = write(&equation);
+    assert!(document.contains("<m:r><m:t>x</m:t></m:r>"), "{document}");
+    assert!(!document.contains("m:sty m:val=\"p\""), "{document}");
+}
+
+#[test]
+fn a_wrapper_for_another_face_keeps_its_variables_as_written() {
+    for font in [Font::Italic, Font::Bold] {
+        let document = write(&Math::new(Node::Styled(Box::new(Styled {
+            nudge: None,
+            size: None,
+            body: Node::variable('x'),
+            style: None,
+            font: Some(font),
+            class: None,
+        }))));
+        assert!(
+            document.contains("<m:r><m:t>x</m:t></m:r>"),
+            "{font:?}: {document}"
+        );
+        assert!(!document.contains("m:rPr"), "{font:?}: {document}");
+    }
 }
 
 #[test]

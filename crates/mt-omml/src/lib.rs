@@ -58,8 +58,10 @@
 //!   unchanged.
 //! * `m:mcs`'s `m:count` is capped at the table's own column count, so a justification claiming
 //!   more columns than the table has is read as though it claimed exactly the table's columns.
-//! * [`mt_core::Styled`] carries a style and a face that `m:box` cannot hold; only
-//!   [`mt_core::Class::Inner`] survives, as `m:borderBox`.
+//! * [`mt_core::Styled`] carries a style and a face that `m:box` cannot hold. An upright face is
+//!   written onto the variables it covers, so it reads back as upright characters on a plain
+//!   wrapper. Any other face and the style are lost; only [`mt_core::Class::Inner`] survives, as
+//!   `m:borderBox`.
 //! * The equation's size preset is not an OMML concept: [`mt_core::Math::style`] always reads
 //!   back as [`mt_core::MathStyle::Full`], and `m:oMathPara`'s justification is not kept.
 //! * [`mt_core::Node::Error`] has no OMML element; it writes as literal text and reads back as

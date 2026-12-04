@@ -372,6 +372,9 @@ fn accent_element(out: &mut String, accent: &Accent) {
 }
 
 /// Writes a wrapper: a border box only when the tree marks it as an inner atom.
+///
+/// Office Math records a face on each run, not on a wrapper, so a wrapper asking for the upright
+/// face marks the variables it encloses. That is how `\mathrm` keeps its letters upright in Word.
 fn styled_element(out: &mut String, styled: &Styled) {
     let bordered =
         styled.class == Some(Class::Inner) && styled.style.is_none() && styled.font.is_none();
@@ -379,8 +382,33 @@ fn styled_element(out: &mut String, styled: &Styled) {
     out.push('<');
     out.push_str(name);
     out.push('>');
-    argument(out, "m:e", &styled.body);
+    if styled.font == Some(Font::Upright) {
+        let mut body = styled.body.clone();
+        upright(&mut body);
+        argument(out, "m:e", &body);
+    } else {
+        argument(out, "m:e", &styled.body);
+    }
     close(out, name);
+}
+
+/// Marks the variables of a subtree upright, stopping at a wrapper that names its own face.
+fn upright(node: &mut Node) {
+    match node {
+        Node::Char(character) => {
+            if character.font == Font::Italic {
+                character.font = Font::Upright;
+            }
+            return;
+        }
+        Node::Styled(styled) if styled.font.is_some() => return,
+        _ => {}
+    }
+    for index in 0..node.slot_count() {
+        if let Some(slot) = node.slot_mut(index) {
+            upright(slot);
+        }
+    }
 }
 
 /// Writes one argument element around a node.

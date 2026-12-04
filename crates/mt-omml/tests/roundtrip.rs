@@ -600,6 +600,30 @@ fn a_style_and_a_face_on_a_wrapper_are_canonicalised() {
 }
 
 #[test]
+fn an_upright_wrapper_reads_back_with_upright_characters() {
+    let document = write(&Math::new(Node::Styled(Box::new(Styled {
+        nudge: None,
+        size: None,
+        body: variable('x'),
+        style: None,
+        font: Some(Font::Upright),
+        class: None,
+    }))));
+    assert_eq!(
+        parse(&document).unwrap().body,
+        Node::Styled(Box::new(Styled {
+            nudge: None,
+            size: None,
+            body: face('x', Class::Ord, Font::Upright),
+            style: None,
+            font: None,
+            class: None,
+        })),
+        "{document}"
+    );
+}
+
+#[test]
 fn a_non_full_size_preset_reads_back_as_full() {
     for style in [MathStyle::Text, MathStyle::Script, MathStyle::ScriptScript] {
         let document = write(&Math {

@@ -447,6 +447,49 @@ fn format_equations_records_a_broken_object_and_keeps_going() {
 }
 
 #[test]
+fn mathrm_keeps_its_letters_upright_through_omml() {
+    for (latex, letters, expected) in [
+        (r"\mathrm{x}", &['x'][..], r"\mathrm {x}"),
+        (
+            r"\mathrm{x}+\mathrm{ab}",
+            &['x', 'a', 'b'][..],
+            r"\mathrm {x}+\mathrm {a}\mathrm {b}",
+        ),
+        (
+            r"\mathrm{\frac{a}{b}}",
+            &['a', 'b'][..],
+            r"\frac{\mathrm {a}}{\mathrm {b}}",
+        ),
+    ] {
+        let written = Command::new(BIN)
+            .arg(latex)
+            .args(["--to", "omml"])
+            .output()
+            .expect("run the command line");
+        assert!(
+            written.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&written.stderr)
+        );
+        let omml = String::from_utf8_lossy(&written.stdout);
+        for letter in letters {
+            let run = format!("<m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>{letter}</m:t></m:r>");
+            assert!(omml.contains(&run), "{letter} is not upright in {omml}");
+        }
+        let read = Command::new(BIN)
+            .args(["--from", "omml", "--to", "latex", omml.trim()])
+            .output()
+            .expect("run the command line");
+        assert!(
+            read.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&read.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&read.stdout).trim(), expected);
+    }
+}
+
+#[test]
 fn format_equations_without_objects_writes_no_document() {
     let dir = std::env::temp_dir().join(format!("mathtype-format-cli-none-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
