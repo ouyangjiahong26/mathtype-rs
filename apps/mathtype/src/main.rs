@@ -9572,7 +9572,24 @@ mod tests {
                 let size = fit_preview_size(&math, metrics, cell.shrink(2.0), f64::from(target));
                 preview_ink_at(&math, metrics, size).1
             }
-            PaletteItem::Space(_) | PaletteItem::Align => f64::from(target),
+            PaletteItem::Space(_) => {
+                let left = palette_preview_ink(metrics, palette_glyph('a', Font::Italic));
+                let right = palette_preview_ink(metrics, palette_glyph('b', Font::Italic));
+                let left_size = f64::from(target) / left.height;
+                let right_size = f64::from(target) / right.height;
+                let left_width = left.width * left_size;
+                let right_width = right.width * right_size;
+                let room = f64::from(cell.width() - 4.0);
+                // The icon first drops the gap, then shrinks both letters if even the letters
+                // alone are wider than the cell. Only the second step lowers the ink height.
+                let shrink = if left_width + right_width > room {
+                    room / (left_width + right_width)
+                } else {
+                    1.0
+                };
+                left.height * left_size * shrink
+            }
+            PaletteItem::Align => f64::from(target),
         }
     }
 
@@ -9620,7 +9637,6 @@ mod tests {
     #[test]
     fn popup_matrix_previews_share_one_ink_height() {
         let metrics = test_metrics();
-        let target = scaled(PALETTE_POPUP_INK, DisplaySize::Medium);
         let matrix = palettes()
             .iter()
             .find(|palette| palette.name == "矩阵模板")
@@ -9643,7 +9659,7 @@ mod tests {
                 panic!("the matrix palette holds templates");
             };
             let math = mt_core::Math::new(template.build().0);
-            let size = fit_preview_size(&math, &metrics, cell.shrink(2.0), f64::from(target));
+            let size = fit_preview_size(&math, &metrics, cell.shrink(2.0), f64::from(line_target));
             let (ink_width, _) = preview_ink_at(&math, &metrics, size);
             assert!(
                 ink_width <= f64::from(cell.width() - 6.0),
