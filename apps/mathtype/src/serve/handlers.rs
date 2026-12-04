@@ -278,10 +278,9 @@ pub(crate) fn number(request: Request) -> Reply {
         },
         None => None,
     };
-    let opened = mt_docx::Document::open(&request.body);
-    let mut document = match opened {
+    let mut document = match open_document(&request.body) {
         Ok(document) => document,
-        Err(error) => return bad(format!("cannot open the document: {error}")),
+        Err(message) => return bad(message),
     };
     let outcome = mt_numbering::number_existing(&mut document, style, side, at)
         .and_then(|count| mt_numbering::write_settings(&mut document, style, side).map(|()| count));
@@ -338,9 +337,9 @@ pub(crate) fn crossref(request: Request) -> Reply {
         },
         None => None,
     };
-    let mut document = match mt_docx::Document::open(&request.body) {
+    let mut document = match open_document(&request.body) {
         Ok(document) => document,
-        Err(error) => return bad(format!("cannot open the document: {error}")),
+        Err(message) => return bad(message),
     };
     let position = match at {
         Some(at) => match document.paragraphs().nth(at - 1) {
