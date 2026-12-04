@@ -53,7 +53,15 @@ gh auth status
 
 ## 分支规则
 
-`main` 的规则定义在 `.github/rulesets/main.json`，包括禁止删除与强制推送、要求线性历史、要求拉取请求、要求一个批准、要求会话解决、要求七个状态检查：`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`。提交作者没有关联 GitHub 用户时，规则还要求额外一个批准。仓库公开后由管理员应用：
+`main` 的规则定义在 `.github/rulesets/main.json`，包括禁止删除与强制推送、要求线性历史、要求拉取请求、要求一个批准、要求会话解决、要求七个状态检查：`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`。提交作者没有关联 GitHub 用户时，规则还要求额外一个批准。线上规则集已经应用，修改文件后用 `PUT` 更新现有规则集，先读出 id：
+
+```sh
+id=$(gh api repos/ouyangjiahong26/mathtype-rs/rulesets --jq '.[] | select(.name=="main") | .id')
+gh api -X PUT "repos/ouyangjiahong26/mathtype-rs/rulesets/$id" \
+  --input .github/rulesets/main.json
+```
+
+规则集不存在时才用 `POST` 新建：
 
 ```sh
 gh api -X POST repos/ouyangjiahong26/mathtype-rs/rulesets \
@@ -91,7 +99,7 @@ gh pr checks <编号> --watch
 
 squash 默认用 PR 标题当提交标题，合并时必须用 `--subject` 指定按提交模板写的标题，并带 `--body` 或 `--body-file` 写正文，格式见 `docs/templates/commit.md` 的合并一节。
 
-`main` 的规则要求：至少一个拉取请求、一个批准、线性历史、所有会话解决、七个状态检查通过、分支与 `main` 同步。PR 作者不能自我批准，AI 写的 PR 由 `cislunarspace-bot` 或另一位协作者批准。规则应用后，检查未通过或存在未解决会话时平台拒绝合并。
+`main` 的规则要求：至少一个拉取请求、一个批准、线性历史、所有会话解决、七个状态检查通过、分支与 `main` 同步。PR 作者不能自我批准，AI 写的 PR 由 `cislunarspace-bot` 或另一位协作者批准。提交作者没有关联 GitHub 用户时，还需要额外一个批准。规则应用后，检查未通过或存在未解决会话时平台拒绝合并。
 
 管理员不绕过规则。需要紧急修复时先改代码让检查通过，不用管理员权限强推 `main`。
 
