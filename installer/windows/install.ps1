@@ -15,16 +15,27 @@
     A host that is not installed is skipped and written to the log. Detecting no
     host is a valid outcome, not an error.
 
+    -Scope Machine is the full install: the OLE object server is registered
+    machine-wide, so Word can insert and open embedded equations. -Scope Lite
+    (the default) installs only the per-user add-ins and leaves OLE alone; Word
+    embedded equations are then unavailable and the add-in says why.
+
     The script is also the uninstall entry: pass -Uninstall to remove the Word,
     OLE and WPS registrations and the LibreOffice extension. Every uninstall step
     is idempotent, so a host that was skipped at install time is harmless here.
 #>
 [CmdletBinding()]
 param(
-    [switch] $Uninstall
+    [switch] $Uninstall,
+
+    [ValidateSet('Machine', 'Lite', 'User')]
+    [string] $Scope = 'Lite'
 )
 
 $ErrorActionPreference = 'Stop'
+
+# `User` is the old name for the per-user install; keep it as an alias for portable scripts.
+if ($Scope -eq 'User') { $Scope = 'Lite' }
 
 $root = $PSScriptRoot
 $logPath = if ($Uninstall) {
@@ -175,8 +186,14 @@ function Uninstall-Addons {
     }
 
     if (Test-Path -LiteralPath (Join-Path $oleScripts 'uninstall.ps1')) {
-        try { Invoke-Step 'remove OLE object server' { & (Join-Path $oleScripts 'uninstall.ps1') -Scope User } }
-        catch { $failures += "OLE: $($_.Exception.Message)" }
+        $oleScopes = if ($Scope -eq 'Machine') { @('Machine', 'User') } else { @('User') }
+        foreach ($oleScope in $oleScopes) {
+            try {
+                Invoke-Step "remove OLE object server ($oleScope)" {
+                    & (Join-Path $oleScripts 'uninstall.ps1') -Scope $oleScope
+                }
+            } catch { $failures += "OLE ($oleScope): $($_.Exception.Message)" }
+        }
     }
 
     $soffice = Find-Soffice
@@ -211,6 +228,7 @@ if (-not (Test-Path -LiteralPath $oxt)) { throw "missing LibreOffice extension: 
 Set-Content -LiteralPath $logPath -Value '' -Encoding UTF8
 $editorVersion = (& $editor --version | Out-String).Trim() -replace '^mathtype-rs ', ''
 Write-Log "mathtype-rs $editorVersion at $root"
+Write-Log "install scope: $Scope"
 
 $word = Test-WordInstalled
 $wps = Test-WpsInstalled
@@ -233,13 +251,17 @@ try {
         Invoke-Step 'register Word add-in' {
             & (Join-Path $wordScripts 'install.ps1') -Library $wordAddin -ImagesSource (Join-Path $wpsAddin 'images')
         }
-        Invoke-Step 'register OLE object server for the current user' {
-            & (Join-Path $oleScripts 'install.ps1') -Server $oleServer -Editor $editor -Scope User
-        }
-        $oleClassId = (& $oleServer --registration | Where-Object { $_ -like 'clsid=*' }) -replace '^clsid=', ''
-        if (-not $oleClassId) { throw 'the OLE server did not report its CLSID' }
-        if (-not (Test-Path -LiteralPath "HKCU:\Software\Classes\CLSID\$oleClassId")) {
-            throw "OLE registration did not create HKCU:\Software\Classes\CLSID\$oleClassId"
+        if ($Scope -eq 'Machine') {
+            Invoke-Step 'register OLE object server machine-wide' {
+                & (Join-Path $oleScripts 'install.ps1') -Server $oleServer -Editor $editor -Scope Machine
+            }
+            $oleClassId = (& $oleServer --registration | Where-Object { $_ -like 'clsid=*' }) -replace '^clsid=', ''
+            if (-not $oleClassId) { throw 'the OLE server did not report its CLSID' }
+            if (-not (Test-Path -LiteralPath "HKLM:\Software\Classes\CLSID\$oleClassId")) {
+                throw "OLE registration did not create HKLM:\Software\Classes\CLSID\$oleClassId"
+            }
+        } else {
+            Write-Log 'skipped OLE object server: lite install, Word embedded equations are unavailable'
         }
     } else {
         Write-Log 'skipped Word add-in: Word not detected'

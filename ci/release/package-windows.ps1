@@ -295,6 +295,7 @@ $startMenuShortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'matht
 $startMenuShortcutBytes = if (Test-Path -LiteralPath $startMenuShortcut) { [IO.File]::ReadAllBytes($startMenuShortcut) } else { $null }
 # Inno Setup 按用户安装时在 HKCU 写卸载条目，AppId 来自 installer/windows/mathtype-rs.iss。
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $failed = $false
 
 try {
@@ -359,13 +360,20 @@ try {
     if ($log -notmatch 'Word=True') { throw '安装日志没有记录检测到 Word' }
     if ($log -notmatch 'WPS=True') { throw '安装日志没有记录检测到 WPS' }
     if ($log -notmatch 'detected Word=') { throw '安装日志没有检测结果行' }
+    if ($log -notmatch 'install scope: Lite') { throw '默认安装没有使用精简模式' }
+    if ($log -notmatch 'skipped OLE object server') { throw '精简模式没有跳过 OLE 注册' }
 
     foreach ($key in @(
             'HKCU:\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin',
-            'HKCU:\Software\Classes\CLSID\{8F6C2B41-5A7D-4E93-B0C1-2D4E6F8A9B3C}',
-            'HKCU:\Software\Classes\CLSID\{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}'
+            'HKCU:\Software\Classes\CLSID\{8F6C2B41-5A7D-4E93-B0C1-2D4E6F8A9B3C}'
         )) {
         if (-not (Test-Path -LiteralPath $key)) { throw "静默安装后缺少注册表项 $key" }
+    }
+    foreach ($key in @(
+            'HKCU:\Software\Classes\CLSID\{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}',
+            'HKLM:\Software\Classes\CLSID\{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}'
+        )) {
+        if (Test-Path -LiteralPath $key) { throw "精简模式不应注册 OLE 对象服务器：$key" }
     }
 
     $wpsDir = Join-Path $env:APPDATA "kingsoft\wps\jsaddons\MathTypeRs_$version"
@@ -419,10 +427,12 @@ try {
 
     foreach ($key in @(
             'HKCU:\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin',
-            'HKCU:\Software\Classes\CLSID\{8F6C2B41-5A7D-4E93-B0C1-2D4E6F8A9B3C}',
-            'HKCU:\Software\Classes\CLSID\{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}'
+            'HKCU:\Software\Classes\CLSID\{8F6C2B41-5A7D-4E93-B0C1-2D4E6F8A9B3C}'
         )) {
         if (Test-Path -LiteralPath $key) { throw "卸载后仍存在注册表项 $key" }
+    }
+    if (Test-Path -LiteralPath 'HKCU:\Software\Classes\CLSID\{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}') {
+        throw '精简模式卸载后出现了 OLE 注册'
     }
     if (Test-Path -LiteralPath $wpsDir) { throw "卸载后仍存在 WPS 加载项目录 $wpsDir" }
     $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
@@ -493,6 +503,40 @@ try {
     if (Test-Path -LiteralPath $installConfig) { throw '只装 Word 的场景卸载后仍存在安装路径配置' }
     if (Test-Path -LiteralPath 'HKCU:\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin') {
         throw '只装 Word 的场景卸载后仍存在 Word 加载项注册'
+    }
+
+    # 第四段：完整模式。提权安装到临时目录，OLE 用机器级注册。
+    if ($isAdmin) {
+        $env:MATHTYPE_RS_TEST_SKIP_HOSTS = 'wps,libreoffice'
+        $installDir4 = Join-Path $tmp 'app4'
+        $setupLog4 = Join-Path $tmp 'setup-install-full.log'
+        Invoke-SetupProcess $setup @(
+            '/ALLUSERS', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+            "/DIR=`"$installDir4`"", "/LOG=`"$setupLog4`""
+        ) $setupLog4 300
+        $log4 = Get-Content -Raw -LiteralPath (Join-Path $installDir4 'install-log.txt')
+        if ($log4 -notmatch 'install scope: Machine') { throw '完整模式没有使用机器级作用域' }
+        if ($log4 -notmatch 'register OLE object server machine-wide') {
+            throw '完整模式没有注册机器级 OLE 对象服务器'
+        }
+        $oleKey = 'HKLM:\Software\Classes\CLSID\{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}'
+        if (-not (Test-Path -LiteralPath $oleKey)) { throw "完整模式缺少机器级 OLE 注册：$oleKey" }
+        if (Test-Path -LiteralPath 'HKCU:\Software\Classes\CLSID\{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}') {
+            throw '完整模式仍写入了用户级 OLE 注册'
+        }
+        $uninstaller4 = Join-Path $installDir4 'unins000.exe'
+        Invoke-SetupProcess $uninstaller4 @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+            "/LOG=`"$(Join-Path $tmp 'setup-uninstall-full.log')`""
+        ) (Join-Path $tmp 'setup-uninstall-full.log') 300
+        for ($i = 0; $i -lt 60; $i++) {
+            if (-not (Test-Path -LiteralPath $installDir4)) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if (Test-Path -LiteralPath $installDir4) { throw '完整模式卸载后安装目录仍存在' }
+        if (Test-Path -LiteralPath $oleKey) { throw '完整模式卸载后仍存在机器级 OLE 注册' }
+    } else {
+        Write-Host 'skipping full-mode smoke: this account is not elevated'
     }
 }
 catch {

@@ -379,20 +379,20 @@ unzip -p 论文.docx word/document.xml | grep -o 'SEQ MTEqn' | wc -l</code></pre
       <div class="install-grid">
         <div class="install-card">
           <h3>Windows x64</h3>
-          <p>安装包装好编辑器、Word 加载项、OLE 对象服务器、WPS 加载项与 LibreOffice 扩展。按用户安装，不需要管理员权限。</p>
+          <p>安装包启动时选择完整模式或精简模式。完整模式提权装到 Program Files，注册机器级 OLE 对象服务器，Word 可插入与双击编辑内嵌公式。精简模式按用户安装，不需要管理员权限，不注册 OLE，Word 内嵌公式不可用。</p>
           <div class="code-block">
             <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>复制</button></div>
-            <pre><code>.\mathtype-rs-&lt;版本&gt;-windows-x64-setup.exe /SILENT</code></pre>
+            <pre><code>.\mathtype-rs-&lt;版本&gt;-windows-x64-setup.exe /ALLUSERS /SILENT</code></pre>
             <p class="copy-status" role="status" aria-live="polite"></p>
           </div>
-          <p>免安装包解压后运行 install.ps1。</p>
+          <p>免安装包解压后在管理员 PowerShell 里运行 install.ps1 -Scope Machine，去掉参数为精简模式。</p>
           <div class="code-block">
             <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>复制</button></div>
             <pre><code>Expand-Archive mathtype-rs-&lt;版本&gt;-windows-x64.zip -DestinationPath $env:LOCALAPPDATA\Programs\mathtype-rs
-powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\Programs\mathtype-rs\install.ps1</code></pre>
+powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\Programs\mathtype-rs\install.ps1 -Scope Machine</code></pre>
             <p class="copy-status" role="status" aria-live="polite"></p>
           </div>
-          <p>安装包没有代码签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。从“应用和功能”卸载，免安装包用 install.ps1 -Uninstall 卸载。</p>
+          <p>安装包没有代码签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。从“应用和功能”卸载，免安装包用 install.ps1 -Uninstall -Scope Machine 卸载，精简模式去掉 -Scope Machine。</p>
         </div>
         <div class="install-card">
           <h3>Linux amd64</h3>
@@ -462,7 +462,7 @@ target/release/mathtype-rs --font-report</code></pre>
         </details>
         <details>
           <summary>验证与卸载</summary>
-          <p>Windows 安装后在 PowerShell 里用完整路径运行版本检查，并在 Word、WPS、LibreOffice 里确认加载项出现。卸载从“应用和功能”走，免安装包用 install.ps1 -Uninstall。</p>
+          <p>Windows 安装后在 PowerShell 里用完整路径运行版本检查，并在 Word、WPS、LibreOffice 里确认加载项出现。卸载从“应用和功能”走，免安装包用 install.ps1 -Uninstall，完整模式加 -Scope Machine。</p>
           <pre><code>&amp; "$env:LOCALAPPDATA\Programs\mathtype-rs\mathtype-rs.exe" --version</code></pre>
           <p>Linux 安装后检查版本与转换桥用户单元。</p>
           <div class="code-block">
