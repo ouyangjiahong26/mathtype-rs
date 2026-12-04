@@ -576,15 +576,16 @@ class DocumentConversionTests(SofficeCase):
 def _png_pixels(path):
     """The rows of an 8-bit, non-interlaced PNG as `[(r, g, b), ...]` per row.
 
-    LibreOffice's PNG export is color type 2 (truecolour) at depth 8 with no interlace, so
-    the unfiltering here covers exactly that. A minimal decoder keeps the layout probe free
-    of an image library the CI image does not carry.
+    LibreOffice's PNG export is depth 8 with no interlace; the colour type varies with the
+    filter options, so both truecolour (2) and truecolour with alpha (6) are read, each
+    reduced to the first three samples per pixel. A minimal decoder keeps the layout probe
+    free of an image library the runners do not carry.
     """
     import struct
     import zlib
 
     data = path.read_bytes()
-    width = height = colour = None
+    width = height = channels = None
     idat = bytearray()
     offset = 8
     while offset < len(data):
@@ -593,15 +594,18 @@ def _png_pixels(path):
         payload = data[offset + 8 : offset + 8 + length]
         if kind == b"IHDR":
             width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", payload)
-            if depth != 8 or colour != 2 or interlace != 0:
-                raise AssertionError("unexpected PNG shape: depth %d colour %d" % (depth, colour))
+            if depth != 8 or interlace != 0 or colour not in (2, 6):
+                raise AssertionError(
+                    "unexpected PNG shape: depth %d colour %d" % (depth, colour)
+                )
+            channels = 3 if colour == 2 else 4
         elif kind == b"IDAT":
             idat.extend(payload)
         elif kind == b"IEND":
             break
         offset += 12 + length
     raw = zlib.decompress(bytes(idat))
-    stride = width * 3
+    stride = width * channels
     rows = []
     previous = bytearray(stride)
     for y in range(height):
@@ -609,7 +613,7 @@ def _png_pixels(path):
         filter_kind = raw[start]
         line = bytearray(raw[start + 1 : start + 1 + stride])
         for i in range(stride):
-            left = line[i - 3] if i >= 3 else 0
+            left = line[i - channels] if i >= channels else 0
             up = previous[i]
             if filter_kind == 0:
                 continue
@@ -620,14 +624,14 @@ def _png_pixels(path):
             elif filter_kind == 3:
                 line[i] = (line[i] + (left + up) // 2) & 0xFF
             elif filter_kind == 4:
-                upper_left = previous[i - 3] if i >= 3 else 0
+                upper_left = previous[i - channels] if i >= channels else 0
                 estimate = left + up - upper_left
                 pa, pb, pc = abs(estimate - left), abs(estimate - up), abs(estimate - upper_left)
                 predictor = left if pa <= pb and pa <= pc else (up if pb <= pc else upper_left)
                 line[i] = (line[i] + predictor) & 0xFF
             else:
                 raise AssertionError("unknown PNG filter %d" % filter_kind)
-        rows.append([tuple(line[i : i + 3]) for i in range(0, stride, 3)])
+        rows.append([tuple(line[i : i + 3]) for i in range(0, stride, channels)])
         previous = line
     return rows
 

@@ -188,9 +188,19 @@ try {
         # 安装脚本给当前用户写一条登录自启动项，指向包内的可执行文件。卸载要把它清掉：
         # 这条检查在共享 Windows runner 上证明往返不残留，也证明路径解析正确。
         $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-        $expectedLogon = '"' + (Join-Path $tmp 'mathtype-rs.exe') + '" --serve 8760'
+        # TEMP 可能是 8.3 短名，Join-Path 得到短名路径，注册表里存的是 Resolve-Path 的长名。
+        # 逐字比较会不相等，按 Windows 的路径等价规则比较。
+        $expectedTarget = (Join-Path $tmp 'mathtype-rs.exe')
         $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
-        if (-not $logon -or $logon.MathTypeRsBridge -ne $expectedLogon) {
+        $logonMatches = $false
+        if ($logon -and $logon.MathTypeRsBridge -match '^"(.*)" --serve 8760$') {
+            $logonMatches = [String]::Equals(
+                [IO.Path]::GetFullPath($Matches[1]),
+                [IO.Path]::GetFullPath($expectedTarget),
+                [StringComparison]::OrdinalIgnoreCase
+            )
+        }
+        if (-not $logonMatches) {
             Write-Error "install.ps1 未写自启动项 MathTypeRsBridge，或指向不对：$($logon.MathTypeRsBridge)"
             exit 1
         }
