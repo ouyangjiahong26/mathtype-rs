@@ -1,4 +1,4 @@
-; mathtype-rs 的 Windows 安装包。由 ci/release/package-windows.ps1 用 ISCC 编译，
+﻿; mathtype-rs 的 Windows 安装包。由 ci/release/package-windows.ps1 用 ISCC 编译，
 ; 三个 define 由命令行传入：
 ;   Version    工作区版本，例如 0.8.0
 ;   StageDir   已暂存的发布树，包含四个组件与 install.ps1
@@ -39,7 +39,7 @@ WizardStyle=modern
 SetupLogging=yes
 
 [Files]
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; AfterInstall: RunConfiguration
 
 [Icons]
 Name: "{autoprograms}\mathtype-rs"; Filename: "{app}\mathtype-rs.exe"
@@ -70,18 +70,14 @@ begin
   Result := Code = 0;
 end;
 
-procedure CurStepChanged(CurStep: TSetupStep);
+procedure RunConfiguration;
 begin
-  if CurStep = ssPostInstall then
-  begin
-    if not RunPowerShell('') then
-    begin
-      if not WizardSilent then
-        MsgBox('配置 Word、WPS 与 LibreOffice 加载项失败。安装日志见 ' +
-          ExpandConstant('{app}\install-log.txt') + '。', mbError, MB_OK);
-      Abort;
-    end;
-  end;
+  // 在文件复制阶段的 AfterInstall 里执行，RaiseException 会让 Inno 回滚并
+  // 以非零退出。CurStepChanged(ssPostInstall) 里抛出的异常只记日志，安装仍会
+  // 报告成功。
+  if not RunPowerShell('') then
+    RaiseException('配置 Word、WPS 与 LibreOffice 加载项失败。安装日志见 ' +
+      ExpandConstant('{app}\install-log.txt') + '。');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

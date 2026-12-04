@@ -225,7 +225,11 @@ for required in \
     usr/lib/systemd/user/mathtype-rs-bridge.service \
     usr/share/mathtype-rs/apps/wps-addin/install-linux.sh \
     usr/share/mathtype-rs/apps/libreoffice-addin/mathtype-rs-libreoffice-addin.oxt \
-    usr/share/doc/mathtype-rs/copyright
+    usr/share/doc/mathtype-rs/copyright \
+    usr/share/doc/mathtype-rs/LICENSE-MIT \
+    usr/share/doc/mathtype-rs/LICENSE-APACHE \
+    usr/share/mathtype-rs/apps/wps-addin/uninstall-linux.sh \
+    usr/share/mathtype-rs/apps/wps-addin/version.sh
 do
     if ! printf '%s\n' "$DEB_MEMBERS" | grep -qx "$required"; then
         echo "错误：$DEB 缺少 $required" >&2

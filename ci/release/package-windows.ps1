@@ -281,6 +281,18 @@ try {
 
     $wpsDir = Join-Path $env:APPDATA "kingsoft\wps\jsaddons\MathTypeRs_$version"
     if (-not (Test-Path -LiteralPath $wpsDir)) { throw "静默安装后缺少 WPS 加载项目录 $wpsDir" }
+    foreach ($manifest in @('jsplugins.xml', 'publish.xml')) {
+        $manifestPath = Join-Path $env:APPDATA "kingsoft\wps\jsaddons\$manifest"
+        $doc = [xml](Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath)
+        $entry = @($doc.jsplugins.jsplugin | Where-Object { $_.name -eq 'MathTypeRs' })
+        if ($entry.Count -ne 1 -or $entry[0].version -ne $version) {
+            throw "$manifest 中没有唯一的 MathTypeRs 条目或版本不是 $version"
+        }
+    }
+    $mainJs = Get-Content -Raw -LiteralPath (Join-Path $wpsDir 'js\main.js')
+    if ($mainJs -notmatch [regex]::Escape("var ADDIN_VERSION = '$version';")) {
+        throw '安装后的 main.js 没有写入版本'
+    }
 
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
@@ -317,6 +329,36 @@ try {
     if (Test-Path -LiteralPath $wpsDir) { throw "卸载后仍存在 WPS 加载项目录 $wpsDir" }
     $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
     if ($logon) { throw '卸载后仍存在转换桥自启动项' }
+
+    # 第二段：只装 WPS 的机器。移除模拟的 Word 键，固定跳过 Word 与 LibreOffice，
+    # 安装不报错且只配置 WPS。
+    Remove-Item -Path $wordMarker -Recurse -Force -ErrorAction SilentlyContinue
+    $env:MATHTYPE_RS_TEST_SKIP_HOSTS = 'word,libreoffice'
+    $installDir2 = Join-Path $tmp 'app2'
+    $setupLog2 = Join-Path $tmp 'setup-install-wps.log'
+    Invoke-SetupProcess $setup @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+        "/DIR=`"$installDir2`"", "/LOG=`"$setupLog2`""
+    ) $setupLog2 300
+    $log2 = Get-Content -Raw -LiteralPath (Join-Path $installDir2 'install-log.txt')
+    if ($log2 -notmatch 'Word=False') { throw '只装 WPS 的场景没有把 Word 判为不存在' }
+    if ($log2 -notmatch 'skipped Word add-in') { throw '只装 WPS 的场景没有跳过 Word 加载项' }
+    if (Test-Path -LiteralPath 'HKCU:\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin') {
+        throw '只装 WPS 的场景仍写入了 Word 加载项注册'
+    }
+    $wpsDir2 = Join-Path $env:APPDATA "kingsoft\wps\jsaddons\MathTypeRs_$version"
+    if (-not (Test-Path -LiteralPath $wpsDir2)) { throw '只装 WPS 的场景没有安装 WPS 加载项' }
+    $uninstaller2 = Join-Path $installDir2 'unins000.exe'
+    Invoke-SetupProcess $uninstaller2 @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+        "/LOG=`"$(Join-Path $tmp 'setup-uninstall-wps.log')`""
+    ) (Join-Path $tmp 'setup-uninstall-wps.log') 300
+    for ($i = 0; $i -lt 60; $i++) {
+        if (-not (Test-Path -LiteralPath $installDir2)) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (Test-Path -LiteralPath $installDir2) { throw '只装 WPS 的场景卸载后安装目录仍存在' }
+    if (Test-Path -LiteralPath $wpsDir2) { throw '只装 WPS 的场景卸载后 WPS 目录仍存在' }
 }
 catch {
     $failed = $true
