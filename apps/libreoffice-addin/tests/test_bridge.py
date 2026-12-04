@@ -9,16 +9,23 @@ end-to-end tests live in test_writer_glue.py (UNO glue) and test_fidelity.py
 
 import http.server
 import json
+import os
 import socketserver
+import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from urllib.parse import urlparse
 
 from mathtyper.bridge import (
     Bridge,
     BridgeFailure,
     BridgeUnreachable,
+    configured_editor,
+    data_directory,
+    install_config_path,
+    launch_bridge,
     unreachable_message,
 )
 
@@ -66,6 +73,91 @@ class BridgeServer:
 def read_body(handler):
     length = int(handler.headers.get("Content-Length", 0))
     return handler.rfile.read(length)
+
+
+class InstallConfigTests(unittest.TestCase):
+    """The installer records the editor path; the bridge reads it instead of PATH."""
+
+    def test_windows_data_directory_is_under_appdata(self):
+        self.assertEqual(
+            data_directory("nt", {"APPDATA": r"C:\Users\me\AppData\Roaming"}),
+            r"C:\Users\me\AppData\Roaming\mathtype-rs",
+        )
+        self.assertIsNone(data_directory("nt", {"APPDATA": "relative"}))
+
+    def test_unix_data_directory_prefers_xdg_and_falls_back_to_home(self):
+        self.assertEqual(
+            data_directory("posix", {"XDG_DATA_HOME": "/data", "HOME": "/home/me"}),
+            "/data/mathtype-rs",
+        )
+        self.assertEqual(
+            data_directory("posix", {"XDG_DATA_HOME": "relative", "HOME": "/home/me"}),
+            "/home/me/.local/share/mathtype-rs",
+        )
+        self.assertIsNone(data_directory("posix", {"XDG_DATA_HOME": "relative"}))
+
+    def test_install_config_names_the_editor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = install_config_path("posix", {"XDG_DATA_HOME": directory})
+            os.makedirs(os.path.dirname(path))
+            editor = os.path.join(directory, "mathtype-rs")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({"editor": editor}, handle)
+            self.assertEqual(
+                configured_editor("posix", {"XDG_DATA_HOME": directory}), editor
+            )
+
+    def test_a_missing_config_has_no_editor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertIsNone(
+                configured_editor("posix", {"XDG_DATA_HOME": directory})
+            )
+
+    def test_launch_without_config_does_not_search_path(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
+            os.environ,
+            {"XDG_DATA_HOME": directory, "HOME": "", "MATHTYPE_RS_BRIDGE": ""},
+            clear=True,
+        ):
+            with self.assertRaises(BridgeUnreachable) as caught:
+                launch_bridge(8760)
+        self.assertIn("install.json", caught.exception.message)
+        self.assertNotIn("PATH", caught.exception.message)
+
+    def test_a_configured_editor_that_is_gone_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = os.path.join(directory, "mathtype-rs")
+            os.makedirs(config_dir)
+            missing = os.path.join(directory, "removed", "mathtype-rs.exe")
+            with open(os.path.join(config_dir, "install.json"), "w", encoding="utf-8") as handle:
+                json.dump({"editor": missing}, handle)
+            with mock.patch.dict(
+                os.environ,
+                {"XDG_DATA_HOME": directory, "HOME": "", "MATHTYPE_RS_BRIDGE": ""},
+                clear=True,
+            ):
+                with self.assertRaises(BridgeUnreachable) as caught:
+                    launch_bridge(8760)
+        self.assertIn(missing, caught.exception.message)
+
+    def test_launch_runs_the_editor_named_by_the_install_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = os.path.join(directory, "mathtype-rs")
+            os.makedirs(config_dir)
+            editor = os.path.join(directory, "mathtype-rs.exe")
+            with open(editor, "w", encoding="utf-8") as handle:
+                handle.write("")
+            with open(os.path.join(config_dir, "install.json"), "w", encoding="utf-8") as handle:
+                json.dump({"editor": editor}, handle)
+            with mock.patch.dict(
+                os.environ,
+                {"XDG_DATA_HOME": directory, "HOME": "", "MATHTYPE_RS_BRIDGE": ""},
+                clear=True,
+            ), mock.patch("mathtyper.bridge.subprocess.Popen") as popen:
+                launch_bridge(9123)
+        args = popen.call_args.args[0]
+        self.assertEqual(args[:3], [editor, "--serve", "9123"])
+        self.assertIn("--idle", args)
 
 
 class BridgeConvertTests(unittest.TestCase):
@@ -320,13 +412,13 @@ class EnsureRunningTests(unittest.TestCase):
 
     def test_a_failed_launch_surfaces_the_install_hint(self):
         def launcher(port):
-            raise BridgeUnreachable(unreachable_message("PATH 里没有找到 mathtype-rs"))
+            raise BridgeUnreachable(unreachable_message("没有找到安装路径配置"))
 
         bridge = Bridge("http://127.0.0.1:18794", launcher=launcher)
         with self.assertRaises(BridgeUnreachable) as caught:
             bridge.convert(b"x", "latex", "mathml")
 
-        self.assertIn("PATH", caught.exception.message)
+        self.assertIn("install.json", caught.exception.message)
 
     def test_a_launch_that_never_comes_up_times_out(self):
         bridge = Bridge(
@@ -337,7 +429,7 @@ class EnsureRunningTests(unittest.TestCase):
         with self.assertRaises(BridgeUnreachable) as caught:
             bridge.convert(b"x", "latex", "mathml")
 
-        self.assertIn("PATH", caught.exception.message)
+        self.assertIn("install.json", caught.exception.message)
 
 
 class BridgeComposeTests(unittest.TestCase):

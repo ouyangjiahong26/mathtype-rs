@@ -47,6 +47,26 @@ function Write-Log([string] $Message) {
     Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
 }
 
+function Write-InstallConfig {
+    if (-not $env:APPDATA) {
+        Write-Log 'skipped install config: APPDATA is not set'
+        return
+    }
+    $directory = Join-Path $env:APPDATA 'mathtype-rs'
+    New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    $path = Join-Path $directory 'install.json'
+    $json = [ordered]@{ editor = $editor } | ConvertTo-Json -Compress
+    $utf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false
+    [IO.File]::WriteAllText($path, $json, $utf8)
+    Write-Log "wrote install config $path"
+}
+
+function Remove-InstallConfig {
+    if (-not $env:APPDATA) { return }
+    $path = Join-Path $env:APPDATA 'mathtype-rs\install.json'
+    Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+}
+
 function Test-WordInstalled {
     foreach ($hive in @(
             'HKCU:\Software\Microsoft\Office',
@@ -178,7 +198,7 @@ function Uninstall-Addons {
 }
 
 if ($Uninstall) {
-    Uninstall-Addons
+    try { Uninstall-Addons } finally { Remove-InstallConfig }
     exit 0
 }
 
@@ -261,4 +281,5 @@ try {
     throw
 }
 
+Write-InstallConfig
 Write-Log 'configuration finished'

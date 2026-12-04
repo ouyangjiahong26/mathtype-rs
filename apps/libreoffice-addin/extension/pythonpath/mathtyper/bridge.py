@@ -10,8 +10,8 @@ resident after the add-in stops using it.
 
 import base64
 import json
+import ntpath
 import os
-import shutil
 import subprocess
 import time
 import urllib.error
@@ -22,6 +22,10 @@ from urllib.parse import urlparse
 # Single source of truth for the bridge address, matching the WPS add-in.
 BRIDGE_BASE = "http://127.0.0.1:8760"
 BRIDGE_COMMAND = "mathtype-rs --serve 8760"
+
+# The installer writes the editor path here, in the same user data directory
+# the editor uses for its library and settings.
+INSTALL_FILE = "install.json"
 
 # The launched bridge exits by itself after this many seconds without requests.
 BRIDGE_IDLE_SECONDS = 900
@@ -61,11 +65,67 @@ class BridgeFailure(BridgeError):
         self.status = status
 
 
+def path_module(platform):
+    """The path rules of `platform`: `ntpath` on Windows, `os.path` elsewhere."""
+    return ntpath if platform == "nt" else os.path
+
+
+def data_directory(platform=None, environ=None):
+    """The editor's user data directory, resolved the way the editor resolves it.
+
+    Windows uses `%APPDATA%\\mathtype-rs`, other systems use
+    `$XDG_DATA_HOME/mathtype-rs` or `~/.local/share/mathtype-rs`. A relative
+    variable names no usable directory and is ignored.
+    """
+    platform = os.name if platform is None else platform
+    environ = os.environ if environ is None else environ
+    paths = path_module(platform)
+    if platform == "nt":
+        base = environ.get("APPDATA", "")
+        if not base or not paths.isabs(base):
+            return None
+        return paths.join(base, "mathtype-rs")
+    base = environ.get("XDG_DATA_HOME", "")
+    if base and paths.isabs(base):
+        return paths.join(base, "mathtype-rs")
+    home = environ.get("HOME", "")
+    if home:
+        return paths.join(home, ".local", "share", "mathtype-rs")
+    return None
+
+
+def install_config_path(platform=None, environ=None):
+    """The install config the installer writes, or None with no data directory."""
+    directory = data_directory(platform, environ)
+    if not directory:
+        return None
+    return path_module(platform or os.name).join(directory, INSTALL_FILE)
+
+
+def configured_editor(platform=None, environ=None):
+    """The editor path from the install config, or None when it is absent or unreadable."""
+    path = install_config_path(platform, environ)
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    editor = data.get("editor") if isinstance(data, dict) else None
+    return editor if isinstance(editor, str) and editor else None
+
+
 def unreachable_message(detail, base_url=BRIDGE_BASE):
+    config = install_config_path()
+    if config:
+        hint = "请确认 mathtype-rs 已安装，安装包会把可执行文件路径写进 " + config + "。"
+    else:
+        hint = "请确认 mathtype-rs 已安装。"
     return (
         "本地转换服务（" + base_url + "）未能启动。\n"
-        "请确认 mathtype-rs 已安装且在 PATH 中（终端执行 command -v mathtype-rs 应有输出），\n"
-        "或设置环境变量 MATHTYPE_RS_BRIDGE 指向可执行文件；也可手动运行 "
+        + hint + "\n"
+        "也可以设置环境变量 MATHTYPE_RS_BRIDGE 指向可执行文件，或手动运行 "
         + BRIDGE_COMMAND + "。\n\n"
         "详细信息：" + detail
     )
@@ -74,17 +134,28 @@ def unreachable_message(detail, base_url=BRIDGE_BASE):
 def launch_bridge(port):
     """Start one bridge process for `port`; raise BridgeUnreachable when the
     executable is missing. The process detaches and exits by itself after the
-    idle window."""
-    command = os.environ.get("MATHTYPE_RS_BRIDGE", "mathtype-rs")
-    if shutil.which(command) is None:
+    idle window. PATH is not searched: only the explicit override or the path
+    the installer recorded is run."""
+    command = os.environ.get("MATHTYPE_RS_BRIDGE") or configured_editor()
+    if not command:
+        config = install_config_path()
+        detail = "没有找到安装路径配置"
+        if config:
+            detail += " " + config
+        raise BridgeUnreachable(unreachable_message(detail))
+    if not os.path.isfile(command):
         raise BridgeUnreachable(unreachable_message(
-            "PATH 里没有找到 " + command))
-    subprocess.Popen(
-        [command, "--serve", str(port), "--idle", str(BRIDGE_IDLE_SECONDS)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+            "配置的可执行文件不存在：" + command))
+    try:
+        subprocess.Popen(
+            [command, "--serve", str(port), "--idle", str(BRIDGE_IDLE_SECONDS)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as error:
+        raise BridgeUnreachable(unreachable_message(
+            "无法运行 " + command + "：" + str(error))) from None
 
 
 class Bridge:

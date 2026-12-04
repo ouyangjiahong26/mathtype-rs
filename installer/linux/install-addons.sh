@@ -8,3 +8,16 @@ set -e
 if command -v unopkg >/dev/null 2>&1; then
     unopkg add -f /usr/share/mathtype-rs/apps/libreoffice-addin/mathtype-rs-libreoffice-addin.oxt
 fi
+
+# LibreOffice 扩展与编辑器不在同一目录，安装时把编辑器绝对路径写进用户数据目录，
+# 扩展的桥按这份配置启动，不查 PATH。
+data_dir=""
+if [ -n "${XDG_DATA_HOME:-}" ] && [ "${XDG_DATA_HOME#/}" != "$XDG_DATA_HOME" ]; then
+    data_dir="$XDG_DATA_HOME/mathtype-rs"
+elif [ -n "${HOME:-}" ]; then
+    data_dir="$HOME/.local/share/mathtype-rs"
+fi
+if [ -n "$data_dir" ]; then
+    mkdir -p "$data_dir"
+    printf '{"editor":"%s"}\n' "/usr/bin/mathtype-rs" > "$data_dir/install.json"
+fi
