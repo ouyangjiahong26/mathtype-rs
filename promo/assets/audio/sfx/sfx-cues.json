@@ -1,0 +1,104 @@
+{
+  "ui-click": {
+    "file": "ui-click.wav",
+    "mixkit_id": 2568,
+    "mixkit_title": "Cool interface click tone",
+    "license": "Mixkit Sound Effects Free License",
+    "role": "按钮按下，第 3 小节高潮落点",
+    "duration_s": 0.111,
+    "peak_offset_s": 0.003,
+    "normalised_peak_dbfs": -6.0,
+    "spectral_centroid_hz": 4371
+  },
+  "ui-select": {
+    "file": "ui-select.wav",
+    "mixkit_id": 3124,
+    "mixkit_title": "Modern technology select",
+    "license": "Mixkit Sound Effects Free License",
+    "role": "标签翻转、数字刷新的轻触点",
+    "duration_s": 0.081,
+    "peak_offset_s": 0.015,
+    "normalised_peak_dbfs": -6.0,
+    "spectral_centroid_hz": 5195
+  },
+  "air-woosh": {
+    "file": "air-woosh.wav",
+    "mixkit_id": 1489,
+    "mixkit_title": "Air woosh",
+    "license": "Mixkit Sound Effects Free License",
+    "role": "推切与匹配剪辑的空气声",
+    "duration_s": 1.679,
+    "peak_offset_s": 0.661,
+    "normalised_peak_dbfs": -6.0,
+    "spectral_centroid_hz": 1508
+  },
+  "short-sweep": {
+    "file": "short-sweep.wav",
+    "mixkit_id": 175,
+    "mixkit_title": "Short transition sweep",
+    "license": "Mixkit Sound Effects Free License",
+    "role": "小幅位移的短扫",
+    "duration_s": 0.465,
+    "peak_offset_s": 0.332,
+    "normalised_peak_dbfs": -6.0,
+    "spectral_centroid_hz": 8414
+  },
+  "tech-slide": {
+    "file": "tech-slide.wav",
+    "mixkit_id": 3120,
+    "mixkit_title": "Technology transition slide",
+    "license": "Mixkit Sound Effects Free License",
+    "role": "卡片轮播与页面翻折",
+    "duration_s": 0.569,
+    "peak_offset_s": 0.122,
+    "normalised_peak_dbfs": -6.0,
+    "spectral_centroid_hz": 5782
+  },
+  "sub-impact": {
+    "file": "sub-impact.wav",
+    "mixkit_id": 498,
+    "mixkit_title": "Deep heartbeat impact",
+    "license": "Mixkit Sound Effects Free License",
+    "role": "第 10 小节结尾重音下的低频托底",
+    "duration_s": 2.042,
+    "peak_offset_s": 0.095,
+    "normalised_peak_dbfs": -6.0,
+    "spectral_centroid_hz": 753
+  },
+  "zoom-impact": {
+    "file": "zoom-impact.wav",
+    "mixkit_id": 772,
+    "mixkit_title": "Quick zoom impact",
+    "license": "Mixkit Sound Effects Free License",
+    "role": "遮罩展开进入暗场",
+    "duration_s": 0.669,
+    "peak_offset_s": 0.448,
+    "normalised_peak_dbfs": -6.0,
+    "spectral_centroid_hz": 2843
+  },
+  "typing": {
+    "file": "typing.wav",
+    "mixkit_id": 1396,
+    "mixkit_title": "Soft typing on a digital keyboard",
+    "license": "Mixkit Sound Effects Free License",
+    "role": "第 2 小节编辑器逐键输入",
+    "duration_s": 2.193,
+    "peak_offset_s": 1.509,
+    "normalised_peak_dbfs": -6.0,
+    "spectral_centroid_hz": 11374,
+    "keystroke_offsets_s": [
+      0.096,
+      0.256,
+      0.469,
+      0.693,
+      0.779,
+      0.971,
+      1.131,
+      1.344,
+      1.504,
+      1.685,
+      1.941,
+      2.123
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+# 本地运行环境与下载工具
+.venv/
+.tools/
+node_modules/
+__pycache__/
+*.pyc
+
+# 渲染中间输出与核验抽帧
+out/
+_tmp_*.wav
+
+# Mixkit 独立音频原件与本地重混音中间文件（按许可只随成片分发，不单独入库）
+assets/audio/*.mp3
+assets/audio/*.wav
+assets/audio/sfx/*.wav
+
+# 渲染视频成片与草稿（不纳入 Git 跟踪，按 README 命令本地生成）
+*.mp4
