@@ -214,6 +214,28 @@ fn an_upright_wrapper_marks_the_letters_of_its_templates_upright() {
 }
 
 #[test]
+fn an_inner_face_wrapper_keeps_its_own_face() {
+    let equation = Math::new(Node::Styled(Box::new(Styled {
+        nudge: None,
+        size: None,
+        body: Node::Styled(Box::new(Styled {
+            nudge: None,
+            size: None,
+            body: Node::variable('x'),
+            style: None,
+            font: Some(Font::Bold),
+            class: None,
+        })),
+        style: None,
+        font: Some(Font::Upright),
+        class: None,
+    })));
+    let document = write(&equation);
+    assert!(document.contains("<m:r><m:t>x</m:t></m:r>"), "{document}");
+    assert!(!document.contains("m:sty m:val=\"p\""), "{document}");
+}
+
+#[test]
 fn a_wrapper_for_another_face_keeps_its_variables_as_written() {
     for font in [Font::Italic, Font::Bold] {
         let document = write(&Math::new(Node::Styled(Box::new(Styled {
