@@ -107,7 +107,7 @@ if (Test-Path -LiteralPath $resiliency) {
 Add-Type -AssemblyName System.Drawing
 $sourceDirectory = $ImagesSource
 $images = Join-Path (Split-Path -Parent $library) 'images'
-New-Item -Path $images -Force | Out-Null
+New-Item -ItemType Directory -Force -Path $images | Out-Null
 foreach ($png in Get-ChildItem -LiteralPath $sourceDirectory -Filter '*.png' -File) {
     $source = New-Object System.Drawing.Bitmap $png.FullName
     try {
