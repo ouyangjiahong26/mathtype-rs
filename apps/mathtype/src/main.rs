@@ -310,7 +310,7 @@ fn main() -> eframe::Result<()> {
         if let Err(error) = clipboard::copy(
             &math,
             &mt_mtef::default_preferences(),
-            settings::ClipboardFormats::all(),
+            settings::ClipboardTargets::all(),
         ) {
             eprintln!("{error}");
             std::process::exit(2);
@@ -2566,11 +2566,11 @@ impl App {
         )
     }
 
-    /// Put the selection on the clipboard in the formats the preferences select, or the whole
+    /// Put the selection on the clipboard in the format the preferences select, or the whole
     /// equation when nothing is selected (manual 6.9, 8.3.2).
     fn copy(&mut self) {
         let preferences = self.current_preferences();
-        let formats = settings::ClipboardFormats::only(self.settings.clipboard);
+        let formats = settings::ClipboardTargets::only(self.settings.clipboard);
         self.copy_to(|math| clipboard::copy(math, &preferences, formats));
     }
 
@@ -2589,7 +2589,7 @@ impl App {
     /// Copy the selection and delete it. A clipboard that refuses leaves the equation alone.
     fn cut(&mut self) {
         let preferences = self.current_preferences();
-        let formats = settings::ClipboardFormats::only(self.settings.clipboard);
+        let formats = settings::ClipboardTargets::only(self.settings.clipboard);
         self.cut_to(|math| clipboard::copy(math, &preferences, formats));
     }
 
@@ -8894,7 +8894,7 @@ mod tests {
     fn clipboard_payload_carries_all_four_formats() {
         let math = mt_tex::parse("a+\\frac{b}{c}").unwrap();
         let preferences = mt_mtef::default_preferences();
-        let payload = clipboard::payload(&math, &preferences, settings::ClipboardFormats::all())
+        let payload = clipboard::payload(&math, &preferences, settings::ClipboardTargets::all())
             .expect("payload builds");
         assert_eq!(payload.latex.as_deref(), Some("a+\\frac{b}{c}"));
         let html = payload
@@ -8935,7 +8935,7 @@ mod tests {
     #[test]
     fn clipboard_payload_carries_only_the_selected_formats() {
         let math = mt_tex::parse("a+b").unwrap();
-        let formats = settings::ClipboardFormats {
+        let formats = settings::ClipboardTargets {
             mtef: true,
             html: false,
             latex: false,

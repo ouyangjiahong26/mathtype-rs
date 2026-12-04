@@ -1342,7 +1342,7 @@ pub(crate) fn clipboard_write(request: Request) -> Reply {
     match crate::clipboard::copy(
         &math,
         &mt_mtef::default_preferences(),
-        crate::settings::ClipboardFormats::all(),
+        crate::settings::ClipboardTargets::all(),
     ) {
         Ok(()) => {
             let latex = mt_tex::to_latex(&math);

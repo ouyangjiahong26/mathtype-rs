@@ -136,7 +136,7 @@ impl ClipboardFormat {
 /// A set of formats a clipboard write carries. The editor writes the one chosen in the settings;
 /// the command line and the bridge write all of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ClipboardFormats {
+pub struct ClipboardTargets {
     /// MathType's own stream, which pastes back into this editor losslessly.
     pub mtef: bool,
     /// HTML wrapping MathML and OMML, for browsers and word processors.
@@ -147,7 +147,7 @@ pub struct ClipboardFormats {
     pub png: bool,
 }
 
-impl ClipboardFormats {
+impl ClipboardTargets {
     /// Every format, the behaviour of the command line and the bridge.
     pub const fn all() -> Self {
         Self {
@@ -614,11 +614,18 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_clipboard_format_is_rejected() {
+        let error =
+            parse_settings("[clipboard]\nformat = xml\n").expect_err("the format is unknown");
+        assert!(error.message.contains("xml"), "{error}");
+    }
+
+    #[test]
     fn the_writer_set_holds_only_the_chosen_format() {
         for (format, expected) in [
             (
                 ClipboardFormat::Mtef,
-                ClipboardFormats {
+                ClipboardTargets {
                     mtef: true,
                     html: false,
                     latex: false,
@@ -627,7 +634,7 @@ mod tests {
             ),
             (
                 ClipboardFormat::Html,
-                ClipboardFormats {
+                ClipboardTargets {
                     mtef: false,
                     html: true,
                     latex: false,
@@ -636,7 +643,7 @@ mod tests {
             ),
             (
                 ClipboardFormat::Latex,
-                ClipboardFormats {
+                ClipboardTargets {
                     mtef: false,
                     html: false,
                     latex: true,
@@ -645,7 +652,7 @@ mod tests {
             ),
             (
                 ClipboardFormat::Png,
-                ClipboardFormats {
+                ClipboardTargets {
                     mtef: false,
                     html: false,
                     latex: false,
@@ -653,7 +660,7 @@ mod tests {
                 },
             ),
         ] {
-            assert_eq!(ClipboardFormats::only(format), expected);
+            assert_eq!(ClipboardTargets::only(format), expected);
         }
     }
 

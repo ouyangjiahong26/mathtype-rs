@@ -32,7 +32,7 @@ pub struct Payload {
 pub fn payload(
     math: &mt_core::Math,
     preferences: &mt_mtef::Preferences,
-    formats: super::settings::ClipboardFormats,
+    formats: super::settings::ClipboardTargets,
 ) -> Result<Payload, String> {
     let latex = formats.latex.then(|| mt_tex::to_latex(math));
     let html = formats
@@ -103,7 +103,7 @@ pub fn copy(
 pub fn copy(
     math: &mt_core::Math,
     preferences: &mt_mtef::Preferences,
-    formats: super::settings::ClipboardFormats,
+    formats: super::settings::ClipboardTargets,
 ) -> Result<(), String> {
     let payload = payload(math, preferences, formats)?;
     let script = stage_owner_script()?;
