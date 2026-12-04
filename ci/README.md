@@ -2,39 +2,46 @@
 
 ## 工作流
 
-`.github/workflows/ci.yml` 在推送 `main`、推送 `v*` 标签、拉取请求与手动触发时运行：
+`.github/workflows/ci.yml` 在推送 `main`、推送 `v*` 标签、拉取请求、手动触发时运行。工作流按拉取请求编号或引用名设置并发组，同一拉取请求推送新提交时自动取消进行中的旧运行，`main` 分支与标签运行不取消。各作业分工如下：
 
 | 作业 | 运行环境 | 内容 |
 | --- | --- | --- |
 | `fmt` | ubuntu-24.04 | `cargo fmt --all -- --check` |
-| `clippy` | ubuntu-24.04 | 清理工作区产物后 `cargo clippy --workspace --all-targets -- -D warnings` |
-| `test` | ubuntu-24.04 | `cargo test --workspace --no-fail-fast` |
-| `test-addin-python` | ubuntu-24.04 | 构建 `mathtype-rs`，跑 LibreOffice 加载项的 unittest 与 UNO 测试 |
-| `check-windows` | windows-latest | `ci/check-windows.ps1`，编译与测试只在 Windows 上成立的加载项 |
-| `validate-release` | ubuntu-24.04 | 标签与工作区版本、CHANGELOG 小节一致（仅标签） |
-| `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 生成 Linux amd64 发布包（标签与拉取请求） |
-| `build-windows` | windows-latest | 生成 Windows x64 发布包（标签与拉取请求） |
-| `release` | ubuntu-24.04 | 汇总两个平台的包，创建或更新 GitHub Release（仅标签） |
+| `clippy` | ubuntu-24.04 | 恢复缓存并清理工作区产物后运行 `cargo clippy --workspace --all-targets -- -D warnings` |
+| `test` | ubuntu-24.04 | 安装 LibreOffice，恢复缓存并清理工作区产物后运行 `cargo test --workspace --no-fail-fast` |
+| `test-addin-python` | ubuntu-24.04 | 安装 LibreOffice 及 UNO 组件，构建 `mathtype-rs` 后跑加载项的 unittest 与 UNO 测试 |
+| `check-windows` | windows-latest | 恢复缓存并清理工作区产物后运行 `ci/check-windows.ps1`，检查并测试 `mathtype-word-addin` |
+| `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节（仅标签） |
+| `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 发布包，标签与拉取请求上传构件 |
+| `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 发布包，标签与拉取请求上传构件 |
+| `release` | ubuntu-24.04 | 汇总两个平台的包，创建或幂等更新 GitHub Release（仅标签） |
+
+推送 `main`、拉取请求、手动触发时，`validate-release` 与 `release` 跳过，其余七个作业并行产出 `.github/rulesets/main.json` 要求的同名状态检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`），其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。推送 `v*` 标签时，`build-linux` 与 `build-windows` 等待 `validate-release` 通过后再打包，`release` 等待前面八个作业全部通过后执行。
+
+`.github/workflows/publish-crates.yml` 通过手动触发（`workflow_dispatch`）运行，分 `preflight`、`publish` 两阶段将 14 个库 crate 按拓扑顺序发布到 crates.io，或按逆向拓扑顺序执行版本撤回（yank）。
 
 `.github/workflows/pages.yml` 在推送 `main` 后把 `docs/tutorial/latex-to-docx.html` 发布到 GitHub Pages。
 
 ## 运行环境
 
-Linux 作业用 GitHub 托管的 `ubuntu-24.04`，Rust 1.99.1 由 `dtolnay/rust-toolchain` 安装，`clippy` 与 `rustfmt` 组件按作业需要勾选。测试需要的 `soffice` 由作业现装 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`，加载项的 UNO 测试另装 `python3-uno` 与 `libreoffice-script-provider-python`。版本跟随 Ubuntu 24.04 的 LibreOffice 24.2。
+Linux 作业用 GitHub 托管的 `ubuntu-24.04`，Rust 1.99.1 由 `dtolnay/rust-toolchain` 安装，`clippy`、`rustfmt` 组件按作业需要勾选。`test` 与 `test-addin-python` 共用本地复合动作 `.github/actions/install-libreoffice` 安装 LibreOffice 24.2 组件：动作读取 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`、`python3-uno`、`libreoffice-script-provider-python` 五个包的 APT 候选版本生成哈希键，将离线 `.deb` 包缓存在 `~/.cache/apt-libreoffice` 供两个作业复用。`test` 安装前三个包，`test-addin-python` 传入 `uno: "true"` 安装全部五个包并核验 `soffice`、`uno` 模块、Python 脚本提供器注册库。
 
-`build-linux` 不用宿主的工具链。它在 `rust:1.99.1-bookworm` 容器里编译，产物的 glibc 下限为 2.35，Ubuntu 22.04、Debian 12 及更新版本都能启动。容器里临时安装 `binutils` 供脚本读取 GLIBC 符号版本，构建完成后把工作区交还宿主用户。
+`build-linux` 不用宿主的工具链。它在 `rust:1.99.1-bookworm` 容器里编译，产物的 glibc 下限为 2.35，Ubuntu 22.04、Debian 12、更新的发行版都能启动。容器挂载工作区目录、宿主 `~/.cargo/registry` 目录、宿主 `~/.cargo/git` 目录，按需安装 `binutils` 供脚本读取 GLIBC 符号版本，退出时通过 `EXIT` 钩子把 `/work`、`/usr/local/cargo/registry`、`/usr/local/cargo/git` 属主归还宿主用户。
 
-Windows 构建用 `windows-latest`，脚本见 `ci/release/package-windows.ps1`，以静态链接的 MSVC 运行库出包。
+Windows 作业用 `windows-latest`。`build-windows` 运行 `ci/release/package-windows.ps1`，以静态链接的 MSVC 运行库（`+crt-static`）出包。
 
 ## 缓存
 
-`clippy`、`test`、`test-addin-python` 用 `actions/cache` 缓存 `~/.cargo/registry` 与 `target`，键带作业名与 `Cargo.lock` 的哈希。`build-linux` 在一次性容器里编译，不缓存。
+本地复合动作 `.github/actions/cargo-cache` 统一管理 Cargo 注册表缓存与第三方依赖编译缓存：
 
-`target` 缓存会让 cargo 按 mtime 把内容已变的包判为 Fresh，旧 rlib 被下游链接，报缺字段或缺方法（#197、#204）。所以编译作业在构建前运行 `ci/clean-workspace-target.sh`，按 `cargo tree --workspace --depth 0` 列出的包逐个 `cargo clean --package`，dev 与 release 两个 profile 都删，只留第三方依赖。删除后工作区各包必然重编，第三方依赖仍从缓存复用。
+- 注册表缓存：按操作系统以 `cargo-registry-<os>-<Cargo.lock哈希>` 缓存 `~/.cargo/registry/index`、`~/.cargo/registry/cache`、`~/.cargo/git/db`，同平台的编译作业及 `Publish Crates` 工作流共享。
+- 编译产物缓存：按运行环境、工具链版本、构建配置隔离 `target` 缓存键（`cargo-target-<标识>-<Cargo.lock哈希>`）。Linux 宿主的 `test`、`test-addin-python` 共享 `ubuntu-24.04-1.99.1-dev` 缓存，`clippy` 使用 `ubuntu-24.04-1.99.1-clippy` 缓存，两者互设回退匹配前缀以复用过程宏与构建脚本产物。`build-linux` 单独使用 `debian-12-bookworm-1.99.1-release` 缓存，不与宿主混用二进制产物。Windows 的 `check-windows` 使用 `windows-1.99.1-check` 缓存，`build-windows` 使用 `windows-1.99.1-release-crt-static` 缓存。
+
+`target` 缓存会让 cargo 按文件修改时间把内容已变的工作区包误判为未过期，下游链接旧 `rlib` 时报缺字段或缺方法（#197、#204）。因此每次恢复缓存后，Linux 运行 `ci/clean-workspace-target.sh`（`build-linux` 在容器内运行），Windows 运行 `ci/clean-workspace-target.ps1`，按 `cargo tree --workspace --depth 0 --prefix none` 列出的全部 17 个工作区包执行 `cargo clean` 与 `cargo clean --release`，删掉工作区自身产物，只保留第三方依赖。当主缓存键未精确命中需要保存新缓存时，构建结束后再执行一次清理，避免工作区产物写入缓存归档。
 
 ## 视觉验证
 
-面板字形对照图与间距样张需要正版 Times New Roman、Arial、Courier New、Symbol、MT Extra 与宋体。这些字体不能随仓库分发，GitHub 托管的运行器上没有，因此这两项不在工作流里跑，改在装有字体的机器上手工执行：
+面板字形对照图与间距样张需要正版 Times New Roman、Arial、Courier New、Symbol、MT Extra、宋体。这些字体不能随仓库分发，GitHub 托管的运行器上没有，因此这两项不在工作流里跑，改在装有字体的机器上手工执行：
 
 ```sh
 cargo run -q -p mathtype-rs -- palette-sheet target/visual
@@ -49,74 +56,95 @@ cargo run -q -p mathtype-rs -- spacing-sheet target/visual-spacing
 docker build --platform linux/amd64 -f ci/Dockerfile -t mathtype-ci:libreoffice-26.8.3-fonts .
 ```
 
-镜像基于 `rust:1.99.1`，预装 `clippy`、`rustfmt` 与 LibreOffice 26.8.3 系列包，并把 `ci/fonts/` 里的字体装进 `/usr/share/fonts/truetype/mathtype/`。`ci/fonts/` 只提交说明，字体文件被 `.gitignore` 排除。镜像构建末尾用 `fc-match` 逐项核对字体路径，缺文件时构建失败。
+镜像基于 `rust:1.99.1`，预装 `clippy`、`rustfmt`、LibreOffice 26.8.3 系列包，并把 `ci/fonts/` 里的字体装进 `/usr/share/fonts/truetype/mathtype/`。`ci/fonts/` 只提交说明，字体文件被 `.gitignore` 排除。镜像构建末尾用 `fc-match` 逐项核对字体路径，缺文件时构建失败。
 
 ## 内嵌字体
 
-发布包可以带上 MathType 的五个 Euclid 字母面。两个构建作业在编译前从仓库 Secret 还原字体，打包脚本检测到文件就加 `--features euclid-fonts`，把字节编进可执行文件；没有文件时按无内嵌构建，源码与 crate 源码包都不含字体。
+发布包可以带上 MathType 的五个 Euclid 字母面。`mt-render` 开启 `euclid-fonts` 特性（由 `mathtype-rs` 同名特性透传）时，在编译期通过 `include_bytes!` 读取 `crates/mt-render/assets/fonts/mathtype/` 下的五个文件：`eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`。没有字体文件时按无内嵌方式构建，源码与 crate 源码包均不含字体。
 
-五个 ttf 打成 zip 再 base64 约 131 KB，超过 Secret 的 48 KB 上限，所以拆成三段：`MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C`。作业按顺序拼接后解码。更新字体时重新生成 zip，重新切三段，覆盖这三个 Secret。
+五个 `.ttf` 顶层打包成 ZIP 再做 Base64 编码后约 131 KB，超过 GitHub Secret 的 48 KB 上限，因此拆成三段仓库密钥：`MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C`。更新字体时重新生成 ZIP，重新切分三段，覆盖这三个密钥：
 
 ```sh
 cd crates/mt-render/assets/fonts/mathtype
 zip -q -X /tmp/fonts.zip eumat1.ttf eumat1b.ttf eumat2.ttf eufrak.ttf eufrakb.ttf
-base64 -w0 /tmp/fonts.zip | split -b 44700 --numeric-suffixes=0 - /tmp/font-part-
+base64 -w0 /tmp/fonts.zip | split -b 44700 --numeric-suffixes=0 --suffix-length=1 - /tmp/font-part-
 gh secret set MATHTYPE_FONTS_ZIP_B64_A < /tmp/font-part-0
 gh secret set MATHTYPE_FONTS_ZIP_B64_B < /tmp/font-part-1
 gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
 ```
 
-`split` 的第三段可能不满 44 700 字节，`split` 生成的段名与上面的命令一致时才是三个文件。切分成两段以外的数量时，同步改工作流里的拼接表达式。
+`split` 的第三段可能不满 44700 B，生成的段名与上述命令一致时共三个文件。切分成其他段数时，同步修改复合动作与脚本里的拼接参数。
+
+`build-linux` 与 `build-windows` 调用本地复合动作 `.github/actions/prepare-fonts`（底层执行 `ci/prepare-fonts.sh`，本地测试也可传入单变量 `FONTS_B64`）还原并核验字体：
+
+- 每次运行先清空 `crates/mt-render/assets/fonts/mathtype/`，防止残留文件触发不完整的特性构建。
+- 三段密钥均未配置或均为空（例如外部复刻仓库发起的拉取请求）时，打印提示并以退出码 0 放行，打包脚本按无内嵌字体方式构建，拉取请求检查正常通过。
+- 任一段密钥非空时，脚本按 `A`、`B`、`C` 顺序拼接，在隔离临时目录完成 Base64 格式校验与解码、ZIP 头魔数（`504b0304`）及归档完整性核验、解压，核对五个小写命名的 `.ttf` 普通文件直接位于压缩包顶层、每个文件大小不低于 64 B、文件头符合 TrueType 或 OpenType `sfnt` 魔数，全部通过后写入目标目录并输出文件大小与 SHA256 前缀。任一校验不通过（含分段残缺或压缩包嵌套子目录）立即报错退出，避免静默漏编。
+
+`ci/release/package-linux.sh` 与 `ci/release/package-windows.ps1` 在目标目录下检测到任意 Euclid 字体文件时，再次核对全部五个文件齐全且非空，随后传入 `--features euclid-fonts` 构建。
 
 ## 发布
 
-推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 先核对标签与 `Cargo.toml` 的工作区版本、`CHANGELOG.md` 的对应小节。两个平台的包都以 `release-out/` 为根，`release` 作业下载后运行 `ci/release/publish.sh`：
+推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 运行 `ci/release/validate.sh`，核对标签格式、根 `Cargo.toml` 的工作区版本、`[workspace.dependencies]` 内全部 `mt-*` 版本、`CHANGELOG.md` 对应版本的非空小节。两个平台的打包脚本异常退出时自动清理临时目录与未完成自检的压缩包，构件上传均开启 `overwrite: true`。`release` 作业清空 `release-out/` 后下载两个平台的包，运行 `ci/release/publish.sh`：
 
-- 校验压缩包名与标签版本一致，生成 `SHA256SUMS` 并自检。
-- 从 CHANGELOG 抽取该版本小节，补上安装说明，写成 `release-notes.md`。
-- 用 `gh release` 创建或更新 Release，上传 `SHA256SUMS`、Linux 压缩包与 Windows 压缩包。重跑同一标签时覆盖同名附件。
+- 清理 `release-out/` 下的旧衍生文件与打包临时目录，核对目录内只有与标签版本一致且非空的 Linux `.tar.gz` 包、Windows `.zip` 包各一个，生成 `SHA256SUMS` 并自检。
+- 从 `CHANGELOG.md` 抽取该版本小节，补上安装说明，写成 `release-notes.md`。
+- Release 尚不存在时，用单条 `gh release create --verify-tag` 原子化创建 Release 并一并上传 `SHA256SUMS`、Linux 压缩包、Windows 压缩包。
+- 重跑同一标签且 Release 已存在（含草稿状态）时，用 `gh release upload --clobber` 覆盖同名附件，删除不属于上述三项的多余旧附件，再用 `gh release edit --draft=false` 更新标题与说明正文。
+- 末尾读回核验 Release 已处于非草稿公开状态，且线上附件集合精确等于上述三项、大小均大于 0。
 
-设 `RELEASE_DRY_RUN=1` 时只生成这些文件，不创建 Release。本地试跑需要 `GITHUB_REF_NAME`，例如：
+设 `RELEASE_DRY_RUN=1`（或传入 `--dry-run`）时只生成本地文件，不调用 `gh`。本地试跑示例：
 
 ```sh
 GITHUB_REF_NAME=v0.8.0 RELEASE_DRY_RUN=1 bash ci/release/publish.sh
 ```
 
+需要撤回某个标签的 GitHub Release（删除 Release 但保留 Git 标签）时，传入 `--rollback`（或设 `RELEASE_ROLLBACK=1`，Release 不存在时幂等退出 0，可加 `--dry-run` 预览）：
+
+```sh
+GH_TOKEN=<令牌> bash ci/release/publish.sh --tag v0.8.0 --rollback
+```
+
 ## crates.io 发布
 
-标签工作流只构建两个平台的包并创建 GitHub Release，14 个库 crate 的 crates.io 发布仍在工作流之外手工执行。每轮发布在标签工作流全绿之后进行。执行机器需要一份 cargo 令牌，令牌所属账号是这些 crate 的所有者。
+14 个库 crate 按依赖拓扑顺序发布：
 
-发布源取标签提交，不要直接从默认分支发布。工作流之外合入 `main` 的提交不在标签里，从它发布会让 crates.io 上的产物与 GitHub Release 指向不同提交。发布前检出标签并确认工作树干净：
+`mt-core`、`mt-tex`、`mt-mtef`、`mt-omml`、`mt-docx`、`mt-layout`、`mt-mathml`、`mt-render`、`mt-style-preset`、`mt-batch`、`mt-numbering`、`mt-docx-layout`、`mt-edit`、`mt-html`。
+
+三个应用 crate（`mathtype-rs`、`mathtype-ole-server`、`mathtype-word-addin`）不发 crates.io。
+
+每轮发布在标签工作流全部通过且 GitHub Release 就绪后，通过 `.github/workflows/publish-crates.yml`（`Publish Crates` 工作流）手动触发，底层调用 `ci/release/publish-crates.sh`：
+
+1. 在 GitHub Actions 页面选择 `Publish Crates`，填入目标标签 `tag`（如 `v0.8.0`），`action` 保持默认的 `publish`。仅需验证打包时可勾选 `dry_run`。
+2. 第一阶段 `preflight` 作业检出精确标签提交 `refs/tags/<tag>`，运行 `ci/release/validate.sh` 与 `publish-crates.sh --dry-run --verify-tag-head --check-github-release --tag <tag>`。脚本核对 14 个库 crate 清单与拓扑依赖无逆序、工作树干净且 `HEAD` 精确指向该标签提交、`crates/mt-render/assets/fonts/mathtype/` 不含私有字体、对应 GitHub Release 已公开且三个附件齐全，随后查询 `https://index.crates.io` 稀疏索引筛出未发布包，单条命令联合传入全部待发 `-p <crate>` 执行 `cargo publish --dry-run --locked` 完成打包与编译预检。
+3. 当 `dry_run` 为 `false` 时进入第二阶段 `publish` 作业。该作业绑定 `crates-io` 环境，管理员在该环境配置审批人后，人工环节收敛为预检通过后的单次点击确认。确认后作业使用 `CARGO_REGISTRY_TOKEN` 密钥执行正式发布。
+
+重跑幂等与断点续发：`publish-crates.sh` 在发布每个包前查询 `https://index.crates.io` 稀疏索引，已存在且未撤回的版本直接跳过并记录日志，仅对未发布的包执行 `cargo publish --locked -p <crate>`，随后轮询稀疏索引（默认间隔 5 s，最多 12 次）确认新版本生效再继续下一个包。中途因网络波动在第 N 个包中断时，重跑同一工作流即可跳过前序已发布包从断点续发。全部发布完成后脚本逐一读回核对 14 个库 crate 的线上状态均为 `published`。
+
+本地预检可在检出标签提交后运行：
 
 ```sh
-git switch --detach vX.Y.Z
-test "$(git rev-parse HEAD)" = "$(git rev-parse 'vX.Y.Z^{commit}')"
-test -z "$(git status --porcelain)"
+git switch --detach v0.8.0
+bash ci/release/publish-crates.sh --dry-run --verify-tag-head --tag v0.8.0
 ```
-
-按依赖顺序逐个发布：
-
-mt-core、mt-tex、mt-mtef、mt-omml、mt-docx、mt-layout、mt-mathml、mt-render、mt-style-preset、mt-batch、mt-numbering、mt-docx-layout、mt-edit、mt-html。
-
-每个 crate 先做 dry-run，通过后再发布：
-
-```sh
-cargo publish --dry-run -p <crate>
-cargo publish -p <crate>
-```
-
-发布后核对 `https://crates.io/api/v1/crates/<crate>` 的 `max_version`。三个应用 crate（`mathtype-rs`、`mathtype-ole-server`、`mathtype-word-addin`）不发 crates.io。
 
 ## crates.io yank
 
-补丁版本携带了破坏性接口变化，或某个版本无法正常编译时，对该版本执行 yank：
+已发布版本携带破坏性接口变化或无法正常编译时，对该版本执行 yank：
+
+- 工作流方式：手动触发 `Publish Crates` 工作流，填入目标 `tag`，将 `action` 选为 `yank`，在 `crates` 填入逗号分隔的受影响包名（留空表示全部 14 个库 crate）。可先勾选 `dry_run` 预览撤回顺序，确认无误后不勾选 `dry_run` 运行并在 `crates-io` 环境点击确认。
+- 本地命令行方式：检出对应标签提交并配置 `CARGO_REGISTRY_TOKEN` 后运行：
 
 ```sh
-cargo yank --version <版本> <crate>
+bash ci/release/publish-crates.sh --yank --verify-tag-head --tag v0.8.0
 ```
 
-yank 只影响新的解析，已有锁文件里的版本不变。执行后用 `https://crates.io/api/v1/crates/<crate>` 的 `versions[].yanked` 核对结果。
+仅撤回部分包时加 `--crates mt-edit,mt-html`，预览撤回计划加 `--dry-run`。脚本按逆向拓扑顺序（从上层 `mt-html` 到底层 `mt-core`）依次执行 `cargo yank --version <版本> <crate>`，轮询稀疏索引确认状态变为 `yanked`，已撤回或未发布的包自动幂等跳过。
+
+yank 只影响新的依赖解析，已有 `Cargo.lock` 锁定的版本不变。crates.io 不允许重复上传已撤回的版本号（发布脚本检测到目标版本处于 `yanked` 状态会报错终止），修复后需递增补丁版本号并打新标签发布。
 
 ## 仓库设置
 
-`main` 只允许 squash 合并，合并后删除源分支，PR 分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、线性历史、会话解决与七个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`）。规则在仓库公开后由管理员应用，命令见 `docs/agents/issue-tracker.md`。
+`main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、线性历史、会话解决、七个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`）。规则在仓库公开后由管理员应用，命令见 `docs/agents/issue-tracker.md`。
+
+管理员另在仓库设置两项发布凭据：可选仓库密钥 `MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C` 存放五个小写 Euclid `.ttf` 顶层打包编码后切分的三段 Base64 字符串供发布包内嵌字体，GitHub Environment `crates-io` 配置必需审批人与环境密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用。

@@ -1,0 +1,94 @@
+# 复合动作：缓存 APT 安装包并安装测试所需的 LibreOffice 组件。
+
+name: 安装 LibreOffice
+description: 基于共享 APT 包缓存安装测试所需的 LibreOffice 组件及可选 Python UNO 支持
+
+inputs:
+  uno:
+    description: 是否同时安装 python3-uno、libreoffice-script-provider-python
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: 解析 LibreOffice 候选版本
+      id: lo-version
+      shell: bash
+      run: |
+        sudo apt-get update
+        pkgs=(
+          libreoffice-writer
+          libreoffice-draw
+          libreoffice-math
+          python3-uno
+          libreoffice-script-provider-python
+        )
+        candidates="$(
+          LC_ALL=C apt-cache policy "${pkgs[@]}" \
+            | awk '/Candidate:/ { print $2 }'
+        )"
+        count="$(printf '%s\n' "$candidates" | awk 'NF { c++ } END { print c + 0 }')"
+        if [ "$count" -ne "${#pkgs[@]}" ] || printf '%s\n' "$candidates" | grep -Fxq "(none)"; then
+          echo "错误：无法解析全部 LibreOffice 组件的有效候选版本" >&2
+          exit 1
+        fi
+        hash="$(printf '%s\n' "$candidates" | sha256sum | awk '{ print $1 }')"
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+    - name: 缓存 LibreOffice 安装包
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/apt-libreoffice
+        key: apt-libreoffice-${{ runner.os }}-${{ steps.lo-version.outputs.hash }}
+        restore-keys: |
+          apt-libreoffice-${{ runner.os }}-
+
+    - name: 安装并核验 LibreOffice 组件
+      shell: bash
+      env:
+        WITH_UNO: ${{ inputs.uno }}
+      run: |
+        cache_dir="$HOME/.cache/apt-libreoffice"
+        mkdir -p "$cache_dir/partial"
+        sudo rm -f /etc/apt/apt.conf.d/docker-clean
+
+        all_pkgs=(
+          libreoffice-writer
+          libreoffice-draw
+          libreoffice-math
+          python3-uno
+          libreoffice-script-provider-python
+        )
+        # 预取全部五个组件及其依赖到共享缓存目录，使 test、test-addin-python 复用同一份缓存。
+        sudo apt-get install -y --download-only --no-install-recommends \
+          -o Dir::Cache::Archives="$cache_dir" \
+          -o APT::Keep-Downloaded-Packages=true \
+          "${all_pkgs[@]}"
+
+        install_pkgs=(
+          libreoffice-writer
+          libreoffice-draw
+          libreoffice-math
+        )
+        if [ "$WITH_UNO" = "true" ]; then
+          install_pkgs+=(
+            python3-uno
+            libreoffice-script-provider-python
+          )
+        fi
+
+        sudo apt-get install -y --no-install-recommends \
+          -o Dir::Cache::Archives="$cache_dir" \
+          -o APT::Keep-Downloaded-Packages=true \
+          "${install_pkgs[@]}"
+
+        sudo apt-get autoclean -o Dir::Cache::Archives="$cache_dir"
+        sudo rm -rf "$cache_dir/partial" "$cache_dir/lock"
+        sudo chown -R "$(id -u):$(id -g)" "$cache_dir"
+
+        soffice --version
+        if [ "$WITH_UNO" = "true" ]; then
+          python3 -c "import uno"
+          test -f /usr/lib/libreoffice/program/services/scriptproviderforpython.rdb
+        fi

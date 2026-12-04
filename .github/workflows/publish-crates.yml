@@ -1,0 +1,157 @@
+# crates.io 发布与撤回工作流。
+#
+# 手动填入目标版本标签触发。第一阶段 preflight 检出精确标签提交，核对工作区版本、
+# CHANGELOG 小节、GitHub Release 状态，并对待发布的库 crate 执行打包预检。
+# 当 dry_run 为 false 时进入第二阶段 publish，绑定 crates-io 环境（可配置审批人做单次点击确认），
+# 按拓扑顺序幂等发布 14 个库 crate 或按逆向拓扑顺序执行 yank 回滚。
+
+name: Publish Crates
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "目标版本标签（如 v0.8.0）"
+        required: true
+        type: string
+      dry_run:
+        description: "仅运行发布前预检，不上传到 crates.io"
+        required: false
+        type: boolean
+        default: false
+      action:
+        description: "执行动作：publish 发布版本，yank 撤回已发布版本"
+        required: false
+        type: choice
+        options:
+          - publish
+          - yank
+        default: publish
+      crates:
+        description: "仅 yank 时可选：逗号分隔的库 crate 名称，留空表示全部 14 个"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-crates
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  preflight:
+    name: preflight
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 校验标签输入格式
+        env:
+          TARGET_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$TARGET_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "错误：标签必须是 vMAJOR.MINOR.PATCH：$TARGET_TAG" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+
+      - name: 缓存 Cargo 注册表
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-${{ runner.os }}-
+
+      - name: 核对标签版本与 CHANGELOG
+        env:
+          TAG: ${{ inputs.tag }}
+        run: bash ci/release/validate.sh
+
+      - name: 执行发布前预检
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ inputs.tag }}
+          TARGET_ACTION: ${{ inputs.action }}
+          TARGET_CRATES: ${{ inputs.crates }}
+        run: |
+          if [ "$TARGET_ACTION" = "yank" ]; then
+            args=(--yank --dry-run --verify-tag-head --tag "$TARGET_TAG")
+            if [ -n "$TARGET_CRATES" ]; then
+              args+=(--crates "$TARGET_CRATES")
+            fi
+            bash ci/release/publish-crates.sh "${args[@]}"
+          else
+            bash ci/release/publish-crates.sh \
+              --dry-run \
+              --verify-tag-head \
+              --check-github-release \
+              --tag "$TARGET_TAG"
+          fi
+
+  publish:
+    name: publish
+    needs:
+      - preflight
+    if: inputs.dry_run == false
+    environment: crates-io
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+
+      - name: 缓存 Cargo 注册表
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-${{ runner.os }}-
+
+      - name: 执行 crates.io 发布或撤回
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ inputs.tag }}
+          TARGET_ACTION: ${{ inputs.action }}
+          TARGET_CRATES: ${{ inputs.crates }}
+        run: |
+          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "错误：未配置 CARGO_REGISTRY_TOKEN Secret" >&2
+            exit 1
+          fi
+          if [ "$TARGET_ACTION" = "yank" ]; then
+            args=(--yank --verify-tag-head --tag "$TARGET_TAG")
+            if [ -n "$TARGET_CRATES" ]; then
+              args+=(--crates "$TARGET_CRATES")
+            fi
+            bash ci/release/publish-crates.sh "${args[@]}"
+          else
+            bash ci/release/publish-crates.sh \
+              --verify-tag-head \
+              --check-github-release \
+              --tag "$TARGET_TAG"
+          fi

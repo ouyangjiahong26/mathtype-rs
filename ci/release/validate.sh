@@ -1,23 +1,20 @@
 #!/usr/bin/env bash
-# 校验 Release 标签与工作区版本一致，并要求 CHANGELOG 有对应版本小节。
-# 标签从 TAG 或 GITHUB_REF_NAME 读取，运行在标签工作流的校验作业里。
+# 校验 Release 标签与工作区版本一致，并要求 CHANGELOG 有非空的对应版本小节。
+# 标签从 TAG 或 GITHUB_REF_NAME 读取，运行在标签工作流与 crates.io 发布工作流的校验环节。
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$(release_root)"
 
 TAG="${TAG:-${GITHUB_REF_NAME:-}}"
-if [ -z "$TAG" ]; then
-    echo "错误：缺少 TAG 或 GITHUB_REF_NAME" >&2
-    exit 1
-fi
-
-if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "错误：Release 标签必须是 vMAJOR.MINOR.PATCH：$TAG" >&2
-    exit 1
-fi
+validate_tag_format "$TAG"
 
 VERSION="${TAG#v}"
+if [ ! -f Cargo.toml ]; then
+    echo "错误：未找到 Cargo.toml" >&2
+    exit 1
+fi
+
 WORKSPACE_VERSION="$(workspace_version)"
 if [ -z "$WORKSPACE_VERSION" ]; then
     echo "错误：Cargo.toml 缺少 [workspace.package] version" >&2
@@ -29,14 +26,16 @@ if [ "$VERSION" != "$WORKSPACE_VERSION" ]; then
     exit 1
 fi
 
-if ! awk -v ver="$VERSION" '
-    index($0, "## v" ver) == 1 {
-        rest = substr($0, length("## v" ver) + 1)
-        if (rest == "" || rest ~ /^[[:space:]]/) found = 1
-    }
-    END { exit !found }
-' CHANGELOG.md; then
-    echo "错误：CHANGELOG.md 缺少 v$VERSION 小节" >&2
+check_workspace_dep_versions "$WORKSPACE_VERSION"
+
+if [ ! -f CHANGELOG.md ]; then
+    echo "错误：未找到 CHANGELOG.md" >&2
+    exit 1
+fi
+
+SECTION="$(extract_changelog_section "$VERSION")"
+if [ -z "$SECTION" ]; then
+    echo "错误：CHANGELOG.md 缺少 v$VERSION 小节或小节正文为空" >&2
     exit 1
 fi
 

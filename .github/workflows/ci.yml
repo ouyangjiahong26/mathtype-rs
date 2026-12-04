@@ -1,8 +1,9 @@
-# GitHub Actions：格式、lint、测试与发布。
+# GitHub Actions：格式检查、代码静态分析、测试、跨平台打包、标签发布。
 #
-# Linux 作业跑在 GitHub 托管的 ubuntu-24.04，Windows 作业跑在 windows-latest。
-# 测试用到的 soffice 与 python3-uno 由各作业现装，版本跟随 Ubuntu 24.04 的 LibreOffice。
-# 发布构建的 Linux 包在 Debian 12 容器里编译，产物 glibc 下限 2.35。
+# Linux 检查作业运行在 ubuntu-24.04，Windows 作业运行在 windows-latest。
+# 测试所需的 LibreOffice 组件通过本地复合动作安装并复用共享 APT 包缓存。
+# 各编译作业按平台共享 Cargo 注册表缓存、第三方依赖编译缓存，构建前清理工作区自身包产物以防链接旧 rlib。
+# Linux 发布包在 Debian 12 容器内编译，产物 glibc 下限为 2.35，退出时将挂载目录属主归还宿主用户。
 
 name: CI
 
@@ -16,8 +17,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: 1.99.1
 
 jobs:
   fmt:
@@ -29,7 +35,7 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.99.1
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: rustfmt
       - run: cargo fmt --all -- --check
 
@@ -42,17 +48,19 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.99.1
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
-      - uses: actions/cache@v6
+      - id: cargo-cache
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: cargo-${{ runner.os }}-clippy-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-clippy-
-      - run: bash ci/clean-workspace-target.sh
+          target-key: ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-clippy
+          restore-prefixes: |
+            cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-clippy-
+            cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-dev-
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: 保存缓存前清理工作区包产物
+        if: steps.cargo-cache.outputs.target-cache-hit != 'true'
+        run: bash ci/clean-workspace-target.sh
 
   test:
     name: test
@@ -63,21 +71,20 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.99.1
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: 安装 LibreOffice
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libreoffice-writer libreoffice-draw libreoffice-math
-      - uses: actions/cache@v6
+        uses: ./.github/actions/install-libreoffice
+      - id: cargo-cache
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: cargo-${{ runner.os }}-test-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-test-
-      - run: bash ci/clean-workspace-target.sh
+          target-key: ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-dev
+          restore-prefixes: |
+            cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-dev-
+            cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-clippy-
       - run: cargo test --workspace --no-fail-fast
+      - name: 保存缓存前清理工作区包产物
+        if: steps.cargo-cache.outputs.target-cache-hit != 'true'
+        run: bash ci/clean-workspace-target.sh
 
   test-addin-python:
     name: test-addin-python
@@ -88,25 +95,25 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.99.1
-      - name: 安装 LibreOffice 与 UNO
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libreoffice-writer libreoffice-draw libreoffice-math \
-            python3-uno libreoffice-script-provider-python
-      - uses: actions/cache@v6
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: 安装 LibreOffice 及 UNO 支持
+        uses: ./.github/actions/install-libreoffice
         with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: cargo-${{ runner.os }}-addin-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-addin-
-      - run: bash ci/clean-workspace-target.sh
+          uno: "true"
+      - id: cargo-cache
+        uses: ./.github/actions/cargo-cache
+        with:
+          target-key: ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-dev
+          restore-prefixes: |
+            cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-dev-
+            cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-clippy-
       - run: cargo build -p mathtype-rs --bin mathtype-rs
       - run: |
           PYTHONPATH=apps/libreoffice-addin/extension/pythonpath \
             python3 -m unittest discover -s apps/libreoffice-addin/tests -p "test_*.py"
+      - name: 保存缓存前清理工作区包产物
+        if: steps.cargo-cache.outputs.target-cache-hit != 'true'
+        run: bash ci/clean-workspace-target.sh
 
   check-windows:
     name: check-windows
@@ -117,9 +124,18 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.99.1
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
+      - id: cargo-cache
+        uses: ./.github/actions/cargo-cache
+        with:
+          target-key: windows-${{ env.RUST_TOOLCHAIN }}-check
+          restore-prefixes: |
+            cargo-target-windows-${{ env.RUST_TOOLCHAIN }}-check-
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/check-windows.ps1
+      - name: 保存缓存前清理工作区包产物
+        if: steps.cargo-cache.outputs.target-cache-hit != 'true'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/clean-workspace-target.ps1
 
   validate-release:
     name: validate-release
@@ -129,77 +145,116 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - run: TAG="${{ github.ref_name }}" bash ci/release/validate.sh
+      - run: bash ci/release/validate.sh
+        env:
+          TAG: ${{ github.ref_name }}
 
   build-linux:
     name: build-linux
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'pull_request'
+    needs: [validate-release]
+    if: >-
+      !cancelled() &&
+      (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped')
     runs-on: ubuntu-24.04
-    env:
-      # 五个 Euclid 字母面打包成 zip 再 base64，Secret 有 48 KB 上限，所以拆成三段。
-      # 未配置时按无内嵌字体构建。
-      FONTS_A: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
-      FONTS_B: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
-      FONTS_C: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - id: cargo-cache
+        uses: ./.github/actions/cargo-cache
+        with:
+          target-key: debian-12-bookworm-${{ env.RUST_TOOLCHAIN }}-release
+          restore-prefixes: |
+            cargo-target-debian-12-bookworm-${{ env.RUST_TOOLCHAIN }}-release-
+          clean-on-restore: "false"
+      # 五个 Euclid 字母面打包编码后约 131 KB，超过 GitHub Secret 的 48 KB 上限，按三段传入。
+      # 未配置密钥时清空目标目录并以退出码 0 放行，按无内嵌字体构建。
       - name: 准备内嵌字体
-        run: |
-          if [ -z "${FONTS_A:-}" ]; then
-            echo "未配置 MATHTYPE_FONTS_ZIP_B64_A/B/C，按无内嵌字体构建"
-            exit 0
-          fi
-          mkdir -p crates/mt-render/assets/fonts/mathtype
-          printf '%s%s%s' "$FONTS_A" "$FONTS_B" "$FONTS_C" | base64 -d > "$RUNNER_TEMP/fonts.zip"
-          unzip -o "$RUNNER_TEMP/fonts.zip" -d crates/mt-render/assets/fonts/mathtype
+        uses: ./.github/actions/prepare-fonts
+        with:
+          fonts-a: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
+          fonts-b: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
+          fonts-c: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
       - name: 在 Debian 12 容器里构建
+        env:
+          TARGET_CACHE_HIT: ${{ steps.cargo-cache.outputs.target-cache-hit }}
         run: |
+          mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git" target
+          container_script="$(cat <<'EOF'
+          set -euo pipefail
+          cleanup_owner() {
+            chown -R "$HOST_UID:$HOST_GID" /work /usr/local/cargo/registry /usr/local/cargo/git
+          }
+          trap cleanup_owner EXIT
+          if ! command -v objdump >/dev/null 2>&1; then
+            apt-get update
+            apt-get install -y --no-install-recommends binutils
+          fi
+          bash ci/clean-workspace-target.sh
+          bash ci/release/package-linux.sh
+          if [ "${TARGET_CACHE_HIT:-}" != "true" ]; then
+            bash ci/clean-workspace-target.sh
+          fi
+          EOF
+          )"
           docker run --rm \
-            -v "$PWD:/work" -w /work \
-            rust:1.99.1-bookworm \
-            bash -c "apt-get update && apt-get install -y --no-install-recommends binutils && bash ci/clean-workspace-target.sh && bash ci/release/package-linux.sh && chown -R $(id -u):$(id -g) /work"
-      - uses: actions/upload-artifact@v7
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -e TARGET_CACHE_HIT="$TARGET_CACHE_HIT" \
+            -e CARGO_TERM_COLOR=always \
+            -v "$PWD:/work" \
+            -v "$HOME/.cargo/registry:/usr/local/cargo/registry" \
+            -v "$HOME/.cargo/git:/usr/local/cargo/git" \
+            -w /work \
+            "rust:${RUST_TOOLCHAIN}-bookworm" \
+            bash -c "$container_script"
+      - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
         with:
           name: linux
           path: release-out/*.tar.gz
           if-no-files-found: error
+          overwrite: true
 
   build-windows:
     name: build-windows
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'pull_request'
+    needs: [validate-release]
+    if: >-
+      !cancelled() &&
+      (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped')
     runs-on: windows-latest
-    env:
-      # 五个 Euclid 字母面打包成 zip 再 base64，Secret 有 48 KB 上限，所以拆成三段。
-      # 未配置时按无内嵌字体构建。
-      FONTS_A: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
-      FONTS_B: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
-      FONTS_C: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.99.1
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - id: cargo-cache
+        uses: ./.github/actions/cargo-cache
+        with:
+          target-key: windows-${{ env.RUST_TOOLCHAIN }}-release-crt-static
+          restore-prefixes: |
+            cargo-target-windows-${{ env.RUST_TOOLCHAIN }}-release-crt-static-
+      # 五个 Euclid 字母面打包编码后约 131 KB，超过 GitHub Secret 的 48 KB 上限，按三段传入。
+      # 未配置密钥时清空目标目录并以退出码 0 放行，按无内嵌字体构建。
       - name: 准备内嵌字体
-        shell: pwsh
-        run: |
-          if (-not $env:FONTS_A) {
-            Write-Host '未配置 MATHTYPE_FONTS_ZIP_B64_A/B/C，按无内嵌字体构建'
-            exit 0
-          }
-          New-Item -ItemType Directory -Force crates/mt-render/assets/fonts/mathtype | Out-Null
-          $payload = $env:FONTS_A + $env:FONTS_B + $env:FONTS_C
-          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\fonts.zip", [Convert]::FromBase64String($payload))
-          Expand-Archive -Force "$env:RUNNER_TEMP\fonts.zip" -DestinationPath crates/mt-render/assets/fonts/mathtype
+        uses: ./.github/actions/prepare-fonts
+        with:
+          fonts-a: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
+          fonts-b: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
+          fonts-c: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/release/package-windows.ps1
-      - uses: actions/upload-artifact@v7
+      - name: 保存缓存前清理工作区包产物
+        if: steps.cargo-cache.outputs.target-cache-hit != 'true'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/clean-workspace-target.ps1
+      - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
         with:
           name: windows
           path: release-out/*.zip
           if-no-files-found: error
+          overwrite: true
 
   release:
     name: release
@@ -220,6 +275,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: 清理发布输出目录
+        run: rm -rf release-out
       - uses: actions/download-artifact@v8
         with:
           path: release-out
