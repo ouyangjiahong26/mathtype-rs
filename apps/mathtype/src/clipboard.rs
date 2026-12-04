@@ -92,7 +92,7 @@ fn stage_owner_script() -> Result<PathBuf, String> {
 pub fn copy(
     math: &mt_core::Math,
     preferences: &mt_mtef::Preferences,
-    formats: super::settings::ClipboardFormats,
+    formats: super::settings::ClipboardTargets,
 ) -> Result<(), String> {
     let payload = payload(math, preferences, formats)?;
     windows::copy(&payload)
