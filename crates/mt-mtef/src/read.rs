@@ -404,7 +404,7 @@ impl<'a> Parser<'a> {
             }
             TAG_RULER => {
                 self.ruler()?;
-                self.report.skipped += 1;
+                self.report.lose();
                 Ok(Item::Nodes(Vec::new()))
             }
             TAG_FONT_STYLE_DEF => {
@@ -426,12 +426,12 @@ impl<'a> Parser<'a> {
             }
             TAG_COLOR => {
                 self.reader.unsigned()?;
-                self.report.skipped += 1;
+                self.report.lose();
                 Ok(Item::Nodes(Vec::new()))
             }
             TAG_COLOR_DEF => {
                 self.color_definition()?;
-                self.report.skipped += 1;
+                self.report.lose();
                 Ok(Item::Nodes(Vec::new()))
             }
             TAG_FONT_DEF => {
@@ -453,7 +453,7 @@ impl<'a> Parser<'a> {
                 // A record for a future version carries its own length.
                 let length = self.reader.unsigned()?;
                 self.reader.bytes(length)?;
-                self.report.skipped += 1;
+                self.report.lose();
                 Ok(Item::Nodes(Vec::new()))
             }
             other => Err(MtefError::UnknownRecord {
@@ -477,7 +477,7 @@ impl<'a> Parser<'a> {
         if options & OPT_LP_RULER != 0 {
             self.ruler()?;
             self.report.records += 1;
-            self.report.skipped += 1;
+            self.report.lose();
         }
         if options & OPT_LINE_NULL != 0 {
             return Ok(if lines {
@@ -1075,7 +1075,7 @@ impl<'a> Parser<'a> {
         if options & OPT_LP_RULER != 0 {
             self.ruler()?;
             self.report.records += 1;
-            self.report.skipped += 1;
+            self.report.lose();
         }
         let (rows, line_spacings) = self.rows()?;
         let columns = rows.iter().map(Row::len).max().unwrap_or(0);

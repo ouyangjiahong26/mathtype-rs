@@ -1268,8 +1268,11 @@ struct App {
     web_out: String,
     /// What a save writes; see [`SaveShape`].
     save_shape: SaveShape,
-    /// The compound file the equation came in, when it did, so a save rewrites around it.
+    /// The bytes the equation came in, when it did, so an unedited save writes them back as-is.
     original_object: Option<Vec<u8>>,
+    /// Records the MTEF reader cannot write back, such as colours and rulers. A save must not
+    /// silently discard them.
+    object_lost: usize,
     /// True while the Save As dialog is up, which a new equation's first save also uses.
     save_as_dialog: bool,
     /// The path the save-as dialog is editing.
@@ -1817,6 +1820,7 @@ impl App {
             web_out: String::new(),
             save_shape: SaveShape::New,
             original_object: None,
+            object_lost: 0,
             save_as_dialog: false,
             save_path_input: String::new(),
             save_as_format: SaveFormat::default(),
@@ -1862,6 +1866,11 @@ impl App {
         // the editor still opens, empty.
         if let Err(message) = app.load_equation(&path) {
             app.fail(message);
+        } else if app.object_lost > 0 {
+            app.report(format!(
+                "公式含 {} 条颜色、制表位或未来版本记录，未编辑保存会原样写回，编辑后请另存为副本。",
+                app.object_lost
+            ));
         }
         // The object this equation lives in lays it out at its own size, which is not whatever
         // this window's new-equation preset happens to be.
@@ -1878,8 +1887,17 @@ impl App {
         let bytes =
             std::fs::read(path).map_err(|error| format!("无法读取 {}：{error}", path.display()))?;
         let (format, data) = equation_file(&bytes);
-        let math = read_math(&data, format)
-            .map_err(|message| format!("{} 无法解析：{message}", path.display()))?;
+        let parsed = (format == Format::Mtef)
+            .then(|| {
+                mt_mtef::read(&data)
+                    .map_err(|message| format!("{} 无法解析：{message}", path.display()))
+            })
+            .transpose()?;
+        let math = match &parsed {
+            Some(parsed) => parsed.math.clone(),
+            None => read_math(&data, format)
+                .map_err(|message| format!("{} 无法解析：{message}", path.display()))?,
+        };
         // The editor takes the equation first: setting it also resets its typing state, so the
         // adopted preferences below must come after it.
         self.editor.set_math(math);
@@ -1901,8 +1919,8 @@ impl App {
                 self.editor.set_typing_font(self.current.styles.variable);
             }
         }
-        self.original_object =
-            matches!(self.save_shape, SaveShape::File { compound: true, .. }).then_some(bytes);
+        self.object_lost = parsed.as_ref().map_or(0, |parsed| parsed.report.lost);
+        self.original_object = (format == Format::Mtef).then_some(bytes);
         Ok(())
     }
 
@@ -1917,7 +1935,15 @@ impl App {
         self.path = Some(path.clone());
         self.dirty = false;
         self.recent.record(&path);
-        self.report(format!("已打开 {}", path.display()));
+        if self.object_lost > 0 {
+            self.report(format!(
+                "已打开 {}。公式含 {} 条颜色、制表位或未来版本记录，未编辑保存会原样写回，编辑后请另存为副本。",
+                path.display(),
+                self.object_lost
+            ));
+        } else {
+            self.report(format!("已打开 {}", path.display()));
+        }
     }
 
     /// Open a new, empty equation window (manual 6.9, 8.3.1 New). A window holds one equation, so
@@ -1991,20 +2017,47 @@ impl App {
             self.ask_for_save_path();
             return;
         };
+        if self.dirty && self.object_lost > 0 {
+            self.fail(format!(
+                "公式含 {} 条颜色、制表位或未来版本记录，覆盖保存会丢失这些记录。请用“另存为”保存副本。",
+                self.object_lost
+            ));
+            return;
+        }
         let preferences = self.current_preferences();
-        let bytes = equation_save_bytes(
-            self.editor.math(),
-            &self.save_shape,
-            self.original_object.as_deref(),
-            &preferences,
-        );
+        let generated = || {
+            equation_save_bytes(
+                self.editor.math(),
+                &self.save_shape,
+                self.original_object.as_deref(),
+                &preferences,
+            )
+        };
+        let unedited_mtef = !self.dirty
+            && self.object_lost > 0
+            && matches!(
+                self.save_shape,
+                SaveShape::File {
+                    format: Format::Mtef,
+                    ..
+                }
+            );
+        let bytes = if unedited_mtef {
+            self.original_object.clone().unwrap_or_else(generated)
+        } else {
+            generated()
+        };
         match std::fs::write(&path, &bytes) {
             Ok(()) => {
                 self.dirty = false;
-                if matches!(self.save_shape, SaveShape::File { compound: true, .. })
-                    && self.original_object.is_none()
-                {
-                    self.original_object = Some(bytes);
+                if matches!(
+                    self.save_shape,
+                    SaveShape::File {
+                        format: Format::Mtef,
+                        ..
+                    }
+                ) {
+                    self.original_object = Some(bytes.clone());
                 }
                 self.report(format!("已保存到 {}", path.display()));
                 self.resume_pending();
@@ -2081,6 +2134,8 @@ impl App {
         self.path = Some(path);
         self.save_shape = format.shape();
         self.original_object = (format == SaveFormat::Object).then_some(bytes);
+        // The copy was generated from the tree, so it carries no skipped records.
+        self.object_lost = 0;
         self.dirty = false;
         self.resume_pending();
     }
@@ -9572,6 +9627,7 @@ mod test_support {
             web_out: String::new(),
             save_shape: SaveShape::New,
             original_object: None,
+            object_lost: 0,
             save_as_dialog: false,
             save_path_input: String::new(),
             save_as_format: SaveFormat::default(),
@@ -11969,6 +12025,122 @@ mod preference_tests {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_object_with_a_ruler_warns_and_never_silently_drops_it() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/mt-mtef/tests/data/ruler-line.ole");
+        let bytes = std::fs::read(&source).expect("the ruler fixture");
+        let dir = scratch("object-loss");
+        let path = dir.join("object.bin");
+        std::fs::write(&path, &bytes).expect("write the fixture");
+
+        let mut app = headless_app();
+        app.open(path.clone());
+        assert!(app.object_lost > 0, "the ruler is reported on open");
+        let message = app.message.as_ref().expect("opening warning");
+        assert!(
+            message.text.contains("颜色") || message.text.contains("制表位"),
+            "{}",
+            message.text
+        );
+
+        app.save();
+        assert_eq!(
+            std::fs::read(&path).expect("the saved object"),
+            bytes,
+            "an unedited object is written back as-is"
+        );
+
+        app.editor.insert_char('x');
+        app.dirty = true;
+        app.save();
+        assert!(
+            matches!(
+                app.message.as_ref().map(|message| message.kind),
+                Some(MessageKind::Failure)
+            ),
+            "an edited object with lost records refuses the overwrite"
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("the untouched object"),
+            bytes,
+            "the original object stays untouched"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_formula_with_only_dropped_size_records_still_saves_after_an_edit() {
+        let math = mt_core::Math::new(mt_core::Node::Scripts(Box::new(mt_core::Scripts::attach(
+            mt_core::Node::variable('x'),
+            Some(mt_core::Node::variable('i')),
+            None,
+        ))));
+        let original = mt_mtef::write(&math);
+        let dir = scratch("benign-skips");
+        let path = dir.join("equation.bin");
+        std::fs::write(&path, &original).expect("write the stream");
+
+        let mut app = headless_app();
+        app.open(path.clone());
+        assert_eq!(
+            app.object_lost, 0,
+            "a size record the tree already expresses is not lost content"
+        );
+
+        app.editor.insert_char('y');
+        app.dirty = true;
+        app.save();
+        assert!(
+            !matches!(
+                app.message.as_ref().map(|message| message.kind),
+                Some(MessageKind::Failure)
+            ),
+            "a formula without lost records can be overwritten after an edit"
+        );
+        assert_ne!(
+            std::fs::read(&path).expect("the saved stream"),
+            original,
+            "the edit reaches the file"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_as_lets_an_edited_object_save_again() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/mt-mtef/tests/data/ruler-line.ole");
+        let bytes = std::fs::read(&source).expect("the ruler fixture");
+        let dir = scratch("object-save-as");
+        let path = dir.join("object.bin");
+        let copy = dir.join("copy.bin");
+        std::fs::write(&path, &bytes).expect("write the fixture");
+
+        let mut app = headless_app();
+        app.open(path);
+        assert!(app.object_lost > 0, "the ruler is reported on open");
+
+        app.save_as(copy.clone(), SaveFormat::Object);
+        assert_eq!(
+            app.object_lost, 0,
+            "a copy generated from the tree carries no lost records"
+        );
+        assert_eq!(app.path.as_deref(), Some(copy.as_path()));
+
+        app.editor.insert_char('x');
+        app.dirty = true;
+        app.save();
+        assert!(
+            !matches!(
+                app.message.as_ref().map(|message| message.kind),
+                Some(MessageKind::Failure)
+            ),
+            "the generated copy can be overwritten after an edit"
+        );
+        assert!(copy.is_file(), "the copy keeps the edit");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

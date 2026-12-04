@@ -217,10 +217,10 @@ fn rewrite(
         .map_err(|error| format!("写回公式流失败: {error}"))?;
     document.set_part(part, compound);
     let mut note = format!("首选项重设为“{preset_name}”");
-    if parsed.report.skipped > 0 {
+    if parsed.report.lost > 0 {
         note.push_str(&format!(
             "，未写回 {} 条读取器跳过的记录（颜色或标尺）",
-            parsed.report.skipped
+            parsed.report.lost
         ));
     }
     Ok(note)

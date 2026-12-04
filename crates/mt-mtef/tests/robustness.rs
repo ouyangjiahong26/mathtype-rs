@@ -73,6 +73,7 @@ fn a_line_reads_the_ruler_that_follows_its_options() {
     let parsed = read_bare(&bytes).expect("the line with its ruler reads");
     assert!(parsed.math.body == Node::row([]));
     assert_eq!(parsed.report.skipped, 1, "the ruler adds no content");
+    assert_eq!(parsed.report.lost, 1, "the ruler cannot be written back");
 }
 
 #[test]
@@ -93,6 +94,7 @@ fn a_pile_reads_the_ruler_that_follows_its_options() {
         Node::Row(row) if matches!(row.as_slice(), [Node::Matrix(matrix)] if matrix.kind == mt_core::MatrixKind::Pile)
     ));
     assert_eq!(parsed.report.skipped, 1, "the ruler adds no content");
+    assert_eq!(parsed.report.lost, 1, "the ruler cannot be written back");
 }
 
 #[test]
