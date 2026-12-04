@@ -6,6 +6,8 @@
 
 创建 issue：`gh issue create --title "..." --body-file body.md`。正文较长时写进文件再传入，不要塞进命令行参数。
 
+仓库提供两个 issue 表单，网页端新建 issue 时选 Bug 报告或功能请求即可，字段对应现状、期望、环境与排查。命令行创建时自己按表单的字段顺序写正文，不要用别的结构。空白 issue 已关闭，缺项无法提交。
+
 AI 贡献标记：AI 提交的 issue 与 PR 标题以 `[AI Generated][<类型>]` 开头（类型是大写标签，如 `[FIX]`、`[DOCS]`、`[FEAT]`）。AI 写的评论在最后一行加标记，语言跟正文一致，写明 harness 与模型：中文用 `> 本评论由 <Harness> 的 <模型> 完成。` 或 `> 本评论由 <Harness> 的 <模型> 辅助完成。`，英文用 `> Written by <Harness> using <model>.` 或 `> Drafted by <Harness> using <model>, edited by a human.`
 
 读取 issue：`gh issue view <编号> --comments`。需要原始数据时用 `gh api "repos/ouyangjiahong26/mathtype-rs/issues/<编号>"`，评论用 `gh api "repos/ouyangjiahong26/mathtype-rs/issues/<编号>/comments?per_page=100"`。
@@ -29,7 +31,7 @@ gh auth status
 
 ## PR 与检查
 
-创建 PR：`gh pr create --title "..." --body-file body.md --base main`。正文模板见 `.github/PULL_REQUEST_TEMPLATE.md`。
+创建 PR：`gh pr create --title "..." --body-file body.md --base main`。正文模板见 `.github/PULL_REQUEST_TEMPLATE.md`，四节依次是关联 issue、背景、改动、验证、风险，按节填，不要自造结构。
 
 读取检查：`gh pr checks <编号>`。等待结束用 `gh pr checks <编号> --watch`。需要原始数据时用 `gh api "repos/ouyangjiahong26/mathtype-rs/commits/<sha>/check-runs"`。
 

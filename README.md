@@ -5,67 +5,81 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#许可)
 [![CI](https://github.com/ouyangjiahong26/mathtype-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/ouyangjiahong26/mathtype-rs/actions/workflows/ci.yml)
 
-用 Rust 重建的公式编辑与互通能力，对标商业公式编辑器 MathType 的功能面与文档互通能力。
+## 解决两个问题
 
-一篇 Word 或 WPS 文档里，公式有两种来源：宿主自己的原生公式，以及以嵌入对象形式存的 MathType 公式。MathType 是闭源商业软件，不提供 Linux 版本，也没有可脚本化的接口。mathtype-rs 把这些公式的编辑、转换与文档读写整体重做一遍，适用于批量转换文档里的公式，在没有 MathType 的 Linux 或 CI 环境里读写公式对象，把公式接进自己的排版流程。
+### 在 WPS 或 Linux 里改论文，双击 MathType 公式没反应，连一个符号都动不了
 
-## 能力（0.8.0）
+装上 mathtype-rs，在文档工具栏点一下就能打开独立编辑器直接改，公式也能与 LaTeX 双向互转。改完按 MathType 原生格式写回原位，公式编号、正文交叉引用都不乱。文档发回去，对方照样能接着改。
 
-| 能力 | 说明 |
-| --- | --- |
-| 公式模型与编辑内核（`mt-core`、`mt-edit`） | 公式树、槽位模型、路径导航、模板插入、二维光标与撤销历史，`mt-core` 是全部 crate 的共同契约。 |
-| 格式互通（`mt-tex`、`mt-mathml`、`mt-omml`、`mt-mtef`） | LaTeX、Presentation MathML、Office 原生公式（OMML）、MTEF 四种格式与公式树双向转换。 |
-| 排版与绘制（`mt-layout`、`mt-render`） | 公式树排成带位置的盒子树，再输出屏幕、PNG、SVG、EMF、EPS，EMF 也供宿主预览。 |
-| 文档读写（`mt-docx`） | .docx 轻索引定位段落、公式、嵌入对象与图片，只改需要的部件，其余原样写回。 |
-| 样张版式（`mt-docx-layout`） | 按 INI 预设把 pandoc 产物排成学校样张，内置 `school-thesis`。 |
-| 批量转换（`mt-batch`） | 清单、导出、替换三种模式，目标为 LaTeX、MathML、Office Math、PNG 或嵌入对象，失败逐项记录。 |
-| 公式编号与交叉引用（`mt-numbering`） | 编号与引用都写成 Word 域，更新域即重排，支持按章与按节复位。 |
-| 网页导出（`mt-html`） | 文档结构映射为 HTML，公式为行内 MathML 或 PNG，可选 MathJax 与 KaTeX。 |
-| 桌面编辑器与命令行（`apps/mathtype`） | 面板驱动的所见即所得编辑器，同一份二进制还提供命令行与回环 HTTP 转换接口。 |
-| 嵌入对象与加载项（`apps/ole-server`、`apps/word-addin`、`apps/wps-addin`） | Windows 宿主双击公式对象拉起编辑器并写回，Word 与 WPS 加载项提供插入与转换命令。 |
+- **入口是工具栏按钮。** 选中公式，点“编辑公式”，桌面编辑器打开这条公式，改完按 Ctrl+S 写回原位置。Windows 上的 Word 与 WPS 另有双击公式直接进编辑器的路径。
+- **写回的是 MathType 原生格式。** 对象写 `Equation.DSMT4`，预览图、尺寸与垂直位置按原样保留，文档其余部件不动。MathType 用户拿到文档照样双击就能改。
+- **编号与交叉引用不乱。** 编号写的是 MathType 的域，引用写的是指向编号书签的 REF 域。改公式只动这条公式本身，更新域后全文重排。
+- **公式与 LaTeX 双向互转。** 工具栏上“转为公式”与“转为 LaTeX”两个按钮，加上命令行，编辑器里的同一条公式树既能出 LaTeX 也能出 MathType 对象。
 
-跨平台状态：Linux 上编辑器、命令行与文档处理可用，宿主的进程内对象激活不可用。Windows 上另有 COM 加载项与嵌入对象服务器。细节见 [docs/architecture.md](docs/architecture.md)。
+### 用 LaTeX 写完论文要交 Word 版，不用先编成 PDF 再找工具转换
 
-## 安装
+mathtype-rs 能直接把 LaTeX 源码转成 Word 文档。转出的公式就是可编辑的 MathType 对象，编号、交叉引用一并保留。
 
 ```bash
-# 从仓库安装命令
+mathtype-rs docx main.tex -o out.docx --preset school-thesis \
+  --bibliography refs.bib --csl templates/gb-t-7714-2015-numeric.csl
+```
+
+- **一条命令出 docx。** `\input` 递归展开，封面、目录、分页与参考文献命令交给 pandoc 前去掉。
+- **公式是可编辑的 MathType 对象。** 文档里的 Office 公式换成 `Equation.DSMT4` 嵌入对象，Word 里双击进 MathType 就能改。
+- **版式按预设排。** `school-thesis` 是内置预设，也可以给一个只写差异的 INI 文件：章节表格、标题与正文字体字号、页面与页码、行间公式编号、题注与参考文献位置。
+- **编号与交叉引用一并生成。** 行间公式用 MathType 原生编号域，按章或按节编号时带公式节，文档里已带编号书签，可以直接 `crossref` 引用。
+
+## 怎么装
+
+在 WPS 或 Word 里用，先装 mathtype-rs，再装加载项。Windows 上的 WPS：
+
+```powershell
 cargo install --git https://github.com/ouyangjiahong26/mathtype-rs mathtype-rs
-
-# 或者下载 GitHub Release 的预编译包，Linux amd64 与 Windows x64 都有
-# https://github.com/ouyangjiahong26/mathtype-rs/releases
-
-# 或者克隆后自行构建，二进制在 target/release/mathtype-rs
-git clone https://github.com/ouyangjiahong26/mathtype-rs
-cd mathtype-rs
-cargo build --release
+cargo build -p mathtype-rs --release
+powershell -ExecutionPolicy Bypass -File apps\wps-addin\install.ps1
 ```
 
-- Rust 1.85 及以上，edition 2024。
-- 图形编辑器需要桌面环境与 OpenGL，Linux 上走 Wayland 或 X11。
-- 字体来源、Word 加载项与嵌入对象服务器的平台要求、测试依赖分别见 [docs/cli.md](docs/cli.md)、[docs/architecture.md](docs/architecture.md)、[docs/testing.md](docs/testing.md)。
-
-## 用法
-
-不给参数启动图形编辑器，给公式文本就转换一次：
+安装脚本把转换桥注册成登录自启动项，装完重新打开 WPS 就能看到 MathType-rs 选项卡。Linux 上的 WPS：
 
 ```bash
-mathtype-rs '\frac{a}{b}' --to omml
+cargo install --git https://github.com/ouyangjiahong26/mathtype-rs mathtype-rs
+cargo build -p mathtype-rs --release
+apps/wps-addin/install-linux.sh
 ```
 
-批量处理一篇文档里的全部公式：
+Linux 上的加载项由两个 systemd 用户单元拉起转换桥与加载项文件服务，装完重新登录。不想装加载项时，从 GitHub Release 下预编译包，Linux amd64 与 Windows x64 都有：
 
-```bash
-mathtype-rs batch-convert doc.docx --to latex --mode export --out out/
-```
+<https://github.com/ouyangjiahong26/mathtype-rs/releases>
 
-起一个只绑回环地址的转换服务，供不能启动进程的加载项调用：
+平台上的差异看这三篇：
 
-```bash
-mathtype-rs --serve 8760
-```
+- [docs/wps-addin-install.md](docs/wps-addin-install.md)：Windows 上的 WPS 加载项
+- [docs/wps-addin-linux-install.md](docs/wps-addin-linux-install.md)：Linux 上的 WPS 加载项，含与 Windows 的差异
+- [docs/word-addin-install.md](docs/word-addin-install.md)：Windows 上的 Word 加载项与公式对象服务器
 
-各类用法的全部参数、默认值、字体设置与 LaTeX 到 docx 的预设键见 [docs/cli.md](docs/cli.md)。
+## 还能做什么
+
+| 能力 | 命令或入口 |
+| --- | --- |
+| 单条公式互转 | `mathtype-rs '\frac{a}{b}' --to omml`，目标可取 `latex`、`mathml`、`omml`、`mtef`、`svg`、`png`、`emf`、`eps` |
+| 整篇文档批量转换 | `mathtype-rs batch-convert doc.docx --to latex --mode export --out out/` |
+| 公式编号与交叉引用 | `mathtype-rs number doc.docx --style chapter --side right` 与 `mathtype-rs crossref doc.docx --to 2` |
+| 章节断点 | `mathtype-rs modify-break doc.docx --at 2 --chapter 5` |
+| 重设公式首选项 | `mathtype-rs format-equations doc.docx --preset compact` |
+| 导出网页 | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
+| 剪贴板互通 | `mathtype-rs clip-copy` 与 `mathtype-rs clip-paste` |
+| 本地转换服务 | `mathtype-rs --serve 8760`，加载项与 LibreOffice 加载项都走它 |
+| 桌面编辑器 | 不给参数直接启动，面板驱动的所见即所得编辑 |
+
+命令的全部参数、默认值、字体设置与 LaTeX 到 docx 的预设键见 [docs/cli.md](docs/cli.md)。
+
+## 平台边界
+
+- **Linux 上双击公式进不了编辑器。** Linux 没有 COM 与类注册机制，宿主对第三方对象的双击既不激活也不报错。Linux 上的入口是工具栏的“编辑公式”按钮，实测见 [docs/wps-activation-report.md](docs/wps-activation-report.md)。
+- **写回时文档会短暂关闭重开。** Linux 上加载项让转换桥直接改磁盘上的副本，不调用宿主的保存，这样宿主不会重写整篇文档。代价是每次保存时文档关闭再打开。
+- **图形编辑器需要桌面环境与 OpenGL。** Linux 上走 Wayland 或 X11。
+- **Rust 1.85 及以上**，edition 2024。
 
 ## 文档
 
@@ -74,10 +88,6 @@ mathtype-rs --serve 8760
 - [docs/testing.md](docs/testing.md)：验证命令、外部依赖与 CI
 - [docs/tutorial/latex-to-docx.html](docs/tutorial/latex-to-docx.html)：LaTeX 到 docx 的四阶段教程
 - [docs/adr](docs/adr)：架构决策记录
-- [docs/wps-activation-report.md](docs/wps-activation-report.md)：WPS 对象激活能力的实测报告
-- [docs/wps-addin-install.md](docs/wps-addin-install.md)：Windows 上安装、验证、卸载 WPS 加载项，含常见问题
-- [docs/wps-addin-linux-install.md](docs/wps-addin-linux-install.md)：Linux 上安装、验证、卸载 WPS 加载项，含与 Windows 的差异
-- [docs/word-addin-install.md](docs/word-addin-install.md)：Windows 上安装、验证、卸载 Word 加载项，含转换桥的启动方式
 - [GLOSSARY.md](GLOSSARY.md)：领域词汇，提到领域概念时以它为准
 - [AGENTS.md](AGENTS.md)：协作与写作约定
 

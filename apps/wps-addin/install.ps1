@@ -70,7 +70,10 @@ if (-not $Binary) {
     }
 }
 if (-not (Test-Path -LiteralPath $Binary)) { throw "mathtype-rs.exe not found: $Binary" }
-$Binary = (Resolve-Path -LiteralPath $Binary).Path
+# Resolving keeps the path the caller passed and adds only the provider prefix
+# (Microsoft.PowerShell.Core\FileSystem::). Strip it so the value written to the
+# registry is the plain path a logon entry expects.
+$Binary = (Resolve-Path -LiteralPath $Binary).Path -replace '^[A-Za-z0-9.]+\\[A-Za-z0-9.]+::', ''
 
 $RunKey        = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunEntryName  = 'MathTypeRsBridge'
