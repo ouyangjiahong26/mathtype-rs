@@ -198,8 +198,8 @@ jobs:
           head_sha: ${{ github.event.inputs.head_sha }}
       - uses: obi1kenobi/cargo-semver-checks-action@v2
         with:
-          # The action compares each package with its latest crates.io release, which is
-          # 0.9.0 for all 14 library crates; 1.0.0 was never published to the registry.
+          # 动作按各包在 crates.io 上的最近发布版本比对，14 个库 crate 当前都是 0.9.0，
+          # 1.0.0 从未发布到注册表。
           package: "mt-core,mt-tex,mt-mtef,mt-omml,mt-docx,mt-layout,mt-mathml,mt-render,mt-style-preset,mt-batch,mt-numbering,mt-docx-layout,mt-edit,mt-html"
 
   validate-release:
