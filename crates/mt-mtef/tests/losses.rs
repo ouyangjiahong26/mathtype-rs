@@ -120,3 +120,14 @@ fn a_read_names_each_record_it_cannot_write_back() {
     }
     assert_eq!(parsed.report.skipped, 4);
 }
+
+#[test]
+fn a_non_bmp_custom_delimiter_is_reported() {
+    let fence = Fence::new(Delim::Custom('\u{1D54F}'), Delim::None, Node::variable('x'));
+    let written = mt_mtef::write_bare(&Math::new(Node::Fence(Box::new(fence))));
+    let losses = fields_and_paths(&written);
+    assert!(
+        losses.contains(&("Fence.open", ".")),
+        "missing Fence.open loss: {losses:?}"
+    );
+}

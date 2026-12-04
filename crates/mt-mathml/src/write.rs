@@ -48,13 +48,24 @@ pub fn write(math: &Math) -> Written<String> {
         }
         // The symbol and user classes name a size rather than a structure, and MathML keeps no
         // sizes of its own beyond the script levels: they write at full size.
-        MathStyle::Full
-        | MathStyle::Symbol
-        | MathStyle::SubSymbol
-        | MathStyle::User1
-        | MathStyle::User2 => node(&mut out, &math.body, &mut report, &path),
+        MathStyle::Symbol | MathStyle::SubSymbol | MathStyle::User1 | MathStyle::User2 => {
+            report.lose(
+                path.to_string(),
+                "Math.style",
+                "MathML has no size class for this preset, so the equation is written at full size",
+            );
+            node(&mut out, &math.body, &mut report, &path);
+        }
+        MathStyle::Full => node(&mut out, &math.body, &mut report, &path),
         // A size preset a later version adds has no MathML spelling either.
-        _ => node(&mut out, &math.body, &mut report, &path),
+        _ => {
+            report.lose(
+                path.to_string(),
+                "Math.style",
+                "MathML has no size class for a preset this version does not know",
+            );
+            node(&mut out, &math.body, &mut report, &path);
+        }
     }
     close(&mut out, "m:math");
     Written::new(out, report)

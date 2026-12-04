@@ -1786,8 +1786,16 @@ fn collect_write_losses(node: &Node, path: &Path, report: &mut Report) {
                 collect_write_losses(over, &path.child(2), report);
             }
         }
-        Node::Fence(fence) => collect_write_losses(&fence.body, &path.child(0), report),
+        Node::Fence(fence) => {
+            collect_delim_loss(&fence.open, path, "Fence.open", report);
+            collect_delim_loss(&fence.close, path, "Fence.close", report);
+            collect_write_losses(&fence.body, &path.child(0), report);
+        }
         Node::Matrix(matrix) => {
+            if let Some((open, close)) = &matrix.delims {
+                collect_delim_loss(open, path, "Matrix.open", report);
+                collect_delim_loss(close, path, "Matrix.close", report);
+            }
             let mut slot = 0;
             for row in &matrix.rows {
                 for cell in row {
@@ -1855,6 +1863,23 @@ fn collect_write_losses(node: &Node, path: &Path, report: &mut Report) {
             "node",
             "a node variant this version does not know has no MTEF record and is left out",
         ),
+    }
+}
+
+/// Record a custom delimiter whose character has no UTF-16 code unit. The writer replaces it
+/// with U+FFFD, so the report has to say the character changed.
+fn collect_delim_loss(delim: &Delim, path: &Path, field: &'static str, report: &mut Report) {
+    if let Delim::Custom(ch) = delim {
+        if *ch as u32 > 0xFFFF {
+            report.lose(
+                path.to_string(),
+                field,
+                format!(
+                    "character U+{:04X} does not fit a UTF-16 code unit",
+                    *ch as u32
+                ),
+            );
+        }
     }
 }
 

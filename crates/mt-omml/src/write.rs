@@ -5,8 +5,8 @@ use crate::{
     side_name, space_text,
 };
 use mt_core::{
-    Accent, AccentKind, Class, Delim, FenceAlign, Font, FracKind, LineStyle, Math, Matrix,
-    MatrixKind, Node, Path, Report, Scripts, Styled, VerticalAlign, Written,
+    Accent, AccentKind, Class, Delim, FenceAlign, Font, FracKind, LineStyle, Math, MathStyle,
+    Matrix, MatrixKind, Node, Path, Report, Scripts, Styled, VerticalAlign, Written,
 };
 use quick_xml::escape::escape;
 
@@ -17,6 +17,13 @@ use quick_xml::escape::escape;
 pub fn write(math: &Math) -> Written<String> {
     let mut out = String::new();
     let mut report = Report::new();
+    if math.style != MathStyle::Full {
+        report.lose(
+            Path::root().to_string(),
+            "Math.style",
+            "Office Math has no equation size class, so the preset is not written",
+        );
+    }
     out.push_str("<m:oMath xmlns:m=\"");
     out.push_str(NAMESPACE);
     out.push_str("\">");
@@ -32,6 +39,13 @@ pub fn write(math: &Math) -> Written<String> {
 pub fn write_paragraph(math: &Math, align: Option<&str>) -> Written<String> {
     let mut out = String::new();
     let mut report = Report::new();
+    if math.style != MathStyle::Full {
+        report.lose(
+            Path::root().to_string(),
+            "Math.style",
+            "Office Math has no equation size class, so the preset is not written",
+        );
+    }
     out.push_str("<m:oMathPara xmlns:m=\"");
     out.push_str(NAMESPACE);
     out.push_str("\">");

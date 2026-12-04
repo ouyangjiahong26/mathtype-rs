@@ -2221,3 +2221,57 @@ fn a_lossless_equation_reports_no_losses() {
         );
     }
 }
+
+#[test]
+fn latex_reports_small_fractions_it_cannot_size() {
+    let frac = Node::Frac(Box::new(
+        Frac::new(v('a'), v('b'))
+            .with_kind(FracKind::Slash)
+            .with_small(true),
+    ));
+    let written = crate::to_latex_fragment(&frac);
+    let losses: Vec<(&str, &str)> = written
+        .report
+        .losses
+        .iter()
+        .map(|loss| (loss.field, loss.path.as_str()))
+        .collect();
+    assert!(
+        losses.contains(&("Frac.small", ".")),
+        "missing Frac.small loss: {losses:?}"
+    );
+}
+
+#[test]
+fn latex_reports_size_classes_it_writes_at_full_size() {
+    use mt_core::MathStyle;
+
+    let styled = Node::Styled(Box::new(Styled::new(v('x')).with_style(MathStyle::Symbol)));
+    let written = crate::to_latex_fragment(&styled);
+    let losses: Vec<(&str, &str)> = written
+        .report
+        .losses
+        .iter()
+        .map(|loss| (loss.field, loss.path.as_str()))
+        .collect();
+    assert!(
+        losses.contains(&("Styled.style", ".")),
+        "missing Styled.style loss: {losses:?}"
+    );
+}
+
+#[test]
+fn latex_reports_a_face_it_has_no_control_word_for() {
+    let styled = Node::Styled(Box::new(Styled::new(v('x')).with_font(Font::Fences)));
+    let written = crate::to_latex_fragment(&styled);
+    let losses: Vec<(&str, &str)> = written
+        .report
+        .losses
+        .iter()
+        .map(|loss| (loss.field, loss.path.as_str()))
+        .collect();
+    assert!(
+        losses.contains(&("Styled.font", ".")),
+        "missing Styled.font loss: {losses:?}"
+    );
+}

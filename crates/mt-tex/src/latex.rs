@@ -504,6 +504,15 @@ fn escape_text(text: &str, out: &mut String) {
 }
 
 fn render_frac(frac: &Frac, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
+    // Only the stacked bar form has a small-size control word (`\tfrac`). The bevelled and
+    // inline forms lose the size preset.
+    if frac.small && frac.kind != FracKind::Bar {
+        report.lose(
+            path.to_string(),
+            "Frac.small",
+            "LaTeX has no small-size spelling for this fraction kind",
+        );
+    }
     if ctx.flavor == Flavor::Standard
         && matches!(
             frac.kind,
@@ -551,15 +560,22 @@ fn render_fence(fence: &Fence, out: &mut String, ctx: Ctx, report: &mut Report, 
     }
     let body_path = path.child(0);
     if fence.open == Delim::Paren && fence.close == Delim::Paren {
-        let inner = match &fence.body {
-            Node::Row(row) if row.len() == 1 => &row[0],
-            other => other,
+        let (inner, inner_path) = match &fence.body {
+            Node::Row(row) if row.len() == 1 => (&row[0], body_path.child(0)),
+            other => (other, body_path.clone()),
         };
         if let Node::Frac(frac) = inner {
             if frac.kind == FracKind::NoBar {
+                if frac.small {
+                    report.lose(
+                        inner_path.to_string(),
+                        "Frac.small",
+                        "LaTeX has no small-size spelling for a binomial coefficient",
+                    );
+                }
                 out.push_str("\\binom");
-                render_always(&frac.num, out, ctx, report, &body_path.child(0));
-                render_always(&frac.den, out, ctx, report, &body_path.child(1));
+                render_always(&frac.num, out, ctx, report, &inner_path.child(0));
+                render_always(&frac.den, out, ctx, report, &inner_path.child(1));
                 return;
             }
         }
@@ -835,6 +851,19 @@ fn render_styled(styled: &Styled, out: &mut String, ctx: Ctx, report: &mut Repor
             "LaTeX has no positional offset on a subtree",
         );
     }
+    // The symbol and user size classes have no LaTeX control word and are written at full size.
+    if let Some(style) = styled.style {
+        if !matches!(
+            style,
+            MathStyle::Full | MathStyle::Text | MathStyle::Script | MathStyle::ScriptScript
+        ) {
+            report.lose(
+                path.to_string(),
+                "Styled.style",
+                "LaTeX has no size class for this style and writes it at full size",
+            );
+        }
+    }
     // `Op` over literal text is carried by `\operatorname`, which reads back as the same wrapper.
     let class_carried = styled.class.is_some_and(|class| {
         class_macro(class).is_some() || (class == Class::Op && matches!(styled.body, Node::Text(_)))
@@ -868,6 +897,13 @@ fn render_styled_body(
     let body_path = path.child(0);
     if let Some(font) = styled.font {
         let depth = push_font_wrapper(font, out, ctx.flavor, false);
+        if depth == 0 {
+            report.lose(
+                path.to_string(),
+                "Styled.font",
+                "LaTeX has no control word for this face",
+            );
+        }
         render(&styled.body, out, ctx, report, &body_path);
         for _ in 0..depth {
             out.push('}');

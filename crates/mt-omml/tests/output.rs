@@ -389,3 +389,19 @@ fn a_lossless_equation_reports_no_losses() {
     let written = mt_omml::write(&math);
     assert!(written.report.is_empty(), "{:?}", written.report.losses);
 }
+
+#[test]
+fn omml_reports_an_unrepresentable_equation_style() {
+    let written =
+        mt_omml::write(&Math::new(Node::variable('x')).with_style(mt_core::MathStyle::Script));
+    let losses: Vec<(&str, &str)> = written
+        .report
+        .losses
+        .iter()
+        .map(|loss| (loss.field, loss.path.as_str()))
+        .collect();
+    assert!(
+        losses.contains(&("Math.style", ".")),
+        "missing Math.style loss: {losses:?}"
+    );
+}
