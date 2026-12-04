@@ -35,7 +35,6 @@ TIMELINE_PATH = PROMO_ROOT / "timeline.json"
 
 TARGET_SR = 48000
 DURATION_S = 20.0
-TOTAL_SAMPLES = int(round(TARGET_SR * DURATION_S))
 TARGET_LUFS = -14.0
 CEILING_DBTP = -1.55
 
@@ -209,14 +208,23 @@ def true_peak_limit_stereo(audio: np.ndarray, ceiling_db: float) -> np.ndarray:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="合成 20 s 宣传片混音，可指定底轨与输出路径。")
-    parser.add_argument("--music", default="", help="底轨 wav，默认取 timeline.json 的 music.file")
+    parser = argparse.ArgumentParser(description="合成宣传片混音，可指定时间线、底轨、时长与输出路径。")
+    parser.add_argument("--timeline", default=str(TIMELINE_PATH), help="时间线 JSON")
+    parser.add_argument("--duration", type=float, default=DURATION_S, help="成片时长，秒")
+    parser.add_argument("--music", default="", help="底轨 wav，none 表示无底轨，默认取时间线的 music.file")
     parser.add_argument("--out", default="", help="输出 wav，默认 assets/audio/mix-master.wav")
+    parser.add_argument("--lufs", type=float, default=TARGET_LUFS, help="目标整合响度")
+    parser.add_argument("--ceiling-dbtp", type=float, default=CEILING_DBTP, help="真峰值上限")
     args = parser.parse_args()
 
     derived = derive_custom_sfx()
-    timeline = json.loads(TIMELINE_PATH.read_text(encoding="utf-8"))
-    music_path = Path(args.music).resolve() if args.music else (PROMO_ROOT / timeline["music"]["file"])
+    timeline_path = Path(args.timeline).resolve()
+    timeline = json.loads(timeline_path.read_text(encoding="utf-8"))
+    duration = float(args.duration)
+    total_samples = int(round(TARGET_SR * duration))
+    target_lufs = float(args.lufs)
+    ceiling = float(args.ceiling_dbtp)
+    music_arg = args.music.strip().lower()
     out_wav = Path(args.out).resolve() if args.out else OUT_WAV
     out_wav.parent.mkdir(parents=True, exist_ok=True)
 
@@ -236,13 +244,19 @@ def main() -> None:
                 cue["start_s"] = new_start
                 updated = True
     if updated:
-        TIMELINE_PATH.write_text(json.dumps(timeline, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        timeline_path.write_text(json.dumps(timeline, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    bed = load_stereo_48k(music_path)
-    if bed.shape[0] < TOTAL_SAMPLES:
-        bed = np.pad(bed, ((0, TOTAL_SAMPLES - bed.shape[0]), (0, 0)))
+    if music_arg == "none" or (not args.music and not timeline["music"].get("file")):
+        bed = np.zeros((total_samples, 2), dtype=np.float64)
+        music_label = "none"
     else:
-        bed = bed[:TOTAL_SAMPLES].copy()
+        music_path = Path(args.music).resolve() if args.music else (PROMO_ROOT / timeline["music"]["file"])
+        bed = load_stereo_48k(music_path)
+        music_label = str(music_path)
+        if bed.shape[0] < total_samples:
+            bed = np.pad(bed, ((0, total_samples - bed.shape[0]), (0, 0)))
+        else:
+            bed = bed[:total_samples].copy()
 
     mix = bed.copy()
     sfx_cache: dict[str, np.ndarray] = {}
@@ -266,11 +280,11 @@ def main() -> None:
 
         dst0 = int(round(place_s * TARGET_SR))
         dst1 = dst0 + clip.shape[0]
-        if dst1 <= 0 or dst0 >= TOTAL_SAMPLES:
+        if dst1 <= 0 or dst0 >= total_samples:
             continue
         c0 = max(0, -dst0)
         d0 = max(0, dst0)
-        length = min(clip.shape[0] - c0, TOTAL_SAMPLES - d0)
+        length = min(clip.shape[0] - c0, total_samples - d0)
         if length > 0:
             mix[d0 : d0 + length] += clip[c0 : c0 + length]
 
@@ -284,9 +298,9 @@ def main() -> None:
     for step in range(4):
         sf.write(str(tmp_wav), cur, TARGET_SR, subtype="FLOAT")
         lufs, tp = measure_ebur128(tmp_wav)
-        diff_db = TARGET_LUFS - lufs
+        diff_db = target_lufs - lufs
         cur = cur * (10.0 ** (diff_db / 20.0))
-        cur = true_peak_limit_stereo(cur, CEILING_DBTP)
+        cur = true_peak_limit_stereo(cur, ceiling)
         print(f"[iter {step + 1}] pre-adjust LUFS={lufs:.2f}, TP={tp:.2f} dBTP, gain={diff_db:+.2f} dB")
 
     sf.write(str(out_wav), cur, TARGET_SR, subtype="PCM_24")
@@ -295,10 +309,10 @@ def main() -> None:
     final_lufs, final_tp = measure_ebur128(out_wav)
     info = sf.info(str(out_wav))
     print(
-        f"[mix-master] path={out_wav} music={music_path} frames={info.frames} sr={info.samplerate} "
+        f"[mix-master] path={out_wav} music={music_label} frames={info.frames} sr={info.samplerate} "
         f"duration={info.duration:.3f}s LUFS={final_lufs:.2f} TruePeak={final_tp:.2f} dBTP"
     )
-    if abs(final_lufs - TARGET_LUFS) > 0.15 or final_tp > -1.0:
+    if abs(final_lufs - target_lufs) > 0.15 or final_tp > -1.0:
         raise RuntimeError(f"Audio spec out of range: LUFS={final_lufs}, TP={final_tp}")
 
 

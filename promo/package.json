@@ -10,13 +10,13 @@
     "qa": "node scripts/render.js --mode qa --out-dir out/qa",
     "draft": "node scripts/render.js --mode draft --out-file out/draft-30fps.mp4",
     "final": "node scripts/render.js --mode final --poster-in dist/brag.jpg --out-file dist/mathtype-rs-promo.mp4",
-    "cover:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode poster --poster-time 18.8 --poster-out dist/brag-landscape.jpg",
-    "stills:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode stills --times 0.8,2.5,4.6,5.4,7.3,8.3,9.8,12.5,14.3,15.5,17.6,18.8 --out-dir out/stills-landscape --audit",
+    "cover:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode poster --poster-time 26.2 --poster-out dist/brag-landscape.jpg",
+    "stills:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode stills --times 0.8,2.5,4.5,6.5,9.5,11.5,13.8,14.5,16.5,19.5,21.8,26.2 --out-dir out/stills-landscape --audit",
     "qa:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode qa --qa-preset landscape --out-dir out/qa-landscape",
-    "draft:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode draft --audio assets/audio/mix-master-landscape.wav --out-file out/draft-landscape-30fps.mp4",
-    "final:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode final --poster-in dist/brag-landscape.jpg --audio assets/audio/mix-master-landscape.wav --out-file dist/mathtype-rs-promo-landscape.mp4",
-    "verify:landscape": "python3 scripts/verify_final.py --mp4 dist/mathtype-rs-promo-landscape.mp4 --poster dist/brag-landscape.jpg --copy dist/share-copy-landscape.txt --qa-dir out/qa-landscape --width 1920 --height 1080",
-    "audio:landscape": ".venv/bin/python scripts/build_music_landscape.py && .venv/bin/python scripts/build_mix.py --music assets/audio/music-bed-landscape.wav --out assets/audio/mix-master-landscape.wav"
+    "draft:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode draft --end 28 --audio assets/audio/mix-master-landscape.wav --out-file out/draft-landscape-30fps.mp4",
+    "final:landscape": "node scripts/render.js --page /landscape.html --width 1920 --height 1080 --mode final --end 28 --cuts 0,3.5,4,13.5,16,19,21.5,23.5,28 --poster-in dist/brag-landscape.jpg --audio assets/audio/mix-master-landscape.wav --out-file dist/mathtype-rs-promo-landscape.mp4",
+    "verify:landscape": "python3 scripts/verify_final.py --mp4 dist/mathtype-rs-promo-landscape.mp4 --poster dist/brag-landscape.jpg --copy dist/share-copy-landscape.txt --qa-dir out/qa-landscape --width 1920 --height 1080 --frames 1680 --cut-times 4,13.5,16,19,21.5,23.5",
+    "audio:landscape": ".venv/bin/python scripts/build_mix.py --timeline timeline-landscape.json --duration 28 --music none --lufs -18 --out assets/audio/mix-master-landscape.wav"
   },
   "dependencies": {
     "playwright-core": "^1.58.2"

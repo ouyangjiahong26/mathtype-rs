@@ -1,8 +1,8 @@
-公式在文档里，改不了。
+把论文初稿的 PDF 发给导师，导师回：用 Word 调好格式发给我，公式要用 MathType 格式的，不要用 Word 自带公式格式，PDF 批注不太方便。
 
-在 WPS、Linux 或 LibreOffice 里打开别人发来的论文，双击 MathType 公式没反应，连一个符号都动不了。装上 mathtype-rs，点一下就能用独立编辑器直接改，保存后按 MathType 原生格式写回原位。编号和正文交叉引用不变，文档发回去，对方照样能接着改。
+嘴上答应，心里发愁：LaTeX 转 Word 可以，公式怎么变成 MathType 格式？
 
-用 LaTeX 写完论文要交 Word 版，不用先编成 PDF 再找工具转换。配合 pandoc 与样张版式预设，mathtype-rs 能把 LaTeX 源码直接转成 Word 文档。转出的公式是可编辑的 MathType 对象，公式编号、正文交叉引用一并保留。
+mathtype-rs 接住这一步。配合 pandoc 与样张版式预设，LaTeX 源码直接转成 Word 文档，转出的公式是可编辑的 MathType 对象，公式编号与正文引用一并保留。点开公式还能用独立编辑器直接改，保存后原样写回论文页。
 
 开源免费。Windows、Linux、WPS、LibreOffice。公式在哪，都能改。
 

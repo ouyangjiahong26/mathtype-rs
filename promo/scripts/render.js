@@ -38,6 +38,7 @@ function parseArgs(argv) {
     width: 1080,
     height: 1920,
     qaPreset: "vertical",
+    cuts: [0, 3.5, 4.0, 7.0, 9.0, 11.0, 14.0, 16.0, 18.0, 20.0],
     times: [1.6, 4.6, 11.2],
     safe: [],
     outDir: path.resolve(PROMO_ROOT, "out/stills"),
@@ -61,6 +62,7 @@ function parseArgs(argv) {
     else if (a === "--width" && argv[i + 1]) o.width = Math.max(1, parseInt(argv[++i], 10));
     else if (a === "--height" && argv[i + 1]) o.height = Math.max(1, parseInt(argv[++i], 10));
     else if (a === "--qa-preset" && argv[i + 1]) o.qaPreset = argv[++i];
+    else if (a === "--cuts" && argv[i + 1]) o.cuts = argv[++i].split(",").map(Number);
     else if (a === "--times" && argv[i + 1]) o.times = argv[++i].split(",").map(Number);
     else if (a === "--safe" && argv[i + 1]) o.safe = argv[++i].split(",").map(Number);
     else if (a === "--out-dir" && argv[i + 1]) o.outDir = path.resolve(process.cwd(), argv[++i]);
@@ -192,9 +194,9 @@ async function inspectBounds(page) {
     }
 
     for (const sel of [
-      "#tile", "#ribbon-card", ".hero-card",
-      "#t-can-underline", "#editor-card", "#shot3-save-pill",
-      "#shot4-tag", "#shot5-doc",
+      "#tile", "#chat-card", "#chat-pdf", "#chat-msg1", "#chat-msg2", "#chat-msg3",
+      "#product-flow", "#product-headline", "#editor-card",
+      "#p-doc", "#o-lockup", "#t6tag",
       '#paper-wrap [data-eq="3.1"] .number', '#paper-wrap [data-anim="xref"]'
     ]) {
       const skipOff = sel.startsWith("#paper-wrap");
@@ -252,27 +254,25 @@ async function renderQaFrames(page, opts) {
     { frame: 15, role: "shot1-intro", audit: true },
     { frame: 45, role: "shot1-dblclick", audit: false },
     { frame: 75, role: "shot1-cant-settle", audit: true },
-    { frame: 120, role: "cut04s-drop", audit: true },
-    { frame: 135, role: "shot2-card1", audit: true },
-    { frame: 150, role: "shot2-card2", audit: true },
-    { frame: 180, role: "shot2-cards-settle", audit: true },
-    { frame: 210, role: "cut07s-next", audit: true },
-    { frame: 225, role: "shot3-click", audit: false },
-    { frame: 240, role: "shot3-can-settle", audit: true },
-    { frame: 270, role: "cut09s-next", audit: true },
-    { frame: 285, role: "shot4-edit-semi", audit: true },
-    { frame: 300, role: "shot4-edit-sigma", audit: true },
-    { frame: 315, role: "shot4-saved", audit: true },
-    { frame: 330, role: "cut11s-next", audit: true },
-    { frame: 360, role: "shot5-land-pulse", audit: true },
-    { frame: 396, role: "shot5-settle", audit: true },
-    { frame: 426, role: "shot6-windows", audit: true },
-    { frame: 441, role: "shot6-linux", audit: true },
-    { frame: 465, role: "shot6-wps", audit: true },
-    { frame: 495, role: "shot7-stroke", audit: false },
-    { frame: 525, role: "shot7-brand", audit: true },
-    { frame: 564, role: "shot7-poster-settle", audit: true },
-    { frame: 599, role: "end", audit: false }
+    { frame: 120, role: "chat-open", audit: false },
+    { frame: 135, role: "chat-pdf", audit: true },
+    { frame: 160, role: "chat-msg1", audit: true },
+    { frame: 190, role: "chat-teacher", audit: true },
+    { frame: 285, role: "chat-reply", audit: true },
+    { frame: 330, role: "chat-thought", audit: true },
+    { frame: 405, role: "chat-exit", audit: false },
+    { frame: 450, role: "product-flow", audit: true },
+    { frame: 495, role: "editor-open", audit: true },
+    { frame: 510, role: "editor-typing", audit: true },
+    { frame: 540, role: "editor-saved", audit: true },
+    { frame: 570, role: "writeback-fly", audit: false },
+    { frame: 600, role: "writeback-land", audit: true },
+    { frame: 630, role: "writeback-settle", audit: true },
+    { frame: 660, role: "platform-windows", audit: true },
+    { frame: 690, role: "platform-wps", audit: true },
+    { frame: 720, role: "outro-lockup", audit: true },
+    { frame: 786, role: "poster", audit: true },
+    { frame: 839, role: "end", audit: false }
   ];
 
   const qaSpecs = opts.qaPreset === "landscape" ? landscapeQaSpecs : [
@@ -392,15 +392,14 @@ async function renderDraft30Fps(page, opts) {
   console.log(`[draft 30fps] saved video -> ${outFile}`);
 }
 
-const V2_CUTS = [0, 3.5, 4.0, 7.0, 9.0, 11.0, 14.0, 16.0, 18.0, 20.0];
-function clampSubframeToCut(centerT, subT) {
-  if (centerT >= 19.999) return 20.0;
-  for (let i = 0; i < V2_CUTS.length - 1; i++) {
-    if (centerT >= V2_CUTS[i] - 1e-9 && centerT < V2_CUTS[i + 1] - 1e-9) {
-      return Math.max(V2_CUTS[i], Math.min(V2_CUTS[i + 1] - 1e-5, subT));
+function clampSubframeToCut(centerT, subT, cuts, duration) {
+  if (centerT >= duration - 0.001) return duration;
+  for (let i = 0; i < cuts.length - 1; i++) {
+    if (centerT >= cuts[i] - 1e-9 && centerT < cuts[i + 1] - 1e-9) {
+      return Math.max(cuts[i], Math.min(cuts[i + 1] - 1e-5, subT));
     }
   }
-  return Math.max(0, Math.min(20, subT));
+  return Math.max(0, Math.min(duration, subT));
 }
 
 function runFfmpegArgs(args) {
@@ -470,7 +469,11 @@ async function renderSubframe180FpsParallel(base, firstPage, opts) {
           continue;
         }
         const centerT = k / outFps;
-        const subTimes = [clampSubframeToCut(centerT, centerT - shutterOffset), centerT, clampSubframeToCut(centerT, centerT + shutterOffset)];
+        const subTimes = [
+          clampSubframeToCut(centerT, centerT - shutterOffset, opts.cuts, opts.end),
+          centerT,
+          clampSubframeToCut(centerT, centerT + shutterOffset, opts.cuts, opts.end),
+        ];
         for (let s = 0; s < 3; s++) {
           await wPage.evaluate((sec) => window.seek(sec), subTimes[s]);
           const tmpFile = files[s] + ".part";
