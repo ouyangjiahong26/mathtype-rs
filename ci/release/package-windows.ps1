@@ -23,6 +23,12 @@
     安装日志必须如实写出检测结果。桌面与开始菜单快捷方式建在运行器的真实目录上，
     测试前后按原样保存与恢复。
 
+    配置签名证书时，对 stage 下的 mathtype-rs.exe、mathtype-rs-word-addin.dll、
+    mathtype-rs-ole-server.exe 与 ISCC 生成的安装包做 Authenticode 签名，并在签名后
+    立即用 signtool verify 校验。标签构建要求签名，缺证书时在创建 release-out 前失败。
+    其他构建跳过签名并继续。signtool 输出与 Get-AuthenticodeSignature 摘要写到
+    RUNNER_TEMP\mathtype-rs-signatures\。
+
     每个原生命令后显式检查 $LASTEXITCODE。不设 $ErrorActionPreference='Stop'：
     runner 重定向 stderr 时，原生命令的告警会被包装成 ErrorRecord，Stop 会让
     第一条告警终止脚本。
@@ -45,6 +51,196 @@ foreach ($line in Get-Content -LiteralPath 'Cargo.toml') {
 }
 if (-not $version) {
     Write-Error 'Cargo.toml 缺少 [workspace.package] version'
+    exit 1
+}
+
+# --- Authenticode signing ------------------------------------------------------
+# Tag builds must be signed. The PFX and its password arrive as repository secrets;
+# when either is missing a tag build fails before release-out is created. Other
+# builds skip signing, keep packaging, and record the reason in the signature report.
+$runnerTemp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
+$signatureDir = Join-Path $runnerTemp 'mathtype-rs-signatures'
+if (Test-Path -LiteralPath $signatureDir) {
+    Remove-Item -Recurse -Force $signatureDir
+}
+New-Item -ItemType Directory -Force -Path $signatureDir | Out-Null
+
+$script:signingStatus = 'skipped'
+$script:signingReason = '尚未开始打包'
+$script:signtool = $null
+
+$requireSigning = $env:MATHTYPE_RS_REQUIRE_SIGNING -match '^(1|true|yes)$'
+if ($env:GITHUB_REF -like 'refs/tags/v*') {
+    $requireSigning = $true
+}
+$pfxB64 = $env:MATHTYPE_RS_SIGN_PFX_B64
+if ($pfxB64) { $pfxB64 = $pfxB64 -replace '\s', '' }
+$pfxPassword = $env:MATHTYPE_RS_SIGN_PFX_PASSWORD
+$hasSigningSecrets = -not [string]::IsNullOrWhiteSpace($pfxB64) -and -not [string]::IsNullOrEmpty($pfxPassword)
+$timestampUrl = if ($env:MATHTYPE_RS_SIGN_TIMESTAMP_URL) { $env:MATHTYPE_RS_SIGN_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
+
+function Add-SignatureLog([string] $Name, [string[]] $Lines) {
+    if ($null -eq $Lines -or $Lines.Count -eq 0) { return }
+    Add-Content -LiteralPath (Join-Path $signatureDir $Name) -Value $Lines -Encoding UTF8
+}
+
+function Get-AuthenticodeSummary([string] $Label, [string[]] $Files) {
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($file in $Files) {
+        $signature = Get-AuthenticodeSignature -LiteralPath $file
+        $signer = '无'
+        $timeStamper = '无'
+        if ($signature.SignerCertificate) { $signer = $signature.SignerCertificate.Subject }
+        if ($signature.TimeStamperCertificate) { $timeStamper = $signature.TimeStamperCertificate.Subject }
+        $lines.Add("[$Label] $file")
+        $lines.Add("  Status: $($signature.Status)")
+        $lines.Add("  StatusMessage: $($signature.StatusMessage)")
+        $lines.Add("  Signer: $signer")
+        $lines.Add("  TimeStamper: $timeStamper")
+    }
+    return $lines
+}
+
+function Write-SigningSummary {
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("状态：$script:signingStatus")
+    $lines.Add("原因：$script:signingReason")
+    $lines.Add("时间戳服务：$timestampUrl")
+    $lines.Add('签名目标：mathtype-rs.exe、mathtype-rs-word-addin.dll、mathtype-rs-ole-server.exe、安装包')
+    if ($script:signingStatus -eq 'signed') {
+        $lines.Add('校验：signtool sign 与 signtool verify /pa /all /v 的完整输出见本目录日志')
+    } elseif ($script:signingStatus -eq 'skipped') {
+        $lines.Add('说明：本次构建未签名，SmartScreen 会提示未知发布者。发布说明按未签名写法给出绕过步骤。')
+    }
+    Set-Content -LiteralPath (Join-Path $signatureDir 'summary.txt') -Value $lines -Encoding UTF8
+}
+
+function Set-SignedOutput {
+    if (-not $env:GITHUB_OUTPUT) { return }
+    if ($script:signingStatus -eq 'signed') {
+        Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'signed=true' -Encoding ASCII
+    } else {
+        Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'signed=false' -Encoding ASCII
+    }
+}
+
+function Resolve-SignTool {
+    $command = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+
+    $roots = New-Object System.Collections.Generic.List[string]
+    if (${env:ProgramFiles(x86)}) {
+        $roots.Add((Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'))
+    }
+    if ($env:ProgramFiles) {
+        $roots.Add((Join-Path $env:ProgramFiles 'Windows Kits\10\bin'))
+    }
+    $candidates = New-Object System.Collections.Generic.List[object]
+    foreach ($root in $roots) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($versionDir in @(Get-ChildItem -LiteralPath $root -Directory)) {
+            $candidate = Join-Path $versionDir.FullName 'x64\signtool.exe'
+            if (-not (Test-Path -LiteralPath $candidate)) { continue }
+            $version = [version]'0.0.0.0'
+            try { $version = [version]$versionDir.Name } catch { }
+            $candidates.Add([pscustomobject]@{ Path = $candidate; Version = $version; Name = $versionDir.Name })
+        }
+    }
+    if ($candidates.Count -eq 0) { return $null }
+    return ($candidates | Sort-Object -Property Version, Name -Descending | Select-Object -First 1).Path
+}
+
+function Invoke-SignBatch([string] $Label, [string[]] $Files) {
+    $signLog = New-Object System.Collections.Generic.List[string]
+    $verifyLog = New-Object System.Collections.Generic.List[string]
+    $failed = New-Object System.Collections.Generic.List[string]
+    $verifyFailed = New-Object System.Collections.Generic.List[string]
+    $errorMessage = $null
+    $pfx = Join-Path $runnerTemp ('mathtype-rs-sign-' + [guid]::NewGuid().ToString('N') + '.pfx')
+    $thumbprint = $null
+    try {
+        $bytes = [Convert]::FromBase64String($pfxB64)
+        [IO.File]::WriteAllBytes($pfx, $bytes)
+        $secure = ConvertTo-SecureString -String $pfxPassword -AsPlainText -Force
+        $certificate = @(Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password $secure -ErrorAction Stop) |
+            Where-Object { $_.HasPrivateKey } | Select-Object -First 1
+        if (-not $certificate) { throw 'PFX 中没有带私钥的证书' }
+        $thumbprint = $certificate.Thumbprint
+        $signLog.Add("[$Label] 证书：$($certificate.Subject)")
+        $signLog.Add("[$Label] 时间戳：$timestampUrl")
+        foreach ($file in $Files) {
+            $output = & $script:signtool sign /sha1 $thumbprint /fd SHA256 /tr $timestampUrl /td SHA256 $file 2>&1
+            $code = $LASTEXITCODE
+            $signLog.Add('')
+            $signLog.Add("[$Label] signtool sign $file（退出码 $code）")
+            $text = ($output | Out-String).TrimEnd()
+            if ($text) { $signLog.Add($text) }
+            if ($code -ne 0) { $failed.Add($file) }
+        }
+        # Verify while the imported certificate is still present so chain building can
+        # use it. The finally block removes the certificate after verification.
+        foreach ($file in $Files) {
+            $output = & $script:signtool verify /pa /all /v $file 2>&1
+            $code = $LASTEXITCODE
+            $verifyLog.Add('')
+            $verifyLog.Add("[$Label] signtool verify /pa /all /v $file（退出码 $code）")
+            $text = ($output | Out-String).TrimEnd()
+            if ($text) { $verifyLog.Add($text) }
+            if ($code -ne 0) { $verifyFailed.Add($file) }
+        }
+    }
+    catch {
+        $errorMessage = $_.Exception.Message
+        $signLog.Add("[$Label] 签名失败：$errorMessage")
+        $failed.Add($Label)
+    }
+    finally {
+        # Always remove the temporary PFX and the imported certificate.
+        if ($thumbprint) {
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$thumbprint" -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+    }
+    return [pscustomobject]@{
+        SignLog = $signLog
+        VerifyLog = $verifyLog
+        Failed = $failed
+        VerifyFailed = $verifyFailed
+        Error = $errorMessage
+    }
+}
+
+function Invoke-VerifyBatch([string] $Label, [string[]] $Files) {
+    $log = New-Object System.Collections.Generic.List[string]
+    $failed = New-Object System.Collections.Generic.List[string]
+    foreach ($file in $Files) {
+        $output = & $script:signtool verify /pa /all /v $file 2>&1
+        $code = $LASTEXITCODE
+        $log.Add('')
+        $log.Add("[$Label] signtool verify /pa /all /v $file（退出码 $code）")
+        $text = ($output | Out-String).TrimEnd()
+        if ($text) { $log.Add($text) }
+        if ($code -ne 0) { $failed.Add($file) }
+    }
+    return [pscustomobject]@{ Log = $log; Failed = $failed }
+}
+
+function Assert-SignedCopies([string] $Label, [string[]] $Files) {
+    $result = Invoke-VerifyBatch $Label $Files
+    Add-SignatureLog 'signtool-verify.log' $result.Log
+    Add-SignatureLog 'authenticode.txt' (Get-AuthenticodeSummary $Label $Files)
+    if ($result.Failed.Count -gt 0) {
+        throw "$Label 副本的签名校验失败：$($result.Failed -join '、')"
+    }
+}
+
+Write-SigningSummary
+
+if ($requireSigning -and -not $hasSigningSecrets) {
+    $script:signingStatus = 'failed'
+    $script:signingReason = '本次构建要求 Authenticode 签名，但没有配置 MATHTYPE_RS_SIGN_PFX_B64 与 MATHTYPE_RS_SIGN_PFX_PASSWORD'
+    Write-SigningSummary
+    Write-Error $script:signingReason
     exit 1
 }
 
@@ -212,6 +408,55 @@ foreach ($addin in @('word-addin', 'ole-server')) {
     Copy-Item (Join-Path 'apps' "$addin\uninstall.ps1") $destination
 }
 
+# Sign the staged binaries before Compress-Archive so the portable zip carries signed
+# copies, then verify the signatures immediately.
+$stageBinaries = @(
+    (Join-Path $stage 'mathtype-rs.exe')
+    (Join-Path $stage 'mathtype-rs-word-addin.dll')
+    (Join-Path $stage 'mathtype-rs-ole-server.exe')
+)
+
+if ($requireSigning) {
+    $script:signtool = Resolve-SignTool
+    if (-not $script:signtool) {
+        $script:signingStatus = 'failed'
+        $script:signingReason = '要求 Authenticode 签名，但未找到 signtool.exe。请安装 Windows SDK。'
+        Write-SigningSummary
+        Fail $script:signingReason
+    }
+    $signResult = Invoke-SignBatch 'stage' $stageBinaries
+    Add-SignatureLog 'signtool-sign.log' $signResult.SignLog
+    Add-SignatureLog 'signtool-verify.log' $signResult.VerifyLog
+    Add-SignatureLog 'authenticode.txt' (Get-AuthenticodeSummary 'stage' $stageBinaries)
+    if ($signResult.Failed.Count -gt 0) {
+        $script:signingStatus = 'failed'
+        $script:signingReason = "stage 文件签名失败：$($signResult.Failed -join '、')"
+        if ($signResult.Error) { $script:signingReason = "stage 文件签名失败：$($signResult.Error)" }
+        Write-SigningSummary
+        Fail $script:signingReason
+    }
+    if ($signResult.VerifyFailed.Count -gt 0) {
+        $script:signingStatus = 'failed'
+        $script:signingReason = "stage 文件签名校验失败：$($signResult.VerifyFailed -join '、')"
+        Write-SigningSummary
+        Fail $script:signingReason
+    }
+    $script:signingStatus = 'signed'
+    $script:signingReason = 'MATHTYPE_RS_SIGN_PFX_B64 导入的证书签名，时间戳已写入'
+    Write-SigningSummary
+    Write-Host "已签名 $($stageBinaries.Count) 个 stage 文件"
+} else {
+    $script:signingStatus = 'skipped'
+    if ($hasSigningSecrets) {
+        $script:signingReason = '本次构建未要求签名，跳过证书签名'
+    } else {
+        $script:signingReason = '未配置 MATHTYPE_RS_SIGN_PFX_B64 与 MATHTYPE_RS_SIGN_PFX_PASSWORD'
+    }
+    Write-SigningSummary
+    Write-Host '本次构建不签名，Windows 产物按未签名发布'
+}
+Set-SignedOutput
+
 $name = "mathtype-rs-$version-windows-x64"
 $archive = Join-Path $out "$name.zip"
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -CompressionLevel Optimal
@@ -274,6 +519,30 @@ $setup = Join-Path $out "mathtype-rs-$version-windows-x64-setup.exe"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if (-not (Test-Path $setup)) { Fail "未生成安装包 $setup" }
 
+# Sign the installer after ISCC builds it from the already signed stage, then verify.
+if ($requireSigning) {
+    $setupSignResult = Invoke-SignBatch 'setup' @($setup)
+    Add-SignatureLog 'signtool-sign.log' $setupSignResult.SignLog
+    Add-SignatureLog 'signtool-verify.log' $setupSignResult.VerifyLog
+    Add-SignatureLog 'authenticode.txt' (Get-AuthenticodeSummary 'setup' @($setup))
+    if ($setupSignResult.Failed.Count -gt 0) {
+        $script:signingStatus = 'failed'
+        $script:signingReason = "安装包签名失败：$($setupSignResult.Failed -join '、')"
+        if ($setupSignResult.Error) { $script:signingReason = "安装包签名失败：$($setupSignResult.Error)" }
+        Write-SigningSummary
+        Fail $script:signingReason
+    }
+    if ($setupSignResult.VerifyFailed.Count -gt 0) {
+        $script:signingStatus = 'failed'
+        $script:signingReason = "安装包签名校验失败：$($setupSignResult.VerifyFailed -join '、')"
+        Write-SigningSummary
+        Fail $script:signingReason
+    }
+    $script:signingReason = '四个产物已签名并通过 signtool verify /pa /all /v'
+    Write-SigningSummary
+    Write-Host "已签名安装包 $setup"
+}
+
 # --- 静默安装与卸载冒烟测试 -------------------------------------------------
 $tmp = Join-Path $env:TEMP ('mathtype-rs-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -323,6 +592,16 @@ try {
         )) {
         $path = Join-Path $installDir $relative
         if (-not (Test-Path -LiteralPath $path)) { throw "安装目录缺少 $relative" }
+    }
+
+    # Verify the installed copies again, so an installer that strips or rewrites the
+    # signature while packing the stage contents fails the smoke test.
+    if ($script:signingStatus -eq 'signed') {
+        Assert-SignedCopies '安装后副本' @(
+            (Join-Path $installDir 'mathtype-rs.exe')
+            (Join-Path $installDir 'mathtype-rs-word-addin.dll')
+            (Join-Path $installDir 'mathtype-rs-ole-server.exe')
+        )
     }
 
     # 功能区图标由加载项的 install.ps1 从共用 PNG 存成 32 位 BMP。Word 只按 alpha 通道
@@ -588,6 +867,18 @@ $tmp = Join-Path $env:TEMP ('mathtype-rs-zip-' + [guid]::NewGuid().ToString('N')
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
     Expand-Archive -LiteralPath $archive -DestinationPath $tmp -Force
+    # Verify the extracted copies, which must keep the signatures from the stage.
+    if ($script:signingStatus -eq 'signed') {
+        try {
+            Assert-SignedCopies '解压副本' @(
+                (Join-Path $tmp 'mathtype-rs.exe')
+                (Join-Path $tmp 'mathtype-rs-word-addin.dll')
+                (Join-Path $tmp 'mathtype-rs-ole-server.exe')
+            )
+        } catch {
+            Fail $_.Exception.Message
+        }
+    }
     $actual = (& (Join-Path $tmp 'mathtype-rs.exe') --version | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { throw "压缩包内的可执行文件无法运行，退出码 $LASTEXITCODE" }
     if ($actual -ne $expected) {

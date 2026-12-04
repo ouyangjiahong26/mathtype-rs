@@ -424,7 +424,7 @@
     <li>多行对齐环境（<code>align</code>、<code>gather</code> 等）按一个行间公式编号，不支持逐行编号与行内 <code>\nonumber</code>。</li>
     <li>脚注里的公式交叉引用不转 <code>REF</code> 域，仍交给 pandoc 按普通引用处理。<code>\tag*</code> 与自定义编号格式也不在范围内。</li>
     <li>没有 MathType 也没有装 mathtype-rs 对象服务器的机器只能看预览。对象与公式数据都在文档里，但双击时本机没有能打开 <code>Equation.DSMT4</code> 的服务，编辑不了。</li>
-    <li>发布产物提供 Windows x64 与 Linux amd64 四个文件，另附 <code>SHA256SUMS</code>，下载地址见 <a href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">releases/latest</a>。pandoc 是需要另装的运行时依赖。Windows 安装包未签名，Linux 包需要 glibc 2.35 或更高。</li>
+    <li>发布产物提供 Windows x64 与 Linux amd64 四个文件，另附 <code>SHA256SUMS</code>，下载地址见 <a href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">releases/latest</a>。pandoc 是需要另装的运行时依赖。新版 Windows 安装包已做 Authenticode 签名，Linux 包需要 glibc 2.35 或更高。</li>
     <li>只覆盖 LaTeX 到 docx 一个方向。docx 里的公式转回 LaTeX 不属于这条流水线。</li>
   </ul>
 </section>

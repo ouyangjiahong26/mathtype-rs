@@ -392,7 +392,7 @@ unzip -p 论文.docx word/document.xml | grep -o 'SEQ MTEqn' | wc -l</code></pre
 powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\Programs\mathtype-rs\install.ps1 -Scope Machine</code></pre>
             <p class="copy-status" role="status" aria-live="polite"></p>
           </div>
-          <p>安装包没有代码签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。从“应用和功能”卸载，免安装包用 install.ps1 -Uninstall -Scope Machine 卸载，精简模式去掉 -Scope Machine。</p>
+          <p>新版 Windows 安装包与三个可执行文件已做 Authenticode 签名。下载未签名的旧版本时，SmartScreen 提示选“更多信息”，再选“仍要运行”。从“应用和功能”卸载，免安装包用 install.ps1 -Uninstall -Scope Machine 卸载，精简模式去掉 -Scope Machine。</p>
         </div>
         <div class="install-card">
           <h3>Linux amd64</h3>
@@ -440,7 +440,7 @@ mathtype-rs --version</code></pre>
         <h3>边界</h3>
         <ul>
           <li>没有 macOS 发布包。桌面编辑器与命令行的 macOS 源码构建支持状态没有在发布验收里覆盖。</li>
-          <li>Windows 安装包未签名，首次运行会被 SmartScreen 拦一次。</li>
+          <li>新版 Windows 安装包已做 Authenticode 签名。下载未签名的旧版本或本地构建时，首次运行会被 SmartScreen 拦一次。</li>
           <li>Linux 版 WPS 双击公式没有反应，入口是工具栏的“编辑公式”按钮。</li>
           <li>Linux 版 WPS 第一次加载加载项需要在界面里确认一次。</li>
           <li>Linux 上 WPS 写回时文档会短暂关闭再打开。加载项让转换桥直接改磁盘上的副本，不调用宿主的保存。</li>

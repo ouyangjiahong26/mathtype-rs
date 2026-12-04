@@ -13,7 +13,7 @@
 | `check-windows` | windows-latest | 恢复缓存并清理工作区产物后运行 `ci/check-windows.ps1`，检查并测试 `mathtype-word-addin` |
 | `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节（仅标签） |
 | `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 的 tar.gz 与 deb，标签与派发运行上传构件 |
-| `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，标签与派发运行上传构件 |
+| `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，标签构建做 Authenticode 签名并上传签名报告，标签与派发运行上传构件 |
 | `report-checks` | ubuntu-24.04 | 派发运行结束后按七个作业的结果写同名提交状态（仅派发） |
 | `release` | ubuntu-24.04 | 汇总两个平台的四个产物，创建或幂等更新 GitHub Release（仅标签） |
 
@@ -31,7 +31,7 @@ Linux 作业用 GitHub 托管的 `ubuntu-24.04`，Rust 1.99.1 由 `dtolnay/rust-
 
 `build-linux` 不用宿主的工具链。它在 `rust:1.99.1-bookworm` 容器里编译，产物的 glibc 下限为 2.35，Ubuntu 22.04、Debian 12、更新的发行版都能启动。容器挂载工作区目录、宿主 `~/.cargo/registry` 目录、宿主 `~/.cargo/git` 目录，按需安装 `binutils`、`dpkg-dev` 与 `python3`，分别供脚本读取 GLIBC 符号版本、计算 deb 依赖与打包 LibreOffice 扩展，退出时通过 `EXIT` 钩子把 `/work`、`/usr/local/cargo/registry`、`/usr/local/cargo/git` 属主归还宿主用户。
 
-Windows 作业用 `windows-latest`。`build-windows` 运行 `ci/release/package-windows.ps1`，以静态链接的 MSVC 运行库（`+crt-static`）出包。安装包由 Inno Setup 6.3 或更高版本编译，工作流在缺少 `ISCC.exe` 时用 `choco install innosetup` 安装。
+Windows 作业用 `windows-latest`。`build-windows` 运行 `ci/release/package-windows.ps1`，以静态链接的 MSVC 运行库（`+crt-static`）出包。安装包由 Inno Setup 6.3 或更高版本编译，工作流在缺少 `ISCC.exe` 时用 `choco install innosetup` 安装。签名用 Windows SDK 自带的 `signtool.exe`，脚本先查 PATH，再从 `Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe` 取最高版本。
 
 ## 发布产物
 
@@ -43,6 +43,37 @@ Windows 作业用 `windows-latest`。`build-windows` 运行 `ci/release/package-
 | `mathtype-rs_<版本>_amd64.deb` | `package-linux.sh` | 同一套组件加 systemd 用户单元、维护者脚本与按用户注册命令 |
 
 文件命名规则：组件文件名以 `mathtype-rs` 为前缀，后接组件名，词之间用连字符。版本化产物按 `mathtype-rs-<版本>-<平台>-<架构>` 命名，安装包追加 `-setup`。Debian 包按 dpkg 约定用下划线连接包名、版本与架构。
+
+## Windows 代码签名
+
+`build-windows` 在标签构建里给 `mathtype-rs.exe`、`mathtype-rs-word-addin.dll`、`mathtype-rs-ole-server.exe` 与安装包做 Authenticode 签名。证书来自两个仓库密钥：
+
+- `MATHTYPE_RS_SIGN_PFX_B64`：代码签名证书 PFX 文件的 Base64 编码，用 `base64 -w0 code-signing.pfx` 生成。
+- `MATHTYPE_RS_SIGN_PFX_PASSWORD`：PFX 的密码。
+
+```sh
+base64 -w0 code-signing.pfx > code-signing.pfx.b64
+gh secret set MATHTYPE_RS_SIGN_PFX_B64 < code-signing.pfx.b64
+gh secret set MATHTYPE_RS_SIGN_PFX_PASSWORD
+```
+
+脚本把解码后的 PFX 写到 `RUNNER_TEMP` 下随机命名的文件，用 `Import-PfxCertificate` 导入 `Cert:\CurrentUser\My`，以证书指纹执行 `signtool sign /sha1 <指纹> /fd SHA256 /tr http://timestamp.digicert.com /td SHA256`。时间戳服务默认 `http://timestamp.digicert.com`，可用环境变量 `MATHTYPE_RS_SIGN_TIMESTAMP_URL` 覆盖，工作流从同名仓库变量传入。签名结束后在 `finally` 里删除导入的证书与临时 PFX。
+
+只有标签构建（`GITHUB_REF` 以 `refs/tags/v` 开头）或显式设置 `MATHTYPE_RS_REQUIRE_SIGNING=true` 时签名。标签构建缺少上述任一密钥时，脚本在创建 `release-out` 之前失败。PR 检查、`main` 推送与在分支上的手动派发不传签名密钥，脚本记录 `skipped` 后继续出包。不要用自签名证书冒充发布签名。
+
+每个签名步骤后立即对文件执行 `signtool verify /pa /all /v`，退出码非 0 即失败。zip 解压冒烟与安装冒烟再对副本执行同一校验。`signtool sign`、`signtool verify` 的输出与 `Get-AuthenticodeSignature` 摘要写到 `RUNNER_TEMP\mathtype-rs-signatures\`，由 `build-windows` 以 `windows-signatures` 名称单独上传，不进入 `release-out`。
+
+发布说明的签名状态由 `release` 作业从 `build-windows` 的 `signed` 输出传给 `publish.sh` 的 `MATHTYPE_RS_SIGNED`。值为 `true` 时说明里写已签名，其他值写未签名、SHA256 校验与 SmartScreen 的“更多信息”“仍要运行”步骤。
+
+验收在 Windows 上对四个产物执行：
+
+```powershell
+Get-AuthenticodeSignature .\mathtype-rs-<版本>-windows-x64-setup.exe |
+  Format-List Status, StatusMessage, SignerCertificate
+signtool verify /pa /all /v .\mathtype-rs-<版本>-windows-x64-setup.exe
+```
+
+`Status` 应为 `Valid`，签名者是证书主题。自签名证书演练可以在 Windows 运行器或开发机上跑通整条链路：用 `New-SelfSignedCertificate -Type CodeSigningCert` 生成证书，把同一证书导入 `Cert:\CurrentUser\Root` 供 `/pa` 信任，导出 PFX 后按上面的方式设置两个环境变量与 `MATHTYPE_RS_REQUIRE_SIGNING=true`，再运行 `package-windows.ps1`。完整命令见 `docs/testing.md` 的 Windows 发布签名一节。演练产物只用于验证脚本，不能发布。
 
 ## 缓存
 
@@ -101,10 +132,11 @@ gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
 
 ## 发布
 
-推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 运行 `ci/release/validate.sh`，核对标签格式、根 `Cargo.toml` 的工作区版本、`[workspace.dependencies]` 内全部 `mt-*` 版本、`CHANGELOG.md` 对应版本的非空小节。两个平台的打包脚本异常退出时自动清理临时目录与未完成自检的压缩包，构件上传均开启 `overwrite: true`。`release` 作业清空 `release-out/` 后下载两个平台的四个产物，运行 `ci/release/publish.sh`：
+推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 运行 `ci/release/validate.sh`，核对标签格式、根 `Cargo.toml` 的工作区版本、`[workspace.dependencies]` 内全部 `mt-*` 版本、`CHANGELOG.md` 对应版本的非空小节。两个平台的打包脚本异常退出时自动清理临时目录与未完成自检的压缩包，构件上传均开启 `overwrite: true`。`build-windows` 另把签名报告作为 `windows-signatures` 构件上传，报告不进入 `release-out`。`release` 作业把 `build-windows` 的 `signed` 输出作为 `MATHTYPE_RS_SIGNED` 传给 `publish.sh`，清空 `release-out/` 后按名称下载 `linux` 与 `windows` 两个构件，运行 `ci/release/publish.sh`：
 
 - 清理 `release-out/` 下的旧衍生文件与打包临时目录，核对目录内只有与标签版本一致且非空的 Linux `.tar.gz`、Linux `.deb`、Windows `.zip`、Windows 安装包各一个，生成覆盖四者的 `SHA256SUMS` 并自检。
 - 若存在 `docs/releases/<标签>.md`，直接用它作为 `release-notes.md`。否则从 `CHANGELOG.md` 抽取该版本小节，补上安装说明，写成 `release-notes.md`。
+- 发布说明末尾按 `MATHTYPE_RS_SIGNED` 追加 Windows 代码签名状态。值为 `true` 时写已签名，其他值写未签名、SHA256 校验与 SmartScreen 的“更多信息”“仍要运行”步骤。
 - Release 尚不存在时，用单条 `gh release create --verify-tag` 原子化创建 Release 并一并上传 `SHA256SUMS`、Linux 的 tar.gz 与 deb、Windows 的 zip 与安装包。
 - 重跑同一标签且 Release 已存在（含草稿状态）时，用 `gh release upload --clobber` 覆盖同名附件，删除不属于上述五项的多余旧附件，再用 `gh release edit --draft=false` 更新标题与说明正文。
 - 末尾读回核验 Release 已处于非草稿公开状态，且线上附件集合精确等于上述五项、大小均大于 0。
@@ -113,6 +145,12 @@ gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
 
 ```sh
 GITHUB_REF_NAME=v0.8.0 RELEASE_DRY_RUN=1 bash ci/release/publish.sh
+```
+
+默认按未签名生成发布说明。加 `MATHTYPE_RS_SIGNED=true` 可预览已签名版本：
+
+```sh
+GITHUB_REF_NAME=v0.8.0 MATHTYPE_RS_SIGNED=true RELEASE_DRY_RUN=1 bash ci/release/publish.sh
 ```
 
 需要撤回某个标签的 GitHub Release（删除 Release 但保留 Git 标签）时，传入 `--rollback`（或设 `RELEASE_ROLLBACK=1`，Release 不存在时幂等退出 0，可加 `--dry-run` 预览）：
@@ -163,4 +201,4 @@ yank 只影响新的依赖解析，已有 `Cargo.lock` 锁定的版本不变。c
 
 `main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、七个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`）。规则已经应用，更新命令见 `docs/agents/issue-tracker.md`。
 
-管理员另在仓库设置两项发布凭据：可选仓库密钥 `MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C` 存放五个小写 Euclid `.ttf` 顶层打包编码后切分的三段 Base64 字符串供发布包内嵌字体，GitHub Environment `crates-io` 配置必需审批人与环境密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用。
+管理员另在仓库设置发布凭据：可选仓库密钥 `MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C` 存放五个小写 Euclid `.ttf` 顶层打包编码后切分的三段 Base64 字符串供发布包内嵌字体，仓库密钥 `MATHTYPE_RS_SIGN_PFX_B64` 与 `MATHTYPE_RS_SIGN_PFX_PASSWORD` 存放 Windows 代码签名证书与密码，GitHub Environment `crates-io` 配置必需审批人与环境密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用。

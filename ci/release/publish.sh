@@ -23,16 +23,22 @@ usage() {
 用法：
   TAG=vX.Y.Z bash ci/release/publish.sh [--dry-run] [--rollback] [--tag vX.Y.Z]
 
-选项与环境变量：
+选项：
   --tag vX.Y.Z      指定发布标签（默认读取 TAG 或 GITHUB_REF_NAME）
   --dry-run         本地试跑，等同于 RELEASE_DRY_RUN=1
   --rollback        删除对应标签的 GitHub Release（保留 Git 标签），等同于 RELEASE_ROLLBACK=1
   -h, --help        显示本帮助说明
+
+环境变量：
+  MATHTYPE_RS_SIGNED=true
+                    本次 Windows 产物的签名结果，取 build-windows 作业的 signed 输出。
+                    为 true 时发布说明写已签名，其他值写未签名与 SmartScreen 步骤。
 EOF
 }
 
 DRY_RUN="${RELEASE_DRY_RUN:-0}"
 ROLLBACK="${RELEASE_ROLLBACK:-0}"
+SIGNED="${MATHTYPE_RS_SIGNED:-false}"
 CLI_TAG=""
 
 while [ "$#" -gt 0 ]; do
@@ -197,13 +203,23 @@ else
         printf 'powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\\Programs\\mathtype-rs\\install.ps1 -Scope Machine\n'
         printf '```\n\n'
         printf '卸载在管理员 PowerShell 里运行 install.ps1 -Uninstall -Scope Machine，精简模式去掉 -Scope Machine。\n\n'
-        printf '安装包尚未代码签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。\n\n'
         printf '用 SHA256SUMS 校验下载：\n\n'
         printf '```bash\n'
         printf 'sha256sum --check SHA256SUMS\n'
         printf '```\n'
     } > "$OUT/release-notes.md"
 fi
+
+# 签名状态取 build-windows 作业的输出。只有值为 true 时写已签名，其余情况保留
+# SHA256 校验与 SmartScreen 绕过步骤。
+{
+    printf '\n## Windows 代码签名\n\n'
+    if [ "$SIGNED" = "true" ]; then
+        printf 'Windows 安装包与三个可执行文件已做 Authenticode 签名。\n'
+    else
+        printf 'Windows 产物尚未做 Authenticode 签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。\n'
+    fi
+} >> "$OUT/release-notes.md"
 
 if [ "$DRY_RUN" = "1" ]; then
     echo "RELEASE_DRY_RUN=1，未创建 Release。生成的文件："
