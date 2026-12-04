@@ -29,14 +29,20 @@ fn main() {
     let rc_exe = find_rc().expect("rc.exe from the Windows SDK");
     let output = std::process::Command::new(rc_exe)
         .current_dir(&out)
-        .args(["/nologo", "/fo", "res", "/icon.res", "icon.rc"])
+        .args(["/nologo", "/fo", "icon.res", "icon.rc"])
         .output()
         .expect("run rc.exe");
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "rc.exe failed:\n{log}");
+    // rc.exe only warns about an input it cannot open and still exits 0, so a missing
+    // output is the real failure signal here.
     assert!(
-        output.status.success(),
-        "rc.exe failed to compile the icon resource:\n{}",
-        String::from_utf8_lossy(&output.stdout).to_string()
-            + &String::from_utf8_lossy(&output.stderr)
+        out.join("icon.res").is_file(),
+        "rc.exe wrote no resource:\n{log}"
     );
 
     println!("cargo:rustc-link-arg={}", out.join("icon.res").display());
