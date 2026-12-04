@@ -46,7 +46,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 
 <https://github.com/ouyangjiahong26/mathtype-rs/releases>
 
-Windows 安装包按用户安装到 `%LOCALAPPDATA%\Programs\mathtype-rs`，不需要管理员权限，支持 `/SILENT` 与 `/VERYSILENT`。装完在开始菜单与桌面各有一个快捷方式，桌面项在安装向导的附加任务里默认勾选。它检测 Word、WPS 与 LibreOffice，只配置存在的宿主，检测结果写进 `%LOCALAPPDATA%\Programs\mathtype-rs\install-log.txt`。安装包还把编辑器绝对路径写进 `%APPDATA%\mathtype-rs\install.json`，Word 加载项从自身 DLL 目录找编辑器，LibreOffice 扩展按这份配置启动转换桥，加载项都不查 PATH。用户数据在 `%APPDATA%\mathtype-rs`，升级与卸载默认保留，交互卸载结束时询问是否删除，静默卸载直接保留。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载。
+Windows 安装包启动时选择完整模式或精简模式。完整模式提权装到 `%ProgramFiles%\mathtype-rs`，OLE 对象服务器用机器级注册，Word 可插入与双击编辑内嵌公式。精简模式按用户装到 `%LOCALAPPDATA%\Programs\mathtype-rs`，不需要管理员权限，不注册 OLE，Word 内嵌公式不可用，安装向导会说明原因。静默安装用 `/ALLUSERS` 选完整模式，`/CURRENTUSER` 选精简模式，两者都支持 `/SILENT` 与 `/VERYSILENT`。装完在开始菜单与桌面各有一个快捷方式，桌面项在安装向导的附加任务里默认勾选。它检测 Word、WPS 与 LibreOffice，只配置存在的宿主，检测结果写进安装目录的 `install-log.txt`。安装包还把编辑器绝对路径写进 `%APPDATA%\mathtype-rs\install.json`，Word 加载项从自身 DLL 目录找编辑器，LibreOffice 扩展按这份配置启动转换桥，加载项都不查 PATH。用户数据在 `%APPDATA%\mathtype-rs`，升级与卸载默认保留，交互卸载结束时询问是否删除，静默卸载直接保留。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载，用 `-Scope Machine` 安装的再加同一参数。
 
 Linux deb：
 

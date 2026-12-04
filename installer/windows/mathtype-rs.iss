@@ -4,7 +4,9 @@
 ;   StageDir   已暂存的发布树，包含四个组件与 install.ps1
 ;   OutputDir  安装包输出目录
 ;
-; 所有文件按用户安装到 %LOCALAPPDATA%\Programs\mathtype-rs，注册在 HKCU。
+; 两种安装模式，启动时由 Inno 的模式对话框选择，静默安装用 /ALLUSERS 或 /CURRENTUSER：
+;   完整模式  提权装到 Program Files，OLE 对象服务器用机器级注册，Word 可插入与双击编辑。
+;   精简模式  装到 %LOCALAPPDATA%\Programs\mathtype-rs，不注册 OLE，Word 内嵌公式不可用。
 ; 用户数据在 %APPDATA%\mathtype-rs，卸载默认保留，交互卸载结束时询问是否删除。
 ; 宿主检测与注册交给 install.ps1，安装包只负责落文件、建快捷方式与调用它。
 ; 开始菜单与桌面各建一个快捷方式，桌面项列在附加任务里并默认勾选。
@@ -26,10 +28,11 @@ AppVersion={#Version}
 AppVerName=mathtype-rs {#Version}
 AppPublisher=cislunarspace
 AppPublisherURL=https://github.com/ouyangjiahong26/mathtype-rs
-DefaultDirName={localappdata}\Programs\mathtype-rs
+DefaultDirName={autopf}\mathtype-rs
 DefaultGroupName=mathtype-rs
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog commandline
 OutputDir={#OutputDir}
 OutputBaseFilename=mathtype-rs-{#Version}-windows-x64-setup
 Compression=lzma2/max
@@ -60,6 +63,9 @@ Filename: "{app}\mathtype-rs.exe"; Description: "启动 mathtype-rs"; Flags: now
 Type: filesandordirs; Name: "{app}"
 
 [Code]
+var
+  LiteNoticeShown: Boolean;
+
 function RunPowerShell(Extra: String): Boolean;
 var
   Code: Integer;
@@ -80,22 +86,44 @@ begin
 end;
 
 procedure RunConfiguration;
+var
+  Scope: String;
 begin
   // 在文件复制阶段的 AfterInstall 里执行，RaiseException 会让 Inno 回滚并
   // 以非零退出。CurStepChanged(ssPostInstall) 里抛出的异常只记日志，安装仍会
-  // 报告成功。
-  if not RunPowerShell('') then
+  // 报告成功。完整模式注册机器级 OLE，精简模式只注册当前用户加载项。
+  if IsAdminInstallMode then
+    Scope := 'Machine'
+  else
+    Scope := 'Lite';
+  if not RunPowerShell('-Scope ' + Scope) then
     RaiseException('配置 Word、WPS 与 LibreOffice 加载项失败。安装日志见 ' +
       ExpandConstant('{app}\install-log.txt') + '。');
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpSelectDir) and (not IsAdminInstallMode) and (not LiteNoticeShown) then
+  begin
+    LiteNoticeShown := True;
+    SuppressibleMsgBox('精简模式只注册当前用户的加载项，不注册 OLE 对象服务器，' +
+      'Word 文档里的内嵌公式不能插入或双击编辑。需要完整功能请重新运行安装包并选择“为所有用户安装”。',
+      mbInformation, MB_OK, IDOK);
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: String;
+  Scope: String;
 begin
+  if IsAdminInstallMode then
+    Scope := 'Machine'
+  else
+    Scope := 'Lite';
   if CurUninstallStep = usUninstall then
   begin
-    if not RunPowerShell('-Uninstall') then
+    if not RunPowerShell('-Uninstall -Scope ' + Scope) then
       Log('清理加载项返回非零，继续卸载');
   end;
   if CurUninstallStep = usPostUninstall then
