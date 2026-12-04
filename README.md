@@ -46,7 +46,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 
 <https://github.com/ouyangjiahong26/mathtype-rs/releases>
 
-Windows 安装包按用户安装到 `%LOCALAPPDATA%\Programs\mathtype-rs`，不需要管理员权限，支持 `/SILENT` 与 `/VERYSILENT`。装完在开始菜单与桌面各有一个快捷方式，桌面项在安装向导的附加任务里默认勾选。它检测 Word、WPS 与 LibreOffice，只配置存在的宿主，检测结果写进 `%LOCALAPPDATA%\Programs\mathtype-rs\install-log.txt`。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载。
+Windows 安装包按用户安装到 `%LOCALAPPDATA%\Programs\mathtype-rs`，不需要管理员权限，支持 `/SILENT` 与 `/VERYSILENT`。装完在开始菜单与桌面各有一个快捷方式，桌面项在安装向导的附加任务里默认勾选。它检测 Word、WPS 与 LibreOffice，只配置存在的宿主，检测结果写进 `%LOCALAPPDATA%\Programs\mathtype-rs\install-log.txt`。用户数据在 `%APPDATA%\mathtype-rs`，升级与卸载默认保留，交互卸载结束时询问是否删除，静默卸载直接保留。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载。
 
 Linux deb：
 

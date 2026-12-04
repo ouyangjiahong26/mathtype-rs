@@ -31,8 +31,10 @@
 //! under the IDs of [`crate::shortcuts`]; `none` leaves an entry without a key.
 //!
 //! Every section and key is optional. A missing file means the defaults, and a file that cannot
-//! be parsed falls back to the defaults at the caller. The default location follows the XDG
-//! convention, beside the formula library: `$XDG_DATA_HOME/mathtype-rs/settings.txt`.
+//! be parsed falls back to the defaults at the caller. The default location is beside the
+//! formula library: `%APPDATA%\mathtype-rs\settings.txt` on Windows, and on other systems
+//! `$XDG_DATA_HOME/mathtype-rs/settings.txt`, falling back to
+//! `~/.local/share/mathtype-rs/settings.txt`.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
