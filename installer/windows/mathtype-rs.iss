@@ -39,7 +39,8 @@ WizardStyle=modern
 SetupLogging=yes
 
 [Files]
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; AfterInstall: RunConfiguration
+Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\install.ps1"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: RunConfiguration
 
 [Icons]
 Name: "{autoprograms}\mathtype-rs"; Filename: "{app}\mathtype-rs.exe"
