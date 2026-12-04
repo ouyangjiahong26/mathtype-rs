@@ -148,7 +148,7 @@ mathtype-rs 把 Word、WPS、LibreOffice 文档里的公式，变成人手能改
 
 | 位置 | 用的是 | 怎么接的 |
 | --- | --- | --- |
-| README 头部 | `assets/banner.svg` 与 `banner-dark.svg` | `<picture>` 按主题切换 |
+| README 头部 | `assets/banner.svg` 与 `banner-dark.svg`（1536 × 400，约 3.84:1） | `<picture>` 按主题切换 |
 | 编辑器窗口 | `assets/brand/png/icon-64.png` | `apps/mathtype/src/main.rs` 的 `viewport()` 解码成 `IconData` |
 | Windows 可执行文件 | `assets/brand/icon.ico` | `apps/mathtype/build.rs` 在 Windows 目标上调 `rc.exe` 嵌入资源 |
 | Windows 安装包 | 同上 | `installer/windows/mathtype-rs.iss` 的 `SetupIconFile`，卸载项读 exe 图标 |

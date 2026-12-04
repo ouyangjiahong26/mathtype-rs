@@ -492,18 +492,36 @@ const TYPESIZE_FONT_SIZES: usize = 5;
 /// other than MathType's 12 point default declares the sizes it drew: 7, 5, 18 and 12 points at a
 /// 12 point full size scale with it. Entries that are not font sizes stay as they are.
 pub fn default_preferences_at(full: f64) -> Preferences {
-    let mut preferences = default_preferences();
-    let base = preferences
+    preferences_at(&default_preferences(), full)
+}
+
+/// `preferences` with their font typesizes scaled to a `full` full size.
+///
+/// The ratios of the given table are kept, so a document's own typesizes, spacings and styles
+/// survive a change of full size. Entries that are not font sizes stay as they are. A table whose
+/// first typesize is not a usable point size, and a `full` that is not a usable size, leave the
+/// table unchanged.
+pub fn preferences_at(preferences: &Preferences, full: f64) -> Preferences {
+    let mut scaled = preferences.clone();
+    let Some(base) = preferences
         .sizes
         .first()
+        .filter(|dimension| dimension.unit == Unit::Points)
         .and_then(|dimension| dimension.value.parse::<f64>().ok())
-        .filter(|base| *base > 0.0)
-        .unwrap_or(12.0);
+        .filter(|base| base.is_finite() && *base > 0.0)
+    else {
+        return scaled;
+    };
+    // A table already at the requested size is handed back untouched, so loading and saving an
+    // object at its own size does not rewrite the entries it declares.
+    if (full - base).abs() <= f64::EPSILON {
+        return scaled;
+    }
     let ratio = full / base;
     if !ratio.is_finite() || ratio <= 0.0 {
-        return preferences;
+        return scaled;
     }
-    for dimension in preferences.sizes.iter_mut().take(TYPESIZE_FONT_SIZES) {
+    for dimension in scaled.sizes.iter_mut().take(TYPESIZE_FONT_SIZES) {
         if dimension.unit != Unit::Points {
             continue;
         }
@@ -511,7 +529,7 @@ pub fn default_preferences_at(full: f64) -> Preferences {
             dimension.value = short_number(value * ratio);
         }
     }
-    preferences
+    scaled
 }
 
 /// `value` rounded to a thousandth, without a trailing `.0` or trailing zeros.

@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
-  <img src="assets/banner.svg" alt="mathtype-rs">
+  <img src="assets/banner.svg" alt="mathtype-rs" width="100%">
 </picture>
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#许可)
@@ -46,7 +46,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 
 <https://github.com/ouyangjiahong26/mathtype-rs/releases>
 
-Windows 安装包按用户安装到 `%LOCALAPPDATA%\Programs\mathtype-rs`，不需要管理员权限，支持 `/SILENT` 与 `/VERYSILENT`。它检测 Word、WPS 与 LibreOffice，只配置存在的宿主，检测结果写进 `%LOCALAPPDATA%\Programs\mathtype-rs\install-log.txt`。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载。
+Windows 安装包按用户安装到 `%LOCALAPPDATA%\Programs\mathtype-rs`，不需要管理员权限，支持 `/SILENT` 与 `/VERYSILENT`。装完在开始菜单与桌面各有一个快捷方式，桌面项在安装向导的附加任务里默认勾选。它检测 Word、WPS 与 LibreOffice，只配置存在的宿主，检测结果写进 `%LOCALAPPDATA%\Programs\mathtype-rs\install-log.txt`。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载。
 
 Linux deb：
 
@@ -135,6 +135,7 @@ MATHTYPE_RS_FONT_DIR="/path/to/MathType/Fonts/TrueType" tools/fetch-fonts.sh
 - [docs/testing.md](docs/testing.md)：验证命令、外部依赖与 CI
 - [docs/tutorial/latex-to-docx.html](docs/tutorial/latex-to-docx.html)：LaTeX 到 docx 的四阶段教程
 - [docs/adr](docs/adr)：架构决策记录
+- [docs/templates](docs/templates)：文档、ADR、注释与提交信息的骨架
 - [GLOSSARY.md](GLOSSARY.md)：领域词汇，提到领域概念时以它为准
 - [AGENTS.md](AGENTS.md)：协作与写作约定
 

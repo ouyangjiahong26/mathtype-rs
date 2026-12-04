@@ -27,9 +27,6 @@ pub const HIMETRIC_PER_POINT: f64 = 2540.0 / 72.0;
 /// the picture up and cheap enough to build on every request.
 pub const DIB_SCALE: f64 = 4.0;
 
-/// Font size of an equation that was never laid out before, in points.
-pub const DEFAULT_SIZE_POINTS: f64 = 18.0;
-
 /// A laid-out equation packed as a device-independent bitmap.
 pub struct Presentation {
     /// The equation as it was laid out, in points.

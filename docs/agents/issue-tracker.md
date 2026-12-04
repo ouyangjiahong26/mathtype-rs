@@ -37,11 +37,33 @@ gh auth status
 
 评论、评审、打标签：`gh pr comment`、`gh pr review --approve|--request-changes`、`gh pr edit --add-label`。
 
-合并：`gh pr merge <编号> --squash --delete-branch`。仓库只允许 squash 合并，合并后自动删除源分支。
+合并：`gh pr merge <编号> --squash --delete-branch --subject "<提交标题>" --body-file <正文文件>`。提交标题按 `docs/templates/commit.md` 写，句末带 `(#编号)`。仓库只允许 squash 合并，合并后自动删除源分支。
+
+## bot 评审
+
+本仓库的 PR 由 `cislunarspace-bot` 评审。bot 在 robomp 的 GitHub 栈上运行，只读 diff 与周边代码，不运行测试、构建或脚本，测试与检查仍以 CI 的七个作业为准。
+
+触发条件：PR 的 `opened`、`reopened`、`ready_for_review`、`synchronize` 事件。草稿 PR 不评审，标为可评审或再推一次提交即可。PR 作者或维护者在评论里提到 `@cislunarspace-bot` 并写明“重新评审”或“复审”，也会排入一轮评审。
+
+评审正文固定为 `## 结论`、`## 改动`、`## 意见`、`## 未做`。`## 结论` 下第一行非空内容是判定句，只有两种形态。可合并时是 `可以合并。` 或 `可以合并，另有 N 条建议不影响合并。`。阻塞时是 `改掉下列各项后可合并。` 或 `改掉 N 条阻塞、M 条应改后可合并。`。行内意见以 `阻塞项：`、`应改项：`、`建议：` 开头。`阻塞项`、`应改项` 都会让评审为 `CHANGES_REQUESTED`，`建议` 不影响合并。没有阻塞项或应改项时 bot 提交 `APPROVED`。需要维护者决定时提交 `COMMENT`，此时不算批准。`## 未做` 固定说明 bot 没有运行测试、构建与脚本。
+
+`已收到 PR，正在安排 code review` 与 `已收到新提交` 是排队确认，不是评审结论。判定以带 `## 结论` 的评审或 GitHub 的评审状态为准。每次 push、关闭再打开或重新评审评论都会触发确认，频繁开关会产生多条确认与重复评审。正常推进时用一次 push 或一条重新评审评论即可。bot 读到旧 head 时可能在评论里报旧 commit，等带 `## 结论` 的评审出来再判断。
+
+评审任务按 PR 串行。同一 PR 的前一轮还在跑时，新的 push 只会排队。任务长时间停在 running 时，重启 `robomp-github` 栈或在 bot 的 dashboard 取消该任务，再推一次提交或写重新评审的评论。
+
+评审结论跟着最后一轮 diff 走。push 后旧的批准会因 ruleset 的 `dismiss_stale_reviews_on_push` 失效，需要重新评审。
 
 ## 分支规则
 
-`main` 的规则定义在 `.github/rulesets/main.json`，包括禁止删除与强制推送、要求线性历史、要求拉取请求、要求会话解决、要求七个状态检查：`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`。仓库公开后由管理员应用：
+`main` 的规则定义在 `.github/rulesets/main.json`，包括禁止删除与强制推送、要求线性历史、要求拉取请求、要求一个批准、要求会话解决、要求七个状态检查：`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`。提交作者没有关联 GitHub 用户时，规则还要求额外一个批准。线上规则集已经应用，修改文件后用 `PUT` 更新现有规则集，先读出 id：
+
+```sh
+id=$(gh api repos/ouyangjiahong26/mathtype-rs/rulesets --jq '.[] | select(.name=="main") | .id')
+gh api -X PUT "repos/ouyangjiahong26/mathtype-rs/rulesets/$id" \
+  --input .github/rulesets/main.json
+```
+
+规则集不存在时才用 `POST` 新建：
 
 ```sh
 gh api -X POST repos/ouyangjiahong26/mathtype-rs/rulesets \
@@ -77,7 +99,9 @@ gh pr checks <编号> --watch
 
 合并方式：`squash`。仓库设置关闭了 merge commit 与 rebase merge，合并后删除源分支，PR 分支落后时提示更新。
 
-`main` 的规则要求：至少一个拉取请求、线性历史、所有会话解决、七个状态检查通过、分支与 `main` 同步。规则应用后，检查未通过或存在未解决会话时平台拒绝合并。
+squash 默认用 PR 标题当提交标题，合并时必须用 `--subject` 指定按提交模板写的标题，并带 `--body` 或 `--body-file` 写正文，格式见 `docs/templates/commit.md` 的合并一节。
+
+`main` 的规则要求：至少一个拉取请求、一个批准、线性历史、所有会话解决、七个状态检查通过、分支与 `main` 同步。PR 作者不能自我批准，AI 写的 PR 由 `cislunarspace-bot` 或另一位协作者批准。提交作者没有关联 GitHub 用户时，还需要额外一个批准。规则应用后，检查未通过或存在未解决会话时平台拒绝合并。
 
 管理员不绕过规则。需要紧急修复时先改代码让检查通过，不用管理员权限强推 `main`。
 

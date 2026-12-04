@@ -1,7 +1,8 @@
-﻿# Windows 检查作业：编译并测试仅在 Windows 平台生效的 Word 加载项。
+﻿# Windows check job: build and test the add-in and the OLE object server, which only compile on
+# Windows.
 #
-# Windows PowerShell 5.1 重定向标准错误流时，原生命令输出的提示在 Stop 模式下会触发终止错误，
-# 因此不设 ErrorActionPreference 为 Stop，改为每次调用原生命令后显式检查退出码。
+# Windows PowerShell 5.1 turns a native command's stderr into a terminating error under Stop, so
+# this script leaves ErrorActionPreference alone and checks the exit code after every command.
 
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -12,4 +13,16 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 cargo test -p mathtype-word-addin --no-fail-fast
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}
+
+# The object server's code and tests only build on Windows, so the workspace tests on Linux cover
+# only its size rules.
+cargo clippy -p mathtype-ole-server --all-targets -- -D warnings
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}
+
+cargo test -p mathtype-ole-server --no-fail-fast
 exit $LASTEXITCODE

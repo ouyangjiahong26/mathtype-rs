@@ -59,8 +59,11 @@ pub struct Session {
 }
 
 impl Session {
-    /// Start the editor on `latex`.
-    pub fn start(latex: &str) -> Result<Self, String> {
+    /// Start the editor on `latex`, set at the object's full size in points.
+    ///
+    /// The size goes with the hand-off so the editor shows the equation the way the object and
+    /// the document do, rather than at whatever size the editor's own preset names.
+    pub fn start(latex: &str, size_points: f64) -> Result<Self, String> {
         let directory = trace::directory();
         create_dir_all(&directory)
             .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
@@ -78,10 +81,22 @@ impl Session {
         let stderr_path = directory.join(format!("equation-{}-{id}.stderr", std::process::id()));
         let stderr = std::fs::File::create(&stderr_path)
             .map_err(|error| format!("cannot create {}: {error}", stderr_path.display()))?;
-        let child = Command::new(&editor)
+        let mut command = Command::new(&editor);
+        command
             .arg("--edit")
             .arg(&path)
-            .stderr(stderr)
+            .arg("--size")
+            .arg(size_points.to_string())
+            .stderr(stderr);
+        // The server is started by a document host without a console, so a console-subsystem
+        // editor would get a window of its own. The bundled editor is graphical, and a
+        // configured one should behave the same, so neither gets a window.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+        }
+        let child = command
             .spawn()
             .map_err(|error| format!("cannot start {}: {error}", editor.display()))?;
         let session = Self {
@@ -257,7 +272,7 @@ mod tests {
         // SAFETY: the variable is set and cleared around the session. The other test that reads it
         // accepts either result, so setting it here cannot make that test fail.
         unsafe { std::env::set_var(EDITOR_VARIABLE, &editor) };
-        let started = Session::start("x");
+        let started = Session::start("x", 12.0);
         unsafe { std::env::remove_var(EDITOR_VARIABLE) };
         let mut session = started.expect("the stand-in editor starts");
 

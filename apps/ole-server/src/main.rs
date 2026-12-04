@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
 //! Out-of-process OLE embedded-object server: an equation that lives inside a document.
 //!
 //! A host document — Word, WPS 文字, or any other OLE container — starts this executable with
@@ -28,6 +30,8 @@ fn main() -> ExitCode {
 #[cfg(windows)]
 mod clsid;
 #[cfg(windows)]
+mod console;
+#[cfg(windows)]
 mod factory;
 #[cfg(windows)]
 mod fatal;
@@ -43,6 +47,9 @@ mod object;
 mod picture;
 #[cfg(windows)]
 mod server;
+// The size rules are plain data handling, so they are built and tested on every host even though
+// only the Windows object server uses them.
+mod size;
 #[cfg(windows)]
 mod storage;
 #[cfg(windows)]
@@ -73,10 +80,14 @@ fn main() -> ExitCode {
     // Before anything else: a fault in a COM call would otherwise end this process silently.
     fatal::install();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if arguments
+    let embedding = arguments
         .iter()
-        .any(|argument| is_embedding_switch(argument))
-    {
+        .any(|argument| is_embedding_switch(argument));
+    // The server may be started by a document host without a console, so make the standard
+    // streams valid before anything prints: attach to a parent console when there is one,
+    // otherwise point them at NUL.
+    console::attach_parent_console();
+    if embedding {
         trace::log(&format!("started with arguments {arguments:?}"));
         return match server::run() {
             Ok(()) => ExitCode::SUCCESS,
