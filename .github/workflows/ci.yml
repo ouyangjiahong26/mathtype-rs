@@ -196,6 +196,16 @@ jobs:
         with:
           pr_number: ${{ github.event.inputs.pr_number }}
           head_sha: ${{ github.event.inputs.head_sha }}
+      # cargo-semver-checks 默认按全部特性构建，mt-render 的 euclid-fonts 需要五个字体
+      # 文件。拉取请求没有密钥时动作跳过，其余不依赖字体的 crate 仍可检查。
+      - name: 准备内嵌字体
+        uses: ./.github/actions/prepare-fonts
+        with:
+          required: false
+          dest: crates/mt-render/assets/fonts/mathtype
+          fonts-a: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
+          fonts-b: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
+          fonts-c: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
       - uses: obi1kenobi/cargo-semver-checks-action@v2
         with:
           # 动作按各包在 crates.io 上的最近发布版本比对，14 个库 crate 当前都是 0.9.0，
