@@ -15,7 +15,7 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 
 ### 发布与 CI
 
-- Windows 安装包与三个可执行文件接入 Authenticode 签名，标签构建缺证书时失败，发布说明按实际签名状态生成（#134）
+- Windows 安装包与三个可执行文件接入 Authenticode 签名，配置证书时签名，仓库变量 `SIGN_WINDOWS=required` 时缺证书让标签构建失败，发布说明按实际签名状态生成（#134）
 
 ## v1.0.0
 

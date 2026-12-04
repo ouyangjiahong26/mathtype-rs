@@ -55,9 +55,9 @@ if (-not $version) {
 }
 
 # --- Authenticode signing ------------------------------------------------------
-# Tag builds must be signed. The PFX and its password arrive as repository secrets;
-# when either is missing a tag build fails before release-out is created. Other
-# builds skip signing, keep packaging, and record the reason in the signature report.
+# Sign when the PFX and its password are present. When MATHTYPE_RS_REQUIRE_SIGNING is
+# set, missing secrets fail before release-out is created. Other builds skip signing,
+# keep packaging, and record the reason in the signature report.
 $runnerTemp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $signatureDir = Join-Path $runnerTemp 'mathtype-rs-signatures'
 if (Test-Path -LiteralPath $signatureDir) {
