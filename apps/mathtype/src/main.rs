@@ -175,14 +175,10 @@ pub(crate) fn validate_scale(scale: f64) -> Result<f64, String> {
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // A shortcut starts the editor with no arguments and only opens the window. Every other
-    // start carries arguments: a command line, the --edit start a document host or the bridge
-    // makes, the --serve start a logon entry makes. The graphical subsystem did not attach a
-    // console, so take the parent's back before the first line is printed.
+    // The graphical subsystem attaches no console. Take the parent's back when there is one,
+    // and point the streams at NUL when there is not, before the first line is printed.
     #[cfg(windows)]
-    if !args.is_empty() {
-        console::attach_parent_console();
-    }
+    console::attach_parent_console();
     if args.first().map(String::as_str) == Some("--print-routes") {
         println!("{}", serve::routes_json());
         return Ok(());

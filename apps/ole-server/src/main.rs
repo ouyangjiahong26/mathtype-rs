@@ -83,12 +83,10 @@ fn main() -> ExitCode {
     let embedding = arguments
         .iter()
         .any(|argument| is_embedding_switch(argument));
-    // The document hosts start the server with no console of their own, so an embedded object
-    // needs no standard streams. The reporting command line does, and the graphical subsystem
-    // did not attach to it, so take it back before the first line is printed.
-    if !embedding {
-        console::attach_parent_console();
-    }
+    // The server may be started by a document host without a console, so make the standard
+    // streams valid before anything prints: attach to a parent console when there is one,
+    // otherwise point them at NUL.
+    console::attach_parent_console();
     if embedding {
         trace::log(&format!("started with arguments {arguments:?}"));
         return match server::run() {

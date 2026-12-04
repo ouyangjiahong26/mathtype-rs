@@ -32,6 +32,19 @@ pub fn attach_parent_console() {
             return;
         }
         if AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
+            // No console to attach to. Point the un-redirected streams at NUL so a later
+            // println! or eprintln! reports success instead of panicking on an invalid handle.
+            for (stream, redirected) in [
+                (STD_OUTPUT_HANDLE, stdout_redirected),
+                (STD_ERROR_HANDLE, stderr_redirected),
+            ] {
+                if redirected {
+                    continue;
+                }
+                if let Ok(null) = std::fs::OpenOptions::new().write(true).open("NUL") {
+                    let _ = SetStdHandle(stream, HANDLE(null.into_raw_handle()));
+                }
+            }
             return;
         }
         // Both streams share the console but keep separate handles, as they had before.
