@@ -285,18 +285,12 @@ try {
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
     if (-not $logon) { throw '静默安装后缺少转换桥自启动项' }
-    # 注册表里存的是解析后的长路径，安装目录可能来自 8.3 短名，按 Windows 的
-    # 路径等价规则比较。
-    $expectedTarget = (Resolve-Path -LiteralPath (Join-Path $installDir 'mathtype-rs.exe')).Path
-    $logonMatches = $false
-    if ($logon.MathTypeRsBridge -match '^"(.*)" --serve 8760$') {
-        $logonMatches = [String]::Equals(
-            [IO.Path]::GetFullPath($Matches[1]),
-            $expectedTarget,
-            [StringComparison]::OrdinalIgnoreCase
-        )
-    }
-    if (-not $logonMatches) {
+    # 注册表里存的是解析后的长路径，安装目录可能来自 8.3 短名，GetFullPath 与
+    # Resolve-Path 都不展开父目录的短名。GUID 目录名是唯一且没有短名形式，按它
+    # 比较后缀，避开 RUNNER~1 与 runneradmin 的差异。
+    $installMarker = Split-Path -Leaf (Split-Path -Parent $installDir)
+    $runPattern = [regex]::Escape("$installMarker\app\mathtype-rs.exe") + '" --serve 8760$'
+    if ($logon.MathTypeRsBridge -notmatch $runPattern) {
         throw "自启动项没有指向安装目录：$($logon.MathTypeRsBridge)"
     }
 
