@@ -9,8 +9,9 @@
 //! latex = x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
 //! ```
 //!
-//! The default location follows the XDG convention: `$XDG_DATA_HOME/mathtype-rs/library.txt`,
-//! falling back to `~/.local/share/mathtype-rs/library.txt`.
+//! The default location is `%APPDATA%\mathtype-rs\library.txt` on Windows and follows the XDG
+//! convention elsewhere: `$XDG_DATA_HOME/mathtype-rs/library.txt`, falling back to
+//! `~/.local/share/mathtype-rs/library.txt`.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -47,23 +48,92 @@ pub struct Library {
     pub path: PathBuf,
 }
 
-/// The library file inside `data_dir`, the XDG data home.
-pub fn path_under(data_dir: &Path) -> PathBuf {
-    data_dir.join("mathtype-rs").join("library.txt")
+/// The application's user data directory. Windows uses `%APPDATA%\mathtype-rs`; other
+/// systems use `$XDG_DATA_HOME/mathtype-rs` or `~/.local/share/mathtype-rs`.
+pub fn data_dir() -> Option<PathBuf> {
+    data_dir_from(
+        cfg!(windows),
+        std::env::var_os("APPDATA").map(PathBuf::from),
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
 }
 
-/// The default library location: `$XDG_DATA_HOME/mathtype-rs/library.txt`, or
-/// `~/.local/share/mathtype-rs/library.txt` when the variable is unset or relative.
+/// Resolve the data directory from the platform and the variables it reads. A relative
+/// variable names no usable directory and is ignored.
+fn data_dir_from(
+    windows: bool,
+    appdata: Option<PathBuf>,
+    xdg_data_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let base = if windows {
+        appdata.filter(|path| path.is_absolute())
+    } else {
+        xdg_data_home
+            .filter(|path| path.is_absolute())
+            .or_else(|| home.map(|home| home.join(".local").join("share")))
+    };
+    base.map(|base| base.join("mathtype-rs"))
+}
+
+/// The default library location: `library.txt` inside [`data_dir`]. With no data directory
+/// at all, the library stays beside the working directory.
 pub fn default_path() -> PathBuf {
-    let from_xdg = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute());
-    let data = from_xdg.or_else(|| {
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"))
-    });
-    // No home directory at all: keep the library beside the working directory.
-    data.map(|data| path_under(&data))
+    data_dir()
+        .map(|dir| dir.join("library.txt"))
         .unwrap_or_else(|| PathBuf::from("library.txt"))
+}
+
+/// The files the editor keeps in its user data directory.
+pub const USER_FILES: [&str; 5] = [
+    "library.txt",
+    "settings.txt",
+    "new-equation.ini",
+    "recent.txt",
+    "small-bar.txt",
+];
+
+/// Copy the files an older Windows build left beside the executable or in its working
+/// directory into `dest`. A file already in `dest` wins and a differing legacy copy is kept
+/// as `<name>.legacy`; identical content needs no backup, and a missing file is copied over.
+/// Returns the names written to `dest`.
+pub fn migrate_legacy_files(dest: &Path, sources: &[PathBuf]) -> Result<Vec<String>, String> {
+    std::fs::create_dir_all(dest).map_err(|error| format!("{}: {error}", dest.display()))?;
+    let mut written = Vec::new();
+    for name in USER_FILES {
+        let target = dest.join(name);
+        let source = sources
+            .iter()
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file() && path != &target);
+        if target.is_file() {
+            if let Some(source) = source {
+                if same_contents(&source, &target) {
+                    continue;
+                }
+                let backup = dest.join(format!("{name}.legacy"));
+                if !backup.exists() {
+                    std::fs::copy(&source, &backup)
+                        .map_err(|error| format!("{}: {error}", source.display()))?;
+                    written.push(format!("{name}.legacy"));
+                }
+            }
+        } else if let Some(source) = source {
+            std::fs::copy(&source, &target)
+                .map_err(|error| format!("{}: {error}", source.display()))?;
+            written.push(name.to_owned());
+        }
+    }
+    Ok(written)
+}
+
+/// Whether two files hold the same bytes. An unreadable file is treated as different.
+fn same_contents(left: &Path, right: &Path) -> bool {
+    match (std::fs::read(left), std::fs::read(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
 }
 
 impl Library {
@@ -269,6 +339,121 @@ mod tests {
                           name = Euler\n\
                           latex = e^{i\\pi} + 1 = 0\n";
 
+    fn migrate_scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("mathtype-rs-migrate-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        dir
+    }
+
+    #[test]
+    fn legacy_files_are_copied_into_the_data_directory() {
+        let base = migrate_scratch("copy");
+        let legacy = base.join("legacy");
+        let dest = base.join("data");
+        std::fs::create_dir_all(&legacy).expect("legacy directory");
+        std::fs::write(legacy.join("library.txt"), b"old library").expect("library");
+        std::fs::write(legacy.join("settings.txt"), b"old settings").expect("settings");
+
+        let written = migrate_legacy_files(&dest, &[legacy]).expect("migration");
+
+        assert_eq!(written, ["library.txt", "settings.txt"]);
+        assert_eq!(
+            std::fs::read(dest.join("library.txt")).expect("copied library"),
+            b"old library"
+        );
+        assert_eq!(
+            std::fs::read(dest.join("settings.txt")).expect("copied settings"),
+            b"old settings"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_new_file_wins_and_the_legacy_copy_is_backed_up() {
+        let base = migrate_scratch("conflict");
+        let legacy = base.join("legacy");
+        let dest = base.join("data");
+        std::fs::create_dir_all(&legacy).expect("legacy directory");
+        std::fs::create_dir_all(&dest).expect("data directory");
+        std::fs::write(legacy.join("library.txt"), b"old library").expect("old library");
+        std::fs::write(dest.join("library.txt"), b"new library").expect("new library");
+
+        let written = migrate_legacy_files(&dest, &[legacy]).expect("migration");
+
+        assert_eq!(written, ["library.txt.legacy"]);
+        assert_eq!(
+            std::fs::read(dest.join("library.txt")).expect("new file"),
+            b"new library"
+        );
+        assert_eq!(
+            std::fs::read(dest.join("library.txt.legacy")).expect("backup"),
+            b"old library"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn running_migration_again_leaves_no_backup() {
+        let base = migrate_scratch("twice");
+        let legacy = base.join("legacy");
+        let dest = base.join("data");
+        std::fs::create_dir_all(&legacy).expect("legacy directory");
+        std::fs::write(legacy.join("library.txt"), b"library").expect("library");
+
+        let first =
+            migrate_legacy_files(&dest, std::slice::from_ref(&legacy)).expect("first migration");
+        assert_eq!(first, ["library.txt"]);
+
+        let second = migrate_legacy_files(&dest, &[legacy]).expect("second migration");
+        assert!(
+            second.is_empty(),
+            "an unchanged legacy file must not be backed up again: {second:?}"
+        );
+        assert!(!dest.join("library.txt.legacy").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn windows_data_directory_is_under_appdata() {
+        let appdata = std::env::temp_dir().join("mathtype-rs-test-appdata");
+        let xdg = std::env::temp_dir().join("mathtype-rs-test-xdg");
+        let home = std::env::temp_dir().join("mathtype-rs-test-home");
+        assert_eq!(
+            data_dir_from(true, Some(appdata.clone()), Some(xdg), Some(home)),
+            Some(appdata.join("mathtype-rs"))
+        );
+        assert_eq!(
+            data_dir_from(true, Some(PathBuf::from("relative")), None, None),
+            None
+        );
+    }
+
+    #[test]
+    fn unix_data_directory_prefers_xdg_and_falls_back_to_home() {
+        let appdata = std::env::temp_dir().join("mathtype-rs-test-appdata");
+        let xdg = std::env::temp_dir().join("mathtype-rs-test-xdg");
+        let home = std::env::temp_dir().join("mathtype-rs-test-home");
+        assert_eq!(
+            data_dir_from(false, Some(appdata), Some(xdg.clone()), Some(home.clone())),
+            Some(xdg.join("mathtype-rs"))
+        );
+        assert_eq!(
+            data_dir_from(
+                false,
+                None,
+                Some(PathBuf::from("relative")),
+                Some(home.clone())
+            ),
+            Some(home.join(".local").join("share").join("mathtype-rs"))
+        );
+        assert_eq!(
+            data_dir_from(false, None, Some(PathBuf::from("relative")), None),
+            None
+        );
+    }
+
     #[test]
     fn entries_round_trip_through_the_file_format() {
         let entries = parse(SAMPLE).expect("the sample parses");
@@ -339,10 +524,10 @@ mod tests {
     }
 
     #[test]
-    fn the_library_lives_in_the_xdg_data_dir() {
+    fn the_library_file_is_named_library_txt() {
         assert_eq!(
-            path_under(Path::new("/data")),
-            Path::new("/data/mathtype-rs/library.txt")
+            default_path().file_name().and_then(|name| name.to_str()),
+            Some("library.txt")
         );
     }
 

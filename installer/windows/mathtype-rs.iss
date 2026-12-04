@@ -5,6 +5,7 @@
 ;   OutputDir  安装包输出目录
 ;
 ; 所有文件按用户安装到 %LOCALAPPDATA%\Programs\mathtype-rs，注册在 HKCU。
+; 用户数据在 %APPDATA%\mathtype-rs，卸载默认保留，交互卸载结束时询问是否删除。
 ; 宿主检测与注册交给 install.ps1，安装包只负责落文件、建快捷方式与调用它。
 ; 开始菜单与桌面各建一个快捷方式，桌面项列在附加任务里并默认勾选。
 
@@ -89,10 +90,23 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir: String;
 begin
   if CurUninstallStep = usUninstall then
   begin
     if not RunPowerShell('-Uninstall') then
       Log('清理加载项返回非零，继续卸载');
+  end;
+  if CurUninstallStep = usPostUninstall then
+  begin
+    DataDir := ExpandConstant('{userappdata}\mathtype-rs');
+    // 静默卸载不询问，直接保留用户数据。
+    if (not UninstallSilent) and DirExists(DataDir) then
+    begin
+      if SuppressibleMsgBox('是否同时删除用户数据（公式库、设置与最近文件）？' + #13#10 +
+          DataDir, mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+        DelTree(DataDir, True, True, True);
+    end;
   end;
 end;

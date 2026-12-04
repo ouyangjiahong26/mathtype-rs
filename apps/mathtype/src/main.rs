@@ -1687,6 +1687,42 @@ impl App {
         let metrics = FaceMetrics::load();
         let presets = mt_style_preset::builtins().to_vec();
         let mut startup_failures = Vec::new();
+        if cfg!(windows) {
+            let mut legacy_dirs = Vec::new();
+            if let Ok(cwd) = std::env::current_dir() {
+                legacy_dirs.push(cwd);
+            }
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(parent) = exe.parent() {
+                    legacy_dirs.push(parent.to_path_buf());
+                }
+            }
+            if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
+                .map(std::path::PathBuf::from)
+                .filter(|path| path.is_absolute())
+            {
+                legacy_dirs.push(xdg.join("mathtype-rs"));
+            }
+            if let Some(home) = std::env::var_os("HOME") {
+                legacy_dirs.push(
+                    std::path::PathBuf::from(home)
+                        .join(".local")
+                        .join("share")
+                        .join("mathtype-rs"),
+                );
+            }
+            if let Some(data) = library::data_dir() {
+                match library::migrate_legacy_files(&data, &legacy_dirs) {
+                    Ok(migrated) if !migrated.is_empty() => {
+                        eprintln!("已迁移旧的用户数据：{}", migrated.join("、"));
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        startup_failures.push(format!("旧的用户数据迁移失败：{error}"));
+                    }
+                }
+            }
+        }
         let settings_path = settings::default_path();
         let settings = settings::Settings::load(&settings_path).unwrap_or_else(|error| {
             startup_failures.push(format!("设置无法读取：{error}"));
