@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
 //! Out-of-process OLE embedded-object server: an equation that lives inside a document.
 //!
 //! A host document — Word, WPS 文字, or any other OLE container — starts this executable with
@@ -27,6 +29,8 @@ fn main() -> ExitCode {
 
 #[cfg(windows)]
 mod clsid;
+#[cfg(windows)]
+mod console;
 #[cfg(windows)]
 mod factory;
 #[cfg(windows)]
@@ -76,10 +80,16 @@ fn main() -> ExitCode {
     // Before anything else: a fault in a COM call would otherwise end this process silently.
     fatal::install();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if arguments
+    let embedding = arguments
         .iter()
-        .any(|argument| is_embedding_switch(argument))
-    {
+        .any(|argument| is_embedding_switch(argument));
+    // The document hosts start the server with no console of their own, so an embedded object
+    // needs no standard streams. The reporting command line does, and the graphical subsystem
+    // did not attach to it, so take it back before the first line is printed.
+    if !embedding {
+        console::attach_parent_console();
+    }
+    if embedding {
         trace::log(&format!("started with arguments {arguments:?}"));
         return match server::run() {
             Ok(()) => ExitCode::SUCCESS,

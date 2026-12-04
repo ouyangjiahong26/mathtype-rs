@@ -57,8 +57,20 @@ powershell -ExecutionPolicy Bypass -File apps\wps-addin\install.ps1
 
 - 确认桥在应答：点“服务”组的“检查转换服务”，或用浏览器打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。
 - 桥没在运行且自启动项指向正确时，重新登录会让它拉起，也可以手工运行 `mathtype-rs --serve 8760` 排查，命令不在 `PATH` 里时用完整路径。
-- 桥是控制台程序，登录后桌面上会保留它的控制台窗口，关闭该窗口即结束桥。自启动项记的是安装时的绝对路径，移动或改名安装目录后重新运行安装脚本。
+- 桥是后台进程，登录后桌面与任务栏都不出现窗口。停止它用下面“停止转换桥”一节的办法。自启动项记的是安装时的绝对路径，移动或改名安装目录后重新运行安装脚本。
 - 卸载脚本删除这条自启动项，其它程序的 Run 项不受影响。
+
+### 停止转换桥
+
+在 PowerShell 里结束命令行带 `--serve 8760` 的 `mathtype-rs.exe` 进程：
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='mathtype-rs.exe'" |
+    Where-Object { $_.CommandLine -match '--serve[ =]8760' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```
+
+Windows 安装包的卸载程序会先停桥再删除自启动项。`apps\wps-addin\uninstall.ps1` 只删除自启动项，运行中的桥用上面的命令结束。桥不在运行时不需要处理，下次登录由自启动项重新拉起。
 
 ## 验证
 
@@ -71,7 +83,7 @@ powershell -ExecutionPolicy Bypass -File apps\wps-addin\install.ps1
 5. 点“服务”组里的“检查转换服务”。弹窗第一行显示 `转换服务正常（http://127.0.0.1:8760）：ok`，第二行给出加载项版本时，加载项、桥都正常。版本由安装脚本写进加载项目录，与清单里的 `version` 一致。
 6. 注销并重新登录，不运行任何命令，第 5 步的检查仍然报告正常，说明自启动项生效。
 
-仓库自带 `apps\wps-addin\verify.ps1`，自动完成安装、文件与图标检查、自启动项检查、启动 WPS 等待健康探针、卸载。它需要 `-BridgeLog <路径>` 或环境变量 `MATHTYPE_BRIDGE_LOG` 指向转换服务的日志，不传 `-Version` 时按安装脚本的同一规则取工作区版本。检查内容包括两个安装目录中的 `images\`、每个按钮引用的图标文件、五个分组的名称与每组按钮数量、两个清单的 `version` 是否等于工作区版本、安装后的 `main.js` 是否写入该版本与 Windows 启动说明、安装后写入且卸载后删除的自启动项，以及加载项是否真的执行了健康探针。输出 `PASS` 即全部通过。运行前先构建 `mathtype-rs`。脚本不启动桥：先关掉登录自启动的桥，再带日志启动一个，把路径传给脚本。
+仓库自带 `apps\wps-addin\verify.ps1`，自动完成安装、文件与图标检查、自启动项检查、启动 WPS 等待健康探针、卸载。它需要 `-BridgeLog <路径>` 或环境变量 `MATHTYPE_BRIDGE_LOG` 指向转换服务的日志，不传 `-Version` 时按安装脚本的同一规则取工作区版本。检查内容包括两个安装目录中的 `images\`、每个按钮引用的图标文件、五个分组的名称与每组按钮数量、两个清单的 `version` 是否等于工作区版本、安装后的 `main.js` 是否写入该版本与 Windows 启动说明、安装后写入且卸载后删除的自启动项，以及加载项是否真的执行了健康探针。输出 `PASS` 即全部通过。运行前先构建 `mathtype-rs`。脚本不启动桥：先按“停止转换桥”一节停掉登录自启动的桥，再带日志启动一个，把路径传给脚本。
 
   ```powershell
   mathtype-rs --serve 8760 2>&1 | Tee-Object -FilePath bridge.log
@@ -111,7 +123,7 @@ powershell -ExecutionPolicy Bypass -File apps\wps-addin\uninstall.ps1
 详细信息：网络错误
 ```
 
-桥没有在监听这个地址。先按“查询”一行看自启动项在不在、值指向哪个可执行文件。没有或路径过期时重新运行安装脚本，或手工运行 `mathtype-rs --serve 8760`。也可以用浏览器打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。桥随进程退出而结束，关闭它的控制台窗口也会结束它，下次登录由自启动项重新拉起。
+桥没有在监听这个地址。先按“查询”一行看自启动项在不在、值指向哪个可执行文件。没有或路径过期时重新运行安装脚本，或手工运行 `mathtype-rs --serve 8760`。也可以用浏览器打开 <http://127.0.0.1:8760/health>，返回 `ok` 即桥可达。桥随进程退出而结束，按“转换桥怎么起来”一节的“停止转换桥”结束进程后，下次登录由自启动项重新拉起。
 
 ### 提示“文档已切换”或“公式未插入”
 

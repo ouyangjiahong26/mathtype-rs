@@ -81,12 +81,22 @@ impl Session {
         let stderr_path = directory.join(format!("equation-{}-{id}.stderr", std::process::id()));
         let stderr = std::fs::File::create(&stderr_path)
             .map_err(|error| format!("cannot create {}: {error}", stderr_path.display()))?;
-        let child = Command::new(&editor)
+        let mut command = Command::new(&editor);
+        command
             .arg("--edit")
             .arg(&path)
             .arg("--size")
             .arg(size_points.to_string())
-            .stderr(stderr)
+            .stderr(stderr);
+        // The server is started by a document host without a console, so a console-subsystem
+        // editor would get a window of its own. The bundled editor is graphical, and a
+        // configured one should behave the same, so neither gets a window.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+        }
+        let child = command
             .spawn()
             .map_err(|error| format!("cannot start {}: {error}", editor.display()))?;
         let session = Self {

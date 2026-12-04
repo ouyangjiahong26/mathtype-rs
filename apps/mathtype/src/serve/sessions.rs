@@ -264,10 +264,9 @@ fn run_configured_editor(
     editor: &std::ffi::OsStr,
     equation: &std::path::PathBuf,
 ) -> Result<std::process::Child, String> {
-    std::process::Command::new(editor)
-        .arg(equation)
-        .spawn()
-        .map_err(|error| error.to_string())
+    let mut command = std::process::Command::new(editor);
+    command.arg(equation);
+    spawn_without_console(&mut command).map_err(|error| error.to_string())
 }
 
 /// Start this same binary in editor mode on the equation file.
@@ -283,11 +282,9 @@ fn run_builtin_editor(equation: &std::path::PathBuf) -> Result<std::process::Chi
     }
     let mut last = String::new();
     for program in &programs {
-        match std::process::Command::new(program)
-            .arg("--edit")
-            .arg(equation)
-            .spawn()
-        {
+        let mut command = std::process::Command::new(program);
+        command.arg("--edit").arg(equation);
+        match spawn_without_console(&mut command) {
             Ok(editor) => return Ok(editor),
             Err(error) => {
                 last = format!("{}: {}", program.display(), error);
@@ -295,6 +292,22 @@ fn run_builtin_editor(equation: &std::path::PathBuf) -> Result<std::process::Chi
         }
     }
     Err(last)
+}
+
+/// Start a command with no console window of its own.
+///
+/// A bridge started from Explorer or by a document has no console, so Windows would give a
+/// console-subsystem editor a new window. The bundled editor is a graphical program, and a
+/// configured one should behave the same, so neither gets a window.
+fn spawn_without_console(
+    command: &mut std::process::Command,
+) -> std::io::Result<std::process::Child> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+    }
+    command.spawn()
 }
 
 #[cfg(test)]
