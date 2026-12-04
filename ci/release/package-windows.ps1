@@ -262,6 +262,30 @@ try {
         if (-not (Test-Path -LiteralPath $path)) { throw "安装目录缺少 $relative" }
     }
 
+    # 功能区图标由加载项的 install.ps1 从共用 PNG 存成 32 位 BMP。Word 只按 alpha 通道
+    # 混合，不认透明色键，透明像素一旦被写成品红实心，整个图标就是一块色块。
+    $iconDir = Join-Path $installDir 'images'
+    $icons = @(Get-ChildItem -LiteralPath $iconDir -Filter '*.bmp' -File)
+    if ($icons.Count -ne 19) { throw "安装目录的图标数量为 $($icons.Count)，预期 19" }
+    foreach ($icon in $icons) {
+        $bytes = [IO.File]::ReadAllBytes($icon.FullName)
+        $bpp = [BitConverter]::ToInt16($bytes, 28)
+        $compression = [BitConverter]::ToInt32($bytes, 30)
+        if ($bpp -ne 32 -or $compression -ne 0) {
+            throw "$($icon.Name) 的位深为 $bpp、压缩为 $compression，预期 32 位未压缩"
+        }
+        $pixels = [BitConverter]::ToInt32($bytes, 10)
+        $transparent = 0
+        for ($offset = $pixels; $offset + 3 -lt $bytes.Length; $offset += 4) {
+            $alpha = $bytes[$offset + 3]
+            if ($alpha -eq 0) { $transparent++ }
+            elseif ($alpha -eq 255 -and $bytes[$offset] -eq 255 -and $bytes[$offset + 1] -eq 0 -and $bytes[$offset + 2] -eq 255) {
+                throw "$($icon.Name) 在偏移 $offset 处有不透明的品红像素"
+            }
+        }
+        if ($transparent -eq 0) { throw "$($icon.Name) 没有透明像素" }
+    }
+
     $installed = Join-Path $installDir 'mathtype-rs.exe'
     $actual = (& $installed --version | Out-String).Trim()
     if ($actual -ne $expected) { throw "安装后的可执行文件 --version 输出为 '$actual'，预期 '$expected'" }
