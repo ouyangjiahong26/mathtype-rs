@@ -89,13 +89,14 @@ gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
 
 `split` 的第三段可能不满 44700 B，生成的段名与上述命令一致时共三个文件。切分成其他段数时，同步修改复合动作与脚本里的拼接参数。
 
-`build-linux` 与 `build-windows` 调用本地复合动作 `.github/actions/prepare-fonts`（底层执行 `ci/prepare-fonts.sh`，本地测试也可传入单变量 `FONTS_B64`）还原并核验字体：
+`build-linux`、`build-windows` 与 `test` 调用本地复合动作 `.github/actions/prepare-fonts`（底层执行 `ci/prepare-fonts.sh`，本地测试也可传入单变量 `FONTS_B64`）还原并核验字体：
 
-- 每次运行先清空 `crates/mt-render/assets/fonts/mathtype/`，防止残留文件触发不完整的特性构建。
-- 三段密钥均未配置或均为空（例如外部复刻仓库发起的拉取请求）时，打印提示并以退出码 0 放行，打包脚本按无内嵌字体方式构建，拉取请求检查正常通过。
+- 每次运行先删掉目标目录（默认 `crates/mt-render/assets/fonts/mathtype/`）里的五个 `.ttf`，保留 `NOTICE` 等已入库文件，防止残留字体触发不完整的特性构建。
+- 三段密钥均未配置或均为空（例如外部复刻仓库发起的拉取请求）时，打印提示并以退出码 0 放行，打包脚本按无内嵌字体方式构建，拉取请求检查正常通过。标签发布给动作传 `required: true`，缺失密钥直接失败，不会产出无内嵌字体的发布包。
+- `test` 作业通过动作的 `dest` 输入把同一批文件写到仓库根的 `assets/fonts/mathtype/`，`mt-render` 读取该目录的五个 Euclid 字母面断言在 CI 生效。`Symbol`、`Fences` 断言走 `FaceMetrics::load()`，需要 `MATHTYPE_RS_FONT_DIR` 与密钥包里没有的 `symbol.ttf`、`fences.ttf`，在 CI 里仍按缺字体跳过。
 - 任一段密钥非空时，脚本按 `A`、`B`、`C` 顺序拼接，在隔离临时目录完成 Base64 格式校验与解码、ZIP 头魔数（`504b0304`）及归档完整性核验、解压，核对五个小写命名的 `.ttf` 普通文件直接位于压缩包顶层、每个文件大小不低于 64 B、文件头符合 TrueType 或 OpenType `sfnt` 魔数，全部通过后写入目标目录并输出文件大小与 SHA256 前缀。任一校验不通过（含分段残缺或压缩包嵌套子目录）立即报错退出，避免静默漏编。
 
-`ci/release/package-linux.sh` 与 `ci/release/package-windows.ps1` 在目标目录下检测到任意 Euclid 字体文件时，再次核对全部五个文件齐全且非空，随后传入 `--features euclid-fonts` 构建。
+`ci/release/package-linux.sh` 与 `ci/release/package-windows.ps1` 在目标目录下检测到任意 Euclid 字体文件时，再次核对全部五个文件齐全且非空，随后传入 `--features euclid-fonts` 构建，并用 `mathtype-rs --font-report` 逐个断言五个字母面既来自可执行文件内嵌（`source: embedded in the executable`），又是 MathType 使用的字面（`status: the face MathType draws this slot with`），任一面不符时打包失败。
 
 ## 发布
 

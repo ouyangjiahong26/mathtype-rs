@@ -20,6 +20,14 @@ inputs:
     description: 完整的字体 ZIP Base64 字符串（供本地单变量调试兼容）
     required: false
     default: ""
+  required:
+    description: 设为 true 时，字体密钥为空直接失败，用于标签发布
+    required: false
+    default: "false"
+  dest:
+    description: 字体输出目录，相对路径按仓库根解析，默认为 crates/mt-render/assets/fonts/mathtype
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -31,4 +39,6 @@ runs:
         FONTS_B: ${{ inputs.fonts-b }}
         FONTS_C: ${{ inputs.fonts-c }}
         FONTS_B64: ${{ inputs.fonts-b64 }}
+        FONTS_DEST_DIR: ${{ inputs.dest }}
+        REQUIRE_FONTS: ${{ inputs.required == 'true' && '1' || '0' }}
       run: bash ci/prepare-fonts.sh
