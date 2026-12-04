@@ -279,6 +279,8 @@ jobs:
       !cancelled() &&
       (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped')
     runs-on: windows-latest
+    outputs:
+      signed: ${{ steps.package.outputs.signed }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -314,7 +316,16 @@ jobs:
           if (-not (Test-Path -LiteralPath $iscc)) {
             choco install innosetup --no-progress -y
           }
-      - run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/release/package-windows.ps1
+      # 签名密钥只传给标签构建，有密钥就签名，没有就跳过。仓库变量
+      # SIGN_WINDOWS=required 时，标签构建缺密钥会让脚本在创建 release-out 前失败。
+      - name: 打包并签名
+        id: package
+        env:
+          MATHTYPE_RS_SIGN_PFX_B64: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MATHTYPE_RS_SIGN_PFX_B64 || '' }}
+          MATHTYPE_RS_SIGN_PFX_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MATHTYPE_RS_SIGN_PFX_PASSWORD || '' }}
+          MATHTYPE_RS_REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGN_WINDOWS == 'required' && 'true' || 'false' }}
+          MATHTYPE_RS_SIGN_TIMESTAMP_URL: ${{ vars.MATHTYPE_RS_SIGN_TIMESTAMP_URL }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/release/package-windows.ps1
       - name: 保存缓存前清理工作区包产物
         if: steps.cargo-cache.outputs.target-cache-hit != 'true'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/clean-workspace-target.ps1
@@ -326,6 +337,14 @@ jobs:
             release-out/*.zip
             release-out/*-setup.exe
           if-no-files-found: error
+          overwrite: true
+      - name: 上传签名报告
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-signatures
+          path: ${{ runner.temp }}/mathtype-rs-signatures
+          if-no-files-found: warn
           overwrite: true
 
   # workflow_dispatch 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查。
@@ -387,10 +406,17 @@ jobs:
           fetch-depth: 0
       - name: 清理发布输出目录
         run: rm -rf release-out
+      # 只下载两个平台的产物。签名报告是单独构件，留在工作流附件里，不进入
+      # release-out，publish.sh 的产物集合仍只有四个发布文件。
       - uses: actions/download-artifact@v8
         with:
+          name: linux
           path: release-out
-          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: release-out
       - run: bash ci/release/publish.sh
         env:
           GH_TOKEN: ${{ github.token }}
+          MATHTYPE_RS_SIGNED: ${{ needs.build-windows.outputs.signed }}
