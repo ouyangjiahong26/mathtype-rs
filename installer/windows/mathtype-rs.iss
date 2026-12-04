@@ -1,0 +1,90 @@
+; mathtype-rs 的 Windows 安装包。由 ci/release/package-windows.ps1 用 ISCC 编译，
+; 三个 define 由命令行传入：
+;   Version    工作区版本，例如 0.8.0
+;   StageDir   已暂存的发布树，包含四个组件与 install.ps1
+;   OutputDir  安装包输出目录
+;
+; 所有文件按用户安装到 %LOCALAPPDATA%\Programs\mathtype-rs，注册在 HKCU。
+; 宿主检测与注册交给 install.ps1，安装包只负责落文件与调用它。
+
+#ifndef Version
+  #define Version "0.0.0"
+#endif
+#ifndef StageDir
+  #define StageDir "..\..\release-out\windows-stage"
+#endif
+#ifndef OutputDir
+  #define OutputDir "..\..\release-out"
+#endif
+
+[Setup]
+AppId={{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}
+AppName=mathtype-rs
+AppVersion={#Version}
+AppVerName=mathtype-rs {#Version}
+AppPublisher=cislunarspace
+AppPublisherURL=https://github.com/ouyangjiahong26/mathtype-rs
+DefaultDirName={localappdata}\Programs\mathtype-rs
+DefaultGroupName=mathtype-rs
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+OutputDir={#OutputDir}
+OutputBaseFilename=mathtype-rs-{#Version}-windows-x64-setup
+Compression=lzma2/max
+SolidCompression=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+UninstallDisplayIcon={app}\mathtype-rs.exe
+WizardStyle=modern
+SetupLogging=yes
+
+[Files]
+Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\mathtype-rs"; Filename: "{app}\mathtype-rs.exe"
+
+[Run]
+Filename: "{app}\mathtype-rs.exe"; Description: "启动 mathtype-rs"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}"
+
+[Code]
+function RunPowerShell(Extra: String): Boolean;
+var
+  Code: Integer;
+  Args: String;
+begin
+  Args := '-NoProfile -ExecutionPolicy Bypass -File "' +
+    ExpandConstant('{app}\install.ps1') + '"';
+  if Extra <> '' then
+    Args := Args + ' ' + Extra;
+  Code := -1;
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      Args, '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  begin
+    Result := False;
+    exit;
+  end;
+  Result := Code = 0;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if not RunPowerShell('') then
+      RaiseException('配置 Word、WPS 与 LibreOffice 加载项失败。安装日志见 ' +
+        ExpandConstant('{app}\install-log.txt') + '。');
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    if not RunPowerShell('-Uninstall') then
+      Log('清理加载项返回非零，继续卸载');
+  end;
+end;

@@ -48,10 +48,10 @@ LINK_NAME="${ADDIN_NAME}_"
 # checkout has it under target/release. Try the package layout first, then the
 # checkout, so the same script works in both.
 if [ -z "$BINARY" ]; then
-  for candidate in "$REPO_ROOT/mathtype-rs" "$REPO_ROOT/target/release/mathtype-rs"; do
+  for candidate in "$REPO_ROOT/mathtype-rs" "$REPO_ROOT/target/release/mathtype-rs" /usr/bin/mathtype-rs; do
     if [ -x "$candidate" ]; then BINARY=$candidate; break; fi
   done
-  [ -n "$BINARY" ] || { echo "mathtype-rs binary not found: looked for $REPO_ROOT/mathtype-rs and $REPO_ROOT/target/release/mathtype-rs. Pass --binary PATH." >&2; exit 1; }
+  [ -n "$BINARY" ] || { echo "mathtype-rs binary not found: looked for $REPO_ROOT/mathtype-rs, $REPO_ROOT/target/release/mathtype-rs and /usr/bin/mathtype-rs. Pass --binary PATH." >&2; exit 1; }
 fi
 [ -x "$BINARY" ] || { echo "mathtype-rs binary not found or not executable: $BINARY" >&2
                        echo "build it first with: cargo build -p mathtype-rs --release" >&2; exit 1; }

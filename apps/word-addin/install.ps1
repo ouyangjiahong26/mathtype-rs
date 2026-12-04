@@ -12,11 +12,24 @@
 
 .PARAMETER Configuration
     Which build of the add-in to register; release by default.
+
+.PARAMETER Library
+    Path to the built add-in DLL. Release packages name it mathtype-rs-word-addin.dll,
+    a checkout names it target\<Configuration>\mathtype_word_addin.dll. When omitted,
+    the package layout is tried first, then the checkout layout.
+
+.PARAMETER ImagesSource
+    Directory holding the shared ribbon PNGs. Defaults to the apps/wps-addin/images
+    directory of the same layout.
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('debug', 'release')]
-    [string] $Configuration = 'release'
+    [string] $Configuration = 'release',
+
+    [string] $Library = '',
+
+    [string] $ImagesSource = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,10 +37,27 @@ $ErrorActionPreference = 'Stop'
 $progId = 'MathTypeRs.Addin'
 $classId = '{8F6C2B41-5A7D-4E93-B0C1-2D4E6F8A9B3C}'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$library = Join-Path $root "target\$Configuration\mathtype_word_addin.dll"
 
-if (-not (Test-Path -LiteralPath $library)) {
-    throw "the add-in has not been built: $library"
+if (-not $Library) {
+    foreach ($candidate in @(
+            (Join-Path $root 'mathtype-rs-word-addin.dll'),
+            (Join-Path $root "target\$Configuration\mathtype_word_addin.dll"))) {
+        if (Test-Path -LiteralPath $candidate) { $Library = $candidate; break }
+    }
+}
+if (-not $Library) {
+    throw "the add-in has not been built: looked for $root\mathtype-rs-word-addin.dll and $root\target\$Configuration\mathtype_word_addin.dll"
+}
+if (-not (Test-Path -LiteralPath $Library)) {
+    throw "the add-in has not been built: $Library"
+}
+$library = (Resolve-Path -LiteralPath $Library).Path
+
+if (-not $ImagesSource) {
+    $ImagesSource = Join-Path $root 'apps\wps-addin\images'
+}
+if (-not (Test-Path -LiteralPath $ImagesSource)) {
+    throw "the ribbon images are missing: $ImagesSource"
 }
 
 # The ProgID, and the class id it stands for.
@@ -75,7 +105,7 @@ if (Test-Path -LiteralPath $resiliency) {
 # transparent pixels painted magenta, the colour key Office treats as transparent. The add-in
 # loads them from there (src/icons.rs).
 Add-Type -AssemblyName System.Drawing
-$sourceDirectory = Join-Path $root 'apps\wps-addin\images'
+$sourceDirectory = $ImagesSource
 $images = Join-Path (Split-Path -Parent $library) 'images'
 New-Item -Path $images -Force | Out-Null
 foreach ($png in Get-ChildItem -LiteralPath $sourceDirectory -Filter '*.png' -File) {

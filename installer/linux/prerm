@@ -1,0 +1,9 @@
+#!/bin/sh
+# 移除前停用全局启用的用户单元。用户自己启用的同名单元由用户自己管理。
+set -e
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl --global disable mathtype-rs-bridge.service >/dev/null 2>&1 || true
+fi
+
+exit 0

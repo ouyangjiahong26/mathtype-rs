@@ -2,6 +2,8 @@
 
 本文面向在 Windows 上使用 Word 的用户，说明如何安装、验证、卸载 `apps/word-addin` 提供的加载项。WPS 加载项的安装方式见 [wps-addin-install.md](wps-addin-install.md)，Linux 宿主见 [wps-addin-linux-install.md](wps-addin-linux-install.md)。
 
+发布安装包会按用户完成下面的注册步骤。本文的手工步骤用于从源码检出安装与验证。
+
 加载项本身是 Word 的 COM 加载项，插入、编辑、复制、转换都在加载项进程内完成，编号经 `mathtype-rs number` 命令行完成。文档里的公式以嵌入对象落盘，双击激活由 `apps/ole-server` 提供。转换桥只用于“检查转换服务”报告状态，Word 的公式命令不依赖它。
 
 ## 前提

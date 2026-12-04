@@ -1,0 +1,10 @@
+[Unit]
+Description=mathtype-rs 转换桥（127.0.0.1:8760）
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/mathtype-rs --serve 8760
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

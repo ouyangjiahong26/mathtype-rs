@@ -1,0 +1,10 @@
+#!/bin/sh
+# 启用 deb 自带的 systemd 用户单元。容器与未运行 systemd 的主机上跳过，
+# 安装过程不因为这个可选步骤失败。
+set -e
+
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl --global enable mathtype-rs-bridge.service >/dev/null 2>&1 || true
+fi
+
+exit 0

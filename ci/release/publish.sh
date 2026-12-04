@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 标签发布收尾与受控回滚：收集两个平台的包，生成 SHA256SUMS 与 Release 说明，
-# 用 gh 创建或幂等更新 GitHub Release 并同步三个附件。
+# 标签发布收尾与受控回滚：收集两个平台的四个产物，生成 SHA256SUMS 与 Release 说明，
+# 用 gh 创建或幂等更新 GitHub Release 并同步五个附件。
 #
 # 首次创建时单条命令原子化上传全部附件，避免先创建空 Release 再补传。
 # Release 已存在时覆盖同名附件、清理多余旧附件、更新发布标题及说明正文。
@@ -109,36 +109,52 @@ rm -rf "$OUT/linux-stage" "$OUT/windows-stage"
 
 shopt -s nullglob
 linux_archives=( "$OUT"/*-linux-amd64.tar.gz )
+debs=( "$OUT"/*_amd64.deb )
 windows_archives=( "$OUT"/*-windows-x64.zip )
+setups=( "$OUT"/*-windows-x64-setup.exe )
 all_entries=( "$OUT"/* )
 shopt -u nullglob
 
 if [ "${#linux_archives[@]}" -ne 1 ]; then
     fail "预期 1 个 Linux 压缩包，实际 ${#linux_archives[@]} 个"
 fi
+if [ "${#debs[@]}" -ne 1 ]; then
+    fail "预期 1 个 Debian 包，实际 ${#debs[@]} 个"
+fi
 if [ "${#windows_archives[@]}" -ne 1 ]; then
     fail "预期 1 个 Windows 压缩包，实际 ${#windows_archives[@]} 个"
 fi
+if [ "${#setups[@]}" -ne 1 ]; then
+    fail "预期 1 个 Windows 安装包，实际 ${#setups[@]} 个"
+fi
 
 LINUX_NAME="mathtype-rs-$VERSION-linux-amd64.tar.gz"
+DEB_NAME="mathtype-rs_${VERSION}_amd64.deb"
 WINDOWS_NAME="mathtype-rs-$VERSION-windows-x64.zip"
+SETUP_NAME="mathtype-rs-$VERSION-windows-x64-setup.exe"
 [ "$(basename "${linux_archives[0]}")" = "$LINUX_NAME" ] ||
     fail "Linux 压缩包名与标签版本不一致：$(basename "${linux_archives[0]}")"
+[ "$(basename "${debs[0]}")" = "$DEB_NAME" ] ||
+    fail "Debian 包名与标签版本不一致：$(basename "${debs[0]}")"
 [ "$(basename "${windows_archives[0]}")" = "$WINDOWS_NAME" ] ||
     fail "Windows 压缩包名与标签版本不一致：$(basename "${windows_archives[0]}")"
+[ "$(basename "${setups[0]}")" = "$SETUP_NAME" ] ||
+    fail "Windows 安装包名与标签版本不一致：$(basename "${setups[0]}")"
 [ -s "$OUT/$LINUX_NAME" ] || fail "Linux 压缩包为空文件：$OUT/$LINUX_NAME"
+[ -s "$OUT/$DEB_NAME" ] || fail "Debian 包为空文件：$OUT/$DEB_NAME"
 [ -s "$OUT/$WINDOWS_NAME" ] || fail "Windows 压缩包为空文件：$OUT/$WINDOWS_NAME"
+[ -s "$OUT/$SETUP_NAME" ] || fail "Windows 安装包为空文件：$OUT/$SETUP_NAME"
 
 for entry in "${all_entries[@]}"; do
     base="$(basename "$entry")"
-    if [ "$base" != "$LINUX_NAME" ] && [ "$base" != "$WINDOWS_NAME" ]; then
+    if [ "$base" != "$LINUX_NAME" ] && [ "$base" != "$DEB_NAME" ] &&        [ "$base" != "$WINDOWS_NAME" ] && [ "$base" != "$SETUP_NAME" ]; then
         fail "产物目录 $OUT 含预期之外的残留文件或目录：$base"
     fi
 done
 
 (
     cd "$OUT"
-    sha256sum "$LINUX_NAME" "$WINDOWS_NAME" > SHA256SUMS
+    sha256sum "$LINUX_NAME" "$DEB_NAME" "$WINDOWS_NAME" "$SETUP_NAME" > SHA256SUMS
     sha256sum --check --quiet SHA256SUMS
 )
 
@@ -153,6 +169,11 @@ fi
     printf '## 安装\n\n'
     printf 'Linux amd64：\n\n'
     printf '```bash\n'
+    printf 'sudo apt install ./%s\n' "$DEB_NAME"
+    printf 'mathtype-rs-install-addons\n'
+    printf '```\n\n'
+    printf '也可以解压 tar 包直接运行：\n\n'
+    printf '```bash\n'
     printf 'tar -xzf %s\n' "$LINUX_NAME"
     printf 'mkdir -p ~/.local/bin\n'
     printf 'mv mathtype-rs ~/.local/bin/\n'
@@ -160,12 +181,16 @@ fi
     printf 'mathtype-rs --version\n'
     printf '```\n\n'
     printf 'Linux 包在 Debian 12 上构建，需要 glibc 2.35 或更高，Ubuntu 22.04、Debian 12 及更新版本满足。\n\n'
-    printf 'Windows x64：\n\n'
+    printf 'Windows x64 安装包：\n\n'
     printf '```powershell\n'
-    printf 'Expand-Archive %s -DestinationPath $env:LOCALAPPDATA\\mathtype-rs\n' "$WINDOWS_NAME"
-    printf '$env:PATH = "$env:LOCALAPPDATA\\mathtype-rs;$env:PATH"\n'
-    printf 'mathtype-rs.exe --version\n'
+    printf '.\\%s /SILENT\n' "$SETUP_NAME"
     printf '```\n\n'
+    printf '免安装包解压后运行 install.ps1 配置加载项：\n\n'
+    printf '```powershell\n'
+    printf 'Expand-Archive %s -DestinationPath $env:LOCALAPPDATA\\Programs\\mathtype-rs\n' "$WINDOWS_NAME"
+    printf 'powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\\Programs\\mathtype-rs\\install.ps1\n'
+    printf '```\n\n'
+    printf '安装包尚未代码签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。\n\n'
     printf '用 SHA256SUMS 校验下载：\n\n'
     printf '```bash\n'
     printf 'sha256sum --check SHA256SUMS\n'
@@ -174,7 +199,7 @@ fi
 
 if [ "$DRY_RUN" = "1" ]; then
     echo "RELEASE_DRY_RUN=1，未创建 Release。生成的文件："
-    ls -l "$OUT/SHA256SUMS" "$OUT/release-notes.md" "$OUT/$LINUX_NAME" "$OUT/$WINDOWS_NAME"
+    ls -l "$OUT/SHA256SUMS" "$OUT/release-notes.md" "$OUT/$LINUX_NAME" "$OUT/$DEB_NAME" "$OUT/$WINDOWS_NAME" "$OUT/$SETUP_NAME"
     exit 0
 fi
 
@@ -185,7 +210,7 @@ set -e
 
 if [ "$VIEW_RC" -eq 0 ]; then
     "$GH_BIN" release upload "$TAG" --repo "$REPO" --clobber \
-        "$OUT/SHA256SUMS" "$OUT/$LINUX_NAME" "$OUT/$WINDOWS_NAME"
+        "$OUT/SHA256SUMS" "$OUT/$LINUX_NAME" "$OUT/$DEB_NAME" "$OUT/$WINDOWS_NAME" "$OUT/$SETUP_NAME"
 
     STALE_ASSETS="$(python3 -c '
 import json, sys
@@ -195,7 +220,7 @@ for asset in data.get("assets", []):
     name = asset.get("name", "")
     if name and name not in wanted:
         print(name)
-' "$VIEW_OUT" "SHA256SUMS" "$LINUX_NAME" "$WINDOWS_NAME")"
+' "$VIEW_OUT" "SHA256SUMS" "$LINUX_NAME" "$DEB_NAME" "$WINDOWS_NAME" "$SETUP_NAME")"
 
     if [ -n "$STALE_ASSETS" ]; then
         while IFS= read -r stale_name; do
@@ -217,7 +242,9 @@ else
     "$GH_BIN" release create "$TAG" \
         "$OUT/SHA256SUMS" \
         "$OUT/$LINUX_NAME" \
+        "$OUT/$DEB_NAME" \
         "$OUT/$WINDOWS_NAME" \
+        "$OUT/$SETUP_NAME" \
         --repo "$REPO" \
         --title "$VERSION" \
         --notes-file "$OUT/release-notes.md" \
@@ -225,7 +252,7 @@ else
     ACTION_WORD="已创建"
 fi
 
-# 读回核验 Release 已处于正式公开状态，且附件集合精确等于预期三项且均非空。
+# 读回核验 Release 已处于正式公开状态，且附件集合精确等于预期五项且均非空。
 VERIFY_JSON="$("$GH_BIN" release view "$TAG" --repo "$REPO" --json isDraft,assets)"
 python3 -c '
 import json, sys
@@ -239,6 +266,6 @@ if set(assets.keys()) != wanted:
 empty = [k for k, sz in assets.items() if sz <= 0]
 if empty:
     sys.exit(f"Release 存在空附件：{empty}")
-' "$VERIFY_JSON" "SHA256SUMS" "$LINUX_NAME" "$WINDOWS_NAME"
+' "$VERIFY_JSON" "SHA256SUMS" "$LINUX_NAME" "$DEB_NAME" "$WINDOWS_NAME" "$SETUP_NAME"
 
 echo "Release $TAG $ACTION_WORD：https://github.com/$REPO/releases/tag/$TAG"

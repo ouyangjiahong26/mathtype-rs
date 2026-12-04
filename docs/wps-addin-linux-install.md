@@ -4,6 +4,8 @@
 
 ## 与 Windows 的区别
 
+Debian 包安装后运行 `mathtype-rs-install-addons` 即可完成下面的注册。本文的手工步骤用于从源码检出安装与验证。
+
 Linux 版 WPS 的加载项部署方式和 Windows 有两处硬性差异，脚本已按这两点处理：
 
 - 加载项必须通过 `publish.xml` 里的 `jspluginonline` 条目注册，指向一个本地 HTTP 地址。本机 12.1.2 不读本地目录形式和 `jsplugins.xml`，只认这种形态。安装脚本用 `127.0.0.1:3890` 提供加载项文件。

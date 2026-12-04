@@ -1,27 +1,34 @@
-﻿# 构建 Windows x64 发布包。产物 release-out\mathtype-rs-<版本>-windows-x64.zip
-# 含可执行文件、两份代码许可、Latin Modern Math 许可、字体 NOTICE、apps/wps-addin 加载项。
-#
-# win-ci-vm 是 shell 执行器（Windows PowerShell 5.1）。不设 $ErrorActionPreference='Stop'：
-# runner 重定向 stderr 时，原生命令的告警会被包装成 ErrorRecord，Stop 会让第一条告警终止脚本。
-# 每个原生命令后显式检查 $LASTEXITCODE。
+﻿<#
+.SYNOPSIS
+    构建 Windows x64 发布产物：免安装 zip 与 Inno Setup 安装包。
+
+.DESCRIPTION
+    产物都有两个：
+      release-out\mathtype-rs-<版本>-windows-x64.zip
+      release-out\mathtype-rs-<版本>-windows-x64-setup.exe
+
+    两个产物包含同一套组件：
+      mathtype-rs.exe                 编辑器与命令行
+      mathtype-rs-word-addin.dll      Word COM 加载项
+      mathtype-rs-ole-server.exe      OLE 对象服务器
+      apps\wps-addin                  WPS 加载项
+      apps\word-addin                 加载项注册脚本
+      apps\ole-server                 对象服务器注册脚本
+      apps\libreoffice-addin\mathtype-rs-libreoffice-addin.oxt
+      install.ps1                     宿主检测与注册入口
+      许可文件
+
+    构建完成后对安装包跑一次静默安装与卸载冒烟测试。Windows 运行器上没有
+    Word 与 WPS，测试用注册表键与目录模拟两个宿主存在，LibreOffice 不存在，
+    安装日志必须如实写出检测结果。
+
+    每个原生命令后显式检查 $LASTEXITCODE。不设 $ErrorActionPreference='Stop'：
+    runner 重定向 stderr 时，原生命令的告警会被包装成 ErrorRecord，Stop 会让
+    第一条告警终止脚本。
+#>
 
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $root
-
-# MR 管线与其他作业一样先合入目标分支，Windows 构建检查的才是合并结果。
-if ($env:CI_MERGE_REQUEST_TARGET_BRANCH_NAME) {
-    $target = $env:CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    git fetch --no-tags origin $target
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
-    git -c user.name=ci -c user.email=ci@example.invalid merge --no-edit "origin/$target"
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "合入 $target 失败，先在本地解决冲突"
-        git status --short
-        exit 1
-    }
-}
 
 $version = $null
 $inSection = $false
@@ -40,219 +47,299 @@ if (-not $version) {
     exit 1
 }
 
-$out = 'release-out'
-$stage = Join-Path $out 'windows-stage'
-$name = "mathtype-rs-$version-windows-x64"
-$archive = Join-Path $out "$name.zip"
-$packaged = $false
+function Fail([string] $Message) {
+    Write-Error $Message
+    if ($script:stage -and (Test-Path -LiteralPath $script:stage)) {
+        Remove-Item -Recurse -Force $script:stage -ErrorAction SilentlyContinue
+    }
+    if ($script:archive -and (Test-Path -LiteralPath $script:archive)) {
+        Remove-Item -Force $script:archive -ErrorAction SilentlyContinue
+    }
+    if ($script:out -and $script:version) {
+        $partialSetup = Join-Path $script:out "mathtype-rs-$($script:version)-windows-x64-setup.exe"
+        if (Test-Path -LiteralPath $partialSetup) {
+            Remove-Item -Force $partialSetup -ErrorAction SilentlyContinue
+        }
+    }
+    exit 1
+}
 
+$out = Join-Path $root 'release-out'
+$stage = Join-Path $out 'windows-stage'
 if (Test-Path $out) {
     Remove-Item -Recurse -Force $out
 }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
+# 静态链接 MSVC 运行库，压缩包不依赖目标机另装 VC++ 运行库。
+$env:RUSTFLAGS = '-C target-feature=+crt-static'
+
+# 放入五个 Euclid 字母面时把字体编进三个会渲染公式的可执行文件。
+# 若放入了任意字体文件，逐个核验五个文件齐全且非空，防止部分缺失时静默漏编或编译失败。
+$fontDir = 'crates/mt-render/assets/fonts/mathtype'
+$euclidFonts = @('eumat1.ttf', 'eumat1b.ttf', 'eumat2.ttf', 'eufrak.ttf', 'eufrakb.ttf')
+$presentFonts = @($euclidFonts | Where-Object { Test-Path -LiteralPath (Join-Path $fontDir $_) })
+$embedFonts = $presentFonts.Count -gt 0
+if ($embedFonts) {
+    foreach ($fontFile in $euclidFonts) {
+        $fontPath = Join-Path $fontDir $fontFile
+        if (-not (Test-Path -LiteralPath $fontPath) -or (Get-Item -LiteralPath $fontPath).Length -le 0) {
+            Fail "$fontPath 缺失或为空文件"
+        }
+    }
+    Write-Host '内嵌 Euclid 字母面'
+} else {
+    Write-Host "未放入 $fontDir/，按无内嵌字体构建"
+}
+
+$editorFeatures = @()
+$addinFeatures = @()
+if ($embedFonts) {
+    $editorFeatures = @('--features', 'euclid-fonts')
+    $addinFeatures = @('--features', 'mt-render/euclid-fonts')
+}
+
+cargo build --release --locked -p mathtype-rs --bin mathtype-rs @editorFeatures
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+cargo build --release --locked -p mathtype-word-addin @addinFeatures
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+cargo build --release --locked -p mathtype-ole-server --bin mathtype-ole-server @addinFeatures
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$exe = Join-Path $root 'target\release\mathtype-rs.exe'
+$wordLibrary = Join-Path $root 'target\release\mathtype_word_addin.dll'
+$oleServer = Join-Path $root 'target\release\mathtype-ole-server.exe'
+foreach ($built in @($exe, $wordLibrary, $oleServer)) {
+    if (-not (Test-Path $built)) { Fail "未找到构建产物 $built" }
+}
+
+$expected = "mathtype-rs $version"
+$actual = (& $exe --version | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($actual -ne $expected) {
+    Fail "可执行文件 --version 输出为“$actual”，预期“$expected”"
+}
+
+$appsStage = Join-Path $stage 'apps'
+$oxtStage = Join-Path $appsStage 'libreoffice-addin'
+New-Item -ItemType Directory -Force -Path $oxtStage | Out-Null
+$oxt = Join-Path $oxtStage 'mathtype-rs-libreoffice-addin.oxt'
+python apps\libreoffice-addin\build_oxt.py -o $oxt
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not (Test-Path $oxt)) { Fail "未生成 LibreOffice 扩展 $oxt" }
+
+Copy-Item $exe (Join-Path $stage 'mathtype-rs.exe')
+Copy-Item $wordLibrary (Join-Path $stage 'mathtype-rs-word-addin.dll')
+Copy-Item $oleServer (Join-Path $stage 'mathtype-rs-ole-server.exe')
+Copy-Item 'LICENSE-MIT', 'LICENSE-APACHE' $stage
+Copy-Item 'crates\mt-render\assets\fonts\LM-MATH-LICENSE.txt' $stage
+Copy-Item 'assets\fonts\mathtype\NOTICE' $stage
+Copy-Item 'installer\windows\install.ps1' $stage
+
+# 加载项随包发布。VERSION 取同一个工作区版本，install.ps1 在没有仓库 Cargo.toml 时读它。
+Copy-Item 'apps\wps-addin' $appsStage -Recurse
+[IO.File]::WriteAllText((Join-Path $appsStage 'wps-addin\VERSION'), $version)
+
+foreach ($addin in @('word-addin', 'ole-server')) {
+    $destination = Join-Path $appsStage $addin
+    New-Item -ItemType Directory -Force -Path $destination | Out-Null
+    Copy-Item (Join-Path 'apps' "$addin\install.ps1") $destination
+    Copy-Item (Join-Path 'apps' "$addin\uninstall.ps1") $destination
+}
+
+$name = "mathtype-rs-$version-windows-x64"
+$archive = Join-Path $out "$name.zip"
+Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -CompressionLevel Optimal
+if (-not (Test-Path $archive)) { Fail "未生成 $archive" }
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $archive).Path)
+$entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' } | ForEach-Object { $_.TrimEnd('/') })
+$zip.Dispose()
+$required = @(
+    'LICENSE-APACHE'
+    'LICENSE-MIT'
+    'LM-MATH-LICENSE.txt'
+    'NOTICE'
+    'mathtype-rs.exe'
+    'mathtype-rs-word-addin.dll'
+    'mathtype-rs-ole-server.exe'
+    'install.ps1'
+    'apps/wps-addin/install.ps1'
+    'apps/wps-addin/uninstall.ps1'
+    'apps/wps-addin/verify.ps1'
+    'apps/wps-addin/version.ps1'
+    'apps/wps-addin/VERSION'
+    'apps/wps-addin/main.js'
+    'apps/wps-addin/ribbon.xml'
+    'apps/wps-addin/images/check_bridge.png'
+    'apps/word-addin/install.ps1'
+    'apps/word-addin/uninstall.ps1'
+    'apps/ole-server/install.ps1'
+    'apps/ole-server/uninstall.ps1'
+    'apps/libreoffice-addin/mathtype-rs-libreoffice-addin.oxt'
+)
+$missing = @($required | Where-Object { $entries -notcontains $_ })
+$unexpected = @($entries | Where-Object {
+        $required -notcontains $_ -and
+        $_ -notmatch '^apps(/[^/]+(/.*)?)?$'
+    })
+if ($missing) {
+    Fail "压缩包缺少成员：`n$($missing | Out-String)"
+}
+if ($unexpected) {
+    Fail "压缩包含预期之外的成员：`n$($unexpected | Out-String)"
+}
+
+# 安装包：Inno Setup 6。工作流先装好，本地跑时给出明确提示。
+$isccCandidates = @()
+if (${env:ProgramFiles(x86)}) {
+    $isccCandidates += (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe')
+}
+if ($env:ProgramFiles) {
+    $isccCandidates += (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+}
+$iscc = $isccCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $iscc) {
+    Fail "未找到 Inno Setup 6 的 ISCC.exe。安装 Inno Setup 6 后重跑，或运行 choco install innosetup -y。"
+}
+
+$setup = Join-Path $out "mathtype-rs-$version-windows-x64-setup.exe"
+& $iscc "/DVersion=$version" "/DStageDir=$stage" "/DOutputDir=$out" 'installer\windows\mathtype-rs.iss'
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not (Test-Path $setup)) { Fail "未生成安装包 $setup" }
+
+# --- 静默安装与卸载冒烟测试 -------------------------------------------------
+$tmp = Join-Path $env:TEMP ('mathtype-rs-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+$savedAppData = $env:APPDATA
+$officeRoot = 'HKCU:\Software\Microsoft\Office'
+$officeExisted = Test-Path -LiteralPath $officeRoot
+$wordMarker = Join-Path $officeRoot '16.0\Word'
+$wordMarkerExisted = Test-Path -LiteralPath $wordMarker
+$failed = $false
+
 try {
-    # 静态链接 MSVC 运行库，压缩包不依赖目标机另装 VC++ 运行库。
-    $env:RUSTFLAGS = '-C target-feature=+crt-static'
+    # 用临时 APPDATA 让 WPS 加载项装到测试目录，不碰 runner 的用户配置。
+    $env:APPDATA = Join-Path $tmp 'appdata'
+    New-Item -ItemType Directory -Force -Path (Join-Path $env:APPDATA 'kingsoft\wps') | Out-Null
+    # 模拟一台装了 Word 的机器。Word 不在 runner 上，只验证注册步骤被走到。
+    New-Item -Path $wordMarker -Force | Out-Null
 
-    # 放入五个 Euclid 字母面时把字体编进可执行文件，发布包自带 MathType 的字形。
-    # 若放入了任意字体文件，逐个核验五个文件齐全且非空，防止部分缺失时静默漏编或编译失败。
-    $fontDir = 'crates/mt-render/assets/fonts/mathtype'
-    $euclidFonts = @('eumat1.ttf', 'eumat1b.ttf', 'eumat2.ttf', 'eufrak.ttf', 'eufrakb.ttf')
-    $presentFonts = @($euclidFonts | Where-Object { Test-Path -LiteralPath (Join-Path $fontDir $_) })
-    $features = @()
-    if ($presentFonts.Count -gt 0) {
-        foreach ($fontFile in $euclidFonts) {
-            $fontPath = Join-Path $fontDir $fontFile
-            if (-not (Test-Path -LiteralPath $fontPath) -or (Get-Item -LiteralPath $fontPath).Length -le 0) {
-                Write-Error "$fontPath 缺失或为空文件"
-                exit 1
-            }
-        }
-        $features = @('--features', 'euclid-fonts')
-        Write-Host "内嵌 Euclid 字母面：$features"
-    } else {
-        Write-Host "未放入 $fontDir/，按无内嵌字体构建"
-    }
-
-    cargo build --release --locked -p mathtype-rs --bin mathtype-rs @features
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
-
-    $exe = Join-Path $root 'target\release\mathtype-rs.exe'
-    if (-not (Test-Path $exe)) {
-        Write-Error "未找到构建产物 $exe"
-        exit 1
-    }
-
-    $expected = "mathtype-rs $version"
-    $actual = (& $exe --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
-    if ($actual -ne $expected) {
-        Write-Error "可执行文件 --version 输出为“$actual”，预期“$expected”"
-        exit 1
-    }
-
-    Copy-Item $exe (Join-Path $stage 'mathtype-rs.exe')
-    Copy-Item 'LICENSE-MIT', 'LICENSE-APACHE' $stage
-    Copy-Item 'crates\mt-render\assets\fonts\LM-MATH-LICENSE.txt' $stage
-    Copy-Item 'assets\fonts\mathtype\NOTICE' $stage
-
-    # 加载项随包发布。VERSION 取同一个工作区版本，install.ps1 在没有仓库 Cargo.toml 时读它。
-    $stageApps = Join-Path $stage 'apps'
-    New-Item -ItemType Directory -Force -Path $stageApps | Out-Null
-    Copy-Item 'apps\wps-addin' $stageApps -Recurse
-    [IO.File]::WriteAllText((Join-Path $stageApps 'wps-addin\VERSION'), $version)
-
-    Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -CompressionLevel Optimal
-    if (-not (Test-Path $archive)) {
-        Write-Error "未生成 $archive"
-        exit 1
-    }
-
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $archive).Path)
-    $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' } | ForEach-Object { $_.TrimEnd('/') })
-    $zip.Dispose()
-    $required = @(
-        'LICENSE-APACHE'
-        'LICENSE-MIT'
-        'LM-MATH-LICENSE.txt'
-        'NOTICE'
-        'mathtype-rs.exe'
-        'apps/wps-addin/install.ps1'
-        'apps/wps-addin/uninstall.ps1'
-        'apps/wps-addin/verify.ps1'
-        'apps/wps-addin/version.ps1'
-        'apps/wps-addin/VERSION'
-        'apps/wps-addin/main.js'
-        'apps/wps-addin/ribbon.xml'
-        'apps/wps-addin/images/check_bridge.png'
+    $setupLog = Join-Path $tmp 'setup-install.log'
+    $process = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$setupLog`""
     )
-    $missing = @($required | Where-Object { $entries -notcontains $_ })
-    $unexpected = @($entries | Where-Object { $required -notcontains $_ -and $_ -notmatch '^apps(/wps-addin(/.*)?)?$' })
-    if ($missing) {
-        Write-Error "压缩包缺少成员：`n$($missing | Out-String)"
-        exit 1
-    }
-    if ($unexpected) {
-        Write-Error "压缩包含预期之外的成员：`n$($unexpected | Out-String)"
-        exit 1
+    if ($process.ExitCode -ne 0) {
+        throw "安装包退出码 $($process.ExitCode)，日志见 $setupLog"
     }
 
-    $tmp = Join-Path $env:TEMP ("mathtype-rs-" + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $tmp | Out-Null
-    try {
-        Expand-Archive -LiteralPath $archive -DestinationPath $tmp -Force
-        $actual = (& (Join-Path $tmp 'mathtype-rs.exe') --version | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-        }
-        if ($actual -ne $expected) {
-            Write-Error "压缩包内的可执行文件 --version 输出为“$actual”，预期“$expected”"
-            exit 1
-        }
-
-        # 包内加载项必须按同一个工作区版本安装、登记、卸载。用临时 APPDATA，不碰本机配置。
-        $addinSource = Join-Path $tmp 'apps\wps-addin'
-        $marker = (Get-Content -Raw -LiteralPath (Join-Path $addinSource 'VERSION')).Trim()
-        if ($marker -ne $version) {
-            Write-Error "包内加载项版本标记为“$marker”，预期“$version”"
-            exit 1
-        }
-        $tmpAppData = Join-Path $tmp 'appdata'
-        New-Item -ItemType Directory -Force -Path $tmpAppData | Out-Null
-        $savedAppData = $env:APPDATA
-        try {
-            $env:APPDATA = $tmpAppData
-            try {
-                & (Join-Path $addinSource 'install.ps1') -AddinName MathTypeRs
-            }
-            catch {
-                Write-Error "包内 install.ps1 失败：$($_.Exception.Message)"
-                exit 1
-            }
-            $jsAddons = Join-Path $tmpAppData 'kingsoft\wps\jsaddons'
-            $installed = Join-Path $jsAddons "MathTypeRs_$version"
-            if (-not (Test-Path -LiteralPath $installed)) {
-                Write-Error "install.ps1 未生成 $installed"
-                exit 1
-            }
-            foreach ($manifest in @('jsplugins.xml', 'publish.xml')) {
-                $doc = [xml](Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $jsAddons $manifest))
-                $entry = $doc.jsplugins.jsplugin | Where-Object { $_.name -eq 'MathTypeRs' } | Select-Object -First 1
-                if (-not $entry -or $entry.version -ne $version) {
-                    Write-Error "$manifest 中的加载项版本不是 $version"
-                    exit 1
-                }
-            }
-            $stamped = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $installed 'js\main.js')
-            if (-not $stamped.Contains("var ADDIN_VERSION = '$version';")) {
-                Write-Error "安装后的 main.js 没有写入版本 $version"
-                exit 1
-            }
-            if (-not $stamped.Contains("var BRIDGE_PLATFORM = 'windows';")) {
-                Write-Error '安装后的 main.js 没有写入 Windows 启动说明'
-                exit 1
-            }
-
-            # 安装脚本给当前用户写一条登录自启动项，指向包内的可执行文件。卸载要把它清掉：
-            # 这条检查在共享 Windows runner 上证明往返不残留，也证明路径解析正确。
-            $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-            # TEMP 可能是 8.3 短名，Join-Path 得到短名路径，注册表里存的是 Resolve-Path 的长名。
-            # 逐字比较会不相等，按 Windows 的路径等价规则比较。
-            $expectedTarget = (Join-Path $tmp 'mathtype-rs.exe')
-            $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
-            $logonMatches = $false
-            if ($logon -and $logon.MathTypeRsBridge -match '^"(.*)" --serve 8760$') {
-                $logonMatches = [String]::Equals(
-                    [IO.Path]::GetFullPath($Matches[1]),
-                    [IO.Path]::GetFullPath($expectedTarget),
-                    [StringComparison]::OrdinalIgnoreCase
-                )
-            }
-            if (-not $logonMatches) {
-                Write-Error "install.ps1 未写自启动项 MathTypeRsBridge，或指向不对：$($logon.MathTypeRsBridge)"
-                exit 1
-            }
-
-            try {
-                & (Join-Path $addinSource 'uninstall.ps1') -AddinName MathTypeRs
-            }
-            catch {
-                Write-Error "包内 uninstall.ps1 失败：$($_.Exception.Message)"
-                exit 1
-            }
-            if (Test-Path -LiteralPath $installed) {
-                Write-Error "uninstall.ps1 未删除 $installed"
-                exit 1
-            }
-            $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
-            if ($logon) {
-                Write-Error 'uninstall.ps1 未删除自启动项 MathTypeRsBridge'
-                exit 1
-            }
-        }
-        finally {
-            $env:APPDATA = $savedAppData
-            # 失败退出时也不能在共享 runner 上留下指向临时目录的自启动项。
-            Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
-        }
-    }
-    finally {
-        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    $installDir = Join-Path $env:LOCALAPPDATA 'Programs\mathtype-rs'
+    foreach ($relative in @(
+            'mathtype-rs.exe',
+            'mathtype-rs-word-addin.dll',
+            'mathtype-rs-ole-server.exe',
+            'install.ps1',
+            'apps\wps-addin\install.ps1',
+            'apps\libreoffice-addin\mathtype-rs-libreoffice-addin.oxt'
+        )) {
+        $path = Join-Path $installDir $relative
+        if (-not (Test-Path -LiteralPath $path)) { throw "安装目录缺少 $relative" }
     }
 
-    $packaged = $true
+    $installed = Join-Path $installDir 'mathtype-rs.exe'
+    $actual = (& $installed --version | Out-String).Trim()
+    if ($actual -ne $expected) { throw "安装后的可执行文件 --version 输出为 '$actual'，预期 '$expected'" }
+
+    $log = Get-Content -Raw -LiteralPath (Join-Path $installDir 'install-log.txt')
+    if ($log -notmatch 'Word=True') { throw '安装日志没有记录检测到 Word' }
+    if ($log -notmatch 'WPS=True') { throw '安装日志没有记录检测到 WPS' }
+    if ($log -notmatch 'detected Word=') { throw '安装日志没有检测结果行' }
+
+    foreach ($key in @(
+            'HKCU:\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin',
+            'HKCU:\Software\Classes\CLSID\{8F6C2B41-5A7D-4E93-B0C1-2D4E6F8A9B3C}',
+            'HKCU:\Software\Classes\CLSID\{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}'
+        )) {
+        if (-not (Test-Path -LiteralPath $key)) { throw "静默安装后缺少注册表项 $key" }
+    }
+
+    $wpsDir = Join-Path $env:APPDATA "kingsoft\wps\jsaddons\MathTypeRs_$version"
+    if (-not (Test-Path -LiteralPath $wpsDir)) { throw "静默安装后缺少 WPS 加载项目录 $wpsDir" }
+
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
+    if (-not $logon) { throw '静默安装后缺少转换桥自启动项' }
+    if ($logon.MathTypeRsBridge -notlike "*$installDir*") {
+        throw "自启动项没有指向安装目录：$($logon.MathTypeRsBridge)"
+    }
+
+    $uninstaller = Join-Path $installDir 'unins000.exe'
+    if (-not (Test-Path -LiteralPath $uninstaller)) { throw '安装目录缺少 unins000.exe' }
+    $uninstallLog = Join-Path $tmp 'setup-uninstall.log'
+    $process = Start-Process -FilePath $uninstaller -Wait -PassThru -ArgumentList @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$uninstallLog`""
+    )
+    if ($process.ExitCode -ne 0) {
+        throw "卸载包退出码 $($process.ExitCode)，日志见 $uninstallLog"
+    }
+
+    for ($i = 0; $i -lt 60; $i++) {
+        if (-not (Test-Path -LiteralPath $installDir)) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (Test-Path -LiteralPath $installDir) { throw "卸载后安装目录仍存在：$installDir" }
+
+    foreach ($key in @(
+            'HKCU:\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin',
+            'HKCU:\Software\Classes\CLSID\{8F6C2B41-5A7D-4E93-B0C1-2D4E6F8A9B3C}',
+            'HKCU:\Software\Classes\CLSID\{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}'
+        )) {
+        if (Test-Path -LiteralPath $key) { throw "卸载后仍存在注册表项 $key" }
+    }
+    if (Test-Path -LiteralPath $wpsDir) { throw "卸载后仍存在 WPS 加载项目录 $wpsDir" }
+    $logon = Get-ItemProperty -Path $runKey -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
+    if ($logon) { throw '卸载后仍存在转换桥自启动项' }
+}
+catch {
+    $failed = $true
+    Write-Error $_.Exception.Message
 }
 finally {
-    Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
-    if (-not $packaged -and (Test-Path -LiteralPath $archive)) {
-        Remove-Item -Force -LiteralPath $archive -ErrorAction SilentlyContinue
+    $env:APPDATA = $savedAppData
+    Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
+    if (-not $wordMarkerExisted) {
+        Remove-Item -Path $wordMarker -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if (-not $officeExisted) {
+        Remove-Item -Path $officeRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
 
+if ($failed) { exit 1 }
+
+# 免安装包解压后必须能直接运行。
+$tmp = Join-Path $env:TEMP ('mathtype-rs-zip-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+try {
+    Expand-Archive -LiteralPath $archive -DestinationPath $tmp -Force
+    $actual = (& (Join-Path $tmp 'mathtype-rs.exe') --version | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { throw "压缩包内的可执行文件无法运行，退出码 $LASTEXITCODE" }
+    if ($actual -ne $expected) {
+        Fail "压缩包内的可执行文件 --version 输出为“$actual”，预期“$expected”"
+    }
+    $marker = (Get-Content -Raw -LiteralPath (Join-Path $tmp 'apps\wps-addin\VERSION')).Trim()
+    if ($marker -ne $version) {
+        Fail "包内加载项版本标记为“$marker”，预期“$version”"
+    }
+}
+finally {
+    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}
+
+Remove-Item -Recurse -Force $stage
 Write-Host "已生成 $archive"
+Write-Host "已生成 $setup"

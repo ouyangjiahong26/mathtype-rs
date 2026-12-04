@@ -39,7 +39,8 @@ foreach ($key in @(
 }
 
 # A server whose host died can otherwise sit in its idle grace for a while after the class is gone.
-$running = @(Get-Process -Name 'mathtype-ole-server' -ErrorAction SilentlyContinue)
+# Release packages rename the executable, so both the checkout and the packaged name are stopped.
+$running = @(Get-Process -Name 'mathtype-ole-server', 'mathtype-rs-ole-server' -ErrorAction SilentlyContinue)
 foreach ($process in $running) {
     Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
 }
