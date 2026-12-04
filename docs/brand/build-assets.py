@@ -10,7 +10,7 @@
 
     SVG 源：assets/brand/*.svg
     位图：  assets/brand/png/icon-{16,24,32,48,64,128,256}.png，assets/brand/icon.ico
-    横幅：  assets/banner.svg（浅色）与 assets/banner-dark.svg（深色），760 × 290
+    横幅：  assets/banner.svg（浅色）与 assets/banner-dark.svg（深色），1536 × 400
     社交：  assets/brand/social-preview.png，1280 × 640
     教程：  docs/tutorial/favicon.svg
 """
@@ -22,6 +22,7 @@ from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parents[2]
 SANS_FACE = Path("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf")
+MATH_FACE = ROOT / "crates/mt-render/assets/fonts/latinmodern-math.otf"
 OUT = ROOT / "assets/brand"
 DOCS = ROOT / "docs/brand"
 
@@ -133,36 +134,55 @@ def lockup(word_ink, metal_define, ink=NAVY, silver="url(#metal)", height=140, s
     )
 
 
+def equation(size=84):
+    """在横幅右侧排 a² + b² = c²，返回图形与宽度。"""
+    segments = [
+        ("a", size, 0),
+        ("2", size * 0.6, -size * 0.48),
+        (" + b", size, 0),
+        ("2", size * 0.6, -size * 0.48),
+        (" = c", size, 0),
+        ("2", size * 0.6, -size * 0.48),
+    ]
+    parts = []
+    x = 0.0
+    for text, segment_size, dy in segments:
+        glyphs, advance = draw(MATH_FACE, text, segment_size, 0)
+        parts.append(f'<g transform="translate({x:.1f} {dy:.1f})">{glyphs}</g>')
+        x += advance
+    return "".join(parts), x
+
+
 def banner(dark=False):
-    """README 与发布页头部横幅，760 × 290，约 2.618:1，浅色与深色各一张，只有记号与字标。"""
+    """README 与发布页头部横幅，1536 × 400，浅色与深色各一张。"""
     if dark:
-        page, ink, metal = DARK, "#E9EFF4", METAL_DARK
+        page, ink, metal, faint = DARK, "#E9EFF4", METAL_DARK, "#8FA0B0"
     else:
-        page, ink, metal = PAPER, NAVY, METAL
-    glyphs, advance = draw(SANS_FACE, "mathtype-rs", 68, -1.0)
+        page, ink, metal, faint = PAPER, NAVY, METAL, MUTED
+    word_glyphs, _ = draw(SANS_FACE, "mathtype-rs", 68, -1.0)
+    formula_glyphs, formula_width = equation()
     x0, y0, x1, y1 = BOX
-    width, height = 760, 290
-    emblem = 196
+    width, height = 1536, 400
+    icon = 144
+    icon_scale = icon / 512
+    emblem = 300
     scale = emblem / (y1 - y0)
-    emblem_width = (x1 - x0) * scale
-    word_size = 64 * emblem / 140
-    gap = 30 * emblem / 140
-    pad = 8 * emblem / 140
-    word = word_size / 68
-    content_width = 2 * pad + emblem_width + gap + advance * word
-    content_height = emblem + 2 * pad
-    left = (width - content_width) / 2
-    top = (height - content_height) / 2
+    ex = 256 - (x0 + x1) / 2 * scale
+    ey = 256 - (y0 + y1) / 2 * scale
+    word = 84 / 68
+    formula_x = width - 56 - formula_width
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}"'
         f' width="{width}" height="{height}" role="img" aria-label="mathtype-rs">\n'
         f'  <title>mathtype-rs</title>\n  <defs>{metal}</defs>\n'
         f'  <rect width="{width}" height="{height}" fill="{page}"/>\n'
-        f'  <g transform="translate({left + pad - x0 * scale:.1f} {top + pad - y0 * scale:.1f})'
-        f' scale({scale:.5f})">{integral(ink, "url(#metal)")}</g>\n'
-        f'  <g transform="translate({left + pad + emblem_width + gap:.1f}'
-        f' {top + pad + emblem / 2 + 17.7 * word_size / 68:.1f}) scale({word:.5f})" fill="{ink}">'
-        f'{glyphs}</g>\n'
+        f'  <g transform="translate(104 128) scale({icon_scale:.5f})">\n'
+        f'    <rect width="512" height="512" rx="112" fill="{NAVY}"/>\n'
+        f'    <g transform="translate({ex:.1f} {ey:.1f}) scale({scale:.5f})">'
+        f'{integral("#FFFFFF", "url(#metal)", 78, 60)}</g>\n'
+        f'  </g>\n'
+        f'  <g transform="translate(300 232) scale({word:.5f})" fill="{ink}">{word_glyphs}</g>\n'
+        f'  <g transform="translate({formula_x:.1f} 242)" fill="{faint}">{formula_glyphs}</g>\n'
         "</svg>\n"
     )
 
