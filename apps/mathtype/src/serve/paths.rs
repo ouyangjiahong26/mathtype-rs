@@ -57,10 +57,20 @@ impl PathPolicy {
     /// Build the policy for this process: the user's home directory, the staging directory,
     /// and no registered documents yet.
     pub(crate) fn resolve() -> Result<PathPolicy, String> {
-        let staging = std::env::temp_dir().join(STAGING_DIRECTORY);
+        let data = crate::library::data_dir().ok_or_else(|| {
+            "cannot resolve the user data directory for the bridge staging".to_owned()
+        })?;
+        let staging = data.join(STAGING_DIRECTORY);
         create_staging_directory(&staging)?;
         let staging = std::fs::canonicalize(&staging).unwrap_or(staging);
         Ok(PathPolicy::new(home_directory(), staging))
+    }
+
+    /// The staging directory this policy allows, for the discovery file.
+    pub(crate) fn staging(&self) -> &Path {
+        self.roots
+            .last()
+            .expect("the staging root is always present")
     }
 
     /// A policy with explicit roots. The staging directory and the home directory are

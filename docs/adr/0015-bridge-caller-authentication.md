@@ -10,11 +10,11 @@
 
 ## 决策
 
-1. 桥启动时生成 32 字节随机令牌，转成十六进制，写入用户数据目录下的发现文件。Unix 权限为 0600，Windows 依赖 `%APPDATA%` 的用户级 ACL。发现文件字段为 `protocol`、`port`、`token`、`pid`、`version`。进程正常退出时只在文件仍属于自己时删除。
+1. 桥启动时生成 32 字节随机令牌，转成十六进制，写入用户数据目录下的发现文件。Unix 权限为 0600，Windows 依赖 `%APPDATA%` 的用户级 ACL。发现文件字段为 `protocol`、`port`、`token`、`pid`、`version`、`staging`，其中 `staging` 是本用户的暂存目录绝对路径。进程正常退出时只在文件仍属于自己时删除。
 2. 协议版本为 2。除 `OPTIONS` 预检外，所有请求必须带 `Authorization: Bearer <token>`，包括 `GET /health`。令牌缺失或错误在读请求体前返回 401。`Host` 只接受 `127.0.0.1` 或 `localhost`。
 3. 去掉 `Access-Control-Allow-Origin: *`，按请求来源回显白名单并写 `Vary: Origin`。默认白名单为 `null`、`http://127.0.0.1:3890`、`http://localhost:3890`，`--allow-origin` 可重复追加。`Access-Control-Allow-Headers` 写 `authorization, content-type`。
 4. `--serve` 不带端口或以 `--serve 0` 启动时绑定系统分配的临时端口，把实际端口写入发现文件。`--serve 8760` 保留为显式固定端口。加载项先读发现文件，读不到再退回 8760 的旧协议。安装脚本与登录自启动改用临时端口。
-5. 发现文件放在 `library::data_dir()` 下，文件名为 `bridge.json`。多用户各自一个数据目录、一个端口、一个令牌。
+5. 发现文件与桥暂存目录都放在 `library::data_dir()` 下，发现文件名为 `bridge.json`，暂存目录名为 `mathtype-rs-bridge`。多用户各自一个数据目录、一个端口、一个令牌。
 6. `path` 与 `out` 在访问前做规范化。允许根为用户主目录、桥暂存目录与通过 `POST /document/register` 登记的当前文档。规范化后逐组件比较，指向允许根之外的符号链接一律拒绝。写入时先规范化父目录，最终路径本身是符号链接时拒绝。越界返回 403。
 7. 新增 `POST /document/register?path=`，要求 Bearer 令牌，只登记一个已存在的 docx 文件，最多保留固定数量。WPS 在每个文件级命令前登记当前文档。LibreOffice 加载项只使用会话与转换端点，不读写调用方给出的文档路径，不需要登记。
 8. `/format-equations` 的 `preset` 只接受内置预设名，不再按文件路径读取。

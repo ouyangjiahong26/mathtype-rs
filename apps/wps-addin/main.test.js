@@ -2560,7 +2560,14 @@ test('an unstamped source copy says it is not installed instead of showing the p
 const DISCOVERY_PATH = 'C:\\Users\\me\\AppData\\Roaming\\mathtype-rs\\bridge.json';
 
 function discoveryFile(port, token) {
-  return JSON.stringify({ protocol: 2, port, token, pid: 7, version: '1.1.0' });
+  return JSON.stringify({
+    protocol: 2,
+    port,
+    token,
+    pid: 7,
+    version: '1.1.0',
+    staging: 'C:\\temp\\mathtype-rs-bridge'
+  });
 }
 
 test('the discovery file names the port and token every request uses', () => {

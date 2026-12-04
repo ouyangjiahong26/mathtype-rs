@@ -114,16 +114,19 @@ pub(crate) struct Discovery {
     pub(crate) token: String,
     pub(crate) pid: u32,
     pub(crate) version: String,
+    /// Absolute staging directory the add-ins write document copies into.
+    pub(crate) staging: String,
 }
 
 impl Discovery {
-    pub(crate) fn new(port: u16, token: &str) -> Discovery {
+    pub(crate) fn new(port: u16, token: &str, staging: &Path) -> Discovery {
         Discovery {
             protocol: PROTOCOL,
             port,
             token: token.to_owned(),
             pid: std::process::id(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            staging: staging.to_string_lossy().into_owned(),
         }
     }
 
@@ -134,6 +137,7 @@ impl Discovery {
             .string("token", &self.token)
             .number("pid", self.pid)
             .string("version", &self.version)
+            .string("staging", &self.staging)
             .finish()
     }
 
@@ -153,6 +157,7 @@ impl Discovery {
             token: json_string(&text, "token")?,
             pid,
             version: json_string(&text, "version")?,
+            staging: json_string(&text, "staging")?,
         })
     }
 }
@@ -169,9 +174,9 @@ pub(crate) struct DiscoveryFile {
 impl DiscoveryFile {
     /// Write the discovery file for `port` into the user data directory, replacing any older
     /// one atomically.
-    pub(crate) fn publish(port: u16, token: &str) -> Result<DiscoveryFile, String> {
+    pub(crate) fn publish(port: u16, token: &str, staging: &Path) -> Result<DiscoveryFile, String> {
         let directory = crate::library::data_dir().unwrap_or_else(|| PathBuf::from("."));
-        Self::publish_in(&directory, port, token)
+        Self::publish_in(&directory, port, token, staging)
     }
 
     /// Write the discovery file into `directory`. Split out so tests can use a private
@@ -180,12 +185,13 @@ impl DiscoveryFile {
         directory: &Path,
         port: u16,
         token: &str,
+        staging: &Path,
     ) -> Result<DiscoveryFile, String> {
         std::fs::create_dir_all(directory)
             .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
         let path = directory.join(DISCOVERY_FILE);
         let temporary = directory.join(format!(".{DISCOVERY_FILE}.{}.tmp", std::process::id()));
-        let discovery = Discovery::new(port, token);
+        let discovery = Discovery::new(port, token, staging);
         write_private_file(&temporary, discovery.json().as_bytes())
             .map_err(|error| format!("cannot write {}: {error}", temporary.display()))?;
         if let Err(error) = replace_file(&temporary, &path) {
@@ -337,9 +343,14 @@ mod tests {
     #[test]
     fn publishing_writes_every_field_and_reads_back() {
         let directory = temporary_directory("fields");
-        let file = DiscoveryFile::publish_in(&directory, 43210, "deadbeef").expect("publish");
+        let file =
+            DiscoveryFile::publish_in(&directory, 43210, "deadbeef", &directory.join("staging"))
+                .expect("publish");
         let discovery = Discovery::read(file.path()).expect("the file reads");
-        assert_eq!(discovery, Discovery::new(43210, "deadbeef"));
+        assert_eq!(
+            discovery,
+            Discovery::new(43210, "deadbeef", &directory.join("staging"))
+        );
         assert_eq!(discovery.protocol, PROTOCOL);
         assert_eq!(discovery.version, env!("CARGO_PKG_VERSION"));
         drop(file);
@@ -352,7 +363,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let directory = temporary_directory("mode");
-        let file = DiscoveryFile::publish_in(&directory, 1234, "token").expect("publish");
+        let file = DiscoveryFile::publish_in(&directory, 1234, "token", &directory.join("staging"))
+            .expect("publish");
         let mode = std::fs::metadata(file.path())
             .expect("the file")
             .permissions()
@@ -366,8 +378,10 @@ mod tests {
     #[test]
     fn publishing_replaces_an_older_file_atomically() {
         let directory = temporary_directory("replace");
-        let old = DiscoveryFile::publish_in(&directory, 1111, "old").expect("the first file");
-        let new = DiscoveryFile::publish_in(&directory, 2222, "new").expect("the second file");
+        let old = DiscoveryFile::publish_in(&directory, 1111, "old", &directory.join("staging"))
+            .expect("the first file");
+        let new = DiscoveryFile::publish_in(&directory, 2222, "new", &directory.join("staging"))
+            .expect("the second file");
         assert_eq!(new.path(), old.path());
         let discovery = Discovery::read(new.path()).expect("the new file reads");
         assert_eq!(discovery.port, 2222);
@@ -387,8 +401,10 @@ mod tests {
     #[test]
     fn a_superseded_process_does_not_remove_the_new_file() {
         let directory = temporary_directory("superseded");
-        let old = DiscoveryFile::publish_in(&directory, 1111, "old").expect("the first file");
-        let new = DiscoveryFile::publish_in(&directory, 2222, "new").expect("the second file");
+        let old = DiscoveryFile::publish_in(&directory, 1111, "old", &directory.join("staging"))
+            .expect("the first file");
+        let new = DiscoveryFile::publish_in(&directory, 2222, "new", &directory.join("staging"))
+            .expect("the second file");
         drop(old);
         let path = new.path().to_path_buf();
         let discovery = Discovery::read(&path).expect("the newer file survives");
@@ -404,8 +420,10 @@ mod tests {
     fn two_data_directories_keep_independent_files() {
         let first = temporary_directory("one");
         let second = temporary_directory("two");
-        let one = DiscoveryFile::publish_in(&first, 1111, "one").expect("the first data dir");
-        let two = DiscoveryFile::publish_in(&second, 2222, "two").expect("the second data dir");
+        let one = DiscoveryFile::publish_in(&first, 1111, "one", &first.join("staging"))
+            .expect("the first data dir");
+        let two = DiscoveryFile::publish_in(&second, 2222, "two", &second.join("staging"))
+            .expect("the second data dir");
         assert_eq!(Discovery::read(one.path()).expect("first").token, "one");
         assert_eq!(Discovery::read(two.path()).expect("second").token, "two");
         drop(one);

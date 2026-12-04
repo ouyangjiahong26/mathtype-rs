@@ -102,7 +102,11 @@ function readBridgeDiscovery() {
   if (!data || data.protocol !== BRIDGE_PROTOCOL) return null;
   if (typeof data.port !== 'number' || data.port <= 0 || data.port > 65535) return null;
   if (typeof data.token !== 'string' || !data.token) return null;
-  return { base: 'http://127.0.0.1:' + data.port, token: data.token };
+  return {
+    base: 'http://127.0.0.1:' + data.port,
+    token: data.token,
+    staging: typeof data.staging === 'string' ? data.staging : ''
+  };
 }
 
 // The endpoint to use now. Discovery wins; the fixed legacy address is the
@@ -125,6 +129,10 @@ function bridgeEndpointKey(endpoint) {
 // bridge rewrites is copied here, and the temporary copy is one of the
 // bridge's allowed paths.
 function bridgeStagingDirectory() {
+  // The running bridge names its per-user staging directory in the discovery file.
+  // A legacy bridge has no such field and keeps the old shared temporary directory.
+  var discovery = readBridgeDiscovery();
+  if (discovery && discovery.staging) return discovery.staging;
   var dir = '';
   try { dir = hostApp().Env.GetTempPath(); } catch (e) { dir = ''; }
   if (dir && !/[\\\/]$/.test(dir)) dir += dir.indexOf('\\') >= 0 ? '\\' : '/';

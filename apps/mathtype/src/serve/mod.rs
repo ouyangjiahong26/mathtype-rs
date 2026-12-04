@@ -152,7 +152,9 @@ struct BridgeContext {
 impl BridgeContext {
     #[cfg(test)]
     fn for_tests(token: &str) -> Arc<BridgeContext> {
-        let staging = std::env::temp_dir().join("mathtype-rs-serve-tests");
+        // Tests stage their documents directly in the temporary directory, so the test
+        // policy admits that whole tree. Production uses the per-user data directory.
+        let staging = std::env::temp_dir();
         Arc::new(BridgeContext {
             auth: auth::Auth::with_token(token, Vec::new()),
             paths: Arc::new(PathPolicy::new(None, staging)),
@@ -173,7 +175,7 @@ pub fn serve(port: u16, idle: Option<Duration>, allow_origins: Vec<String>) -> R
         .port();
     let auth = auth::Auth::new(allow_origins)?;
     let paths = Arc::new(PathPolicy::resolve()?);
-    let discovery = auth::DiscoveryFile::publish(port, auth.token())?;
+    let discovery = auth::DiscoveryFile::publish(port, auth.token(), paths.staging())?;
     println!("mathtype-rs conversion API listening on http://127.0.0.1:{port}");
     println!("discovery file: {}", discovery.path().display());
     match idle {
@@ -871,8 +873,13 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a temporary port");
         let port = listener.local_addr().expect("the address").port();
         let auth = auth::Auth::new(Vec::new()).expect("a token");
-        let discovery =
-            auth::DiscoveryFile::publish_in(&directory, port, auth.token()).expect("publish");
+        let discovery = auth::DiscoveryFile::publish_in(
+            &directory,
+            port,
+            auth.token(),
+            &directory.join("staging"),
+        )
+        .expect("publish");
         let paths = Arc::new(PathPolicy::new(
             None,
             std::env::temp_dir().join("mathtype-rs-serve-tests"),

@@ -1557,8 +1557,11 @@ mod tests {
     /// The policy the handler tests run under: the real home directory and the real bridge
     /// staging directory, the same roots a served bridge uses.
     fn test_policy() -> Arc<PathPolicy> {
-        static POLICY: LazyLock<Arc<PathPolicy>> =
-            LazyLock::new(|| Arc::new(PathPolicy::resolve().expect("the test policy")));
+        static POLICY: LazyLock<Arc<PathPolicy>> = LazyLock::new(|| {
+            let staging = std::env::temp_dir().join(crate::serve::paths::STAGING_DIRECTORY);
+            std::fs::create_dir_all(&staging).expect("the test staging directory");
+            Arc::new(PathPolicy::new(None, staging))
+        });
         Arc::clone(&POLICY)
     }
 
