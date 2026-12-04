@@ -331,8 +331,14 @@ catch {
         Write-Host '--- setup log (tail) ---'
         Get-Content -LiteralPath $setupLog -Tail 40 | Write-Host
     }
+    $errorFile = Join-Path $env:TEMP 'mathtype-rs-install-error.txt'
+    if (Test-Path -LiteralPath $errorFile) {
+        Write-Host '--- install error ---'
+        Get-Content -Raw -LiteralPath $errorFile | Write-Host
+    }
 }
 finally {
+    Remove-Item -LiteralPath (Join-Path $env:TEMP 'mathtype-rs-install-error.txt') -Force -ErrorAction SilentlyContinue
     $env:APPDATA = $savedAppData
     $env:MATHTYPE_RS_TEST_SKIP_HOSTS = $savedHosts
     Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'MathTypeRsBridge' -ErrorAction SilentlyContinue
