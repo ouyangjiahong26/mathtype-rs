@@ -93,6 +93,7 @@ gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
 
 - 每次运行先删掉目标目录（默认 `crates/mt-render/assets/fonts/mathtype/`）里的五个 `.ttf`，保留 `NOTICE` 等已入库文件，防止残留字体触发不完整的特性构建。
 - 三段密钥均未配置或均为空（例如外部复刻仓库发起的拉取请求）时，打印提示并以退出码 0 放行，打包脚本按无内嵌字体方式构建，拉取请求检查正常通过。标签发布给动作传 `required: true`，缺失密钥直接失败，不会产出无内嵌字体的发布包。
+- 仓库变量 `EMBED_EUCLID_FONTS` 设为 `false` 时，三个准备字体的步骤跳过，打包脚本按无内嵌字体构建。1.0 发布前未取得书面确认时用这个开关。
 - `test` 作业通过动作的 `dest` 输入把同一批文件写到仓库根的 `assets/fonts/mathtype/`，`mt-render` 读取该目录的五个 Euclid 字母面断言在 CI 生效。`Symbol`、`Fences` 断言走 `FaceMetrics::load()`，需要 `MATHTYPE_RS_FONT_DIR` 与密钥包里没有的 `symbol.ttf`、`fences.ttf`，在 CI 里仍按缺字体跳过。
 - 任一段密钥非空时，脚本按 `A`、`B`、`C` 顺序拼接，在隔离临时目录完成 Base64 格式校验与解码、ZIP 头魔数（`504b0304`）及归档完整性核验、解压，核对五个小写命名的 `.ttf` 普通文件直接位于压缩包顶层、每个文件大小不低于 64 B、文件头符合 TrueType 或 OpenType `sfnt` 魔数，全部通过后写入目标目录并输出文件大小与 SHA256 前缀。任一校验不通过（含分段残缺或压缩包嵌套子目录）立即报错退出，避免静默漏编。
 

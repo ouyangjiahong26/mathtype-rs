@@ -49,7 +49,7 @@ mathtype-rs '\frac{-b\pm\sqrt{b^2-4ac}}{2a}' --to png --out eq.png
 
 ## 字体与字形来源
 
-预览的变量、正文用本机的 Times New Roman，无衬线、等宽、符号、补充记号分别用 Arial、Courier New、Symbol、MT Extra，汉字用宋体（或本机的 Noto CJK 等中文面），Fences 留作 MTEF 里以 typeface 22 记录的字符所用，花体、双线体、哥特体用 MathType 的 Euclid 字母面，公式流里以显式字体定义命名的 Euclid、Euclid Symbol、Euclid Extra 各用同名字面。发布构建内嵌五个 Euclid 字母面，`--font-report` 把它们标为 `source: embedded in the executable`。源码仓库的 `assets/fonts/mathtype/` 只有 `NOTICE`，不含字体文件，其余字面从 `MATHTYPE_RS_FONT_DIR` 目录或本机字体目录读取，取不到时回退 Latin Modern Math 及其自带的数学字母变体字形。
+预览的变量、正文用本机的 Times New Roman，无衬线、等宽、符号、补充记号分别用 Arial、Courier New、Symbol、MT Extra，汉字用宋体（或本机的 Noto CJK 等中文面），Fences 留作 MTEF 里以 typeface 22 记录的字符所用，花体、双线体、哥特体用 MathType 的 Euclid 字母面，公式流里以显式字体定义命名的 Euclid、Euclid Symbol、Euclid Extra 各用同名字面。发布构建在取得书面确认后内嵌五个 Euclid 字母面，`--font-report` 把它们标为 `source: embedded in the executable`。源码仓库的 `assets/fonts/mathtype/` 只有 `NOTICE`，不含字体文件，其余字面从 `MATHTYPE_RS_FONT_DIR` 目录或本机字体目录读取，取不到时回退 Latin Modern Math 及其自带的数学字母变体字形。
 设置 `MATHTYPE_RS_FONT_DIR` 指向存放字体的目录可覆盖对应字面。
 字母面为 `eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`，正文为 `times.ttf`、`timesi.ttf`、`timesbd.ttf`、`timesbi.ttf`，无衬线为 `arial.ttf`、`ariali.ttf`、`arialbd.ttf`、`arialbi.ttf`，汉字为 `simsun.ttc` 或 `simsun.ttf`，另有 `cour.ttf`、`symbol.ttf`、`mtextra.ttf`、`fences.ttf`，Euclid 为 `euclid.ttf`、`euclidi.ttf`、`euclidb.ttf`、`euclidbi.ttf`，Euclid Symbol 为 `eucsym.ttf`、`eucsymi.ttf`、`eucsymb.ttf`、`eucsymbi.ttf`，Euclid Extra 为 `euextra.ttf`、`euextrab.ttf`。目录里没有汉字面时，按字体族查本机的宋体、Noto CJK、Source Han Serif、PingFang、Songti，字体集合按序号取简体中文面。
 目录里同时有 ViewPlus 的 `Tiger.ttf`、`Symbol Tiger.ttf`、`Mt Extra Tiger.ttf` 时，它们分别取代 Fences、Symbol、MT Extra 三个槽位的字面。这三款只在目录里选择，本机安装的同名字体不会被自动取用，`--font-report` 把它们标为替身。
