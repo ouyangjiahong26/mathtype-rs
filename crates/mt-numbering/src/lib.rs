@@ -71,6 +71,9 @@ const SETTINGS_BOOKMARK: &str = "MTNumberSettings";
 /// Where the number's tab stop sits: the right margin of an A4 page with 3 cm side margins,
 /// in twentieths of a point.
 const MARGIN_TAB: i64 = 8296;
+/// The center tab of a numbered paragraph: the middle of the text area, where the equation
+/// sits. The number keeps its own stop at the side edge.
+const CENTER_TAB: i64 = MARGIN_TAB / 2;
 
 /// How the tab stop that carries a number is aligned.
 ///
@@ -86,14 +89,6 @@ pub enum TabAlignment {
 }
 
 impl TabAlignment {
-    /// The `w:val` spelling in paragraph properties.
-    fn as_str(self) -> &'static str {
-        match self {
-            TabAlignment::Left => "left",
-            TabAlignment::Right => "right",
-        }
-    }
-
     /// Word's `WdTabAlignment` value, for hosts that set the stop through the object model.
     pub fn word_value(self) -> i32 {
         match self {
@@ -444,11 +439,16 @@ pub fn bookmark_runs(name: &str, id: i32, inner: &str) -> String {
     )
 }
 
-/// The paragraph properties of a numbered paragraph: the tab stop that positions the number.
+/// The paragraph properties of a numbered paragraph: the center stop that holds the equation
+/// and, on the right, the stop that holds the number.
 fn tabs_properties(side: Side) -> String {
-    let alignment = tab_alignment(side).as_str();
-    let position = tab_position_twips(side);
-    format!("<w:tabs><w:tab w:val=\"{alignment}\" w:pos=\"{position}\"/></w:tabs>")
+    match side {
+        Side::Right => format!(
+            "<w:tabs><w:tab w:val=\"center\" w:pos=\"{CENTER_TAB}\"/>\
+             <w:tab w:val=\"right\" w:pos=\"{MARGIN_TAB}\"/></w:tabs>"
+        ),
+        Side::Left => format!("<w:tabs><w:tab w:val=\"center\" w:pos=\"{CENTER_TAB}\"/></w:tabs>"),
+    }
 }
 
 /// The tab-stop properties alone, for splicing into an existing `w:pPr`.
@@ -473,7 +473,7 @@ pub fn numbered_inline(
 ) -> String {
     let number = bookmarked_numbering_field_runs_at(style, 1, 1, 1, bookmark, id);
     match side {
-        Side::Right => format!("{math_xml}{}{number}", tab_run()),
+        Side::Right => format!("{}{math_xml}{}{number}", tab_run(), tab_run()),
         Side::Left => format!("{number}{}{math_xml}", tab_run()),
     }
 }
@@ -1456,15 +1456,22 @@ pub fn number_existing(
         ensure_tab_stop(document, block, side)?;
         let (bookmark, id) = unique_bookmark(document);
         let number = bookmarked_numbering_field_runs_at(style, 1, 1, 1, &bookmark, id);
-        let fragment = match side {
-            Side::Right => format!("{}{number}", tab_run()),
-            Side::Left => format!("{number}{}", tab_run()),
-        };
-        let position = match side {
-            Side::Right => Position::AfterItem { block, item },
-            Side::Left => Position::BeforeItem { block, item },
-        };
-        document.insert_fragment(position, &fragment)?;
+        match side {
+            Side::Right => {
+                document.insert_fragment(
+                    Position::AfterItem { block, item },
+                    &format!("{}{number}", tab_run()),
+                )?;
+                // The equation reaches the center stop only when a tab precedes it.
+                document.insert_fragment(Position::BeforeItem { block, item }, &tab_run())?;
+            }
+            Side::Left => {
+                document.insert_fragment(
+                    Position::BeforeItem { block, item },
+                    &format!("{number}{}", tab_run()),
+                )?;
+            }
+        }
     }
     Ok(count)
 }

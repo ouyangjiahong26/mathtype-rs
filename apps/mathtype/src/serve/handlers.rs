@@ -1055,31 +1055,32 @@ pub(crate) fn objectize(request: Request) -> Reply {
     // object's stream declares the same typesize table, so MathType typesets it the same way.
     let preferences = crate::insert_preferences();
     let style = mt_style_preset::layout_style_from_sizes(&preferences);
-    let picture = match crate::write_math_with_style(
-        &math,
-        crate::Format::Png,
-        &style,
-        3.0,
-        [0, 0, 0, 255],
-    ) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return Reply::text(500, &format!("rendering the preview failed: {error}"));
-        }
-    };
+    let (picture, baseline_pt) =
+        match crate::write_png_with_baseline(&math, &style, 3.0, [0, 0, 0, 255]) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                return Reply::text(500, &format!("rendering the preview failed: {error}"));
+            }
+        };
     let (pixel_width, pixel_height) = match png_size(&picture) {
         Some(size) => size,
         None => return Reply::text(500, "the preview is not a PNG"),
     };
     let to_emu = |pixels: u32| ((pixels as f64 / 3.0) * 12700.0).round() as u32;
+    // A display equation is centred by its own line, so only an inline or numbered object
+    // needs the lowering that puts the formula's baseline on the text baseline.
+    let baseline_emu = if form == "display" {
+        0
+    } else {
+        (baseline_pt * 12700.0).round() as u32
+    };
     let preview = mt_docx::ImageData {
         bytes: picture,
         extension: "png".to_owned(),
         content_type: "image/png".to_owned(),
         name: "equation.png".to_owned(),
         extent_emu: (to_emu(pixel_width), to_emu(pixel_height)),
-        // The picture is the cached view of an embedded object, not a placed drawing.
-        baseline_emu: 0,
+        baseline_emu,
     };
     let inserted = document.new_equation_object_runs(&math, &preferences, &prog_id, Some(&preview));
     let runs = match inserted {
@@ -1106,14 +1107,15 @@ pub(crate) fn objectize(request: Request) -> Reply {
             };
             let tab_run = "<w:r xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:tab/></w:r>";
             let field = mt_numbering::numbering_field_runs(number_style);
-            // Display: the equation alone, centered. Numbered: the equation centered with the
-            // number at the tab stop — after it on the right, before it on the left.
-            let (tabs, body_runs) = if form == "display" {
-                (String::new(), runs)
+            // Display: the equation alone, centered. Numbered: tabs carry the equation to the
+            // middle of the text area and the number to its side, so the paragraph stays left
+            // aligned; the tab before the equation is what WPS honours, `w:jc` is not.
+            let (properties, body_runs) = if form == "display" {
+                ("<w:jc w:val=\"center\"/>".to_owned(), runs)
             } else if form == "numbered-right" {
                 (
                     mt_numbering::tabs_runs(side),
-                    format!("{runs}{tab_run}{field}"),
+                    format!("{tab_run}{runs}{tab_run}{field}"),
                 )
             } else {
                 (
@@ -1123,7 +1125,7 @@ pub(crate) fn objectize(request: Request) -> Reply {
             };
             let paragraph = format!(
                 "<w:p xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
-                 <w:pPr>{tabs}<w:jc w:val=\"center\"/></w:pPr>{body_runs}</w:p>"
+                 <w:pPr>{properties}</w:pPr>{body_runs}</w:p>"
             );
             let position = mt_docx::Position::AfterParagraph { block };
             (position, paragraph)
@@ -2992,14 +2994,73 @@ exit 0
                 kind => panic!("{form}: expected an object, got {kind:?}"),
             }
             let xml = document.document_xml();
+            let object_at = xml.find("<w:object").expect("the object is in");
+            let paragraph_start = xml[..object_at]
+                .rfind("<w:p>")
+                .max(xml[..object_at].rfind("<w:p "))
+                .expect("the object's paragraph");
+            let paragraph_end = object_at
+                + xml[object_at..]
+                    .find("</w:p>")
+                    .expect("the paragraph closes");
+            let paragraph = &xml[paragraph_start..paragraph_end];
             match form {
-                "inline" => assert_eq!(
-                    xml.matches("<w:p>").count() + xml.matches("<w:p ").count(),
-                    1,
-                    "no new paragraph for inline"
+                "inline" => {
+                    assert_eq!(
+                        xml.matches("<w:p>").count() + xml.matches("<w:p ").count(),
+                        1,
+                        "no new paragraph for inline"
+                    );
+                    assert!(
+                        paragraph.contains("<w:position w:val=\"-"),
+                        "{form}: the preview is lowered to the equation's baseline"
+                    );
+                }
+                "display" => assert!(
+                    paragraph.contains("<w:jc w:val=\"center\"/>"),
+                    "{form}: the paragraph centers the equation"
                 ),
-                "numbered-right" | "numbered-left" => {
-                    assert!(xml.contains("SEQ MTEqn"), "{form}: the SEQ field is in");
+                "numbered-right" => {
+                    assert!(
+                        paragraph.contains("<w:tab w:val=\"center\" w:pos=\"4148\"/>"),
+                        "{form}: a center stop holds the equation"
+                    );
+                    assert!(
+                        paragraph.contains("<w:tab w:val=\"right\" w:pos=\"8296\"/>"),
+                        "{form}: the number sits at the right edge"
+                    );
+                    assert!(
+                        !paragraph.contains("<w:jc w:val=\"center\"/>"),
+                        "{form}: tabs, not justification, place the equation"
+                    );
+                    assert_eq!(
+                        paragraph.matches("<w:tab/>").count(),
+                        2,
+                        "{form}: one tab leads the equation, one leads the number"
+                    );
+                    assert!(
+                        paragraph.contains("SEQ MTEqn"),
+                        "{form}: the SEQ field is in"
+                    );
+                }
+                "numbered-left" => {
+                    assert!(
+                        paragraph.contains("<w:tab w:val=\"center\" w:pos=\"4148\"/>"),
+                        "{form}: a center stop holds the equation"
+                    );
+                    assert!(
+                        !paragraph.contains("w:val=\"right\""),
+                        "{form}: no right stop"
+                    );
+                    assert_eq!(
+                        paragraph.matches("<w:tab/>").count(),
+                        1,
+                        "{form}: the number precedes the one tab"
+                    );
+                    assert!(
+                        paragraph.contains("SEQ MTEqn"),
+                        "{form}: the SEQ field is in"
+                    );
                 }
                 _ => {}
             }

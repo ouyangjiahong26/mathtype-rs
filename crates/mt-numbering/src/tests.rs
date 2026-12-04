@@ -213,18 +213,25 @@ fn both_sides_place_the_number_against_the_tab() {
         "ZEqnNum100000",
         1,
     );
-    let tab = right.find("<w:tab/>").unwrap();
+    let first_tab = right.find("<w:tab/>").unwrap();
+    let equation_at = right.find(equation).unwrap();
+    let second_tab = equation_at + right[equation_at..].find("<w:tab/>").unwrap();
     let number = right.find("MACROBUTTON").unwrap();
     assert!(
-        tab < number,
-        "right side: the tab comes between equation and number: {right}"
+        first_tab < equation_at,
+        "right side: a tab leads the equation to the center stop: {right}"
+    );
+    assert!(
+        equation_at < second_tab && second_tab < number,
+        "right side: the second tab comes between equation and number: {right}"
     );
     let left = numbered_inline(equation, NumberStyle::Plain, Side::Left, "ZEqnNum100000", 1);
     let tab = left.find("<w:tab/>").unwrap();
+    let equation_at = left.find(equation).unwrap();
     let number = left.find("MACROBUTTON").unwrap();
     assert!(
-        number < tab,
-        "left side: the number comes before the tab: {left}"
+        number < tab && tab < equation_at,
+        "left side: the number comes before the tab, the equation after it: {left}"
     );
     let paragraph = numbered_paragraph(
         equation,
@@ -234,13 +241,21 @@ fn both_sides_place_the_number_against_the_tab() {
         1,
     );
     assert!(
+        paragraph.contains("<w:tab w:val=\"center\" w:pos=\"4148\"/>"),
+        "{paragraph}"
+    );
+    assert!(
         paragraph.contains("<w:tab w:val=\"right\" w:pos=\"8296\"/>"),
         "{paragraph}"
     );
     let left_paragraph =
         numbered_paragraph_standalone(equation, NumberStyle::Plain, Side::Left, "ZEqnNum100000", 1);
     assert!(
-        left_paragraph.contains("<w:tab w:val=\"left\" w:pos=\"0\"/>"),
+        left_paragraph.contains("<w:tab w:val=\"center\" w:pos=\"4148\"/>"),
+        "{left_paragraph}"
+    );
+    assert!(
+        !left_paragraph.contains("w:val=\"left\""),
         "{left_paragraph}"
     );
     well_formed(&paragraph);
@@ -783,8 +798,10 @@ fn the_number_tab_sits_at_the_side_edge() {
     assert_eq!(tab_alignment(Side::Left).word_value(), 0);
     assert_eq!(tab_position_twips(Side::Right), 8296);
     assert_eq!(tab_position_twips(Side::Left), 0);
+    assert!(tabs_paragraph_properties(Side::Right).contains("w:val=\"center\""));
     assert!(tabs_paragraph_properties(Side::Right).contains("w:val=\"right\""));
-    assert!(tabs_paragraph_properties(Side::Left).contains("w:val=\"left\""));
+    assert!(tabs_paragraph_properties(Side::Left).contains("w:val=\"center\""));
+    assert!(!tabs_paragraph_properties(Side::Left).contains("w:val=\"left\""));
 }
 
 // ------------------------------------------------------------------ cached labels and starts
