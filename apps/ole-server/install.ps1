@@ -50,9 +50,18 @@
 .PARAMETER Scope
     Machine (default) writes to HKLM and therefore needs an elevated shell; User writes the same
     keys to HKCU, which is enough for COM itself (a script can create the object) but is NOT
-    honoured by Word when it embeds an object — measured: the same server registered per-user
+    honoured by Word when it embeds an object - measured: the same server registered per-user
     makes Word report "the program is not installed or is not responding", while the same server
     registered machine-wide inserts fine. Use User only for experiments.
+
+.PARAMETER Server
+    Path to the built server executable. Release packages name it mathtype-rs-ole-server.exe,
+    a checkout names it target\<Configuration>\mathtype-ole-server.exe. When omitted, the
+    package layout is tried first, then the checkout layout.
+
+.PARAMETER Editor
+    Path to the mathtype-rs executable the object opens for editing. Omitted means the same
+    package-then-checkout lookup as Server.
 #>
 [CmdletBinding()]
 param(
@@ -60,7 +69,11 @@ param(
     [string] $Configuration = 'debug',
 
     [ValidateSet('Machine', 'User')]
-    [string] $Scope = 'Machine'
+    [string] $Scope = 'Machine',
+
+    [string] $Server = '',
+
+    [string] $Editor = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,12 +83,32 @@ $unversioned         = 'MathTypeRs.Equation'
 $classId             = '{7C3E9A54-1B62-4E7D-9F03-5A8C2D6E1B47}'
 $miscStatus          = 0      # the value the control registers for the default aspect
 $root                = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$server              = Join-Path $root "target\$Configuration\mathtype-ole-server.exe"
-$editor              = Join-Path $root "target\$Configuration\mathtype-rs.exe"
 
-if (-not (Test-Path -LiteralPath $server)) {
-    throw "the server has not been built: $server"
+if (-not $Server) {
+    foreach ($candidate in @(
+            (Join-Path $root 'mathtype-rs-ole-server.exe'),
+            (Join-Path $root "target\$Configuration\mathtype-ole-server.exe"))) {
+        if (Test-Path -LiteralPath $candidate) { $Server = $candidate; break }
+    }
 }
+if (-not $Server) {
+    throw "the server has not been built: looked for $root\mathtype-rs-ole-server.exe and $root\target\$Configuration\mathtype-ole-server.exe"
+}
+if (-not (Test-Path -LiteralPath $Server)) {
+    throw "the server has not been built: $Server"
+}
+$server = (Resolve-Path -LiteralPath $Server).Path
+
+if (-not $Editor) {
+    foreach ($candidate in @(
+            (Join-Path $root 'mathtype-rs.exe'),
+            (Join-Path $root "target\$Configuration\mathtype-rs.exe"))) {
+        if (Test-Path -LiteralPath $candidate) { $Editor = $candidate; break }
+    }
+}
+# The editor is only reported for diagnostics. A release package ships it next to
+# the server, while a checkout that only built the server can still register it.
+$editor = if ($Editor) { (Resolve-Path -LiteralPath $Editor).Path } else { '' }
 
 # The binary is the authority on its own identity.
 $reported = (& $server --registration | Where-Object { $_ -like 'clsid=*' }) -replace '^clsid=', ''
@@ -180,4 +213,4 @@ Set-ItemProperty -Path (Join-Path $classes $unversioned) -Name 'CurVer' -Value $
 
 Write-Host "registered $progId -> $classId"
 Write-Host "server: $server -Embedding"
-Write-Host "editor: $editor"
+if ($editor) { Write-Host "editor: $editor" }

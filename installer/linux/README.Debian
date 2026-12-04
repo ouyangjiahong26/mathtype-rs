@@ -1,0 +1,21 @@
+mathtype-rs
+===========
+
+文件安装位置：
+
+- `/usr/bin/mathtype-rs`：编辑器与命令行。
+- `/usr/share/mathtype-rs/apps/wps-addin`：WPS 加载项。
+- `/usr/share/mathtype-rs/apps/libreoffice-addin/mathtype-rs-libreoffice-addin.oxt`：LibreOffice 扩展。
+- `/usr/lib/systemd/user/mathtype-rs-bridge.service`：转换桥的 systemd 用户单元，安装时全局启用，用户登录后启动。
+
+WPS 加载项与 LibreOffice 扩展只能按用户安装，安装包不以 root 身份改写用户目录。
+为当前用户注册两者：
+
+    mathtype-rs-install-addons
+
+移除时先清掉当前用户的注册，再卸载包：
+
+    mathtype-rs-remove-addons
+    sudo apt remove mathtype-rs
+
+LibreOffice 扩展要求 LibreOffice 7.0 及以上，并安装 Python 脚本支持。

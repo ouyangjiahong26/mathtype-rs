@@ -12,9 +12,9 @@
 | `test-addin-python` | ubuntu-24.04 | 安装 LibreOffice 及 UNO 组件，构建 `mathtype-rs` 后跑加载项的 unittest 与 UNO 测试 |
 | `check-windows` | windows-latest | 恢复缓存并清理工作区产物后运行 `ci/check-windows.ps1`，检查并测试 `mathtype-word-addin` |
 | `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节（仅标签） |
-| `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 发布包，标签与拉取请求上传构件 |
-| `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 发布包，标签与拉取请求上传构件 |
-| `release` | ubuntu-24.04 | 汇总两个平台的包，创建或幂等更新 GitHub Release（仅标签） |
+| `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 的 tar.gz 与 deb，标签与拉取请求上传构件 |
+| `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，标签与拉取请求上传构件 |
+| `release` | ubuntu-24.04 | 汇总两个平台的四个产物，创建或幂等更新 GitHub Release（仅标签） |
 
 推送 `main`、拉取请求、手动触发时，`validate-release` 与 `release` 跳过，其余七个作业并行产出 `.github/rulesets/main.json` 要求的同名状态检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`），其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。推送 `v*` 标签时，`build-linux` 与 `build-windows` 等待 `validate-release` 通过后再打包，`release` 等待前面八个作业全部通过后执行。
 
@@ -26,9 +26,20 @@
 
 Linux 作业用 GitHub 托管的 `ubuntu-24.04`，Rust 1.99.1 由 `dtolnay/rust-toolchain` 安装，`clippy`、`rustfmt` 组件按作业需要勾选。`test` 与 `test-addin-python` 共用本地复合动作 `.github/actions/install-libreoffice` 安装 LibreOffice 24.2 组件：动作读取 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`、`python3-uno`、`libreoffice-script-provider-python` 五个包的 APT 候选版本生成哈希键，将离线 `.deb` 包缓存在 `~/.cache/apt-libreoffice` 供两个作业复用。`test` 安装前三个包，`test-addin-python` 传入 `uno: "true"` 安装全部五个包并核验 `soffice`、`uno` 模块、Python 脚本提供器注册库。
 
-`build-linux` 不用宿主的工具链。它在 `rust:1.99.1-bookworm` 容器里编译，产物的 glibc 下限为 2.35，Ubuntu 22.04、Debian 12、更新的发行版都能启动。容器挂载工作区目录、宿主 `~/.cargo/registry` 目录、宿主 `~/.cargo/git` 目录，按需安装 `binutils` 供脚本读取 GLIBC 符号版本，退出时通过 `EXIT` 钩子把 `/work`、`/usr/local/cargo/registry`、`/usr/local/cargo/git` 属主归还宿主用户。
+`build-linux` 不用宿主的工具链。它在 `rust:1.99.1-bookworm` 容器里编译，产物的 glibc 下限为 2.35，Ubuntu 22.04、Debian 12、更新的发行版都能启动。容器挂载工作区目录、宿主 `~/.cargo/registry` 目录、宿主 `~/.cargo/git` 目录，按需安装 `binutils`、`dpkg-dev` 与 `python3`，分别供脚本读取 GLIBC 符号版本、计算 deb 依赖与打包 LibreOffice 扩展，退出时通过 `EXIT` 钩子把 `/work`、`/usr/local/cargo/registry`、`/usr/local/cargo/git` 属主归还宿主用户。
 
-Windows 作业用 `windows-latest`。`build-windows` 运行 `ci/release/package-windows.ps1`，以静态链接的 MSVC 运行库（`+crt-static`）出包。
+Windows 作业用 `windows-latest`。`build-windows` 运行 `ci/release/package-windows.ps1`，以静态链接的 MSVC 运行库（`+crt-static`）出包。安装包由 Inno Setup 6.3 或更高版本编译，工作流在缺少 `ISCC.exe` 时用 `choco install innosetup` 安装。
+
+## 发布产物
+
+| 文件 | 生成脚本 | 内容 |
+| --- | --- | --- |
+| `mathtype-rs-<版本>-windows-x64-setup.exe` | `package-windows.ps1` | Inno Setup 安装包，按用户安装四个组件并按宿主注册 |
+| `mathtype-rs-<版本>-windows-x64.zip` | `package-windows.ps1` | 同一套组件与 `install.ps1`，解压后手工安装 |
+| `mathtype-rs-<版本>-linux-amd64.tar.gz` | `package-linux.sh` | 编辑器、WPS 加载项与 LibreOffice 扩展 |
+| `mathtype-rs_<版本>_amd64.deb` | `package-linux.sh` | 同一套组件加 systemd 用户单元、维护者脚本与按用户注册命令 |
+
+文件命名规则：组件文件名以 `mathtype-rs` 为前缀，后接组件名，词之间用连字符。版本化产物按 `mathtype-rs-<版本>-<平台>-<架构>` 命名，安装包追加 `-setup`。Debian 包按 dpkg 约定用下划线连接包名、版本与架构。
 
 ## 缓存
 
@@ -85,13 +96,13 @@ gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
 
 ## 发布
 
-推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 运行 `ci/release/validate.sh`，核对标签格式、根 `Cargo.toml` 的工作区版本、`[workspace.dependencies]` 内全部 `mt-*` 版本、`CHANGELOG.md` 对应版本的非空小节。两个平台的打包脚本异常退出时自动清理临时目录与未完成自检的压缩包，构件上传均开启 `overwrite: true`。`release` 作业清空 `release-out/` 后下载两个平台的包，运行 `ci/release/publish.sh`：
+推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 运行 `ci/release/validate.sh`，核对标签格式、根 `Cargo.toml` 的工作区版本、`[workspace.dependencies]` 内全部 `mt-*` 版本、`CHANGELOG.md` 对应版本的非空小节。两个平台的打包脚本异常退出时自动清理临时目录与未完成自检的压缩包，构件上传均开启 `overwrite: true`。`release` 作业清空 `release-out/` 后下载两个平台的四个产物，运行 `ci/release/publish.sh`：
 
-- 清理 `release-out/` 下的旧衍生文件与打包临时目录，核对目录内只有与标签版本一致且非空的 Linux `.tar.gz` 包、Windows `.zip` 包各一个，生成 `SHA256SUMS` 并自检。
+- 清理 `release-out/` 下的旧衍生文件与打包临时目录，核对目录内只有与标签版本一致且非空的 Linux `.tar.gz`、Linux `.deb`、Windows `.zip`、Windows 安装包各一个，生成覆盖四者的 `SHA256SUMS` 并自检。
 - 从 `CHANGELOG.md` 抽取该版本小节，补上安装说明，写成 `release-notes.md`。
-- Release 尚不存在时，用单条 `gh release create --verify-tag` 原子化创建 Release 并一并上传 `SHA256SUMS`、Linux 压缩包、Windows 压缩包。
-- 重跑同一标签且 Release 已存在（含草稿状态）时，用 `gh release upload --clobber` 覆盖同名附件，删除不属于上述三项的多余旧附件，再用 `gh release edit --draft=false` 更新标题与说明正文。
-- 末尾读回核验 Release 已处于非草稿公开状态，且线上附件集合精确等于上述三项、大小均大于 0。
+- Release 尚不存在时，用单条 `gh release create --verify-tag` 原子化创建 Release 并一并上传 `SHA256SUMS`、Linux 的 tar.gz 与 deb、Windows 的 zip 与安装包。
+- 重跑同一标签且 Release 已存在（含草稿状态）时，用 `gh release upload --clobber` 覆盖同名附件，删除不属于上述五项的多余旧附件，再用 `gh release edit --draft=false` 更新标题与说明正文。
+- 末尾读回核验 Release 已处于非草稿公开状态，且线上附件集合精确等于上述五项、大小均大于 0。
 
 设 `RELEASE_DRY_RUN=1`（或传入 `--dry-run`）时只生成本地文件，不调用 `gh`。本地试跑示例：
 

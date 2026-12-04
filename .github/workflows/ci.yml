@@ -186,9 +186,11 @@ jobs:
             chown -R "$HOST_UID:$HOST_GID" /work /usr/local/cargo/registry /usr/local/cargo/git
           }
           trap cleanup_owner EXIT
-          if ! command -v objdump >/dev/null 2>&1; then
+          if ! command -v objdump >/dev/null 2>&1 || \
+             ! command -v dpkg-shlibdeps >/dev/null 2>&1 || \
+             ! command -v python3 >/dev/null 2>&1; then
             apt-get update
-            apt-get install -y --no-install-recommends binutils
+            apt-get install -y --no-install-recommends binutils dpkg-dev python3
           fi
           bash ci/clean-workspace-target.sh
           bash ci/release/package-linux.sh
@@ -212,7 +214,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: linux
-          path: release-out/*.tar.gz
+          path: |
+            release-out/*.tar.gz
+            release-out/*.deb
           if-no-files-found: error
           overwrite: true
 
@@ -244,6 +248,13 @@ jobs:
           fonts-a: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
           fonts-b: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
           fonts-c: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
+      - name: 安装 Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) {
+            choco install innosetup --no-progress -y
+          }
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/release/package-windows.ps1
       - name: 保存缓存前清理工作区包产物
         if: steps.cargo-cache.outputs.target-cache-hit != 'true'
@@ -252,7 +263,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: release-out/*.zip
+          path: |
+            release-out/*.zip
+            release-out/*-setup.exe
           if-no-files-found: error
           overwrite: true
 

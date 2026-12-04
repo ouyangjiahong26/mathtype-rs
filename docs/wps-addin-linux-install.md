@@ -4,6 +4,8 @@
 
 ## 与 Windows 的区别
 
+Debian 包安装后运行 `mathtype-rs-install-addons` 即可完成下面的注册。本文的手工步骤用于从源码检出安装与验证。
+
 Linux 版 WPS 的加载项部署方式和 Windows 有两处硬性差异，脚本已按这两点处理：
 
 - 加载项必须通过 `publish.xml` 里的 `jspluginonline` 条目注册，指向一个本地 HTTP 地址。本机 12.1.2 不读本地目录形式和 `jsplugins.xml`，只认这种形态。安装脚本用 `127.0.0.1:3890` 提供加载项文件。
@@ -88,6 +90,15 @@ Linux 上的加载项同样不能启动进程，转换桥由 systemd 用户单�
    有 `GET /health?src=wps-addin -> 200` 说明加载项脚本已执行并注册了函数。
 
 ## 卸载
+
+从 deb 安装时，先清掉当前用户的注册，再卸载包：
+
+```bash
+mathtype-rs-remove-addons
+sudo apt remove mathtype-rs
+```
+
+从源码检出安装时：
 
 ```bash
 apps/wps-addin/uninstall-linux.sh

@@ -32,25 +32,37 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 
 ## 怎么装
 
-在 WPS 或 Word 里用，先装 mathtype-rs，再装加载项。Windows 上的 WPS：
+从 GitHub Release 下载对应平台的产物：
+
+| 平台 | 文件 | 作用 |
+| --- | --- | --- |
+| Windows x64 | `mathtype-rs-<版本>-windows-x64-setup.exe` | 一次装好编辑器、Word 加载项、OLE 对象服务器、WPS 加载项与 LibreOffice 扩展 |
+| Windows x64 | `mathtype-rs-<版本>-windows-x64.zip` | 免安装，解压后运行 `install.ps1` |
+| Linux amd64 | `mathtype-rs_<版本>_amd64.deb` | 安装编辑器、WPS 加载项文件、LibreOffice 扩展与转换桥用户单元 |
+| Linux amd64 | `mathtype-rs-<版本>-linux-amd64.tar.gz` | 免安装，解压后运行 `apps/wps-addin/install-linux.sh` |
+
+<https://github.com/ouyangjiahong26/mathtype-rs/releases>
+
+Windows 安装包按用户安装到 `%LOCALAPPDATA%\Programs\mathtype-rs`，不需要管理员权限，支持 `/SILENT` 与 `/VERYSILENT`。它检测 Word、WPS 与 LibreOffice，只配置存在的宿主，检测结果写进 `%LOCALAPPDATA%\Programs\mathtype-rs\install-log.txt`。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载。
+
+Linux deb：
+
+```bash
+sudo apt install ./mathtype-rs_<版本>_amd64.deb
+mathtype-rs-install-addons   # 为当前用户注册 WPS 加载项与 LibreOffice 扩展
+```
+
+转换桥由 `/usr/lib/systemd/user/mathtype-rs-bridge.service` 在登录后启动。WPS 加载项与 LibreOffice 扩展只能按用户注册，所以 deb 不以 root 身份改写用户目录，注册由上面这条命令完成。移除前先运行 `mathtype-rs-remove-addons` 清掉用户级注册，再卸载包。
+
+发布文件统一用 `mathtype-rs` 前缀：编辑器 `mathtype-rs.exe`，Word 加载项 `mathtype-rs-word-addin.dll`，OLE 对象服务器 `mathtype-rs-ole-server.exe`，LibreOffice 扩展 `mathtype-rs-libreoffice-addin.oxt`。版本化产物按 `mathtype-rs-<版本>-<平台>-<架构>` 命名，Debian 包按 dpkg 约定用 `mathtype-rs_<版本>_amd64.deb`。
+
+从源码构建并手工安装加载项：
 
 ```powershell
 cargo install --git https://github.com/ouyangjiahong26/mathtype-rs mathtype-rs
 cargo build -p mathtype-rs --release
 powershell -ExecutionPolicy Bypass -File apps\wps-addin\install.ps1
 ```
-
-安装脚本把转换桥注册成登录自启动项，装完重新打开 WPS 就能看到 MathType-rs 选项卡。Linux 上的 WPS：
-
-```bash
-cargo install --git https://github.com/ouyangjiahong26/mathtype-rs mathtype-rs
-cargo build -p mathtype-rs --release
-apps/wps-addin/install-linux.sh
-```
-
-Linux 上的加载项由两个 systemd 用户单元拉起转换桥与加载项文件服务，装完重新登录。不想装加载项时，从 GitHub Release 下预编译包，Linux amd64 与 Windows x64 都有：
-
-<https://github.com/ouyangjiahong26/mathtype-rs/releases>
 
 平台上的差异看这三篇：
 
@@ -88,7 +100,7 @@ MATHTYPE_RS_FONT_DIR="/path/to/MathType/Fonts/TrueType" tools/fetch-fonts.sh
 
 按 EULA 2.4，试用到期后字体仍保留在本机，装完再运行脚本即可。`--font-report` 里五个字母面应显示 `source: embedded in the executable`。字体目录在 `.gitignore` 里，不会被提交。构建产物携带字体，对外分发时按 EULA 2.4.2 处理，不得单独再分发字体文件。
 
-三个加载项也可以从源码构建：Word 加载项与对象服务器要在 Windows 上编译，WPS 加载项是 `apps/wps-addin` 的脚本与功能区文件，LibreOffice 扩展用 `python3 apps/libreoffice-addin/build_oxt.py` 打包。把编辑器与三类加载项合成一个安装包的方案见 issue #73。
+三个加载项也可以从源码构建：Word 加载项与对象服务器要在 Windows 上编译，WPS 加载项是 `apps/wps-addin` 的脚本与功能区文件，LibreOffice 扩展用 `python3 apps/libreoffice-addin/build_oxt.py` 打包。安装包与 deb 由 `ci/release/package-windows.ps1` 与 `ci/release/package-linux.sh` 构建。
 
 ## 还能做什么
 
