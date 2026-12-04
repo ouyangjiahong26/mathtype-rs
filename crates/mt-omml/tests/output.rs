@@ -214,7 +214,7 @@ fn an_upright_wrapper_marks_the_letters_of_its_templates_upright() {
 }
 
 #[test]
-fn an_inner_face_wrapper_keeps_its_own_face() {
+fn an_inner_face_wrapper_stops_the_upright_marking() {
     let equation = Math::new(Node::Styled(Box::new(Styled {
         nudge: None,
         size: None,
