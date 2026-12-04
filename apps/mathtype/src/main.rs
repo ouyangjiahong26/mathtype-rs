@@ -6135,6 +6135,7 @@ fn palette_button_cell_width(
         PaletteItem::Symbol { .. } | PaletteItem::Space(_) | PaletteItem::Align => {
             scaled(PALETTE_BUTTON_CELL, display)
         }
+        _ => scaled(PALETTE_BUTTON_CELL, display),
     }
 }
 
@@ -6418,6 +6419,7 @@ fn draw_palette_item(
             color,
             ink.unwrap_or_else(|| scaled(PALETTE_TOOLBAR_ICON_INK, display)),
         ),
+        _ => {}
     }
 }
 
@@ -6854,6 +6856,7 @@ fn palette_entry_cell_size(
             let (ink_width, _) = preview_ink_at(&math, metrics, size);
             ink_width as f32 + scaled(8.0, display)
         }
+        _ => base.x,
     };
     egui::vec2(width.max(base.x), base.y)
 }
@@ -9700,6 +9703,7 @@ mod tests {
                 left.height * left_size * shrink
             }
             PaletteItem::Align => f64::from(target),
+            _ => f64::from(target),
         }
     }
 

@@ -1006,6 +1006,7 @@ fn build_table() -> Table {
                 PaletteItem::Symbol { .. } | PaletteItem::Space(_) | PaletteItem::Align => {
                     Category::Symbol
                 }
+                _ => Category::Symbol,
             };
             entries.push(Entry {
                 id,
@@ -1266,6 +1267,7 @@ pub fn apply_item(editor: &mut Editor, item: PaletteItem) {
         PaletteItem::Template(template) => crate::apply_palette_template(editor, template),
         PaletteItem::Space(space) => editor.insert_space(space),
         PaletteItem::Align => editor.insert_align(),
+        _ => {}
     }
 }
 

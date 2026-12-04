@@ -23,6 +23,7 @@ pub enum PaletteKind {
 
 /// One entry of a palette.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PaletteItem {
     /// A character inserted with an explicit class and font.
     Symbol { ch: char, class: Class, font: Font },

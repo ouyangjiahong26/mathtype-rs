@@ -1849,7 +1849,12 @@ fn collect_write_losses(node: &Node, path: &Path, report: &mut Report) {
                 "the format has no error record, so the markup is written as plain text",
             );
         }
-        _ => {}
+        Node::Char(_) | Node::Space(_) | Node::Align => {}
+        _ => report.lose(
+            path.to_string(),
+            "node",
+            "a node variant this version does not know has no MTEF record and is left out",
+        ),
     }
 }
 

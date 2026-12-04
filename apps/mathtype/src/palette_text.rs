@@ -215,6 +215,7 @@ fn item_texts() -> &'static HashMap<String, ItemText> {
                     PaletteItem::Space(_) | PaletteItem::Align => {
                         format!("插入面板“{}”里的条目。", palette_name(palette.id))
                     }
+                    _ => format!("插入面板“{}”里的条目。", palette_name(palette.id)),
                 };
                 texts.insert(
                     id,
@@ -273,6 +274,7 @@ fn item_words(item: PaletteItem) -> (String, String) {
         PaletteItem::Template(template) => (template_name(template), template.name().to_owned()),
         PaletteItem::Space(space) => (space_name(space), format!("{} space", space_width(space))),
         PaletteItem::Align => ("对齐点".to_owned(), "alignment mark".to_owned()),
+        _ => (item.id(), item.id()),
     }
 }
 
@@ -472,6 +474,7 @@ fn template_name(template: Template) -> String {
         }
         Template::Function(name) => format!("函数 {name}"),
         Template::Pile => "行栈".to_owned(),
+        _ => "未知模板".to_owned(),
     }
 }
 

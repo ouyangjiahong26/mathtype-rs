@@ -64,6 +64,7 @@ impl Cursor {
 
 /// A template the palette can insert.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Template {
     /// Stacked fraction with a rule.
     Fraction,
