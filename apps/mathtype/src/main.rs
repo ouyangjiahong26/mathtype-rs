@@ -6158,11 +6158,7 @@ fn draw_palette_symbol(
 ) {
     let glyph = palette_glyph(ch, font);
     let ink = palette_preview_ink(metrics, glyph);
-    let mut size = f64::from(scaled(PALETTE_SYMBOL_INK, display)) / ink.height;
-    let room = f64::from(cell.width() - 2.0);
-    if ink.width * size > room {
-        size = room / ink.width;
-    }
+    let size = palette_symbol_size(&ink, cell, display);
     let font_id = FontId::new(size as f32, FontFamily::Name(MATH_FAMILY.into()));
     let galley = painter.layout_no_wrap(glyph.to_string(), font_id, color);
     let Some((placed, glyph_shape)) = galley
@@ -6179,6 +6175,17 @@ fn draw_palette_symbol(
         cell.center().y + (ink.center * size - baseline_from_top) as f32,
     );
     painter.galley(top_left, galley, color);
+}
+
+/// Font size a symbol preview is drawn at. The ink stands `PALETTE_SYMBOL_INK` tall unless the
+/// cell is too narrow, in which case the width sets the size instead.
+fn palette_symbol_size(ink: &PaletteInk, cell: egui::Rect, display: DisplaySize) -> f64 {
+    let mut size = f64::from(scaled(PALETTE_SYMBOL_INK, display)) / ink.height;
+    let room = f64::from(cell.width() - 2.0);
+    if ink.width * size > room {
+        size = room / ink.width;
+    }
+    size
 }
 
 /// Ink height a palette symbol is drawn at, in points at the medium display size. The
@@ -10745,6 +10752,47 @@ mod toolbar_tests {
             }
         }
         assert_eq!(previews, 18, "九个符号按钮各画两个字形预览");
+    }
+
+    #[test]
+    fn a_wide_symbol_is_sized_by_the_cell_width() {
+        let ink = PaletteInk {
+            height: 0.25,
+            center: 0.125,
+            left: 0.0,
+            width: 1.5,
+        };
+        let cell = Rect::from_min_size(Pos2::ZERO, egui::vec2(20.0, 28.0));
+        let size = palette_symbol_size(&ink, cell, DisplaySize::Medium);
+        let target = f64::from(scaled(PALETTE_SYMBOL_INK, DisplaySize::Medium));
+        assert!(
+            (size - f64::from(cell.width() - 2.0) / ink.width).abs() < 1e-9,
+            "宽度受限时字号应由格宽决定，实际 {size}"
+        );
+        assert!(ink.height * size < target, "墨迹高应低于统一目标");
+        assert!(
+            ink.width * size <= f64::from(cell.width() - 2.0) + 1e-9,
+            "墨迹宽不应超过格子"
+        );
+    }
+
+    #[test]
+    fn a_narrow_symbol_takes_the_ink_height_target() {
+        let ink = PaletteInk {
+            height: 0.75,
+            center: 0.3,
+            left: 0.0,
+            width: 0.4,
+        };
+        let cell = Rect::from_min_size(Pos2::ZERO, egui::vec2(40.0, 28.0));
+        let size = palette_symbol_size(&ink, cell, DisplaySize::Medium);
+        let target = f64::from(scaled(PALETTE_SYMBOL_INK, DisplaySize::Medium));
+        assert!(
+            (ink.height * size - target).abs() < 1e-9,
+            "宽度充足时墨迹高应等于统一目标，实际 {}",
+            ink.height * size
+        );
+        assert!(ink.width * size < f64::from(cell.width() - 2.0));
     }
 
     #[test]
