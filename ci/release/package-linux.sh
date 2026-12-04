@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 构建 Linux amd64 发布包。产物 release-out/mathtype-rs-<版本>-linux-amd64.tar.gz
-# 含可执行文件、两份代码许可、Latin Modern Math 许可、字体 NOTICE，以及 apps/wps-addin 加载项。
+# 含可执行文件、两份代码许可、Latin Modern Math 许可、字体 NOTICE、apps/wps-addin 加载项。
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -15,17 +15,45 @@ fi
 NAME="mathtype-rs-$VERSION-linux-amd64"
 OUT="release-out"
 STAGE="$OUT/linux-stage"
+ARCHIVE="$OUT/$NAME.tar.gz"
+TMP=""
+PACKAGED=0
+
+cleanup() {
+    rm -rf "$STAGE"
+    if [ -n "$TMP" ]; then
+        rm -rf "$TMP"
+    fi
+    if [ "$PACKAGED" -ne 1 ]; then
+        rm -f "$ARCHIVE"
+    fi
+}
+trap cleanup EXIT
 
 rm -rf "$OUT"
 mkdir -p "$STAGE"
 
 # 放入五个 Euclid 字母面时把字体编进可执行文件，发布包自带 MathType 的字形。
+# 若放入了任意字体文件，逐个核验五个文件齐全且非空，防止部分缺失时静默漏编或编译失败。
+FONT_DIR="crates/mt-render/assets/fonts/mathtype"
 EMBED=()
-if [ -f "crates/mt-render/assets/fonts/mathtype/eumat1.ttf" ]; then
+PRESENT_FONTS=0
+for font_file in "${EUCLID_FONT_FILES[@]}"; do
+    if [ -e "$FONT_DIR/$font_file" ]; then
+        PRESENT_FONTS=$((PRESENT_FONTS + 1))
+    fi
+done
+if [ "$PRESENT_FONTS" -gt 0 ]; then
+    for font_file in "${EUCLID_FONT_FILES[@]}"; do
+        if [ ! -s "$FONT_DIR/$font_file" ]; then
+            echo "错误：$FONT_DIR/$font_file 缺失或为空文件" >&2
+            exit 1
+        fi
+    done
     EMBED=(--features euclid-fonts)
     echo "内嵌 Euclid 字母面：${EMBED[*]}"
 else
-    echo "未放入 crates/mt-render/assets/fonts/mathtype/，按无内嵌字体构建"
+    echo "未放入 $FONT_DIR/，按无内嵌字体构建"
 fi
 
 cargo build --release --locked -p mathtype-rs --bin mathtype-rs "${EMBED[@]}"
@@ -59,7 +87,6 @@ mkdir -p "$STAGE/apps"
 cp -R apps/wps-addin "$STAGE/apps/"
 printf '%s' "$VERSION" > "$STAGE/apps/wps-addin/VERSION"
 
-ARCHIVE="$OUT/$NAME.tar.gz"
 (
     cd "$STAGE"
     tar -czf "../$NAME.tar.gz" \
@@ -95,7 +122,6 @@ if [ "$MARKER" != "$VERSION" ]; then
 fi
 
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
 tar -xzf "$ARCHIVE" -C "$TMP"
 ACTUAL="$("$TMP/mathtype-rs" --version)"
 if [ "$ACTUAL" != "$EXPECTED" ]; then
@@ -103,5 +129,5 @@ if [ "$ACTUAL" != "$EXPECTED" ]; then
     exit 1
 fi
 
-rm -rf "$STAGE"
+PACKAGED=1
 echo "已生成 $ARCHIVE"

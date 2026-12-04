@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# 标签发布收尾：收集两个平台的包，生成 SHA256SUMS 与 Release 说明，
-# 用 gh 创建或更新 GitHub Release 并上传三个附件。
-# 设 RELEASE_DRY_RUN=1 时只生成文件，不调用 gh。
+# 标签发布收尾与受控回滚：收集两个平台的包，生成 SHA256SUMS 与 Release 说明，
+# 用 gh 创建或幂等更新 GitHub Release 并同步三个附件。
+#
+# 首次创建时单条命令原子化上传全部附件，避免先创建空 Release 再补传。
+# Release 已存在时覆盖同名附件、清理多余旧附件、更新发布标题及说明正文。
+# 传入 --rollback（或设 RELEASE_ROLLBACK=1）可撤回删除指定标签的 GitHub Release（保留 Git 标签）。
+# 设 RELEASE_DRY_RUN=1（或传入 --dry-run）时只生成本地文件或打印回滚计划，不调用 gh。
 #
 # 依赖环境变量：GITHUB_REF_NAME（或 TAG）。非 dry-run 时另需 GH_TOKEN。
 set -euo pipefail
@@ -9,32 +13,105 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$(release_root)"
 
-TAG="${TAG:-${GITHUB_REF_NAME:-}}"
-if [ -z "$TAG" ]; then
-    echo "错误：缺少 GITHUB_REF_NAME 或 TAG" >&2
-    exit 1
-fi
-if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "错误：Release 标签必须是 vMAJOR.MINOR.PATCH：$TAG" >&2
-    exit 1
-fi
-VERSION="${TAG#v}"
-
-DRY_RUN="${RELEASE_DRY_RUN:-0}"
-if [ "$DRY_RUN" != "1" ]; then
-    : "${GH_TOKEN:?缺少 GH_TOKEN}"
-fi
-
-OUT="release-out"
-shopt -s nullglob
-linux_archives=( "$OUT"/*-linux-amd64.tar.gz )
-windows_archives=( "$OUT"/*-windows-x64.zip )
-shopt -u nullglob
-
 fail() {
     echo "错误：$*" >&2
     exit 1
 }
+
+usage() {
+    cat <<'EOF'
+用法：
+  TAG=vX.Y.Z bash ci/release/publish.sh [--dry-run] [--rollback] [--tag vX.Y.Z]
+
+选项与环境变量：
+  --tag vX.Y.Z      指定发布标签（默认读取 TAG 或 GITHUB_REF_NAME）
+  --dry-run         本地试跑，等同于 RELEASE_DRY_RUN=1
+  --rollback        删除对应标签的 GitHub Release（保留 Git 标签），等同于 RELEASE_ROLLBACK=1
+  -h, --help        显示本帮助说明
+EOF
+}
+
+DRY_RUN="${RELEASE_DRY_RUN:-0}"
+ROLLBACK="${RELEASE_ROLLBACK:-0}"
+CLI_TAG=""
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --tag)
+            [ "$#" -ge 2 ] || fail "--tag 需要传入标签值"
+            CLI_TAG="$2"
+            shift 2
+            ;;
+        --dry-run)
+            DRY_RUN="1"
+            shift
+            ;;
+        --rollback)
+            ROLLBACK="1"
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            fail "未知参数：$1"
+            ;;
+    esac
+done
+
+TAG="${CLI_TAG:-${TAG:-${GITHUB_REF_NAME:-}}}"
+validate_tag_format "$TAG"
+VERSION="${TAG#v}"
+
+if [ -f Cargo.toml ] && [ "$ROLLBACK" != "1" ]; then
+    WORKSPACE_VERSION="$(workspace_version)"
+    if [ -n "$WORKSPACE_VERSION" ] && [ "$WORKSPACE_VERSION" != "$VERSION" ]; then
+        fail "标签 $TAG 与工作区版本 $WORKSPACE_VERSION 不一致"
+    fi
+fi
+
+REPO="${GITHUB_REPOSITORY:-ouyangjiahong26/mathtype-rs}"
+GH_BIN="${GH_BIN:-gh}"
+
+if [ "$DRY_RUN" != "1" ]; then
+    : "${GH_TOKEN:?缺少 GH_TOKEN}"
+    command -v "$GH_BIN" >/dev/null 2>&1 || fail "未找到 gh 命令：$GH_BIN"
+fi
+
+if [ "$ROLLBACK" = "1" ]; then
+    if [ "$DRY_RUN" = "1" ]; then
+        echo "RELEASE_DRY_RUN=1，未执行回滚。计划删除 $REPO 的 Release $TAG（保留 Git 标签 $TAG）"
+        exit 0
+    fi
+    set +e
+    VIEW_OUT="$("$GH_BIN" release view "$TAG" --repo "$REPO" --json tagName,isDraft 2>&1)"
+    VIEW_RC=$?
+    set -e
+    if [ "$VIEW_RC" -ne 0 ]; then
+        if printf '%s\n' "$VIEW_OUT" | grep -Eqi 'release not found|http 404|not found'; then
+            echo "Release $TAG 不存在，无需回滚"
+            exit 0
+        fi
+        fail "查询 Release $TAG 失败：$VIEW_OUT"
+    fi
+    "$GH_BIN" release delete "$TAG" --repo "$REPO" --yes
+    echo "已删除 Release $TAG（保留 Git 标签 $TAG）"
+    exit 0
+fi
+
+OUT="${RELEASE_OUT_DIR:-release-out}"
+[ -d "$OUT" ] || fail "未找到产物目录 $OUT"
+
+# 清理上次运行可能残留的衍生文件与打包临时目录，确保每次从干净状态生成。
+rm -f "$OUT/SHA256SUMS" "$OUT/release-notes.md"
+rm -rf "$OUT/linux-stage" "$OUT/windows-stage"
+
+shopt -s nullglob
+linux_archives=( "$OUT"/*-linux-amd64.tar.gz )
+windows_archives=( "$OUT"/*-windows-x64.zip )
+all_entries=( "$OUT"/* )
+shopt -u nullglob
 
 if [ "${#linux_archives[@]}" -ne 1 ]; then
     fail "预期 1 个 Linux 压缩包，实际 ${#linux_archives[@]} 个"
@@ -49,6 +126,15 @@ WINDOWS_NAME="mathtype-rs-$VERSION-windows-x64.zip"
     fail "Linux 压缩包名与标签版本不一致：$(basename "${linux_archives[0]}")"
 [ "$(basename "${windows_archives[0]}")" = "$WINDOWS_NAME" ] ||
     fail "Windows 压缩包名与标签版本不一致：$(basename "${windows_archives[0]}")"
+[ -s "$OUT/$LINUX_NAME" ] || fail "Linux 压缩包为空文件：$OUT/$LINUX_NAME"
+[ -s "$OUT/$WINDOWS_NAME" ] || fail "Windows 压缩包为空文件：$OUT/$WINDOWS_NAME"
+
+for entry in "${all_entries[@]}"; do
+    base="$(basename "$entry")"
+    if [ "$base" != "$LINUX_NAME" ] && [ "$base" != "$WINDOWS_NAME" ]; then
+        fail "产物目录 $OUT 含预期之外的残留文件或目录：$base"
+    fi
+done
 
 (
     cd "$OUT"
@@ -56,17 +142,10 @@ WINDOWS_NAME="mathtype-rs-$VERSION-windows-x64.zip"
     sha256sum --check --quiet SHA256SUMS
 )
 
-SECTION="$(awk -v ver="$VERSION" '
-    index($0, "## v" ver) == 1 {
-        rest = substr($0, length("## v" ver) + 1)
-        if (rest == "" || rest ~ /^[[:space:]]/) { found = 1; next }
-    }
-    found && index($0, "## v") == 1 { exit }
-    found { print }
-' CHANGELOG.md)"
-SECTION="$(printf '%s\n' "$SECTION" | awk 'NF { started = 1 } started')"
+[ -f CHANGELOG.md ] || fail "未找到 CHANGELOG.md"
+SECTION="$(extract_changelog_section "$VERSION")"
 if [ -z "$SECTION" ]; then
-    fail "CHANGELOG.md 缺少 v$VERSION 小节"
+    fail "CHANGELOG.md 缺少 v$VERSION 小节或小节正文为空"
 fi
 
 {
@@ -99,13 +178,67 @@ if [ "$DRY_RUN" = "1" ]; then
     exit 0
 fi
 
-REPO="${GITHUB_REPOSITORY:-ouyangjiahong26/mathtype-rs}"
-if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-    gh release edit "$TAG" --repo "$REPO" --title "$VERSION" --notes-file "$OUT/release-notes.md"
-else
-    gh release create "$TAG" --repo "$REPO" --title "$VERSION" --notes-file "$OUT/release-notes.md" --verify-tag
-fi
-gh release upload "$TAG" --repo "$REPO" --clobber \
-    "$OUT/SHA256SUMS" "$OUT/$LINUX_NAME" "$OUT/$WINDOWS_NAME"
+set +e
+VIEW_OUT="$("$GH_BIN" release view "$TAG" --repo "$REPO" --json isDraft,assets 2>&1)"
+VIEW_RC=$?
+set -e
 
-echo "Release $TAG 已创建或更新：https://github.com/$REPO/releases/tag/$TAG"
+if [ "$VIEW_RC" -eq 0 ]; then
+    "$GH_BIN" release upload "$TAG" --repo "$REPO" --clobber \
+        "$OUT/SHA256SUMS" "$OUT/$LINUX_NAME" "$OUT/$WINDOWS_NAME"
+
+    STALE_ASSETS="$(python3 -c '
+import json, sys
+data = json.loads(sys.argv[1])
+wanted = set(sys.argv[2:])
+for asset in data.get("assets", []):
+    name = asset.get("name", "")
+    if name and name not in wanted:
+        print(name)
+' "$VIEW_OUT" "SHA256SUMS" "$LINUX_NAME" "$WINDOWS_NAME")"
+
+    if [ -n "$STALE_ASSETS" ]; then
+        while IFS= read -r stale_name; do
+            [ -n "$stale_name" ] || continue
+            echo "清理 Release $TAG 上的旧附件：$stale_name"
+            "$GH_BIN" release delete-asset "$TAG" "$stale_name" --repo "$REPO" --yes
+        done <<< "$STALE_ASSETS"
+    fi
+
+    "$GH_BIN" release edit "$TAG" --repo "$REPO" \
+        --title "$VERSION" \
+        --notes-file "$OUT/release-notes.md" \
+        --draft=false
+    ACTION_WORD="已更新"
+else
+    if ! printf '%s\n' "$VIEW_OUT" | grep -Eqi 'release not found|http 404|not found'; then
+        fail "查询 Release $TAG 失败：$VIEW_OUT"
+    fi
+    "$GH_BIN" release create "$TAG" \
+        "$OUT/SHA256SUMS" \
+        "$OUT/$LINUX_NAME" \
+        "$OUT/$WINDOWS_NAME" \
+        --repo "$REPO" \
+        --title "$VERSION" \
+        --notes-file "$OUT/release-notes.md" \
+        --verify-tag
+    ACTION_WORD="已创建"
+fi
+
+# 读回核验 Release 已处于正式公开状态，且附件集合精确等于预期三项且均非空。
+VERIFY_JSON="$("$GH_BIN" release view "$TAG" --repo "$REPO" --json isDraft,assets)"
+python3 -c '
+import json, sys
+data = json.loads(sys.argv[1])
+wanted = set(sys.argv[2:])
+if data.get("isDraft", False):
+    sys.exit("Release 仍处于草稿状态")
+assets = {a.get("name"): a.get("size", 0) for a in data.get("assets", []) if a.get("name")}
+if set(assets.keys()) != wanted:
+    sys.exit(f"Release 附件集合不匹配，实际：{sorted(assets.keys())}，预期：{sorted(wanted)}")
+empty = [k for k, sz in assets.items() if sz <= 0]
+if empty:
+    sys.exit(f"Release 存在空附件：{empty}")
+' "$VERIFY_JSON" "SHA256SUMS" "$LINUX_NAME" "$WINDOWS_NAME"
+
+echo "Release $TAG $ACTION_WORD：https://github.com/$REPO/releases/tag/$TAG"
