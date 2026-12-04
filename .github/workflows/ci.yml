@@ -16,7 +16,7 @@ on:
     inputs:
       pr_number:
         description: Pull request number
-        required: false
+        required: true
       head_sha:
         description: Approved head SHA
         required: true
@@ -26,8 +26,8 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.event.inputs.pr_number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
