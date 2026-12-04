@@ -344,7 +344,7 @@ try {
     if ($shortcut.TargetPath -notmatch $installPattern) {
         throw "桌面快捷方式没有指向安装目录：$($shortcut.TargetPath)"
     }
-    if ($shortcut.WorkingDirectory -notmatch [regex]::Escape("$installMarker\app$")) {
+    if ($shortcut.WorkingDirectory -notmatch ([regex]::Escape("$installMarker\app") + '$')) {
         throw "桌面快捷方式的工作目录不是安装目录：$($shortcut.WorkingDirectory)"
     }
 
