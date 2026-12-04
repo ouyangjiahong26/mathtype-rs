@@ -196,6 +196,7 @@ else
         printf 'Expand-Archive %s -DestinationPath $env:LOCALAPPDATA\\Programs\\mathtype-rs\n' "$WINDOWS_NAME"
         printf 'powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\\Programs\\mathtype-rs\\install.ps1 -Scope Machine\n'
         printf '```\n\n'
+        printf '卸载在管理员 PowerShell 里运行 install.ps1 -Uninstall -Scope Machine，精简模式去掉 -Scope Machine。\n\n'
         printf '安装包尚未代码签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。\n\n'
         printf '用 SHA256SUMS 校验下载：\n\n'
         printf '```bash\n'
