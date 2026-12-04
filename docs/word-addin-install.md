@@ -30,7 +30,7 @@ powershell -ExecutionPolicy Bypass -File apps\word-addin\install.ps1
 - `HKCU\Software\Classes\MathTypeRs.Addin\CLSID`：ProgID 到类标识的映射。
 - `HKCU\Software\Classes\CLSID\{8F6C2B41-5A7D-4E93-B0C1-2D4E6F8A9B3C}\InprocServer32`：加载项 DLL 的路径，`ThreadingModel` 为 `Both`。
 - `HKCU\Software\Microsoft\Office\Word\Addins\MathTypeRs.Addin`：Word 的加载项清单，`LoadBehavior` 为 3，即启动 Word 时加载并连接。
-- `target\release\images\`：把 `apps\wps-addin\images\` 下共用的 PNG 图标转成 24 位 BMP，透明像素涂成品红，供功能区的 `getImage` 回调读取。
+- `target\release\images\`：把 `apps\wps-addin\images\` 下共用的 PNG 图标存成 32 位 BMP，保留 alpha 通道，透明与抗锯齿像素在功能区上不被填色，供 `getImage` 回调读取。
 - 清掉 Word 禁用项列表里本加载项的旧记录，它只会在上一次加载失败后出现。
 
 脚本默认注册 `release` 构建，注册 `debug` 构建时传 `-Configuration debug`。加载项 DLL 不在 `target\<配置>\` 下时脚本停止并提示先构建。

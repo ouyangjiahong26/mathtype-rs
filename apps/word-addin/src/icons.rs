@@ -2,10 +2,10 @@
 //!
 //! The artwork is the set every add-in shares (`apps/wps-addin/images`: 32 px PNG with
 //! transparency). Office's `getImage` wants an `IPictureDisp`, and the loader behind
-//! `OleLoadPictureFile` reads BMP, GIF and JPEG but not PNG, and knows no alpha channel, so the
-//! install script converts each PNG into a 24-bit BMP with the transparent pixels painted the
-//! magenta Office treats as the transparent colour key (`install.ps1`). The files sit next to the
-//! registered DLL, under `images\`.
+//! `OleLoadPictureFile` reads BMP, GIF and JPEG but not PNG, so the install script saves each PNG
+//! as a 32-bit BMP (`install.ps1`). Word blends that BMP's alpha channel, which is what keeps the
+//! transparent pixels of the PNG transparent on the ribbon. The files sit next to the registered
+//! DLL, under `images\`.
 
 use std::path::{Path, PathBuf};
 
