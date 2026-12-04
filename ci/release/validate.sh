@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # 校验 Release 标签与工作区版本一致，并要求 CHANGELOG 有对应版本小节。
-# 只依赖环境变量 CI_COMMIT_TAG，运行在标签流水线的 check 阶段。
+# 标签从 TAG 或 GITHUB_REF_NAME 读取，运行在标签工作流的校验作业里。
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$(release_root)"
 
-TAG="${CI_COMMIT_TAG:-}"
+TAG="${TAG:-${GITHUB_REF_NAME:-}}"
 if [ -z "$TAG" ]; then
-    echo "错误：缺少 CI_COMMIT_TAG" >&2
+    echo "错误：缺少 TAG 或 GITHUB_REF_NAME" >&2
     exit 1
 fi
 
