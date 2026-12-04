@@ -9732,13 +9732,13 @@ mod tests {
                 assert!(
                     max <= min * 1.5,
                     "{} 的弹窗行墨迹高比为 {}：{heights:?}",
-                    palette.name,
+                    palette_text::palette_name(palette.id),
                     max / min
                 );
                 assert!(
                     (max / min - 1.0).abs() < 0.05,
                     "{} 的弹窗行没有落在同一墨迹高：{heights:?}",
-                    palette.name
+                    palette_text::palette_name(palette.id)
                 );
             }
         }
@@ -9749,7 +9749,7 @@ mod tests {
         let metrics = test_metrics();
         let matrix = palettes()
             .iter()
-            .find(|palette| palette.name == "矩阵模板")
+            .find(|palette| palette.id == "matrices")
             .expect("the matrix palette");
         let rows = palette_rows(
             std::slice::from_ref(matrix),
