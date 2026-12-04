@@ -4,7 +4,7 @@
 
 ## 背景
 
-仓库已经公开。`assets/fonts/mathtype/` 只保留 `NOTICE`，五个 Euclid 字母面（`eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`）不在源码树里，也不在任何 crate 源码包内。发布构建把这五个文件放进被 git 忽略的 `crates/mt-render/assets/fonts/mathtype/`，再以 `euclid-fonts` 特性编进可执行文件。发布包带 `NOTICE`，不带独立的 `.ttf`。源码构建默认按 ADR 0004 第 3 条从 `MATHTYPE_RS_FONT_DIR` 或本机系统字体补槽位。ADR 0004 第 1 条仍把这五个文件当作仓库内的开发用存储，“后果”第一条写“构建产物不再包含 MathType 字体”，与今天的发布方式冲突。旧 `NOTICE` 还写本仓库为内部私有仓库，字体不得单独发布、再分发，也不得用于商业用途。这些表述超出许可，现行 `NOTICE` 已在 #65 按 EULA 重写。
+仓库已经公开。`assets/fonts/mathtype/` 只保留 `NOTICE`，五个 Euclid 字母面（`eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`）不在源码树里，也不在任何 crate 源码包内。发布构建把这五个文件放进被 git 忽略的 `crates/mt-render/assets/fonts/mathtype/`，再以 `euclid-fonts` 特性编进可执行文件。发布包带 `NOTICE`，不带独立的 `.ttf`。源码构建默认按 ADR 0004 第 3 条从 `MATHTYPE_RS_FONT_DIR` 或本机系统字体补槽位。ADR 0004 第 1 条仍把这五个文件当作仓库内的开发用存储，“后果”第三条写“构建产物不再包含 MathType 字体”，与今天的发布方式冲突。旧 `NOTICE` 还写本仓库为内部私有仓库，字体不得单独发布、再分发，也不得用于商业用途。这些表述超出许可，现行 `NOTICE` 已在 #65 按 EULA 重写。
 
 2026-12-04 取得两份许可原文。现行 EULA 为 MathType for Office Tools（Wiris，2026-06-05 生成），字体条款在 2.4：
 
@@ -34,7 +34,7 @@
 5. 向 Wiris 发书面确认，问三件事：公开源码仓库携带字体是否允许，发布二进制内嵌是否需要另行授权，crates.io 源码包携带是否允许。收到答复前，crates.io 不发布携带字体的包。
 6. `assets/fonts/mathtype/NOTICE` 保留版权与来源，不写“非商用”与“不得对外再分发”，写明不得单独再分发、不得修改、随软件分发的依据是 2.4.2。
 7. 字体文件从 git 历史移除（`git filter-repo`），重打全部 tag。已发布的 crates.io 版本无需处理，包内本来没有字体。
-8. 本条取代 ADR 0004 第 1 条，以及“后果”第一条中“构建产物不再包含 MathType 字体”的表述，其余条款继续有效。
+8. 本条取代 ADR 0004 第 1 条，以及“后果”第三条中“构建产物不再包含 MathType 字体”的表述，其余条款继续有效。
 
 ## 备选方案
 
@@ -49,4 +49,5 @@
 - 发布产物无法只从公开仓库复现，发布构建依赖私有 CI 凭据。
 - 5 个字体仍受 EULA 约束，不在 MIT 或 Apache 许可范围内，仓库的许可声明要单独列出。
 - 若 Wiris 拒绝内嵌，退回只读系统字体，发布产物不再携带字体，ADR 0004 的原状即最终形态。
+- `docs/adr/0001-equation-model-and-crates.md` 的字体资源段仍写五个字体放在仓库的 `assets/fonts/mathtype/` 并禁止再分发，要按本条改成源码树不含字体、发布产物可内嵌。
 - 清理 git 历史会改动全部提交 SHA 与 tag，外部克隆需要重拉。crates.io 上已发布的版本不受影响。
