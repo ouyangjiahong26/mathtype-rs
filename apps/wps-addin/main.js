@@ -482,10 +482,25 @@ function requireSavedDocument(doc, action) {
   var saved = true;
   try { saved = doc.Saved !== false; } catch (e) { saved = true; }
   if (saved) return true;
-  alert('文档有未保存的修改（兼容模式打开也会这样标记）。\n' +
-        action + '会关闭文档并以磁盘上的版本重新打开，未保存的修改会丢失。\n' +
-        '请先保存文档（Ctrl+S），再重试。');
-  return false;
+  var save = false;
+  try {
+    save = wps.confirm('文档有未保存的修改（兼容模式打开也会这样标记）。\n' +
+      action + '前必须保存。\n现在保存并继续吗？取消则先手动保存，或另存为 .docx 后重试。');
+  } catch (e2) { save = false; }
+  if (!save) return false;
+  try {
+    doc.Save();
+  } catch (e3) {
+    alert('保存失败：' + (e3 && e3.message ? e3.message : e3) + '\n请手动保存后再试。');
+    return false;
+  }
+  var cleared = true;
+  try { cleared = doc.Saved !== false; } catch (e4) { cleared = false; }
+  if (!cleared) {
+    alert('保存后 WPS 仍把文档标记为未保存。请另存为 Word 文档（.docx）后再试。');
+    return false;
+  }
+  return true;
 }
 
 function insertEquationObject(form) {
@@ -695,6 +710,7 @@ function modifyBreak() {
     alert('请先保存文档，再修改章节断点。');
     return;
   }
+  if (!requireSavedDocument(doc, '修改章节断点')) return;
   // An unrecognised answer must not fall back to a chapter change: the user typed
   // something else, so the command stops and says what it accepts.
   var operation = null;
@@ -739,7 +755,6 @@ function modifyBreak() {
     }
     query = operation + '=' + value;
   }
-  if (!requireSavedDocument(doc, '修改章节断点')) return;
   var para = caretParagraphIndex(app);
   if (!para) {
     alert('无法定位插入点，请将光标放在正文段落中再试。');
@@ -814,6 +829,7 @@ function OnCrossReference(control) {
     alert('请先保存文档，再执行“交叉引用”。');
     return;
   }
+  if (!requireSavedDocument(doc, '插入交叉引用')) return;
   var target = 'latest';
   try {
     var asked = window.prompt('引用第几个编号公式？（数字，或 latest 表示最近一个）', 'latest');
@@ -821,7 +837,6 @@ function OnCrossReference(control) {
     asked = (asked || '').replace(/\s/g, '');
     if (/^\d+$/.test(asked) || asked.toLowerCase() === 'latest') target = asked;
   } catch (e) { /* keep the default */ }
-  if (!requireSavedDocument(doc, '插入交叉引用')) return;
   var para = caretParagraphIndex(app);
   if (!para) {
     alert('无法定位插入点，请将光标放在正文段落中再试。');

@@ -78,6 +78,8 @@ function makeHost() {
     removed: [],
     writeFails: null,
     selected: 0,
+    saved: 0,
+    saveFails: false,
   };
   const equationShape = {
     OLEFormat: { ProgID: 'Equation.DSMT4' },
@@ -106,6 +108,14 @@ function makeHost() {
       Item() {
         return equationShape;
       },
+    },
+    Save() {
+      state.saved += 1;
+      if (!state.saveFails) doc.Saved = true;
+    },
+    Save() {
+      state.saved += 1;
+      if (!state.saveFails) doc.Saved = true;
     },
     Close() {
       state.closed = true;
@@ -367,9 +377,13 @@ test('tells the user which file to open when the document cannot be reopened aft
   assert.match(host.state.alerts[0], /手动打开/);
 });
 
-test('requires a save before the editor opens when the document is unsaved', async () => {
+test('asks to save before the editor opens when the document is unsaved', async () => {
   const host = makeHost();
   host.app.ActiveDocument.Saved = false;
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
   let requests = 0;
   const context = load(host, () => {
     requests += 1;
@@ -378,10 +392,39 @@ test('requires a save before the editor opens when the document is unsaved', asy
   context.insertEquationObject('inline');
   await flush();
 
-  assert.strictEqual(host.state.confirmed, 0, 'no discard is offered');
+  assert.strictEqual(host.state.confirmed, 1, 'the save prompt is shown');
+  assert.strictEqual(host.state.saved, 0, 'a cancelled prompt does not save');
   assert.strictEqual(requests, 0, 'no bridge request was sent');
   assert.strictEqual(host.state.closed, false, 'the document was never closed');
-  assert.match(host.state.alerts[0], /保存/);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('saves and continues when the user accepts the save prompt', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  const context = load(host, (url) => {
+    if (url.indexOf('/objectize') >= 0) return { status: 200, body: '{"ok":true}' };
+    return { status: 200, body: '{"latex":"x+1"}' };
+  });
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.saved, 1, 'the document is saved once');
+  assert.strictEqual(host.state.reopened, 1, 'the save-required path still rewrites and reopens');
+});
+
+test('reports a save that leaves the document dirty', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  host.state.saveFails = true;
+  const context = load(host, recordRequests(host));
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.strictEqual(host.state.saved, 1);
+  assert.deepStrictEqual(host.state.requests, [], 'no bridge request was sent');
+  assert.strictEqual(host.state.closed, false);
+  assert.match(host.state.alerts[0], /另存为 Word 文档/);
 });
 
 test('leaves the document open when the compose request fails', async () => {
@@ -640,17 +683,53 @@ test('reopens the document and reports an unreachable bridge', async () => {
   assert.match(host.state.alerts[0], /无法连接本地转换服务/);
 });
 
-test('requires a save before inserting a chapter break when the document is unsaved', async () => {
+test('asks to save before inserting a chapter break when the document is unsaved', async () => {
   const host = makeHost();
   host.app.ActiveDocument.Saved = false;
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
   const context = load(host, recordRequests(host));
   context.OnInsertChapterBreak({});
   await flush();
 
-  assert.strictEqual(host.state.confirmed, 0, 'no discard is offered');
+  assert.strictEqual(host.state.confirmed, 1);
   assert.deepStrictEqual(host.state.requests, [], 'no bridge request was sent');
   assert.strictEqual(host.state.closed, false, 'the document was never closed');
-  assert.match(host.state.alerts[0], /保存/);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('asks to save before modifying a break', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
+  const context = load(host, recordRequests(host));
+  context.modifyBreak();
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.deepStrictEqual(host.state.requests, [], 'no bridge request was sent');
+  assert.strictEqual(host.state.closed, false);
+});
+
+test('asks to save before inserting a cross reference', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
+  const context = load(host, recordRequests(host));
+  context.OnCrossReference({});
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.deepStrictEqual(host.state.requests, [], 'no bridge request was sent');
+  assert.strictEqual(host.state.closed, false);
 });
 
 test('does not call the bridge when the document cannot be closed', async () => {
