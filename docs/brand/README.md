@@ -144,30 +144,53 @@ mathtype-rs 把 Word、WPS、LibreOffice 文档里的公式，变成人手能改
 
 对外文本第一次出现产品名时附归属：mathtype-rs 是独立实现，与 MathType 的厂商没有关联。MathType 是 Design Science 的商标，只在说明兼容的对象格式时使用，不用它的字标做自己的标识。
 
-## 十、产物与产线
+## 十、接入点
+
+| 位置 | 用的是 | 怎么接的 |
+| --- | --- | --- |
+| README 头部 | `assets/banner.svg` 与 `banner-dark.svg` | `<picture>` 按主题切换 |
+| 编辑器窗口 | `assets/brand/png/icon-64.png` | `apps/mathtype/src/main.rs` 的 `viewport()` 解码成 `IconData` |
+| Windows 可执行文件 | `assets/brand/icon.ico` | `apps/mathtype/build.rs` 在 Windows 目标上调 `rc.exe` 嵌入资源 |
+| Windows 安装包 | 同上 | `installer/windows/mathtype-rs.iss` 的 `SetupIconFile`，卸载项读 exe 图标 |
+| 对象服务器的 `DefaultIcon` | exe 自带图标 | 不用改，`apps/ole-server/install.ps1` 写的 `"$server",0` 读的就是嵌入资源 |
+| WPS 功能区 | `apps/wps-addin/images/*.png` | `ribbon.xml` 的 `getImage` |
+| LibreOffice 工具条 | `apps/libreoffice-addin/extension/images/*.png` | `Addons.xcu` 的 `%origin%/images/` |
+| 教程页 | `docs/tutorial/favicon.svg` | 内嵌成 data URI，Pages 只发布一个 HTML 文件 |
+| 社交预览 | `assets/brand/social-preview.png` | 在仓库设置的 Social preview 里上传，不走代码 |
+
+`build.rs` 只在 `CARGO_CFG_TARGET_OS` 为 `windows` 时做事，Linux 与 macOS 构建不受影响。找不到 `rc.exe` 时构建失败而不是跳过，发布构建不能带着默认图标出去。
+
+## 十一、产物与产线
 
 | 文件 | 出处 |
 | --- | --- |
 | `assets/brand/mark.svg`、`mark-dark.svg` | `build-assets.py` 的 `mark()` |
 | `assets/brand/icon.svg`、`icon-small.svg` | `icon()` |
+| `assets/brand/png/icon-*.png`、`icon.ico` | `rasterize()`，32 及以下取单描边版 |
 | `assets/brand/lockup-light.svg`、`lockup-dark.svg` | `lockup()` |
-| `assets/banner.svg` | `banner()`，README 头部 |
+| `assets/banner.svg`、`banner-dark.svg` | `banner()` |
+| `assets/brand/social-preview.png` | `social_preview()`，1280 × 640 |
+| `docs/tutorial/favicon.svg` | `favicon()` |
 | `docs/brand/overview.png` | `overview()`，由 `overview.svg` 导出 |
+| 两套加载项的 19 个按钮图标 | `addin-icons.py` |
 
 改动图形的命令：
 
 ```bash
 python3 docs/brand/build-assets.py
+python3 docs/brand/addin-icons.py
 rsvg-convert -w 1200 docs/brand/overview.svg -o docs/brand/overview.png
 ```
 
-脚本依赖 fontTools，字标在生成时从本机的 Noto Sans Bold 转路径，记号按 LM Math 的积分号重画。产物里没有字体依赖，查看者装没装字体都一样。
+脚本依赖 fontTools、rsvg-convert 与 Pillow，字标在生成时从本机的 Noto Sans Bold 转路径。产物里没有字体依赖，查看者装没装字体都一样。来源与许可见 `assets/brand/NOTICE`。
 
-## 十一、检查方法
+按钮图标的视觉语法按功能区分组：插入公式用根号线，编号用括号包数字，复位在括号右侧加向下箭头，编辑与转换用方框与箭头，文档用纸页，服务用插头。一个图标只画一层意思，不用第二颜色。
+
+## 十二、检查方法
 
 ```bash
 # 记号与组合都能单独渲染
-for f in assets/brand/*.svg assets/banner.svg; do rsvg-convert "$f" -o /tmp/$(basename "$f" .svg).png || echo "坏了：$f"; done
+for f in assets/brand/*.svg assets/banner*.svg; do rsvg-convert "$f" -o /tmp/$(basename "$f" .svg).png || echo "坏了：$f"; done
 
 # 16 px 下图标仍分得清
 rsvg-convert -w 16 assets/brand/icon-small.svg -o /tmp/icon16.png
@@ -175,19 +198,16 @@ rsvg-convert -w 16 assets/brand/icon-small.svg -o /tmp/icon16.png
 # 产物里没有未转路径的文本
 rg -n "<text" assets/brand/ || echo "记号与字标都是路径"
 
-# 文档里不再出现旧写法的十六进制紫
-rg -n "7c3aed|a78bfa" assets docs --glob '*.svg' --glob '*.html' || echo "旧紫色已清"
+# 旧紫色与教程页的棕红都已清掉
+rg -n "7c3aed|a78bfa|7a4a1f" assets docs --glob '*.svg' --glob '*.html' || echo "旧色已清"
+
+# 两套加载项图标是同一组文件
+for f in apps/wps-addin/images/*.png; do cmp -s "$f" "apps/libreoffice-addin/extension/images/$(basename "$f")" || echo "不一致：$f"; done
 ```
 
-## 十二、还没换的表面
-
-下面这些位置仍是旧视觉，按优先级排：
+## 十三、还没做的
 
 | 位置 | 现状 | 改成 |
 | --- | --- | --- |
-| `docs/tutorial/latex-to-docx.html` | 棕红强调色 `#7a4a1f`，与标识无关 | 接 `tokens.css`，正文保留衬线，强调色换墨蓝 |
-| `apps/wps-addin/images/` 的 19 个图标 | 深灰 `#3B404A` 配蓝 `#2B66AD`，32 网格 | 换墨蓝单色线稿，描边 2 |
-| README 徽章 | shields 默认蓝 | 许可证徽章改墨底，CI 徽章保留平台默认 |
-| 社交预览 | 未设置 | 由 `assets/banner.svg` 导 1280×640 |
-| favicon | 未设置 | 由 `icon-small.svg` 导 32 与 16 |
+| README 许可证徽章 | shields 默认蓝 | 改墨底，CI 徽章保留平台默认 |
 | 关于对话框与 `--version` | 纯文本 | 加归属声明一行 |

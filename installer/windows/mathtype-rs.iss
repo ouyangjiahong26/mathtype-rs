@@ -35,6 +35,8 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\mathtype-rs.exe
+; 安装程序与卸载项自己的图标。ISCC 在仓库根运行，路径相对它。
+SetupIconFile=assets\brand\icon.ico
 WizardStyle=modern
 SetupLogging=yes
 

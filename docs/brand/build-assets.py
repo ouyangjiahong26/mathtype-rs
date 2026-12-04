@@ -48,7 +48,7 @@ METAL_DARK = (
 
 
 def load(path):
-    face = TTFont(path)
+    face = TTFont(path, fontNumber=0)
     return face, face.getGlyphSet(), face.getBestCmap(), face["head"].unitsPerEm
 
 
@@ -134,11 +134,11 @@ def lockup(word_ink, metal_define, ink=NAVY, silver="url(#metal)", height=140, s
 
 
 def banner(dark=False):
-    """README 头部横幅，760 × 300，浅色与深色各一张。"""
+    """README 头部横幅，760 × 240，浅色与深色各一张，只有记号与字标。"""
     if dark:
-        page, ink, metal, muted = DARK, "#E9EFF4", METAL_DARK, "#9AA7B4"
+        page, ink, metal = DARK, "#E9EFF4", METAL_DARK
     else:
-        page, ink, metal, muted = PAPER, NAVY, METAL, MUTED
+        page, ink, metal = PAPER, NAVY, METAL
     glyphs, _ = draw(SANS_FACE, "mathtype-rs", 68, -1.0)
     x0, y0, x1, y1 = BOX
     height = 128
@@ -146,45 +146,40 @@ def banner(dark=False):
     emblem_width = (x1 - x0) * scale
     word = 58 / 68
     left = 56
-    top = 62
+    top = 56
     return (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300"'
-        ' role="img" aria-label="mathtype-rs：用 Rust 重建的公式编辑与互通能力">\n'
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 240" width="760" height="240"'
+        ' role="img" aria-label="mathtype-rs">\n'
         f'  <title>mathtype-rs</title>\n  <defs>{metal}</defs>\n'
-        f'  <rect width="760" height="300" fill="{page}"/>\n'
+        f'  <rect width="760" height="240" fill="{page}"/>\n'
         f'  <g transform="translate({left - x0 * scale:.1f} {top - y0 * scale:.1f}) scale({scale:.5f})">'
         f'{integral(ink, "url(#metal)")}</g>\n'
         f'  <g transform="translate({left + emblem_width + 32:.1f}'
         f' {top + height / 2 + 17.7 * word:.1f}) scale({word:.5f})" fill="{ink}">{glyphs}</g>\n'
-        '  <g font-family="Inter, -apple-system, Segoe UI, Noto Sans SC, Source Han Sans SC, sans-serif">\n'
-        f'    <text x="{left}" y="246" font-size="21" fill="{ink}">用 Rust 重建的公式编辑与互通能力</text>\n'
-        f'    <text x="{left}" y="278" font-size="16" fill="{muted}">'
-        "LaTeX、MathML、OMML、MTEF 双向互通，Word 与 WPS 加载项</text>\n"
-        "  </g>\n</svg>\n"
+        "</svg>\n"
     )
 
 
 def social_preview():
-    """GitHub 社交预览，1280 × 640。"""
-    glyphs, _ = draw(SANS_FACE, "mathtype-rs", 68, -1.0)
+    """GitHub 社交预览，1280 × 640，只有记号与字标。"""
+    glyphs, advance = draw(SANS_FACE, "mathtype-rs", 68, -1.0)
     x0, y0, x1, y1 = BOX
-    height = 300
+    height = 320
     scale = height / (y1 - y0)
     emblem_width = (x1 - x0) * scale
     word = 150 / 68
-    left = 110
-    top = 130
+    gap = 70
+    total = emblem_width + gap + advance * word
+    left = (1280 - total) / 2
+    top = (640 - height) / 2
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">'
         f'  <defs>{METAL_DARK}</defs>\n'
         f'  <rect width="1280" height="640" fill="{NAVY}"/>\n'
         f'  <g transform="translate({left - x0 * scale:.1f} {top - y0 * scale:.1f}) scale({scale:.5f})">'
         f'{integral("#E9EFF4", "url(#metal)")}</g>\n'
-        f'  <g transform="translate({left + emblem_width + 70:.1f}'
+        f'  <g transform="translate({left + emblem_width + gap:.1f}'
         f' {top + height / 2 + 17.7 * word:.1f}) scale({word:.5f})" fill="#FFFFFF">{glyphs}</g>\n'
-        '  <text x="512" y="540" font-size="30" fill="#9AA7B4"'
-        ' font-family="Inter, -apple-system, Segoe UI, Noto Sans SC, sans-serif">'
-        '在 WPS 与 Linux 里改 MathType 公式，LaTeX 一条命令出可编辑的 docx</text>\n'
         "</svg>\n"
     )
 
