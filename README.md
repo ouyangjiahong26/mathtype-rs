@@ -58,6 +58,38 @@ Linux 上的加载项由两个 systemd 用户单元拉起转换桥与加载项�
 - [docs/wps-addin-linux-install.md](docs/wps-addin-linux-install.md)：Linux 上的 WPS 加载项，含与 Windows 的差异
 - [docs/word-addin-install.md](docs/word-addin-install.md)：Windows 上的 Word 加载项与公式对象服务器
 
+### 从源码构建完整预览
+
+默认构建不带 MathType 的 Euclid 字母面，预览会回退到 Latin Modern Math，花体与双线体与 MathType 有差异。字体不随仓库分发，需要本机已有 MathType 安装。一条命令把五个文件取到被忽略的构建目录：
+
+```bash
+tools/fetch-fonts.sh
+cargo build --release -p mathtype-rs --features euclid-fonts
+target/release/mathtype-rs --font-report
+```
+
+Windows：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\fetch-fonts.ps1
+cargo build --release -p mathtype-rs --features euclid-fonts
+target\release\mathtype-rs.exe --font-report
+```
+
+脚本在常见安装位置找 MathType，复制 `eumat1`、`eumat1b`、`eumat2`、`eufrak`、`eufrakb` 五个文件，并按 SHA-256 核对版本。找不到时打印安装指引。字体装在别处时用 `MATHTYPE_RS_FONT_DIR` 指定目录：
+
+```bash
+MATHTYPE_RS_FONT_DIR="/path/to/MathType/Fonts/TrueType" tools/fetch-fonts.sh
+```
+
+没有 MathType 的机器可以装官方试用版：
+
+<https://www.mathtype.com/download/>
+
+按 EULA 2.4，试用到期后字体仍保留在本机，装完再运行脚本即可。`--font-report` 里五个字母面应显示 `source: embedded in the executable`。字体目录在 `.gitignore` 里，不会被提交。构建产物携带字体，对外分发时按 EULA 2.4.2 处理，不得单独再分发字体文件。
+
+三个加载项也可以从源码构建：Word 加载项与对象服务器要在 Windows 上编译，WPS 加载项是 `apps/wps-addin` 的脚本与功能区文件，LibreOffice 扩展用 `python3 apps/libreoffice-addin/build_oxt.py` 打包。把编辑器与三类加载项合成一个安装包的方案见 issue #73。
+
 ## 还能做什么
 
 | 能力 | 命令或入口 |
