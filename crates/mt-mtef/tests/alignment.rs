@@ -6,7 +6,12 @@
 //! lives in the stream only: the tree the caller passes in is not changed.
 
 use mt_core::{Math, Matrix, MatrixKind, Node};
-use mt_mtef::{parse_bare, write_bare};
+use mt_mtef::parse_bare;
+
+// The writer carries a loss report; these fixtures assert the bytes alone.
+fn write_bare(math: &Math) -> Vec<u8> {
+    mt_mtef::write_bare(math).into_value()
+}
 
 /// A one-column line stack: each row is one cell holding a row of items.
 fn line_stack(rows: Vec<Vec<Node>>) -> Math {

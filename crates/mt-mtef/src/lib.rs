@@ -200,7 +200,7 @@
 //! use mt_mtef::{parse_bare, write_bare};
 //!
 //! let math = Math::new(Node::row([Node::variable('a'), Node::symbol('+', mt_core::Class::Bin)]));
-//! let bytes = write_bare(&math);
+//! let bytes = write_bare(&math).into_value();
 //! assert_eq!(parse_bare(&bytes).unwrap(), math);
 //! ```
 
@@ -212,8 +212,10 @@ mod tables;
 mod write;
 
 pub use mt_core::Math;
+pub use mt_core::report::Report;
 pub use ole::{create_ole, read_from_ole, write_into_ole};
 
+use mt_core::Written;
 use std::fmt;
 
 // -------------------------------------------------------------------------- stream
@@ -433,38 +435,18 @@ pub struct Preferences {
     pub styles: Vec<StyleDef>,
 }
 
-/// What a parse consumed, and how much of it reached the tree.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Report {
-    /// Records read, including the ends of object lists and the records that only describe the
-    /// equation.
-    pub records: usize,
-    /// Records read whose contents were dropped: records for later versions, rulers, colours,
-    /// size records that only restate the size nesting implies, and embellishments with no
-    /// accent to map to.
-    pub skipped: usize,
-    /// The subset of [`Report::skipped`] whose contents the tree cannot express and a save
-    /// would lose: rulers, colours, colour definitions, and records for later versions.
-    pub lost: usize,
-}
-
-impl Report {
-    /// Count a record whose contents were dropped and cannot be written back.
-    pub(crate) fn lose(&mut self) {
-        self.skipped += 1;
-        self.lost += 1;
-    }
-}
-
 // ------------------------------------------------------------------------- writing
 
 /// Write an equation as a complete stream, object header included.
-pub fn write(math: &Math) -> Vec<u8> {
+///
+/// The report names what the stream cannot carry, such as a style wrapper's class and size, an
+/// error node's markup or a character outside the BMP.
+pub fn write(math: &Math) -> Written<Vec<u8>> {
     write::stream(math)
 }
 
 /// Write an equation as a bare equation stream, without the object header.
-pub fn write_bare(math: &Math) -> Vec<u8> {
+pub fn write_bare(math: &Math) -> Written<Vec<u8>> {
     write::document(math)
 }
 
@@ -475,14 +457,14 @@ pub fn write_bare(math: &Math) -> Vec<u8> {
 /// slots follow the equation instead of the caller: a stream holding a CJK character points slot
 /// 12 at the CJK face, and one holding Greek letters in the Greek styles points slots 4 and 5 at
 /// the Symbol definition, because those character records carry positions in that face.
-pub fn write_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
+pub fn write_with_preferences(math: &Math, preferences: &Preferences) -> Written<Vec<u8>> {
     write::stream_with_preferences(math, preferences)
 }
 
 /// Write an equation as a bare equation stream, declaring the given equation preferences.
 ///
 /// The slot rules are those of [`write_with_preferences`].
-pub fn write_bare_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
+pub fn write_bare_with_preferences(math: &Math, preferences: &Preferences) -> Written<Vec<u8>> {
     write::document_with_preferences(math, preferences)
 }
 
@@ -562,6 +544,7 @@ fn short_number(value: f64) -> String {
 
 /// Why a stream could not be read or written.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MtefError {
     /// The stream ended in the middle of a record.
     Truncated,
@@ -633,6 +616,28 @@ impl MtefError {
 }
 
 impl std::error::Error for MtefError {}
+
+impl mt_core::ConvertError for MtefError {
+    fn kind(&self) -> &'static str {
+        match self {
+            MtefError::Truncated => "mtef-truncated",
+            MtefError::Version(_) => "mtef-version",
+            MtefError::Header => "mtef-header",
+            MtefError::UnknownRecord { .. } => "mtef-unknown-record",
+            MtefError::Nesting => "mtef-nesting",
+            MtefError::NoEquationStream => "mtef-no-equation-stream",
+            MtefError::Ole(_) => "mtef-ole",
+        }
+    }
+
+    fn position(&self) -> Option<usize> {
+        match self {
+            MtefError::UnknownRecord { offset, .. } => Some(*offset),
+            _ => None,
+        }
+    }
+}
+
 impl From<std::io::Error> for MtefError {
     fn from(error: std::io::Error) -> Self {
         MtefError::Ole(error.to_string())

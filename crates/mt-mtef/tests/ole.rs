@@ -4,7 +4,12 @@ use std::io::{Cursor, Read, Write};
 
 use cfb::CompoundFile;
 use mt_core::{Math, Node};
-use mt_mtef::{create_ole, parse, read_from_ole, write, write_into_ole};
+use mt_mtef::{create_ole, parse, read_from_ole, write_into_ole};
+
+// The writer carries a loss report; these fixtures assert the bytes alone.
+fn write(math: &Math) -> Vec<u8> {
+    mt_mtef::write(math).into_value()
+}
 
 /// The equation stream a document embeds.
 const EQUATION_STREAM: &str = "ObjectPool/1/Equation Native";
@@ -160,7 +165,10 @@ fn reads_the_equation_inside_a_package_wrapper() {
         .expect("the wrapper reads")
         .expect("it holds an equation");
     let math = parse(&stream).expect("the equation reads");
-    assert_eq!(mt_tex::to_latex(&math), "1\\times 10^{\\mathbin {−}9}");
+    assert_eq!(
+        mt_tex::to_latex(&math).value,
+        "1\\times 10^{\\mathbin {−}9}"
+    );
 }
 
 /// Bytes that are not a compound file are left to the caller as a bare stream.

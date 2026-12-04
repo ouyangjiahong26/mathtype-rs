@@ -101,6 +101,8 @@ pub(crate) fn space_char(space: Space) -> char {
         Space::Quad => '\u{EF05}',
         Space::DoubleQuad => '\u{EF06}',
         Space::OnePoint | Space::NegativeThin | Space::NegativeMedium | Space::NegativeThick => ' ',
+        // A width a later version adds keeps the plain space character.
+        _ => ' ',
     }
 }
 
@@ -368,6 +370,8 @@ pub(crate) fn typesize_of(style: MathStyle) -> u8 {
         MathStyle::SubSymbol => 4,
         MathStyle::User1 => 5,
         MathStyle::User2 => 6,
+        // A size class a later version adds writes as the full size.
+        _ => 0,
     }
 }
 
@@ -392,6 +396,8 @@ pub(crate) fn typeface_of_style(style: StyleRef) -> i32 {
     match style {
         StyleRef::User1 => TF_USER1,
         StyleRef::User2 => TF_USER2,
+        // A style a later version adds writes as the first user slot.
+        _ => TF_USER1,
     }
 }
 
@@ -527,6 +533,8 @@ pub(crate) fn family_of(delim: Delim) -> Option<(u8, char, char)> {
         Delim::Ceil => &FAMILIES[7],
         Delim::Custom(ch) => FAMILIES.iter().find(|family| family.is_glyph(ch))?,
         Delim::None => return None,
+        // A delimiter a later version adds has no family.
+        _ => return None,
     };
     Some((found.selector, found.open, found.close))
 }
@@ -652,6 +660,8 @@ pub(crate) fn side_value(side: Side) -> u8 {
         Side::AtRelation => 4,
         Side::AtDecimal => 5,
         Side::Center => 2,
+        // An alignment a later version adds writes as centred.
+        _ => 2,
     }
 }
 
@@ -672,6 +682,8 @@ pub(crate) fn line_value(style: LineStyle) -> u8 {
         LineStyle::Solid => 1,
         LineStyle::Dashed => 2,
         LineStyle::Dotted => 3,
+        // A line style a later version adds draws no line.
+        _ => 0,
     }
 }
 
@@ -715,6 +727,8 @@ pub(crate) fn vertical_value(align: VerticalAlign) -> u8 {
         VerticalAlign::Bottom => 2,
         VerticalAlign::Centered => 3,
         VerticalAlign::Axis => 4,
+        // An alignment a later version adds writes as the baseline.
+        _ => 1,
     }
 }
 

@@ -55,6 +55,8 @@ pub fn has_font(node: &Node, font: Font) -> bool {
         }
         Node::Styled(styled) => has_font(&styled.body, font),
         Node::Space(_) | Node::Align | Node::Error(_) => false,
+        // A node variant a later version adds names no face.
+        _ => false,
     }
 }
 

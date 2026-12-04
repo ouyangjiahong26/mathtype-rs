@@ -8,7 +8,8 @@
 
 use mt_core::{
     Char, Class, Delim, Fence, FenceAlign, Font, FracKind, LineStyle, Math, MathStyle, Matrix,
-    MatrixKind, Node, Nudge, Scripts, Side, Size, Styled, TextRun, VerticalAlign,
+    MatrixKind, Node, Nudge, Path, Report, Scripts, Side, Size, Styled, TextRun, VerticalAlign,
+    Written,
 };
 
 use crate::tables::*;
@@ -48,12 +49,13 @@ fn with_preamble(body: Vec<u8>) -> Vec<u8> {
 }
 
 /// A complete stream: the preamble followed by the equation data.
-pub(crate) fn stream(math: &Math) -> Vec<u8> {
-    with_preamble(document(math))
+pub(crate) fn stream(math: &Math) -> Written<Vec<u8>> {
+    let written = document(math);
+    Written::new(with_preamble(written.value), written.report)
 }
 
 /// A bare equation byte stream, without the preamble.
-pub(crate) fn document(math: &Math) -> Vec<u8> {
+pub(crate) fn document(math: &Math) -> Written<Vec<u8>> {
     document_with_preferences(math, &default_preferences())
 }
 
@@ -85,7 +87,12 @@ pub(crate) fn default_preferences() -> Preferences {
 }
 
 /// A bare equation byte stream, declaring the given equation preferences.
-pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
+pub(crate) fn document_with_preferences(
+    math: &Math,
+    preferences: &Preferences,
+) -> Written<Vec<u8>> {
+    let mut report = Report::new();
+    collect_write_losses(&math.body, &Path::root(), &mut report);
     let mut fonts = Vec::new();
     let body = applied_fonts(&math.body);
     let preferences = preferences_with_cjk(preferences, &body);
@@ -104,7 +111,7 @@ pub(crate) fn document_with_preferences(math: &Math, preferences: &Preferences) 
     writer.size(math.style);
     writer.write_line(&Slot::Node(&body));
     writer.out.push(TAG_END);
-    writer.out
+    Written::new(writer.out, report)
 }
 
 /// The font definition the fixed block declares for the CJK face, by one-based index.
@@ -234,8 +241,9 @@ fn count_alignments(node: &Node) -> usize {
 
 /// A complete stream: the preamble followed by the equation data, declaring the given equation
 /// preferences.
-pub(crate) fn stream_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
-    with_preamble(document_with_preferences(math, preferences))
+pub(crate) fn stream_with_preferences(math: &Math, preferences: &Preferences) -> Written<Vec<u8>> {
+    let written = document_with_preferences(math, preferences);
+    Written::new(with_preamble(written.value), written.report)
 }
 
 /// Pack the line styles of `count + 1` boundaries, two bits each, low boundary first.
@@ -423,6 +431,8 @@ impl Writer<'_> {
                 self.out.push(typesize_of(style));
                 self.out.push(128);
             }
+            // A size class a later version adds has no record of its own.
+            _ => self.out.push(TAG_TYPESIZE_FIRST),
         }
     }
 
@@ -442,6 +452,8 @@ impl Writer<'_> {
             }
             Some(Size::Delta(delta)) => self.delta_record(style, delta),
             None => self.delta_record(style, 0),
+            // A size form a later version adds writes as a zero delta.
+            Some(_) => self.delta_record(style, 0),
         }
     }
 
@@ -594,6 +606,8 @@ impl Writer<'_> {
             Node::Styled(styled) => self.node(&styled.body),
             // A construct this crate could not represent is written as its text.
             Node::Error(text) => self.text(text, Font::Upright),
+            // A node variant a later version adds has no record of its own.
+            _ => {}
         }
     }
 
@@ -1029,14 +1043,7 @@ impl Writer<'_> {
         }
         let nodes: Vec<Node> = text
             .chars()
-            .map(|ch| {
-                Node::Char(Char {
-                    style_ref: None,
-                    ch,
-                    class: class_of_char(ch),
-                    font,
-                })
-            })
+            .map(|ch| Node::Char(Char::new(ch, class_of_char(ch), font)))
             .collect();
         self.row_with_nudge(&nodes, nudge);
         self.nudge = None;
@@ -1077,6 +1084,8 @@ impl Writer<'_> {
             ArrowKind::Harpoons => 0x0002,
             ArrowKind::LargeOverSmallHarpoons => 0x0002 | 0x0010,
             ArrowKind::SmallOverLargeHarpoons => 0x0002 | 0x0020,
+            // An arrow shape a later version adds writes as the plain right arrow.
+            _ => 0x0020,
         };
         if arrow.over.is_some() {
             variation |= 0x0004;
@@ -1477,6 +1486,8 @@ fn fence_options(align: FenceAlign) -> u8 {
         FenceAlign::Axis => 0,
         FenceAlign::Contents => 1,
         FenceAlign::Centered => 2,
+        // An alignment a later version adds writes as the axis alignment.
+        _ => 0,
     }
 }
 
@@ -1688,6 +1699,160 @@ fn push_font(fonts: &mut Vec<(String, u8)>, name: &str, bits: u8) {
     }
 }
 
+/// Record what the stream cannot carry, before the tree is rewritten for writing.
+///
+/// A font override is folded onto the characters it covers, so the wrapper and everything else
+/// it holds are lost. A style wrapper's class is never written, an error node becomes plain text,
+/// and a character outside the BMP has no 16-bit character code.
+fn collect_write_losses(node: &Node, path: &Path, report: &mut Report) {
+    match node {
+        Node::Row(row) => {
+            for (index, item) in row.iter().enumerate() {
+                collect_write_losses(item, &path.child(index), report);
+            }
+        }
+        Node::Styled(styled) => {
+            let at = path.to_string();
+            if styled.font.is_some() {
+                report.lose(
+                    &at,
+                    "Styled.font",
+                    "a font override is written on the characters it covers, not as a wrapper",
+                );
+                if styled.class.is_some() {
+                    report.lose(
+                        &at,
+                        "Styled.class",
+                        "the class of a wrapper whose font is folded away has no record",
+                    );
+                }
+                if styled.size.is_some() {
+                    report.lose(
+                        &at,
+                        "Styled.size",
+                        "the size of a wrapper whose font is folded away has no record",
+                    );
+                }
+                if styled.style.is_some() {
+                    report.lose(
+                        &at,
+                        "Styled.style",
+                        "the style of a wrapper whose font is folded away has no record",
+                    );
+                }
+            } else if styled.class.is_some() {
+                report.lose(
+                    &at,
+                    "Styled.class",
+                    "the format has no record for an atom class override",
+                );
+            }
+            if styled.nudge.is_some_and(|nudge| nudge.is_zero()) {
+                report.lose(
+                    &at,
+                    "Styled.nudge",
+                    "a zero positional offset is omitted from the stream",
+                );
+            }
+            collect_write_losses(&styled.body, &path.child(0), report);
+        }
+        Node::Sqrt(sqrt) => {
+            if let Some(index) = &sqrt.index {
+                collect_write_losses(index, &path.child(0), report);
+                collect_write_losses(&sqrt.radicand, &path.child(1), report);
+            } else {
+                collect_write_losses(&sqrt.radicand, &path.child(0), report);
+            }
+        }
+        Node::Frac(frac) => {
+            collect_write_losses(&frac.num, &path.child(0), report);
+            collect_write_losses(&frac.den, &path.child(1), report);
+        }
+        Node::Scripts(scripts) => {
+            collect_write_losses(&scripts.base, &path.child(0), report);
+            if let Some(sub) = &scripts.sub {
+                collect_write_losses(sub, &path.child(1), report);
+            }
+            if let Some(sup) = &scripts.sup {
+                collect_write_losses(sup, &path.child(2), report);
+            }
+        }
+        Node::Limits(limits) => {
+            collect_write_losses(&limits.base, &path.child(0), report);
+            if let Some(under) = &limits.under {
+                collect_write_losses(under, &path.child(1), report);
+            }
+            if let Some(over) = &limits.over {
+                collect_write_losses(over, &path.child(2), report);
+            }
+        }
+        Node::Fence(fence) => collect_write_losses(&fence.body, &path.child(0), report),
+        Node::Matrix(matrix) => {
+            let mut slot = 0;
+            for row in &matrix.rows {
+                for cell in row {
+                    collect_write_losses(cell, &path.child(slot), report);
+                    slot += 1;
+                }
+            }
+        }
+        Node::Accent(accent) => collect_write_losses(&accent.base, &path.child(0), report),
+        Node::LabeledArrow(arrow) => {
+            let over_path = path.child(0);
+            let under_path = if arrow.over.is_some() {
+                path.child(1)
+            } else {
+                path.child(0)
+            };
+            if let Some(over) = &arrow.over {
+                collect_write_losses(over, &over_path, report);
+            }
+            if let Some(under) = &arrow.under {
+                collect_write_losses(under, &under_path, report);
+            }
+        }
+        Node::Big(big) => {
+            collect_write_losses(&big.base, &path.child(0), report);
+            if let Some(sub) = &big.sub {
+                collect_write_losses(sub, &path.child(1), report);
+            }
+            if let Some(sup) = &big.sup {
+                collect_write_losses(sup, &path.child(2), report);
+            }
+        }
+        Node::Char(ch) if ch.ch as u32 > 0xFFFF => {
+            report.lose(
+                path.to_string(),
+                "Char.ch",
+                format!(
+                    "the character U+{:04X} has no 16-bit code and is written as U+FFFD",
+                    ch.ch as u32
+                ),
+            );
+        }
+        Node::Text(text) => {
+            for ch in text.text.chars().filter(|ch| *ch as u32 > 0xFFFF) {
+                report.lose(
+                    path.to_string(),
+                    "TextRun.text",
+                    format!(
+                        "the character U+{:04X} has no 16-bit code and is written as U+FFFD",
+                        ch as u32
+                    ),
+                );
+            }
+        }
+        Node::Error(_) => {
+            report.lose(
+                path.to_string(),
+                "Node.Error",
+                "the format has no error record, so the markup is written as plain text",
+            );
+        }
+        _ => {}
+    }
+}
+
 /// The tree with every font override applied to the characters and text runs it covers.
 ///
 /// The format has no record for a style that covers a range of material, so a font override is
@@ -1714,14 +1879,13 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
     let apply = |node: &Node| apply_font(node, font);
     match node {
         Node::Row(row) => Node::Row(row.iter().map(apply).collect()),
-        Node::Char(ch) => Node::Char(Char {
+        Node::Char(ch) => {
+            let mut character = Char::new(ch.ch, ch.class, font.unwrap_or(ch.font));
             // The face this override covers replaces the user style; a character the override
             // does not reach keeps its style.
-            style_ref: if font.is_some() { None } else { ch.style_ref },
-            ch: ch.ch,
-            class: ch.class,
-            font: font.unwrap_or(ch.font),
-        }),
+            character.style_ref = if font.is_some() { None } else { ch.style_ref };
+            Node::Char(character)
+        }
         Node::Text(text) => Node::Text(Box::new(TextRun {
             text: text.text.clone(),
             font: font.unwrap_or(text.font),
@@ -1794,26 +1958,21 @@ fn apply_font(node: &Node, font: Option<Font>) -> Node {
             Some(override_font) => {
                 let body = apply_font(&styled.body, Some(override_font));
                 match styled.nudge.filter(|nudge| !nudge.is_zero()) {
-                    Some(nudge) => Node::Styled(Box::new(Styled {
-                        body,
-                        style: None,
-                        font: None,
-                        class: None,
-                        size: None,
-                        nudge: Some(nudge),
-                    })),
+                    Some(nudge) => Node::Styled(Box::new(Styled::new(body).with_nudge(nudge))),
                     None => body,
                 }
             }
-            None => Node::Styled(Box::new(Styled {
-                nudge: styled.nudge,
-                size: styled.size,
-                body: apply(&styled.body),
-                style: styled.style,
-                font: None,
-                class: styled.class,
-            })),
+            None => {
+                let mut wrapper = Styled::new(apply(&styled.body));
+                wrapper.nudge = styled.nudge;
+                wrapper.size = styled.size;
+                wrapper.style = styled.style;
+                wrapper.class = styled.class;
+                Node::Styled(Box::new(wrapper))
+            }
         },
+        // A node variant a later version adds is kept as it is.
+        _ => node.clone(),
     }
 }
 
@@ -1933,13 +2092,8 @@ mod tests {
             (Font::Fraktur, 'g'),
             (Font::DoubleStruck, 'A'),
         ] {
-            let math = Math::new(Node::row([Node::Char(Char {
-                style_ref: None,
-                ch: letter,
-                class: Class::Ord,
-                font,
-            })]));
-            let bytes = stream(&math);
+            let math = Math::new(Node::row([Node::Char(Char::new(letter, Class::Ord, font))]));
+            let bytes = stream(&math).into_value();
             let (code, _) = math_alphabet(font, letter).expect("a math alphabet letter");
             let expected = [
                 0x02,
@@ -1954,7 +2108,11 @@ mod tests {
                 "{font:?} writes the private-use code and font position"
             );
             let read = crate::parse(&bytes).expect("the written stream is readable");
-            assert_eq!(crate::write(&read), bytes, "{font:?} round trips");
+            assert_eq!(
+                crate::write(&read).into_value(),
+                bytes,
+                "{font:?} round trips"
+            );
         }
     }
 
@@ -1980,20 +2138,15 @@ mod tests {
                 [0x02, 0x04, 0x85, 0x93, 0x03, 0x47],
             ),
         ] {
-            let math = Math::new(Node::row([Node::Char(Char {
-                style_ref: None,
-                ch,
-                class: Class::Ord,
-                font,
-            })]));
-            let bytes = stream(&math);
+            let math = Math::new(Node::row([Node::Char(Char::new(ch, Class::Ord, font))]));
+            let bytes = stream(&math).into_value();
             assert!(
                 bytes.windows(record.len()).any(|window| window == record),
                 "{ch:?} in {font:?} is not written as the Greek face record: {bytes:02x?}"
             );
             let read = crate::parse(&bytes).expect("the written stream is readable");
             assert_eq!(
-                crate::write(&read),
+                crate::write(&read).into_value(),
                 bytes,
                 "{ch:?} in {font:?} does not round trip"
             );
@@ -2011,13 +2164,12 @@ mod tests {
 
         // The hook upsilon is a Greek symbol rather than a lower-case letter, so it keeps the
         // face the tree names instead of the lower-case Greek style.
-        let hooked = Math::new(Node::row([Node::Char(Char {
-            style_ref: None,
-            ch: '\u{03D2}',
-            class: Class::Ord,
-            font: Font::Italic,
-        })]));
-        let bytes = stream(&hooked);
+        let hooked = Math::new(Node::row([Node::Char(Char::new(
+            '\u{03D2}',
+            Class::Ord,
+            Font::Italic,
+        ))]));
+        let bytes = stream(&hooked).into_value();
         assert!(
             bytes
                 .windows(5)
@@ -2040,13 +2192,12 @@ mod tests {
             font: Some(1),
             style: 0,
         };
-        let math = Math::new(Node::row([Node::Char(Char {
-            style_ref: None,
-            ch: '\u{03D5}',
-            class: Class::Ord,
-            font: Font::Italic,
-        })]));
-        let bytes = crate::write_with_preferences(&math, &preferences);
+        let math = Math::new(Node::row([Node::Char(Char::new(
+            '\u{03D5}',
+            Class::Ord,
+            Font::Italic,
+        ))]));
+        let bytes = crate::write_with_preferences(&math, &preferences).into_value();
         let read = crate::read(&bytes).expect("the written stream is readable");
         assert_eq!(
             read.header.preferences.styles[3],
@@ -2080,7 +2231,7 @@ mod tests {
             style: 0,
         };
         let math = Math::new(Node::row([Node::variable('x')]));
-        let bytes = crate::write_with_preferences(&math, &preferences);
+        let bytes = crate::write_with_preferences(&math, &preferences).into_value();
         let read = crate::read(&bytes).expect("the written stream is readable");
         assert_eq!(read.header.preferences.styles[3], preferences.styles[3]);
         assert_eq!(read.header.preferences.styles[4], preferences.styles[4]);
@@ -2088,13 +2239,12 @@ mod tests {
 
     #[test]
     fn digits_use_the_number_style() {
-        let math = Math::new(Node::row([Node::Char(Char {
-            style_ref: None,
-            ch: '1',
-            class: Class::Ord,
-            font: Font::Upright,
-        })]));
-        let bytes = stream(&math);
+        let math = Math::new(Node::row([Node::Char(Char::new(
+            '1',
+            Class::Ord,
+            Font::Upright,
+        ))]));
+        let bytes = stream(&math).into_value();
         assert!(
             bytes
                 .windows(4)
@@ -2103,7 +2253,7 @@ mod tests {
         );
         let read = crate::parse(&bytes).expect("the written stream is readable");
         assert_eq!(
-            crate::write(&read),
+            crate::write(&read).into_value(),
             bytes,
             "the read-back writes the same bytes"
         );

@@ -26,11 +26,9 @@ const MAX_CHAIN: usize = 512;
 pub(crate) fn document(body: &[u8]) -> Result<Parsed, MtefError> {
     let mut parser = Parser::new(body)?;
     let nodes = parser.list()?;
-    let mut math = Math {
-        body: Node::Row(nodes),
-        style: parser.style,
-        inline: parser.header.options & 1 != 0,
-    };
+    let mut math = Math::new(Node::Row(nodes))
+        .with_style(parser.style)
+        .with_inline(parser.header.options & 1 != 0);
     math.body.normalize();
     Ok(Parsed {
         math,
@@ -275,14 +273,12 @@ impl<'a> Parser<'a> {
         // A size record covers the material that follows it, scripts included: the wrap goes
         // around the finished node, after its scripts are attached.
         let wrapped = |node: Node, wrap: Option<_>| match wrap {
-            Some((style, size)) => Node::Styled(Box::new(Styled {
-                nudge: None,
-                body: node,
-                style,
-                font: None,
-                class: None,
-                size,
-            })),
+            Some((style, size)) => {
+                let mut styled = Styled::new(node);
+                styled.style = style;
+                styled.size = size;
+                Node::Styled(Box::new(styled))
+            }
             None => node,
         };
         let push = |out: &mut Vec<Node>, node: Node, pending: &mut Option<_>, wrap: Option<_>| {
@@ -404,7 +400,12 @@ impl<'a> Parser<'a> {
             }
             TAG_RULER => {
                 self.ruler()?;
-                self.report.lose();
+                self.report.skipped += 1;
+                self.report.lose(
+                    format!("{offset:#06X}"),
+                    "ruler",
+                    format!("record {tag:#04X} skipped; a save cannot write back the ruler"),
+                );
                 Ok(Item::Nodes(Vec::new()))
             }
             TAG_FONT_STYLE_DEF => {
@@ -426,12 +427,24 @@ impl<'a> Parser<'a> {
             }
             TAG_COLOR => {
                 self.reader.unsigned()?;
-                self.report.lose();
+                self.report.skipped += 1;
+                self.report.lose(
+                    format!("{offset:#06X}"),
+                    "colour",
+                    format!("record {tag:#04X} skipped; a save cannot write back the colour"),
+                );
                 Ok(Item::Nodes(Vec::new()))
             }
             TAG_COLOR_DEF => {
                 self.color_definition()?;
-                self.report.lose();
+                self.report.skipped += 1;
+                self.report.lose(
+                    format!("{offset:#06X}"),
+                    "colour-definition",
+                    format!(
+                        "record {tag:#04X} skipped; a save cannot write back the colour definition"
+                    ),
+                );
                 Ok(Item::Nodes(Vec::new()))
             }
             TAG_FONT_DEF => {
@@ -453,7 +466,14 @@ impl<'a> Parser<'a> {
                 // A record for a future version carries its own length.
                 let length = self.reader.unsigned()?;
                 self.reader.bytes(length)?;
-                self.report.lose();
+                self.report.skipped += 1;
+                self.report.lose(
+                    format!("{offset:#06X}"),
+                    "future-record",
+                    format!(
+                        "record {tag:#04X} from a later version skipped; a save cannot write it back"
+                    ),
+                );
                 Ok(Item::Nodes(Vec::new()))
             }
             other => Err(MtefError::UnknownRecord {
@@ -465,6 +485,7 @@ impl<'a> Parser<'a> {
     }
 
     fn line(&mut self, lines: bool) -> Result<Item, MtefError> {
+        let offset = self.reader.pos.saturating_sub(1);
         let options = self.reader.u8()?;
         if options & OPT_NUDGE != 0 {
             self.reader.nudge()?;
@@ -477,7 +498,12 @@ impl<'a> Parser<'a> {
         if options & OPT_LP_RULER != 0 {
             self.ruler()?;
             self.report.records += 1;
-            self.report.lose();
+            self.report.skipped += 1;
+            self.report.lose(
+                format!("{offset:#06X}"),
+                "ruler",
+                format!("record {TAG_LINE:#04X} carries a ruler that a save cannot write back"),
+            );
         }
         if options & OPT_LINE_NULL != 0 {
             return Ok(if lines {
@@ -574,12 +600,9 @@ impl<'a> Parser<'a> {
             // rather than as a character.
             Node::Align
         } else {
-            Node::Char(mt_core::Char {
-                style_ref,
-                ch,
-                class: class_of(ch, typeface),
-                font,
-            })
+            let mut character = mt_core::Char::new(ch, class_of(ch, typeface), font);
+            character.style_ref = style_ref;
+            Node::Char(character)
         };
         if options & OPT_CHAR_EMBELL != 0 {
             node = self.embellishments(node)?;
@@ -980,12 +1003,7 @@ impl<'a> Parser<'a> {
             15..=22 => {
                 let base = glyphs.last().cloned().unwrap_or_else(|| {
                     let ch = default_operator(selector);
-                    Node::Char(mt_core::Char {
-                        style_ref: None,
-                        ch,
-                        class: Class::Op,
-                        font: Font::Upright,
-                    })
+                    Node::Char(mt_core::Char::new(ch, Class::Op, Font::Upright))
                 });
                 let big = BigOp {
                     base,
@@ -1064,6 +1082,7 @@ impl<'a> Parser<'a> {
     // ---------------------------------------------------------------- piles
 
     fn pile(&mut self) -> Result<Item, MtefError> {
+        let offset = self.reader.pos.saturating_sub(1);
         let options = self.reader.u8()?;
         let nudge = if options & OPT_NUDGE != 0 {
             Some(self.reader.nudge()?)
@@ -1075,7 +1094,12 @@ impl<'a> Parser<'a> {
         if options & OPT_LP_RULER != 0 {
             self.ruler()?;
             self.report.records += 1;
-            self.report.lose();
+            self.report.skipped += 1;
+            self.report.lose(
+                format!("{offset:#06X}"),
+                "ruler",
+                format!("record {TAG_PILE:#04X} carries a ruler that a save cannot write back"),
+            );
         }
         let (rows, line_spacings) = self.rows()?;
         let columns = rows.iter().map(Row::len).max().unwrap_or(0);
@@ -1392,19 +1416,15 @@ fn attach_scripts_with(precedes: bool, base: Node, sub: Option<Node>, sup: Optio
     let Some(nudge) = whole_offset(&base, sub.as_ref(), sup.as_ref()) else {
         return attach_with(precedes, base, sub, sup);
     };
-    Node::Styled(Box::new(Styled {
-        body: attach_with(
+    Node::Styled(Box::new(
+        Styled::new(attach_with(
             precedes,
             unwrap_offset(base),
             sub.map(unwrap_offset),
             sup.map(unwrap_offset),
-        ),
-        style: None,
-        font: None,
-        class: None,
-        size: None,
-        nudge: Some(nudge),
-    }))
+        ))
+        .with_nudge(nudge),
+    ))
 }
 
 /// A node carrying the offset a record's nudge option held.
@@ -1420,14 +1440,7 @@ fn nudged(node: Node, nudge: Option<Nudge>) -> Node {
             styled.nudge = Some(nudge);
             Node::Styled(styled)
         }
-        node => Node::Styled(Box::new(Styled {
-            body: node,
-            style: None,
-            font: None,
-            class: None,
-            size: None,
-            nudge: Some(nudge),
-        })),
+        node => Node::Styled(Box::new(Styled::new(node).with_nudge(nudge))),
     }
 }
 

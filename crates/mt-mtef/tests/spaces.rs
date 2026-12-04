@@ -6,7 +6,12 @@
 //! em and U+EF06 two. An explicit space is recorded as `02 00 98 <code little endian>`.
 
 use mt_core::{Math, Node, Space};
-use mt_mtef::{parse_bare, write_bare};
+use mt_mtef::parse_bare;
+
+// The writer carries a loss report; these fixtures assert the bytes alone.
+fn write_bare(math: &Math) -> Vec<u8> {
+    mt_mtef::write_bare(math).into_value()
+}
 
 /// The character record a space in the spacing typeface is written as.
 fn record(code: u16) -> Vec<u8> {

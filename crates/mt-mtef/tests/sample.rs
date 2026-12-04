@@ -4,7 +4,12 @@
 //! installs carries. When it is not on this machine the test says so and stops.
 
 use mt_core::{MathStyle, Node};
-use mt_mtef::{Stream, parse, read, write};
+use mt_mtef::{Stream, parse, read};
+
+// The writer carries a loss report; these fixtures assert the bytes alone.
+fn write(math: &mt_core::Math) -> Vec<u8> {
+    mt_mtef::write(math).into_value()
+}
 
 /// The path the sample is read from: `MTEF_SAMPLE` when set, nothing otherwise.
 fn sample_path() -> Option<String> {

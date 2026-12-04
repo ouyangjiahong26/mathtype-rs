@@ -5,10 +5,24 @@ use mt_core::{
     LineStyle, Math, Matrix, MatrixKind, Node, Nudge, Scripts, Side, Space, Sqrt, Styled,
     VerticalAlign,
 };
-use mt_mtef::{
-    Dimension, Preferences, StyleDef, Unit, parse, parse_bare, read, write, write_bare,
-    write_with_preferences,
-};
+use mt_mtef::{Dimension, Preferences, StyleDef, Unit, parse, parse_bare, read};
+
+// The writers carry a loss report; these fixtures assert the bytes alone.
+fn write(math: &Math) -> Vec<u8> {
+    mt_mtef::write(math).into_value()
+}
+
+fn write_bare(math: &Math) -> Vec<u8> {
+    mt_mtef::write_bare(math).into_value()
+}
+
+fn write_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
+    mt_mtef::write_with_preferences(math, preferences).into_value()
+}
+
+fn write_bare_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
+    mt_mtef::write_bare_with_preferences(math, preferences).into_value()
+}
 
 mod common;
 
@@ -74,12 +88,7 @@ const CORPUS: &[&str] = &[
 ];
 
 fn ch(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(Char {
-        ch,
-        class,
-        font,
-        style_ref: None,
-    })
+    Node::Char(Char::new(ch, class, font))
 }
 
 fn frac(num: Node, den: Node, kind: FracKind) -> Node {
@@ -493,8 +502,7 @@ fn written_preferences_round_trip() {
         "stream preferences round trip"
     );
 
-    let bare =
-        mt_mtef::read_bare(&mt_mtef::write_bare_with_preferences(&math, &preferences)).unwrap();
+    let bare = mt_mtef::read_bare(&write_bare_with_preferences(&math, &preferences)).unwrap();
     assert_eq!(
         bare.header.preferences, preferences,
         "bare stream preferences round trip"
@@ -933,14 +941,7 @@ fn the_set_operators_and_the_loop_integrals_round_trip() {
 
 /// A subtree carrying a position offset, the shape the tree stores a nudge in.
 fn nudged(body: Node, dx: i32, dy: i32) -> Node {
-    Node::Styled(Box::new(Styled {
-        body,
-        style: None,
-        font: None,
-        class: None,
-        size: None,
-        nudge: Some(Nudge { dx, dy }),
-    }))
+    Node::Styled(Box::new(Styled::new(body).with_nudge(Nudge { dx, dy })))
 }
 
 #[test]
@@ -1031,14 +1032,11 @@ fn a_nudged_script_template_round_trips_as_one_construct() {
 fn an_explicit_face_and_an_offset_survive_together() {
     // An explicit face is folded into the character records, so the offset keeps a wrapper of
     // its own and the face still reaches the character.
-    let node = Node::Styled(Box::new(Styled {
-        body: Node::variable('x'),
-        style: None,
-        font: Some(Font::Bold),
-        class: None,
-        size: None,
-        nudge: Some(Nudge { dx: 3, dy: 2 }),
-    }));
+    let node = Node::Styled(Box::new(
+        Styled::new(Node::variable('x'))
+            .with_font(Font::Bold)
+            .with_nudge(Nudge { dx: 3, dy: 2 }),
+    ));
     let math = Math::new(Node::row([node]));
     let parsed = parse_bare(&write_bare(&math)).expect("the stream reads");
     let Node::Row(row) = &parsed.body else {
