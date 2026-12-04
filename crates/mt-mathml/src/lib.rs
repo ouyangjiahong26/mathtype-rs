@@ -87,6 +87,7 @@ pub const NAMESPACE: &str = "http://www.w3.org/1998/Math/MathML";
 
 /// Why a MathML document could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ParseError {
     /// The document is not well-formed XML, or a reference or text node could not be decoded.
     Xml(String),
@@ -130,6 +131,23 @@ impl std::fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
+impl mt_core::ConvertError for ParseError {
+    fn kind(&self) -> &'static str {
+        match self {
+            ParseError::Xml(_) => "mathml-xml",
+            ParseError::Root(_) => "mathml-root",
+            ParseError::UnknownElement(_) => "mathml-unknown-element",
+            ParseError::Structure(_) => "mathml-structure",
+            ParseError::Nesting => "mathml-nesting",
+            ParseError::InvalidAttribute { .. } => "mathml-invalid-attribute",
+        }
+    }
+
+    fn position(&self) -> Option<usize> {
+        None
+    }
+}
+
 /// Characters that take limits above and below by default, i.e. the large operators of the markup
 /// convention.
 pub(crate) fn is_large_op(ch: char) -> bool {
@@ -168,6 +186,8 @@ pub(crate) fn class_marker(class: Class) -> &'static str {
         Class::Close => "mt-class-close",
         Class::Punct => "mt-class-punct",
         Class::Inner => "mt-class-inner",
+        // A class a later version adds takes MathML's ordinary marker.
+        _ => "mt-class-ord",
     }
 }
 
@@ -238,6 +258,8 @@ pub(crate) fn variant_of(font: Font) -> Option<&'static str> {
         | Font::EuclidSymbolBoldItalic
         | Font::EuclidExtra
         | Font::EuclidExtraBold => return None,
+        // A face a later version adds has no mathvariant value.
+        _ => return None,
     })
 }
 
@@ -279,6 +301,8 @@ pub(crate) fn space_width(space: Space) -> &'static str {
         Space::NegativeThin => "negativethinmathspace",
         Space::NegativeMedium => "negativemediummathspace",
         Space::NegativeThick => "negativethickmathspace",
+        // A width a later version adds has no named MathML length.
+        _ => "0em",
     }
 }
 
@@ -366,6 +390,8 @@ pub(crate) fn accent_char(kind: AccentKind) -> char {
         // stand in for them, and both read back as the kind their character names.
         AccentKind::CrossStrike => '\u{0338}',
         AccentKind::JointStatus => '\u{00AF}',
+        // A shape a later version adds is written as the plain hat.
+        _ => '^',
     }
 }
 
@@ -462,6 +488,8 @@ pub(crate) fn side_name(side: Side) -> &'static str {
         // have no value of their own, so a table using them writes centred columns; the aligned
         // environment carries the same intent with its alignment points.
         Side::AtRelation | Side::AtDecimal => "center",
+        // An alignment a later version adds writes as centred.
+        _ => "center",
     }
 }
 
@@ -486,6 +514,8 @@ pub(crate) fn line_name(style: LineStyle) -> &'static str {
         LineStyle::Solid => "solid",
         LineStyle::Dashed => "dashed",
         LineStyle::Dotted => "dotted",
+        // A line style a later version adds draws no line.
+        _ => "none",
     }
 }
 
@@ -509,6 +539,8 @@ pub(crate) fn table_align_name(align: VerticalAlign) -> &'static str {
         VerticalAlign::Centered => "center",
         VerticalAlign::Center => "baseline",
         VerticalAlign::Axis => "axis",
+        // An alignment a later version adds writes as the baseline.
+        _ => "baseline",
     }
 }
 
@@ -533,6 +565,8 @@ pub(crate) fn kind_marker(kind: MatrixKind) -> Option<&'static str> {
         MatrixKind::Array => Some("mt-array"),
         MatrixKind::Pile => Some("mt-pile"),
         MatrixKind::LongDivision => Some("mt-long-division"),
+        // A table kind a later version adds has no marker.
+        _ => None,
     }
 }
 

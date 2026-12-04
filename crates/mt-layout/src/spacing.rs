@@ -19,6 +19,7 @@ macro_rules! spacing_fields {
         /// full typesize, of the item's normal value where the item says so, or of the material's
         /// own size for the six preset-only parameters.
         #[derive(Clone, Copy, Debug, PartialEq)]
+        #[non_exhaustive]
         pub struct Spacing {
             $(
                 #[doc = concat!("Text key `", $key, "`.")]
@@ -36,6 +37,11 @@ macro_rules! spacing_fields {
             /// The preset-file keys, in field order: the 30 stream dimensions first, then the six
             /// engine parameters.
             pub const KEYS: &'static [&'static str] = &[$($key),*];
+
+            /// The factory setting of every entry.
+            pub fn new() -> Self {
+                Self::default()
+            }
 
             /// The value stored under `key`, or `None` when no field carries that key.
             pub fn get(&self, key: &str) -> Option<f64> {
@@ -56,6 +62,12 @@ macro_rules! spacing_fields {
                     )*
                     _ => false,
                 }
+            }
+
+            /// The table with `value` stored under `key`, unchanged when the key names no field.
+            pub fn with(mut self, key: &str, value: f64) -> Self {
+                self.set(key, value);
+                self
             }
         }
     };

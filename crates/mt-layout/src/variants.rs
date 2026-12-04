@@ -75,6 +75,8 @@ fn latin_variant(ch: char, font: Font) -> char {
         (Font::SansSerifBoldItalic, false) => 0x1D656,
         (Font::Monospace, true) => 0x1D670,
         (Font::Monospace, false) => 0x1D68A,
+        // A face this version does not know has no variant block for Latin letters.
+        _ => return ch,
     };
     char::from_u32(base + index).unwrap_or(ch)
 }

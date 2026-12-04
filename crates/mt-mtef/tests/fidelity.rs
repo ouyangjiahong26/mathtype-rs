@@ -11,7 +11,16 @@ use mt_core::{
     LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled,
     TextRun, VerticalAlign,
 };
-use mt_mtef::{parse, parse_bare, write, write_bare};
+use mt_mtef::{parse, parse_bare};
+
+// The writers carry a loss report; these fixtures assert the bytes alone.
+fn write(math: &Math) -> Vec<u8> {
+    mt_mtef::write(math).into_value()
+}
+
+fn write_bare(math: &Math) -> Vec<u8> {
+    mt_mtef::write_bare(math).into_value()
+}
 
 mod common;
 
@@ -43,12 +52,7 @@ fn lost(label: &'static str, node: Node, read_back: Node) -> Case {
 }
 
 fn ch(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(Char {
-        ch,
-        class,
-        font,
-        style_ref: None,
-    })
+    Node::Char(Char::new(ch, class, font))
 }
 
 fn frac(num: Node, den: Node, kind: FracKind) -> Node {
@@ -135,14 +139,11 @@ fn styled(
     font: Option<Font>,
     class: Option<Class>,
 ) -> Node {
-    Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body,
-        style,
-        font,
-        class,
-    }))
+    let mut styled = Styled::new(body);
+    styled.style = style;
+    styled.font = font;
+    styled.class = class;
+    Node::Styled(Box::new(styled))
 }
 
 /// The tree with the canonical forms every read-back shares applied: the format aligns a whole

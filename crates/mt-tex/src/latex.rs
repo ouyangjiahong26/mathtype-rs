@@ -81,8 +81,9 @@
 //!   [`mt_core::AccentKind::Bar`].
 
 use mt_core::{
-    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, Font, Frac, FracKind, Limits, MathStyle,
-    Matrix, MatrixKind, Node, Scripts, Side, Space, Styled, TextRun,
+    Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
+    LineStyle, MathStyle, Matrix, MatrixKind, Node, Path, Report, Scripts, Side, Space, Styled,
+    TextRun, VerticalAlign, Written,
 };
 
 use crate::{parse::char_class, symbols};
@@ -104,9 +105,10 @@ struct Ctx {
     aligned: bool,
 }
 
-/// Render a node to a LaTeX fragment.
-pub(crate) fn render_to_string(node: &Node, flavor: Flavor) -> String {
+/// Render a node to a LaTeX fragment, together with what the fragment cannot carry.
+pub(crate) fn render_to_string(node: &Node, flavor: Flavor) -> Written<String> {
     let mut out = String::new();
+    let mut report = Report::new();
     render(
         node,
         &mut out,
@@ -114,38 +116,47 @@ pub(crate) fn render_to_string(node: &Node, flavor: Flavor) -> String {
             flavor,
             aligned: false,
         },
+        &mut report,
+        &Path::root(),
     );
-    out
+    Written::new(out, report)
 }
 
-fn render(node: &Node, out: &mut String, ctx: Ctx) {
+fn render(node: &Node, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
     match node {
         Node::Row(row) => {
-            for item in row {
-                render(item, out, ctx);
+            for (index, item) in row.iter().enumerate() {
+                render(item, out, ctx, report, &path.child(index));
             }
         }
         Node::Char(ch) => render_char_node(ch, out, ctx),
         Node::Text(text) => render_text(text, out),
         Node::Space(space) => push_delim(out, space_tex(*space)),
-        Node::Frac(frac) => render_frac(frac, out, ctx),
+        Node::Frac(frac) => render_frac(frac, out, ctx, report, path),
         Node::Sqrt(sqrt) => {
             out.push_str("\\sqrt");
+            // A root with an index exposes the index as slot 0 and the radicand as slot 1, the
+            // order `Node::slot` names; a square root exposes the radicand alone.
+            let radicand_path = if sqrt.index.is_some() {
+                path.child(1)
+            } else {
+                path.child(0)
+            };
             if let Some(index) = &sqrt.index {
                 out.push('[');
-                render(index, out, ctx);
+                render(index, out, ctx, report, &path.child(0));
                 out.push(']');
             }
-            render_always(&sqrt.radicand, out, ctx);
+            render_always(&sqrt.radicand, out, ctx, report, &radicand_path);
         }
-        Node::Scripts(scripts) => render_scripts(scripts, out, ctx),
-        Node::Limits(limits) => render_limits(limits, out, ctx),
-        Node::Fence(fence) => render_fence(fence, out, ctx),
-        Node::Matrix(matrix) => render_matrix(matrix, out, ctx),
-        Node::Accent(accent) => render_accent(accent, out, ctx),
-        Node::LabeledArrow(arrow) => render_labeled_arrow(arrow, out, ctx),
-        Node::Big(big) => render_big(big, out, ctx),
-        Node::Styled(styled) => render_styled(styled, out, ctx),
+        Node::Scripts(scripts) => render_scripts(scripts, out, ctx, report, path),
+        Node::Limits(limits) => render_limits(limits, out, ctx, report, path),
+        Node::Fence(fence) => render_fence(fence, out, ctx, report, path),
+        Node::Matrix(matrix) => render_matrix(matrix, out, ctx, report, path),
+        Node::Accent(accent) => render_accent(accent, out, ctx, report, path),
+        Node::LabeledArrow(arrow) => render_labeled_arrow(arrow, out, ctx, report, path),
+        Node::Big(big) => render_big(big, out, ctx, report, path),
+        Node::Styled(styled) => render_styled(styled, out, ctx, report, path),
         Node::Align => {
             if ctx.aligned {
                 out.push_str(" & ");
@@ -160,6 +171,13 @@ fn render(node: &Node, out: &mut String, ctx: Ctx) {
             escape_text(text, out);
             out.push('}');
         }
+        // A node variant this version does not know has no LaTeX spelling, so it is recorded
+        // and left out rather than written as some other node.
+        _ => report.lose(
+            path.to_string(),
+            "node",
+            "a node variant this version does not know has no LaTeX spelling",
+        ),
     }
 }
 
@@ -167,8 +185,22 @@ fn render(node: &Node, out: &mut String, ctx: Ctx) {
 ///
 /// The size pairs have no macro of their own and are written as their plain pair, which reads
 /// back as the plain shape.
-fn render_labeled_arrow(arrow: &mt_core::LabeledArrow, out: &mut String, ctx: Ctx) {
+fn render_labeled_arrow(
+    arrow: &mt_core::LabeledArrow,
+    out: &mut String,
+    ctx: Ctx,
+    report: &mut Report,
+    path: &Path,
+) {
     use mt_core::ArrowKind;
+    // The slots of a labeled arrow are the over material first when it is present, then the
+    // under material, matching `LabeledArrow::slot`.
+    let over_path = path.child(0);
+    let under_path = if arrow.over.is_some() {
+        path.child(1)
+    } else {
+        path.child(0)
+    };
     if ctx.flavor == Flavor::Standard {
         // The standard flavor loads amsmath and amssymb but not mathtools, so the `\x…` macros
         // are not available. Stack the labels over a standard arrow macro instead.
@@ -182,10 +214,12 @@ fn render_labeled_arrow(arrow: &mt_core::LabeledArrow, out: &mut String, ctx: Ct
             | ArrowKind::LargeOverSmallHarpoons
             | ArrowKind::SmallOverLargeHarpoons => "\\rightleftharpoons",
             ArrowKind::Right => "\\rightarrow",
+            // An arrow shape this version does not know is written as the plain right arrow.
+            _ => "\\rightarrow",
         });
         if let Some(over) = &arrow.over {
             let mut wrapped = String::from("\\overset{");
-            render_always(over, &mut wrapped, ctx);
+            render_always(over, &mut wrapped, ctx, report, &over_path);
             wrapped.push_str("}{");
             wrapped.push_str(&base);
             wrapped.push('}');
@@ -193,7 +227,7 @@ fn render_labeled_arrow(arrow: &mt_core::LabeledArrow, out: &mut String, ctx: Ct
         }
         if let Some(under) = &arrow.under {
             let mut wrapped = String::from("\\underset{");
-            render_always(under, &mut wrapped, ctx);
+            render_always(under, &mut wrapped, ctx, report, &under_path);
             wrapped.push_str("}{");
             wrapped.push_str(&base);
             wrapped.push('}');
@@ -216,21 +250,23 @@ fn render_labeled_arrow(arrow: &mt_core::LabeledArrow, out: &mut String, ctx: Ct
         | ArrowKind::LargeOverSmallHarpoons
         | ArrowKind::SmallOverLargeHarpoons => "xrightleftharpoons",
         ArrowKind::Right => "xrightarrow",
+        // An arrow shape this version does not know is written as the plain right arrow.
+        _ => "xrightarrow",
     };
     push_macro(out, name);
     if let Some(under) = &arrow.under {
         out.push('[');
-        render_always(under, out, ctx);
+        render_always(under, out, ctx, report, &under_path);
         out.push(']');
     }
     out.push('{');
     if let Some(over) = &arrow.over {
-        render_always(over, out, ctx);
+        render_always(over, out, ctx, report, &over_path);
     }
     out.push('}');
 }
 
-fn render_scripts(scripts: &Scripts, out: &mut String, ctx: Ctx) {
+fn render_scripts(scripts: &Scripts, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
     // In standard LaTeX a set operator with a script is the large operator, not the binary one.
     // `\cup_{c\in J}` would still draw a small cup.
     if ctx.flavor == Flavor::Standard && (scripts.sub.is_some() || scripts.sup.is_some()) {
@@ -240,24 +276,24 @@ fn render_scripts(scripts: &Scripts, out: &mut String, ctx: Ctx) {
                 out.push_str(name);
                 if let Some(sub) = &scripts.sub {
                     out.push('_');
-                    render_braced(sub, out, ctx);
+                    render_braced(sub, out, ctx, report, &path.child(1));
                 }
                 if let Some(sup) = &scripts.sup {
                     out.push('^');
-                    render_braced(sup, out, ctx);
+                    render_braced(sup, out, ctx, report, &path.child(2));
                 }
                 return;
             }
         }
     }
-    render_braced(&scripts.base, out, ctx);
+    render_braced(&scripts.base, out, ctx, report, &path.child(0));
     if let Some(sub) = &scripts.sub {
         out.push('_');
-        render_braced(sub, out, ctx);
+        render_braced(sub, out, ctx, report, &path.child(1));
     }
     if let Some(sup) = &scripts.sup {
         out.push('^');
-        render_braced(sup, out, ctx);
+        render_braced(sup, out, ctx, report, &path.child(2));
     }
 }
 
@@ -266,22 +302,22 @@ fn render_scripts(scripts: &Scripts, out: &mut String, ctx: Ctx) {
 /// A [`Node::Row`] renders as several atoms; [`Node::Scripts`] and [`Node::Big`] render as one
 /// atom followed by their own scripts. Both must be delimited, otherwise `a^{b^c}` is written
 /// `a^b^c` and rejected on re-read as a double superscript.
-fn render_braced(node: &Node, out: &mut String, ctx: Ctx) {
+fn render_braced(node: &Node, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
     if node.is_row() || matches!(node, Node::Scripts(_) | Node::Big(_)) {
         out.push('{');
-        render(node, out, ctx);
+        render(node, out, ctx, report, path);
         out.push('}');
     } else {
-        render(node, out, ctx);
+        render(node, out, ctx, report, path);
     }
 }
 
 /// Render a template argument, always delimited so a control word cannot absorb it and its
 /// shape (bare node versus row) is irrelevant. Re-parsing strips the braces back to the
 /// canonical form of the argument.
-fn render_always(node: &Node, out: &mut String, ctx: Ctx) {
+fn render_always(node: &Node, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
     out.push('{');
-    render(node, out, ctx);
+    render(node, out, ctx, report, path);
     out.push('}');
 }
 
@@ -392,12 +428,7 @@ fn render_char_node(ch: &Char, out: &mut String, ctx: Ctx) {
     let mapped;
     let ch = match symbols::script_letter(ch.ch) {
         Some(letter) if ctx.flavor == Flavor::Standard => {
-            mapped = Char {
-                style_ref: None,
-                ch: letter,
-                class: Class::Ord,
-                font: Font::Script,
-            };
+            mapped = Char::new(letter, Class::Ord, Font::Script);
             &mapped
         }
         _ => ch,
@@ -472,7 +503,16 @@ fn escape_text(text: &str, out: &mut String) {
     }
 }
 
-fn render_frac(frac: &Frac, out: &mut String, ctx: Ctx) {
+fn render_frac(frac: &Frac, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
+    // Only the stacked bar form has a small-size control word (`\tfrac`). The bevelled and
+    // inline forms lose the size preset.
+    if frac.small && frac.kind != FracKind::Bar {
+        report.lose(
+            path.to_string(),
+            "Frac.small",
+            "LaTeX has no small-size spelling for this fraction kind",
+        );
+    }
     if ctx.flavor == Flavor::Standard
         && matches!(
             frac.kind,
@@ -481,9 +521,9 @@ fn render_frac(frac: &Frac, out: &mut String, ctx: Ctx) {
     {
         // Standard LaTeX has no bevelled fraction and `\genfrac` with an empty thickness draws
         // a rule. An inline slash matches the preview and needs no package.
-        render_braced(&frac.num, out, ctx);
+        render_braced(&frac.num, out, ctx, report, &path.child(0));
         out.push('/');
-        render_braced(&frac.den, out, ctx);
+        render_braced(&frac.den, out, ctx, report, &path.child(1));
         return;
     }
     match frac.kind {
@@ -492,9 +532,9 @@ fn render_frac(frac: &Frac, out: &mut String, ctx: Ctx) {
         }
         FracKind::Linear => {
             out.push('{');
-            render(&frac.num, out, ctx);
+            render(&frac.num, out, ctx, report, &path.child(0));
             out.push_str("}/{");
-            render(&frac.den, out, ctx);
+            render(&frac.den, out, ctx, report, &path.child(1));
             out.push('}');
             return;
         }
@@ -503,21 +543,39 @@ fn render_frac(frac: &Frac, out: &mut String, ctx: Ctx) {
             out.push_str("\\genfrac{}{}{}{}");
         }
     }
-    render_always(&frac.num, out, ctx);
-    render_always(&frac.den, out, ctx);
+    render_always(&frac.num, out, ctx, report, &path.child(0));
+    render_always(&frac.den, out, ctx, report, &path.child(1));
 }
 
-fn render_fence(fence: &Fence, out: &mut String, ctx: Ctx) {
+fn render_fence(fence: &Fence, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
+    if fence.align != FenceAlign::Axis {
+        report.lose(
+            path.to_string(),
+            "Fence.align",
+            format!(
+                "LaTeX has no fence alignment, so {:?} is not written",
+                fence.align
+            ),
+        );
+    }
+    let body_path = path.child(0);
     if fence.open == Delim::Paren && fence.close == Delim::Paren {
-        let inner = match &fence.body {
-            Node::Row(row) if row.len() == 1 => &row[0],
-            other => other,
+        let (inner, inner_path) = match &fence.body {
+            Node::Row(row) if row.len() == 1 => (&row[0], body_path.child(0)),
+            other => (other, body_path.clone()),
         };
         if let Node::Frac(frac) = inner {
             if frac.kind == FracKind::NoBar {
+                if frac.small {
+                    report.lose(
+                        inner_path.to_string(),
+                        "Frac.small",
+                        "LaTeX has no small-size spelling for a binomial coefficient",
+                    );
+                }
                 out.push_str("\\binom");
-                render_always(&frac.num, out, ctx);
-                render_always(&frac.den, out, ctx);
+                render_always(&frac.num, out, ctx, report, &inner_path.child(0));
+                render_always(&frac.den, out, ctx, report, &inner_path.child(1));
                 return;
             }
         }
@@ -534,7 +592,7 @@ fn render_fence(fence: &Fence, out: &mut String, ctx: Ctx) {
         if fence.open != Delim::None {
             push_delim(out, &delim_open_tex(fence.open, ctx.flavor));
         }
-        render(&fence.body, out, ctx);
+        render(&fence.body, out, ctx, report, &body_path);
         if fence.close != Delim::None {
             push_delim(out, &delim_close_tex(fence.close, ctx.flavor));
         }
@@ -542,12 +600,15 @@ fn render_fence(fence: &Fence, out: &mut String, ctx: Ctx) {
     }
     out.push_str("\\left");
     push_delim(out, &delim_open_tex(fence.open, ctx.flavor));
-    render(&fence.body, out, ctx);
+    render(&fence.body, out, ctx, report, &body_path);
     out.push_str("\\right");
     push_delim(out, &delim_close_tex(fence.close, ctx.flavor));
 }
 
-fn render_limits(limits: &Limits, out: &mut String, ctx: Ctx) {
+fn render_limits(limits: &Limits, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
+    let base_path = path.child(0);
+    let under_path = path.child(1);
+    let over_path = path.child(2);
     if let Node::Accent(accent) = &limits.base {
         let (name, under_side) = match accent.kind {
             AccentKind::UnderBrace => ("underbrace", true),
@@ -557,21 +618,21 @@ fn render_limits(limits: &Limits, out: &mut String, ctx: Ctx) {
         if !name.is_empty() {
             out.push('\\');
             out.push_str(name);
-            render_braced(&accent.base, out, ctx);
+            render_braced(&accent.base, out, ctx, report, &base_path.child(0));
             let labels = if under_side {
                 [
-                    limits.under.as_ref().map(|node| ('_', node)),
-                    limits.over.as_ref().map(|node| ('^', node)),
+                    limits.under.as_ref().map(|node| ('_', node, &under_path)),
+                    limits.over.as_ref().map(|node| ('^', node, &over_path)),
                 ]
             } else {
                 [
-                    limits.over.as_ref().map(|node| ('^', node)),
-                    limits.under.as_ref().map(|node| ('_', node)),
+                    limits.over.as_ref().map(|node| ('^', node, &over_path)),
+                    limits.under.as_ref().map(|node| ('_', node, &under_path)),
                 ]
             };
-            for (mark, label) in labels.into_iter().flatten() {
+            for (mark, label, label_path) in labels.into_iter().flatten() {
                 out.push(mark);
-                render_braced(label, out, ctx);
+                render_braced(label, out, ctx, report, label_path);
             }
             return;
         }
@@ -580,7 +641,7 @@ fn render_limits(limits: &Limits, out: &mut String, ctx: Ctx) {
         if let Some(Node::Char(ch)) = limits.over.as_ref() {
             if ch.ch == '↔' {
                 out.push_str("\\overleftrightarrow");
-                render_always(&limits.base, out, ctx);
+                render_always(&limits.base, out, ctx, report, &base_path);
                 return;
             }
         }
@@ -588,28 +649,29 @@ fn render_limits(limits: &Limits, out: &mut String, ctx: Ctx) {
     match (&limits.under, &limits.over) {
         (None, Some(over)) => {
             out.push_str("\\overset");
-            render_always(over, out, ctx);
-            render_always(&limits.base, out, ctx);
+            render_always(over, out, ctx, report, &over_path);
+            render_always(&limits.base, out, ctx, report, &base_path);
         }
         (Some(under), None) => {
             out.push_str("\\underset");
-            render_always(under, out, ctx);
-            render_always(&limits.base, out, ctx);
+            render_always(under, out, ctx, report, &under_path);
+            render_always(&limits.base, out, ctx, report, &base_path);
         }
         (Some(under), Some(over)) => {
             out.push_str("\\overset");
-            render_always(over, out, ctx);
+            render_always(over, out, ctx, report, &over_path);
             out.push('{');
             out.push_str("\\underset");
-            render_always(under, out, ctx);
-            render_always(&limits.base, out, ctx);
+            render_always(under, out, ctx, report, &under_path);
+            render_always(&limits.base, out, ctx, report, &base_path);
             out.push('}');
         }
-        (None, None) => render_always(&limits.base, out, ctx),
+        (None, None) => render_always(&limits.base, out, ctx, report, &base_path),
     }
 }
 
-fn render_accent(accent: &Accent, out: &mut String, ctx: Ctx) {
+fn render_accent(accent: &Accent, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
+    let base_path = path.child(0);
     if accent.under {
         if let Some(mark) = under_mark(accent.kind) {
             // LaTeX has no macro that draws these marks under the base, so the mark is stacked
@@ -619,7 +681,7 @@ fn render_accent(accent: &Accent, out: &mut String, ctx: Ctx) {
             out.push('{');
             out.push_str(mark);
             out.push('}');
-            render_always(&accent.base, out, ctx);
+            render_always(&accent.base, out, ctx, report, &base_path);
             return;
         }
     }
@@ -628,11 +690,11 @@ fn render_accent(accent: &Accent, out: &mut String, ctx: Ctx) {
         out.push('{');
         out.push_str(mark);
         out.push('}');
-        render_always(&accent.base, out, ctx);
+        render_always(&accent.base, out, ctx, report, &base_path);
         return;
     }
     push_macro(out, accent_macro(accent.kind, accent.under, ctx.flavor));
-    render_always(&accent.base, out, ctx);
+    render_always(&accent.base, out, ctx, report, &base_path);
 }
 
 /// The material a mark is written as when it sits under the base and no macro draws it there.
@@ -729,10 +791,13 @@ fn accent_macro(kind: AccentKind, under: bool, flavor: Flavor) -> &'static str {
             // Reached only through `stacked_mark`, which handles these kinds itself.
             "overset"
         }
+        // An accent this version does not know is written as stacked material.
+        _ => "overset",
     }
 }
 
-fn render_big(big: &BigOp, out: &mut String, ctx: Ctx) {
+fn render_big(big: &BigOp, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
+    let base_path = path.child(0);
     let default_limits = match &big.base {
         Node::Char(ch) => {
             if let Some(name) = symbols::big_op_macro(ch.ch) {
@@ -752,7 +817,7 @@ fn render_big(big: &BigOp, out: &mut String, ctx: Ctx) {
             }
         }
         other => {
-            render_braced(other, out, ctx);
+            render_braced(other, out, ctx, report, &base_path);
             true
         }
     };
@@ -761,31 +826,85 @@ fn render_big(big: &BigOp, out: &mut String, ctx: Ctx) {
     }
     if let Some(sub) = &big.sub {
         out.push('_');
-        render_braced(sub, out, ctx);
+        render_braced(sub, out, ctx, report, &path.child(1));
     }
     if let Some(sup) = &big.sup {
         out.push('^');
-        render_braced(sup, out, ctx);
+        render_braced(sup, out, ctx, report, &path.child(2));
     }
 }
 
-fn render_styled(styled: &Styled, out: &mut String, ctx: Ctx) {
+fn render_styled(styled: &Styled, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
+    // A recorded size and a positional offset have no LaTeX spelling; the size class and the
+    // face do. A class without a `\math…` macro is dropped too.
+    if styled.size.is_some() {
+        report.lose(
+            path.to_string(),
+            "Styled.size",
+            "LaTeX has no size adjustment on a subtree",
+        );
+    }
+    if styled.nudge.is_some() {
+        report.lose(
+            path.to_string(),
+            "Styled.nudge",
+            "LaTeX has no positional offset on a subtree",
+        );
+    }
+    // The symbol and user size classes have no LaTeX control word and are written at full size.
+    if let Some(style) = styled.style {
+        if !matches!(
+            style,
+            MathStyle::Full | MathStyle::Text | MathStyle::Script | MathStyle::ScriptScript
+        ) {
+            report.lose(
+                path.to_string(),
+                "Styled.style",
+                "LaTeX has no size class for this style and writes it at full size",
+            );
+        }
+    }
+    // `Op` over literal text is carried by `\operatorname`, which reads back as the same wrapper.
+    let class_carried = styled.class.is_some_and(|class| {
+        class_macro(class).is_some() || (class == Class::Op && matches!(styled.body, Node::Text(_)))
+    });
+    if styled.class.is_some() && !class_carried {
+        report.lose(
+            path.to_string(),
+            "Styled.class",
+            "LaTeX has no class macro for this atom class",
+        );
+    }
     // The class macro scopes the whole atom, so it wraps every other wrapper; `Op` and `Inner`
     // have no macro (module docs) and fall through.
     if let Some(name) = styled.class.and_then(class_macro) {
         push_macro(out, name);
         out.push('{');
-        render_styled_body(styled, out, ctx);
+        render_styled_body(styled, out, ctx, report, path);
         out.push('}');
         return;
     }
-    render_styled_body(styled, out, ctx);
+    render_styled_body(styled, out, ctx, report, path);
 }
 
-fn render_styled_body(styled: &Styled, out: &mut String, ctx: Ctx) {
+fn render_styled_body(
+    styled: &Styled,
+    out: &mut String,
+    ctx: Ctx,
+    report: &mut Report,
+    path: &Path,
+) {
+    let body_path = path.child(0);
     if let Some(font) = styled.font {
         let depth = push_font_wrapper(font, out, ctx.flavor, false);
-        render(&styled.body, out, ctx);
+        if depth == 0 {
+            report.lose(
+                path.to_string(),
+                "Styled.font",
+                "LaTeX has no control word for this face",
+            );
+        }
+        render(&styled.body, out, ctx, report, &body_path);
         for _ in 0..depth {
             out.push('}');
         }
@@ -803,14 +922,14 @@ fn render_styled_body(styled: &Styled, out: &mut String, ctx: Ctx) {
                 match style {
                     MathStyle::Full => {
                         out.push_str("\\dfrac");
-                        render_always(&frac.num, out, ctx);
-                        render_always(&frac.den, out, ctx);
+                        render_always(&frac.num, out, ctx, report, &body_path.child(0));
+                        render_always(&frac.den, out, ctx, report, &body_path.child(1));
                         return;
                     }
                     MathStyle::Text => {
                         out.push_str("\\tfrac");
-                        render_always(&frac.num, out, ctx);
-                        render_always(&frac.den, out, ctx);
+                        render_always(&frac.num, out, ctx, report, &body_path.child(0));
+                        render_always(&frac.den, out, ctx, report, &body_path.child(1));
                         return;
                     }
                     _ => {}
@@ -820,11 +939,11 @@ fn render_styled_body(styled: &Styled, out: &mut String, ctx: Ctx) {
         out.push('{');
         out.push_str(style_macro(style));
         out.push(' ');
-        render(&styled.body, out, ctx);
+        render(&styled.body, out, ctx, report, &body_path);
         out.push('}');
         return;
     }
-    render(&styled.body, out, ctx);
+    render(&styled.body, out, ctx, report, &body_path);
 }
 
 fn style_macro(style: MathStyle) -> &'static str {
@@ -838,6 +957,8 @@ fn style_macro(style: MathStyle) -> &'static str {
         MathStyle::Symbol | MathStyle::SubSymbol | MathStyle::User1 | MathStyle::User2 => {
             "\\displaystyle"
         }
+        // A size class this version does not know is written at full size.
+        _ => "\\displaystyle",
     }
 }
 
@@ -879,6 +1000,8 @@ fn push_font_wrapper(font: Font, out: &mut String, flavor: Flavor, spaced: bool)
             | Font::EuclidSymbolBoldItalic
             | Font::EuclidExtra
             | Font::EuclidExtraBold => &[],
+            // A face this version does not know has no dialect control word.
+            _ => &[],
         },
         Flavor::Standard => match font {
             Font::DoubleStruck => &["mathbb"],
@@ -910,6 +1033,8 @@ fn push_font_wrapper(font: Font, out: &mut String, flavor: Flavor, spaced: bool)
             | Font::EuclidSymbolBoldItalic
             | Font::EuclidExtra
             | Font::EuclidExtraBold => &[],
+            // A face this version does not know has no standard macro either.
+            _ => &[],
         },
     };
     for name in names {
@@ -924,7 +1049,47 @@ fn push_font_wrapper(font: Font, out: &mut String, flavor: Flavor, spaced: bool)
     names.len()
 }
 
-fn render_matrix(matrix: &Matrix, out: &mut String, ctx: Ctx) {
+/// Record the table properties a LaTeX environment cannot express.
+///
+/// A table written as an `array` still spells its column alignment, and every matrix environment
+/// keeps its delimiters and cells, so only the boundary rules, the explicit row distances and the
+/// two vertical alignments are lost.
+fn report_matrix_losses(matrix: &Matrix, report: &mut Report, path: &Path) {
+    let mut lose = |field: &'static str, detail: &str| report.lose(path.to_string(), field, detail);
+    if matrix.row_lines.iter().any(|line| *line != LineStyle::None) {
+        lose(
+            "Matrix.row_lines",
+            "LaTeX has no partition rules between table rows",
+        );
+    }
+    if matrix.col_lines.iter().any(|line| *line != LineStyle::None) {
+        lose(
+            "Matrix.col_lines",
+            "LaTeX has no partition rules between table columns",
+        );
+    }
+    if matrix.line_spacings.iter().any(Option::is_some) {
+        lose(
+            "Matrix.line_spacings",
+            "LaTeX has no explicit baseline-to-baseline distance between rows",
+        );
+    }
+    if matrix.stack_align != VerticalAlign::Center {
+        lose(
+            "Matrix.stack_align",
+            "LaTeX has no alignment of the table against the surrounding line",
+        );
+    }
+    if matrix.cell_align != VerticalAlign::Center {
+        lose(
+            "Matrix.cell_align",
+            "LaTeX has no cell alignment within a row",
+        );
+    }
+}
+
+fn render_matrix(matrix: &Matrix, out: &mut String, ctx: Ctx, report: &mut Report, path: &Path) {
+    report_matrix_losses(matrix, report, path);
     // A table that spells its own delimiters as a matrix environment, or as cases, draws them
     // itself. Every other kind keeps the delimiters around the environment.
     let wrapped = matrix
@@ -962,6 +1127,7 @@ fn render_matrix(matrix: &Matrix, out: &mut String, ctx: Ctx) {
     // `Node::Align` has a parseable spelling.
     let aligned = matrix.kind == MatrixKind::Aligned;
     let cell_ctx = Ctx { aligned, ..ctx };
+    let mut slot = 0;
     for (row_index, row) in matrix.rows.iter().enumerate() {
         if row_index > 0 {
             out.push_str(" \\\\ ");
@@ -970,7 +1136,8 @@ fn render_matrix(matrix: &Matrix, out: &mut String, ctx: Ctx) {
             if cell_index > 0 {
                 out.push_str(" & ");
             }
-            render(cell, out, cell_ctx);
+            render(cell, out, cell_ctx, report, &path.child(slot));
+            slot += 1;
         }
     }
     out.push_str("\\end{");
@@ -1009,6 +1176,8 @@ fn environment_name(matrix: &Matrix, flavor: Flavor) -> &'static str {
         }
         MatrixKind::Pile => "gathered",
         MatrixKind::Array | MatrixKind::LongDivision => "array",
+        // A table kind this version does not know is written as a plain matrix.
+        _ => "matrix",
     }
 }
 
@@ -1024,6 +1193,8 @@ fn column_spec(matrix: &Matrix) -> String {
                 // A relation or decimal alignment has no array column letter: `aligned` carries it
                 // with its alignment points, so a plain array falls back to centred columns.
                 Side::AtRelation | Side::AtDecimal => 'c',
+                // An alignment this version does not know falls back to centred columns.
+                _ => 'c',
             })
             .collect();
     }
@@ -1033,6 +1204,8 @@ fn column_spec(matrix: &Matrix) -> String {
         Side::Center => 'c',
         Side::Right => 'r',
         Side::AtRelation | Side::AtDecimal => 'c',
+        // An alignment this version does not know falls back to centred columns.
+        _ => 'c',
     };
     std::iter::repeat_n(ch, count).collect()
 }
@@ -1052,6 +1225,8 @@ fn delim_open_tex(delim: Delim, flavor: Flavor) -> String {
         Delim::Arrow if flavor == Flavor::Standard => "\\rightarrow",
         Delim::Arrow => "→",
         Delim::DoubleBar => "\\|",
+        // A delimiter this version does not know is written as an empty delimiter.
+        _ => ".",
     }
     .to_owned()
 }
@@ -1071,6 +1246,8 @@ fn delim_close_tex(delim: Delim, flavor: Flavor) -> String {
         Delim::Arrow if flavor == Flavor::Standard => "\\rightarrow",
         Delim::Arrow => "→",
         Delim::DoubleBar => "\\|",
+        // A delimiter this version does not know is written as an empty delimiter.
+        _ => ".",
     }
     .to_owned()
 }
@@ -1155,5 +1332,7 @@ fn space_tex(space: Space) -> &'static str {
         Space::NegativeThin => "\\!",
         Space::NegativeMedium => "\\hspace{-0.2222em}",
         Space::NegativeThick => "\\hspace{-0.2778em}",
+        // A spacing kind this version does not know writes no space.
+        _ => "",
     }
 }

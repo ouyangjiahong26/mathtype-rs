@@ -49,16 +49,14 @@ pub fn layout_style_from_sizes(preferences: &Preferences) -> LayoutStyle {
             })
             .unwrap_or(fallback)
     };
-    LayoutStyle {
-        size: full,
-        script_scale: ratio(1, default.sizes.script / default.sizes.full),
-        script_script_scale: ratio(2, default.sizes.script_script / default.sizes.full),
-        symbol_scale: ratio(3, LayoutStyle::default().symbol_scale),
-        sub_symbol_scale: ratio(4, default.sizes.sub_symbol / default.sizes.full),
-        user1_scale: percent(5, default.sizes.user1 / 100.0),
-        user2_scale: percent(6, default.sizes.user2 / 100.0),
-        ..LayoutStyle::default()
-    }
+    LayoutStyle::default()
+        .with_size(full)
+        .with_script_scale(ratio(1, default.sizes.script / default.sizes.full))
+        .with_script_script_scale(ratio(2, default.sizes.script_script / default.sizes.full))
+        .with_symbol_scale(ratio(3, LayoutStyle::default().symbol_scale))
+        .with_sub_symbol_scale(ratio(4, default.sizes.sub_symbol / default.sizes.full))
+        .with_user1_scale(percent(5, default.sizes.user1 / 100.0))
+        .with_user2_scale(percent(6, default.sizes.user2 / 100.0))
 }
 
 /// The unit of one entry of the stream's typesize table.
@@ -239,17 +237,16 @@ pub fn from_preferences(preferences: &Preferences) -> StylePreset {
             step: 1.0,
         },
         spaces,
-        styles: StyleFonts {
-            text: font_of(slot(0), Font::Upright),
-            function: font_of(slot(1), Font::Upright),
-            variable: font_of(slot(2), Font::Italic),
-            greek: font_of(slot(3), Font::Italic),
-            symbol: font_of(slot(5), Font::Upright),
-            vector: font_of(slot(6), Font::Bold),
-            number: font_of(slot(7), Font::Upright),
-            user1: font_of(slot(8), Font::Upright),
-            user2: font_of(slot(9), Font::Upright),
-        },
+        styles: StyleFonts::default()
+            .with_text(font_of(slot(0), Font::Upright))
+            .with_function(font_of(slot(1), Font::Upright))
+            .with_variable(font_of(slot(2), Font::Italic))
+            .with_greek(font_of(slot(3), Font::Italic))
+            .with_symbol(font_of(slot(5), Font::Upright))
+            .with_vector(font_of(slot(6), Font::Bold))
+            .with_number(font_of(slot(7), Font::Upright))
+            .with_user1(font_of(slot(8), Font::Upright))
+            .with_user2(font_of(slot(9), Font::Upright)),
         ..default
     }
 }
@@ -286,18 +283,8 @@ fn style_def(font: Font) -> (usize, u8) {
         Font::SansSerifBoldItalic => (1, bits(true, true)),
         // Fences and the Euclid faces are named by an equation stream, never by a preset slot.
         // A preset written from a tree that carries one spells the standard face of its weight
-        // and slant.
-        Font::Fences
-        | Font::Euclid
-        | Font::EuclidItalic
-        | Font::EuclidBold
-        | Font::EuclidBoldItalic
-        | Font::EuclidSymbol
-        | Font::EuclidSymbolItalic
-        | Font::EuclidSymbolBold
-        | Font::EuclidSymbolBoldItalic
-        | Font::EuclidExtra
-        | Font::EuclidExtraBold => (1, bits(font.is_bold(), font.is_italic())),
+        // and slant, and so does a face this version does not know.
+        _ => (1, bits(font.is_bold(), font.is_italic())),
     }
 }
 
@@ -555,15 +542,12 @@ mod tests {
         // The preset's Greek slot is the face the preview draws Greek with, while the character
         // record names a position in the Symbol encoding. The stream must declare the Symbol
         // definition for both Greek slots, whatever the preset says.
-        let math = mt_core::Math::new(mt_core::Node::row([mt_core::Node::Char(mt_core::Char {
-            style_ref: None,
-            ch: '\u{03D5}',
-            class: mt_core::Class::Ord,
-            font: Font::Italic,
-        })]));
+        let math = mt_core::Math::new(mt_core::Node::row([mt_core::Node::Char(
+            mt_core::Char::new('\u{03D5}', mt_core::Class::Ord, Font::Italic),
+        )]));
         for preset in builtins() {
             let stream = mt_mtef::write_with_preferences(&math, &to_preferences(preset));
-            let read = mt_mtef::read(&stream).expect("the stream must read back");
+            let read = mt_mtef::read(stream.value()).expect("the stream must read back");
             for (index, style) in [(3, 2), (4, 0)] {
                 assert_eq!(
                     read.header.preferences.styles[index],
@@ -583,7 +567,7 @@ mod tests {
         let math = mt_core::Math::new(mt_core::Node::variable('x'));
         for preset in builtins() {
             let stream = mt_mtef::write_with_preferences(&math, &to_preferences(preset));
-            let read = mt_mtef::read(&stream).expect("the stream must read back");
+            let read = mt_mtef::read(stream.value()).expect("the stream must read back");
             assert_eq!(
                 read.header.preferences.sizes[0].value,
                 number(preset.sizes.full),

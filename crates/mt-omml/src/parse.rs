@@ -7,8 +7,7 @@ use crate::{
 };
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled,
-    VerticalAlign,
+    LineStyle, Math, Matrix, MatrixKind, Node, Row, Scripts, Side, Sqrt, Styled, VerticalAlign,
 };
 
 /// Reads an `<m:oMath>` or `<m:oMathPara>` fragment.
@@ -19,11 +18,7 @@ pub fn parse(xml: &str) -> Result<Math, ParseError> {
         "oMathPara" => paragraph(&root)?,
         other => return Err(ParseError::Root(other.to_owned())),
     };
-    Ok(Math {
-        body,
-        style: MathStyle::Full,
-        inline: false,
-    })
+    Ok(Math::new(body))
 }
 
 /// The several `m:oMath` children of a paragraph as one body.
@@ -155,26 +150,16 @@ fn node_of(e: &Elem) -> Result<Node, ParseError> {
         "eqArr" => equation_array(e),
         "box" | "phant" => {
             allowed(e, &["boxPr", "phantPr", "e"])?;
-            Ok(Node::Styled(Box::new(Styled {
-                nudge: None,
-                size: None,
-                body: required_argument(e, "e")?,
-                style: None,
-                font: None,
-                class: None,
-            })))
+            Ok(Node::Styled(Box::new(Styled::new(required_argument(
+                e, "e",
+            )?))))
         }
         // A box with a border is an inner atom for spacing purposes; the drawn border has no field.
         "borderBox" => {
             allowed(e, &["borderBoxPr", "e"])?;
-            Ok(Node::Styled(Box::new(Styled {
-                nudge: None,
-                size: None,
-                body: required_argument(e, "e")?,
-                style: None,
-                font: None,
-                class: Some(Class::Inner),
-            })))
+            Ok(Node::Styled(Box::new(
+                Styled::new(required_argument(e, "e")?).with_class(Class::Inner),
+            )))
         }
         other => Err(ParseError::UnknownElement(other.to_owned())),
     }
@@ -216,12 +201,7 @@ fn run(e: &Elem) -> Result<Node, ParseError> {
     }
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {
-        (Some(ch), None) => Ok(Node::Char(Char {
-            style_ref: None,
-            ch,
-            class: class_of(ch),
-            font,
-        })),
+        (Some(ch), None) => Ok(Node::Char(Char::new(ch, class_of(ch), font))),
         _ => Ok(text_node(text, font)),
     }
 }
@@ -347,12 +327,7 @@ fn nary(e: &Elem) -> Result<Node, ParseError> {
         Some(other) => return Err(invalid_property("naryPr", "limLoc", other)),
     };
     let operator = Node::Big(Box::new(BigOp {
-        base: Node::Char(Char {
-            style_ref: None,
-            ch: character,
-            class: class_of(character),
-            font: Font::Upright,
-        }),
+        base: Node::Char(Char::new(character, class_of(character), Font::Upright)),
         sub: optional_argument(e, "sub")?,
         sup: optional_argument(e, "sup")?,
         limits,
@@ -378,12 +353,7 @@ fn accent(e: &Elem) -> Result<Node, ParseError> {
         // A character the model has no accent for is still over or under material; keeping it as
         // limits loses the accent spacing but not the mark.
         None => {
-            let mark = Node::Char(Char {
-                style_ref: None,
-                ch: character,
-                class: class_of(character),
-                font: Font::Upright,
-            });
+            let mark = Node::Char(Char::new(character, class_of(character), Font::Upright));
             if under {
                 Node::Limits(Box::new(Limits {
                     base,

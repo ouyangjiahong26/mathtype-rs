@@ -183,6 +183,8 @@ pub struct Document {
     /// Whether the main part already defines the shape type object previews point at. Word
     /// writes it once, in the first object that needs it.
     shape_type_written: bool,
+    /// Losses the writers reported while editing, in the order they were met.
+    losses: Vec<mt_core::Loss>,
 }
 
 impl Document {
@@ -209,6 +211,7 @@ impl Document {
             dirty_content_types: false,
             next_generated_id: 1000,
             shape_type_written,
+            losses: Vec::new(),
         })
     }
 
@@ -242,6 +245,27 @@ impl Document {
     /// The names of the container's parts, in archive order.
     pub fn part_names(&self) -> impl Iterator<Item = &str> {
         self.package.part_names()
+    }
+
+    /// The losses the document's writers reported so far, in the order they were met.
+    ///
+    /// An edit that converts an equation records what the target format could not carry, so a
+    /// caller can warn the user or refuse to overwrite the saved document.
+    pub fn losses(&self) -> &[mt_core::Loss] {
+        &self.losses
+    }
+
+    /// Takes the losses reported so far, leaving the document with none.
+    pub fn take_losses(&mut self) -> Vec<mt_core::Loss> {
+        std::mem::take(&mut self.losses)
+    }
+
+    /// Records what a writer reported for content this document now carries.
+    ///
+    /// Crates that write markup into the document themselves call this with the writer's report,
+    /// so [`Document::losses`] lists their losses next to the ones of this crate's own writers.
+    pub fn record_losses(&mut self, report: mt_core::Report) {
+        self.losses.extend(report.losses);
     }
 
     /// Adds or replaces a container part outright. The index is untouched; call this for parts
@@ -370,7 +394,11 @@ impl Document {
         let (range, target) = self.replace_target(block, item)?;
         let keep_object_part = matches!(with, Replacement::Ole { .. });
         let fragment = match with {
-            Replacement::OMath { math, display } => fragment::o_math(&math, display),
+            Replacement::OMath { math, display } => {
+                let written = fragment::o_math(&math, display);
+                self.record_losses(written.report);
+                written.value
+            }
             Replacement::Text { text, style } => fragment::text_run(&text, &style),
             Replacement::Image(data) => {
                 let rel_id = self.add_media_part(&data)?;
@@ -449,11 +477,12 @@ impl Document {
         math: &Math,
         display: bool,
     ) -> Result<(), DocxError> {
-        let fragment = fragment::o_math(math, display);
+        let written = fragment::o_math(math, display);
+        self.record_losses(written.report);
         let fragment = match position {
             // At the end of the body the fragment must be a whole paragraph.
-            Position::BodyEnd => fragment::paragraph(&fragment),
-            _ => fragment,
+            Position::BodyEnd => fragment::paragraph(&written.value),
+            _ => written.value,
         };
         self.insert_fragment(position, &fragment)
     }
@@ -630,7 +659,8 @@ impl Document {
                     // declares too: the given preferences describe a newly created object.
                     let own = object_preferences(&existing).unwrap_or_else(|| preferences.clone());
                     let rewritten = mt_mtef::write_with_preferences(math, &own);
-                    if let Ok(compound) = mt_mtef::write_into_ole(&existing, &rewritten) {
+                    self.record_losses(rewritten.report);
+                    if let Ok(compound) = mt_mtef::write_into_ole(&existing, &rewritten.value) {
                         self.package.set_part(&part, compound);
                         let preview = target
                             .preview_range
@@ -697,7 +727,8 @@ impl Document {
         preview: Option<&ImageData>,
     ) -> Result<ObjectMarkup, DocxError> {
         let stream = mt_mtef::write_with_preferences(math, preferences);
-        let bytes = mt_mtef::create_ole(&stream)
+        self.record_losses(stream.report);
+        let bytes = mt_mtef::create_ole(&stream.value)
             .map_err(|error| DocxError::Xml(format!("building an object failed: {error}")))?;
         let part = self.unused_part_name("word/embeddings", "oleObject", "bin");
         let rel_target = relationship_target(&part);

@@ -2,7 +2,7 @@
 
 use mt_core::{
     Accent, AccentKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Limits,
-    Math, MathStyle, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
+    Math, Matrix, MatrixKind, Node, Scripts, Side, Space, Sqrt, Styled, TextRun,
 };
 use mt_omml::parse;
 
@@ -23,12 +23,7 @@ fn symbol(ch: char, class: Class) -> Node {
 }
 
 fn face(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(Char {
-        ch,
-        class,
-        font,
-        style_ref: None,
-    })
+    Node::Char(Char::new(ch, class, font))
 }
 
 /// A run with `m:t` text, optionally with properties.
@@ -716,38 +711,19 @@ fn boxes_and_phantoms_wrap_their_argument() {
     let boxed = "<m:box><m:e><m:r><m:t>x</m:t></m:r></m:e></m:box>";
     assert_eq!(
         parse(&document(boxed)).unwrap(),
-        math(Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: variable('x'),
-            style: None,
-            font: None,
-            class: None
-        })))
+        math(Node::Styled(Box::new(Styled::new(variable('x')))))
     );
     let bordered = "<m:borderBox><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox>";
     assert_eq!(
         parse(&document(bordered)).unwrap(),
-        math(Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: variable('x'),
-            style: None,
-            font: None,
-            class: Some(Class::Inner)
-        })))
+        math(Node::Styled(Box::new(
+            Styled::new(variable('x')).with_class(Class::Inner)
+        )))
     );
     let phantom = "<m:phant><m:e><m:r><m:t>x</m:t></m:r></m:e></m:phant>";
     assert_eq!(
         parse(&document(phantom)).unwrap(),
-        math(Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: variable('x'),
-            style: None,
-            font: None,
-            class: None
-        })))
+        math(Node::Styled(Box::new(Styled::new(variable('x')))))
     );
 }
 
@@ -789,14 +765,7 @@ fn several_equations_in_a_paragraph_join_into_one_body() {
 #[test]
 fn a_prefixed_document_reports_full_size() {
     let markup = "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:r><m:t>y</m:t></m:r></m:oMath>";
-    assert_eq!(
-        parse(markup).unwrap(),
-        Math {
-            body: variable('y'),
-            style: MathStyle::Full,
-            inline: false,
-        }
-    );
+    assert_eq!(parse(markup).unwrap(), Math::new(variable('y')));
 }
 
 #[test]

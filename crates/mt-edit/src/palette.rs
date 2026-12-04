@@ -23,6 +23,7 @@ pub enum PaletteKind {
 
 /// One entry of a palette.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PaletteItem {
     /// A character inserted with an explicit class and font.
     Symbol { ch: char, class: Class, font: Font },
@@ -70,34 +71,296 @@ impl PaletteItem {
         }
     }
 
-    /// A short human-readable description, used as the tooltip.
-    pub fn label(self) -> String {
+    /// Stable identifier for the entry.
+    ///
+    /// The identifier is written to the user's settings file under `[shortcuts]`, so it must not
+    /// follow `Debug` output: renaming an `mt-edit` or `mt-core` variant, field or field order
+    /// must leave the text alone. The outer match lists all fields and has no wildcard, so a new
+    /// variant or field fails to compile until its identifier is chosen. Once released, an
+    /// identifier only gains additions.
+    pub fn id(self) -> String {
         match self {
-            PaletteItem::Symbol { ch, .. } => ch.to_string(),
-            PaletteItem::Template(template) => template.name().to_owned(),
-            PaletteItem::Space(space) => format!("{} space", space_width(space)),
-            PaletteItem::Align => "alignment mark".to_owned(),
+            // The class comes from the character and face, so it does not enter the identifier.
+            PaletteItem::Symbol { ch, class: _, font } => {
+                format!("symbol:U+{:04X}:{}", ch as u32, font_key(font))
+            }
+            PaletteItem::Template(template) => format!("template:{}", template_key(template)),
+            PaletteItem::Space(space) => format!("space:{}", space_key(space)),
+            PaletteItem::Align => "align".to_owned(),
         }
     }
 }
 
-/// Width of a space as the tooltip spells it: an em fraction on the eighteen-unit grid, or the
-/// point width for the one space whose width is measured in points.
-fn space_width(space: Space) -> String {
-    if space == Space::OnePoint {
-        return "1 pt".to_owned();
+/// The identifier of a font face.
+fn font_key(font: Font) -> &'static str {
+    match font {
+        Font::Italic => "italic",
+        Font::Upright => "upright",
+        Font::Bold => "bold",
+        Font::BoldItalic => "bold-italic",
+        Font::SansSerif => "sans-serif",
+        Font::SansSerifBold => "sans-serif-bold",
+        Font::SansSerifItalic => "sans-serif-italic",
+        Font::SansSerifBoldItalic => "sans-serif-bold-italic",
+        Font::Monospace => "monospace",
+        Font::Script => "script",
+        Font::BoldScript => "bold-script",
+        Font::Fraktur => "fraktur",
+        Font::BoldFraktur => "bold-fraktur",
+        Font::DoubleStruck => "double-struck",
+        Font::Symbol => "symbol",
+        Font::Extra => "extra",
+        Font::Fences => "fences",
+        Font::Euclid => "euclid",
+        Font::EuclidItalic => "euclid-italic",
+        Font::EuclidBold => "euclid-bold",
+        Font::EuclidBoldItalic => "euclid-bold-italic",
+        Font::EuclidSymbol => "euclid-symbol",
+        Font::EuclidSymbolItalic => "euclid-symbol-italic",
+        Font::EuclidSymbolBold => "euclid-symbol-bold",
+        Font::EuclidSymbolBoldItalic => "euclid-symbol-bold-italic",
+        Font::EuclidExtra => "euclid-extra",
+        Font::EuclidExtraBold => "euclid-extra-bold",
+        // A face from a later version has no shortcut key of its own.
+        _ => "unknown",
     }
-    let em = space.em(12.0);
-    let sign = if em < 0.0 { "-" } else { "" };
-    format!("{sign}{:.0}/18", em.abs() * 18.0)
+}
+
+/// The identifier of a template. Templates of one family differ by parameters written after the
+/// family name, separated by dots.
+fn template_key(template: Template) -> String {
+    match template {
+        Template::Fraction => "fraction".to_owned(),
+        Template::SmallFraction => "fraction.small".to_owned(),
+        Template::DiagonalFraction => "fraction.diagonal".to_owned(),
+        Template::SmallDiagonalFraction => "fraction.diagonal.small".to_owned(),
+        Template::SlashFraction => "fraction.slash".to_owned(),
+        Template::Binomial => "binomial".to_owned(),
+        Template::SquareRoot => "root".to_owned(),
+        Template::NthRoot => "root.nth".to_owned(),
+        Template::LongDivision => "long-division".to_owned(),
+        Template::LongDivisionWithQuotient => "long-division.quotient".to_owned(),
+        Template::Superscript => "superscript".to_owned(),
+        Template::Subscript => "subscript".to_owned(),
+        Template::SubSuperscript => "subsuperscript".to_owned(),
+        Template::LeftScripts { sub, sup } => {
+            format!("left-scripts.{}", scripts_key(sub, sup))
+        }
+        Template::LimitAbove => "limit-above".to_owned(),
+        Template::LimitBelow => "limit-below".to_owned(),
+        Template::LimitBoth => "limit-both".to_owned(),
+        Template::BigOp {
+            operator,
+            limits,
+            sub,
+            sup,
+        } => format!(
+            "big-op.{}.{}",
+            big_operator_key(operator),
+            limits_key(limits, sub, sup)
+        ),
+        Template::LargeOperator { limits, sub, sup } => {
+            format!("large-operator.{}", limits_key(limits, sub, sup))
+        }
+        Template::OverBar => "over-bar".to_owned(),
+        Template::UnderBar => "under-bar".to_owned(),
+        Template::OverBrace => "over-brace".to_owned(),
+        Template::UnderBrace => "under-brace".to_owned(),
+        Template::OverArrow => "over-arrow".to_owned(),
+        Template::UnderArrow => "under-arrow".to_owned(),
+        Template::LabeledBrace(kind) => format!("labeled-brace.{}", accent_key(kind)),
+        Template::Fence(open, close) => {
+            format!("fence.{}.{}", delim_key(open), delim_key(close))
+        }
+        Template::BraKet => "bra-ket".to_owned(),
+        Template::Matrix {
+            rows,
+            cols,
+            kind,
+            delims,
+        } => {
+            let shape = format!("matrix.{}.{}x{cols}", matrix_kind_key(kind), rows);
+            match delims {
+                Some((open, close)) => {
+                    format!("{shape}.{}.{}", delim_key(open), delim_key(close))
+                }
+                None => shape,
+            }
+        }
+        Template::Accent(kind) => format!("accent.{}", accent_key(kind)),
+        Template::UnderAccent(kind) => format!("under-accent.{}", accent_key(kind)),
+        Template::LabeledArrow { arrow, over, under } => format!(
+            "labeled-arrow.{}.{}",
+            arrow_key(arrow),
+            labels_key(over, under)
+        ),
+        Template::Function(name) => format!("function.{name}"),
+        Template::Pile => "pile".to_owned(),
+    }
+}
+
+/// The identifier of a space, named after its width.
+fn space_key(space: Space) -> &'static str {
+    match space {
+        Space::Thin => "thin",
+        Space::Medium => "medium",
+        Space::Thick => "thick",
+        Space::Sixteenth => "sixteenth",
+        Space::Quad => "quad",
+        Space::DoubleQuad => "double-quad",
+        Space::ZeroWidth => "zero-width",
+        Space::OnePoint => "one-point",
+        Space::NegativeThin => "negative-thin",
+        Space::NegativeMedium => "negative-medium",
+        Space::NegativeThick => "negative-thick",
+        _ => "unknown",
+    }
+}
+
+/// The identifier of a large operator.
+fn big_operator_key(operator: BigOperator) -> &'static str {
+    match operator {
+        BigOperator::Sum => "sum",
+        BigOperator::Product => "product",
+        BigOperator::Coproduct => "coproduct",
+        BigOperator::Intersection => "intersection",
+        BigOperator::Union => "union",
+        BigOperator::Integral => "integral",
+        BigOperator::DoubleIntegral => "double-integral",
+        BigOperator::TripleIntegral => "triple-integral",
+        BigOperator::ContourIntegral => "contour-integral",
+        BigOperator::AreaIntegral => "area-integral",
+        BigOperator::VolumeIntegral => "volume-integral",
+        BigOperator::CounterClockwiseLoop => "counterclockwise-loop",
+        BigOperator::ClockwiseLoop => "clockwise-loop",
+    }
+}
+
+/// The identifier of a delimiter. A custom character is written as its code point, not as the
+/// character's `Debug` escape.
+fn delim_key(delim: Delim) -> String {
+    let key = match delim {
+        Delim::Paren => "paren",
+        Delim::Bracket => "bracket",
+        Delim::Brace => "brace",
+        Delim::Abs => "abs",
+        Delim::Norm => "norm",
+        Delim::Angle => "angle",
+        Delim::Floor => "floor",
+        Delim::Ceil => "ceil",
+        Delim::None => "none",
+        Delim::Custom(ch) => return format!("custom-U+{:04X}", ch as u32),
+        Delim::Arrow => "arrow",
+        Delim::DoubleBar => "double-bar",
+        _ => "unknown",
+    };
+    key.to_owned()
+}
+
+/// The identifier of a table kind.
+fn matrix_kind_key(kind: MatrixKind) -> &'static str {
+    match kind {
+        MatrixKind::Matrix => "matrix",
+        MatrixKind::Cases => "cases",
+        MatrixKind::Aligned => "aligned",
+        MatrixKind::Array => "array",
+        MatrixKind::Pile => "pile",
+        MatrixKind::LongDivision => "long-division",
+        _ => "unknown",
+    }
+}
+
+/// The identifier of an accent shape.
+fn accent_key(kind: AccentKind) -> &'static str {
+    match kind {
+        AccentKind::Hat => "hat",
+        AccentKind::WideHat => "wide-hat",
+        AccentKind::Tilde => "tilde",
+        AccentKind::WideTilde => "wide-tilde",
+        AccentKind::Bar => "bar",
+        AccentKind::Vector => "vector",
+        AccentKind::Dot => "dot",
+        AccentKind::DoubleDot => "double-dot",
+        AccentKind::TripleDot => "triple-dot",
+        AccentKind::QuadDot => "quad-dot",
+        AccentKind::Breve => "breve",
+        AccentKind::Check => "check",
+        AccentKind::Acute => "acute",
+        AccentKind::Grave => "grave",
+        AccentKind::Circle => "circle",
+        AccentKind::OverBrace => "over-brace",
+        AccentKind::UnderBrace => "under-brace",
+        AccentKind::OverBracket => "over-bracket",
+        AccentKind::UnderBracket => "under-bracket",
+        AccentKind::OverParen => "over-paren",
+        AccentKind::UnderParen => "under-paren",
+        AccentKind::ArrowRight => "arrow-right",
+        AccentKind::ArrowLeft => "arrow-left",
+        AccentKind::HarpoonRight => "harpoon-right",
+        AccentKind::HarpoonLeft => "harpoon-left",
+        AccentKind::DoubleArrow => "double-arrow",
+        AccentKind::Line => "line",
+        AccentKind::Strike => "strike",
+        AccentKind::StrikeUp => "strike-up",
+        AccentKind::StrikeDown => "strike-down",
+        AccentKind::CrossStrike => "cross-strike",
+        AccentKind::Arc => "arc",
+        AccentKind::JointStatus => "joint-status",
+        _ => "unknown",
+    }
+}
+
+/// The identifier of a labeled arrow shape.
+fn arrow_key(arrow: ArrowKind) -> &'static str {
+    match arrow {
+        ArrowKind::Right => "right",
+        ArrowKind::Left => "left",
+        ArrowKind::DoubleHeaded => "double-headed",
+        ArrowKind::Double => "double",
+        ArrowKind::LargeOverSmall => "large-over-small",
+        ArrowKind::SmallOverLarge => "small-over-large",
+        ArrowKind::Harpoons => "harpoons",
+        ArrowKind::LargeOverSmallHarpoons => "large-over-small-harpoons",
+        ArrowKind::SmallOverLargeHarpoons => "small-over-large-harpoons",
+        _ => "unknown",
+    }
+}
+
+/// Which of the sub- and superscript slots a template has.
+fn scripts_key(sub: bool, sup: bool) -> &'static str {
+    match (sub, sup) {
+        (true, true) => "sub-sup",
+        (true, false) => "sub",
+        (false, true) => "sup",
+        (false, false) => "none",
+    }
+}
+
+/// Where a large operator's limits sit and which of them it has.
+fn limits_key(limits: bool, sub: bool, sup: bool) -> String {
+    if !sub && !sup {
+        return "none".to_owned();
+    }
+    let place = if limits { "limits" } else { "scripts" };
+    format!("{place}-{}", scripts_key(sub, sup))
+}
+
+/// Which label slots a labeled arrow has.
+fn labels_key(over: bool, under: bool) -> &'static str {
+    match (over, under) {
+        (true, true) => "over-under",
+        (true, false) => "over",
+        (false, true) => "under",
+        (false, false) => "none",
+    }
 }
 
 /// A named group of palette entries laid out in columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
-    pub name: &'static str,
-    /// Compact label for the palette bar's button; `name` stays in the tooltip.
-    pub short: &'static str,
+    /// Stable identifier for the panel. Display text lives in the application's language table;
+    /// the library only carries this key.
+    pub id: &'static str,
     /// Row of the toolbar the palette belongs on. Only the toolbar palettes are split into the
     /// two rows; the category palettes always draw as one bar.
     pub kind: PaletteKind,
@@ -153,8 +416,7 @@ const fn matrix(
 static PALETTES: [Palette; 19] = [
     // 1. relations (manual 8.5.7.2)
     Palette {
-        name: "关系符",
-        short: "关系符",
+        id: "relations",
         kind: PaletteKind::Symbols,
         columns: &[
             &[
@@ -185,8 +447,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 2. spaces and ellipses (manual 8.5.7.3)
     Palette {
-        name: "间距与省略号",
-        short: "间距",
+        id: "spaces",
         kind: PaletteKind::Symbols,
         columns: &[
             &[
@@ -208,8 +469,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 3. embellishments (manual 8.5.7.4)
     Palette {
-        name: "装饰符",
-        short: "装饰符",
+        id: "embellishments",
         kind: PaletteKind::Symbols,
         columns: &[
             &[
@@ -263,8 +523,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 4. operators (manual 8.5.7.5)
     Palette {
-        name: "运算符",
-        short: "运算符",
+        id: "operators",
         kind: PaletteKind::Symbols,
         columns: &[
             &[
@@ -293,8 +552,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 5. arrows (manual 8.5.7.6)
     Palette {
-        name: "箭头",
-        short: "箭头",
+        id: "arrows",
         kind: PaletteKind::Symbols,
         columns: &[
             &[
@@ -337,8 +595,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 6. logic (manual 8.5.7.7)
     Palette {
-        name: "逻辑符",
-        short: "逻辑",
+        id: "logic",
         kind: PaletteKind::Symbols,
         columns: &[
             &[
@@ -357,8 +614,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 7. set theory (manual 8.5.7.8)
     Palette {
-        name: "集合论",
-        short: "集合论",
+        id: "set-theory",
         kind: PaletteKind::Symbols,
         columns: &[
             &[
@@ -381,8 +637,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 8. miscellaneous (manual 8.5.7.9)
     Palette {
-        name: "杂项",
-        short: "杂项",
+        id: "miscellaneous",
         kind: PaletteKind::Symbols,
         columns: &[
             &[
@@ -436,8 +691,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 9. lowercase Greek (manual 8.5.7.10)
     Palette {
-        name: "小写希腊",
-        short: "小写希腊",
+        id: "greek-lowercase",
         kind: PaletteKind::Symbols,
         columns: &[
             &[
@@ -482,8 +736,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 10. uppercase Greek (manual 8.5.7.11)
     Palette {
-        name: "大写希腊",
-        short: "大写希腊",
+        id: "greek-uppercase",
         kind: PaletteKind::Symbols,
         columns: &[
             &[
@@ -523,8 +776,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 11. fences (manual 8.5.8.2)
     Palette {
-        name: "括号",
-        short: "括号",
+        id: "fences",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -582,8 +834,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 12. fractions and radicals (manual 8.5.8.3)
     Palette {
-        name: "分式与根式",
-        short: "分式",
+        id: "fractions",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -605,8 +856,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 13. subscripts and superscripts (manual 8.5.8.4)
     Palette {
-        name: "上下标",
-        short: "上下标",
+        id: "scripts",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -638,8 +888,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 14. summation (manual 8.5.8.5)
     Palette {
-        name: "求和",
-        short: "求和",
+        id: "summation",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -655,8 +904,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 15. integrals (manual 8.5.8.6)
     Palette {
-        name: "积分",
-        short: "积分",
+        id: "integrals",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -705,8 +953,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 16. underbars and overbars (manual 8.5.8.7)
     Palette {
-        name: "上下划线",
-        short: "上下划线",
+        id: "bars",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -741,8 +988,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 17. labeled arrows (manual 8.5.8.8)
     Palette {
-        name: "带标签箭头",
-        short: "标签箭头",
+        id: "labeled-arrows",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -794,8 +1040,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 18. products and set theory (manual 8.5.8.9)
     Palette {
-        name: "乘积与集合论",
-        short: "乘积集合",
+        id: "products",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -830,8 +1075,7 @@ static PALETTES: [Palette; 19] = [
     },
     // 19. matrices (manual 8.5.8.10)
     Palette {
-        name: "矩阵模板",
-        short: "矩阵模板",
+        id: "matrices",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -870,8 +1114,7 @@ pub fn category_palettes() -> &'static [Palette] {
 static CATEGORY_PALETTES: [Palette; 7] = [
     // Algebra: roots, powers and the rearrangements that go with them.
     Palette {
-        name: "代数",
-        short: "代数",
+        id: "category:algebra",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -896,8 +1139,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     },
     // Derivatives: the d, the partial, the primes, and the operators they sit next to.
     Palette {
-        name: "导数",
-        short: "导数",
+        id: "category:derivatives",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -921,8 +1163,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     },
     // Statistics: the large operators and the marks distributions are written with.
     Palette {
-        name: "统计",
-        short: "统计",
+        id: "category:statistics",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -948,8 +1189,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     },
     // Matrices: the usual shapes, plus the determinant and piecewise forms.
     Palette {
-        name: "矩阵",
-        short: "矩阵",
+        id: "category:matrices",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -1010,8 +1250,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     },
     // Sets: membership, containment and the operations between sets.
     Palette {
-        name: "集合",
-        short: "集合",
+        id: "category:sets",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -1037,8 +1276,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     },
     // Trigonometry: the function names and the angles they take.
     Palette {
-        name: "三角",
-        short: "三角",
+        id: "category:trigonometry",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -1075,8 +1313,7 @@ static CATEGORY_PALETTES: [Palette; 7] = [
     },
     // Geometry: relations between figures and the marks drawn on them.
     Palette {
-        name: "几何",
-        short: "几何",
+        id: "category:geometry",
         kind: PaletteKind::Templates,
         columns: &[
             &[
@@ -1119,8 +1356,13 @@ mod tests {
     use crate::Editor;
     use mt_core::{Node, Path};
 
-    /// The panels whose Greek letters are drawn as variables.
-    const GREEK_PANELS: [&str; 4] = ["小写希腊", "大写希腊", "统计", "三角"];
+    /// The IDs of the panels whose Greek letters are drawn as variables.
+    const GREEK_PANELS: [&str; 4] = [
+        "greek-lowercase",
+        "greek-uppercase",
+        "category:statistics",
+        "category:trigonometry",
+    ];
 
     /// Whether `ch` is one of the Greek letters the panels offer.
     fn is_greek_letter(ch: char) -> bool {
@@ -1131,7 +1373,7 @@ mod tests {
     fn palette_greek_letters_insert_the_node_typing_inserts() {
         // 四个面板的希腊字母条目以键入结果为参考：同一个字符，同一个节点。
         // ∂、∇ 等符号条目与导数面板的 ∆ 是正体符号，不在这份修复的范围里。
-        let in_scope = |palette: &Palette| GREEK_PANELS.contains(&palette.name);
+        let in_scope = |palette: &Palette| GREEK_PANELS.contains(&palette.id);
         let mut grid = Editor::new();
         let mut typed = Editor::new();
         let mut checked = 0;
@@ -1173,7 +1415,7 @@ mod tests {
                     let PaletteItem::Symbol { ch, font, .. } = item else {
                         continue;
                     };
-                    assert_ne!(*font, Font::Symbol, "{} 的 {ch} 仍走符号面", palette.name);
+                    assert_ne!(*font, Font::Symbol, "{} 的 {ch} 仍走符号面", palette.id);
                     if matches!(*ch, '\u{2202}' | '\u{2207}' | '\u{0394}') && *font == Font::Upright
                     {
                         upright_marks += 1;
@@ -1185,33 +1427,39 @@ mod tests {
     }
 
     #[test]
-    fn every_palette_has_a_distinct_short_label() {
-        let mut shorts: Vec<&str> = palettes()
+    fn every_palette_has_a_distinct_id() {
+        let mut ids: Vec<&str> = palettes()
             .iter()
             .chain(category_palettes().iter())
-            .map(|palette| palette.short)
+            .map(|palette| palette.id)
             .collect();
-        let count = shorts.len();
-        shorts.sort_unstable();
-        shorts.dedup();
-        assert_eq!(shorts.len(), count, "短标签互不相同");
-        assert!(shorts.iter().all(|short| !short.is_empty()), "短标签非空");
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "面板 ID 互不相同");
+        assert!(ids.iter().all(|id| !id.is_empty()), "面板 ID 非空");
     }
 
     #[test]
     fn category_palettes_are_the_seven_categories() {
-        let names: Vec<&str> = category_palettes().iter().map(|p| p.name).collect();
+        let ids: Vec<&str> = category_palettes().iter().map(|p| p.id).collect();
         assert_eq!(
-            names,
-            ["代数", "导数", "统计", "矩阵", "集合", "三角", "几何"]
+            ids,
+            [
+                "category:algebra",
+                "category:derivatives",
+                "category:statistics",
+                "category:matrices",
+                "category:sets",
+                "category:trigonometry",
+                "category:geometry",
+            ]
         );
         for palette in category_palettes() {
             assert!(
-                !palettes()
-                    .iter()
-                    .any(|constant| constant.name == palette.name),
-                "{} 与面板按钮行重名",
-                palette.name
+                !palettes().iter().any(|constant| constant.id == palette.id),
+                "{} 与工具条面板 ID 重复",
+                palette.id
             );
         }
     }
@@ -1219,9 +1467,9 @@ mod tests {
     #[test]
     fn every_category_is_populated_and_builds_its_templates() {
         for palette in category_palettes() {
-            assert!(!palette.columns.is_empty(), "{} 没有列", palette.name);
+            assert!(!palette.columns.is_empty(), "{} 没有列", palette.id);
             for column in palette.columns {
-                assert!(!column.is_empty(), "{} 有空列", palette.name);
+                assert!(!column.is_empty(), "{} 有空列", palette.id);
             }
             for column in palette.columns {
                 for item in *column {
@@ -1232,20 +1480,20 @@ mod tests {
                     assert!(
                         node.slot_count() > 0,
                         "{} 的模板 {} 建出空节点",
-                        palette.name,
+                        palette.id,
                         template.name()
                     );
                     assert!(
                         !entry.is_empty(),
                         "{} 的模板 {} 没有入口槽位",
-                        palette.name,
+                        palette.id,
                         template.name()
                     );
                     for slot in &entry {
                         assert!(
                             *slot < node.slot_count(),
                             "{} 的模板 {} 入口槽位越界",
-                            palette.name,
+                            palette.id,
                             template.name()
                         );
                     }
@@ -1259,38 +1507,38 @@ mod tests {
         let palettes = palettes();
         assert_eq!(palettes.len(), 19);
         for palette in palettes {
-            assert!(!palette.name.is_empty());
+            assert!(!palette.id.is_empty());
             assert!(
                 palette.columns.len() >= 2,
                 "{} has too few columns",
-                palette.name
+                palette.id
             );
             for column in palette.columns {
-                assert!(!column.is_empty(), "{} has an empty column", palette.name);
+                assert!(!column.is_empty(), "{} has an empty column", palette.id);
             }
         }
     }
 
     #[test]
     fn the_symbol_palettes_are_the_ten_manual_panels() {
-        let names: Vec<&str> = palettes()
+        let ids: Vec<&str> = palettes()
             .iter()
             .filter(|palette| palette.kind == PaletteKind::Symbols)
-            .map(|palette| palette.name)
+            .map(|palette| palette.id)
             .collect();
         assert_eq!(
-            names,
+            ids,
             [
-                "关系符",
-                "间距与省略号",
-                "装饰符",
-                "运算符",
-                "箭头",
-                "逻辑符",
-                "集合论",
-                "杂项",
-                "小写希腊",
-                "大写希腊",
+                "relations",
+                "spaces",
+                "embellishments",
+                "operators",
+                "arrows",
+                "logic",
+                "set-theory",
+                "miscellaneous",
+                "greek-lowercase",
+                "greek-uppercase",
             ]
         );
     }
@@ -1311,7 +1559,7 @@ mod tests {
     #[test]
     fn the_spacing_palette_holds_the_special_entries() {
         let spacing = &palettes()[1];
-        assert_eq!(spacing.name, "间距与省略号");
+        assert_eq!(spacing.id, "spaces");
         let items: Vec<PaletteItem> = spacing
             .columns
             .iter()
@@ -1338,7 +1586,7 @@ mod tests {
     #[test]
     fn the_embellishment_palette_holds_the_marks_of_each_group() {
         let embellishments = &palettes()[2];
-        assert_eq!(embellishments.name, "装饰符");
+        assert_eq!(embellishments.id, "embellishments");
         assert_eq!(embellishments.kind, PaletteKind::Symbols);
         let items: Vec<PaletteItem> = embellishments
             .columns
@@ -1379,30 +1627,30 @@ mod tests {
                     .iter()
                     .any(|item| matches!(item, PaletteItem::Template(_)))),
                 "{} 声明为模板面板却没有模板条目",
-                palette.name
+                palette.id
             );
         }
     }
 
     #[test]
     fn the_template_palettes_are_the_nine_manual_panels() {
-        let names: Vec<&str> = palettes()
+        let ids: Vec<&str> = palettes()
             .iter()
             .filter(|palette| palette.kind == PaletteKind::Templates)
-            .map(|palette| palette.name)
+            .map(|palette| palette.id)
             .collect();
         assert_eq!(
-            names,
+            ids,
             [
-                "括号",
-                "分式与根式",
-                "上下标",
-                "求和",
-                "积分",
-                "上下划线",
-                "带标签箭头",
-                "乘积与集合论",
-                "矩阵模板",
+                "fences",
+                "fractions",
+                "scripts",
+                "summation",
+                "integrals",
+                "bars",
+                "labeled-arrows",
+                "products",
+                "matrices",
             ]
         );
     }
@@ -1435,7 +1683,7 @@ mod tests {
                 assert!(
                     !items[index + 1..].contains(item),
                     "{} repeats {item:?}",
-                    palette.name
+                    palette.id
                 );
             }
         }
@@ -1445,7 +1693,7 @@ mod tests {
     fn the_integral_palette_covers_each_sign_and_limit_arrangement() {
         let integrals = palettes()
             .iter()
-            .find(|palette| palette.name == "积分")
+            .find(|palette| palette.id == "integrals")
             .expect("the integral panel exists");
         let items: Vec<PaletteItem> = integrals
             .columns
@@ -1513,7 +1761,7 @@ mod tests {
                         *class,
                         class_of_char(*ch),
                         "{} 的 {ch} 类别与 faces 不一致",
-                        palette.name
+                        palette.id
                     );
                 }
             }
@@ -1559,14 +1807,166 @@ mod tests {
         assert!(!uppercase.contains(&PaletteItem::variable('\u{03B1}')));
     }
 
+    /// Panel IDs key the application's language table, so they must not change once released.
     #[test]
-    fn palette_labels_are_non_empty() {
-        for palette in palettes() {
-            for column in palette.columns {
-                for item in *column {
-                    assert!(!item.label().is_empty());
-                }
-            }
+    fn the_palette_ids_are_fixed_text() {
+        let toolbar: Vec<&str> = palettes().iter().map(|palette| palette.id).collect();
+        assert_eq!(
+            toolbar,
+            [
+                "relations",
+                "spaces",
+                "embellishments",
+                "operators",
+                "arrows",
+                "logic",
+                "set-theory",
+                "miscellaneous",
+                "greek-lowercase",
+                "greek-uppercase",
+                "fences",
+                "fractions",
+                "scripts",
+                "summation",
+                "integrals",
+                "bars",
+                "labeled-arrows",
+                "products",
+                "matrices",
+            ]
+        );
+        let categories: Vec<&str> = category_palettes()
+            .iter()
+            .map(|palette| palette.id)
+            .collect();
+        assert_eq!(
+            categories,
+            [
+                "category:algebra",
+                "category:derivatives",
+                "category:statistics",
+                "category:matrices",
+                "category:sets",
+                "category:trigonometry",
+                "category:geometry",
+            ]
+        );
+    }
+
+    /// IDs written to the user's settings.txt must not change once released.
+    #[test]
+    fn the_item_ids_are_fixed_text() {
+        for (item, id) in [
+            (PaletteItem::symbol('\u{2264}'), "symbol:U+2264:upright"),
+            (PaletteItem::variable('\u{3B1}'), "symbol:U+03B1:italic"),
+            (
+                PaletteItem::letter('\u{212D}', Font::Fraktur),
+                "symbol:U+212D:fraktur",
+            ),
+            (
+                PaletteItem::Template(Template::Fraction),
+                "template:fraction",
+            ),
+            (
+                PaletteItem::Template(Template::BigOp {
+                    operator: BigOperator::Sum,
+                    limits: true,
+                    sub: true,
+                    sup: true,
+                }),
+                "template:big-op.sum.limits-sub-sup",
+            ),
+            (
+                PaletteItem::Template(Template::LargeOperator {
+                    limits: false,
+                    sub: false,
+                    sup: true,
+                }),
+                "template:large-operator.scripts-sup",
+            ),
+            (
+                PaletteItem::Template(Template::LeftScripts {
+                    sub: true,
+                    sup: false,
+                }),
+                "template:left-scripts.sub",
+            ),
+            (
+                PaletteItem::Template(Template::Matrix {
+                    rows: 3,
+                    cols: 3,
+                    kind: MatrixKind::Matrix,
+                    delims: Some((Delim::Bracket, Delim::Bracket)),
+                }),
+                "template:matrix.matrix.3x3.bracket.bracket",
+            ),
+            (
+                PaletteItem::Template(Template::Matrix {
+                    rows: 2,
+                    cols: 1,
+                    kind: MatrixKind::Cases,
+                    delims: None,
+                }),
+                "template:matrix.cases.2x1",
+            ),
+            (
+                PaletteItem::Template(Template::Fence(Delim::Paren, Delim::Paren)),
+                "template:fence.paren.paren",
+            ),
+            (
+                PaletteItem::Template(Template::Fence(
+                    Delim::Custom('\u{27E6}'),
+                    Delim::Custom('\u{27E7}'),
+                )),
+                "template:fence.custom-U+27E6.custom-U+27E7",
+            ),
+            (
+                PaletteItem::Template(Template::Accent(AccentKind::Dot)),
+                "template:accent.dot",
+            ),
+            (
+                PaletteItem::Template(Template::UnderAccent(AccentKind::Dot)),
+                "template:under-accent.dot",
+            ),
+            (
+                PaletteItem::Template(Template::LabeledArrow {
+                    arrow: ArrowKind::LargeOverSmall,
+                    over: true,
+                    under: false,
+                }),
+                "template:labeled-arrow.large-over-small.over",
+            ),
+            (
+                PaletteItem::Template(Template::LabeledBrace(AccentKind::OverBrace)),
+                "template:labeled-brace.over-brace",
+            ),
+            (
+                PaletteItem::Template(Template::Function("sin")),
+                "template:function.sin",
+            ),
+            (PaletteItem::Space(Space::Thin), "space:thin"),
+            (PaletteItem::Space(Space::Medium), "space:medium"),
+            (PaletteItem::Space(Space::Thick), "space:thick"),
+            (PaletteItem::Space(Space::Sixteenth), "space:sixteenth"),
+            (PaletteItem::Space(Space::Quad), "space:quad"),
+            (PaletteItem::Space(Space::DoubleQuad), "space:double-quad"),
+            (PaletteItem::Space(Space::ZeroWidth), "space:zero-width"),
+            (PaletteItem::Space(Space::OnePoint), "space:one-point"),
+            (
+                PaletteItem::Space(Space::NegativeThin),
+                "space:negative-thin",
+            ),
+            (
+                PaletteItem::Space(Space::NegativeMedium),
+                "space:negative-medium",
+            ),
+            (
+                PaletteItem::Space(Space::NegativeThick),
+                "space:negative-thick",
+            ),
+            (PaletteItem::Align, "align"),
+        ] {
+            assert_eq!(item.id(), id, "{item:?}");
         }
     }
 
@@ -1582,23 +1982,13 @@ mod tests {
     }
 
     #[test]
-    fn spacing_entries_label_their_width() {
-        let label = PaletteItem::Space(Space::NegativeThin).label();
-        assert_eq!(label, "-3/18 space");
-        assert_eq!(PaletteItem::Space(Space::Quad).label(), "18/18 space");
-        assert_eq!(PaletteItem::Space(Space::ZeroWidth).label(), "0/18 space");
-        assert_eq!(PaletteItem::Space(Space::OnePoint).label(), "1 pt space");
-        assert_eq!(PaletteItem::Align.label(), "alignment mark");
-    }
-
-    #[test]
     fn the_misc_panel_inserts_styled_letters_as_letters_with_a_face() {
         // MathType saves ℝ and its siblings as letterlike characters in the extra face. The
         // tree keeps the plain letter plus the face, so the panel entries insert that pair,
         // the same one the MTEF reader produces from a saved equation.
         let misc = palettes()
             .iter()
-            .find(|palette| palette.name == "杂项")
+            .find(|palette| palette.id == "miscellaneous")
             .expect("the misc panel");
         let items: Vec<PaletteItem> = misc
             .columns

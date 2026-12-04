@@ -6,6 +6,8 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 
 ## [Unreleased]
 
+1.1.0 是 crates.io 上第一个 1.x 版本。1.0.0 只发布过 GitHub Release 与标签，从未发布到 crates.io。14 个库 crate 的公开 API 在这一版收口，并从 1.1.0 起冻结。
+
 ### 编辑器
 
 - 状态栏只保留消息区，样式、字号与颜色入口统一到顶部菜单，消息与悬停描述获得整行宽度（#111）
@@ -34,6 +36,19 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 
 - LibreOffice、WPS、Word 加载项改为读取发现文件里的端口与令牌，所有请求带 `Authorization`，收到 401 时重读发现文件并重试一次。读不到发现文件时仍回退 8760 旧协议。WPS 在文件级命令前登记当前文档，临时副本放到桥暂存目录（#129）
 - WPS 的 Windows 登录自启动项与 Linux systemd 用户单元改用 `--serve 0`。安装脚本把发现文件目录写进 `main.js`。卸载脚本清理 `bridge.json`（#129）
+
+### 公开 API
+
+- 会增长的公开枚举与公开字段结构加 `#[non_exhaustive]`，需要构造的类型补构造器与 `with_` 方法，下游的穷举匹配与结构体字面量要跟着改（#131）
+- 四个转换器的写出函数返回 `mt_core::Written<T>`，写出时按字段与路径记录目标格式未携带的信息（#131）
+- `mt_mtef::Report` 改用 `mt_core::Report`，`lost` 计数改为损失列表，新增 `losses` 字段与 `lost()` 方法（#131）
+- `Palette` 与 `PaletteItem` 的显示名移出 `mt-edit`，改用稳定 ID，界面文本由应用侧语言表提供（#131）
+- 转换器的错误类型加 `#[non_exhaustive]` 并实现 `mt_core::ConvertError`，可按类别与输入位置归类（#131）
+- 新增 `cargo-semver-checks` 门禁，基线取 crates.io 上最近发布的 0.9.0（#131）
+
+### 文档
+
+- 新增从 0.9 到 1.1 的迁移指南与四格式能力表，列出破坏性变更、逐 crate 写法与各属性在 MTEF、LaTeX、MathML、OMML 之间的往返情况，见 `docs/migrations/v0.9-to-1.1.md`（#131）
 
 ## v1.0.0
 

@@ -104,6 +104,8 @@ pub struct Output {
     pub html: String,
     /// The media files, empty when [`Options::embed`] is set.
     pub media: Vec<MediaFile>,
+    /// What the formula writers could not carry into the page, in the order they were met.
+    pub losses: Vec<mt_core::Loss>,
 }
 
 /// Exports one document.
@@ -128,16 +130,18 @@ pub fn export(doc: &Document, options: &Options) -> Output {
     Output {
         html,
         media: exporter.media,
+        losses: exporter.losses,
     }
 }
 
 /// Exports one document as a directory: `index.html` plus `media/` below `directory`, which is
-/// created when it does not exist. Returns the path of the page.
+/// created when it does not exist. Returns the path of the page and the losses the formula
+/// writers reported.
 pub fn export_files(
     doc: &Document,
     options: &Options,
     directory: &std::path::Path,
-) -> Result<std::path::PathBuf, String> {
+) -> Result<(std::path::PathBuf, Vec<mt_core::Loss>), String> {
     let output = export(doc, options);
     std::fs::create_dir_all(directory)
         .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
@@ -153,7 +157,7 @@ pub fn export_files(
     let page = directory.join("index.html");
     std::fs::write(&page, &output.html)
         .map_err(|error| format!("cannot write {}: {error}", page.display()))?;
-    Ok(page)
+    Ok((page, output.losses))
 }
 
 // ------------------------------------------------------------------ the walk
@@ -174,6 +178,8 @@ struct Exporter<'a> {
     equation_count: usize,
     /// The first heading's text, the page title when the caller gives none.
     inferred_title: Option<String>,
+    /// What the formula writers could not carry, in the order they were met.
+    losses: Vec<mt_core::Loss>,
 }
 
 impl<'a> Exporter<'a> {
@@ -191,6 +197,7 @@ impl<'a> Exporter<'a> {
             media: Vec::new(),
             equation_count: 0,
             inferred_title: None,
+            losses: Vec::new(),
         }
     }
 
@@ -363,9 +370,15 @@ impl<'a> Exporter<'a> {
             return String::new();
         };
         match self.options.math {
-            MathMode::MathMl => inline_mathml(math, display),
+            MathMode::MathMl => {
+                let written = inline_mathml(math, display);
+                self.losses.extend(written.report.losses);
+                written.value
+            }
             MathMode::Image => {
-                let alt = mt_tex::to_latex(math);
+                // The picture carries the formula; the LaTeX is only the image's alt text, so
+                // what the LaTeX writer leaves out does not change the page.
+                let alt = mt_tex::to_latex(math).value;
                 let src = self.equation_picture(math);
                 if src.is_empty() {
                     return String::new();
@@ -437,10 +450,7 @@ impl<'a> Exporter<'a> {
         let metrics = FaceMetrics::load();
         let style = LayoutStyle::display(18.0);
         let tree: LayoutBox = layout(math, &metrics, &style);
-        let options = RenderOptions {
-            scale: 3.0,
-            ..Default::default()
-        };
+        let options = RenderOptions::default().with_scale(3.0);
         let Ok(bytes) = render_png(&tree, &style, metrics.faces(), &options) else {
             return String::new();
         };
@@ -484,16 +494,19 @@ fn styled_text(text: &str, style: &RunStyle) -> String {
 /// The MathML of a tree, with the `m:` prefix removed — HTML5 MathML is unprefixed, and a
 /// prefixed `m:math` element does not render as math in a browser — and the display attribute
 /// set to the form the item had in the document.
-fn inline_mathml(math: &Math, display: bool) -> String {
-    let written = write_mathml(math)
+fn inline_mathml(math: &Math, display: bool) -> mt_core::Written<String> {
+    let mut written = write_mathml(math);
+    written.value = written
+        .value
         .replace("<m:", "<")
         .replace("</m:", "</")
         .replace(" xmlns:m=\"http://www.w3.org/1998/Math/MathML\"", "");
-    if display {
-        written
-    } else {
-        written.replacen("display=\"block\"", "display=\"inline\"", 1)
+    if !display {
+        written.value = written
+            .value
+            .replacen("display=\"block\"", "display=\"inline\"", 1);
     }
+    written
 }
 
 /// The visible text of an unrecognised item: the characters of the `w:t` elements in its bytes.
@@ -725,11 +738,11 @@ mod tests {
     #[test]
     fn mathml_loses_its_prefix_and_honours_the_form() {
         let math = mt_tex::parse("x^2").unwrap();
-        let inline = inline_mathml(&math, false);
+        let inline = inline_mathml(&math, false).value;
         assert!(inline.starts_with("<math"), "{inline}");
         assert!(inline.contains("display=\"inline\""), "{inline}");
         assert!(!inline.contains("m:"), "{inline}");
-        let display = inline_mathml(&math, true);
+        let display = inline_mathml(&math, true).value;
         assert!(display.contains("display=\"block\""), "{display}");
     }
 

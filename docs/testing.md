@@ -14,6 +14,20 @@ cargo test --workspace --no-fail-fast
 cargo test -p mt-core
 ```
 
+## 公开 API 检查
+
+`semver` 作业用 `cargo-semver-checks` 检查 14 个库 crate 的公开 API，按各 crate 在 crates.io 上的最近发布版本比对。1.1.0 发布前这个版本是 0.9.0；1.0.0 只发布过 GitHub Release 与标签，从未进入 crates.io，不能作为注册表基线。本地运行同一项检查：
+
+```bash
+cargo install cargo-semver-checks --locked
+cargo semver-checks --baseline-version 0.9.0 \
+  -p mt-core -p mt-tex -p mt-mtef -p mt-omml -p mt-docx -p mt-layout \
+  -p mt-mathml -p mt-render -p mt-style-preset -p mt-batch -p mt-numbering \
+  -p mt-docx-layout -p mt-edit -p mt-html
+```
+
+从 1.1.0 起公开 API 冻结，后续版本只允许可加性变化。接口的破坏性改动进 2.0.0，同时把基线改到当时 crates.io 上的最近版本。规则与迁移说明见 `docs/adr/0014-public-api-freeze-at-1.1.md` 与 `docs/migrations/v0.9-to-1.1.md`。
+
 ## 外部依赖
 
 测试包含与 LibreOffice 的交叉验证：`mt-docx`、`mt-html` 把生成的文档交给 `soffice` 打开并回读，`mt-render` 的 EMF 输出同样用它校验。跑完整测试需要 `soffice`，Debian 与 Ubuntu 上装 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`。

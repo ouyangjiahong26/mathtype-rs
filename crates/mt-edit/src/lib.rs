@@ -64,6 +64,7 @@ impl Cursor {
 
 /// A template the palette can insert.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Template {
     /// Stacked fraction with a rule.
     Fraction,
@@ -188,7 +189,8 @@ impl BigOperator {
         }
     }
 
-    /// The name used in menus and tooltips.
+    /// Stable command key used by diagnostics and the palette sheet. The application's language
+    /// table supplies the text users see.
     pub fn name(self) -> &'static str {
         match self {
             BigOperator::Sum => "summation",
@@ -345,7 +347,8 @@ impl Template {
         }
     }
 
-    /// Command name used in menus and tests.
+    /// Stable command key used by diagnostics and the palette sheet. The application's language
+    /// table supplies the text users see.
     pub fn name(self) -> &'static str {
         match self {
             Template::Fraction => "fraction",
@@ -863,11 +866,11 @@ impl Editor {
         let Some(Node::Row(row)) = self.math.node_at(&path) else {
             return None;
         };
-        Some(Math {
-            body: Node::row(row[start..end].to_vec()),
-            style: self.math.style,
-            inline: self.math.inline,
-        })
+        Some(
+            Math::new(Node::row(row[start..end].to_vec()))
+                .with_style(self.math.style)
+                .with_inline(self.math.inline),
+        )
     }
 
     /// Delete the selected items, reporting whether anything was removed.
@@ -983,12 +986,7 @@ impl Editor {
 
     /// Insert a character with an explicit class and font, as palette symbols do.
     pub fn insert_symbol(&mut self, ch: char, class: Class, font: Font) {
-        self.insert_node(Node::Char(Char {
-            ch,
-            class,
-            font,
-            style_ref: None,
-        }));
+        self.insert_node(Node::Char(Char::new(ch, class, font)));
     }
 
     /// Insert literal upright text, e.g. a function name.
@@ -1013,14 +1011,14 @@ impl Editor {
     /// Insert a node at the caret and move past it.
     pub fn insert_node(&mut self, node: Node) {
         let node = if self.typing_style.is_some() || self.typing_size.is_some() {
-            Node::Styled(Box::new(Styled {
-                nudge: None,
-                size: self.typing_size,
-                body: node,
-                style: self.typing_style,
-                font: None,
-                class: None,
-            }))
+            let mut styled = Styled::new(node);
+            if let Some(style) = self.typing_style {
+                styled = styled.with_style(style);
+            }
+            if let Some(size) = self.typing_size {
+                styled = styled.with_size(size);
+            }
+            Node::Styled(Box::new(styled))
         } else {
             node
         };
@@ -1759,6 +1757,9 @@ impl Editor {
             // Without a recorded class the offset is measured from the size the material's
             // position gives it, so a character in a script moves from the script size.
             None => Size::Delta(delta),
+            // A size this version does not know cannot be measured against, so the command is
+            // refused rather than replacing it with a size of a different kind.
+            Some(_) => return,
         });
         let Some(selection) = self.reduced_selection() else {
             return;
@@ -2239,6 +2240,9 @@ impl Editor {
             FenceAlign::Axis => FenceAlign::Contents,
             FenceAlign::Contents => FenceAlign::Centered,
             FenceAlign::Centered => FenceAlign::Axis,
+            // The cycle is defined for the alignments this version knows. An alignment from a
+            // later version is left alone instead of being replaced by a known one.
+            _ => return false,
         };
         self.set_fence_align(next)
     }
@@ -2780,14 +2784,14 @@ fn set_tier_size(node: &mut Node, tier: Option<MathStyle>, size: Option<Option<S
         _ => (None, None),
     };
     let body = std::mem::replace(node, Node::empty());
-    *node = Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: size.unwrap_or(existing.1),
-        body,
-        style: tier.or(existing.0),
-        font: None,
-        class: None,
-    }));
+    let mut styled = Styled::new(body);
+    if let Some(style) = tier.or(existing.0) {
+        styled = styled.with_style(style);
+    }
+    if let Some(size) = size.unwrap_or(existing.1) {
+        styled = styled.with_size(size);
+    }
+    *node = Node::Styled(Box::new(styled));
 }
 
 /// Move a node's recorded size by `delta` 32nds of a point, measuring from the class it is set in.
@@ -2802,18 +2806,13 @@ fn change_size(node: &mut Node, delta: i32) {
             // The offset is measured from whatever size the material has here, which layout
             // knows and the editor does not: a character in a script moves from the script size.
             None => Size::Delta(delta),
+            // A size this version does not know is kept as recorded; the node is skipped.
+            Some(other) => other,
         });
         return;
     }
     let body = std::mem::replace(node, Node::empty());
-    *node = Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: Some(Size::Delta(delta)),
-        body,
-        style: None,
-        font: None,
-        class: None,
-    }));
+    *node = Node::Styled(Box::new(Styled::new(body).with_size(Size::Delta(delta))));
 }
 
 /// The character an automatic run takes from `node`, if automatic typing could have produced
@@ -2869,14 +2868,7 @@ fn nudge_node(node: &mut Node, dx: i32, dy: i32) {
         return;
     }
     let body = std::mem::replace(node, Node::empty());
-    *node = Node::Styled(Box::new(Styled {
-        body,
-        style: None,
-        font: None,
-        class: None,
-        size: None,
-        nudge: Some(Nudge { dx, dy }),
-    }));
+    *node = Node::Styled(Box::new(Styled::new(body).with_nudge(Nudge::new(dx, dy))));
 }
 
 /// Whether a node or any wrapper around it carries a position offset.
@@ -2929,12 +2921,7 @@ pub fn classify(ch: char, current_font: Font) -> Option<Node> {
     } else {
         Font::Upright
     };
-    Some(Node::Char(Char {
-        ch,
-        class,
-        font,
-        style_ref: None,
-    }))
+    Some(Node::Char(Char::new(ch, class, font)))
 }
 
 /// A typed character as the Greek style draws it.
@@ -2944,12 +2931,7 @@ pub fn classify(ch: char, current_font: Font) -> Option<Node> {
 /// assigns the rest of the keyboard in the Greek style.
 fn greek_node(ch: char) -> Option<Node> {
     if let Some(letter) = greek_letter(ch) {
-        return Some(Node::Char(Char {
-            ch: letter,
-            class: Class::Ord,
-            font: Font::Italic,
-            style_ref: None,
-        }));
+        return Some(Node::Char(Char::new(letter, Class::Ord, Font::Italic)));
     }
     let node = classify(ch, Font::Italic)?;
     // The manual gives the Symbol style to anything that is not a letter. A letter outside the
@@ -5271,14 +5253,9 @@ mod keyboard_tests {
 
     #[test]
     fn reset_nudge_reaches_an_offset_under_a_size_wrapper() {
-        let face = Node::Styled(Box::new(Styled {
-            body: Node::variable('x'),
-            style: None,
-            font: Some(Font::Bold),
-            class: None,
-            size: None,
-            nudge: None,
-        }));
+        let face = Node::Styled(Box::new(
+            Styled::new(Node::variable('x')).with_font(Font::Bold),
+        ));
         let mut editor = Editor::from_math(Math::new(Node::row([face])));
         editor.select_slot();
         assert!(editor.nudge_selection(8, 0));

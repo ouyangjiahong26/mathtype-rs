@@ -9,6 +9,7 @@ use mt_core::Font;
 /// MATH table, so a growing glyph can step through shapes whose strokes stay close to the base
 /// weight instead of being scaled uniformly.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct GlyphVariant {
     /// Advance width of the variant in em units.
     pub advance: f64,
@@ -42,6 +43,33 @@ pub struct GlyphVariant {
     pub top_left: Option<f64>,
 }
 
+impl GlyphVariant {
+    /// A variant with the given advance and ink extents, drawn at the pen and naming no flat
+    /// top.
+    pub fn new(advance: f64, height: f64, depth: f64, ink_left: f64) -> Self {
+        Self {
+            advance,
+            height,
+            depth,
+            inset: 0.0,
+            ink_left,
+            top_left: None,
+        }
+    }
+
+    /// The horizontal offset that moves the outline onto the face's side bearing.
+    pub fn with_inset(mut self, inset: f64) -> Self {
+        self.inset = inset;
+        self
+    }
+
+    /// The left edge of a radical's flat top, in em units.
+    pub fn with_top_left(mut self, top_left: f64) -> Self {
+        self.top_left = Some(top_left);
+        self
+    }
+}
+
 /// The face a tall piece is drawn from.
 ///
 /// MathType draws a delimiter taller than its base glyph from the Symbol face's prepared tall
@@ -49,6 +77,7 @@ pub struct GlyphVariant {
 /// radical glyph. The Fences face supplies the pieces of the constructs MathType registers there
 /// instead: the vertical bar, the floor and ceiling corners.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PieceFace {
     /// The Symbol face's extended delimiter glyphs and its radical.
     Symbol,

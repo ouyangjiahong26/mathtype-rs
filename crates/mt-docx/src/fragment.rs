@@ -83,7 +83,7 @@ fn run_properties(out: &mut String, style: &RunStyle) {
 }
 
 /// An Office Math formula, inline or displayed, straight from `mt-omml`.
-pub(crate) fn o_math(math: &Math, display: bool) -> String {
+pub(crate) fn o_math(math: &Math, display: bool) -> mt_core::Written<String> {
     if display {
         mt_omml::write_paragraph(math, None)
     } else {

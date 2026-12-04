@@ -6,16 +6,20 @@
 //! resolve it to the CJK face.
 
 use mt_core::{Char, Class, Font, Math, Node, TextRun};
-use mt_mtef::{Dimension, Preferences, StyleDef, Unit, read, write, write_with_preferences};
+use mt_mtef::{Dimension, Preferences, StyleDef, Unit, read};
+
+// The writers carry a loss report; these fixtures assert the bytes alone.
+fn write(math: &Math) -> Vec<u8> {
+    mt_mtef::write(math).into_value()
+}
+
+fn write_with_preferences(math: &Math, preferences: &Preferences) -> Vec<u8> {
+    mt_mtef::write_with_preferences(math, preferences).into_value()
+}
 
 /// The equation `为`.
 fn chinese() -> Math {
-    Math::new(Node::Char(Char {
-        style_ref: None,
-        ch: '为',
-        class: Class::Ord,
-        font: Font::Upright,
-    }))
+    Math::new(Node::Char(Char::new('为', Class::Ord, Font::Upright)))
 }
 
 /// The index of the CJK face's font definition in the fixed block.
@@ -44,12 +48,7 @@ fn a_chinese_character_is_written_in_the_cjk_face() {
     );
     assert_eq!(
         parsed.math.body,
-        Node::Row(vec![Node::Char(Char {
-            style_ref: None,
-            ch: '为',
-            class: Class::Ord,
-            font: Font::Upright,
-        })])
+        Node::Row(vec![Node::Char(Char::new('为', Class::Ord, Font::Upright))])
     );
 }
 
@@ -66,12 +65,7 @@ fn a_stream_that_draws_chinese_round_trips_byte_for_byte() {
 
 #[test]
 fn a_cjk_character_in_another_face_needs_no_font_definition_of_its_own() {
-    let math = Math::new(Node::Char(Char {
-        style_ref: None,
-        ch: '中',
-        class: Class::Ord,
-        font: Font::SansSerif,
-    }));
+    let math = Math::new(Node::Char(Char::new('中', Class::Ord, Font::SansSerif)));
     let first = write(&math);
     let read_back = read(&first).expect("the stream reads");
     assert!(
@@ -160,22 +154,12 @@ fn an_equation_without_chinese_keeps_the_callers_style_table() {
 #[test]
 fn bold_and_italic_cjk_keep_their_face() {
     for font in [Font::Bold, Font::Italic, Font::BoldItalic] {
-        let math = Math::new(Node::Char(Char {
-            style_ref: None,
-            ch: '中',
-            class: Class::Ord,
-            font,
-        }));
+        let math = Math::new(Node::Char(Char::new('中', Class::Ord, font)));
         let stream = write(&math);
         let parsed = read(&stream).expect("the stream reads");
         assert_eq!(
             parsed.math.body,
-            Node::Row(vec![Node::Char(Char {
-                style_ref: None,
-                ch: '中',
-                class: Class::Ord,
-                font,
-            })]),
+            Node::Row(vec![Node::Char(Char::new('中', Class::Ord, font))]),
             "{font:?} comes back from a style definition of the CJK face"
         );
         assert_eq!(

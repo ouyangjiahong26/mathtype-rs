@@ -16,14 +16,7 @@ fn chinese() -> Math {
     Math::new(Node::Row(
         "为中的相邻事件"
             .chars()
-            .map(|ch| {
-                Node::Char(Char {
-                    style_ref: None,
-                    ch,
-                    class: Class::Ord,
-                    font: Font::Upright,
-                })
-            })
+            .map(|ch| Node::Char(Char::new(ch, Class::Ord, Font::Upright)))
             .collect(),
     ))
 }
@@ -62,10 +55,7 @@ fn the_cjk_face_supplies_the_glyph_and_the_picture() {
     );
 
     let tree = mt_layout::layout(&chinese(), &metrics, &style());
-    let options = RenderOptions {
-        scale: 4.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(4.0);
     let image = render(&tree, &style(), metrics.faces(), &options);
     let ink = image
         .rgba
@@ -81,10 +71,7 @@ fn the_cjk_face_supplies_the_glyph_and_the_picture() {
 fn without_a_cjk_face_the_chinese_leaves_no_ink() {
     let metrics = FaceMetrics::from_faces(Faces::latin_modern().expect("Latin Modern parses"));
     let tree = mt_layout::layout(&chinese(), &metrics, &style());
-    let options = RenderOptions {
-        scale: 4.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(4.0);
     let image = render(&tree, &style(), metrics.faces(), &options);
     assert!(
         image.rgba.iter().all(|byte| *byte == 0),

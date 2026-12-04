@@ -8,7 +8,16 @@ use mt_core::{
     LineStyle, Math, MathStyle, Matrix, MatrixKind, Node, Row, Scripts, Side, Space, Sqrt, Styled,
     TextRun,
 };
-use mt_omml::{parse, write, write_paragraph};
+use mt_omml::parse;
+
+// The writers carry a loss report; these fixtures assert the markup alone.
+fn write(math: &Math) -> String {
+    mt_omml::write(math).into_value()
+}
+
+fn write_paragraph(math: &Math, align: Option<&str>) -> String {
+    mt_omml::write_paragraph(math, align).into_value()
+}
 
 fn variable(ch: char) -> Node {
     Node::variable(ch)
@@ -19,12 +28,7 @@ fn symbol(ch: char, class: Class) -> Node {
 }
 
 fn face(ch: char, class: Class, font: Font) -> Node {
-    Node::Char(Char {
-        ch,
-        class,
-        font,
-        style_ref: None,
-    })
+    Node::Char(Char::new(ch, class, font))
 }
 
 fn digit(ch: char) -> Node {
@@ -455,22 +459,13 @@ fn an_aligned_single_column_table_round_trips_as_an_equation_array() {
 
 #[test]
 fn wrappers_round_trip() {
-    round_trip(&Math::new(Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: variable('x'),
-        style: None,
-        font: None,
-        class: None,
-    }))));
-    round_trip(&Math::new(Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: row([variable('x'), symbol('+', Class::Bin), digit('1')]),
-        style: None,
-        font: None,
-        class: Some(Class::Inner),
-    }))));
+    round_trip(&Math::new(Node::Styled(Box::new(Styled::new(variable(
+        'x',
+    ))))));
+    round_trip(&Math::new(Node::Styled(Box::new(
+        Styled::new(row([variable('x'), symbol('+', Class::Bin), digit('1')]))
+            .with_class(Class::Inner),
+    ))));
 }
 
 #[test]
@@ -577,48 +572,26 @@ fn a_character_class_that_disagrees_with_the_character_is_canonicalised() {
 
 #[test]
 fn a_style_and_a_face_on_a_wrapper_are_canonicalised() {
-    let styled = Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: variable('x'),
-        style: Some(MathStyle::Script),
-        font: Some(Font::Bold),
-        class: None,
-    }));
+    let styled = Node::Styled(Box::new(
+        Styled::new(variable('x'))
+            .with_style(MathStyle::Script)
+            .with_font(Font::Bold),
+    ));
     let document = write(&Math::new(styled));
     assert_eq!(
         parse(&document).unwrap().body,
-        Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: variable('x'),
-            style: None,
-            font: None,
-            class: None
-        }))
+        Node::Styled(Box::new(Styled::new(variable('x'))))
     );
 }
 
 #[test]
 fn an_upright_wrapper_reads_back_with_upright_characters() {
-    let document = write(&Math::new(Node::Styled(Box::new(Styled {
-        nudge: None,
-        size: None,
-        body: variable('x'),
-        style: None,
-        font: Some(Font::Upright),
-        class: None,
-    }))));
+    let document = write(&Math::new(Node::Styled(Box::new(
+        Styled::new(variable('x')).with_font(Font::Upright),
+    ))));
     assert_eq!(
         parse(&document).unwrap().body,
-        Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: face('x', Class::Ord, Font::Upright),
-            style: None,
-            font: None,
-            class: None,
-        })),
+        Node::Styled(Box::new(Styled::new(face('x', Class::Ord, Font::Upright)))),
         "{document}"
     );
 }
@@ -626,11 +599,7 @@ fn an_upright_wrapper_reads_back_with_upright_characters() {
 #[test]
 fn a_non_full_size_preset_reads_back_as_full() {
     for style in [MathStyle::Text, MathStyle::Script, MathStyle::ScriptScript] {
-        let document = write(&Math {
-            body: variable('x'),
-            style,
-            inline: false,
-        });
+        let document = write(&Math::new(variable('x')).with_style(style));
         assert_eq!(parse(&document).unwrap().style, MathStyle::Full);
     }
 }

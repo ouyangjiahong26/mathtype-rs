@@ -131,6 +131,18 @@ fn paste_equation(
     }))
 }
 
+/// What a command appends to its status message when the target format drops fields.
+fn loss_warning(report: &mt_core::Report) -> String {
+    if report.losses.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " (fields not carried: {})",
+            mt_core::Loss::fields(&report.losses).join(", ")
+        )
+    }
+}
+
 /// Turns the selected LaTeX into a native Word equation.
 pub fn to_equation(application: &Object) -> Outcome {
     let selection =
@@ -141,9 +153,10 @@ pub fn to_equation(application: &Object) -> Outcome {
     let latex = selected_latex(&selection)?;
     let math = mt_tex::parse(&latex).map_err(|error| format!("not LaTeX: {error}"))?;
     let markup = mt_omml::write(&math);
-    paste_equation(application, &selection, &markup, &latex)
+    let warning = loss_warning(&markup.report);
+    paste_equation(application, &selection, &markup.value, &latex)
         .map_err(failed("the equation could not be pasted"))?;
-    Ok(format!("equation inserted: {latex}"))
+    Ok(format!("equation inserted: {latex}{warning}"))
 }
 
 /// Turns the selected equation back into LaTeX text.
@@ -163,9 +176,10 @@ pub fn to_latex(application: &Object) -> Outcome {
         .ok_or_else(|| "the equation holds no Office Math markup".to_string())?;
     let math = mt_omml::parse(markup).map_err(|error| format!("unreadable equation: {error}"))?;
     let latex = mt_tex::to_latex(&math);
-    word::replace_equation(&equation, &latex)
+    let warning = loss_warning(&latex.report);
+    word::replace_equation(&equation, &latex.value)
         .map_err(failed("the equation could not be replaced"))?;
-    Ok(format!("converted to LaTeX: {latex}"))
+    Ok(format!("converted to LaTeX: {}{warning}", latex.value))
 }
 
 /// Converts whichever way fits the selection.
@@ -241,9 +255,17 @@ pub fn export_html(application: &Object) -> Outcome {
         |stem| stem.to_string_lossy().into_owned(),
     );
     let target = PathBuf::from(&directory).join(format!("{stem}-web"));
-    let page = mt_html::export_files(&opened, &mt_html::Options::default(), &target)
+    let (page, losses) = mt_html::export_files(&opened, &mt_html::Options::default(), &target)
         .map_err(|error| format!("the web page could not be written: {error}"))?;
-    Ok(format!("web page written to {}", page.display()))
+    let warning = if losses.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " (fields not carried: {})",
+            mt_core::Loss::fields(&losses).join(", ")
+        )
+    };
+    Ok(format!("web page written to {}{warning}", page.display()))
 }
 
 /// Batch-converts every formula of the whole document (or of the selection, when there is one)
@@ -784,6 +806,8 @@ fn insert_numbered_equation_on(application: &Object, side: Option<mt_numbering::
     let latex = selected_latex(&selection)?;
     let math = mt_tex::parse(&latex).map_err(|error| format!("not LaTeX: {error}"))?;
     let markup = mt_omml::write(&math);
+    let warning = loss_warning(&markup.report);
+    let markup = markup.value;
     let xml = document_xml(application)?;
     let (style, document_side) = mt_numbering::parse_settings(&xml);
     let side = side.unwrap_or(document_side);
@@ -853,7 +877,9 @@ fn insert_numbered_equation_on(application: &Object, side: Option<mt_numbering::
         )
         .map_err(failed("the number could not be placed"))?;
 
-    Ok(format!("numbered equation inserted as {bookmark}: {latex}"))
+    Ok(format!(
+        "numbered equation inserted as {bookmark}: {latex}{warning}"
+    ))
 }
 
 /// Inserts the paragraph of reset fields that starts a new numbering chapter (#11).
@@ -1146,9 +1172,10 @@ pub fn copy_equation(application: &Object) -> Outcome {
     let latex = object_latex(&shape)?;
     let math = mt_tex::parse(&latex).map_err(|error| format!("not LaTeX: {error}"))?;
     let markup = mt_omml::write(&math);
-    clipboard::put_equation(&markup, &latex)
+    let warning = loss_warning(&markup.report);
+    clipboard::put_equation(&markup.value, &latex)
         .map_err(failed("the clipboard could not be filled"))?;
-    Ok(format!("equation copied: {latex}"))
+    Ok(format!("equation copied: {latex}{warning}"))
 }
 
 /// Numbers every equation of the document (ADR 0007's 公式编号设置) through the command line

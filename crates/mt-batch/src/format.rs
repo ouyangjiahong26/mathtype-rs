@@ -10,6 +10,7 @@
 
 use std::fmt::Write as _;
 
+use mt_core::Loss;
 use mt_docx::{Document, EquationKind};
 use mt_mtef::Preferences;
 
@@ -165,12 +166,13 @@ pub fn format_equations(
             break;
         }
         match rewrite(&mut document, target, preferences, preset_name) {
-            Ok(output) => {
+            Ok((output, losses)) => {
                 report.succeeded += 1;
                 report.entries.push(Entry {
                     index: target.index,
                     location: target.location.clone(),
                     output,
+                    losses,
                 });
             }
             Err(error) => report.failures.push(Failure {
@@ -193,13 +195,13 @@ pub fn format_equations(
 }
 
 /// Rewrites one object's equation stream with `preferences`; `Ok` carries the note the report
-/// lists for it.
+/// lists for it and what the writer could not carry.
 fn rewrite(
     document: &mut Document,
     target: &Target,
     preferences: &Preferences,
     preset_name: &str,
-) -> Result<String, String> {
+) -> Result<(String, Vec<Loss>), String> {
     let part = target
         .part
         .as_deref()
@@ -213,15 +215,16 @@ fn rewrite(
         .ok_or_else(|| "对象部件不是复合文件".to_owned())?;
     let parsed = mt_mtef::read(&stream).map_err(|error| format!("解析公式流失败: {error}"))?;
     let rewritten = mt_mtef::write_with_preferences(&parsed.math, preferences);
-    let compound = mt_mtef::write_into_ole(&contents, &rewritten)
+    let compound = mt_mtef::write_into_ole(&contents, &rewritten.value)
         .map_err(|error| format!("写回公式流失败: {error}"))?;
     document.set_part(part, compound);
     let mut note = format!("首选项重设为“{preset_name}”");
-    if parsed.report.lost > 0 {
+    if !parsed.report.losses.is_empty() {
         note.push_str(&format!(
-            "，未写回 {} 条读取器跳过的记录（颜色或标尺）",
-            parsed.report.lost
+            "，未写回 {} 条读取器跳过的记录，涉及字段 {}",
+            parsed.report.lost(),
+            Loss::fields(&parsed.report.losses).join("、")
         ));
     }
-    Ok(note)
+    Ok((note, rewritten.report.losses))
 }

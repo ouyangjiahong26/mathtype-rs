@@ -6,27 +6,22 @@
 //! `02 04 86 12 22 2d`.
 
 use mt_core::{Char, Class, Font, Math, Node, TextRun};
-use mt_mtef::{parse_bare, read, write_bare};
+use mt_mtef::{parse_bare, read};
+
+// The writer carries a loss report; these fixtures assert the bytes alone.
+fn write_bare(math: &Math) -> Vec<u8> {
+    mt_mtef::write_bare(math).into_value()
+}
 
 /// `\mathfrak{g}+\mathbb{R}`, saved by MathType 7.
 const FRAKTUR: &[u8] = include_bytes!("data/euclid-fraktur.bin");
 
 fn single(ch: char, class: Class, font: Font) -> Node {
-    Node::row([Node::Char(Char {
-        ch,
-        class,
-        font,
-        style_ref: None,
-    })])
+    Node::row([Node::Char(Char::new(ch, class, font))])
 }
 
 fn record(ch: char, class: Class, font: Font) -> Vec<u8> {
-    write_bare(&Math::new(Node::Char(Char {
-        ch,
-        class,
-        font,
-        style_ref: None,
-    })))
+    write_bare(&Math::new(Node::Char(Char::new(ch, class, font))))
 }
 
 fn holds(bytes: &[u8], record: &[u8]) -> bool {
@@ -246,18 +241,8 @@ fn each_letter_face_a_letterlike_symbol_falls_back_to_is_declared() {
     // Two explicit letter faces in one formula: the negative typeface indexes the declarations
     // in the order the characters appear, so a missing declaration would point at the wrong face.
     let math = Math::new(Node::row([
-        Node::Char(Char {
-            style_ref: None,
-            ch: 'A',
-            class: Class::Ord,
-            font: Font::Script,
-        }),
-        Node::Char(Char {
-            style_ref: None,
-            ch: 'C',
-            class: Class::Ord,
-            font: Font::Fraktur,
-        }),
+        Node::Char(Char::new('A', Class::Ord, Font::Script)),
+        Node::Char(Char::new('C', Class::Ord, Font::Fraktur)),
     ]));
     let bytes = write_bare(&math);
     assert!(
@@ -355,18 +340,8 @@ fn colon_equals_is_written_as_the_colon_and_equal_glyphs() {
     assert_eq!(
         parse_bare(&bytes).expect("the written stream reads").body,
         Node::row([
-            Node::Char(Char {
-                style_ref: None,
-                ch: ':',
-                class: Class::Rel,
-                font: Font::Upright,
-            }),
-            Node::Char(Char {
-                style_ref: None,
-                ch: '=',
-                class: Class::Rel,
-                font: Font::Upright,
-            }),
+            Node::Char(Char::new(':', Class::Rel, Font::Upright)),
+            Node::Char(Char::new('=', Class::Rel, Font::Upright)),
         ]),
         "the two glyphs read back as the two characters"
     );
@@ -400,18 +375,8 @@ fn colon_equals_in_a_face_without_a_standard_typeface_declares_it() {
     assert_eq!(
         parse_bare(&bytes).expect("the written stream reads").body,
         Node::row([
-            Node::Char(Char {
-                style_ref: None,
-                ch: ':',
-                class: Class::Rel,
-                font: Font::SansSerif,
-            }),
-            Node::Char(Char {
-                style_ref: None,
-                ch: '=',
-                class: Class::Rel,
-                font: Font::SansSerif,
-            }),
+            Node::Char(Char::new(':', Class::Rel, Font::SansSerif)),
+            Node::Char(Char::new('=', Class::Rel, Font::SansSerif)),
         ]),
         "the two glyphs read back in the declared face"
     );
@@ -449,12 +414,7 @@ fn an_embellished_colon_equals_writes_the_colon_with_its_embellishment() {
     use mt_core::{Accent, AccentKind};
     let math = Math::new(Node::Accent(Box::new(Accent {
         kind: AccentKind::Hat,
-        base: Node::Char(Char {
-            style_ref: None,
-            ch: '\u{2254}',
-            class: Class::Rel,
-            font: Font::Upright,
-        }),
+        base: Node::Char(Char::new('\u{2254}', Class::Rel, Font::Upright)),
         under: false,
     })));
     let bytes = write_bare(&math);

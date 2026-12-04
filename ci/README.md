@@ -11,19 +11,36 @@
 | `test` | ubuntu-24.04 | 安装 LibreOffice，恢复缓存并清理工作区产物后运行 `cargo test --workspace --no-fail-fast`，再运行 `ci/pages/build.sh` 与 `ci/pages/check.sh` |
 | `test-addin-python` | ubuntu-24.04 | 安装 LibreOffice 及 UNO 组件，构建 `mathtype-rs` 后跑加载项的 unittest 与 UNO 测试 |
 | `check-windows` | windows-latest | 恢复缓存并清理工作区产物后运行 `ci/check-windows.ps1`，检查并测试 `mathtype-word-addin` |
+| `semver` | ubuntu-24.04 | 用 `cargo-semver-checks` 按各 crate 在 crates.io 上的最近发布版本检查 14 个库 crate 的公开 API，1.1.0 发布前为 0.9.0 |
 | `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节（仅标签） |
 | `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 的 tar.gz 与 deb，标签与派发运行上传构件 |
 | `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，配置密钥时做 Authenticode 签名并上传签名报告，标签与派发运行上传构件 |
-| `report-checks` | ubuntu-24.04 | 派发运行结束后按七个作业的结果写同名提交状态（仅派发） |
+| `report-checks` | ubuntu-24.04 | 派发运行结束后按八个作业的结果写同名提交状态（仅派发） |
 | `release` | ubuntu-24.04，`release` 环境 | 汇总两个平台的四个产物，在人工核对冒烟证据并批准 `release` 环境后创建或幂等更新 GitHub Release（仅标签） |
 
-推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余七个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在七个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。推送 `v*` 标签时，`build-linux` 与 `build-windows` 等待 `validate-release` 通过后再打包，`release` 等待前面八个作业全部通过并在 `release` 环境批准后执行。
+推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余八个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在八个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`semver`、`build-linux`、`build-windows` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。`semver` 的状态暂不列入规则集，线上仍只要求其余七个检查。推送 `v*` 标签时，`build-linux` 与 `build-windows` 等待 `validate-release` 通过后再打包，`release` 等待 `validate-release` 与七个必需检查作业全部通过并在 `release` 环境批准后执行，`semver` 不阻塞发布。
 
 `.github/workflows/review-gate.yml` 在 `pull_request_review` 事件中运行，只接受 `cislunarspace-bot` 对当前 head 的 `APPROVED`。它确认评审仍是对该 head 的最新状态且 head 未移动后，用 `gh workflow run` 在 PR head 分支上派发 `ci.yml`。`ci.yml` 的 `workflow_dispatch` 接收 `pr_number` 与 `head_sha`，每个必需作业在 checkout 之后用 `.github/actions/require-bot-approval` 核对派发 head 与当前 head 一致，且 bot 对 `head_sha` 的最近一次评审为 `APPROVED`。不一致或未批准时该作业失败，`report-checks` 随之为对应检查写 `failure` 提交状态，规则集挡住合并。核对放在每个必需作业内，作业在 checkout 之后即失败，不进入耗时步骤。
 
 `.github/workflows/publish-crates.yml` 通过手动触发（`workflow_dispatch`）运行，分 `preflight`、`publish` 两阶段将 14 个库 crate 按拓扑顺序发布到 crates.io，或按逆向拓扑顺序执行版本撤回（yank）。
 
 `.github/workflows/pages.yml` 在推送 `main` 后运行 `bash ci/pages/build.sh` 组装 `public/`，再上传并部署到 GitHub Pages。站点包含项目主页、404 页、sitemap 与 `tutorial/latex-to-docx/` 子路径，不发布 `docs/` 下的其他文件。
+
+## 公开 API 检查
+
+`semver` 作业用 `obi1kenobi/cargo-semver-checks-action@v2` 检查 14 个库 crate 的公开 API，`fetch-depth: 0` 检出完整历史，`package` 输入按发布清单逐个列出 crate。动作按各 crate 在 crates.io 上的最近发布版本比对，1.1.0 发布前是 0.9.0。1.0.0 只发布过 GitHub Release 与 `v1.0.0` 标签，从未进入 crates.io，不能用作注册表基线。0.9.0 到 1.1.0 是主版本变化，1.1.0 的破坏性改动在这条基线下成立。决策见 `docs/adr/0014-public-api-freeze-at-1.1.md`。
+
+本地按同一基线检查：
+
+```sh
+cargo install cargo-semver-checks --locked
+cargo semver-checks --baseline-version 0.9.0 \
+  -p mt-core -p mt-tex -p mt-mtef -p mt-omml -p mt-docx -p mt-layout \
+  -p mt-mathml -p mt-render -p mt-style-preset -p mt-batch -p mt-numbering \
+  -p mt-docx-layout -p mt-edit -p mt-html
+```
+
+从 1.1.0 起公开 API 冻结，后续版本只允许可加性变化。会改变已有接口的改动要进 2.0.0，并把门禁基线改到当时 crates.io 上的最近版本。
 
 ## 运行环境
 
@@ -233,6 +250,6 @@ yank 只影响新的依赖解析，已有 `Cargo.lock` 锁定的版本不变。c
 
 ## 仓库设置
 
-`main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、七个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`）。规则已经应用，更新命令见 `docs/agents/issue-tracker.md`。
+`main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、七个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`）。规则已经应用，更新命令见 `docs/agents/issue-tracker.md`。`semver` 作业写同名提交状态，但尚未加入规则集的必需检查。
 
 管理员另在仓库设置发布配置：可选仓库密钥 `MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C` 存放五个小写 Euclid `.ttf` 顶层打包编码后切分的三段 Base64 字符串供发布包内嵌字体，仓库密钥 `MATHTYPE_RS_SIGN_PFX_B64` 与 `MATHTYPE_RS_SIGN_PFX_PASSWORD` 存放 Windows 代码签名证书与密码，GitHub Environment `crates-io` 配置必需审批人与环境密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用，GitHub Environment `release` 配置必需审批人供标签 CI 的 `release` 作业在人工核对冒烟证据后放行。

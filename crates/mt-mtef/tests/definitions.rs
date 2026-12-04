@@ -6,7 +6,12 @@
 //! the definition names.
 
 use mt_core::{Class, Font, Math, Node};
-use mt_mtef::{read, write};
+use mt_mtef::read;
+
+// The writer carries a loss report; these fixtures assert the bytes alone.
+fn write(math: &Math) -> Vec<u8> {
+    mt_mtef::write(math).into_value()
+}
 
 /// An equation drawing one character in each face that needs an explicit definition.
 fn math_alphabet_equation() -> Math {

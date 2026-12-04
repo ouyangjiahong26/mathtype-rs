@@ -23,6 +23,7 @@ mod format_equations;
 mod library;
 mod numbering;
 mod palette_sheet;
+mod palette_text;
 mod recent;
 mod serve;
 mod settings;
@@ -38,7 +39,7 @@ use eframe::egui::{
     self, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Sense,
     Stroke, Vec2, ViewportCommand,
 };
-use mt_core::{Class, Font, LineStyle, MathStyle, Side, Space, StyleRef, VerticalAlign};
+use mt_core::{Class, Font, LineStyle, Loss, MathStyle, Side, Space, StyleRef, VerticalAlign};
 use mt_edit::{Cursor, Editor, Palette, PaletteItem, PaletteKind, category_palettes, palettes};
 use mt_layout::{
     Box as LayoutBox, LayoutStyle, RowAnchor, layout, layout_with_anchors, math_variant,
@@ -342,7 +343,7 @@ fn main() -> eframe::Result<()> {
     }
     if args.first().map(String::as_str) == Some("clip-paste") {
         match clipboard::paste() {
-            Ok(paste) => println!("{}", mt_tex::to_latex(&paste.into_math())),
+            Ok(paste) => println!("{}", mt_tex::to_latex(&paste.into_math()).value),
             Err(message) => {
                 eprintln!("{message}");
                 std::process::exit(2);
@@ -449,8 +450,15 @@ fn export_html(args: &[String]) -> Result<(), String> {
         .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
     let document = mt_docx::Document::open(&bytes)
         .map_err(|error| format!("cannot open {}: {error}", input.display()))?;
-    let page = mt_html::export_files(&document, &options, &outdir)?;
+    let (page, losses) = mt_html::export_files(&document, &options, &outdir)?;
     println!("{} written", page.display());
+    if !losses.is_empty() {
+        eprintln!(
+            "warning: the page does not carry {} pieces of information, fields: {}",
+            losses.len(),
+            Loss::fields(&losses).join(", ")
+        );
+    }
     Ok(())
 }
 
@@ -841,18 +849,13 @@ fn render_image_with_style(
             &boxes,
             style,
             metrics.faces(),
-            &mt_render::RenderOptions {
-                foreground,
-                ..Default::default()
-            },
+            &mt_render::RenderOptions::default().with_foreground(foreground),
         )
         .into_bytes()),
         Format::Png => {
-            let options = mt_render::RenderOptions {
-                scale,
-                foreground,
-                ..Default::default()
-            };
+            let options = mt_render::RenderOptions::default()
+                .with_scale(scale)
+                .with_foreground(foreground);
             // The bounds decide the allocation inside `render_png`, so measure them first and
             // refuse the ones that would exhaust the address space.
             let (width, height) = mt_render::image_size(&boxes, style, metrics.faces(), &options);
@@ -861,10 +864,7 @@ fn render_image_with_style(
                 .map_err(|error| format!("cannot rasterise: {error}"))
         }
         Format::Emf => {
-            let options = mt_render::RenderOptions {
-                foreground,
-                ..Default::default()
-            };
+            let options = mt_render::RenderOptions::default().with_foreground(foreground);
             Ok(mt_render::render_emf(
                 &boxes,
                 style,
@@ -873,10 +873,7 @@ fn render_image_with_style(
             ))
         }
         Format::Eps => {
-            let options = mt_render::RenderOptions {
-                foreground,
-                ..Default::default()
-            };
+            let options = mt_render::RenderOptions::default().with_foreground(foreground);
             Ok(mt_render::render_eps(&boxes, style, metrics.faces(), &options).into_bytes())
         }
         _ => Err(format!("{} is not an image format", to.name())),
@@ -952,11 +949,9 @@ pub(crate) fn write_png_with_baseline(
 ) -> Result<(Vec<u8>, f64), String> {
     let metrics = FaceMetrics::load();
     let boxes = layout(math, &metrics, style);
-    let options = mt_render::RenderOptions {
-        scale,
-        foreground,
-        ..Default::default()
-    };
+    let options = mt_render::RenderOptions::default()
+        .with_scale(scale)
+        .with_foreground(foreground);
     let picture = mt_render::image_metrics(&boxes, style, metrics.faces(), &options);
     check_render_pixels(picture.width, picture.height)?;
     let bytes = mt_render::render_png(&boxes, style, metrics.faces(), &options)
@@ -980,10 +975,10 @@ pub(crate) fn write_math_with_style(
     foreground: [u8; 4],
 ) -> Result<Vec<u8>, String> {
     Ok(match to {
-        Format::Latex => mt_tex::to_latex(math).into_bytes(),
-        Format::MathMl => mt_mathml::write(math).into_bytes(),
-        Format::Omml => mt_omml::write(math).into_bytes(),
-        Format::Mtef => mt_mtef::write(math),
+        Format::Latex => mt_tex::to_latex(math).into_value().into_bytes(),
+        Format::MathMl => mt_mathml::write(math).into_value().into_bytes(),
+        Format::Omml => mt_omml::write(math).into_value().into_bytes(),
+        Format::Mtef => mt_mtef::write(math).into_value(),
         Format::Svg | Format::Png | Format::Emf | Format::Eps => {
             render_image_with_style(math, to, style, scale, foreground)?
         }
@@ -1011,35 +1006,49 @@ fn equation_save_bytes(
     shape: &SaveShape,
     original_object: Option<&[u8]>,
     preferences: &mt_mtef::Preferences,
-) -> Vec<u8> {
+) -> (Vec<u8>, Vec<Loss>) {
     match shape {
         SaveShape::File {
             format: Format::Latex,
             ..
-        } => mt_tex::to_latex(math).into_bytes(),
+        } => {
+            let written = mt_tex::to_latex(math);
+            (written.value.into_bytes(), written.report.losses)
+        }
         SaveShape::File {
             format: Format::MathMl,
             ..
-        } => mt_mathml::write(math).into_bytes(),
+        } => {
+            let written = mt_mathml::write(math);
+            (written.value.into_bytes(), written.report.losses)
+        }
         SaveShape::File {
             format: Format::Omml,
             ..
-        } => mt_omml::write(math).into_bytes(),
+        } => {
+            let written = mt_omml::write(math);
+            (written.value.into_bytes(), written.report.losses)
+        }
         SaveShape::File {
             format: Format::Mtef,
             compound,
             ..
         } => {
             let stream = mt_mtef::write_with_preferences(math, preferences);
-            if *compound {
+            let losses = stream.report.losses;
+            let bytes = if *compound {
                 match original_object {
-                    Some(ole) => mt_mtef::ole::write_into_ole(ole, &stream)
-                        .unwrap_or_else(|_| mt_mtef::ole::create_ole(&stream).unwrap_or(stream)),
-                    None => mt_mtef::ole::create_ole(&stream).unwrap_or(stream),
+                    Some(ole) => {
+                        mt_mtef::ole::write_into_ole(ole, &stream.value).unwrap_or_else(|_| {
+                            mt_mtef::ole::create_ole(&stream.value).unwrap_or(stream.value)
+                        })
+                    }
+                    None => mt_mtef::ole::create_ole(&stream.value).unwrap_or(stream.value),
                 }
             } else {
-                stream
-            }
+                stream.value
+            };
+            (bytes, losses)
         }
         // Images are not loadable, so this shape never occurs; a save treats them as new.
         SaveShape::File {
@@ -1048,7 +1057,9 @@ fn equation_save_bytes(
         }
         | SaveShape::New => {
             let stream = mt_mtef::write_with_preferences(math, preferences);
-            mt_mtef::ole::create_ole(&stream).unwrap_or(stream)
+            let losses = stream.report.losses;
+            let bytes = mt_mtef::ole::create_ole(&stream.value).unwrap_or(stream.value);
+            (bytes, losses)
         }
     }
 }
@@ -1294,7 +1305,7 @@ struct App {
     original_object: Option<Vec<u8>>,
     /// Records the MTEF reader cannot write back, such as colours and rulers. A save must not
     /// silently discard them.
-    object_lost: usize,
+    object_lost: Vec<Loss>,
     /// True while the Save As dialog is up, which a new equation's first save also uses.
     save_as_dialog: bool,
     /// The path the save-as dialog is editing.
@@ -1544,6 +1555,9 @@ fn line_style_name(style: LineStyle) -> &'static str {
         LineStyle::Solid => "实线",
         LineStyle::Dashed => "虚线",
         LineStyle::Dotted => "点线",
+        // A line style from a later version has no name here; the label says so rather than
+        // pretending the boundary is one of the known styles.
+        _ => "未知线型",
     }
 }
 
@@ -1554,6 +1568,9 @@ fn next_line_style(style: LineStyle) -> LineStyle {
         LineStyle::Solid => LineStyle::Dashed,
         LineStyle::Dashed => LineStyle::Dotted,
         LineStyle::Dotted => LineStyle::None,
+        // The cycle is defined over the styles this version draws. A style from a later version
+        // has no place in it, so clearing the boundary is the only change the button can make.
+        _ => LineStyle::None,
     }
 }
 
@@ -1841,7 +1858,7 @@ impl App {
             web_out: String::new(),
             save_shape: SaveShape::New,
             original_object: None,
-            object_lost: 0,
+            object_lost: Vec::new(),
             save_as_dialog: false,
             save_path_input: String::new(),
             save_as_format: SaveFormat::default(),
@@ -1887,10 +1904,11 @@ impl App {
         // the editor still opens, empty.
         if let Err(message) = app.load_equation(&path) {
             app.fail(message);
-        } else if app.object_lost > 0 {
+        } else if !app.object_lost.is_empty() {
             app.report(format!(
-                "公式含 {} 条颜色、制表位或未来版本记录，未编辑保存会原样写回，编辑后请另存为副本。",
-                app.object_lost
+                "公式含 {} 条读取时未能保留的记录，涉及字段 {}；未编辑保存会原样写回，编辑后请另存为副本。",
+                app.object_lost.len(),
+                app.object_lost_fields()
             ));
         }
         // The object this equation lives in lays it out at its own size, which is not whatever
@@ -1940,7 +1958,9 @@ impl App {
                 self.editor.set_typing_font(self.current.styles.variable);
             }
         }
-        self.object_lost = parsed.as_ref().map_or(0, |parsed| parsed.report.lost);
+        self.object_lost = parsed
+            .as_ref()
+            .map_or_else(Vec::new, |parsed| parsed.report.losses.clone());
         self.original_object = (format == Format::Mtef).then_some(bytes);
         Ok(())
     }
@@ -1956,11 +1976,12 @@ impl App {
         self.path = Some(path.clone());
         self.dirty = false;
         self.recent.record(&path);
-        if self.object_lost > 0 {
+        if !self.object_lost.is_empty() {
             self.report(format!(
-                "已打开 {}。公式含 {} 条颜色、制表位或未来版本记录，未编辑保存会原样写回，编辑后请另存为副本。",
+                "已打开 {}。公式含 {} 条读取时未能保留的记录，涉及字段 {}；未编辑保存会原样写回，编辑后请另存为副本。",
                 path.display(),
-                self.object_lost
+                self.object_lost.len(),
+                self.object_lost_fields()
             ));
         } else {
             self.report(format!("已打开 {}", path.display()));
@@ -2038,10 +2059,11 @@ impl App {
             self.ask_for_save_path();
             return;
         };
-        if self.dirty && self.object_lost > 0 {
+        if self.dirty && !self.object_lost.is_empty() {
             self.fail(format!(
-                "公式含 {} 条颜色、制表位或未来版本记录，覆盖保存会丢失这些记录。请用“另存为”保存副本。",
-                self.object_lost
+                "公式含 {} 条读取时未能保留的记录，涉及字段 {}；覆盖保存会丢失这些记录。请用“另存为”保存副本。",
+                self.object_lost.len(),
+                self.object_lost_fields()
             ));
             return;
         }
@@ -2055,7 +2077,7 @@ impl App {
             )
         };
         let unedited_mtef = !self.dirty
-            && self.object_lost > 0
+            && !self.object_lost.is_empty()
             && matches!(
                 self.save_shape,
                 SaveShape::File {
@@ -2063,8 +2085,13 @@ impl App {
                     ..
                 }
             );
-        let bytes = if unedited_mtef {
-            self.original_object.clone().unwrap_or_else(generated)
+        let (bytes, losses) = if unedited_mtef {
+            (
+                self.original_object
+                    .clone()
+                    .unwrap_or_else(|| generated().0),
+                Vec::new(),
+            )
         } else {
             generated()
         };
@@ -2080,7 +2107,16 @@ impl App {
                 ) {
                     self.original_object = Some(bytes.clone());
                 }
-                self.report(format!("已保存到 {}", path.display()));
+                if losses.is_empty() {
+                    self.report(format!("已保存到 {}", path.display()));
+                } else {
+                    self.report(format!(
+                        "已保存到 {}；目标格式未携带 {} 条信息，涉及字段 {}",
+                        path.display(),
+                        losses.len(),
+                        Loss::fields(&losses).join("、")
+                    ));
+                }
                 self.resume_pending();
             }
             Err(error) => self.fail(format!("保存失败：{error}")),
@@ -2135,8 +2171,8 @@ impl App {
     /// document reads back keeps what it had, and the equation stays marked as changed.
     fn save_as(&mut self, path: std::path::PathBuf, format: SaveFormat) {
         let path = absolute_path(path);
-        let bytes = match self.save_as_bytes(format) {
-            Ok(bytes) => bytes,
+        let (bytes, losses) = match self.save_as_bytes(format) {
+            Ok(written) => written,
             Err(message) => {
                 self.fail(format!("另存失败：{message}"));
                 return;
@@ -2148,7 +2184,16 @@ impl App {
             return;
         }
         self.recent.record(&path);
-        self.report(format!("已另存到 {}", path.display()));
+        if losses.is_empty() {
+            self.report(format!("已另存到 {}", path.display()));
+        } else {
+            self.report(format!(
+                "已另存到 {}；目标格式未携带 {} 条信息，涉及字段 {}",
+                path.display(),
+                losses.len(),
+                Loss::fields(&losses).join("、")
+            ));
+        }
         if self.hand_off {
             return;
         }
@@ -2156,23 +2201,38 @@ impl App {
         self.save_shape = format.shape();
         self.original_object = (format == SaveFormat::Object).then_some(bytes);
         // The copy was generated from the tree, so it carries no skipped records.
-        self.object_lost = 0;
+        self.object_lost = Vec::new();
         self.dirty = false;
         self.resume_pending();
     }
 
-    /// The bytes Save As writes for the current equation.
-    fn save_as_bytes(&self, format: SaveFormat) -> Result<Vec<u8>, String> {
+    /// The bytes Save As writes for the current equation, with what the format could not carry.
+    fn save_as_bytes(&self, format: SaveFormat) -> Result<(Vec<u8>, Vec<Loss>), String> {
         let preferences = self.current_preferences();
         Ok(match format {
             SaveFormat::Object => {
                 let stream = mt_mtef::write_with_preferences(self.editor.math(), &preferences);
-                mt_mtef::ole::create_ole(&stream).unwrap_or(stream)
+                let losses = stream.report.losses;
+                let bytes = mt_mtef::ole::create_ole(&stream.value).unwrap_or(stream.value);
+                (bytes, losses)
             }
-            SaveFormat::Stream => mt_mtef::write_with_preferences(self.editor.math(), &preferences),
-            SaveFormat::Latex => mt_tex::to_latex(self.editor.math()).into_bytes(),
-            SaveFormat::MathMl => mt_mathml::write(self.editor.math()).into_bytes(),
-            SaveFormat::Omml => mt_omml::write(self.editor.math()).into_bytes(),
+            SaveFormat::Stream => {
+                let stream = mt_mtef::write_with_preferences(self.editor.math(), &preferences);
+                let losses = stream.report.losses;
+                (stream.value, losses)
+            }
+            SaveFormat::Latex => {
+                let written = mt_tex::to_latex(self.editor.math());
+                (written.value.into_bytes(), written.report.losses)
+            }
+            SaveFormat::MathMl => {
+                let written = mt_mathml::write(self.editor.math());
+                (written.value.into_bytes(), written.report.losses)
+            }
+            SaveFormat::Omml => {
+                let written = mt_omml::write(self.editor.math());
+                (written.value.into_bytes(), written.report.losses)
+            }
         })
     }
 
@@ -2430,7 +2490,7 @@ impl App {
 
     /// Save the current equation into the library under the name the panel names.
     fn save_to_library(&mut self) {
-        let latex = mt_tex::to_latex(self.editor.math());
+        let latex = mt_tex::to_latex(self.editor.math()).value;
         let name = self.library_name.clone();
         self.library.add(&name, &latex);
         match self.library.save() {
@@ -2579,7 +2639,8 @@ impl App {
             return Ok(mt_mtef::write_with_preferences(
                 self.editor.math(),
                 &self.current_preferences(),
-            ));
+            )
+            .value);
         }
         write_math_with_style(
             self.editor.math(),
@@ -3179,6 +3240,11 @@ impl App {
         }
     }
 
+    /// The field categories of the records the MTEF reader could not keep, for status messages.
+    fn object_lost_fields(&self) -> String {
+        Loss::fields(&self.object_lost).join("、")
+    }
+
     /// Record a success for the status bar's message area.
     fn report(&mut self, message: String) {
         self.message = Some(StatusMessage {
@@ -3404,7 +3470,10 @@ impl App {
         if self.show_category_tabs {
             ui.horizontal_wrapped(|ui| {
                 for (index, palette) in category_palettes().iter().enumerate() {
-                    let response = mathtype_tab(ui, palette.name, self.category == index);
+                    // The category tabs take the short label; the seven categories spell it the
+                    // same as the full name today.
+                    let label = palette_text::palette_short(palette.id);
+                    let response = mathtype_tab(ui, &label, self.category == index);
                     targets.tabs.push(ToolbarTarget {
                         id: response.id,
                         rect: response.rect,
@@ -3508,7 +3577,7 @@ impl App {
         let mut report = PaletteReport::default();
         let response = palette_button(ui, palette, &self.metrics, &self.textures, display);
         if response.hovered() {
-            report.hovered = Some(palette.name.to_owned());
+            report.hovered = Some(palette_text::palette_name(palette.id));
         }
         let popup = egui::Popup::from_toggle_button_response(&response).gap(4.0);
         let was_open =
@@ -4105,7 +4174,7 @@ impl App {
     fn run_web_export(&mut self) {
         let input = std::path::PathBuf::from(self.web_docx.trim());
         let outdir = self.web_out.trim().to_owned();
-        let result = (|| -> Result<std::path::PathBuf, String> {
+        let result = (|| -> Result<(std::path::PathBuf, Vec<Loss>), String> {
             if input.as_os_str().is_empty() {
                 return Err("请先填写文档路径".to_owned());
             }
@@ -4122,9 +4191,18 @@ impl App {
             mt_html::export_files(&document, &mt_html::Options::default(), &outdir)
         })();
         match result {
-            Ok(outdir) => {
+            Ok((page, losses)) => {
                 self.web_dialog = false;
-                self.report(format!("已导出网页到 {}", outdir.display()));
+                if losses.is_empty() {
+                    self.report(format!("已导出网页到 {}", page.display()));
+                } else {
+                    self.report(format!(
+                        "已导出网页到 {}；页面未携带 {} 条信息，涉及字段 {}",
+                        page.display(),
+                        losses.len(),
+                        Loss::fields(&losses).join("、")
+                    ));
+                }
             }
             Err(message) => self.fail(format!("导出网页失败：{message}")),
         }
@@ -4233,12 +4311,11 @@ impl App {
     /// Draw one grid cell with the face the character will be inserted in, the same way the
     /// canvas draws it.
     fn draw_symbol_cell(&self, painter: &egui::Painter, cell: egui::Rect, ch: char) {
-        let math = mt_core::Math::new(mt_core::Node::Char(mt_core::Char {
+        let math = mt_core::Math::new(mt_core::Node::Char(mt_core::Char::new(
             ch,
-            class: mt_core::Class::Ord,
-            font: self.symbol_face,
-            style_ref: None,
-        }));
+            mt_core::Class::Ord,
+            self.symbol_face,
+        )));
         // Lay the character out at a probe size first, then at the size that fills the cell, so a
         // wide glyph shrinks instead of being clipped.
         let probe = layout(&math, &self.metrics, &LayoutStyle::display(12.0));
@@ -6039,7 +6116,7 @@ fn palette_button(
             );
         }
     }
-    let response = response.on_hover_text(palette.name);
+    let response = response.on_hover_text(palette_text::palette_name(palette.id));
     if response.has_focus() {
         paint_focus_ring(ui.painter(), response.rect);
     }
@@ -6058,6 +6135,7 @@ fn palette_button_cell_width(
         PaletteItem::Symbol { .. } | PaletteItem::Space(_) | PaletteItem::Align => {
             scaled(PALETTE_BUTTON_CELL, display)
         }
+        _ => scaled(PALETTE_BUTTON_CELL, display),
     }
 }
 
@@ -6341,6 +6419,7 @@ fn draw_palette_item(
             color,
             ink.unwrap_or_else(|| scaled(PALETTE_TOOLBAR_ICON_INK, display)),
         ),
+        _ => {}
     }
 }
 
@@ -6777,6 +6856,7 @@ fn palette_entry_cell_size(
             let (ink_width, _) = preview_ink_at(&math, metrics, size);
             ink_width as f32 + scaled(8.0, display)
         }
+        _ => base.x,
     };
     egui::vec2(width.max(base.x), base.y)
 }
@@ -6964,9 +7044,9 @@ fn draw_palette_rows(
                 report.chosen = Some(*item);
             }
             if response.hovered() {
-                report.hovered = Some(item.label());
+                report.hovered = Some(palette_text::item_tooltip(*item));
             }
-            let response = response.on_hover_text(item.label());
+            let response = response.on_hover_text(palette_text::item_tooltip(*item));
             report.cells.push(PaletteCell {
                 id: response.id,
                 rect,
@@ -7183,10 +7263,13 @@ fn current_style(editor: &Editor) -> Option<StyleItem> {
         }
     }
     if let Some(style) = editor.typing_style_ref() {
-        return Some(match style {
-            StyleRef::User1 => StyleItem::User1,
-            StyleRef::User2 => StyleItem::User2,
-        });
+        return match style {
+            StyleRef::User1 => Some(StyleItem::User1),
+            StyleRef::User2 => Some(StyleItem::User2),
+            // A user style from a later version has no toolbar item. The caret keeps the face
+            // the style resolves to, so no functional style is reported.
+            _ => None,
+        };
     }
     if editor.typing_greek() {
         return Some(StyleItem::GreekSymbol);
@@ -7219,6 +7302,9 @@ fn node_style(node: &mt_core::Node) -> Option<StyleItem> {
                     font_style(character.font)
                 }
             }
+            // A user style from a later version has no toolbar item; the character keeps the
+            // face the style resolves to, which `font_style` reports.
+            Some(_) => font_style(character.font),
         }),
         mt_core::Node::Row(row) => row.first().and_then(node_style),
         _ => None,
@@ -7261,6 +7347,9 @@ fn preset_status(preset: &StylePreset) -> String {
         Side::Right => "右对齐",
         Side::AtRelation => "在等号处对齐",
         Side::AtDecimal => "在小数点处对齐",
+        // A preset names a column alignment; an alignment from a later version has no column
+        // placement this version can describe.
+        _ => "未知对齐",
     };
     format!(
         "全号 {}pt · 脚本 {}pt / {}pt · 符号 {}pt · User {}% / {}% · 变量 {} · {}",
@@ -7488,6 +7577,15 @@ fn draw_boxes(
             }
         }
         LayoutBox::Kern { .. } => {}
+        // A box kind from a later layout version has no geometry this renderer knows. Skip it
+        // rather than painting a guessed shape, and say so once so a preview that differs from
+        // the exports can be traced to the version mismatch.
+        _ => {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                eprintln!("mathtype-rs: skipping a layout box this version cannot draw");
+            });
+        }
     }
 }
 
@@ -7635,12 +7733,10 @@ fn draw_rendered_box(
         }
         None => {
             let style = LayoutStyle::display(size);
-            let options = RenderOptions {
-                scale,
-                padding_em: 0.0,
-                foreground: color.to_srgba_unmultiplied(),
-                background: None,
-            };
+            let options = RenderOptions::default()
+                .with_scale(scale)
+                .with_padding_em(0.0)
+                .with_foreground(color.to_srgba_unmultiplied());
             let bounds = image_bounds(&leaf, &style, metrics.faces(), &options);
             let image = render_image(&leaf, &style, metrics.faces(), &options);
             let color_image = egui::ColorImage::from_rgba_unmultiplied(
@@ -8538,13 +8634,13 @@ mod tests {
             Font::Bold,
             "the panel reflects the selection"
         );
-        let latex = mt_tex::to_latex(editor.math());
+        let latex = mt_tex::to_latex(editor.math()).value;
         assert!(latex.contains("\\mathbf"), "{latex}");
         // With no selection the same command only arms the typing font.
         editor.set_cursor(Cursor::start());
         assert!(!apply_font_choice(&mut editor, Font::Script));
         assert_eq!(editor.typing_font(), Font::Script);
-        assert!(!mt_tex::to_latex(editor.math()).contains("mathcal"));
+        assert!(!mt_tex::to_latex(editor.math()).value.contains("mathcal"));
     }
 
     #[test]
@@ -8566,22 +8662,15 @@ mod tests {
         );
         assert!(apply_style_choice(&mut editor, MathStyle::Script));
         assert_eq!(editor.typing_style(), Some(MathStyle::Script));
-        let latex = mt_tex::to_latex(editor.math());
+        let latex = mt_tex::to_latex(editor.math()).value;
         assert!(latex.contains("scriptstyle"), "{latex}");
     }
 
     /// A row anchor of the equation's own row, for the caret and marker tests.
     fn caret_anchor(offsets: Vec<f64>) -> mt_layout::RowAnchor {
         let width = offsets.last().copied().unwrap_or(0.0);
-        mt_layout::RowAnchor {
-            path: mt_core::Path::root(),
-            origin: (0.0, 20.0),
-            offsets,
-            advances: Vec::new(),
-            width,
-            height: 14.0,
-            depth: 4.0,
-        }
+        mt_layout::RowAnchor::new(mt_core::Path::root(), (0.0, 20.0), offsets)
+            .with_extent(width, 14.0, 4.0)
     }
 
     #[test]
@@ -8682,7 +8771,7 @@ mod tests {
             &[key_event(egui::Key::L, control_shift)],
             NUDGE_STEP
         ));
-        assert_eq!(mt_tex::to_latex(editor.math()), "a");
+        assert_eq!(mt_tex::to_latex(editor.math()).value, "a");
     }
 
     #[test]
@@ -8760,19 +8849,19 @@ mod tests {
             &[egui::Event::Text("ab".to_owned())],
             NUDGE_STEP
         ));
-        assert_eq!(mt_tex::to_latex(editor.math()), "ab");
+        assert_eq!(mt_tex::to_latex(editor.math()).value, "ab");
         assert!(apply_editor_keys(
             &mut editor,
             &[key_event(egui::Key::Backspace, egui::Modifiers::NONE)],
             NUDGE_STEP
         ));
-        assert_eq!(mt_tex::to_latex(editor.math()), "a");
+        assert_eq!(mt_tex::to_latex(editor.math()).value, "a");
         assert!(apply_editor_keys(
             &mut editor,
             &[key_event(egui::Key::Z, egui::Modifiers::COMMAND)],
             NUDGE_STEP
         ));
-        assert_eq!(mt_tex::to_latex(editor.math()), "ab");
+        assert_eq!(mt_tex::to_latex(editor.math()).value, "ab");
         apply_editor_keys(
             &mut editor,
             &[key_event(egui::Key::ArrowLeft, egui::Modifiers::NONE)],
@@ -8784,7 +8873,7 @@ mod tests {
             NUDGE_STEP,
         );
         assert_eq!(
-            mt_tex::to_latex(editor.math()),
+            mt_tex::to_latex(editor.math()).value,
             "acb",
             "the arrow moved the caret before the last character"
         );
@@ -8928,7 +9017,7 @@ mod tests {
             NUDGE_STEP,
         );
         assert_eq!(
-            mt_tex::to_latex(editor.math()),
+            mt_tex::to_latex(editor.math()).value,
             "\\alpha b",
             "the Greek one-shot maps the next letter only"
         );
@@ -9151,17 +9240,17 @@ mod tests {
         );
         // 2. apply bold to the selection.
         assert!(apply_font_choice(&mut editor, Font::Bold));
-        let bolded = mt_tex::to_latex(editor.math());
+        let bolded = mt_tex::to_latex(editor.math()).value;
         assert!(bolded.contains("\\mathbf"), "{bolded}");
         // 3. insert a template at the caret.
         editor.insert_template(mt_edit::Template::Fraction);
-        let with_template = mt_tex::to_latex(editor.math());
+        let with_template = mt_tex::to_latex(editor.math()).value;
         assert!(with_template.contains("\\frac"), "{with_template}");
         // 4. undo returns to the bolded text; redo restores the template.
         assert!(editor.undo());
-        assert_eq!(mt_tex::to_latex(editor.math()), bolded);
+        assert_eq!(mt_tex::to_latex(editor.math()).value, bolded);
         assert!(editor.redo());
-        assert_eq!(mt_tex::to_latex(editor.math()), with_template);
+        assert_eq!(mt_tex::to_latex(editor.math()).value, with_template);
     }
 
     #[test]
@@ -9199,7 +9288,7 @@ mod tests {
         let math = mt_tex::parse("x^2").unwrap();
         let preset = &mt_style_preset::builtins()[2];
         let stream =
-            mt_mtef::write_with_preferences(&math, &mt_style_preset::to_preferences(preset));
+            mt_mtef::write_with_preferences(&math, &mt_style_preset::to_preferences(preset)).value;
         let read = mt_mtef::read(&stream).expect("the stream reads back");
         assert_eq!(
             read.header.preferences.sizes[0].value, "12",
@@ -9231,7 +9320,7 @@ mod tests {
             .as_deref()
             .expect("the MTEF format is selected");
         let parsed = mt_mtef::read(mtef).expect("the own format re-parses");
-        assert_eq!(mt_tex::to_latex(&parsed.math), "a+\\frac{b}{c}");
+        assert_eq!(mt_tex::to_latex(&parsed.math).value, "a+\\frac{b}{c}");
 
         // The bitmap fallback is laid out at the same 12 point typesize table the stream
         // declares, so pasting it lands the equation at the size the other formats carry.
@@ -9269,7 +9358,7 @@ mod tests {
     #[test]
     fn a_new_equation_saves_as_a_mathtype_object() {
         let math = mt_tex::parse("a+b").unwrap();
-        let bytes = equation_save_bytes(
+        let (bytes, _) = equation_save_bytes(
             &math,
             &SaveShape::New,
             None,
@@ -9280,7 +9369,7 @@ mod tests {
             .flatten()
             .expect("a compound file");
         assert_eq!(
-            mt_tex::to_latex(&mt_mtef::read(&stream).unwrap().math),
+            mt_tex::to_latex(&mt_mtef::read(&stream).unwrap().math).value,
             "a+b"
         );
     }
@@ -9288,18 +9377,18 @@ mod tests {
     #[test]
     fn a_loaded_object_round_trips_its_compound() {
         let math = mt_tex::parse("c^2").unwrap();
-        let ole = mt_mtef::ole::create_ole(&mt_mtef::write(&math)).unwrap();
+        let ole = mt_mtef::ole::create_ole(&mt_mtef::write(&math).value).unwrap();
         let shape = save_shape_of(&ole, Format::Mtef);
         assert!(matches!(shape, SaveShape::File { compound: true, .. }));
         let edited = mt_tex::parse("d^3").unwrap();
-        let bytes =
+        let (bytes, _) =
             equation_save_bytes(&edited, &shape, Some(&ole), &mt_mtef::default_preferences());
         let stream = mt_mtef::ole::read_from_ole(&bytes)
             .ok()
             .flatten()
             .expect("still a compound file");
         assert_eq!(
-            mt_tex::to_latex(&mt_mtef::read(&stream).unwrap().math),
+            mt_tex::to_latex(&mt_mtef::read(&stream).unwrap().math).value,
             "d^3"
         );
     }
@@ -9308,7 +9397,7 @@ mod tests {
     fn a_latex_handoff_file_stays_latex() {
         let shape = save_shape_of(b"x", Format::Latex);
         let math = mt_tex::parse("y").unwrap();
-        let bytes = equation_save_bytes(&math, &shape, None, &mt_mtef::default_preferences());
+        let (bytes, _) = equation_save_bytes(&math, &shape, None, &mt_mtef::default_preferences());
         assert_eq!(bytes, b"y");
     }
 
@@ -9549,7 +9638,7 @@ mod tests {
                 row_items(row),
                 palette_items(palette),
                 "{} 的条目顺序",
-                palette.name
+                palette.id
             );
         }
         assert_eq!(rows[0].top, origin.y);
@@ -9614,6 +9703,7 @@ mod tests {
                 left.height * left_size * shrink
             }
             PaletteItem::Align => f64::from(target),
+            _ => f64::from(target),
         }
     }
 
@@ -9646,13 +9736,13 @@ mod tests {
                 assert!(
                     max <= min * 1.5,
                     "{} 的弹窗行墨迹高比为 {}：{heights:?}",
-                    palette.name,
+                    palette_text::palette_name(palette.id),
                     max / min
                 );
                 assert!(
                     (max / min - 1.0).abs() < 0.05,
                     "{} 的弹窗行没有落在同一墨迹高：{heights:?}",
-                    palette.name
+                    palette_text::palette_name(palette.id)
                 );
             }
         }
@@ -9663,7 +9753,7 @@ mod tests {
         let metrics = test_metrics();
         let matrix = palettes()
             .iter()
-            .find(|palette| palette.name == "矩阵模板")
+            .find(|palette| palette.id == "matrices")
             .expect("the matrix palette");
         let rows = palette_rows(
             std::slice::from_ref(matrix),
@@ -9741,7 +9831,7 @@ mod tests {
             assert!(
                 tops.len() <= 3,
                 "{} 在弹窗里折成 {} 行",
-                palette.name,
+                palette.id,
                 tops.len()
             );
         }
@@ -9929,10 +10019,10 @@ fn palettes_land_on_the_row_they_declare() {
     );
     let embellishments = all
         .iter()
-        .find(|palette| palette.name == "装饰符")
+        .find(|palette| palette.id == "embellishments")
         .expect("装饰符面板存在");
     assert!(
-        symbols.iter().any(|palette| palette.name == "装饰符"),
+        symbols.iter().any(|palette| palette.id == "embellishments"),
         "装饰符面板在符号行"
     );
     assert!(
@@ -9950,10 +10040,16 @@ fn the_default_category_is_a_middle_tab() {
         categories.len() > 2,
         "neighbours should exist around the default"
     );
-    // The default (crate::DEFAULT_CATEGORY) names Trig; its neighbours are Sets and Geometry.
-    assert_eq!(categories[crate::DEFAULT_CATEGORY].name, "三角");
-    assert_eq!(categories[crate::DEFAULT_CATEGORY - 1].name, "集合");
-    assert_eq!(categories[crate::DEFAULT_CATEGORY + 1].name, "几何");
+    // The default (crate::DEFAULT_CATEGORY) is Trig; its neighbours are Sets and Geometry.
+    assert_eq!(
+        categories[crate::DEFAULT_CATEGORY].id,
+        "category:trigonometry"
+    );
+    assert_eq!(categories[crate::DEFAULT_CATEGORY - 1].id, "category:sets");
+    assert_eq!(
+        categories[crate::DEFAULT_CATEGORY + 1].id,
+        "category:geometry"
+    );
 }
 
 /// The Greek letters the panels offer: the Greek grid and the statistics palette.
@@ -9976,7 +10072,7 @@ fn the_palette_greek_letters_draw_the_glyph_typing_draws() {
     };
     let mut checked = 0;
     for palette in palettes().iter().chain(category_palettes().iter()) {
-        if !matches!(palette.name, "小写希腊" | "大写希腊" | "统计" | "三角") {
+        if !palette_text::GREEK_PALETTES.contains(&palette.id) {
             continue;
         }
         for column in palette.columns {
@@ -10087,7 +10183,7 @@ mod test_support {
             web_out: String::new(),
             save_shape: SaveShape::New,
             original_object: None,
-            object_lost: 0,
+            object_lost: Vec::new(),
             save_as_dialog: false,
             save_path_input: String::new(),
             save_as_format: SaveFormat::default(),
@@ -10353,7 +10449,8 @@ mod toolbar_tests {
         let mut app = headless_app();
         app.editor.insert_char('x');
         app.set_inline(true);
-        let parsed = mt_mtef::read(&mt_mtef::write(app.editor.math())).expect("the stream reads");
+        let parsed =
+            mt_mtef::read(&mt_mtef::write(app.editor.math()).value).expect("the stream reads");
         assert!(parsed.math.inline);
     }
 
@@ -10738,7 +10835,10 @@ mod toolbar_tests {
         let dropped = released
             .dropped
             .expect("a release over the bar hands the selection back");
-        assert_eq!(mt_tex::to_latex(&dropped), mt_tex::to_latex(&math));
+        assert_eq!(
+            mt_tex::to_latex(&dropped).value,
+            mt_tex::to_latex(&math).value
+        );
     }
 
     #[test]
@@ -10892,8 +10992,8 @@ mod toolbar_tests {
         );
         assert_eq!(app.small_bar.entries.len(), 1, "the drop becomes an entry");
         assert_eq!(
-            mt_tex::to_latex(&app.small_bar.entries[0].math),
-            mt_tex::to_latex(&math),
+            mt_tex::to_latex(&app.small_bar.entries[0].math).value,
+            mt_tex::to_latex(&math).value,
             "the entry carries the dropped selection"
         );
         let saved = std::fs::read_to_string(&path).expect("the bar saved the entry");
@@ -11068,7 +11168,7 @@ mod toolbar_tests {
             "the drop appends after the existing entry"
         );
         assert_eq!(app.small_bar.entries[0].latex, "x^2");
-        let expected = mt_tex::to_latex(&mt_tex::parse("ab").expect("parses"));
+        let expected = mt_tex::to_latex(&mt_tex::parse("ab").expect("parses")).value;
         assert_eq!(app.small_bar.entries[1].latex, expected);
         assert_eq!(
             app.editor.selection(),
@@ -11097,6 +11197,11 @@ mod toolbar_tests {
                 .filter(|rect| rect.height() == PALETTE_BUTTON_CELL && rect.contains(pos))
                 .min_by(|a, b| a.width().total_cmp(&b.width()))
         })
+    }
+
+    /// The label the category tab at `index` paints.
+    fn category_tab_label(index: usize) -> String {
+        palette_text::palette_short(category_palettes()[index].id)
     }
 
     /// Every palette button painted in the last frame, at the given display size.
@@ -11408,12 +11513,12 @@ mod toolbar_tests {
             assert!(
                 max <= min * 1.2,
                 "{} 按钮内两个模板预览的墨迹高相差过大：{button:?}",
-                palette.name
+                palette.id
             );
             assert!(
                 (max - target).abs() <= 0.5,
                 "{} 的模板预览没有达到目标墨迹高 {target}：{button:?}",
-                palette.name
+                palette.id
             );
             row.extend(button);
         }
@@ -11463,7 +11568,8 @@ mod toolbar_tests {
         let mut app = headless_app();
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
-        let tab = label_center(&shapes, "代数").expect("the tab strip paints its labels");
+        let tab =
+            label_center(&shapes, &category_tab_label(0)).expect("the tab strip paints its labels");
         click(&ctx, &mut app, tab);
         assert_eq!(app.category, 0, "the Algebra tab is the first category");
     }
@@ -12134,7 +12240,10 @@ mod toolbar_tests {
             "隐藏符号面板行后只剩模板行"
         );
         let shapes = frame(&ctx, &mut app, vec![]);
-        assert!(label_center(&shapes, "代数").is_some(), "分类标签还在");
+        assert!(
+            label_center(&shapes, &category_tab_label(0)).is_some(),
+            "分类标签还在"
+        );
         assert!(
             widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_some(),
             "分类条还在"
@@ -12153,7 +12262,10 @@ mod toolbar_tests {
         app.show_category_tabs = false;
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
-        assert!(label_center(&shapes, "代数").is_none(), "分类标签隐藏");
+        assert!(
+            label_center(&shapes, &category_tab_label(0)).is_none(),
+            "分类标签隐藏"
+        );
         assert!(
             widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_some(),
             "分类条仍显示当前分类"
@@ -12163,7 +12275,7 @@ mod toolbar_tests {
         app.show_category_bar = false;
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
-        let tab = label_center(&shapes, "代数").expect("分类标签还在");
+        let tab = label_center(&shapes, &category_tab_label(0)).expect("分类标签还在");
         assert!(
             widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_none(),
             "分类条隐藏"
@@ -12183,7 +12295,7 @@ mod toolbar_tests {
         settle(&ctx, &mut app);
         assert!(palette_buttons(&ctx, DisplaySize::Medium).is_empty());
         let shapes = frame(&ctx, &mut app, vec![]);
-        assert!(label_center(&shapes, "代数").is_none());
+        assert!(label_center(&shapes, &category_tab_label(0)).is_none());
         assert!(widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_none());
     }
 
@@ -12527,13 +12639,9 @@ mod preference_tests {
 
         let mut app = headless_app();
         app.open(path.clone());
-        assert!(app.object_lost > 0, "the ruler is reported on open");
+        assert!(!app.object_lost.is_empty(), "the ruler is reported on open");
         let message = app.message.as_ref().expect("opening warning");
-        assert!(
-            message.text.contains("颜色") || message.text.contains("制表位"),
-            "{}",
-            message.text
-        );
+        assert!(message.text.contains("ruler"), "{}", message.text);
 
         app.save();
         assert_eq!(
@@ -12552,6 +12660,12 @@ mod preference_tests {
             ),
             "an edited object with lost records refuses the overwrite"
         );
+        let refusal = app.message.as_ref().expect("the refusal");
+        assert!(
+            refusal.text.contains("ruler"),
+            "the refusal names the field category that would be lost: {}",
+            refusal.text
+        );
         assert_eq!(
             std::fs::read(&path).expect("the untouched object"),
             bytes,
@@ -12567,15 +12681,15 @@ mod preference_tests {
             Some(mt_core::Node::variable('i')),
             None,
         ))));
-        let original = mt_mtef::write(&math);
+        let original = mt_mtef::write(&math).value;
         let dir = scratch("benign-skips");
         let path = dir.join("equation.bin");
         std::fs::write(&path, &original).expect("write the stream");
 
         let mut app = headless_app();
         app.open(path.clone());
-        assert_eq!(
-            app.object_lost, 0,
+        assert!(
+            app.object_lost.is_empty(),
             "a size record the tree already expresses is not lost content"
         );
 
@@ -12609,11 +12723,11 @@ mod preference_tests {
 
         let mut app = headless_app();
         app.open(path);
-        assert!(app.object_lost > 0, "the ruler is reported on open");
+        assert!(!app.object_lost.is_empty(), "the ruler is reported on open");
 
         app.save_as(copy.clone(), SaveFormat::Object);
-        assert_eq!(
-            app.object_lost, 0,
+        assert!(
+            app.object_lost.is_empty(),
             "a copy generated from the tree carries no lost records"
         );
         assert_eq!(app.path.as_deref(), Some(copy.as_path()));
@@ -12629,6 +12743,31 @@ mod preference_tests {
             "the generated copy can be overwritten after an edit"
         );
         assert!(copy.is_file(), "the copy keeps the edit");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_as_reports_the_fields_the_target_format_cannot_carry() {
+        let math = mt_core::Math::new(mt_core::Node::Styled(Box::new(
+            mt_core::Styled::new(mt_core::Node::variable('x')).with_size(mt_core::Size::delta(2.0)),
+        )));
+        let mut app = headless_app();
+        app.editor.set_math(math);
+        app.dirty = true;
+        let dir = scratch("save-as-loss");
+        let path = dir.join("loss.tex");
+        app.save_as(path, SaveFormat::Latex);
+        let message = app.message.as_ref().expect("a save message");
+        assert!(
+            !matches!(message.kind, MessageKind::Failure),
+            "the save succeeds: {}",
+            message.text
+        );
+        assert!(
+            message.text.contains("未携带") && message.text.contains("Styled.size"),
+            "the message names the lost field: {}",
+            message.text
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -12738,8 +12877,11 @@ mod preference_tests {
         let math = mt_tex::parse("x+1").expect("fixture parses");
         let compact = mt_style_preset::builtins()[2].clone();
         let preferences = mt_style_preset::to_preferences(&compact);
-        std::fs::write(&path, mt_mtef::write_with_preferences(&math, &preferences))
-            .expect("fixture");
+        std::fs::write(
+            &path,
+            mt_mtef::write_with_preferences(&math, &preferences).value,
+        )
+        .expect("fixture");
         let mut app = headless_app();
         app.open(path.clone());
         assert_eq!(app.current.sizes.script, compact.sizes.script);
@@ -12763,7 +12905,7 @@ mod preference_tests {
         preset.styles.variable = Font::Bold;
         std::fs::write(
             &path,
-            mt_mtef::write_with_preferences(&math, &mt_style_preset::to_preferences(&preset)),
+            mt_mtef::write_with_preferences(&math, &mt_style_preset::to_preferences(&preset)).value,
         )
         .expect("fixture");
         let mut app = headless_app();
@@ -12797,7 +12939,8 @@ mod preference_tests {
         let compact = mt_style_preset::builtins()[2].clone();
         std::fs::write(
             &path,
-            mt_mtef::write_with_preferences(&math, &mt_style_preset::to_preferences(&compact)),
+            mt_mtef::write_with_preferences(&math, &mt_style_preset::to_preferences(&compact))
+                .value,
         )
         .expect("fixture");
         let mut app = headless_app();
@@ -12828,7 +12971,7 @@ mod preference_tests {
         };
         std::fs::write(
             &opened,
-            mt_mtef::write_with_preferences(&math, &preferences),
+            mt_mtef::write_with_preferences(&math, &preferences).value,
         )
         .expect("fixture");
         let mut app = headless_app();
@@ -12857,7 +13000,7 @@ mod preference_tests {
         };
         std::fs::write(
             &opened,
-            mt_mtef::write_with_preferences(&math, &preferences),
+            mt_mtef::write_with_preferences(&math, &preferences).value,
         )
         .expect("fixture");
         let mut app = headless_app();
@@ -12878,7 +13021,7 @@ mod preference_tests {
         let math = mt_tex::parse("y").expect("fixture parses");
         std::fs::write(
             &path,
-            mt_mtef::write_with_preferences(&math, &mt_mtef::Preferences::default()),
+            mt_mtef::write_with_preferences(&math, &mt_mtef::Preferences::default()).value,
         )
         .expect("fixture");
         let mut app = headless_app();
@@ -12902,7 +13045,7 @@ mod preference_tests {
         app.apply_preset(3);
         let expected = mt_style_preset::to_preferences(&app.current);
         assert_eq!(app.current_preferences(), expected);
-        let save_as = app.save_as_bytes(SaveFormat::Stream).expect("stream");
+        let (save_as, _) = app.save_as_bytes(SaveFormat::Stream).expect("stream");
         assert_eq!(
             mt_mtef::read(&save_as)
                 .expect("it reads")
@@ -12962,7 +13105,7 @@ mod preference_tests {
                 .all(|character| character.class == Class::Op && character.font == Font::Upright),
             "键入的 sin 按函数样式排版"
         );
-        let stream = mt_mtef::write(app.editor.math());
+        let stream = mt_mtef::write(app.editor.math()).value;
         let parsed = mt_mtef::read(&stream).expect("the function stream reads back");
         let mt_core::Node::Row(row) = &parsed.math.body else {
             panic!("the root is a row");
@@ -13399,7 +13542,12 @@ mod status_bar_tests {
             vec![egui::Event::PointerMoved(button.center())],
         );
         assert!(
-            label_center_below(&shapes, palettes()[0].name, BAR_TOP).is_some(),
+            label_center_below(
+                &shapes,
+                &palette_text::palette_name(palettes()[0].id),
+                BAR_TOP
+            )
+            .is_some(),
             "悬停面板按钮时状态栏写出面板名"
         );
         assert!(
@@ -13416,7 +13564,12 @@ mod status_bar_tests {
             "指针移开后恢复上一条消息"
         );
         assert!(
-            label_center_below(&shapes, palettes()[0].name, BAR_TOP).is_none(),
+            label_center_below(
+                &shapes,
+                &palette_text::palette_name(palettes()[0].id),
+                BAR_TOP
+            )
+            .is_none(),
             "指针移开后描述消失"
         );
     }
@@ -13534,7 +13687,7 @@ mod command_tests {
         }
         app.editor.select_all();
         app.paste_from(|| Ok(clipboard::Paste::Equation(mt_tex::parse("z").unwrap())));
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "z");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "z");
     }
 
     #[test]
@@ -13543,7 +13696,7 @@ mod command_tests {
         app.editor.insert_char('a');
         app.paste_from(|| Err("剪贴板里没有可识别的公式格式".to_owned()));
         assert!(refused(&app));
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "a");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "a");
     }
 
     #[test]
@@ -13620,7 +13773,7 @@ mod command_tests {
         }
         let copied = std::cell::RefCell::new(Vec::new());
         app.copy_to(|math| {
-            copied.borrow_mut().push(mt_tex::to_latex(math));
+            copied.borrow_mut().push(mt_tex::to_latex(math).value);
             Ok(())
         });
         app.editor.select_all();
@@ -13633,7 +13786,7 @@ mod command_tests {
             index: 2,
         });
         app.copy_to(|math| {
-            copied.borrow_mut().push(mt_tex::to_latex(math));
+            copied.borrow_mut().push(mt_tex::to_latex(math).value);
             Ok(())
         });
         assert_eq!(copied.borrow().as_slice(), ["a+b", "+"]);
@@ -13649,14 +13802,14 @@ mod command_tests {
         app.editor.select_all();
         let cut = std::cell::RefCell::new(String::new());
         app.cut_to(|math| {
-            *cut.borrow_mut() = mt_tex::to_latex(math);
+            *cut.borrow_mut() = mt_tex::to_latex(math).value;
             Ok(())
         });
         assert_eq!(*cut.borrow(), "a+b");
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "");
         assert!(app.dirty);
         assert!(app.editor.undo());
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "a+b");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "a+b");
     }
 
     #[test]
@@ -13668,7 +13821,7 @@ mod command_tests {
         app.dirty = false;
         app.editor.select_all();
         app.cut_to(|_| Err("no clipboard".to_owned()));
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "a+b");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "a+b");
         assert!(!app.dirty);
         assert!(last_message(&app).unwrap().contains("no clipboard"));
         assert!(refused(&app));
@@ -13683,11 +13836,11 @@ mod command_tests {
         app.dirty = false;
         app.editor.select_all();
         app.clear();
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "");
         assert!(app.dirty);
         // Nothing to clear without a selection.
         app.clear();
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "");
     }
 
     #[test]
@@ -13704,7 +13857,7 @@ mod command_tests {
         });
         assert_eq!(opened.get(), 1, "新建开一个窗口");
         assert_eq!(
-            mt_tex::to_latex(app.editor.math()),
+            mt_tex::to_latex(app.editor.math()).value,
             "a+b",
             "当前窗口的公式留在原处"
         );
@@ -13731,7 +13884,7 @@ mod command_tests {
         assert!(app.open_dialog, "动作照旧执行");
         // 公式还在编辑器里，脏标记必须还在，关窗口时才会再问。
         assert!(app.dirty);
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "a");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "a");
     }
 
     #[test]
@@ -13743,7 +13896,7 @@ mod command_tests {
         app.guard(Pending::Open(dir.join("nowhere.tex")));
         app.discard_pending();
         assert!(app.dirty, "文件没读进来，修改仍然是未保存的");
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "a");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "a");
         assert!(refused(&app));
     }
 
@@ -13754,7 +13907,7 @@ mod command_tests {
         std::fs::write(&path, "x+1").unwrap();
         let mut app = headless_app();
         app.open(path.clone());
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "x+1");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "x+1");
         assert_eq!(app.path.as_deref(), Some(path.as_path()));
         assert!(!app.dirty);
         assert_eq!(app.recent.files().first(), Some(&path));
@@ -13772,7 +13925,7 @@ mod command_tests {
         app.save_as(path.clone(), SaveFormat::Object);
         let mut reopened = headless_app();
         reopened.open(path.clone());
-        assert_eq!(mt_tex::to_latex(reopened.editor.math()), "x+1");
+        assert_eq!(mt_tex::to_latex(reopened.editor.math()).value, "x+1");
         assert!(matches!(
             reopened.save_shape,
             SaveShape::File {
@@ -13795,7 +13948,7 @@ mod command_tests {
         app.save_as(path.clone(), SaveFormat::Stream);
         let mut reopened = headless_app();
         reopened.open(path);
-        assert_eq!(mt_tex::to_latex(reopened.editor.math()), "y");
+        assert_eq!(mt_tex::to_latex(reopened.editor.math()).value, "y");
         assert!(matches!(
             reopened.save_shape,
             SaveShape::File {
@@ -13813,7 +13966,7 @@ mod command_tests {
         let mut app = headless_app();
         app.editor.insert_char('a');
         app.open(missing);
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "a");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "a");
         assert!(app.path.is_none());
         assert!(app.recent.files().is_empty());
         assert!(last_message(&app).unwrap().contains("无法读取"));
@@ -13906,7 +14059,7 @@ mod command_tests {
         app.editor.insert_char('a');
         app.dirty = true;
         app.print();
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "a");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "a");
         assert!(app.dirty);
         // 打印要么交给系统打印命令，要么在状态栏里说明原因，两者都不改公式。
         match last_message(&app) {
@@ -14179,7 +14332,7 @@ mod view_tests {
         let mut app = headless_app();
         app.editor.insert_char('a');
         app.editor.undo();
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "");
         app_frame(
             &ctx,
             &mut app,
@@ -14189,7 +14342,11 @@ mod view_tests {
             )],
         );
         assert!(app.show_all);
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "", "重做没有跟着发生");
+        assert_eq!(
+            mt_tex::to_latex(app.editor.math()).value,
+            "",
+            "重做没有跟着发生"
+        );
     }
 
     #[test]
@@ -14225,15 +14382,9 @@ mod view_tests {
 
     /// A root row anchor with the given insertion offsets and item advances.
     fn root_anchor(offsets: Vec<f64>, advances: Vec<f64>) -> RowAnchor {
-        RowAnchor {
-            path: mt_core::Path::root(),
-            origin: (0.0, 0.0),
-            offsets,
-            advances,
-            width: 8.0,
-            height: 8.0,
-            depth: 2.0,
-        }
+        RowAnchor::new(mt_core::Path::root(), (0.0, 0.0), offsets)
+            .with_advances(advances)
+            .with_extent(8.0, 8.0, 2.0)
     }
 
     #[test]
@@ -15001,7 +15152,7 @@ mod cross_slot_tests {
         let span = selection_span(&editor, &anchors, Pos2::ZERO, SIZE).expect("a span");
         let carried = selection_at_press(&editor, &anchors, Pos2::ZERO, SIZE, span.center())
             .expect("a press on the highlight carries the selection");
-        assert_eq!(mt_tex::to_latex(&carried), "\\frac{ab}{cd}");
+        assert_eq!(mt_tex::to_latex(&carried).value, "\\frac{ab}{cd}");
         assert!(
             selection_at_press(
                 &editor,
@@ -15105,7 +15256,7 @@ mod cross_slot_tests {
         let mut app = selected_app();
         let copied = std::cell::RefCell::new(String::new());
         app.copy_to(|math| {
-            *copied.borrow_mut() = mt_tex::to_latex(math);
+            *copied.borrow_mut() = mt_tex::to_latex(math).value;
             Ok(())
         });
         assert_eq!(*copied.borrow(), "\\frac{ab}{cd}");
@@ -15117,23 +15268,26 @@ mod cross_slot_tests {
         let mut app = selected_app();
         let cut = std::cell::RefCell::new(String::new());
         app.cut_to(|math| {
-            *cut.borrow_mut() = mt_tex::to_latex(math);
+            *cut.borrow_mut() = mt_tex::to_latex(math).value;
             Ok(())
         });
         assert_eq!(*cut.borrow(), "\\frac{ab}{cd}");
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "xy");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "xy");
         assert!(app.dirty);
         assert!(app.editor.undo());
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "x\\frac{ab}{cd}y");
+        assert_eq!(
+            mt_tex::to_latex(app.editor.math()).value,
+            "x\\frac{ab}{cd}y"
+        );
         assert!(app.editor.redo());
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "xy");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "xy");
     }
 
     #[test]
     fn clearing_a_cross_slot_selection_deletes_it_without_the_clipboard() {
         let mut app = selected_app();
         app.clear();
-        assert_eq!(mt_tex::to_latex(app.editor.math()), "xy");
+        assert_eq!(mt_tex::to_latex(app.editor.math()).value, "xy");
         assert!(app.dirty);
     }
 

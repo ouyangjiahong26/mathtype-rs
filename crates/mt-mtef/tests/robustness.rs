@@ -2,7 +2,12 @@
 //! or an error, never as a panic.
 
 use mt_core::{Class, Delim, Fence, FenceAlign, Font, Frac, FracKind, Math, Node, Sqrt};
-use mt_mtef::{MtefError, parse_bare, read, read_bare, write_bare};
+use mt_mtef::{MtefError, parse_bare, read, read_bare};
+
+// The writer carries a loss report; these fixtures assert the bytes alone.
+fn write_bare(math: &Math) -> Vec<u8> {
+    mt_mtef::write_bare(math).into_value()
+}
 
 /// An equation that uses most of the records the writer emits.
 fn rich_equation() -> Math {
@@ -10,12 +15,7 @@ fn rich_equation() -> Math {
     Math::new(Node::row([
         Node::Frac(Box::new(Frac {
             num: Node::row([variable('a'), Node::symbol('+', Class::Bin), variable('b')]),
-            den: Node::Char(mt_core::Char {
-                style_ref: None,
-                ch: 'x',
-                class: Class::Ord,
-                font: Font::Bold,
-            }),
+            den: Node::Char(mt_core::Char::new('x', Class::Ord, Font::Bold)),
             kind: FracKind::Bar,
             small: false,
         })),
@@ -73,7 +73,15 @@ fn a_line_reads_the_ruler_that_follows_its_options() {
     let parsed = read_bare(&bytes).expect("the line with its ruler reads");
     assert!(parsed.math.body == Node::row([]));
     assert_eq!(parsed.report.skipped, 1, "the ruler adds no content");
-    assert_eq!(parsed.report.lost, 1, "the ruler cannot be written back");
+    assert_eq!(
+        parsed.report.losses.len(),
+        1,
+        "the ruler cannot be written back"
+    );
+    let loss = &parsed.report.losses[0];
+    assert_eq!(loss.field, "ruler");
+    assert!(loss.path.starts_with("0x"), "{:?}", loss.path);
+    assert!(loss.detail.contains("0x01"), "{:?}", loss.detail);
 }
 
 #[test]
@@ -94,7 +102,15 @@ fn a_pile_reads_the_ruler_that_follows_its_options() {
         Node::Row(row) if matches!(row.as_slice(), [Node::Matrix(matrix)] if matrix.kind == mt_core::MatrixKind::Pile)
     ));
     assert_eq!(parsed.report.skipped, 1, "the ruler adds no content");
-    assert_eq!(parsed.report.lost, 1, "the ruler cannot be written back");
+    assert_eq!(
+        parsed.report.losses.len(),
+        1,
+        "the ruler cannot be written back"
+    );
+    let loss = &parsed.report.losses[0];
+    assert_eq!(loss.field, "ruler");
+    assert!(loss.path.starts_with("0x"), "{:?}", loss.path);
+    assert!(loss.detail.contains("0x04"), "{:?}", loss.detail);
 }
 
 #[test]

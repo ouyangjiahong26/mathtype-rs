@@ -1,26 +1,22 @@
 //! Size classes, sizes recorded on a subtree, and the user styles.
 
 use mt_core::{Char, Class, Font, Math, MathStyle, Node, Size, StyleRef, Styled};
-use mt_mtef::{parse_bare, write_bare};
+use mt_mtef::parse_bare;
+
+// The writer carries a loss report; these fixtures assert the bytes alone.
+fn write_bare(math: &Math) -> Vec<u8> {
+    mt_mtef::write_bare(math).into_value()
+}
 
 fn variable() -> Node {
-    Node::Char(Char {
-        ch: 'x',
-        class: Class::Ord,
-        font: Font::Italic,
-        style_ref: None,
-    })
+    Node::Char(Char::new('x', Class::Ord, Font::Italic))
 }
 
 fn sized(style: Option<MathStyle>, size: Option<Size>) -> Node {
-    Node::Styled(Box::new(Styled {
-        nudge: None,
-        body: variable(),
-        style,
-        font: None,
-        class: None,
-        size,
-    }))
+    let mut styled = Styled::new(variable());
+    styled.style = style;
+    styled.size = size;
+    Node::Styled(Box::new(styled))
 }
 
 /// Writing, reading and writing again must agree byte for byte.
@@ -74,11 +70,7 @@ fn the_equation_class_survives() {
         MathStyle::User1,
         MathStyle::User2,
     ] {
-        let math = Math {
-            body: Node::row([variable()]),
-            style,
-            inline: false,
-        };
+        let math = Math::new(Node::row([variable()])).with_style(style);
         let bytes = write_bare(&math);
         let read = parse_bare(&bytes).expect("the stream parses");
         assert_eq!(read.style, style, "the equation's class reads back");
@@ -89,12 +81,7 @@ fn the_equation_class_survives() {
 #[test]
 fn the_user_styles_keep_their_slot_rather_than_a_face() {
     for style in [StyleRef::User1, StyleRef::User2] {
-        let node = Node::Char(Char {
-            ch: 'x',
-            class: Class::Ord,
-            font: Font::Italic,
-            style_ref: Some(style),
-        });
+        let node = Node::Char(Char::new('x', Class::Ord, Font::Italic).with_style_ref(style));
         let math = Math::new(node);
         let bytes = write_bare(&math);
         let read = parse_bare(&bytes).expect("the stream parses");
@@ -120,20 +107,8 @@ fn a_size_class_nested_in_a_script_keeps_its_own_size() {
 
 #[test]
 fn a_font_override_elsewhere_keeps_a_user_style() {
-    let user = Node::Char(Char {
-        ch: 'y',
-        class: Class::Ord,
-        font: Font::Italic,
-        style_ref: Some(StyleRef::User2),
-    });
-    let bold = Node::Styled(Box::new(Styled {
-        nudge: None,
-        body: variable(),
-        style: None,
-        font: Some(Font::Bold),
-        class: None,
-        size: None,
-    }));
+    let user = Node::Char(Char::new('y', Class::Ord, Font::Italic).with_style_ref(StyleRef::User2));
+    let bold = Node::Styled(Box::new(Styled::new(variable()).with_font(Font::Bold)));
     let math = Math::new(Node::row([bold, user]));
     let bytes = write_bare(&math);
     let read = parse_bare(&bytes).expect("the stream parses");
@@ -154,35 +129,18 @@ fn a_size_class_wrapping_scripts_covers_the_whole_construct() {
         sup: Some(variable()),
         precedes: false,
     }));
-    let node = Node::Styled(Box::new(Styled {
-        nudge: None,
-        body,
-        style: Some(MathStyle::Script),
-        font: None,
-        class: None,
-        size: None,
-    }));
+    let node = Node::Styled(Box::new(Styled::new(body).with_style(MathStyle::Script)));
     round_trip(node);
 }
 
 #[test]
 fn a_font_override_keeps_a_size_recorded_elsewhere() {
-    let bold = Node::Styled(Box::new(Styled {
-        nudge: None,
-        body: variable(),
-        style: None,
-        font: Some(Font::Bold),
-        class: None,
-        size: None,
-    }));
-    let sized = Node::Styled(Box::new(Styled {
-        nudge: None,
-        body: variable(),
-        style: Some(MathStyle::Script),
-        font: None,
-        class: None,
-        size: Some(Size::delta(1.0)),
-    }));
+    let bold = Node::Styled(Box::new(Styled::new(variable()).with_font(Font::Bold)));
+    let sized = Node::Styled(Box::new(
+        Styled::new(variable())
+            .with_style(MathStyle::Script)
+            .with_size(Size::delta(1.0)),
+    ));
     let math = Math::new(Node::row([bold, sized]));
     let bytes = write_bare(&math);
     let read = parse_bare(&bytes).expect("the stream parses");
@@ -198,22 +156,12 @@ fn a_font_override_keeps_a_size_recorded_elsewhere() {
 
 #[test]
 fn an_offset_inside_an_outer_class_measures_from_it() {
-    let inner = Node::Styled(Box::new(Styled {
-        nudge: None,
-        body: variable(),
-        style: None,
-        font: None,
-        class: None,
-        size: Some(Size::delta(1.0)),
-    }));
-    let outer = Node::Styled(Box::new(Styled {
-        nudge: None,
-        body: Node::row([inner]),
-        style: Some(MathStyle::Script),
-        font: None,
-        class: None,
-        size: None,
-    }));
+    let inner = Node::Styled(Box::new(
+        Styled::new(variable()).with_size(Size::delta(1.0)),
+    ));
+    let outer = Node::Styled(Box::new(
+        Styled::new(Node::row([inner])).with_style(MathStyle::Script),
+    ));
     let math = Math::new(Node::row([outer]));
     let bytes = write_bare(&math);
     // One point above the subscript class is 32 in 32nds of a point, written as 160.
@@ -240,25 +188,15 @@ fn a_symbol_class_wrapping_scripts_round_trips() {
         sup: Some(variable()),
         precedes: false,
     }));
-    let node = Node::Styled(Box::new(Styled {
-        nudge: None,
-        body,
-        style: Some(MathStyle::Symbol),
-        font: None,
-        class: None,
-        size: None,
-    }));
+    let node = Node::Styled(Box::new(Styled::new(body).with_style(MathStyle::Symbol)));
     round_trip(node);
-    let math = Math {
-        body: Node::row([Node::Scripts(Box::new(mt_core::Scripts {
-            base: variable(),
-            sub: None,
-            sup: Some(variable()),
-            precedes: false,
-        }))]),
-        style: MathStyle::Symbol,
-        inline: false,
-    };
+    let math = Math::new(Node::row([Node::Scripts(Box::new(mt_core::Scripts {
+        base: variable(),
+        sub: None,
+        sup: Some(variable()),
+        precedes: false,
+    }))]))
+    .with_style(MathStyle::Symbol);
     let bytes = write_bare(&math);
     let read = parse_bare(&bytes).expect("the stream parses");
     assert_eq!(read.style, MathStyle::Symbol);
@@ -273,25 +211,15 @@ fn a_sub_symbol_class_wrapping_scripts_round_trips() {
         sup: Some(variable()),
         precedes: false,
     }));
-    let node = Node::Styled(Box::new(Styled {
-        nudge: None,
-        body,
-        style: Some(MathStyle::SubSymbol),
-        font: None,
-        class: None,
-        size: None,
-    }));
+    let node = Node::Styled(Box::new(Styled::new(body).with_style(MathStyle::SubSymbol)));
     round_trip(node);
-    let math = Math {
-        body: Node::row([Node::Scripts(Box::new(mt_core::Scripts {
-            base: variable(),
-            sub: None,
-            sup: Some(variable()),
-            precedes: false,
-        }))]),
-        style: MathStyle::SubSymbol,
-        inline: false,
-    };
+    let math = Math::new(Node::row([Node::Scripts(Box::new(mt_core::Scripts {
+        base: variable(),
+        sub: None,
+        sup: Some(variable()),
+        precedes: false,
+    }))]))
+    .with_style(MathStyle::SubSymbol);
     let bytes = write_bare(&math);
     let read = parse_bare(&bytes).expect("the stream parses");
     assert_eq!(read.style, MathStyle::SubSymbol);

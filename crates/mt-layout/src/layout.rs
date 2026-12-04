@@ -210,6 +210,7 @@ impl<'a> Ctx<'a> {
 /// items has `n + 1` of them: the row's left edge, the start of each item, and the row's right
 /// edge.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct RowAnchor {
     /// Path of the row, exactly as [`mt_core::Path`] addresses it (root row = `Path::root()`).
     pub path: Path,
@@ -234,6 +235,35 @@ pub struct RowAnchor {
     pub height: f64,
     /// Extent of the row below the baseline in points.
     pub depth: f64,
+}
+
+impl RowAnchor {
+    /// A row at `path` whose baseline-left corner is `origin`, with the given insertion offsets.
+    pub fn new(path: Path, origin: (f64, f64), offsets: Vec<f64>) -> Self {
+        Self {
+            path,
+            origin,
+            offsets,
+            advances: Vec::new(),
+            width: 0.0,
+            height: 0.0,
+            depth: 0.0,
+        }
+    }
+
+    /// The advance of every item in the row.
+    pub fn with_advances(mut self, advances: Vec<f64>) -> Self {
+        self.advances = advances;
+        self
+    }
+
+    /// The row's own width and vertical extents, in points.
+    pub fn with_extent(mut self, width: f64, height: f64, depth: f64) -> Self {
+        self.width = width;
+        self.height = height;
+        self.depth = depth;
+        self
+    }
 }
 
 /// The geometry of one laid-out row, gathered while it is laid out and recorded when it is done.
@@ -321,6 +351,7 @@ fn level_of(style: MathStyle) -> u8 {
         | MathStyle::User2 => 0,
         MathStyle::Script | MathStyle::SubSymbol => 1,
         MathStyle::ScriptScript => 2,
+        _ => 0,
     }
 }
 
@@ -358,6 +389,15 @@ fn layout_node(node: &Node, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         Node::Styled(styled) => layout_styled(styled, ctx, ox, oy),
         Node::Align => zero_box(),
         Node::Error(message) => layout_message(message, ctx, ox, oy),
+        // A node variant this version does not know takes no room. The assertion records the
+        // skip in debug builds, where a caller can still tell which node went missing.
+        _ => {
+            debug_assert!(
+                false,
+                "a node variant this version does not know is skipped"
+            );
+            zero_box()
+        }
     }
 }
 
@@ -529,6 +569,8 @@ fn node_class(node: &Node) -> Option<Class> {
                 .unwrap_or(Class::Ord),
         ),
         Node::Row(row) => (!row.is_empty()).then_some(Class::Ord),
+        // A node variant this version does not know takes part in no spacing decision.
+        _ => None,
     }
 }
 
@@ -595,6 +637,8 @@ fn class_index(class: Class) -> usize {
         Class::Close => 5,
         Class::Punct => 6,
         Class::Inner => 7,
+        // A class this version does not know takes the ordinary-atom row.
+        _ => 0,
     }
 }
 
@@ -1362,17 +1406,7 @@ fn layout_slash_frac(frac: &Frac, ctx: &Ctx, ox: f64, oy: f64, stacked: bool) ->
     let denominator_ctx = ctx.slot(1).at_level(level);
     let numerator = layout_node(&frac.num, &numerator_ctx, 0.0, 0.0);
     let denominator = layout_node(&frac.den, &denominator_ctx, 0.0, 0.0);
-    let slash = layout_char(
-        Char {
-            style_ref: None,
-            ch: '/',
-            class: Class::Ord,
-            font: Font::Upright,
-        },
-        ctx,
-        0.0,
-        0.0,
-    );
+    let slash = layout_char(Char::new('/', Class::Ord, Font::Upright), ctx, 0.0, 0.0);
     let spacing = &ctx.style.spacing;
     let kern = ctx.percent(spacing.fraction_gap);
     let shift = if stacked {
@@ -1921,6 +1955,7 @@ fn stack_limits(limits: StackLimits, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         Side::Center | Side::AtRelation | Side::AtDecimal => (width - part) / 2.0,
         Side::Left => 0.0,
         Side::Right => width - part,
+        _ => (width - part) / 2.0,
     };
     let base_top = base_shift - base.h;
 
@@ -1999,6 +2034,12 @@ fn layout_fence(fence: &Fence, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         FenceAlign::Centered => {
             let body_y = (body.h - body.d) / 2.0 - axis;
             (body_y, -axis, body.h + body.d + 2.0 * overhang)
+        }
+        // An alignment this version does not know keeps the axis-relative placement.
+        _ => {
+            let above = (body.h - axis).max(0.0);
+            let below = (body.d + axis).max(0.0);
+            (0.0, -axis, 2.0 * above.max(below) + 2.0 * overhang)
         }
     };
     let open = fence.open.open().map(|ch| {
@@ -2314,6 +2355,8 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         VerticalAlign::Bottom => -row_y[rows - 1],
         VerticalAlign::Centered => -ink_centre,
         VerticalAlign::Axis => -axis - ink_centre,
+        // An alignment this version does not know centres the table on its middle baseline.
+        _ => -middle_baseline,
     };
     let table_h = stack_h - shift;
     let table_d = stack_d + shift;
@@ -2397,6 +2440,7 @@ fn layout_matrix(matrix: &Matrix, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
                             }
                             Side::Left => 0.0,
                             Side::Right => col_w[c] - laid.w,
+                            _ => (col_w[c] - laid.w) / 2.0,
                         };
                         if c < filled {
                             place(&mut laid.node, &ctx.slot(flat + c), x + offset, y);
@@ -2626,6 +2670,9 @@ impl PartitionLine {
                     offset += self.thickness + self.gap;
                 }
             }
+            // A line style this version does not know draws nothing. The assertion records the
+            // skip in debug builds, where a caller can still tell which style went missing.
+            _ => debug_assert!(false, "a line style this version does not know is skipped"),
         }
     }
 }
@@ -2841,6 +2888,7 @@ fn place_line(
             }
             Side::Left => 0.0,
             Side::Right => columns.width[c] - segment.laid.w,
+            _ => (columns.width[c] - segment.laid.w) / 2.0,
         };
         xs.push(columns.body_x + columns.x[c] + offset);
     }
@@ -2984,6 +3032,8 @@ fn default_delims(kind: MatrixKind) -> (Delim, Delim) {
         | MatrixKind::Array
         | MatrixKind::Pile
         | MatrixKind::LongDivision => (Delim::None, Delim::None),
+        // A table kind this version does not know draws no delimiters.
+        _ => (Delim::None, Delim::None),
     }
 }
 
@@ -3431,6 +3481,8 @@ fn layout_styled(styled: &Styled, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
     let size = match styled.size {
         Some(Size::Delta(delta)) => Some(base + f64::from(delta) / 32.0),
         Some(Size::Points(points)) => Some(f64::from(points) / 32.0),
+        // A size form this version does not know keeps the class's size.
+        Some(_) => Some(base),
         None if styled.style.is_some() => Some(base),
         None => None,
     };

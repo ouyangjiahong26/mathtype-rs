@@ -1384,7 +1384,8 @@ pub fn insert_numbered(
     match position {
         Position::BodyEnd => {
             let math_xml = mt_omml::write(math);
-            let fragment = numbered_paragraph(&math_xml, style, side, &bookmark, id);
+            document.record_losses(math_xml.report);
+            let fragment = numbered_paragraph(&math_xml.value, style, side, &bookmark, id);
             document.insert_fragment(position, &fragment)
         }
         Position::ParagraphEnd { block }
@@ -1392,7 +1393,8 @@ pub fn insert_numbered(
         | Position::AfterItem { block, .. } => {
             ensure_tab_stop(document, block, side)?;
             let math_xml = mt_omml::write(math);
-            let fragment = numbered_inline(&math_xml, style, side, &bookmark, id);
+            document.record_losses(math_xml.report);
+            let fragment = numbered_inline(&math_xml.value, style, side, &bookmark, id);
             document.insert_fragment(position, &fragment)
         }
         Position::ParagraphPropertiesStart { .. } | Position::AfterParagraph { .. } => {

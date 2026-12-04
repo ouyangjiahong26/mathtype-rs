@@ -609,7 +609,7 @@ fn a_whole_document_of_formulas_is_rewritten_in_turn() {
     assert_eq!(targets.len(), 3);
     for (block, item, math) in targets.into_iter().rev() {
         // Whatever the tree says, square it.
-        let rewritten = parse_tex(&format!("({})^2", to_latex(&math))).expect("parses");
+        let rewritten = parse_tex(&format!("({})^2", to_latex(&math).value)).expect("parses");
         document
             .replace(
                 block,
@@ -628,7 +628,9 @@ fn a_whole_document_of_formulas_is_rewritten_in_turn() {
         equations
             .iter()
             .filter(|equation| matches!(equation.kind, EquationKind::Omath { .. }))
-            .all(|equation| to_latex(equation.math.as_ref().unwrap()).contains("^2"))
+            .all(|equation| to_latex(equation.math.as_ref().unwrap())
+                .value
+                .contains("^2"))
     );
 }
 
@@ -1132,5 +1134,36 @@ fn new_object_previews_share_one_shape_type_definition() {
         xml.matches("o:ole=\"\"").count(),
         2,
         "each preview shape is an OLE shape: {xml}"
+    );
+}
+
+#[test]
+fn replacing_with_office_math_reports_the_fields_it_cannot_carry() {
+    let mut document = open(&realistic_docx());
+    let equation = document
+        .equations()
+        .into_iter()
+        .find(|equation| matches!(equation.kind, EquationKind::Omath { .. }))
+        .expect("the fixture has an Office Math formula");
+    let math = mt_core::Math::new(mt_core::Node::Styled(Box::new(
+        mt_core::Styled::new(mt_core::Node::variable('x')).with_size(mt_core::Size::delta(2.0)),
+    )));
+    document
+        .replace(
+            equation.block,
+            equation.item,
+            Replacement::OMath {
+                math,
+                display: false,
+            },
+        )
+        .expect("the replacement writes");
+    assert!(
+        document
+            .losses()
+            .iter()
+            .any(|loss| loss.field == "Styled.size"),
+        "{:?}",
+        document.losses()
     );
 }

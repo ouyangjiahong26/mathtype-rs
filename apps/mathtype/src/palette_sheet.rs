@@ -9,10 +9,6 @@
 use mt_core::{Char, Class, Font, Math, Node, Path, Space};
 use mt_edit::{Editor, PaletteItem, PaletteKind, category_palettes, palettes};
 
-/// The panels whose Greek letters the sheet covers. The lowercase and uppercase panels hold the
-/// grid; the statistics and trigonometry palettes repeat letters from it.
-const GREEK_PANELS: [&str; 4] = ["小写希腊", "大写希腊", "统计", "三角"];
-
 /// Whether `ch` is a Greek letter the panels offer.
 ///
 /// The hook theta `ϑ` counts as one: it sits in the lowercase grid next to the letters. The
@@ -28,7 +24,7 @@ fn is_greek_letter(ch: char) -> bool {
 fn greek_entries() -> Vec<(char, Class, Font)> {
     let mut entries: Vec<(char, Class, Font)> = Vec::new();
     for palette in palettes().iter().chain(category_palettes().iter()) {
-        if !GREEK_PANELS.contains(&palette.name) {
+        if !crate::palette_text::GREEK_PALETTES.contains(&palette.id) {
             continue;
         }
         for column in palette.columns {
@@ -115,12 +111,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         }
         .ok_or_else(|| format!("typing {ch} inserted no character"))?;
         let math = Math::new(Node::row([
-            Node::Char(Char {
-                ch: *ch,
-                class: *class,
-                font: *font,
-                style_ref: None,
-            }),
+            Node::Char(Char::new(*ch, *class, *font)),
             Node::Space(Space::Quad),
             typed_node,
         ]));
@@ -143,7 +134,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     for (index, entry) in templates.iter().enumerate() {
         listing.push_str(&format!(
             "{}\tT-{:02}-{index:03}.png\t{}\n",
-            palettes()[entry.panel].name,
+            crate::palette_text::palette_name(palettes()[entry.panel].id),
             entry.panel,
             entry.name
         ));

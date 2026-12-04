@@ -30,7 +30,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use mt_core::Math;
+use mt_core::{Loss, Math};
 use mt_docx::{Document, Equation, EquationKind, Replacement, RunStyle};
 use mt_layout::layout;
 use mt_render::RenderOptions;
@@ -359,6 +359,8 @@ pub struct Entry {
     /// The converted text (report mode) or the product file name (export mode); for replacements,
     /// a short note of what replaced the formula.
     pub output: String,
+    /// What the target format could not carry, in the order the writer met it.
+    pub losses: Vec<Loss>,
 }
 
 /// The summary of a finished (or aborted) run.
@@ -450,6 +452,14 @@ pub(crate) fn append_entries_text(out: &mut String, entries: &[Entry]) {
             "  #{} {}: {}",
             entry.index, entry.location, entry.output
         );
+        if !entry.losses.is_empty() {
+            let _ = writeln!(
+                out,
+                "    警告: 目标格式未携带 {} 条信息，涉及字段 {}",
+                entry.losses.len(),
+                Loss::fields(&entry.losses).join("、")
+            );
+        }
     }
 }
 
@@ -480,11 +490,24 @@ pub(crate) fn append_entries_json(out: &mut String, entries: &[Entry]) {
         }
         let _ = write!(
             out,
-            "{{\"index\":{},\"location\":\"{}\",\"output\":\"{}\"}}",
+            "{{\"index\":{},\"location\":\"{}\",\"output\":\"{}\",\"losses\":[",
             entry.index,
             json_escape(&entry.location),
             json_escape(&entry.output)
         );
+        for (loss_index, loss) in entry.losses.iter().enumerate() {
+            if loss_index > 0 {
+                out.push(',');
+            }
+            let _ = write!(
+                out,
+                "{{\"path\":\"{}\",\"field\":\"{}\",\"detail\":\"{}\"}}",
+                json_escape(&loss.path),
+                json_escape(loss.field),
+                json_escape(&loss.detail)
+            );
+        }
+        out.push_str("]}");
     }
     out.push(']');
 }
@@ -668,7 +691,7 @@ pub fn run(
             break;
         }
         match convert_item(&mut doc, &equation, &item, options) {
-            Ok(output) => {
+            Ok(conversion) => {
                 report.succeeded += 1;
                 if centre && item.display {
                     display_blocks.push(item.block);
@@ -676,7 +699,8 @@ pub fn run(
                 report.entries.push(Entry {
                     index: item.index,
                     location: item.location.clone(),
-                    output,
+                    output: conversion.note,
+                    losses: conversion.losses,
                 });
             }
             Err(error) => {
@@ -705,62 +729,99 @@ pub fn run(
     Ok(Outcome { report, docx })
 }
 
-/// Converts one located formula; `Ok` carries the note the report lists for it.
+/// One converted formula: the note the report lists for it and what the target format dropped.
+struct Conversion {
+    note: String,
+    losses: Vec<Loss>,
+}
+
+impl Conversion {
+    /// A conversion whose writer reported no losses.
+    fn plain(note: impl Into<String>) -> Self {
+        Self {
+            note: note.into(),
+            losses: Vec::new(),
+        }
+    }
+}
+
+/// Converts one located formula.
 fn convert_item(
     doc: &mut Document,
     equation: &Equation,
     item: &PlanItem,
     options: &Options,
-) -> Result<String, String> {
+) -> Result<Conversion, String> {
     let math = equation
         .math
         .clone()
         .ok_or_else(|| "无法读取公式树（Office Math 解析失败或对象流损坏）".to_string())?;
     match options.format {
         TargetFormat::Latex => {
-            let latex = mt_tex::to_latex(&math);
-            match options.mode {
-                Mode::Report => Ok(latex),
-                Mode::Export => export_text(doc, item, &latex, options),
-                Mode::Replace => replace_text(doc, equation, item, &latex),
-            }
+            let written = mt_tex::to_latex(&math);
+            let note = match options.mode {
+                Mode::Report => written.value,
+                Mode::Export => export_text(doc, item, &written.value, options)?,
+                Mode::Replace => replace_text(doc, equation, item, &written.value)?,
+            };
+            Ok(Conversion {
+                note,
+                losses: written.report.losses,
+            })
         }
         TargetFormat::MathMl => {
-            let markup = mt_mathml::write(&math);
-            match options.mode {
-                Mode::Report => Ok(markup),
-                Mode::Export => export_text(doc, item, &markup, options),
-                Mode::Replace => replace_text(doc, equation, item, &markup),
-            }
+            let written = mt_mathml::write(&math);
+            let note = match options.mode {
+                Mode::Report => written.value,
+                Mode::Export => export_text(doc, item, &written.value, options)?,
+                Mode::Replace => replace_text(doc, equation, item, &written.value)?,
+            };
+            Ok(Conversion {
+                note,
+                losses: written.report.losses,
+            })
         }
-        TargetFormat::OMath => {
-            let markup = mt_omml::write(&math);
-            match options.mode {
-                Mode::Report => Ok(markup),
-                Mode::Export => export_text(doc, item, &markup, options),
-                Mode::Replace => {
-                    doc.replace(
-                        equation.block,
-                        equation.item,
-                        Replacement::OMath {
-                            math,
-                            display: item.display,
-                        },
-                    )
-                    .map_err(|error| format!("替换失败: {error}"))?;
-                    Ok("已替换为 Office 原生公式".to_string())
-                }
+        TargetFormat::OMath => match options.mode {
+            Mode::Report => {
+                let written = mt_omml::write(&math);
+                Ok(Conversion {
+                    note: written.value,
+                    losses: written.report.losses,
+                })
             }
-        }
+            Mode::Export => {
+                let written = mt_omml::write(&math);
+                Ok(Conversion {
+                    note: export_text(doc, item, &written.value, options)?,
+                    losses: written.report.losses,
+                })
+            }
+            Mode::Replace => {
+                doc.replace(
+                    equation.block,
+                    equation.item,
+                    Replacement::OMath {
+                        math,
+                        display: item.display,
+                    },
+                )
+                .map_err(|error| format!("替换失败: {error}"))?;
+                // The document's own writer recorded what the OMML could not carry.
+                Ok(Conversion {
+                    note: "已替换为 Office 原生公式".to_string(),
+                    losses: doc.take_losses(),
+                })
+            }
+        },
         TargetFormat::Png => {
             let preferences = mt_mtef::default_preferences_at(options.size);
             match options.mode {
                 Mode::Report => {
                     let preview = render_png(&math, options, &preferences, false)?;
-                    Ok(format!(
+                    Ok(Conversion::plain(format!(
                         "{}×{} px（清单模式不写出文件；用 --mode export 导出图片）",
                         preview.width, preview.height
-                    ))
+                    )))
                 }
                 Mode::Export => {
                     let preview = render_png(&math, options, &preferences, false)?;
@@ -768,7 +829,7 @@ fn convert_item(
                     let path = options.export_dir.join(&name);
                     std::fs::write(&path, &preview.bytes)
                         .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
-                    Ok(name)
+                    Ok(Conversion::plain(name))
                 }
                 Mode::Replace => {
                     let inline = block_is_inline(doc, equation.block);
@@ -777,12 +838,14 @@ fn convert_item(
                     let data = image_data(placed_preview(inline, preview), item, options);
                     doc.replace(equation.block, equation.item, Replacement::Image(data))
                         .map_err(|error| format!("替换失败: {error}"))?;
-                    Ok(format!("已替换为图片 {width}×{height} px").to_string())
+                    Ok(Conversion::plain(format!(
+                        "已替换为图片 {width}×{height} px"
+                    )))
                 }
             }
         }
         TargetFormat::Ole => match options.mode {
-            Mode::Report => Ok(match &equation.kind {
+            Mode::Report => Ok(Conversion::plain(match &equation.kind {
                 EquationKind::Ole { prog_id, .. } => format!(
                     "改写原嵌入对象（ProgID {}，保留预览）",
                     prog_id.as_deref().unwrap_or("未知")
@@ -790,7 +853,7 @@ fn convert_item(
                 EquationKind::Omath { .. } => format!(
                     "{MATHTYPE_PROG_ID} 嵌入对象（清单模式不写出对象，用 --mode replace 写入文档）"
                 ),
-            }),
+            })),
             Mode::Export => Err("ole 目标不支持 export 模式".to_owned()),
             Mode::Replace => {
                 let preferences = mt_mtef::default_preferences_at(options.size);
@@ -820,7 +883,10 @@ fn convert_item(
                     },
                 )
                 .map_err(|error| format!("替换失败: {error}"))?;
-                Ok(format!("已替换为 MathType 嵌入对象{note}"))
+                Ok(Conversion {
+                    note: format!("已替换为 MathType 嵌入对象{note}"),
+                    losses: doc.take_losses(),
+                })
             }
         },
     }
@@ -936,18 +1002,12 @@ fn render_png(
     // MathType's typesetting of the same object agree. The faces stay the preview's own.
     let style = mt_style_preset::layout_style_from_sizes(preferences);
     let boxes = layout(math, &metrics, &style);
-    let render = RenderOptions {
-        scale: options.dpi / 72.0,
-        ..RenderOptions::default()
-    };
+    let render = RenderOptions::default().with_scale(options.dpi / 72.0);
     // An inline preview is part of the text line, so its width must be the equation's own width
     // and the side padding is dropped. The vertical padding stays, because the baseline offset
     // the host is told depends on it.
     let padding = if inline {
-        mt_render::Padding {
-            horizontal_em: 0.0,
-            vertical_em: render.padding_em,
-        }
+        mt_render::Padding::new(0.0, render.padding_em)
     } else {
         render.padding()
     };

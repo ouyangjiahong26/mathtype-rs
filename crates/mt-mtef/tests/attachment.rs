@@ -1,6 +1,11 @@
 //! Reading the equation object an issue brought in: a line with a ruler written by MathType 7.
 
-use mt_mtef::{read, read_from_ole, write};
+use mt_mtef::{read, read_from_ole};
+
+// The writer carries a loss report; these fixtures assert the bytes alone.
+fn write(math: &mt_core::Math) -> Vec<u8> {
+    mt_mtef::write(math).into_value()
+}
 
 /// The equation as `mt-tex` spells it. The stream ends with a comma, which belongs to the
 /// equation and is kept.
@@ -15,7 +20,7 @@ fn reads_an_equation_with_an_inline_ruler() {
         .expect("it holds an equation stream");
     let parsed = read(&stream).expect("the equation reads");
 
-    assert_eq!(mt_tex::to_latex(&parsed.math), LATEX);
+    assert_eq!(mt_tex::to_latex(&parsed.math).value, LATEX);
 
     let again = read(&write(&parsed.math)).expect("the written equation reads");
     assert_eq!(again.math, parsed.math);

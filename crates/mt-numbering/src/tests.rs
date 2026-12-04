@@ -30,7 +30,7 @@ fn fixture(count: usize) -> Vec<u8> {
     );
     for source in sources().into_iter().take(count) {
         xml.push_str("<w:p>");
-        xml.push_str(&mt_omml::write(&math(source)));
+        xml.push_str(&mt_omml::write(&math(source)).value);
         xml.push_str("</w:p>");
     }
     xml.push_str("</w:body></w:document>");
@@ -642,7 +642,7 @@ fn numbering_a_paragraph_that_already_has_properties_keeps_them() {
          xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><w:body>\
          <w:p><w:pPr><w:pStyle w:val=\"Normal\"/></w:pPr>",
     );
-    xml.push_str(&mt_omml::write(&math("x")));
+    xml.push_str(&mt_omml::write(&math("x")).value);
     xml.push_str("</w:p></w:body></w:document>");
     let mut writer = ZipWriter::new(std::io::Cursor::new(Vec::new()));
     writer

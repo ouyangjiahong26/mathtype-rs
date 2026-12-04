@@ -85,12 +85,11 @@ pub fn presentation(
         _ => requested_points,
     };
     let (boxes, style, metrics) = lay_out(math, size)?;
-    let options = RenderOptions {
-        scale: DIB_SCALE,
-        padding_em: 0.0,
-        foreground: [0, 0, 0, 255],
-        background: Some([255, 255, 255, 255]),
-    };
+    let options = RenderOptions::default()
+        .with_scale(DIB_SCALE)
+        .with_padding_em(0.0)
+        .with_foreground([0, 0, 0, 255])
+        .with_background(Some([255, 255, 255, 255]));
     let image = render(&boxes, &style, metrics.faces(), &options);
     let width_pt = boxes.width();
     let height_pt = boxes.height() + boxes.depth();
@@ -100,12 +99,10 @@ pub fn presentation(
         &boxes,
         &style,
         metrics.faces(),
-        &RenderOptions {
-            scale: 1.0,
-            padding_em: 0.0,
-            foreground: [0, 0, 0, 255],
-            background: None,
-        },
+        &RenderOptions::default()
+            .with_scale(1.0)
+            .with_padding_em(0.0)
+            .with_foreground([0, 0, 0, 255]),
     );
     Some(Presentation {
         width_pt,

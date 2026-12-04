@@ -24,21 +24,11 @@ fn symbol(ch: char, class: Class) -> Node {
 }
 
 fn digit(ch: char) -> Node {
-    Node::Char(Char {
-        style_ref: None,
-        ch,
-        class: Class::Ord,
-        font: Font::Upright,
-    })
+    Node::Char(Char::new(ch, Class::Ord, Font::Upright))
 }
 
 fn face(ch: char, font: Font) -> Node {
-    Node::Char(Char {
-        style_ref: None,
-        ch,
-        class: Class::Ord,
-        font,
-    })
+    Node::Char(Char::new(ch, Class::Ord, font))
 }
 
 fn text(text: &str) -> Node {
@@ -497,14 +487,11 @@ fn a_table_kind_marker_is_read_back() {
 fn style_wrappers_carry_the_size_preset_and_the_face() {
     assert_eq!(
         parse("<math><mrow><mstyle scriptlevel=\"1\" mathvariant=\"bold\"><mi>x</mi></mstyle></mrow></math>").unwrap(),
-        math(row([Node::Styled(Box::new(Styled {
-            nudge: None,
-            size: None,
-            body: variable('x'),
-            style: Some(MathStyle::Script),
-            font: Some(Font::Bold),
-            class: None,
-        }))]))
+        math(row([Node::Styled(Box::new(
+            Styled::new(variable('x'))
+                .with_style(MathStyle::Script)
+                .with_font(Font::Bold),
+        ))]))
     );
 }
 
@@ -512,11 +499,7 @@ fn style_wrappers_carry_the_size_preset_and_the_face() {
 fn a_lone_style_wrapper_at_the_top_becomes_the_equation_style() {
     assert_eq!(
         parse("<math><mstyle scriptlevel=\"2\"><mi>x</mi></mstyle></math>").unwrap(),
-        Math {
-            body: variable('x'),
-            style: MathStyle::ScriptScript,
-            inline: false,
-        }
+        Math::new(variable('x')).with_style(MathStyle::ScriptScript)
     );
 }
 
@@ -537,41 +520,12 @@ fn the_display_attribute_sets_the_placement_flag() {
 #[test]
 fn phantom_padded_and_enclosed_bodies_wrap_their_content() {
     let cases = [
-        (
-            "<mphantom>",
-            "</mphantom>",
-            Styled {
-                nudge: None,
-                size: None,
-                body: variable('x'),
-                style: None,
-                font: None,
-                class: None,
-            },
-        ),
-        (
-            "<mpadded>",
-            "</mpadded>",
-            Styled {
-                nudge: None,
-                size: None,
-                body: variable('x'),
-                style: None,
-                font: None,
-                class: None,
-            },
-        ),
+        ("<mphantom>", "</mphantom>", Styled::new(variable('x'))),
+        ("<mpadded>", "</mpadded>", Styled::new(variable('x'))),
         (
             "<menclose notation=\"box\">",
             "</menclose>",
-            Styled {
-                nudge: None,
-                size: None,
-                body: variable('x'),
-                style: None,
-                font: None,
-                class: Some(Class::Inner),
-            },
+            Styled::new(variable('x')).with_class(Class::Inner),
         ),
     ];
     for (open, close, wrapper) in cases {

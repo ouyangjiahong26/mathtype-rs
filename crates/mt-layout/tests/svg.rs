@@ -109,14 +109,9 @@ fn text_is_escaped_and_faces_are_marked() {
     let svg = svg(Node::row([
         Node::text("<&>"),
         Node::variable('x'),
-        Node::Styled(Box::new(mt_core::Styled {
-            nudge: None,
-            size: None,
-            body: Node::variable('n'),
-            style: None,
-            font: Some(mt_core::Font::Bold),
-            class: None,
-        })),
+        Node::Styled(Box::new(
+            mt_core::Styled::new(Node::variable('n')).with_font(mt_core::Font::Bold),
+        )),
     ]));
     // Each glyph is its own text element, so the three escaped characters stand apart.
     assert!(svg.contains("&lt;"), "less-than is escaped");
@@ -199,14 +194,7 @@ impl FontMetrics for VariantParens {
     }
 
     fn variant(&self, ch: char, _font: Font, level: u16) -> Option<GlyphVariant> {
-        (ch == '(' && level == 1).then_some(GlyphVariant {
-            advance: 0.6,
-            height: 1.5,
-            depth: 0.4,
-            inset: 0.0,
-            ink_left: 0.0,
-            top_left: None,
-        })
+        (ch == '(' && level == 1).then_some(GlyphVariant::new(0.6, 1.5, 0.4, 0.0))
     }
 }
 
@@ -262,13 +250,10 @@ impl FontMetrics for Pieces {
             (PieceFace::Fences, '|') => (0.247, 0.468, 0.040, None),
             _ => return None,
         };
-        Some(GlyphVariant {
-            advance,
-            height,
-            depth,
-            inset: 0.0,
-            ink_left: 0.0,
-            top_left,
+        let variant = GlyphVariant::new(advance, height, depth, 0.0);
+        Some(match top_left {
+            Some(top_left) => variant.with_top_left(top_left),
+            None => variant,
         })
     }
 }

@@ -12,6 +12,7 @@
 
 pub mod ast;
 pub mod faces;
+pub mod report;
 
 pub use ast::{
     Accent, AccentKind, ArrowKind, BigOp, Char, Class, Delim, Fence, FenceAlign, Font, Frac,
@@ -22,3 +23,4 @@ pub use faces::{
     Convention, class_of_char, class_of_char_with, extra_letter, is_cjk, is_extra_face,
     is_large_op_with, is_symbol_face,
 };
+pub use report::{ConvertError, Loss, Report, Written};

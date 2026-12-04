@@ -86,10 +86,7 @@ fn first_inked_column(image: &Image) -> Option<u32> {
 fn png_has_magic_and_header_dimensions_matching_the_image() {
     let faces = faces();
     let tree = sample();
-    let options = RenderOptions {
-        scale: 2.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(2.0);
     let png = render_png(&tree, &style(), &faces, &options).expect("PNG encodes");
 
     let (width, height) = png_dimensions(&png);
@@ -109,10 +106,7 @@ fn png_has_magic_and_header_dimensions_matching_the_image() {
 fn a_glyph_puts_ink_inside_the_box_and_none_in_the_corner() {
     let faces = faces();
     let tree = boxes(Node::variable('x'));
-    let options = RenderOptions {
-        scale: 3.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(3.0);
     let image = render(&tree, &style(), &faces, &options);
 
     let inked = image.rgba.chunks_exact(4).filter(|p| p[3] > 0).count();
@@ -140,19 +134,13 @@ fn scale_multiplies_the_output_dimensions() {
         &tree,
         &style(),
         &faces,
-        &RenderOptions {
-            scale: 1.0,
-            ..RenderOptions::default()
-        },
+        &RenderOptions::default().with_scale(1.0),
     );
     let large = render(
         &tree,
         &style(),
         &faces,
-        &RenderOptions {
-            scale: 2.0,
-            ..RenderOptions::default()
-        },
+        &RenderOptions::default().with_scale(2.0),
     );
 
     assert_eq!(small.width as f64, width.ceil());
@@ -179,10 +167,7 @@ fn a_rule_renders_as_a_filled_band() {
         height: 1.0,
         depth: 1.0,
     };
-    let options = RenderOptions {
-        scale: 4.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(4.0);
     let image = render(&tree, &style(), &faces, &options);
 
     let (bx0, by0, _, _) = image_bounds(&tree, &style(), &faces, &options);
@@ -221,10 +206,7 @@ fn a_dashed_rule_leaves_gaps() {
         height: 1.0,
         depth: 1.0,
     };
-    let options = RenderOptions {
-        scale: 4.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(4.0);
     let image = render(&tree, &style(), &faces, &options);
 
     let (bx0, _, _, _) = image_bounds(&tree, &style(), &faces, &options);
@@ -381,10 +363,7 @@ fn an_empty_hbox_still_renders_a_valid_tiny_image() {
     assert_eq!(png_dimensions(&png), (6, 6));
 
     // An opaque background fills every pixel.
-    let opaque = RenderOptions {
-        background: Some([255, 0, 0, 255]),
-        ..RenderOptions::default()
-    };
+    let opaque = RenderOptions::default().with_background(Some([255, 0, 0, 255]));
     let filled = render(&tree, &style(), &faces, &opaque);
     assert!(
         filled
@@ -440,12 +419,11 @@ fn a_glyph_at_ten_points_starts_near_that_column() {
 /// unchanged.
 #[test]
 fn options_keep_the_single_padding_field() {
-    let options = RenderOptions {
-        scale: 2.0,
-        padding_em: 0.5,
-        foreground: [0, 0, 0, 255],
-        background: None,
-    };
+    let options = RenderOptions::default()
+        .with_scale(2.0)
+        .with_padding_em(0.5)
+        .with_foreground([0, 0, 0, 255])
+        .with_background(None);
     assert_eq!(options.padding(), Padding::uniform(0.5));
 }
 
@@ -455,15 +433,9 @@ fn options_keep_the_single_padding_field() {
 fn horizontal_padding_is_separate_from_vertical_padding() {
     let faces = faces();
     let tree = sample();
-    let padded = RenderOptions {
-        scale: 3.0,
-        ..RenderOptions::default()
-    };
+    let padded = RenderOptions::default().with_scale(3.0);
     let full = padded.padding();
-    let tight = Padding {
-        horizontal_em: 0.0,
-        vertical_em: full.vertical_em,
-    };
+    let tight = Padding::new(0.0, full.vertical_em);
     let pad = padded.padding_em * style().size;
 
     let (x0, y0, x1, y1) = image_bounds_with_padding(&tree, &style(), &faces, full);
@@ -575,10 +547,7 @@ fn a_growing_bracket_does_not_fatten_its_stem() {
     let faces = faces();
     let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("the bundled math font parses");
     let style = LayoutStyle::display(12.0);
-    let options = RenderOptions {
-        scale: 8.33,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_scale(8.33);
     let mut widths = Vec::new();
     for rows in 1..=4 {
         let mut matrix = Matrix::empty(rows, 1);

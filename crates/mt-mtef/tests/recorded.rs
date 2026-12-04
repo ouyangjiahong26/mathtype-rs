@@ -9,7 +9,16 @@
 //! MathType 6 and records its brace and bracket templates.
 
 use mt_core::{AccentKind, Font, MatrixKind, Node};
-use mt_mtef::{parse_bare, read, write, write_bare};
+use mt_mtef::{parse_bare, read};
+
+// The writers carry a loss report; these fixtures assert the bytes alone.
+fn write(math: &mt_core::Math) -> Vec<u8> {
+    mt_mtef::write(math).into_value()
+}
+
+fn write_bare(math: &mt_core::Math) -> Vec<u8> {
+    mt_mtef::write_bare(math).into_value()
+}
 
 mod common;
 
