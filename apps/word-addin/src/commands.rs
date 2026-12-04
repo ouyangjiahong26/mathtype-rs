@@ -406,7 +406,8 @@ fn object_server_registered() -> bool {
 /// What to say when the object server is not there.
 fn missing_object_server() -> String {
     format!(
-        "the {OBJECT_SERVER} object server is not registered; run install.ps1 in apps/ole-server"
+        "the {OBJECT_SERVER} object server is not registered; this is a per-user (lite) install. \
+         Re-run the installer and choose all users."
     )
 }
 
@@ -1633,7 +1634,10 @@ fn image_path(directory: &str, name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, DEFAULT_SIZE, editor_in, image_path, render_size, usable_size};
+    use super::{
+        Command, DEFAULT_SIZE, editor_in, image_path, missing_object_server, render_size,
+        usable_size,
+    };
 
     #[test]
     fn the_editor_is_looked_for_beside_the_addin() {
@@ -1649,6 +1653,13 @@ mod tests {
         std::fs::write(&editor, b"").expect("editor file");
         assert_eq!(editor_in(&directory), Some(editor));
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_missing_object_server_names_the_lite_install_and_the_fix() {
+        let message = missing_object_server();
+        assert!(message.contains("lite"), "{message}");
+        assert!(message.contains("all users"), "{message}");
     }
 
     #[test]
