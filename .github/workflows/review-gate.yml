@@ -29,8 +29,8 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews?per_page=100" \
-            --jq '[.[] | select(.user.login == "cislunarspace-bot")] | last | .state')
+          filter=".[] | select(.user.login == \"cislunarspace-bot\" and .commit_id == \"$HEAD_SHA\") | .state"
+          state=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews?per_page=100" --jq "$filter" | tail -1)
           if [ "$state" != "APPROVED" ]; then
             echo "latest bot review is $state, not APPROVED"
             exit 1

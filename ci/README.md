@@ -2,7 +2,7 @@
 
 ## 工作流
 
-`.github/workflows/ci.yml` 在推送 `main`、推送 `v*` 标签、拉取请求、手动触发时运行。工作流按拉取请求编号或引用名设置并发组，同一拉取请求推送新提交时自动取消进行中的旧运行，`main` 分支与标签运行不取消。各作业分工如下：
+`.github/workflows/ci.yml` 在推送 `main`、推送 `v*` 标签、拉取请求与手动触发时运行。PR 的 CI 由 `review-gate.yml` 在 bot 批准后通过 `workflow_dispatch` 派发，`pull_request` 触发器保留到后续 PR 移除。工作流按拉取请求编号或引用名设置并发组，同一拉取请求推送新提交时自动取消进行中的旧运行，`main` 分支与标签运行不取消。各作业分工如下：
 
 | 作业 | 运行环境 | 内容 |
 | --- | --- | --- |
@@ -17,6 +17,8 @@
 | `release` | ubuntu-24.04 | 汇总两个平台的四个产物，创建或幂等更新 GitHub Release（仅标签） |
 
 推送 `main`、拉取请求、手动触发时，`validate-release` 与 `release` 跳过，其余七个作业并行产出 `.github/rulesets/main.json` 要求的同名状态检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`），其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。推送 `v*` 标签时，`build-linux` 与 `build-windows` 等待 `validate-release` 通过后再打包，`release` 等待前面八个作业全部通过后执行。
+
+`.github/workflows/review-gate.yml` 在 `pull_request_review` 事件中运行，只接受 `cislunarspace-bot` 对当前 head 的 `APPROVED`。它确认评审仍是对该 head 的最新状态且 head 未移动后，用 `gh workflow run` 在 PR head 分支上派发 `ci.yml`。`ci.yml` 的 `workflow_dispatch` 接收 `pr_number` 与 `head_sha`，每个必需作业的第一步用 `.github/actions/require-bot-approval` 核对派发 head 与当前 head 一致，且 bot 对 `head_sha` 的最近一次评审为 `APPROVED`。不一致或未批准时该作业失败，规则集挡住合并，跳过的作业不会算作通过。
 
 `.github/workflows/publish-crates.yml` 通过手动触发（`workflow_dispatch`）运行，分 `preflight`、`publish` 两阶段将 14 个库 crate 按拓扑顺序发布到 crates.io，或按逆向拓扑顺序执行版本撤回（yank）。
 

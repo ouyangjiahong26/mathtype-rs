@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -33,23 +34,18 @@ env:
   RUST_TOOLCHAIN: 1.99.1
 
 jobs:
-  guard:
-    name: guard
-    if: >-
-      github.event_name != 'workflow_dispatch' ||
-      github.event.inputs.head_sha == github.sha
-    runs-on: ubuntu-24.04
-    steps:
-      - run: echo "CI head ${{ github.sha }}"
-
   fmt:
     name: fmt
-    needs: [guard]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/require-bot-approval
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pr_number: ${{ github.event.inputs.pr_number }}
+          head_sha: ${{ github.event.inputs.head_sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -58,12 +54,16 @@ jobs:
 
   clippy:
     name: clippy
-    needs: [guard]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/require-bot-approval
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pr_number: ${{ github.event.inputs.pr_number }}
+          head_sha: ${{ github.event.inputs.head_sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -82,12 +82,16 @@ jobs:
 
   test:
     name: test
-    needs: [guard]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/require-bot-approval
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pr_number: ${{ github.event.inputs.pr_number }}
+          head_sha: ${{ github.event.inputs.head_sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -107,12 +111,16 @@ jobs:
 
   test-addin-python:
     name: test-addin-python
-    needs: [guard]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/require-bot-approval
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pr_number: ${{ github.event.inputs.pr_number }}
+          head_sha: ${{ github.event.inputs.head_sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -137,12 +145,16 @@ jobs:
 
   check-windows:
     name: check-windows
-    needs: [guard]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/require-bot-approval
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pr_number: ${{ github.event.inputs.pr_number }}
+          head_sha: ${{ github.event.inputs.head_sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -160,7 +172,6 @@ jobs:
 
   validate-release:
     name: validate-release
-    needs: [guard]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
@@ -173,16 +184,20 @@ jobs:
 
   build-linux:
     name: build-linux
-    needs: [guard, validate-release]
+    needs: [validate-release]
     if: >-
       !cancelled() &&
-      needs.guard.result == 'success' &&
       (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/require-bot-approval
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pr_number: ${{ github.event.inputs.pr_number }}
+          head_sha: ${{ github.event.inputs.head_sha }}
       - id: cargo-cache
         uses: ./.github/actions/cargo-cache
         with:
@@ -245,16 +260,20 @@ jobs:
 
   build-windows:
     name: build-windows
-    needs: [guard, validate-release]
+    needs: [validate-release]
     if: >-
       !cancelled() &&
-      needs.guard.result == 'success' &&
       (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/require-bot-approval
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pr_number: ${{ github.event.inputs.pr_number }}
+          head_sha: ${{ github.event.inputs.head_sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
