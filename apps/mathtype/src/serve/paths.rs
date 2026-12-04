@@ -25,6 +25,28 @@ pub(crate) enum PathError {
     Invalid(String),
 }
 
+/// Create the bridge staging directory with owner-only access on Unix. The directory lives in
+/// the system temporary directory, so another user could otherwise pre-create it or read the
+/// documents staged there.
+fn create_staging_directory(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path)
+        .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("cannot inspect {}: {error}", path.display()))?;
+    if !metadata.is_dir() {
+        return Err(format!("{} is not a directory", path.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+                .map_err(|error| format!("cannot restrict {}: {error}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// The directories and files a bridge session may touch.
 pub(crate) struct PathPolicy {
     roots: Vec<PathBuf>,
@@ -36,8 +58,7 @@ impl PathPolicy {
     /// and no registered documents yet.
     pub(crate) fn resolve() -> Result<PathPolicy, String> {
         let staging = std::env::temp_dir().join(STAGING_DIRECTORY);
-        std::fs::create_dir_all(&staging)
-            .map_err(|error| format!("cannot create {}: {error}", staging.display()))?;
+        create_staging_directory(&staging)?;
         let staging = std::fs::canonicalize(&staging).unwrap_or(staging);
         Ok(PathPolicy::new(home_directory(), staging))
     }
@@ -331,6 +352,24 @@ mod tests {
         assert!(policy.read(last.to_str().expect("UTF-8")).is_ok());
         let _ = std::fs::remove_dir_all(&staging);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_staging_directory_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let staging = private_directory("staging-private");
+        create_staging_directory(&staging).expect("the staging directory");
+        let mode = std::fs::metadata(&staging)
+            .expect("the directory metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            mode, 0o700,
+            "the staging directory must not be readable by others"
+        );
+        let _ = std::fs::remove_dir_all(&staging);
     }
 
     #[test]
