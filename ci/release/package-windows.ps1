@@ -47,6 +47,17 @@ if (-not $version) {
     exit 1
 }
 
+function Invoke-SetupProcess([string] $FilePath, [string[]] $Arguments, [string] $LogPath, [int] $TimeoutSeconds) {
+    $process = Start-Process -FilePath $FilePath -PassThru -ArgumentList $Arguments
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        try { $process.Kill() } catch { }
+        throw "进程 $FilePath 在 $TimeoutSeconds 秒内没有结束，日志见 $LogPath"
+    }
+    if ($process.ExitCode -ne 0) {
+        throw "进程 $FilePath 退出码 $($process.ExitCode)，日志见 $LogPath"
+    }
+}
+
 function Fail([string] $Message) {
     Write-Error $Message
     if ($script:stage -and (Test-Path -LiteralPath $script:stage)) {
@@ -234,13 +245,10 @@ try {
     # 装到临时目录，避免本地开发机上覆盖同名安装。固定宿主为 Word 与 WPS，
     # 运行器上可能预装的 LibreOffice 不参与，结果可重复。
     $env:MATHTYPE_RS_TEST_SKIP_HOSTS = 'libreoffice'
-    $process = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+    Invoke-SetupProcess $setup @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
         "/DIR=`"$installDir`"", "/LOG=`"$setupLog`""
-    )
-    if ($process.ExitCode -ne 0) {
-        throw "安装包退出码 $($process.ExitCode)，日志见 $setupLog"
-    }
+    ) $setupLog 300
 
     foreach ($relative in @(
             'mathtype-rs.exe',
@@ -295,12 +303,9 @@ try {
     $uninstaller = Join-Path $installDir 'unins000.exe'
     if (-not (Test-Path -LiteralPath $uninstaller)) { throw '安装目录缺少 unins000.exe' }
     $uninstallLog = Join-Path $tmp 'setup-uninstall.log'
-    $process = Start-Process -FilePath $uninstaller -Wait -PassThru -ArgumentList @(
+    Invoke-SetupProcess $uninstaller @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$uninstallLog`""
-    )
-    if ($process.ExitCode -ne 0) {
-        throw "卸载包退出码 $($process.ExitCode)，日志见 $uninstallLog"
-    }
+    ) $uninstallLog 300
 
     for ($i = 0; $i -lt 60; $i++) {
         if (-not (Test-Path -LiteralPath $installDir)) { break }

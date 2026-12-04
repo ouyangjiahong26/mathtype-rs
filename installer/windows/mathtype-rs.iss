@@ -76,8 +76,9 @@ begin
   begin
     if not RunPowerShell('') then
     begin
-      MsgBox('配置 Word、WPS 与 LibreOffice 加载项失败。安装日志见 ' +
-        ExpandConstant('{app}\install-log.txt') + '。', mbError, MB_OK);
+      if not WizardSilent then
+        MsgBox('配置 Word、WPS 与 LibreOffice 加载项失败。安装日志见 ' +
+          ExpandConstant('{app}\install-log.txt') + '。', mbError, MB_OK);
       Abort;
     end;
   end;
