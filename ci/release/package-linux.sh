@@ -23,7 +23,7 @@ mkdir -p "$STAGE"
 EMBED=()
 if [ -f "crates/mt-render/assets/fonts/mathtype/eumat1.ttf" ]; then
     EMBED=(--features euclid-fonts)
-    echo "内嵌 Euclid 字母面：$EMBED"
+    echo "内嵌 Euclid 字母面：${EMBED[*]}"
 else
     echo "未放入 crates/mt-render/assets/fonts/mathtype/，按无内嵌字体构建"
 fi
