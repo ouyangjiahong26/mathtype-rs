@@ -4,7 +4,9 @@
 
 v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `GitLab !NNN` 都是极狐 GitLab 的 issue 与合并请求编号。
 
-## [Unreleased]
+## v1.0.0
+
+1.0.0 发布应用与库 crate。Windows 安装包分完整与精简模式，完整模式注册机器级 OLE，Word 可插入与双击编辑。精简模式按用户安装并说明内嵌公式不可用。加载项按安装位置找编辑器，不再依赖 PATH。Windows 编辑器改用系统剪贴板。Windows 用户数据迁到 `%APPDATA%\mathtype-rs`，MTEF 读写不再静默丢弃颜色、制表位与未来版本记录。项目主页与站内教程上线。Euclid 字体按 ADR 0013 的截止与回退策略处理。
 
 ### 编辑器
 
@@ -35,6 +37,15 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 - 新增项目主页与 404 页，教程迁到 `/tutorial/latex-to-docx/` 子路径，Pages 改为组装 `public/` 后发布，`test` 作业运行站点构建与检查（#116）
 - 标签发布缺少字体密钥时准备字体的步骤直接失败，`test` 作业把五个 Euclid 字母面写到仓库根供断言读取，打包后逐个核对内嵌字母面的来源与身份（#132）
 - Euclid 字体发布策略：Wiris 书面确认截止 2026-12-31，到期未答复时 1.0 发布包不内嵌字体并按 ADR 0004 运行时加载，crates.io 源码包继续不含字体，已发布 tag 不重写（#136）
+- Windows 产物尚未做 Authenticode 签名，下载页保留 SHA256 校验与 SmartScreen 提示，签名列为 1.1 的退出条件（#134）
+
+### 升级须知
+
+- 工作区 17 个包升到 1.0.0，14 个库 crate 的依赖声明从 0.9 改为 1.0。
+- `mt_mtef::Report` 新增 `lost` 字段，直接构造 `Report` 的下游代码需要补上这个字段。
+- Windows 安装包默认精简模式，完整模式需要提权并选择“为所有用户安装”。按用户安装升级后需重新运行安装包并选择完整模式，才能使用 Word 内嵌公式。
+- Euclid 字体发布策略见 ADR 0013。Wiris 书面确认截止 2026-12-31，未答复时发布包不内嵌字体，预览回退 Latin Modern Math。
+- 1.0.0 的 Windows 产物尚未做 Authenticode 签名，下载后按 `SHA256SUMS` 校验，SmartScreen 提示时选“更多信息”再选“仍要运行”。
 
 ## v0.9.0
 

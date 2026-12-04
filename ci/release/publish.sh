@@ -186,15 +186,17 @@ else
         printf 'mathtype-rs --version\n'
         printf '```\n\n'
         printf 'Linux 包在 Debian 12 上构建，需要 glibc 2.35 或更高，Ubuntu 22.04、Debian 12 及更新版本满足。\n\n'
-        printf 'Windows x64 安装包：\n\n'
+        printf 'Windows x64 安装包（完整模式）：\n\n'
         printf '```powershell\n'
-        printf '.\\%s /SILENT\n' "$SETUP_NAME"
+        printf '.\\%s /ALLUSERS /SILENT\n' "$SETUP_NAME"
         printf '```\n\n'
-        printf '免安装包解压后运行 install.ps1 配置加载项：\n\n'
+        printf '精简模式把 /ALLUSERS 换成 /CURRENTUSER，不注册 OLE，Word 内嵌公式不可用。\n\n'
+        printf '免安装包解压后在管理员 PowerShell 里运行 install.ps1 -Scope Machine 配置加载项，精简模式去掉 -Scope Machine：\n\n'
         printf '```powershell\n'
         printf 'Expand-Archive %s -DestinationPath $env:LOCALAPPDATA\\Programs\\mathtype-rs\n' "$WINDOWS_NAME"
-        printf 'powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\\Programs\\mathtype-rs\\install.ps1\n'
+        printf 'powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\\Programs\\mathtype-rs\\install.ps1 -Scope Machine\n'
         printf '```\n\n'
+        printf '卸载在管理员 PowerShell 里运行 install.ps1 -Uninstall -Scope Machine，精简模式去掉 -Scope Machine。\n\n'
         printf '安装包尚未代码签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。\n\n'
         printf '用 SHA256SUMS 校验下载：\n\n'
         printf '```bash\n'
