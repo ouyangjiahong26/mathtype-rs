@@ -1,6 +1,33 @@
 # Changelog
 
-本项目的显著变更记录在此文件中。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。发布说明取对应版本小节的正文，末尾由发布作业追加两个平台的解压与放入 PATH 的步骤。
+本项目的显著变更记录在此文件中。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。发布说明默认取对应版本小节的正文，末尾由发布作业追加两个平台的解压与放入 PATH 的步骤。仓库提供 `docs/releases/<标签>.md` 时以该文件为发布说明，不再追加。
+
+## v0.9.0
+
+工作区 14 个库 crate 与 3 个应用 crate 升到 0.9.0。本轮建立产品标识体系并接入窗口、exe、安装包、加载项与文档，修正 Word“转为公式”把变量标成正体的问题，另新增 Windows 安装包、Linux deb 与 crates.io 发布工作流。库 crate 的公开接口没有变化，见升级须知。
+
+### 标识与文档
+
+- 新增记号、字标与应用图标。记号按 Latin Modern Math 的积分号重画，去掉字面的卷曲端子，外圈深蓝勾边，内芯铺银色渐变。字标取 Noto Sans Bold 转成路径，不依赖查看者安装字体。资产放在 `assets/brand/`，浅色与深色各一份，另有 16 到 256 七个尺寸的 PNG、`icon.ico` 与 1280 × 640 社交预览，来源与许可见 `assets/brand/NOTICE`（#72）
+- 编辑器窗口与 Windows exe 换用新图标。exe 由 `apps/mathtype/build.rs` 调 `rc.exe` 嵌入 `icon.ico`，找不到 `rc.exe` 时构建失败，默认图标不会进发布包。Windows 安装包设置 `SetupIconFile`（#72）
+- 两套加载项的 19 个按钮图标重画为墨蓝单色线稿，LibreOffice 工具条与 WPS 功能区的外观随之改变，功能不变（#72）
+- README 横幅按主题切换浅色与深色两版，教程页内嵌 favicon 并把棕红强调色换成墨蓝。记号构造、色彩角色、实算对比度与生成脚本写在 `docs/brand/`（#72）
+
+### 加载项
+
+- Word 的“转为公式”保留变量斜体。剪贴板载荷里给 `mt_omml` 留作斜体的 run 包一层 `<i>`，正体 run 连同运行属性原样写出，粘贴后变量不再被 Word 补成正体，转回 LaTeX 不再多出 `\mathrm`（#79）
+- 撤掉上一版尝试的 `Range.InsertXML` 路径。Word 16.0 在段落内的选区上拒绝任何 XML 片段，该路径每次都静默回退，现在仍用粘贴（#79）
+- Word 加载项建图标目录前先清除同名普通文件，修复干净 `target\release` 下保存 BMP 报 GDI+ 一般性错误（#76）
+
+### 发布与安装
+
+- 新增 Windows 安装包与 Linux deb。安装包按宿主检测并注册 Word、WPS、LibreOffice 加载项，deb 带 systemd 用户单元与按用户注册命令。发布作业收集四个产物，`SHA256SUMS` 覆盖全部，发布文件统一 `mathtype-rs` 前缀（#73）
+- CI 按平台共享 Cargo 注册表与第三方依赖编译缓存，Euclid 字体密钥拆成三段并在打包前核验。新增 `Publish Crates` 工作流，14 个库 crate 按依赖拓扑顺序发布，稀疏索引断点续发，可逆序 yank（#66）
+
+### 升级须知
+
+- 从 crates.io 安装的 14 个库 crate 升到 0.9.0，依赖声明里的 `mt-*` 版本从 0.8 改为 0.9。
+- 库 crate 的公开接口本轮没有变化，应用侧只需跟进依赖版本。
 
 ## v0.8.0
 

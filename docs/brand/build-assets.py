@@ -10,7 +10,7 @@
 
     SVG 源：assets/brand/*.svg
     位图：  assets/brand/png/icon-{16,24,32,48,64,128,256}.png，assets/brand/icon.ico
-    横幅：  assets/banner.svg（浅色）与 assets/banner-dark.svg（深色）
+    横幅：  assets/banner.svg（浅色）与 assets/banner-dark.svg（深色），760 × 470
     社交：  assets/brand/social-preview.png，1280 × 640
     教程：  docs/tutorial/favicon.svg
 """
@@ -134,28 +134,35 @@ def lockup(word_ink, metal_define, ink=NAVY, silver="url(#metal)", height=140, s
 
 
 def banner(dark=False):
-    """README 头部横幅，760 × 240，浅色与深色各一张，只有记号与字标。"""
+    """README 与发布页头部横幅，760 × 470，约黄金比 1.618:1，浅色与深色各一张，只有记号与字标。"""
     if dark:
         page, ink, metal = DARK, "#E9EFF4", METAL_DARK
     else:
         page, ink, metal = PAPER, NAVY, METAL
-    glyphs, _ = draw(SANS_FACE, "mathtype-rs", 68, -1.0)
+    glyphs, advance = draw(SANS_FACE, "mathtype-rs", 68, -1.0)
     x0, y0, x1, y1 = BOX
-    height = 128
-    scale = height / (y1 - y0)
+    width, height = 760, 470
+    emblem = 196
+    scale = emblem / (y1 - y0)
     emblem_width = (x1 - x0) * scale
-    word = 58 / 68
-    left = 56
-    top = 56
+    word_size = 64 * emblem / 140
+    gap = 30 * emblem / 140
+    pad = 8 * emblem / 140
+    word = word_size / 68
+    content_width = 2 * pad + emblem_width + gap + advance * word
+    content_height = emblem + 2 * pad
+    left = (width - content_width) / 2
+    top = (height - content_height) / 2
     return (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 240" width="760" height="240"'
-        ' role="img" aria-label="mathtype-rs">\n'
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}"'
+        f' width="{width}" height="{height}" role="img" aria-label="mathtype-rs">\n'
         f'  <title>mathtype-rs</title>\n  <defs>{metal}</defs>\n'
-        f'  <rect width="760" height="240" fill="{page}"/>\n'
-        f'  <g transform="translate({left - x0 * scale:.1f} {top - y0 * scale:.1f}) scale({scale:.5f})">'
-        f'{integral(ink, "url(#metal)")}</g>\n'
-        f'  <g transform="translate({left + emblem_width + 32:.1f}'
-        f' {top + height / 2 + 17.7 * word:.1f}) scale({word:.5f})" fill="{ink}">{glyphs}</g>\n'
+        f'  <rect width="{width}" height="{height}" fill="{page}"/>\n'
+        f'  <g transform="translate({left + pad - x0 * scale:.1f} {top + pad - y0 * scale:.1f})'
+        f' scale({scale:.5f})">{integral(ink, "url(#metal)")}</g>\n'
+        f'  <g transform="translate({left + pad + emblem_width + gap:.1f}'
+        f' {top + pad + emblem / 2 + 17.7 * word_size / 68:.1f}) scale({word:.5f})" fill="{ink}">'
+        f'{glyphs}</g>\n'
         "</svg>\n"
     )
 
