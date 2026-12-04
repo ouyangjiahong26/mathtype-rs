@@ -1187,10 +1187,6 @@ pub fn nearest_break(document: &Document, block: usize) -> Option<Break> {
         .rfind(|candidate| candidate.block <= block)
 }
 
-/// The counters the next numbered equation at paragraph `block` will show, from the document's
-/// own numbering state: the chapter and section values in force and the equation's sequence
-/// number within them. `block` is the paragraph the equation is inserted after; equations in
-/// that paragraph and earlier count toward the sequence.
 /// The block that starts the numbering segment `block` falls in: the paragraph after the
 /// nearest break, and for paragraph numbering also after the nearest Heading 1. Every break
 /// writes `SEQ MTEqn \r 0`, so any kind restarts the equation counter.
@@ -1220,6 +1216,10 @@ fn heading_one(style: &str) -> bool {
         || style.eq_ignore_ascii_case("标题 1")
 }
 
+/// The counters the next numbered equation at paragraph `block` will show, from the document's
+/// own numbering state: the chapter and section values in force and the equation's sequence
+/// number within them. `block` is the paragraph the equation is inserted after; equations in
+/// that paragraph and earlier count toward the sequence.
 pub fn next_numbers(
     document: &Document,
     block: usize,
@@ -1513,26 +1513,35 @@ pub fn number_existing(
     only: Option<usize>,
 ) -> Result<usize, DocxError> {
     let equations = document.equations();
+    let existing = enumerate(document);
     let targets: Vec<_> = equations
         .iter()
         .enumerate()
         .filter(|(index, _)| only.is_none_or(|only| *index + 1 == only))
-        .map(|(index, equation)| (index + 1, equation.block, equation.item))
+        .map(|(_, equation)| (equation.block, equation.item))
         .collect();
     let count = targets.len();
     // Reverse: splicing into a paragraph adds an item to it, shifting later items of the same
     // paragraph; numbering from the end backwards leaves every remaining target untouched.
-    for (_, block, item) in targets.into_iter().rev() {
+    for &(block, item) in targets.iter().rev() {
         ensure_tab_stop(document, block, side)?;
         let (chapter, section, _) = next_numbers(document, block, style);
         let restart = restart_block(document, block, style);
-        let equation = equations
+        let before = |found_block: usize, found_item: usize| {
+            found_block >= restart
+                && (found_block < block || (found_block == block && found_item < item))
+        };
+        let existing_before = existing
             .iter()
-            .filter(|found| {
-                found.block >= restart
-                    && (found.block < block || (found.block == block && found.item <= item))
-            })
+            .filter(|found| found.block >= restart && found.block <= block)
             .count();
+        // With `only`, this run writes one field, so it is the first number in its segment.
+        let new_before = if only.is_some() {
+            0
+        } else {
+            targets.iter().filter(|(b, i)| before(*b, *i)).count()
+        };
+        let equation = existing_before + new_before + 1;
         let (bookmark, id) = unique_bookmark(document);
         let number =
             bookmarked_numbering_field_runs_at(style, chapter, section, equation, &bookmark, id);

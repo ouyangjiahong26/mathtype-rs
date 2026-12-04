@@ -488,6 +488,52 @@ fn next_numbers_continue_after_the_equations_already_numbered() {
 }
 
 #[test]
+fn next_numbers_restart_plain_after_a_break() {
+    let mut document = Document::open(&fixture(2)).unwrap();
+    number_existing(&mut document, NumberStyle::Plain, Side::Right, None).unwrap();
+    insert_break(&mut document, BreakKind::Chapter).unwrap();
+    let last = document
+        .paragraphs()
+        .last()
+        .map(|(block, _)| block)
+        .unwrap();
+    assert_eq!(next_numbers(&document, last, NumberStyle::Plain), (1, 1, 1));
+}
+
+#[test]
+fn next_numbers_restart_paragraph_at_a_heading() {
+    let mut document = Document::open(&fixture(2)).unwrap();
+    number_existing(&mut document, NumberStyle::Plain, Side::Right, None).unwrap();
+    document
+        .insert_fragment(
+            Position::AfterParagraph { block: 0 },
+            "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr></w:p>",
+        )
+        .unwrap();
+    let last = document
+        .paragraphs()
+        .last()
+        .map(|(block, _)| block)
+        .unwrap();
+    assert_eq!(next_numbers(&document, last, NumberStyle::Paragraph).2, 2);
+}
+
+#[test]
+fn numbering_only_one_equation_caches_the_first_segment_number() {
+    let mut document = Document::open(&fixture(5)).unwrap();
+    number_existing(&mut document, NumberStyle::Plain, Side::Right, Some(2)).unwrap();
+    let xml = document.document_xml();
+    let at = xml.find("SEQ MTEqn \\c").expect("the label field");
+    let tail = &xml[at..];
+    let text_at = tail.find("<w:t").expect("a cached result");
+    let result = &tail[text_at..];
+    assert!(
+        result.starts_with("<w:t xml:space=\"preserve\">1</w:t>"),
+        "{result}"
+    );
+}
+
+#[test]
 fn next_numbers_count_from_the_last_break_for_composite_styles() {
     let mut document = Document::open(&fixture(2)).unwrap();
     insert_break(&mut document, BreakKind::Chapter).unwrap();
