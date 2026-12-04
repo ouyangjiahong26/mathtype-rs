@@ -99,7 +99,7 @@ gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
 推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 运行 `ci/release/validate.sh`，核对标签格式、根 `Cargo.toml` 的工作区版本、`[workspace.dependencies]` 内全部 `mt-*` 版本、`CHANGELOG.md` 对应版本的非空小节。两个平台的打包脚本异常退出时自动清理临时目录与未完成自检的压缩包，构件上传均开启 `overwrite: true`。`release` 作业清空 `release-out/` 后下载两个平台的四个产物，运行 `ci/release/publish.sh`：
 
 - 清理 `release-out/` 下的旧衍生文件与打包临时目录，核对目录内只有与标签版本一致且非空的 Linux `.tar.gz`、Linux `.deb`、Windows `.zip`、Windows 安装包各一个，生成覆盖四者的 `SHA256SUMS` 并自检。
-- 从 `CHANGELOG.md` 抽取该版本小节，补上安装说明，写成 `release-notes.md`。
+- 若存在 `docs/releases/<标签>.md`，直接用它作为 `release-notes.md`。否则从 `CHANGELOG.md` 抽取该版本小节，补上安装说明，写成 `release-notes.md`。
 - Release 尚不存在时，用单条 `gh release create --verify-tag` 原子化创建 Release 并一并上传 `SHA256SUMS`、Linux 的 tar.gz 与 deb、Windows 的 zip 与安装包。
 - 重跑同一标签且 Release 已存在（含草稿状态）时，用 `gh release upload --clobber` 覆盖同名附件，删除不属于上述五项的多余旧附件，再用 `gh release edit --draft=false` 更新标题与说明正文。
 - 末尾读回核验 Release 已处于非草稿公开状态，且线上附件集合精确等于上述五项、大小均大于 0。
