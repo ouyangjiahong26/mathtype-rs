@@ -23,6 +23,7 @@ mod format_equations;
 mod library;
 mod numbering;
 mod palette_sheet;
+mod palette_text;
 mod recent;
 mod serve;
 mod settings;
@@ -3469,7 +3470,10 @@ impl App {
         if self.show_category_tabs {
             ui.horizontal_wrapped(|ui| {
                 for (index, palette) in category_palettes().iter().enumerate() {
-                    let response = mathtype_tab(ui, palette.name, self.category == index);
+                    // The category tabs take the short label; the seven categories spell it the
+                    // same as the full name today.
+                    let label = palette_text::palette_short(palette.id);
+                    let response = mathtype_tab(ui, &label, self.category == index);
                     targets.tabs.push(ToolbarTarget {
                         id: response.id,
                         rect: response.rect,
@@ -3573,7 +3577,7 @@ impl App {
         let mut report = PaletteReport::default();
         let response = palette_button(ui, palette, &self.metrics, &self.textures, display);
         if response.hovered() {
-            report.hovered = Some(palette.name.to_owned());
+            report.hovered = Some(palette_text::palette_name(palette.id));
         }
         let popup = egui::Popup::from_toggle_button_response(&response).gap(4.0);
         let was_open =
@@ -6112,7 +6116,7 @@ fn palette_button(
             );
         }
     }
-    let response = response.on_hover_text(palette.name);
+    let response = response.on_hover_text(palette_text::palette_name(palette.id));
     if response.has_focus() {
         paint_focus_ring(ui.painter(), response.rect);
     }
@@ -7037,9 +7041,9 @@ fn draw_palette_rows(
                 report.chosen = Some(*item);
             }
             if response.hovered() {
-                report.hovered = Some(item.label());
+                report.hovered = Some(palette_text::item_tooltip(*item));
             }
-            let response = response.on_hover_text(item.label());
+            let response = response.on_hover_text(palette_text::item_tooltip(*item));
             report.cells.push(PaletteCell {
                 id: response.id,
                 rect,
@@ -9631,7 +9635,7 @@ mod tests {
                 row_items(row),
                 palette_items(palette),
                 "{} 的条目顺序",
-                palette.name
+                palette.id
             );
         }
         assert_eq!(rows[0].top, origin.y);
@@ -9823,7 +9827,7 @@ mod tests {
             assert!(
                 tops.len() <= 3,
                 "{} 在弹窗里折成 {} 行",
-                palette.name,
+                palette.id,
                 tops.len()
             );
         }
@@ -10011,10 +10015,10 @@ fn palettes_land_on_the_row_they_declare() {
     );
     let embellishments = all
         .iter()
-        .find(|palette| palette.name == "装饰符")
+        .find(|palette| palette.id == "embellishments")
         .expect("装饰符面板存在");
     assert!(
-        symbols.iter().any(|palette| palette.name == "装饰符"),
+        symbols.iter().any(|palette| palette.id == "embellishments"),
         "装饰符面板在符号行"
     );
     assert!(
@@ -10032,10 +10036,16 @@ fn the_default_category_is_a_middle_tab() {
         categories.len() > 2,
         "neighbours should exist around the default"
     );
-    // The default (crate::DEFAULT_CATEGORY) names Trig; its neighbours are Sets and Geometry.
-    assert_eq!(categories[crate::DEFAULT_CATEGORY].name, "三角");
-    assert_eq!(categories[crate::DEFAULT_CATEGORY - 1].name, "集合");
-    assert_eq!(categories[crate::DEFAULT_CATEGORY + 1].name, "几何");
+    // The default (crate::DEFAULT_CATEGORY) is Trig; its neighbours are Sets and Geometry.
+    assert_eq!(
+        categories[crate::DEFAULT_CATEGORY].id,
+        "category:trigonometry"
+    );
+    assert_eq!(categories[crate::DEFAULT_CATEGORY - 1].id, "category:sets");
+    assert_eq!(
+        categories[crate::DEFAULT_CATEGORY + 1].id,
+        "category:geometry"
+    );
 }
 
 /// The Greek letters the panels offer: the Greek grid and the statistics palette.
@@ -10058,7 +10068,7 @@ fn the_palette_greek_letters_draw_the_glyph_typing_draws() {
     };
     let mut checked = 0;
     for palette in palettes().iter().chain(category_palettes().iter()) {
-        if !matches!(palette.name, "小写希腊" | "大写希腊" | "统计" | "三角") {
+        if !palette_text::GREEK_PALETTES.contains(&palette.id) {
             continue;
         }
         for column in palette.columns {
@@ -11185,6 +11195,11 @@ mod toolbar_tests {
         })
     }
 
+    /// The label the category tab at `index` paints.
+    fn category_tab_label(index: usize) -> String {
+        palette_text::palette_short(category_palettes()[index].id)
+    }
+
     /// Every palette button painted in the last frame, at the given display size.
     fn palette_buttons(ctx: &egui::Context, display: DisplaySize) -> Vec<Rect> {
         let height = scaled(PALETTE_BUTTON_CELL, display);
@@ -11494,12 +11509,12 @@ mod toolbar_tests {
             assert!(
                 max <= min * 1.2,
                 "{} 按钮内两个模板预览的墨迹高相差过大：{button:?}",
-                palette.name
+                palette.id
             );
             assert!(
                 (max - target).abs() <= 0.5,
                 "{} 的模板预览没有达到目标墨迹高 {target}：{button:?}",
-                palette.name
+                palette.id
             );
             row.extend(button);
         }
@@ -11549,7 +11564,8 @@ mod toolbar_tests {
         let mut app = headless_app();
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
-        let tab = label_center(&shapes, "代数").expect("the tab strip paints its labels");
+        let tab =
+            label_center(&shapes, &category_tab_label(0)).expect("the tab strip paints its labels");
         click(&ctx, &mut app, tab);
         assert_eq!(app.category, 0, "the Algebra tab is the first category");
     }
@@ -12220,7 +12236,10 @@ mod toolbar_tests {
             "隐藏符号面板行后只剩模板行"
         );
         let shapes = frame(&ctx, &mut app, vec![]);
-        assert!(label_center(&shapes, "代数").is_some(), "分类标签还在");
+        assert!(
+            label_center(&shapes, &category_tab_label(0)).is_some(),
+            "分类标签还在"
+        );
         assert!(
             widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_some(),
             "分类条还在"
@@ -12239,7 +12258,10 @@ mod toolbar_tests {
         app.show_category_tabs = false;
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
-        assert!(label_center(&shapes, "代数").is_none(), "分类标签隐藏");
+        assert!(
+            label_center(&shapes, &category_tab_label(0)).is_none(),
+            "分类标签隐藏"
+        );
         assert!(
             widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_some(),
             "分类条仍显示当前分类"
@@ -12249,7 +12271,7 @@ mod toolbar_tests {
         app.show_category_bar = false;
         settle(&ctx, &mut app);
         let shapes = frame(&ctx, &mut app, vec![]);
-        let tab = label_center(&shapes, "代数").expect("分类标签还在");
+        let tab = label_center(&shapes, &category_tab_label(0)).expect("分类标签还在");
         assert!(
             widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_none(),
             "分类条隐藏"
@@ -12269,7 +12291,7 @@ mod toolbar_tests {
         settle(&ctx, &mut app);
         assert!(palette_buttons(&ctx, DisplaySize::Medium).is_empty());
         let shapes = frame(&ctx, &mut app, vec![]);
-        assert!(label_center(&shapes, "代数").is_none());
+        assert!(label_center(&shapes, &category_tab_label(0)).is_none());
         assert!(widget_rect(&ctx, PALETTE_CELL, egui::Order::Background).is_none());
     }
 
@@ -13516,7 +13538,12 @@ mod status_bar_tests {
             vec![egui::Event::PointerMoved(button.center())],
         );
         assert!(
-            label_center_below(&shapes, palettes()[0].name, BAR_TOP).is_some(),
+            label_center_below(
+                &shapes,
+                &palette_text::palette_name(palettes()[0].id),
+                BAR_TOP
+            )
+            .is_some(),
             "悬停面板按钮时状态栏写出面板名"
         );
         assert!(
@@ -13533,7 +13560,12 @@ mod status_bar_tests {
             "指针移开后恢复上一条消息"
         );
         assert!(
-            label_center_below(&shapes, palettes()[0].name, BAR_TOP).is_none(),
+            label_center_below(
+                &shapes,
+                &palette_text::palette_name(palettes()[0].id),
+                BAR_TOP
+            )
+            .is_none(),
             "指针移开后描述消失"
         );
     }

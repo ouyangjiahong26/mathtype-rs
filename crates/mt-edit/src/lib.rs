@@ -188,7 +188,8 @@ impl BigOperator {
         }
     }
 
-    /// The name used in menus and tooltips.
+    /// Stable command key used by diagnostics and the palette sheet. The application's language
+    /// table supplies the text users see.
     pub fn name(self) -> &'static str {
         match self {
             BigOperator::Sum => "summation",
@@ -345,7 +346,8 @@ impl Template {
         }
     }
 
-    /// Command name used in menus and tests.
+    /// Stable command key used by diagnostics and the palette sheet. The application's language
+    /// table supplies the text users see.
     pub fn name(self) -> &'static str {
         match self {
             Template::Fraction => "fraction",

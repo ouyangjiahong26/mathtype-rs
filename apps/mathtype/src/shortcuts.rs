@@ -22,10 +22,10 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use eframe::egui::{self, Key};
-use mt_core::{AccentKind, ArrowKind, Delim, Font, MatrixKind, Side, Space};
-use mt_edit::{BigOperator, Editor, OneShot, PaletteItem, Template, category_palettes, palettes};
+use mt_core::Side;
+use mt_edit::{Editor, OneShot, PaletteItem, category_palettes, palettes};
 
-use crate::{App, MATH_FAMILY, MT_FAILURE, Pending, ZOOM_PRESETS};
+use crate::{App, MATH_FAMILY, MT_FAILURE, Pending, ZOOM_PRESETS, palette_text};
 
 /// 一个键位：一个键加上 Ctrl、Shift、Alt 三个修饰键的组合。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -997,32 +997,21 @@ fn build_table() -> Table {
     let mut seen: HashSet<String> = entries.iter().map(|entry| entry.id.clone()).collect();
     for palette in palettes().iter().chain(category_palettes()) {
         for item in palette.columns.iter().flat_map(|column| column.iter()) {
-            let id = item_id(*item);
+            let id = item.id();
             if !seen.insert(id.clone()) {
                 continue;
             }
-            let (category, description) = match item {
-                PaletteItem::Template(_) => (
-                    Category::Template,
-                    format!("插入面板“{}”里的模板。", palette.name),
-                ),
-                PaletteItem::Symbol { ch, .. } => (
-                    Category::Symbol,
-                    format!(
-                        "插入面板“{}”里的符号，字符 U+{:04X}。",
-                        palette.name, *ch as u32
-                    ),
-                ),
-                PaletteItem::Space(_) | PaletteItem::Align => (
-                    Category::Symbol,
-                    format!("插入面板“{}”里的条目。", palette.name),
-                ),
+            let category = match item {
+                PaletteItem::Template(_) => Category::Template,
+                PaletteItem::Symbol { .. } | PaletteItem::Space(_) | PaletteItem::Align => {
+                    Category::Symbol
+                }
             };
             entries.push(Entry {
                 id,
                 category,
-                name: item_name(*item),
-                description,
+                name: palette_text::item_name(*item),
+                description: palette_text::item_description(*item),
                 factory: None,
                 action: Action::Item(*item),
                 scope: Scope::Editor,
@@ -1037,496 +1026,6 @@ fn build_table() -> Table {
         .map(|(index, entry)| (entry.id.clone(), index))
         .collect();
     Table { entries, by_id }
-}
-
-/// 面板条目的持久化标识。
-///
-/// 标识逐变体手写，不取 `Debug` 输出。它写进用户的 settings.txt，mt-edit 或 mt-core 改变体名、
-/// 字段名或字段顺序时必须保持不变，而 `Debug` 文本跟着类型走，改个名就让用户存过的键位变成
-/// 未知条目。各个 `match` 不留通配分支并写全字段，类型加了变体或字段时这里编译不过，改动的
-/// 人得同时决定新条目的标识。标识发布后只加不改。
-fn item_id(item: PaletteItem) -> String {
-    match item {
-        // 类别由字符与字面决定，不进标识。
-        PaletteItem::Symbol { ch, class: _, font } => {
-            format!("symbol:U+{:04X}:{}", ch as u32, font_key(font))
-        }
-        PaletteItem::Template(template) => format!("template:{}", template_key(template)),
-        PaletteItem::Space(space) => format!("space:{}", space_key(space)),
-        PaletteItem::Align => "align".to_owned(),
-    }
-}
-
-/// 模板的标识。同类模板靠参数区分，参数写在名称之后，用句点分隔。
-fn template_key(template: Template) -> String {
-    match template {
-        Template::Fraction => "fraction".to_owned(),
-        Template::SmallFraction => "fraction.small".to_owned(),
-        Template::DiagonalFraction => "fraction.diagonal".to_owned(),
-        Template::SmallDiagonalFraction => "fraction.diagonal.small".to_owned(),
-        Template::SlashFraction => "fraction.slash".to_owned(),
-        Template::Binomial => "binomial".to_owned(),
-        Template::SquareRoot => "root".to_owned(),
-        Template::NthRoot => "root.nth".to_owned(),
-        Template::LongDivision => "long-division".to_owned(),
-        Template::LongDivisionWithQuotient => "long-division.quotient".to_owned(),
-        Template::Superscript => "superscript".to_owned(),
-        Template::Subscript => "subscript".to_owned(),
-        Template::SubSuperscript => "subsuperscript".to_owned(),
-        Template::LeftScripts { sub, sup } => {
-            format!("left-scripts.{}", scripts_key(sub, sup))
-        }
-        Template::LimitAbove => "limit-above".to_owned(),
-        Template::LimitBelow => "limit-below".to_owned(),
-        Template::LimitBoth => "limit-both".to_owned(),
-        Template::BigOp {
-            operator,
-            limits,
-            sub,
-            sup,
-        } => format!(
-            "big-op.{}.{}",
-            big_operator_key(operator),
-            limits_key(limits, sub, sup)
-        ),
-        Template::LargeOperator { limits, sub, sup } => {
-            format!("large-operator.{}", limits_key(limits, sub, sup))
-        }
-        Template::OverBar => "over-bar".to_owned(),
-        Template::UnderBar => "under-bar".to_owned(),
-        Template::OverBrace => "over-brace".to_owned(),
-        Template::UnderBrace => "under-brace".to_owned(),
-        Template::OverArrow => "over-arrow".to_owned(),
-        Template::UnderArrow => "under-arrow".to_owned(),
-        Template::LabeledBrace(kind) => format!("labeled-brace.{}", accent_key(kind)),
-        Template::Fence(open, close) => {
-            format!("fence.{}.{}", delim_key(open), delim_key(close))
-        }
-        Template::BraKet => "bra-ket".to_owned(),
-        Template::Matrix {
-            rows,
-            cols,
-            kind,
-            delims,
-        } => {
-            let shape = format!("matrix.{}.{}x{cols}", matrix_kind_key(kind), rows);
-            match delims {
-                Some((open, close)) => {
-                    format!("{shape}.{}.{}", delim_key(open), delim_key(close))
-                }
-                None => shape,
-            }
-        }
-        Template::Accent(kind) => format!("accent.{}", accent_key(kind)),
-        Template::UnderAccent(kind) => format!("under-accent.{}", accent_key(kind)),
-        Template::LabeledArrow { arrow, over, under } => format!(
-            "labeled-arrow.{}.{}",
-            arrow_key(arrow),
-            labels_key(over, under)
-        ),
-        Template::Function(name) => format!("function.{name}"),
-        Template::Pile => "pile".to_owned(),
-    }
-}
-
-/// 字面的标识。
-fn font_key(font: Font) -> &'static str {
-    match font {
-        Font::Italic => "italic",
-        Font::Upright => "upright",
-        Font::Bold => "bold",
-        Font::BoldItalic => "bold-italic",
-        Font::SansSerif => "sans-serif",
-        Font::SansSerifBold => "sans-serif-bold",
-        Font::SansSerifItalic => "sans-serif-italic",
-        Font::SansSerifBoldItalic => "sans-serif-bold-italic",
-        Font::Monospace => "monospace",
-        Font::Script => "script",
-        Font::BoldScript => "bold-script",
-        Font::Fraktur => "fraktur",
-        Font::BoldFraktur => "bold-fraktur",
-        Font::DoubleStruck => "double-struck",
-        Font::Symbol => "symbol",
-        Font::Extra => "extra",
-        Font::Fences => "fences",
-        Font::Euclid => "euclid",
-        Font::EuclidItalic => "euclid-italic",
-        Font::EuclidBold => "euclid-bold",
-        Font::EuclidBoldItalic => "euclid-bold-italic",
-        Font::EuclidSymbol => "euclid-symbol",
-        Font::EuclidSymbolItalic => "euclid-symbol-italic",
-        Font::EuclidSymbolBold => "euclid-symbol-bold",
-        Font::EuclidSymbolBoldItalic => "euclid-symbol-bold-italic",
-        Font::EuclidExtra => "euclid-extra",
-        Font::EuclidExtraBold => "euclid-extra-bold",
-        // A face from a later version has no shortcut key of its own.
-        _ => "unknown",
-    }
-}
-
-/// 空格的标识，按宽度取名。
-fn space_key(space: Space) -> &'static str {
-    match space {
-        Space::Thin => "thin",
-        Space::Medium => "medium",
-        Space::Thick => "thick",
-        Space::Sixteenth => "sixteenth",
-        Space::Quad => "quad",
-        Space::DoubleQuad => "double-quad",
-        Space::ZeroWidth => "zero-width",
-        Space::OnePoint => "one-point",
-        Space::NegativeThin => "negative-thin",
-        Space::NegativeMedium => "negative-medium",
-        Space::NegativeThick => "negative-thick",
-        _ => "unknown",
-    }
-}
-
-/// 大运算符的标识。
-fn big_operator_key(operator: BigOperator) -> &'static str {
-    match operator {
-        BigOperator::Sum => "sum",
-        BigOperator::Product => "product",
-        BigOperator::Coproduct => "coproduct",
-        BigOperator::Intersection => "intersection",
-        BigOperator::Union => "union",
-        BigOperator::Integral => "integral",
-        BigOperator::DoubleIntegral => "double-integral",
-        BigOperator::TripleIntegral => "triple-integral",
-        BigOperator::ContourIntegral => "contour-integral",
-        BigOperator::AreaIntegral => "area-integral",
-        BigOperator::VolumeIntegral => "volume-integral",
-        BigOperator::CounterClockwiseLoop => "counterclockwise-loop",
-        BigOperator::ClockwiseLoop => "clockwise-loop",
-    }
-}
-
-/// 定界符的标识。自定义字符按码位写，不取字符的 `Debug` 转义。
-fn delim_key(delim: Delim) -> String {
-    let key = match delim {
-        Delim::Paren => "paren",
-        Delim::Bracket => "bracket",
-        Delim::Brace => "brace",
-        Delim::Abs => "abs",
-        Delim::Norm => "norm",
-        Delim::Angle => "angle",
-        Delim::Floor => "floor",
-        Delim::Ceil => "ceil",
-        Delim::None => "none",
-        Delim::Custom(ch) => return format!("custom-U+{:04X}", ch as u32),
-        Delim::Arrow => "arrow",
-        Delim::DoubleBar => "double-bar",
-        _ => "unknown",
-    };
-    key.to_owned()
-}
-
-/// 表格种类的标识。
-fn matrix_kind_key(kind: MatrixKind) -> &'static str {
-    match kind {
-        MatrixKind::Matrix => "matrix",
-        MatrixKind::Cases => "cases",
-        MatrixKind::Aligned => "aligned",
-        MatrixKind::Array => "array",
-        MatrixKind::Pile => "pile",
-        MatrixKind::LongDivision => "long-division",
-        _ => "unknown",
-    }
-}
-
-/// 重音形状的标识。
-fn accent_key(kind: AccentKind) -> &'static str {
-    match kind {
-        AccentKind::Hat => "hat",
-        AccentKind::WideHat => "wide-hat",
-        AccentKind::Tilde => "tilde",
-        AccentKind::WideTilde => "wide-tilde",
-        AccentKind::Bar => "bar",
-        AccentKind::Vector => "vector",
-        AccentKind::Dot => "dot",
-        AccentKind::DoubleDot => "double-dot",
-        AccentKind::TripleDot => "triple-dot",
-        AccentKind::QuadDot => "quad-dot",
-        AccentKind::Breve => "breve",
-        AccentKind::Check => "check",
-        AccentKind::Acute => "acute",
-        AccentKind::Grave => "grave",
-        AccentKind::Circle => "circle",
-        AccentKind::OverBrace => "over-brace",
-        AccentKind::UnderBrace => "under-brace",
-        AccentKind::OverBracket => "over-bracket",
-        AccentKind::UnderBracket => "under-bracket",
-        AccentKind::OverParen => "over-paren",
-        AccentKind::UnderParen => "under-paren",
-        AccentKind::ArrowRight => "arrow-right",
-        AccentKind::ArrowLeft => "arrow-left",
-        AccentKind::HarpoonRight => "harpoon-right",
-        AccentKind::HarpoonLeft => "harpoon-left",
-        AccentKind::DoubleArrow => "double-arrow",
-        AccentKind::Line => "line",
-        AccentKind::Strike => "strike",
-        AccentKind::StrikeUp => "strike-up",
-        AccentKind::StrikeDown => "strike-down",
-        AccentKind::CrossStrike => "cross-strike",
-        AccentKind::Arc => "arc",
-        AccentKind::JointStatus => "joint-status",
-        _ => "unknown",
-    }
-}
-
-/// 带标签箭头形状的标识。
-fn arrow_key(arrow: ArrowKind) -> &'static str {
-    match arrow {
-        ArrowKind::Right => "right",
-        ArrowKind::Left => "left",
-        ArrowKind::DoubleHeaded => "double-headed",
-        ArrowKind::Double => "double",
-        ArrowKind::LargeOverSmall => "large-over-small",
-        ArrowKind::SmallOverLarge => "small-over-large",
-        ArrowKind::Harpoons => "harpoons",
-        ArrowKind::LargeOverSmallHarpoons => "large-over-small-harpoons",
-        ArrowKind::SmallOverLargeHarpoons => "small-over-large-harpoons",
-        _ => "unknown",
-    }
-}
-
-/// 上下标各有没有。
-fn scripts_key(sub: bool, sup: bool) -> &'static str {
-    match (sub, sup) {
-        (true, true) => "sub-sup",
-        (true, false) => "sub",
-        (false, true) => "sup",
-        (false, false) => "none",
-    }
-}
-
-/// 大运算符的限位：在上下方还是在右上右下，带哪几个。
-fn limits_key(limits: bool, sub: bool, sup: bool) -> String {
-    if !sub && !sup {
-        return "none".to_owned();
-    }
-    let place = if limits { "limits" } else { "scripts" };
-    format!("{place}-{}", scripts_key(sub, sup))
-}
-
-/// 带标签箭头的文字槽在上、在下还是两侧都有。
-fn labels_key(over: bool, under: bool) -> &'static str {
-    match (over, under) {
-        (true, true) => "over-under",
-        (true, false) => "over",
-        (false, true) => "under",
-        (false, false) => "none",
-    }
-}
-
-/// 面板条目的中文名称。
-fn item_name(item: PaletteItem) -> String {
-    match item {
-        PaletteItem::Symbol { ch, font, .. } => {
-            let face = crate::face_name(font);
-            if font == mt_core::Font::Upright {
-                format!("符号 U+{:04X}", ch as u32)
-            } else {
-                format!("符号 U+{:04X}（{face}）", ch as u32)
-            }
-        }
-        PaletteItem::Template(template) => template_name(template),
-        PaletteItem::Space(space) => space_name(space),
-        PaletteItem::Align => "对齐点".to_owned(),
-    }
-}
-
-fn space_name(space: Space) -> String {
-    match space {
-        Space::ZeroWidth => "零宽空格".to_owned(),
-        Space::OnePoint => "空格 1 pt".to_owned(),
-        other => {
-            let eighteenths = (other.em(12.0) * 18.0).round() as i32;
-            format!("空格 {eighteenths}/18 em")
-        }
-    }
-}
-
-fn matrix_kind_name(kind: MatrixKind) -> &'static str {
-    match kind {
-        MatrixKind::Matrix => "矩阵",
-        MatrixKind::Cases => "分段",
-        MatrixKind::Aligned => "对齐行",
-        MatrixKind::Array => "数组",
-        MatrixKind::Pile => "行栈",
-        MatrixKind::LongDivision => "长除",
-        _ => "未知表格",
-    }
-}
-
-fn accent_name(kind: AccentKind) -> &'static str {
-    match kind {
-        AccentKind::Hat => "帽",
-        AccentKind::WideHat => "宽帽",
-        AccentKind::Tilde => "波浪",
-        AccentKind::WideTilde => "宽波浪",
-        AccentKind::Bar => "横线",
-        AccentKind::Vector => "向量箭头",
-        AccentKind::Dot => "一点",
-        AccentKind::DoubleDot => "两点",
-        AccentKind::TripleDot => "三点",
-        AccentKind::QuadDot => "四点",
-        AccentKind::Breve => "短音符",
-        AccentKind::Check => "反帽",
-        AccentKind::Acute => "锐音符",
-        AccentKind::Grave => "钝音符",
-        AccentKind::Circle => "圆圈",
-        AccentKind::OverBrace => "上花括号",
-        AccentKind::UnderBrace => "下花括号",
-        AccentKind::OverBracket => "上方括号",
-        AccentKind::UnderBracket => "下方括号",
-        AccentKind::OverParen => "上圆括号",
-        AccentKind::UnderParen => "下圆括号",
-        AccentKind::ArrowRight => "右箭头",
-        AccentKind::ArrowLeft => "左箭头",
-        AccentKind::HarpoonRight => "右鱼叉",
-        AccentKind::HarpoonLeft => "左鱼叉",
-        AccentKind::DoubleArrow => "双向箭头",
-        AccentKind::Line => "线",
-        AccentKind::Strike => "删除线",
-        AccentKind::StrikeUp => "上斜删除线",
-        AccentKind::StrikeDown => "下斜删除线",
-        AccentKind::CrossStrike => "交叉删除线",
-        AccentKind::Arc => "弧",
-        AccentKind::JointStatus => "联合状态",
-        _ => "未知重音",
-    }
-}
-
-fn arrow_name(kind: ArrowKind) -> &'static str {
-    match kind {
-        ArrowKind::Right => "右箭头",
-        ArrowKind::Left => "左箭头",
-        ArrowKind::DoubleHeaded => "双头箭头",
-        ArrowKind::Double => "对向双箭头",
-        ArrowKind::LargeOverSmall => "上大下小双箭头",
-        ArrowKind::SmallOverLarge => "上小下大双箭头",
-        ArrowKind::Harpoons => "双鱼叉",
-        ArrowKind::LargeOverSmallHarpoons => "上大下小双鱼叉",
-        ArrowKind::SmallOverLargeHarpoons => "上小下大双鱼叉",
-        _ => "未知箭头",
-    }
-}
-
-fn big_operator_name(operator: BigOperator) -> &'static str {
-    match operator {
-        BigOperator::Sum => "求和",
-        BigOperator::Product => "求积",
-        BigOperator::Coproduct => "余积",
-        BigOperator::Intersection => "大交集",
-        BigOperator::Union => "大并集",
-        BigOperator::Integral => "积分",
-        BigOperator::DoubleIntegral => "二重积分",
-        BigOperator::TripleIntegral => "三重积分",
-        BigOperator::ContourIntegral => "围道积分",
-        BigOperator::AreaIntegral => "面积分",
-        BigOperator::VolumeIntegral => "体积分",
-        BigOperator::CounterClockwiseLoop => "逆时针环路积分",
-        BigOperator::ClockwiseLoop => "顺时针环路积分",
-    }
-}
-
-/// 大运算符的限位写法：限位在上下方还是在右上右下，带哪几个。
-fn limits_text(limits: bool, sub: bool, sup: bool) -> &'static str {
-    match (limits, sub, sup) {
-        (true, true, true) => "上下限",
-        (true, true, false) => "下限",
-        (true, false, true) => "上限",
-        (false, true, true) => "上下标",
-        (false, true, false) => "下标",
-        (false, false, true) => "上标",
-        (_, false, false) => "无限位",
-    }
-}
-
-fn labels_text(over: bool, under: bool) -> &'static str {
-    match (over, under) {
-        (true, true) => "上下标注",
-        (true, false) => "上标注",
-        (false, true) => "下标注",
-        (false, false) => "无标注",
-    }
-}
-
-/// 模板的中文名称，带参数的模板把参数写进名称，同类模板互相区分得开。
-fn template_name(template: Template) -> String {
-    match template {
-        Template::Fraction => "分式".to_owned(),
-        Template::SmallFraction => "小分式".to_owned(),
-        Template::DiagonalFraction => "斜分式".to_owned(),
-        Template::SmallDiagonalFraction => "小斜分式".to_owned(),
-        Template::SlashFraction => "斜线分式".to_owned(),
-        Template::Binomial => "二项式".to_owned(),
-        Template::SquareRoot => "平方根".to_owned(),
-        Template::NthRoot => "n 次根".to_owned(),
-        Template::LongDivision => "长除".to_owned(),
-        Template::LongDivisionWithQuotient => "带商的长除".to_owned(),
-        Template::Superscript => "上标".to_owned(),
-        Template::Subscript => "下标".to_owned(),
-        Template::SubSuperscript => "上下标".to_owned(),
-        Template::LeftScripts { sub, sup } => {
-            format!("左{}", limits_text(false, sub, sup))
-        }
-        Template::LimitAbove => "上限".to_owned(),
-        Template::LimitBelow => "下限".to_owned(),
-        Template::LimitBoth => "上下限".to_owned(),
-        Template::BigOp {
-            operator,
-            limits,
-            sub,
-            sup,
-        } => format!(
-            "{}（{}）",
-            big_operator_name(operator),
-            limits_text(limits, sub, sup)
-        ),
-        Template::LargeOperator { limits, sub, sup } => {
-            format!("大运算符（{}）", limits_text(limits, sub, sup))
-        }
-        Template::OverBar => "上划线".to_owned(),
-        Template::UnderBar => "下划线".to_owned(),
-        Template::OverBrace => "上花括号".to_owned(),
-        Template::UnderBrace => "下花括号".to_owned(),
-        Template::OverArrow => "上箭头".to_owned(),
-        Template::UnderArrow => "下箭头".to_owned(),
-        Template::LabeledBrace(kind) => format!("带标注的{}", accent_name(kind)),
-        Template::Fence(open, close) => format!("定界符 {}", delim_text_pair(open, close)),
-        Template::BraKet => "狄拉克括号".to_owned(),
-        Template::Matrix {
-            rows,
-            cols,
-            kind,
-            delims,
-        } => {
-            let shape = format!("{rows} 行 {cols} 列{}", matrix_kind_name(kind));
-            match delims {
-                Some((open, close)) => format!("{shape} {}", delim_text_pair(open, close)),
-                None => shape,
-            }
-        }
-        Template::Accent(kind) => format!("重音（{}）", accent_name(kind)),
-        Template::UnderAccent(kind) => format!("下重音（{}）", accent_name(kind)),
-        Template::LabeledArrow { arrow, over, under } => {
-            format!(
-                "带标注的{}（{}）",
-                arrow_name(arrow),
-                labels_text(over, under)
-            )
-        }
-        Template::Function(name) => format!("函数 {name}"),
-        Template::Pile => "行栈".to_owned(),
-    }
-}
-
-fn delim_text_pair(open: Delim, close: Delim) -> String {
-    let left = open.open().map_or("无".to_owned(), |ch| ch.to_string());
-    let right = close.close().map_or("无".to_owned(), |ch| ch.to_string());
-    format!("{left} {right}")
 }
 
 /// 分配键位时可能遇到的问题。
@@ -2296,6 +1795,7 @@ fn show_selected(ui: &mut egui::Ui, page: &mut Page, keymap: &mut Keymap, index:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mt_edit::{BigOperator, Template};
 
     fn ctrl() -> egui::Modifiers {
         egui::Modifiers::COMMAND
@@ -2355,124 +1855,6 @@ mod tests {
         }
     }
 
-    /// ID 写进用户的 settings.txt 后不能再变。这里把各类条目的 ID 文本钉住，mt-edit 或
-    /// mt-core 改名、`item_id` 的写法变动都会在这里暴露，而不是让用户存过的键位静默作废。
-    #[test]
-    fn the_item_ids_are_fixed_text() {
-        for (item, id) in [
-            (PaletteItem::symbol('\u{2264}'), "symbol:U+2264:upright"),
-            (PaletteItem::variable('\u{3B1}'), "symbol:U+03B1:italic"),
-            (
-                PaletteItem::letter('\u{212D}', Font::Fraktur),
-                "symbol:U+212D:fraktur",
-            ),
-            (
-                PaletteItem::Template(Template::Fraction),
-                "template:fraction",
-            ),
-            (
-                PaletteItem::Template(Template::BigOp {
-                    operator: BigOperator::Sum,
-                    limits: true,
-                    sub: true,
-                    sup: true,
-                }),
-                "template:big-op.sum.limits-sub-sup",
-            ),
-            (
-                PaletteItem::Template(Template::LargeOperator {
-                    limits: false,
-                    sub: false,
-                    sup: true,
-                }),
-                "template:large-operator.scripts-sup",
-            ),
-            (
-                PaletteItem::Template(Template::LeftScripts {
-                    sub: true,
-                    sup: false,
-                }),
-                "template:left-scripts.sub",
-            ),
-            (
-                PaletteItem::Template(Template::Matrix {
-                    rows: 3,
-                    cols: 3,
-                    kind: MatrixKind::Matrix,
-                    delims: Some((Delim::Bracket, Delim::Bracket)),
-                }),
-                "template:matrix.matrix.3x3.bracket.bracket",
-            ),
-            (
-                PaletteItem::Template(Template::Matrix {
-                    rows: 2,
-                    cols: 1,
-                    kind: MatrixKind::Cases,
-                    delims: None,
-                }),
-                "template:matrix.cases.2x1",
-            ),
-            (
-                PaletteItem::Template(Template::Fence(Delim::Paren, Delim::Paren)),
-                "template:fence.paren.paren",
-            ),
-            (
-                PaletteItem::Template(Template::Fence(
-                    Delim::Custom('\u{27E6}'),
-                    Delim::Custom('\u{27E7}'),
-                )),
-                "template:fence.custom-U+27E6.custom-U+27E7",
-            ),
-            (
-                PaletteItem::Template(Template::Accent(AccentKind::Dot)),
-                "template:accent.dot",
-            ),
-            (
-                PaletteItem::Template(Template::UnderAccent(AccentKind::Dot)),
-                "template:under-accent.dot",
-            ),
-            (
-                PaletteItem::Template(Template::LabeledArrow {
-                    arrow: ArrowKind::LargeOverSmall,
-                    over: true,
-                    under: false,
-                }),
-                "template:labeled-arrow.large-over-small.over",
-            ),
-            (
-                PaletteItem::Template(Template::LabeledBrace(AccentKind::OverBrace)),
-                "template:labeled-brace.over-brace",
-            ),
-            (
-                PaletteItem::Template(Template::Function("sin")),
-                "template:function.sin",
-            ),
-            (PaletteItem::Space(Space::Thin), "space:thin"),
-            (PaletteItem::Space(Space::Medium), "space:medium"),
-            (PaletteItem::Space(Space::Thick), "space:thick"),
-            (PaletteItem::Space(Space::Sixteenth), "space:sixteenth"),
-            (PaletteItem::Space(Space::Quad), "space:quad"),
-            (PaletteItem::Space(Space::DoubleQuad), "space:double-quad"),
-            (PaletteItem::Space(Space::ZeroWidth), "space:zero-width"),
-            (PaletteItem::Space(Space::OnePoint), "space:one-point"),
-            (
-                PaletteItem::Space(Space::NegativeThin),
-                "space:negative-thin",
-            ),
-            (
-                PaletteItem::Space(Space::NegativeMedium),
-                "space:negative-medium",
-            ),
-            (
-                PaletteItem::Space(Space::NegativeThick),
-                "space:negative-thick",
-            ),
-            (PaletteItem::Align, "align"),
-        ] {
-            assert_eq!(item_id(item), id, "{item:?}");
-        }
-    }
-
     #[test]
     fn the_table_covers_every_command_and_every_palette_entry() {
         assert_eq!(
@@ -2487,7 +1869,7 @@ mod tests {
                 let found = entries()
                     .iter()
                     .any(|entry| entry.action == Action::Item(*item));
-                assert!(found, "面板“{}”的条目 {item:?} 不在表里", palette.name);
+                assert!(found, "面板“{}”的条目 {item:?} 不在表里", palette.id);
             }
         }
         for category in Category::ALL {
@@ -2745,8 +2127,8 @@ mod tests {
     #[test]
     fn a_symbol_and_a_template_dispatch_to_the_editor() {
         let mut keymap = Keymap::factory();
-        let le = index_of(&item_id(PaletteItem::symbol('\u{2264}')));
-        let fraction = index_of(&item_id(PaletteItem::Template(Template::Fraction)));
+        let le = index_of(&PaletteItem::symbol('\u{2264}').id());
+        let fraction = index_of(&PaletteItem::Template(Template::Fraction).id());
         keymap
             .set(le, Some(Chord::ctrl_alt(egui::Key::L)), false)
             .expect("free");
@@ -2850,13 +2232,16 @@ mod tests {
     #[test]
     fn the_text_round_trips_commands_symbols_and_templates() {
         let mut keymap = Keymap::factory();
-        let le = index_of(&item_id(PaletteItem::symbol('\u{2264}')));
-        let sum = index_of(&item_id(PaletteItem::Template(Template::BigOp {
-            operator: BigOperator::Sum,
-            limits: true,
-            sub: true,
-            sup: true,
-        })));
+        let le = index_of(&PaletteItem::symbol('\u{2264}').id());
+        let sum = index_of(
+            &PaletteItem::Template(Template::BigOp {
+                operator: BigOperator::Sum,
+                limits: true,
+                sub: true,
+                sup: true,
+            })
+            .id(),
+        );
         keymap
             .set(le, Some(Chord::ctrl_alt(egui::Key::L)), false)
             .expect("free");
@@ -3128,8 +2513,8 @@ mod tests {
     fn a_symbol_and_a_template_chord_insert_into_the_open_equation() {
         let ctx = crate::test_support::headless_context();
         let mut app = crate::test_support::headless_app();
-        let le = index_of(&item_id(PaletteItem::symbol('\u{2264}')));
-        let fraction = index_of(&item_id(PaletteItem::Template(Template::Fraction)));
+        let le = index_of(&PaletteItem::symbol('\u{2264}').id());
+        let fraction = index_of(&PaletteItem::Template(Template::Fraction).id());
         app.settings
             .shortcuts
             .set(le, Some(Chord::ctrl_alt(egui::Key::L)), false)
@@ -3158,7 +2543,7 @@ mod tests {
     fn the_equation_keeps_the_keys_while_a_text_field_has_the_keyboard() {
         let ctx = crate::test_support::headless_context();
         let mut app = crate::test_support::headless_app();
-        let fraction = index_of(&item_id(PaletteItem::Template(Template::Fraction)));
+        let fraction = index_of(&PaletteItem::Template(Template::Fraction).id());
         app.settings
             .shortcuts
             .set(fraction, Some(Chord::ctrl(egui::Key::F)), false)
