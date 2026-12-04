@@ -142,12 +142,19 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     })
 }
 
+/// Resolves a built-in preset by id or Chinese name. The bridge accepts only these: a file
+/// path in an HTTP request would let a caller read files on the bridge's machine.
+pub(crate) fn builtin_preset(value: &str) -> Option<StylePreset> {
+    mt_style_preset::builtins()
+        .iter()
+        .find(|preset| mt_style_preset::builtin_id(preset) == Some(value) || preset.name == value)
+        .cloned()
+}
+
 /// Resolves `--preset`: a built-in by id or name first, a preset file otherwise.
 pub(crate) fn load_preset(value: &str) -> Result<StylePreset, String> {
-    for preset in mt_style_preset::builtins() {
-        if mt_style_preset::builtin_id(preset) == Some(value) || preset.name == value {
-            return Ok(preset.clone());
-        }
+    if let Some(preset) = builtin_preset(value) {
+        return Ok(preset);
     }
     let text = std::fs::read_to_string(value).map_err(|error| {
         format!(

@@ -6,10 +6,11 @@
 //! - no arguments: the graphical editor (palettes, canvas, caret, LaTeX/MathML/OMML import);
 //! - `--to <format> [--from <format>] [--in file] [--out file] <text>`: one conversion, for
 //!   scripts and for host add-ins that can launch a process;
-//! - `--serve [port] [--idle SECONDS]`: the same conversions over loopback HTTP, for host
-//!   add-ins that cannot
-//!   (WPS loads its add-ins as web pages); `--print-routes` prints the bridge's route table
-//!   as JSON, the contract its clients post against.
+//! - `--serve [port] [--allow-origin ORIGIN] [--idle SECONDS]`: the same conversions over
+//!   loopback HTTP, for host add-ins that cannot start processes (WPS loads its add-ins as web
+//!   pages); a missing port or 0 asks for a temporary one, published with the bearer token in
+//!   the per-user discovery file; `--print-routes` prints the bridge's route table as JSON, the
+//!   contract its clients post against.
 
 mod batch;
 mod clipboard;
@@ -184,13 +185,34 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("--serve") {
-        // `--serve [port] [--idle SECONDS]`: a port beyond `--serve` is the usual form; with
-        // `--idle`, the bridge exits by itself after that many seconds without requests, so an
-        // add-in can start it on demand and leave nothing resident.
-        let port = args
-            .get(1)
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(8760);
+        // `--serve [port] [--allow-origin ORIGIN] [--idle SECONDS]`: without a port, or with
+        // `--serve 0`, the operating system assigns a temporary port and the bridge publishes it
+        // in its discovery file. `--serve 8760` is the explicit fixed port an old client uses.
+        // With `--idle`, the bridge exits by itself after that many seconds without requests,
+        // so an add-in can start it on demand and leave nothing resident.
+        let port = match args.get(1).map(String::as_str) {
+            Some(value) if !value.starts_with("--") => value.parse().unwrap_or(0),
+            _ => 0,
+        };
+        // `--allow-origin` may repeat; each value is added to the default CORS whitelist.
+        let mut allow_origins = Vec::new();
+        let mut index = 1;
+        while index < args.len() {
+            if args[index] == "--allow-origin" {
+                match args.get(index + 1) {
+                    Some(origin) => {
+                        allow_origins.push(origin.clone());
+                        index += 2;
+                        continue;
+                    }
+                    None => {
+                        eprintln!("--allow-origin needs an origin");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            index += 1;
+        }
         // `--idle SECONDS` must parse; a malformed value is a usage error, not "no idle",
         // because a bridge that silently stays resident is the opposite of what the flag asks.
         let idle = match args.iter().position(|value| value == "--idle") {
@@ -209,7 +231,7 @@ fn main() -> eframe::Result<()> {
                 }
             },
         };
-        if let Err(error) = serve::serve(port, idle) {
+        if let Err(error) = serve::serve(port, idle, allow_origins) {
             eprintln!("{error}");
             std::process::exit(1);
         }
@@ -568,8 +590,10 @@ fn usage() {
          mathtype-rs number doc.docx --style chapter --side right   # 公式编号（--at 只编第 N 个）\n\
          mathtype-rs crossref doc.docx --to 2   # 交叉引用（--to latest 为最近一个）\n\
          mathtype-rs modify-break doc.docx --at 2 --chapter 5   # 改已有断点（--delete 删除）\n\
-         mathtype-rs --serve 8760 --idle 900   # loopback HTTP for host add-ins; exits
-                                               # by itself after 900s without requests"
+         mathtype-rs --serve --idle 900        # loopback HTTP on a temporary port; exits
+                                               # by itself after 900s without requests
+         mathtype-rs --serve 8760              # the explicit fixed port (old clients)
+         mathtype-rs --serve --allow-origin http://127.0.0.1:4000"
     );
 }
 
