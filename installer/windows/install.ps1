@@ -189,7 +189,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $wpsAddin 'install.ps1'))) { throw "
 if (-not (Test-Path -LiteralPath $oxt)) { throw "missing LibreOffice extension: $oxt" }
 
 Set-Content -LiteralPath $logPath -Value '' -Encoding UTF8
-Write-Log "mathtype-rs $((& $editor --version) -replace '^mathtype-rs ', '') at $root"
+$editorVersion = (& $editor --version | Out-String).Trim() -replace '^mathtype-rs ', ''
+Write-Log "mathtype-rs $editorVersion at $root"
 
 $word = Test-WordInstalled
 $wps = Test-WpsInstalled

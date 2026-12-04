@@ -2,6 +2,8 @@
 
 `mathtype-rs` 不给参数时启动图形编辑器，给参数时执行一次命令。安装见 [README](../README.md)，架构见 [architecture.md](architecture.md)。
 
+Windows 构建是图形子系统程序，直接启动不会新建控制台窗口。cmd 批处理与 PowerShell 管道会等待进程结束并给出退出码。PowerShell 直接运行且不在管道里时不等待，也不设置 `$LASTEXITCODE`，需要捕获输出或退出码时把命令放进管道，例如 `mathtype-rs --to latex '\frac{a}{b}' | Out-String`，或用 `Start-Process -Wait -PassThru`。交互式命令提示符里直接运行同样不等待。
+
 ## 单次转换
 
 给公式文本就做一次转换：

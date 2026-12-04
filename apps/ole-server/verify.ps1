@@ -115,7 +115,10 @@ function Invoke-Native([string]$File, [string[]]$Arguments) {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $output = & $File @Arguments 2>&1
+        # PowerShell runs a GUI-subsystem program as a background process unless the command has
+        # a downstream pipeline stage; without one it returns at once with empty output and the
+        # previous exit code.
+        $output = @(& $File @Arguments 2>&1 | ForEach-Object { $_ })
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $previous

@@ -296,9 +296,9 @@ fn run_builtin_editor(equation: &std::path::PathBuf) -> Result<std::process::Chi
 
 /// Start a command with no console window of its own.
 ///
-/// A bridge started from Explorer or by a document has no console, so Windows would give a
-/// console-subsystem editor a new window. The bundled editor is a graphical program, and a
-/// configured one should behave the same, so neither gets a window.
+/// A bridge started by a logon entry has no console, so Windows would give a console-subsystem
+/// editor a new window. The bundled editor is a graphical program, and a configured one should
+/// behave the same, so neither gets a window.
 fn spawn_without_console(
     command: &mut std::process::Command,
 ) -> std::io::Result<std::process::Child> {
