@@ -5198,7 +5198,7 @@ impl eframe::App for App {
                 ui.menu_button("帮助", |ui| {
                     if ui
                         .button("怎么输入")
-                        .on_hover_text("直接敲字符即入公式；符号与模板从面板或快捷键插入")
+                        .on_hover_text("直接敲字符即入公式。符号与模板从面板或快捷键插入")
                         .clicked()
                     {
                         self.report(
