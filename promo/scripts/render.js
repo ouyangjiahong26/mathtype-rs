@@ -178,21 +178,6 @@ async function inspectBounds(page) {
       }
     }
 
-    const s5w = document.getElementById("shot5-word");
-    if (isVis(s5w) && s5w.firstChild) {
-      const range = document.createRange();
-      range.selectNodeContents(s5w);
-      pushRect("#shot5-word", "shot5-word", s5w.textContent, range.getBoundingClientRect());
-    }
-
-    const s6f = document.getElementById("shot6-formula");
-    if (isVis(s6f)) {
-      const anyPathVis = Array.from(s6f.querySelectorAll("path")).some(
-        (p) => parseFloat(p.style.strokeOpacity || "0") > 0.02 || parseFloat(p.style.fillOpacity || "0") > 0.02
-      );
-      if (anyPathVis) pushRect("#shot6-formula", "shot6-formula", "eq(3.1)", s6f.getBoundingClientRect());
-    }
-
     // 只列两版页面里实际存在的元素。新增幕时把它的容器加进来，删幕时一并删掉。
     for (const sel of [
       "#tile", "#editor-card", "#save-pill",
