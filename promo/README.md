@@ -1,6 +1,6 @@
 # mathtype-rs 宣传片工程
 
-本目录存放 mathtype-rs 20 s 宣传片（主题“一个公式的往返”）的可复现渲染工程。同一分镜、同一音轨有两版：1080 × 1920 竖屏与 1920 × 1080 横屏。横屏版按标识体系的深色角色重排，产品名一律使用 `assets/brand/lockup-dark.svg`。
+本目录存放 mathtype-rs 20 s 宣传片（主题“一个公式的往返”）的可复现渲染工程。同一分镜有两版：1080 × 1920 竖屏与 1920 × 1080 横屏。横屏版按标识体系的深色角色重排，产品名一律使用 `assets/brand/lockup-dark.svg`。竖屏沿用《Cat Walk》底轨，横屏换成更克制的《Hazy After Hours》底轨。
 
 ## 交付件
 
@@ -11,7 +11,7 @@
 - `dist/mathtype-rs-promo.mp4`：由 `npm run final` 在本地渲染生成（1080 × 1920 竖屏成片，60 fps、1200 帧、20.00 s，H.264 High、BT.709、TV 范围、`yuv420p`、`moov` 前置，48 kHz 立体声 AAC，整合响度 -14.0 LUFS，真峰值低于 -1.0 dBTP，第 0 帧写入竖屏封面）。
 - `dist/brag-landscape.jpg`：1920 × 1080 横屏封面，取横屏版 18.8 s 的收束画面。
 - `dist/share-copy-landscape.txt`：横屏可直接发布的中文宣传配文。
-- `dist/mathtype-rs-promo-landscape.mp4`：由 `npm run final:landscape` 在本地渲染生成（1920 × 1080 横屏成片，60 fps、1200 帧、20.00 s，封装、色域、响度与竖屏版一致，第 0 帧写入横屏封面）。
+- `dist/mathtype-rs-promo-landscape.mp4`：由 `npm run final:landscape` 在本地渲染生成（1920 × 1080 横屏成片，60 fps、1200 帧、20.00 s，封装、色域、响度与竖屏版一致，第 0 帧写入横屏封面，底轨为 Mixkit #132《Hazy After Hours》）。
 
 按仓库约定，`.mp4` 文件不纳入 Git 跟踪（已由 `promo/.gitignore` 忽略）。
 
@@ -33,12 +33,13 @@ promo/
 │   ├── fonts/          # Inter、JetBrains Mono 字体与 SIL OFL 许可
 │   ├── formulas/       # 修改前后的正态分布公式 SVG 与 TeX 源码
 │   ├── thesis/         # 按 docx 参数重排的论文页、公式预览图、main.tex、thesis-school.docx
-│   └── ui/             # 加载项“编辑与转换”组矢量按钮 SVG
+│   └── ui/             # 加载项“编辑与转换”组矢量按钮 SVG、LaTeX 与 Word 格式标志
 ├── scripts/
 │   ├── render.js       # 静帧、QA、30 fps 草稿、180 fps 子帧混合 60 fps 成片渲染
 │   ├── render_cover.js # 竖屏封面 2 倍超采样渲染与安全区校验
-│   ├── build_music.py  # 配乐剪辑、120 BPM 拉伸、节拍校准
-│   ├── build_mix.py    # 拟音派生与 -14.0 LUFS 全片混音
+│   ├── build_music.py  # 竖屏配乐剪辑、120 BPM 拉伸、节拍校准
+│   ├── build_music_landscape.py # 横屏配乐选段、120 BPM 拉伸与呼吸口
+│   ├── build_mix.py    # 拟音派生与 -14.0 LUFS 全片混音，可指定底轨与输出
 │   ├── make_assets.py  # 由 mathtype-rs 生成公式 SVG 与加载项按钮矢量
 │   ├── capture_edit.py # 在 Xvfb 上驱动真实编辑器截取 5 个编辑态
 │   ├── draw_icons.py   # 加载项矢量图标定义
@@ -66,7 +67,7 @@ promo/
 
 横屏版沿用同一时间点与音轨，画面按 16:9 重排：
 
-- 第 1、4、6 镜改为左侧文字、右侧论文页。纸面在面板内推近，左缘用页底色渐变收边，避免硬切正文。
+- 第 1、4、6 镜改为左侧文字、右侧论文页。纸面在面板内推近，左缘用页底色渐变收边，避免硬切正文。正文是小四 12 pt，公式也按 12 pt 排版，不按 133.6 pt 的嵌入框宽度缩放，否则公式只剩 10.55 pt。
 - 第 3 镜的产品名直接使用横排暗色组合；三张亮点卡横排，编号与标题同竖屏一致。
 - 第 5 镜编辑器窗口占满标题安全区，按拍逐键替换五张真实窗口截图。
 - 第 7 镜左侧是大号平台名，右侧裁取论文页的上部，保留公式与编号。
@@ -110,6 +111,9 @@ python3 scripts/verify_final.py
 横屏版：
 
 ```bash
+# 重建横屏底轨与混音（需先放好 Mixkit #132 原件）
+npm run audio:landscape
+
 # 渲染横屏封面 dist/brag-landscape.jpg
 npm run cover:landscape
 
@@ -129,7 +133,7 @@ npm run final:landscape
 npm run verify:landscape
 ```
 
-`npm run final:landscape` 读取 `dist/brag-landscape.jpg` 作为第 0 帧，所以先运行 `npm run cover:landscape`。两版默认都读取 `assets/audio/mix-master.wav`；草稿渲染在音频缺失时退化为无声，成片渲染不会自动补音。
+`npm run final:landscape` 读取 `dist/brag-landscape.jpg` 作为第 0 帧，所以先运行 `npm run cover:landscape`。竖屏默认读取 `assets/audio/mix-master.wav`；横屏命令显式读取 `assets/audio/mix-master-landscape.wav`。草稿渲染在音频缺失时退化为无声，成片渲染不会自动补音。
 
 如需在本地重做视觉素材或重混音轨：
 
@@ -141,6 +145,10 @@ python3 scripts/capture_edit.py
 # 需先按下方“音频素材”说明在本地放好 Mixkit 音频原件
 python3 scripts/build_music.py
 python3 scripts/build_mix.py
+
+# 横屏底轨与混音（使用 promo/.venv 的 Python）
+.venv/bin/python scripts/build_music_landscape.py
+.venv/bin/python scripts/build_mix.py --music assets/audio/music-bed-landscape.wav --out assets/audio/mix-master-landscape.wav
 ```
 
 ## 素材来源与许可边界
@@ -148,5 +156,6 @@ python3 scripts/build_mix.py
 - 标识：横屏版直接引用 `assets/brand/lockup-dark.svg`，记号与字标都已转路径，不依赖查看者安装字体；颜色按 `docs/brand/tokens.css` 的角色取值。标记不重画、不改渐变次序、不加投影。
 - 字体：`assets/fonts/` 下的 Inter 与 JetBrains Mono 均为 SIL OFL 1.1 许可，许可原文已同目录附带。中文使用系统安装的 Noto Sans CJK SC。不得引用仓库 `assets/fonts/mathtype/` 下的字体。
 - 界面与公式素材：论文样张、公式 SVG、真实编辑器截图均由本仓库构建的 `mathtype-rs` 实际运行生成。
-- 音频素材：两版共用同一 20.00 s 混音。配乐使用 Mixkit #371《Cat Walk》（Arulo），原件放在 `assets/audio/cat-walk-src.mp3`，下载地址为 `https://assets.mixkit.co/music/371/371.mp3`。音效使用 Mixkit Sound Effects Free License 的 8 个音效，按 [sfx-cues.json](assets/audio/sfx/sfx-cues.json) 的 `mixkit_id` 下载后裁到 `duration_s`，把峰值归一到 -6 dBFS，再放入 `assets/audio/sfx/`。按 Mixkit 免费许可要求，音频可嵌入成品视频公开发布，但独立音频原件不得放进公开仓库供单独下载，因此 `assets/audio/` 下仅入库元数据 JSON，所有 `.mp3` 与 `.wav` 文件由 `promo/.gitignore` 忽略。
+- 格式标志：`assets/ui/latex-logo.svg` 由 TeX Live 的 `\LaTeX` 排版后经 `pdftocairo` 转成路径；`assets/ui/word-docx.png` 取自 Microsoft Fluent 文件类型图标 `docx_64x64.png`。两枚标志只用于说明 LaTeX 与 Word 文档格式，不用于标识 mathtype-rs 自身，也不表示 LaTeX Project 或 Microsoft 对产品的背书，权利归各自所有者，来源与边界见 [assets/ui/NOTICE](assets/ui/NOTICE)。
+- 音频素材：竖屏底轨是 Mixkit #371《Cat Walk》（Arulo），原件放在 `assets/audio/cat-walk-src.mp3`，下载地址为 `https://assets.mixkit.co/music/371/371.mp3`。横屏底轨是 Mixkit #132《Hazy After Hours》（Alejandro Magaña），原件放在 `assets/audio/hazy-after-hours-src.mp3`，下载地址为 `https://assets.mixkit.co/music/132/132.mp3`，源曲 122.3 BPM，选段拉伸到 120 BPM。音效使用 Mixkit Sound Effects Free License 的 8 个音效，按 [sfx-cues.json](assets/audio/sfx/sfx-cues.json) 的 `mixkit_id` 下载后裁到 `duration_s`，把峰值归一到 -6 dBFS，再放入 `assets/audio/sfx/`。按 Mixkit 免费许可要求，音频可嵌入成品视频公开发布，但独立音频原件不得放进公开仓库供单独下载，因此 `assets/audio/` 下仅入库元数据 JSON，所有 `.mp3` 与 `.wav` 文件由 `promo/.gitignore` 忽略。
 - 事实边界：成片与配文所述能力均对应本仓库实际实现。其中 LaTeX 转 Word 依赖 `pandoc` 负责正文结构转换，公式编号域与正文公式交叉引用需配合 `--preset` 样张版式预设生成，细节见 [docs/cli.md](../docs/cli.md)。

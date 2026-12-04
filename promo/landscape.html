@@ -100,12 +100,22 @@
   }
   .hc-title { margin-top: 20px; font-size: 40px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.16; color: var(--ink); white-space: nowrap; }
   .hc-desc { margin-top: 14px; font-size: 26px; font-weight: 400; line-height: 1.45; color: var(--muted); }
-  .hc-flow { margin-top: auto; display: flex; align-items: center; gap: 12px; }
-  .flow-chip { padding: 8px 14px; border-radius: 8px; font-size: 21px; font-weight: 500; white-space: nowrap; }
-  .flow-tex { font-family: "PromoMono", monospace; background: var(--page); border: 1px solid var(--rule); color: var(--ink); }
-  .flow-docx { background: var(--paper); color: var(--paper-ink); }
-  .flow-mid { flex: 1; position: relative; height: 40px; display: flex; align-items: center; }
-  .flow-pdf-skip { position: absolute; left: 50%; top: -12px; transform: translateX(-50%); font-family: "PromoMono", monospace; font-size: 18px; color: var(--muted); letter-spacing: 0.04em; }
+  .hc-flow { margin-top: auto; display: flex; align-items: flex-start; gap: 12px; }
+  .flow-file { display: flex; flex-direction: column; align-items: center; gap: 8px; flex: 0 0 auto; }
+  .flow-tile {
+    height: 64px; display: flex; align-items: center; justify-content: center;
+    background: var(--paper); border: 1px solid var(--paper-rule); border-radius: 8px;
+  }
+  .flow-tile-latex { width: 120px; }
+  .flow-tile-latex img { width: 100px; height: auto; display: block; }
+  .flow-tile-word { width: 64px; }
+  .flow-tile-word img { width: 52px; height: 52px; display: block; }
+  .flow-name {
+    font-family: "PromoMono", "PromoSansSC", monospace; font-size: 16px; font-weight: 500;
+    letter-spacing: 0.01em; color: var(--muted); white-space: nowrap;
+  }
+  .flow-mid { flex: 1; position: relative; height: 64px; display: flex; align-items: center; }
+  .flow-pdf-skip { position: absolute; left: 50%; top: 2px; transform: translateX(-50%); font-family: "PromoMono", monospace; font-size: 16px; color: var(--muted); letter-spacing: 0.04em; }
   .flow-pdf-strike { position: absolute; left: 0; right: 0; top: 50%; height: 2px; background: var(--fail); border-radius: 1px; transform-origin: 0 50%; }
   .flow-line { flex: 1; height: 2px; background: var(--muted); transform-origin: 0 50%; }
   .flow-chev { flex: 0 0 auto; width: 12px; height: 12px; margin-left: -2px; }
@@ -192,13 +202,19 @@
           <div class="hc-title">LaTeX 直转 Word</div>
           <div class="hc-desc">公式为可编辑对象<br>编号与引用全保留</div>
           <div class="hc-flow">
-            <span class="flow-chip flow-tex">main.tex</span>
+            <div class="flow-file">
+              <div class="flow-tile flow-tile-latex"><img src="assets/ui/latex-logo.svg" alt="LaTeX"></div>
+              <span class="flow-name">main.tex</span>
+            </div>
             <div class="flow-mid">
               <span class="flow-pdf-skip">PDF<span class="flow-pdf-strike" id="flow-pdf-strike"></span></span>
               <div class="flow-line" id="flow-line"></div>
               <svg class="flow-chev" id="flow-chev" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M2.5 1.5 L9 6 L2.5 10.5" fill="none" stroke="#E9EFF4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </div>
-            <span class="flow-chip flow-docx">论文.docx</span>
+            <div class="flow-file">
+              <div class="flow-tile flow-tile-word"><img src="assets/ui/word-docx.png" alt="Word"></div>
+              <span class="flow-name">论文.docx</span>
+            </div>
           </div>
         </div>
         <div class="hero-card" id="hc-3">
@@ -452,9 +468,10 @@
       slotRecess.style.cssText = "position:absolute;inset:-3px -6px;background:rgba(3,37,80,0.05);border:1px dashed rgba(90,102,114,0.45);border-radius:3px;opacity:0;pointer-events:none";
       svgBefore = parseSvg(res[1]);
       svgAfter = parseSvg(res[2]);
+      // 正文小四为 12 pt，公式同字号。公式 SVG 以 24 pt 生成，等效缩放为 12/24。
+      // 不能按 133.6 pt 的嵌入框宽度缩放，否则公式只有 10.55 pt，比正文小一圈。
       var ptPx = 96 / 72;
-      var beforeVbW = Number(svgBefore.getAttribute("viewBox").split(/\s+/)[2]);
-      var unit = (133.6 * ptPx) / beforeVbW;
+      var unit = (12 / 24) * ptPx;
       sizeSvg(svgBefore, unit);
       sizeSvg(svgAfter, unit);
       inkSvg(svgBefore, "#032550");

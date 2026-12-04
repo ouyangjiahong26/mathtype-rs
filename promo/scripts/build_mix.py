@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """派生宣传片专用拟音并合成全片混音，归一到 -14.0 LUFS、真峰值低于 -1.0 dBTP。"""
 
+import argparse
 import json
 import os
 import re
@@ -208,8 +209,16 @@ def true_peak_limit_stereo(audio: np.ndarray, ceiling_db: float) -> np.ndarray:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="合成 20 s 宣传片混音，可指定底轨与输出路径。")
+    parser.add_argument("--music", default="", help="底轨 wav，默认取 timeline.json 的 music.file")
+    parser.add_argument("--out", default="", help="输出 wav，默认 assets/audio/mix-master.wav")
+    args = parser.parse_args()
+
     derived = derive_custom_sfx()
     timeline = json.loads(TIMELINE_PATH.read_text(encoding="utf-8"))
+    music_path = Path(args.music).resolve() if args.music else (PROMO_ROOT / timeline["music"]["file"])
+    out_wav = Path(args.out).resolve() if args.out else OUT_WAV
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
 
     # 把新派生音效实测的峰值偏移回填进 timeline.json 的 start_s，确保峰值对齐目标事件时刻。
     updated = False
@@ -229,7 +238,7 @@ def main() -> None:
     if updated:
         TIMELINE_PATH.write_text(json.dumps(timeline, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    bed = load_stereo_48k(PROMO_ROOT / timeline["music"]["file"])
+    bed = load_stereo_48k(music_path)
     if bed.shape[0] < TOTAL_SAMPLES:
         bed = np.pad(bed, ((0, TOTAL_SAMPLES - bed.shape[0]), (0, 0)))
     else:
@@ -270,7 +279,7 @@ def main() -> None:
     tail_ramp = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, tail_n)))[:, None]
     mix[-tail_n:] *= tail_ramp
 
-    tmp_wav = OUT_WAV.parent / "_tmp_mix.wav"
+    tmp_wav = out_wav.parent / "_tmp_mix.wav"
     cur = mix.copy()
     for step in range(4):
         sf.write(str(tmp_wav), cur, TARGET_SR, subtype="FLOAT")
@@ -280,13 +289,13 @@ def main() -> None:
         cur = true_peak_limit_stereo(cur, CEILING_DBTP)
         print(f"[iter {step + 1}] pre-adjust LUFS={lufs:.2f}, TP={tp:.2f} dBTP, gain={diff_db:+.2f} dB")
 
-    sf.write(str(OUT_WAV), cur, TARGET_SR, subtype="PCM_24")
+    sf.write(str(out_wav), cur, TARGET_SR, subtype="PCM_24")
     tmp_wav.unlink(missing_ok=True)
 
-    final_lufs, final_tp = measure_ebur128(OUT_WAV)
-    info = sf.info(str(OUT_WAV))
+    final_lufs, final_tp = measure_ebur128(out_wav)
+    info = sf.info(str(out_wav))
     print(
-        f"[mix-master] path={OUT_WAV} frames={info.frames} sr={info.samplerate} "
+        f"[mix-master] path={out_wav} music={music_path} frames={info.frames} sr={info.samplerate} "
         f"duration={info.duration:.3f}s LUFS={final_lufs:.2f} TruePeak={final_tp:.2f} dBTP"
     )
     if abs(final_lufs - TARGET_LUFS) > 0.15 or final_tp > -1.0:

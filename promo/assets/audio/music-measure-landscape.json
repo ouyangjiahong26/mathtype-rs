@@ -1,0 +1,13 @@
+{
+  "file": "assets/audio/music-bed-landscape.wav",
+  "source": "hazy-after-hours.mp3 (Mixkit #132, Alejandro Magaña)",
+  "source_bpm": 122.3,
+  "target_bpm": 120.0,
+  "source_start_s": 11.075225,
+  "source_duration_s": 19.623876,
+  "duration_s": 20.0,
+  "integrated_lufs": -15.1,
+  "true_peak_dbtp": -3.6,
+  "lift_source_s": 15.0,
+  "lift_target_s": 4.0
+}

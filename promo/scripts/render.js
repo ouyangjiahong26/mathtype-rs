@@ -198,6 +198,8 @@ async function inspectBounds(page) {
       '#paper-wrap [data-eq="3.1"] .number', '#paper-wrap [data-anim="xref"]'
     ]) {
       const skipOff = sel.startsWith("#paper-wrap");
+      // 横屏的论文页是面板内的文档内容，允许被面板裁切；标题安全区只管版式元素。
+      if (safe && skipOff) continue;
       for (const node of document.querySelectorAll(sel)) {
         if (!isVis(node)) continue;
         pushRect(sel, node.id || "", node.textContent, node.getBoundingClientRect(), skipOff);
