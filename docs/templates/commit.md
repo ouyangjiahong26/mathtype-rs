@@ -20,15 +20,31 @@
 [AI Generated] fix: 转为公式保留变量斜体 (#86)
 ```
 
-句末的 `(#86)` 由 squash 合并从 PR 标题带出来，手写提交不带。
+句末的 `(#86)` 在未指定 `--subject` 时由 squash 合并从 PR 标题带出，指定时按合并一节自己写。`git commit` 直接提交不带编号。
 
 ## 正文
 
-标题不足以说清时才写正文。分段，每段一到三句，顺序是三件事：为什么改，改了什么，怎么验证。
+标题不足以说清时才写正文。分段，每段一到三句，顺序是三件事：为什么改，改了什么，怎么验证。squash 合并的正文固定压缩成三段，见合并一节。
 
 为什么改写触发它的事实，例如用户看到的结果、实测数据、上游变更。改了什么按读代码的顺序讲脉络，不逐行复述 diff。怎么验证写命令与结果，与 PR 模板的验证一节同源。
 
 关联 issue 用 `Closes #NN`，只关联不关闭用 `Refs #NN`，各占正文最后一行。
+
+## 合并
+
+合并方式固定为 squash，`main` 不接受 merge commit 与 rebase merge。
+
+PR 标题与提交标题形状不同。PR 标题按 `docs/agents/issue-tracker.md` 写成 `[AI Generated][DOCS] 结果句`，提交标题按本文写成 `[AI Generated] docs: 结果句`。squash 默认把 PR 标题当提交标题，所以合并时用 `--subject` 指定提交标题，用 `--body` 或 `--body-file` 写上面那段正文：
+
+```bash
+gh pr merge 92 --squash --delete-branch \
+  --subject "[AI Generated] docs: 补齐四类文档骨架与提交信息规则 (#92)" \
+  --body-file /tmp/merge-body.md
+```
+
+用 `--subject` 时句末的 `(#编号)` 自己给。不指定时 GitHub 用 PR 标题自动生成，编号也会带出，但标题就回到了 `[AI Generated][DOCS]` 的形状。
+
+正文按 squash 合并压缩成三段，不整段搬 PR 描述。
 
 ## 不写的东西
 

@@ -37,7 +37,7 @@ gh auth status
 
 评论、评审、打标签：`gh pr comment`、`gh pr review --approve|--request-changes`、`gh pr edit --add-label`。
 
-合并：`gh pr merge <编号> --squash --delete-branch`。仓库只允许 squash 合并，合并后自动删除源分支。
+合并：`gh pr merge <编号> --squash --delete-branch --subject "<提交标题>" --body-file <正文文件>`。提交标题按 `docs/templates/commit.md` 写，句末带 `(#编号)`。仓库只允许 squash 合并，合并后自动删除源分支。
 
 ## 分支规则
 
@@ -76,6 +76,8 @@ gh pr checks <编号> --watch
 ## 合并约定
 
 合并方式：`squash`。仓库设置关闭了 merge commit 与 rebase merge，合并后删除源分支，PR 分支落后时提示更新。
+
+squash 默认用 PR 标题当提交标题，合并时必须用 `--subject` 指定按提交模板写的标题，并带 `--body` 或 `--body-file` 写正文，格式见 `docs/templates/commit.md` 的合并一节。
 
 `main` 的规则要求：至少一个拉取请求、线性历史、所有会话解决、七个状态检查通过、分支与 `main` 同步。规则应用后，检查未通过或存在未解决会话时平台拒绝合并。
 
