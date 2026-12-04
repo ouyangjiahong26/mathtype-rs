@@ -3069,6 +3069,10 @@ exit 0
                         "{form}: the number precedes the one tab"
                     );
                     assert!(
+                        paragraph.contains("<w:position w:val=\"-"),
+                        "{form}: the object is lowered to the baseline"
+                    );
+                    assert!(
                         paragraph.contains("SEQ MTEqn"),
                         "{form}: the SEQ field is in"
                     );
@@ -3106,6 +3110,10 @@ exit 0
             .paragraphs()
             .map(|(_, paragraph)| paragraph.text())
             .collect();
+        assert!(
+            visible.contains("(1)"),
+            "the first number caches 1: {visible}"
+        );
         assert!(
             visible.contains("(2)"),
             "the second number caches 2: {visible}"

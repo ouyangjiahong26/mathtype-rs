@@ -435,10 +435,43 @@ fn numbering_existing_equations_appends_fields_that_survive_reopening() {
     // The numbers join the equations' own paragraphs, one per paragraph of the fixture.
     let blocks: Vec<_> = numbered.iter().map(|found| found.block).collect();
     assert_eq!(blocks, [0, 1, 2, 3, 4], "each in its equation's paragraph");
+    let xml = document.document_xml();
     assert!(
-        document
-            .document_xml()
-            .contains("<w:tab w:val=\"right\" w:pos=\"8296\"/>")
+        xml.contains("<w:tab w:val=\"center\" w:pos=\"4148\"/>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<w:tab w:val=\"right\" w:pos=\"8296\"/>"),
+        "{xml}"
+    );
+    let equation_at = xml.find("<m:oMath").unwrap();
+    let leading = xml[..equation_at].rfind("<w:tab/>").unwrap();
+    let trailing = equation_at + xml[equation_at..].find("<w:tab/>").unwrap();
+    let number = equation_at + xml[equation_at..].find("MACROBUTTON").unwrap();
+    assert!(
+        leading < equation_at && equation_at < trailing && trailing < number,
+        "right side: tab, equation, tab, number: {xml}"
+    );
+}
+
+#[test]
+fn ensure_tab_stop_adds_the_center_stop_to_old_tabs() {
+    let mut document = Document::open(&fixture(1)).unwrap();
+    document
+        .insert_fragment(
+            Position::ParagraphPropertiesStart { block: 0 },
+            "<w:pPr><w:tabs><w:tab w:val=\"right\" w:pos=\"8296\"/></w:tabs></w:pPr>",
+        )
+        .unwrap();
+    ensure_tab_stop(&mut document, 0, Side::Right).unwrap();
+    let xml = document.document_xml();
+    assert!(
+        xml.contains("<w:tab w:val=\"center\" w:pos=\"4148\"/>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<w:tab w:val=\"right\" w:pos=\"8296\"/>"),
+        "{xml}"
     );
 }
 
@@ -823,8 +856,6 @@ fn the_number_tab_sits_at_the_side_edge() {
     assert_eq!(tab_alignment(Side::Left), TabAlignment::Left);
     assert_eq!(tab_alignment(Side::Right).word_value(), 2);
     assert_eq!(tab_alignment(Side::Left).word_value(), 0);
-    assert_eq!(tab_position_twips(Side::Right), 8296);
-    assert_eq!(tab_position_twips(Side::Left), 0);
     assert!(tabs_paragraph_properties(Side::Right).contains("w:val=\"center\""));
     assert!(tabs_paragraph_properties(Side::Right).contains("w:val=\"right\""));
     assert!(tabs_paragraph_properties(Side::Left).contains("w:val=\"center\""));

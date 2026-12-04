@@ -77,9 +77,9 @@ const CENTER_TAB: i64 = MARGIN_TAB / 2;
 
 /// How the tab stop that carries a number is aligned.
 ///
-/// A right-side number sits at the right margin behind a right-aligned stop; a left-side one at
-/// the left edge behind a left-aligned stop. Both renderings of a number take their alignment
-/// from [`tab_alignment`], so the host-field side and the raw-XML side agree.
+/// A right-side number sits at the right margin behind a right-aligned stop. The raw-XML
+/// layout also writes a center stop for the equation; the host-field side sets that on the
+/// paragraph separately. `tab_alignment` names only the number's stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabAlignment {
     /// At the left edge, the tab's own position.
@@ -103,15 +103,6 @@ pub fn tab_alignment(side: Side) -> TabAlignment {
     match side {
         Side::Right => TabAlignment::Right,
         Side::Left => TabAlignment::Left,
-    }
-}
-
-/// The tab stop's position in twentieths of a point, for a paragraph that carries no page of
-/// its own: the right margin for a right-side number, the left edge for a left-side one.
-pub fn tab_position_twips(side: Side) -> i64 {
-    match side {
-        Side::Right => MARGIN_TAB,
-        Side::Left => 0,
     }
 }
 
@@ -1200,6 +1191,35 @@ pub fn nearest_break(document: &Document, block: usize) -> Option<Break> {
 /// own numbering state: the chapter and section values in force and the equation's sequence
 /// number within them. `block` is the paragraph the equation is inserted after; equations in
 /// that paragraph and earlier count toward the sequence.
+/// The block that starts the numbering segment `block` falls in: the paragraph after the
+/// nearest break, and for paragraph numbering also after the nearest Heading 1. Every break
+/// writes `SEQ MTEqn \r 0`, so any kind restarts the equation counter.
+fn restart_block(document: &Document, block: usize, style: NumberStyle) -> usize {
+    let after_break = breaks(document)
+        .into_iter()
+        .rev()
+        .find(|found| found.block <= block)
+        .map_or(0, |found| found.block + 1);
+    if style != NumberStyle::Paragraph {
+        return after_break;
+    }
+    let after_heading = document
+        .paragraphs()
+        .take_while(|(index, _)| *index <= block)
+        .filter(|(_, paragraph)| paragraph.style.as_deref().is_some_and(heading_one))
+        .map(|(index, _)| index + 1)
+        .last()
+        .unwrap_or(0);
+    after_break.max(after_heading)
+}
+
+fn heading_one(style: &str) -> bool {
+    let style = style.trim();
+    style.eq_ignore_ascii_case("Heading1")
+        || style.eq_ignore_ascii_case("heading 1")
+        || style.eq_ignore_ascii_case("标题 1")
+}
+
 pub fn next_numbers(
     document: &Document,
     block: usize,
@@ -1217,13 +1237,7 @@ pub fn next_numbers(
         .find(|found| found.block <= block && found.section.is_some());
     let chapter = chapter_break.and_then(|found| found.chapter).unwrap_or(1);
     let section = section_break.and_then(|found| found.section).unwrap_or(1);
-    // A chapter break restarts the equation counter only for the chapter style, a section
-    // break only for the section style; plain and paragraph numbers run through the body.
-    let restart = match style {
-        NumberStyle::Plain | NumberStyle::Paragraph => 0,
-        NumberStyle::Chapter => chapter_break.map_or(0, |found| found.block + 1),
-        NumberStyle::Section => section_break.map_or(0, |found| found.block + 1),
-    };
+    let restart = restart_block(document, block, style);
     let equation = numbered
         .iter()
         .filter(|numbered| numbered.block >= restart && numbered.block <= block)
@@ -1303,11 +1317,6 @@ pub fn numbered_in_xml(xml: &str) -> Vec<(usize, String)> {
         .enumerate()
         .map(|(index, found)| (index + 1, found.bookmark.unwrap_or_default()))
         .collect()
-}
-
-/// Whether a paragraph already carries a `w:tabs` element, matched by local name.
-fn has_tabs(paragraph: &str) -> bool {
-    paragraph.contains("w:tabs") || paragraph.contains(":tabs")
 }
 
 // ------------------------------------------------------------------ settings
@@ -1454,8 +1463,24 @@ pub fn ensure_tab_stop(document: &mut Document, block: usize, side: Side) -> Res
             "the document has no paragraph block {block}"
         )));
     };
-    if has_tabs(&document.document_xml()[paragraph.range.clone()]) {
-        return Ok(());
+    let paragraph_range = paragraph.range.clone();
+    let text = &document.document_xml()[paragraph_range.clone()];
+    if let Some(open) = text.find("<w:tabs") {
+        let Some(close) = text[open..].find("</w:tabs>") else {
+            return Ok(());
+        };
+        let mut missing = String::new();
+        for (alignment, position) in required_stops(side) {
+            let stop = format!("<w:tab w:val=\"{alignment}\" w:pos=\"{position}\"/>");
+            if !text.contains(&stop) {
+                missing.push_str(&stop);
+            }
+        }
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let offset = paragraph_range.start + open + close;
+        return document.splice_range(offset..offset, &missing);
     }
     match paragraph.properties_open_end {
         Some(_) => document.insert_fragment(
@@ -1466,6 +1491,15 @@ pub fn ensure_tab_stop(document: &mut Document, block: usize, side: Side) -> Res
             Position::ParagraphPropertiesStart { block },
             &tabs_paragraph_properties(side),
         ),
+    }
+}
+
+/// The stops a numbered paragraph needs: the center stop for the equation and, on the
+/// right, the stop for the number.
+fn required_stops(side: Side) -> &'static [(&'static str, i64)] {
+    match side {
+        Side::Right => &[("center", CENTER_TAB), ("right", MARGIN_TAB)],
+        Side::Left => &[("center", CENTER_TAB)],
     }
 }
 
@@ -1480,7 +1514,7 @@ pub fn number_existing(
 ) -> Result<usize, DocxError> {
     let equations = document.equations();
     let targets: Vec<_> = equations
-        .into_iter()
+        .iter()
         .enumerate()
         .filter(|(index, _)| only.is_none_or(|only| *index + 1 == only))
         .map(|(index, equation)| (index + 1, equation.block, equation.item))
@@ -1488,12 +1522,20 @@ pub fn number_existing(
     let count = targets.len();
     // Reverse: splicing into a paragraph adds an item to it, shifting later items of the same
     // paragraph; numbering from the end backwards leaves every remaining target untouched.
-    for (ordinal, block, item) in targets.into_iter().rev() {
+    for (_, block, item) in targets.into_iter().rev() {
         ensure_tab_stop(document, block, side)?;
         let (chapter, section, _) = next_numbers(document, block, style);
+        let restart = restart_block(document, block, style);
+        let equation = equations
+            .iter()
+            .filter(|found| {
+                found.block >= restart
+                    && (found.block < block || (found.block == block && found.item <= item))
+            })
+            .count();
         let (bookmark, id) = unique_bookmark(document);
         let number =
-            bookmarked_numbering_field_runs_at(style, chapter, section, ordinal, &bookmark, id);
+            bookmarked_numbering_field_runs_at(style, chapter, section, equation, &bookmark, id);
         match side {
             Side::Right => {
                 document.insert_fragment(
