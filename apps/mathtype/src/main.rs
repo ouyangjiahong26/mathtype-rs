@@ -6256,10 +6256,17 @@ fn draw_palette_item(
     }
 }
 
-/// Gap between the two reference letters of a space icon, in points at the medium size. One em
-/// maps to sixteen points so the five palette spaces step apart.
+/// Gap between the two reference letters of a space icon, in points at the medium size. The
+/// five palette spaces step apart by at least three points so the order reads at a glance.
 fn space_icon_gap(space: Space) -> f32 {
-    (space.em(12.0) * 16.0).clamp(0.0, 16.0) as f32
+    match space {
+        Space::ZeroWidth => 0.0,
+        Space::OnePoint => 3.0,
+        Space::Thin => 6.0,
+        Space::Thick => 10.0,
+        Space::Quad => 18.0,
+        _ => (space.em(12.0) * 16.0).clamp(0.0, 18.0) as f32,
+    }
 }
 
 /// Draws two reference letters with the gap the space puts between them.
@@ -10818,7 +10825,7 @@ mod toolbar_tests {
         let inks = math_glyph_inks(&shapes);
         let mut previews = 0;
         for button in buttons.iter().filter(|rect| rect.top() == row_top) {
-            // The spacing button previews text labels, not math glyphs, so it has none.
+            // The spacing button previews icons, not math glyphs, so it has none.
             let button_inks: Vec<Rect> = inks
                 .iter()
                 .copied()
@@ -12532,6 +12539,118 @@ mod preference_tests {
         let output = ctx.run_ui(input(), |ui| app.show_preset_save_dialog(ui.ctx()));
         output.drop_without_applying_deltas();
         assert!(app.preset_save_dialog, "the save dialog stays open");
+    }
+}
+
+/// The shapes the spacing palette's window-layer icons paint.
+#[cfg(test)]
+mod icon_tests {
+    use super::test_support::{headless_context, painted};
+    use super::*;
+
+    fn icon_shapes(
+        ctx: &egui::Context,
+        draw: impl Fn(&egui::Painter),
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 100.0))),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| draw(ui.painter()));
+        painted(output)
+    }
+
+    fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect)> {
+        fn walk(shape: &egui::epaint::Shape, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => out.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                )),
+                egui::epaint::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    fn line_and_path_counts(
+        shapes: &[egui::epaint::ClippedShape],
+        color: Color32,
+    ) -> (usize, usize) {
+        fn walk(shape: &egui::epaint::Shape, color: Color32, lines: &mut usize, paths: &mut usize) {
+            match shape {
+                egui::epaint::Shape::LineSegment { stroke, .. } if stroke.color == color => {
+                    *lines += 1;
+                }
+                egui::epaint::Shape::Path(path) if path.fill == color && path.closed => {
+                    *paths += 1;
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, color, lines, paths);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (mut lines, mut paths) = (0, 0);
+        for clipped in shapes {
+            walk(&clipped.shape, color, &mut lines, &mut paths);
+        }
+        (lines, paths)
+    }
+
+    #[test]
+    fn the_alignment_icon_draws_a_dashed_line_and_a_foot() {
+        let ctx = headless_context();
+        let ink = Color32::BLACK;
+        let cell = Rect::from_min_size(Pos2::ZERO, egui::vec2(48.0, 40.0));
+        let shapes = icon_shapes(&ctx, |painter| {
+            draw_align_icon(painter, cell, ink, DisplaySize::Medium);
+        });
+        let (lines, paths) = line_and_path_counts(&shapes, ink);
+        assert!(lines >= 2, "对齐标记画虚线，当前 {lines} 段");
+        assert_eq!(paths, 1, "对齐标记画一个三角底脚");
+    }
+
+    #[test]
+    fn space_icons_draw_two_letters_and_widen_their_gap() {
+        let ctx = headless_context();
+        let ink = Color32::BLACK;
+        let cell = Rect::from_min_size(Pos2::ZERO, egui::vec2(48.0, 40.0));
+        let mut gaps = Vec::new();
+        for space in [
+            Space::ZeroWidth,
+            Space::OnePoint,
+            Space::Thin,
+            Space::Thick,
+            Space::Quad,
+        ] {
+            let shapes = icon_shapes(&ctx, |painter| {
+                draw_space_icon(painter, cell, space, ink, DisplaySize::Medium);
+            });
+            let letters: Vec<(String, Rect)> = texts(&shapes)
+                .into_iter()
+                .filter(|(text, _)| text == "a" || text == "b")
+                .collect();
+            assert_eq!(letters.len(), 2, "{space:?} 画两个参照字母");
+            let a = letters.iter().find(|(text, _)| text == "a").expect("a");
+            let b = letters.iter().find(|(text, _)| text == "b").expect("b");
+            gaps.push(b.1.left() - a.1.right());
+        }
+        for pair in gaps.windows(2) {
+            assert!(pair[0] < pair[1], "间隙应依次加宽：{gaps:?}");
+        }
+        assert!(gaps[0] <= 0.5, "零宽空格的字母相接：{gaps:?}");
     }
 }
 
