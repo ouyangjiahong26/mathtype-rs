@@ -1,0 +1,65 @@
+{
+  "vo1": {
+    "text": "论文里的公式，双击打不开。",
+    "voice": "zh-CN-YunxiNeural",
+    "rate": "+10%",
+    "file_duration_s": 2.976,
+    "speech_duration_s": 1.393
+  },
+  "vo2": {
+    "text": "发 Word 给我，公式要 MathType 格式。",
+    "voice": "zh-CN-YunyangNeural",
+    "rate": "+6%",
+    "file_duration_s": 3.168,
+    "speech_duration_s": 1.972
+  },
+  "vo3": {
+    "text": "WPS 用不了 MathType，Linux 也装不上。",
+    "voice": "zh-CN-YunxiNeural",
+    "rate": "+10%",
+    "file_duration_s": 4.392,
+    "speech_duration_s": 2.38
+  },
+  "vo4": {
+    "text": "mathtype-rs，装不了 MathType 的地方，公式照样改。",
+    "voice": "zh-CN-YunxiNeural",
+    "rate": "+10%",
+    "file_duration_s": 4.368,
+    "speech_duration_s": 2.571
+  },
+  "vo5": {
+    "text": "点开就能改，改完原样写回。",
+    "voice": "zh-CN-YunxiNeural",
+    "rate": "+10%",
+    "file_duration_s": 3.24,
+    "speech_duration_s": 1.734
+  },
+  "vo6": {
+    "text": "LaTeX 转 Word 不难，难的是公式不是 MathType。",
+    "voice": "zh-CN-YunxiNeural",
+    "rate": "+10%",
+    "file_duration_s": 4.896,
+    "speech_duration_s": 2.755
+  },
+  "vo7": {
+    "text": "mathtype-rs 转出的，是 MathType 原生对象。",
+    "voice": "zh-CN-YunxiNeural",
+    "rate": "+10%",
+    "file_duration_s": 3.936,
+    "speech_duration_s": 2.43
+  },
+  "vo8": {
+    "text": "Windows、Linux、WPS 都能用。",
+    "voice": "zh-CN-YunxiNeural",
+    "rate": "+10%",
+    "file_duration_s": 3.672,
+    "speech_duration_s": 1.908
+  },
+  "vo9": {
+    "text": "公式在哪，都能改。",
+    "voice": "zh-CN-YunxiNeural",
+    "rate": "+10%",
+    "file_duration_s": 2.472,
+    "speech_duration_s": 1.016
+  }
+}

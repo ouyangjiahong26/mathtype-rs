@@ -1,7 +1,7 @@
-"""生成宣传片所需的矢量素材：修改前后的公式 (3.1)，以及加载项“编辑与转换”组按钮。
+"""生成宣传片所需的矢量素材：竖屏的修改前后公式 (3.1)、横屏的欧拉恒等式，以及加载项“编辑与转换”组按钮。
 
-两条公式都由仓库的 mathtype-rs 实际排版，修改后在 f(x) 里补上参数 μ、σ。
-减号统一用真减号 U+2212，二元减号使用 \\mathbin 以获得与加号一致的间距。
+四条公式都由仓库的 mathtype-rs 实际排版。竖屏在 f(x) 里补上参数 μ、σ，横屏把 e^{iπ} = −1 写成
+e^{iπ} + 1 = 0。减号统一用真减号 U+2212，二元减号使用 \\mathbin 以获得与加号一致的间距。
 """
 
 import subprocess
@@ -13,12 +13,30 @@ PROMO_ROOT = SCRIPTS_DIR.parent
 REPO_ROOT = PROMO_ROOT.parent
 BIN = REPO_ROOT / "target/release/mathtype-rs"
 FORMULAS_OUT = PROMO_ROOT / "assets/formulas"
+EULER_OUT = PROMO_ROOT / "assets/formulas-euler"
 UI_OUT = PROMO_ROOT / "assets/ui"
 
 FORMULAS = {
     "eq31-before": r"f(x) = \frac{1}{\sqrt{2\pi\sigma^2}} \exp\left(-\frac{(x\mathbin{-}\mu)^2}{2\sigma^2}\right)",
     "eq31-after": r"f(x;\mu,\sigma) = \frac{1}{\sqrt{2\pi\sigma^2}} \exp\left(-\frac{(x\mathbin{-}\mu)^2}{2\sigma^2}\right)",
 }
+
+# 横屏用的欧拉恒等式，与竖屏那套分开落盘，两版互不影响。
+EULER_FORMULAS = {
+    "eq31-before": r"e^{i\pi} = -1",
+    "eq31-after": r"e^{i\pi} + 1 = 0",
+}
+
+
+def emit_formulas(formulas, out_dir):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, tex in formulas.items():
+        src = true_minus(tex)
+        (out_dir / f"{name}.tex").write_text(src + "\n", encoding="utf-8")
+        subprocess.run(
+            [str(BIN), src, "--from", "latex", "--to", "svg", "--size", "24", "--out", str(out_dir / f"{name}.svg")],
+            check=True,
+        )
 
 
 def true_minus(tex):
@@ -70,14 +88,8 @@ def edit_group():
 
 
 if __name__ == "__main__":
-    FORMULAS_OUT.mkdir(parents=True, exist_ok=True)
     UI_OUT.mkdir(parents=True, exist_ok=True)
     (UI_OUT / "ribbon-edit-group.svg").write_text(edit_group(), encoding="utf-8")
-    for name, tex in FORMULAS.items():
-        src = true_minus(tex)
-        (FORMULAS_OUT / f"{name}.tex").write_text(src + "\n", encoding="utf-8")
-        subprocess.run(
-            [str(BIN), src, "--from", "latex", "--to", "svg", "--size", "24", "--out", str(FORMULAS_OUT / f"{name}.svg")],
-            check=True,
-        )
+    emit_formulas(FORMULAS, FORMULAS_OUT)
+    emit_formulas(EULER_FORMULAS, EULER_OUT)
     print("done")
