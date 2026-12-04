@@ -5198,11 +5198,12 @@ impl eframe::App for App {
                 ui.menu_button("帮助", |ui| {
                     if ui
                         .button("怎么输入")
-                        .on_hover_text("直接敲字符即入公式；\\ 开头写 LaTeX，回车插入")
+                        .on_hover_text("直接敲字符即入公式；符号与模板从面板或快捷键插入")
                         .clicked()
                     {
                         self.report(
-                            "直接敲字符即入公式。反斜杠开头写 LaTeX，回车插入。".to_owned(),
+                            "在画布上直接敲字符即入公式。符号与模板从工具栏面板或快捷键插入，LaTeX 源码从文件或剪贴板导入。"
+                                .to_owned(),
                         );
                         ui.close();
                     }
