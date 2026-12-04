@@ -13,7 +13,7 @@
 | `check-windows` | windows-latest | 恢复缓存并清理工作区产物后运行 `ci/check-windows.ps1`，检查并测试 `mathtype-word-addin` |
 | `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节（仅标签） |
 | `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 的 tar.gz 与 deb，标签与派发运行上传构件 |
-| `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，标签构建做 Authenticode 签名并上传签名报告，标签与派发运行上传构件 |
+| `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，配置密钥时做 Authenticode 签名并上传签名报告，标签与派发运行上传构件 |
 | `report-checks` | ubuntu-24.04 | 派发运行结束后按七个作业的结果写同名提交状态（仅派发） |
 | `release` | ubuntu-24.04 | 汇总两个平台的四个产物，创建或幂等更新 GitHub Release（仅标签） |
 
@@ -46,7 +46,7 @@ Windows 作业用 `windows-latest`。`build-windows` 运行 `ci/release/package-
 
 ## Windows 代码签名
 
-`build-windows` 在标签构建里给 `mathtype-rs.exe`、`mathtype-rs-word-addin.dll`、`mathtype-rs-ole-server.exe` 与安装包做 Authenticode 签名。证书来自两个仓库密钥：
+`build-windows` 在标签构建里给 `mathtype-rs.exe`、`mathtype-rs-word-addin.dll`、`mathtype-rs-ole-server.exe` 与安装包做 Authenticode 签名。证书来自两个仓库密钥，配置后签名，未配置时按未签名出包。仓库变量 `SIGN_WINDOWS=required` 可要求标签构建必须签名：
 
 - `MATHTYPE_RS_SIGN_PFX_B64`：代码签名证书 PFX 文件的 Base64 编码，用 `base64 -w0 code-signing.pfx` 生成。
 - `MATHTYPE_RS_SIGN_PFX_PASSWORD`：PFX 的密码。
@@ -59,7 +59,7 @@ gh secret set MATHTYPE_RS_SIGN_PFX_PASSWORD
 
 脚本把解码后的 PFX 写到 `RUNNER_TEMP` 下随机命名的文件，用 `Import-PfxCertificate` 导入 `Cert:\CurrentUser\My`，以证书指纹执行 `signtool sign /sha1 <指纹> /fd SHA256 /tr http://timestamp.digicert.com /td SHA256`。时间戳服务默认 `http://timestamp.digicert.com`，可用环境变量 `MATHTYPE_RS_SIGN_TIMESTAMP_URL` 覆盖，工作流从同名仓库变量传入。签名结束后在 `finally` 里删除导入的证书与临时 PFX。
 
-只有标签构建（`GITHUB_REF` 以 `refs/tags/v` 开头）或显式设置 `MATHTYPE_RS_REQUIRE_SIGNING=true` 时签名。标签构建缺少上述任一密钥时，脚本在创建 `release-out` 之前失败。PR 检查、`main` 推送与在分支上的手动派发不传签名密钥，脚本记录 `skipped` 后继续出包。不要用自签名证书冒充发布签名。
+只有标签构建（`GITHUB_REF` 以 `refs/tags/v` 开头）会拿到签名密钥。密钥齐全时脚本签名并校验，缺少任一密钥时记录 `skipped` 后继续出包。仓库变量 `SIGN_WINDOWS=required` 或显式设置 `MATHTYPE_RS_REQUIRE_SIGNING=true` 时，缺密钥会让脚本在创建 `release-out` 之前失败。PR 检查、`main` 推送与在分支上的手动派发不传签名密钥。不要用自签名证书冒充发布签名。
 
 每个签名步骤后立即对文件执行 `signtool verify /pa /all /v`，退出码非 0 即失败。zip 解压冒烟与安装冒烟再对副本执行同一校验。`signtool sign`、`signtool verify` 的输出与 `Get-AuthenticodeSignature` 摘要写到 `RUNNER_TEMP\mathtype-rs-signatures\`，由 `build-windows` 以 `windows-signatures` 名称单独上传，不进入 `release-out`。
 

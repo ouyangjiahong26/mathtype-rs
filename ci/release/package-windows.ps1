@@ -25,9 +25,9 @@
 
     配置签名证书时，对 stage 下的 mathtype-rs.exe、mathtype-rs-word-addin.dll、
     mathtype-rs-ole-server.exe 与 ISCC 生成的安装包做 Authenticode 签名，并在签名后
-    立即用 signtool verify 校验。标签构建要求签名，缺证书时在创建 release-out 前失败。
-    其他构建跳过签名并继续。signtool 输出与 Get-AuthenticodeSignature 摘要写到
-    RUNNER_TEMP\mathtype-rs-signatures\。
+    立即用 signtool verify 校验。没有证书时跳过签名并继续。仓库变量
+    SIGN_WINDOWS=required 时，缺证书让标签构建在创建 release-out 前失败。signtool
+    输出与 Get-AuthenticodeSignature 摘要写到 RUNNER_TEMP\mathtype-rs-signatures\。
 
     每个原生命令后显式检查 $LASTEXITCODE。不设 $ErrorActionPreference='Stop'：
     runner 重定向 stderr 时，原生命令的告警会被包装成 ErrorRecord，Stop 会让
@@ -70,9 +70,6 @@ $script:signingReason = '尚未开始打包'
 $script:signtool = $null
 
 $requireSigning = $env:MATHTYPE_RS_REQUIRE_SIGNING -match '^(1|true|yes)$'
-if ($env:GITHUB_REF -like 'refs/tags/v*') {
-    $requireSigning = $true
-}
 $pfxB64 = $env:MATHTYPE_RS_SIGN_PFX_B64
 if ($pfxB64) { $pfxB64 = $pfxB64 -replace '\s', '' }
 $pfxPassword = $env:MATHTYPE_RS_SIGN_PFX_PASSWORD
@@ -416,7 +413,7 @@ $stageBinaries = @(
     (Join-Path $stage 'mathtype-rs-ole-server.exe')
 )
 
-if ($requireSigning) {
+if ($hasSigningSecrets) {
     $script:signtool = Resolve-SignTool
     if (-not $script:signtool) {
         $script:signingStatus = 'failed'
@@ -447,11 +444,7 @@ if ($requireSigning) {
     Write-Host "已签名 $($stageBinaries.Count) 个 stage 文件"
 } else {
     $script:signingStatus = 'skipped'
-    if ($hasSigningSecrets) {
-        $script:signingReason = '本次构建未要求签名，跳过证书签名'
-    } else {
-        $script:signingReason = '未配置 MATHTYPE_RS_SIGN_PFX_B64 与 MATHTYPE_RS_SIGN_PFX_PASSWORD'
-    }
+    $script:signingReason = '未配置 MATHTYPE_RS_SIGN_PFX_B64 与 MATHTYPE_RS_SIGN_PFX_PASSWORD'
     Write-SigningSummary
     Write-Host '本次构建不签名，Windows 产物按未签名发布'
 }
@@ -519,7 +512,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if (-not (Test-Path $setup)) { Fail "未生成安装包 $setup" }
 
 # Sign the installer after ISCC builds it from the already signed stage, then verify.
-if ($requireSigning) {
+if ($hasSigningSecrets) {
     $setupSignResult = Invoke-SignBatch 'setup' @($setup)
     Add-SignatureLog 'signtool-sign.log' $setupSignResult.SignLog
     Add-SignatureLog 'signtool-verify.log' $setupSignResult.VerifyLog

@@ -32,7 +32,7 @@ PYTHONPATH=apps/libreoffice-addin/extension/pythonpath python3 -m unittest disco
 
 ## Windows 发布签名
 
-`ci/release/package-windows.ps1` 在配置签名证书时对 `mathtype-rs.exe`、`mathtype-rs-word-addin.dll`、`mathtype-rs-ole-server.exe` 与安装包做 Authenticode 签名，签名后立即执行 `signtool verify /pa /all /v`。标签构建要求签名，缺证书时在打包前失败。证书密钥、时间戳服务与未签名回退见 `ci/README.md`。
+`ci/release/package-windows.ps1` 在配置签名证书时对 `mathtype-rs.exe`、`mathtype-rs-word-addin.dll`、`mathtype-rs-ole-server.exe` 与安装包做 Authenticode 签名，签名后立即执行 `signtool verify /pa /all /v`。没有证书时按未签名出包，仓库变量 `SIGN_WINDOWS=required` 时才要求标签构建必须签名。证书密钥、时间戳服务与未签名回退见 `ci/README.md`。
 
 在 Windows 上验收发布产物：
 

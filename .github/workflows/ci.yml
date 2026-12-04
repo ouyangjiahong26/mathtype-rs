@@ -316,14 +316,14 @@ jobs:
           if (-not (Test-Path -LiteralPath $iscc)) {
             choco install innosetup --no-progress -y
           }
-      # 只有标签构建签名。签名密钥也只传给标签构建，PR 与 main 运行拿到空值后跳过
-      # 签名并把原因写进签名报告。标签构建缺密钥时脚本在创建 release-out 前失败。
+      # 签名密钥只传给标签构建，有密钥就签名，没有就跳过。仓库变量
+      # SIGN_WINDOWS=required 时，标签构建缺密钥会让脚本在创建 release-out 前失败。
       - name: 打包并签名
         id: package
         env:
           MATHTYPE_RS_SIGN_PFX_B64: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MATHTYPE_RS_SIGN_PFX_B64 || '' }}
           MATHTYPE_RS_SIGN_PFX_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MATHTYPE_RS_SIGN_PFX_PASSWORD || '' }}
-          MATHTYPE_RS_REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
+          MATHTYPE_RS_REQUIRE_SIGNING: ${{ vars.SIGN_WINDOWS == 'required' && 'true' || 'false' }}
           MATHTYPE_RS_SIGN_TIMESTAMP_URL: ${{ vars.MATHTYPE_RS_SIGN_TIMESTAMP_URL }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/release/package-windows.ps1
       - name: 保存缓存前清理工作区包产物
