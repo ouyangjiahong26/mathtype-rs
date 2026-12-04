@@ -37,7 +37,7 @@ Windows 作业用 `windows-latest`。`build-windows` 运行 `ci/release/package-
 
 | 文件 | 生成脚本 | 内容 |
 | --- | --- | --- |
-| `mathtype-rs-<版本>-windows-x64-setup.exe` | `package-windows.ps1` | Inno Setup 安装包，按用户安装四个组件并按宿主注册 |
+| `mathtype-rs-<版本>-windows-x64-setup.exe` | `package-windows.ps1` | Inno Setup 安装包，按完整或精简模式安装四个组件并按宿主注册 |
 | `mathtype-rs-<版本>-windows-x64.zip` | `package-windows.ps1` | 同一套组件与 `install.ps1`，解压后手工安装 |
 | `mathtype-rs-<版本>-linux-amd64.tar.gz` | `package-linux.sh` | 编辑器、WPS 加载项与 LibreOffice 扩展 |
 | `mathtype-rs_<版本>_amd64.deb` | `package-linux.sh` | 同一套组件加 systemd 用户单元、维护者脚本与按用户注册命令 |
