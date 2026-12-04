@@ -207,37 +207,57 @@ if ($skipHosts) {
 }
 Write-Log ('detected Word={0} WPS={1} LibreOffice={2}' -f $word, $wps, [bool]$soffice)
 
-if ($word) {
-    Invoke-Step 'register Word add-in' {
-        & (Join-Path $wordScripts 'install.ps1') -Library $wordAddin -ImagesSource (Join-Path $wpsAddin 'images')
+try {
+    if ($word) {
+        Invoke-Step 'register Word add-in' {
+            & (Join-Path $wordScripts 'install.ps1') -Library $wordAddin -ImagesSource (Join-Path $wpsAddin 'images')
+        }
+        Invoke-Step 'register OLE object server for the current user' {
+            & (Join-Path $oleScripts 'install.ps1') -Server $oleServer -Editor $editor -Scope User
+        }
+        $oleClassId = (& $oleServer --registration | Where-Object { $_ -like 'clsid=*' }) -replace '^clsid=', ''
+        if (-not $oleClassId) { throw 'the OLE server did not report its CLSID' }
+        if (-not (Test-Path -LiteralPath "HKCU:\Software\Classes\CLSID\$oleClassId")) {
+            throw "OLE registration did not create HKCU:\Software\Classes\CLSID\$oleClassId"
+        }
+    } else {
+        Write-Log 'skipped Word add-in: Word not detected'
     }
-    Invoke-Step 'register OLE object server for the current user' {
-        & (Join-Path $oleScripts 'install.ps1') -Server $oleServer -Editor $editor -Scope User
-    }
-    $oleClassId = (& $oleServer --registration | Where-Object { $_ -like 'clsid=*' }) -replace '^clsid=', ''
-    if (-not $oleClassId) { throw 'the OLE server did not report its CLSID' }
-    if (-not (Test-Path -LiteralPath "HKCU:\Software\Classes\CLSID\$oleClassId")) {
-        throw "OLE registration did not create HKCU:\Software\Classes\CLSID\$oleClassId"
-    }
-} else {
-    Write-Log 'skipped Word add-in: Word not detected'
-}
 
-if ($wps) {
-    Invoke-Step 'install WPS add-in' { & (Join-Path $wpsAddin 'install.ps1') -Binary $editor }
-} else {
-    Write-Log 'skipped WPS add-in: WPS not detected'
-}
-
-if ($soffice) {
-    $unopkg = Find-Unopkg $soffice
-    if (-not $unopkg) { throw "LibreOffice is installed but unopkg was not found next to $soffice" }
-    Invoke-Step 'install LibreOffice extension' { & $unopkg add -f $oxt }
-    if ($LASTEXITCODE -ne 0) {
-        throw "unopkg add failed with exit code $LASTEXITCODE. Close LibreOffice and run this script again."
+    if ($wps) {
+        Invoke-Step 'install WPS add-in' { & (Join-Path $wpsAddin 'install.ps1') -Binary $editor }
+    } else {
+        Write-Log 'skipped WPS add-in: WPS not detected'
     }
-} else {
-    Write-Log 'skipped LibreOffice extension: LibreOffice not detected'
+
+    if ($soffice) {
+        $unopkg = Find-Unopkg $soffice
+        if (-not $unopkg) { throw "LibreOffice is installed but unopkg was not found next to $soffice" }
+        Invoke-Step 'install LibreOffice extension' { & $unopkg add -f $oxt }
+        if ($LASTEXITCODE -ne 0) {
+            throw "unopkg add failed with exit code $LASTEXITCODE. Close LibreOffice and run this script again."
+        }
+    } else {
+        Write-Log 'skipped LibreOffice extension: LibreOffice not detected'
+    }
+} catch {
+    # 任一步失败时把已经写入的注册清掉，避免留下指向即将被删除的文件的键。
+    Write-Log "configuration failed: $($_.Exception.Message)"
+    # 安装失败会触发 Inno 回滚并删除安装目录，日志跟着消失。把异常另存到
+    # %TEMP%，CI 的冒烟测试才能在安装目录被清掉后读到原因。
+    try {
+        [IO.File]::WriteAllText(
+            (Join-Path $env:TEMP 'mathtype-rs-install-error.txt'),
+            $_.Exception.Message)
+    } catch {
+        Write-Log "could not write the error file: $($_.Exception.Message)"
+    }
+    try {
+        Uninstall-Addons
+    } catch {
+        Write-Log "rollback failed: $($_.Exception.Message)"
+    }
+    throw
 }
 
 Write-Log 'configuration finished'
