@@ -389,8 +389,15 @@ fn layout_node(node: &Node, ctx: &Ctx, ox: f64, oy: f64) -> Laid {
         Node::Styled(styled) => layout_styled(styled, ctx, ox, oy),
         Node::Align => zero_box(),
         Node::Error(message) => layout_message(message, ctx, ox, oy),
-        // A node variant this version does not know takes no room.
-        _ => zero_box(),
+        // A node variant this version does not know takes no room. The assertion records the
+        // skip in debug builds, where a caller can still tell which node went missing.
+        _ => {
+            debug_assert!(
+                false,
+                "a node variant this version does not know is skipped"
+            );
+            zero_box()
+        }
     }
 }
 
@@ -2663,8 +2670,9 @@ impl PartitionLine {
                     offset += self.thickness + self.gap;
                 }
             }
-            // A line style this version does not know draws nothing.
-            _ => {}
+            // A line style this version does not know draws nothing. The assertion records the
+            // skip in debug builds, where a caller can still tell which style went missing.
+            _ => debug_assert!(false, "a line style this version does not know is skipped"),
         }
     }
 }

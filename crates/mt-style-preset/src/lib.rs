@@ -126,18 +126,16 @@ impl StylePreset {
     /// `script` and `script-script` name points, so the factors are their ratio to `full` —
     /// the customary 0.7 and 0.5 fall out of a 12/8.4/6 preset.
     pub fn layout_style(&self) -> LayoutStyle {
-        LayoutStyle {
-            size: self.sizes.full,
-            script_scale: self.sizes.script / self.sizes.full,
-            script_script_scale: self.sizes.script_script / self.sizes.full,
-            symbol_scale: self.sizes.symbol / self.sizes.full,
-            sub_symbol_scale: self.sizes.sub_symbol / self.sizes.full,
-            user1_scale: self.sizes.user1 / 100.0,
-            user2_scale: self.sizes.user2 / 100.0,
-            spacing: self.spaces,
-            fonts: self.styles,
-            ..LayoutStyle::default()
-        }
+        LayoutStyle::default()
+            .with_size(self.sizes.full)
+            .with_script_scale(self.sizes.script / self.sizes.full)
+            .with_script_script_scale(self.sizes.script_script / self.sizes.full)
+            .with_symbol_scale(self.sizes.symbol / self.sizes.full)
+            .with_sub_symbol_scale(self.sizes.sub_symbol / self.sizes.full)
+            .with_user1_scale(self.sizes.user1 / 100.0)
+            .with_user2_scale(self.sizes.user2 / 100.0)
+            .with_spacing(self.spaces)
+            .with_fonts(self.styles)
     }
 
     /// Serialize in the preset text format, in the section and key order [`parse`] reads.
@@ -221,18 +219,9 @@ pub fn font_name(font: Font) -> &'static str {
         Font::Symbol => "symbol",
         Font::Extra => "extra",
         // A preset names the seven functional styles, which never carry the faces an equation
-        // stream defines for itself, so these fall back to the face of their weight and slant.
-        Font::Fences
-        | Font::Euclid
-        | Font::EuclidItalic
-        | Font::EuclidBold
-        | Font::EuclidBoldItalic
-        | Font::EuclidSymbol
-        | Font::EuclidSymbolItalic
-        | Font::EuclidSymbolBold
-        | Font::EuclidSymbolBoldItalic
-        | Font::EuclidExtra
-        | Font::EuclidExtraBold => match (font.is_bold(), font.is_italic()) {
+        // stream defines for itself. Those faces, including any this version does not know, fall
+        // back to the face of their weight and slant.
+        _ => match (font.is_bold(), font.is_italic()) {
             (false, false) => "upright",
             (false, true) => "italic",
             (true, false) => "bold",
@@ -270,8 +259,9 @@ fn side_name(side: Side) -> &'static str {
         Side::Center => "center",
         Side::Right => "right",
         // A preset names a column alignment; relation and decimal alignment belong to one table,
-        // not to a whole document.
-        Side::AtRelation | Side::AtDecimal => "center",
+        // not to a whole document, and an alignment this version does not know falls back the
+        // same way.
+        _ => "center",
     }
 }
 

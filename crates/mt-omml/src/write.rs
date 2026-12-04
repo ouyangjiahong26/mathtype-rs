@@ -222,9 +222,13 @@ fn item(out: &mut String, node: &Node, report: &mut Report, path: &Path) {
         Node::Align => out.push_str("<m:r><m:rPr><m:aln m:val=\"1\"/></m:rPr><m:t></m:t></m:r>"),
         // Office Math has no error element, so the text is written literally.
         Node::Error(reason) => run(out, reason, Font::Upright, true),
-        // A node variant a later version adds has no Office Math element, so its parts are
-        // written as the sequence they hold.
-        _ => {}
+        // A node variant a later version adds has no Office Math element, so it is recorded and
+        // left out rather than written as some other node.
+        _ => report.lose(
+            path.to_string(),
+            "node",
+            "a node variant this version does not know has no Office Math spelling",
+        ),
     }
 }
 

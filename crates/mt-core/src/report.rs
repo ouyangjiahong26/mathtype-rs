@@ -28,6 +28,20 @@ impl Loss {
             detail: detail.into(),
         }
     }
+
+    /// The field names of `losses`, each once, in the order first met.
+    ///
+    /// A caller that tells the user what a conversion dropped groups by these names rather than
+    /// repeating one for every node.
+    pub fn fields(losses: &[Self]) -> Vec<&'static str> {
+        let mut fields = Vec::new();
+        for loss in losses {
+            if !fields.contains(&loss.field) {
+                fields.push(loss.field);
+            }
+        }
+        fields
+    }
 }
 
 /// What a conversion write carried and what it dropped.
@@ -136,6 +150,16 @@ mod tests {
             report.losses,
             vec![Loss::new("1.0", "style", "the format has no user style")]
         );
+    }
+
+    #[test]
+    fn loss_fields_name_each_field_once() {
+        let losses = [
+            Loss::new("1.0", "style", "no user style"),
+            Loss::new("1.1", "size", "no explicit size"),
+            Loss::new("2.0", "style", "no user style"),
+        ];
+        assert_eq!(Loss::fields(&losses), ["style", "size"]);
     }
 
     #[test]

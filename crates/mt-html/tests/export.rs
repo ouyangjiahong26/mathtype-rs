@@ -165,9 +165,13 @@ fn the_first_heading_names_the_page() {
 fn the_directory_shape_writes_the_page_and_its_media() {
     let directory = std::env::temp_dir().join(format!("mt-html-export-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
-    let page =
+    let (page, losses) =
         export_files(&fixture(), &Options::default(), &directory).expect("the export writes");
     assert_eq!(page, directory.join("index.html"));
+    assert!(
+        losses.is_empty(),
+        "the fixture carries everything: {losses:?}"
+    );
     let html = std::fs::read_to_string(&page).expect("the page is written");
     assert!(html.contains("src=\"media/fixturepicture.png\""));
     let picture =

@@ -227,8 +227,13 @@ fn node(out: &mut String, value: &Node, report: &mut Report, path: &Path) {
             out.push_str(&quick_xml::escape::escape(reason.as_str()));
             close(out, "m:merror");
         }
-        // A node variant a later version adds has no MathML spelling.
-        _ => {}
+        // A node variant a later version adds has no MathML spelling, so it is recorded and
+        // left out rather than written as some other node.
+        _ => report.lose(
+            path.to_string(),
+            "node",
+            "a node variant this version does not know has no MathML spelling",
+        ),
     }
 }
 

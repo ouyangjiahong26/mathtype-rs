@@ -279,7 +279,8 @@ fn collect(tree: &LBox, faces: &Faces) -> Vec<Item> {
                 dashed: *dashed,
             });
         }
-        // A box variant this version does not know draws nothing.
+        // Containers and spacing boxes have no ink of their own, and a box variant this version
+        // does not know draws nothing either; the visited leaves carry all the ink.
         _ => {}
     });
     items

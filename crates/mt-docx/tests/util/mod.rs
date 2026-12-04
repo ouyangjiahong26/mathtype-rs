@@ -53,16 +53,16 @@ const NAMESPACES: &str = concat!(
 pub fn omml(latex: &str, display: bool) -> String {
     let math = parse_tex(latex).expect("the fixture LaTeX parses");
     if display {
-        mt_omml::write_paragraph(&math, None)
+        mt_omml::write_paragraph(&math, None).value
     } else {
-        mt_omml::write(&math)
+        mt_omml::write(&math).value
     }
 }
 
 /// An OLE compound file whose equation stream holds the equation given as LaTeX.
 pub fn ole_bin(latex: &str) -> Vec<u8> {
     let math = parse_tex(latex).expect("the fixture LaTeX parses");
-    mt_mtef::create_ole(&mt_mtef::write(&math)).expect("a compound file")
+    mt_mtef::create_ole(&mt_mtef::write(&math).value).expect("a compound file")
 }
 
 /// The `w:object` markup of an embedded equation object.

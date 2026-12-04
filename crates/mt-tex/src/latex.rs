@@ -171,8 +171,13 @@ fn render(node: &Node, out: &mut String, ctx: Ctx, report: &mut Report, path: &P
             escape_text(text, out);
             out.push('}');
         }
-        // A node variant this version does not know has no LaTeX spelling.
-        _ => {}
+        // A node variant this version does not know has no LaTeX spelling, so it is recorded
+        // and left out rather than written as some other node.
+        _ => report.lose(
+            path.to_string(),
+            "node",
+            "a node variant this version does not know has no LaTeX spelling",
+        ),
     }
 }
 

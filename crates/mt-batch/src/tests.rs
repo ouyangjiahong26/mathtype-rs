@@ -30,7 +30,7 @@ fn fixture(count: usize) -> Vec<u8> {
     let mut xml = documents_open();
     for source in formulas().into_iter().take(count) {
         let math = mt_tex::parse(source).unwrap();
-        let markup = mt_omml::write(&math);
+        let markup = mt_omml::write(&math).value;
         xml.push_str("<w:p>");
         xml.push_str(&markup);
         xml.push_str("</w:p>");
@@ -66,11 +66,12 @@ fn display_fixture() -> Vec<u8> {
 /// The display fixture with the given paragraph properties before its display formula.
 fn display_fixture_with(properties: &str) -> Vec<u8> {
     let mut xml = documents_open();
-    let inline = mt_omml::write(&mt_tex::parse("x^2").unwrap());
+    let inline = mt_omml::write(&mt_tex::parse("x^2").unwrap()).value;
     xml.push_str("<w:p><w:r><w:t>before </w:t></w:r>");
     xml.push_str(&inline);
     xml.push_str("<w:r><w:t> after</w:t></w:r></w:p>");
-    let display = mt_omml::write_paragraph(&mt_tex::parse("\\frac{a}{b}").unwrap(), Some("center"));
+    let display =
+        mt_omml::write_paragraph(&mt_tex::parse("\\frac{a}{b}").unwrap(), Some("center")).value;
     xml.push_str("<w:p>");
     xml.push_str(properties);
     xml.push_str(&display);
@@ -81,7 +82,7 @@ fn display_fixture_with(properties: &str) -> Vec<u8> {
 /// One inline formula between two text runs, the shape a document body paragraph takes.
 fn inline_formula_fixture(source: &str) -> Vec<u8> {
     let mut xml = documents_open();
-    let inline = mt_omml::write(&mt_tex::parse(source).unwrap());
+    let inline = mt_omml::write(&mt_tex::parse(source).unwrap()).value;
     xml.push_str("<w:p><w:r><w:t>前文</w:t></w:r>");
     xml.push_str(&inline);
     xml.push_str("<w:r><w:t>后文</w:t></w:r></w:p></w:body></w:document>");
@@ -92,7 +93,8 @@ fn inline_formula_fixture(source: &str) -> Vec<u8> {
 fn two_display_fixture() -> Vec<u8> {
     let mut xml = documents_open();
     for source in ["x^2", "\\frac{a}{b}"] {
-        let display = mt_omml::write_paragraph(&mt_tex::parse(source).unwrap(), Some("center"));
+        let display =
+            mt_omml::write_paragraph(&mt_tex::parse(source).unwrap(), Some("center")).value;
         xml.push_str("<w:p>");
         xml.push_str(&display);
         xml.push_str("</w:p>");
@@ -105,10 +107,7 @@ fn two_display_fixture() -> Vec<u8> {
 fn one_display_fixture(source: &str) -> Vec<u8> {
     let mut xml = documents_open();
     xml.push_str("<w:p>");
-    xml.push_str(&mt_omml::write_paragraph(
-        &mt_tex::parse(source).unwrap(),
-        Some("center"),
-    ));
+    xml.push_str(&mt_omml::write_paragraph(&mt_tex::parse(source).unwrap(), Some("center")).value);
     xml.push_str("</w:p></w:body></w:document>");
     pack(&xml, empty_rels(), &[])
 }
@@ -121,7 +120,7 @@ fn object_fixture() -> Vec<u8> {
 /// The same object, alone in its paragraph or between text runs.
 fn object_between(before: &str, after: &str) -> Vec<u8> {
     let math = mt_tex::parse("\\sqrt{2}").unwrap();
-    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math).value).unwrap();
     let mut xml = documents_open();
     xml.push_str("<w:p>");
     if !before.is_empty() {
@@ -253,7 +252,7 @@ fn report_mode_leaves_the_document_bytes_alone_and_lists_every_formula() {
     let sources = formulas();
     for (position, entry) in outcome.report.entries.iter().take(22).enumerate() {
         let math = mt_tex::parse(sources[position]).unwrap();
-        assert_eq!(entry.output, mt_tex::to_latex(&math));
+        assert_eq!(entry.output, mt_tex::to_latex(&math).value);
     }
     // The two broken objects failed, with their 序号 and a reason each.
     for (offset, failure) in outcome.report.failures.iter().enumerate() {
@@ -291,7 +290,7 @@ fn replace_mode_converts_every_readable_formula_to_latex_text() {
     // The paragraph texts now hold the LaTeX of their formulas.
     for (position, source) in formulas().into_iter().enumerate() {
         let math = mt_tex::parse(source).unwrap();
-        let expected = mt_tex::to_latex(&math);
+        let expected = mt_tex::to_latex(&math).value;
         let paragraph = &doc.blocks()[position];
         let mt_docx::Block::Paragraph(paragraph) = paragraph else {
             panic!("not a paragraph")
@@ -322,8 +321,8 @@ fn replace_mode_turns_latex_into_equivalent_office_math() {
         "22 replacements plus the two broken objects"
     );
     for (position, equation) in equations.iter().take(22).enumerate() {
-        let expected = mt_tex::to_latex(&mt_tex::parse(formulas()[position]).unwrap());
-        let actual = mt_tex::to_latex(equation.math.as_ref().unwrap());
+        let expected = mt_tex::to_latex(&mt_tex::parse(formulas()[position]).unwrap()).value;
+        let actual = mt_tex::to_latex(equation.math.as_ref().unwrap()).value;
         assert_eq!(actual, expected, "equation {position} changed meaning");
     }
     drop(dir);
@@ -405,10 +404,7 @@ fn expected_lowering(source: &str, options: &Options) -> i32 {
     let preferences = mt_mtef::default_preferences_at(options.size);
     let style = mt_style_preset::layout_style_from_sizes(&preferences);
     let tree = mt_layout::layout(&math, &metrics, &style);
-    let render = mt_render::RenderOptions {
-        scale: options.dpi / 72.0,
-        ..Default::default()
-    };
+    let render = mt_render::RenderOptions::default().with_scale(options.dpi / 72.0);
     let picture = mt_render::image_metrics(&tree, &style, metrics.faces(), &render);
     let baseline_emu = (picture.baseline * crate::EMU_PER_POINT).round() as u32;
     // `w:position` counts half-points of 6350 EMU and rounds to the nearest one.
@@ -831,8 +827,8 @@ fn replace_mode_turns_every_formula_into_an_embedded_object() {
             panic!("equation {position} is not an object");
         };
         assert_eq!(prog_id.as_deref(), Some("Equation.DSMT4"));
-        let expected = mt_tex::to_latex(&mt_tex::parse(formulas()[position]).unwrap());
-        let actual = mt_tex::to_latex(equation.math.as_ref().unwrap());
+        let expected = mt_tex::to_latex(&mt_tex::parse(formulas()[position]).unwrap()).value;
+        let actual = mt_tex::to_latex(equation.math.as_ref().unwrap()).value;
         assert_eq!(actual, expected, "equation {position} changed meaning");
     }
     // Every new object part holds an Equation Native stream the reader turns back into a tree.
@@ -846,7 +842,7 @@ fn replace_mode_turns_every_formula_into_an_embedded_object() {
             continue;
         };
         let math = mt_mtef::read(&stream).unwrap().math;
-        let _ = mt_tex::to_latex(&math);
+        let _ = mt_tex::to_latex(&math).value;
         objects += 1;
     }
     assert_eq!(objects, 22);
@@ -941,9 +937,9 @@ fn ole_replace_rewrites_an_existing_object_in_place() {
         panic!("the object did not stay an object");
     };
     assert_eq!(prog_id.as_deref(), Some("MathTypeRs.Equation.1"));
-    let expected = mt_tex::to_latex(&mt_tex::parse("\\sqrt{2}").unwrap());
+    let expected = mt_tex::to_latex(&mt_tex::parse("\\sqrt{2}").unwrap()).value;
     assert_eq!(
-        mt_tex::to_latex(equations[0].math.as_ref().unwrap()),
+        mt_tex::to_latex(equations[0].math.as_ref().unwrap()).value,
         expected
     );
     // The stream was rewritten inside the existing part, not added as a second one.
@@ -1161,11 +1157,46 @@ fn json_report_escapes_and_lists_everything() {
         index: 2,
         location: "block 1".to_owned(),
         output: "eq002.png".to_owned(),
+        losses: Vec::new(),
     });
     let json = report.to_json();
     assert!(json.contains("\\\""), "{json}");
     assert!(json.contains("\\n"), "{json}");
     let _ = (report.format, report.mode);
+}
+
+#[test]
+fn a_conversion_warns_about_the_fields_the_target_format_drops() {
+    let math = mt_core::Math::new(mt_core::Node::Styled(Box::new(
+        mt_core::Styled::new(mt_core::Node::variable('x')).with_size(mt_core::Size::delta(2.0)),
+    )));
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math).value).expect("the compound file");
+    let bytes = objects_fixture(
+        &[("rIdSized", "Equation.DSMT4")],
+        &[("word/embeddings/rIdSized.bin", &ole)],
+        &[],
+    );
+    let dir = temp_dir("loss-warning");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Latex, Mode::Report, &dir),
+        &mut keep_going,
+    )
+    .expect("the report runs");
+    assert_eq!(outcome.report.succeeded, 1);
+    let entry = &outcome.report.entries[0];
+    assert!(
+        entry.losses.iter().any(|loss| loss.field == "Styled.size"),
+        "{:?}",
+        entry.losses
+    );
+    let text = outcome.report.to_text();
+    assert!(text.contains("警告"), "{text}");
+    assert!(text.contains("Styled.size"), "{text}");
+    let json = outcome.report.to_json();
+    assert!(json.contains("\"losses\":["), "{json}");
+    assert!(json.contains("\"field\":\"Styled.size\""), "{json}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A 1×1 transparent PNG.
@@ -1185,7 +1216,7 @@ fn object_with_preview_fixture() -> Vec<u8> {
 /// The same object, alone in its paragraph or between text runs.
 fn object_with_preview_between(before: &str, after: &str) -> Vec<u8> {
     let math = mt_tex::parse("\\sqrt{2}").unwrap();
-    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math).value).unwrap();
     let mut xml = documents_open();
     xml.push_str("<w:p>");
     if !before.is_empty() {
@@ -1368,10 +1399,7 @@ fn default_preview_size(source: &str, options: &Options) -> (u32, u32) {
     let preferences = mt_mtef::default_preferences_at(options.size);
     let style = mt_style_preset::layout_style_from_sizes(&preferences);
     let tree = mt_layout::layout(&math, &metrics, &style);
-    let render = mt_render::RenderOptions {
-        scale: options.dpi / 72.0,
-        ..Default::default()
-    };
+    let render = mt_render::RenderOptions::default().with_scale(options.dpi / 72.0);
     let picture = mt_render::image_metrics(&tree, &style, metrics.faces(), &render);
     (picture.width, picture.height)
 }
@@ -1547,7 +1575,7 @@ fn objects_fixture(objects: &[(&str, &str)], parts: &[(&str, &[u8])], omath: &[&
     let mut xml = documents_open();
     for source in omath {
         xml.push_str("<w:p>");
-        xml.push_str(&mt_omml::write(&mt_tex::parse(source).unwrap()));
+        xml.push_str(&mt_omml::write(&mt_tex::parse(source).unwrap()).value);
         xml.push_str("</w:p>");
     }
     for (rel_id, prog_id) in objects {
@@ -1602,7 +1630,7 @@ fn compound_without_equation() -> Vec<u8> {
 #[test]
 fn formatting_rewrites_each_equation_object_to_the_preset() {
     let math = mt_tex::parse("\\sqrt{2}").unwrap();
-    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math).value).unwrap();
     let bytes = objects_fixture(
         &[("rIdObj1", "Equation.DSMT4")],
         &[("word/embeddings/rIdObj1.bin", &ole)],
@@ -1633,7 +1661,7 @@ fn formatting_rewrites_each_equation_object_to_the_preset() {
     assert_eq!(parsed.header.preferences, compact_preferences());
     assert_eq!(
         stream,
-        mt_mtef::write_with_preferences(&math, &compact_preferences())
+        mt_mtef::write_with_preferences(&math, &compact_preferences()).value
     );
 
     // The object's other streams keep their contents.
@@ -1649,7 +1677,7 @@ fn formatting_rewrites_each_equation_object_to_the_preset() {
 #[test]
 fn formatting_skips_objects_without_an_equation_stream() {
     let math = mt_tex::parse("\\frac{a}{b}").unwrap();
-    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math).value).unwrap();
     let data = compound_without_equation();
     let raw = b"not a compound file".as_slice();
     let bytes = objects_fixture(
@@ -1688,7 +1716,7 @@ fn formatting_skips_objects_without_an_equation_stream() {
 fn formatting_records_a_broken_object_and_keeps_going() {
     let broken = mt_mtef::create_ole(&[0xde, 0xad, 0xbe, 0xef]).unwrap();
     let math = mt_tex::parse("x^2").unwrap();
-    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).unwrap();
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math).value).unwrap();
     let bytes = objects_fixture(
         &[
             ("rIdBroken", "Equation.DSMT4"),
@@ -1763,7 +1791,7 @@ fn formatting_reports_the_records_the_tree_does_not_keep() {
 #[test]
 fn formatting_does_not_report_size_records_the_tree_keeps() {
     let math = mt_tex::parse("x^2").expect("the fixture equation parses");
-    let ole = mt_mtef::create_ole(&mt_mtef::write(&math)).expect("the compound file");
+    let ole = mt_mtef::create_ole(&mt_mtef::write(&math).value).expect("the compound file");
     let bytes = objects_fixture(
         &[("rIdScript", "Equation.DSMT4")],
         &[("word/embeddings/rIdScript.bin", &ole)],
