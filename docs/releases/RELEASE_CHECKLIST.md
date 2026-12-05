@@ -7,14 +7,14 @@
 | 项目 | 值 |
 | --- | --- |
 | 版本 | `<版本>` |
-| 标签 | `<v版本>` |
+| 标签 | `v<版本>` |
 | 源码提交 | `<40 位提交 SHA>` |
 | CI 运行 | `<https://github.com/ouyangjiahong26/mathtype-rs/actions/runs/编号>` |
 | 安装包 | `mathtype-rs-<版本>-windows-x64-setup.exe` |
 | 安装包 SHA256 | `<64 位十六进制>` |
 | 免安装包 | `mathtype-rs-<版本>-windows-x64.zip` |
 | 免安装包 SHA256 | `<64 位十六进制>` |
-| 证据目录 | `<D:\mathtype-evidence\v版本>` |
+| 证据目录 | `D:\mathtype-evidence\v<版本>` |
 | 操作者 | `<姓名>` |
 | 执行日期 | `<YYYY-MM-DD>` |
 
@@ -37,7 +37,7 @@
 - Word、WPS、编辑器、OLE 对象服务器没有运行。
 - PowerShell 以管理员身份启动，完整模式需要机器级 OLE 注册。
 - 已从该标签的同一次 CI 运行下载两个 Windows 产物到 `release-out`。
-- 已检出标签 `<v版本>` 的源码，`-RepoRoot` 指向该检出。
+- 已检出标签 `v<版本>` 的源码，`-RepoRoot` 指向该检出。
 - 证据目录不存在或为空，每次执行使用新目录。失败后先恢复快照，不要复用旧证据目录。
 
 ## 执行
