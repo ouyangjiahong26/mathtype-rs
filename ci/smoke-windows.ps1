@@ -170,9 +170,16 @@ function Add-StageExtraLog([string] $Path, [string] $Name = '') {
     if ([IO.Path]::GetFullPath($Path) -ne [IO.Path]::GetFullPath($destination)) {
         Copy-Item -LiteralPath $Path -Destination $destination -Force
     }
+    # The process that wrote the log may still hold it briefly after exiting, and the Inno Setup
+    # uninstaller's child does. Wait for the handle instead of failing the stage.
+    $sha = $null
+    for ($attempt = 0; $attempt -lt 40 -and $null -eq $sha; $attempt++) {
+        try { $sha = Get-Sha256 $destination } catch { Start-Sleep -Milliseconds 250 }
+    }
+    if ($null -eq $sha) { throw "cannot hash the stage log: $destination" }
     $script:currentStage.extra_logs.Add([ordered]@{
         file = $relative
-        sha256 = Get-Sha256 $destination
+        sha256 = $sha
     }) | Out-Null
 }
 

@@ -230,6 +230,13 @@ try {
     Test-It 'the cross-reference carries a REF field' ($refFields.Count -ge 1) ("fields=" + $document.Fields.Count)
 
     Write-Host '--- 10. copy and paste ---'
+    # Step 9 set the whole document text, which replaced the object inserted in step 8. Put one
+    # back so the copy check always works from a real embedded equation object.
+    if ($registered -and $document.InlineShapes.Count -eq 0) {
+        Set-SelectedText $document $latex | Out-Null
+        $word.Selection.Font.Size = 12
+        $null = $addinObject.InsertInlineEquation()
+    }
     if (-not $registered) {
         Write-Host '  (skipped: the object server is not registered, so no embedded equation exists to copy)'
     } elseif ($document.InlineShapes.Count -ge 1) {
