@@ -625,6 +625,16 @@ pub fn factory() -> StylePreset {
     }
 }
 
+/// The preset in a new-equation file. A missing file is the factory table; a file that cannot
+/// be read or parsed is an error.
+pub fn new_equation_preset(path: &std::path::Path) -> Result<StylePreset, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text).map_err(|error| format!("{}: {error}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(factory()),
+        Err(error) => Err(format!("cannot read {}: {error}", path.display())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -723,6 +733,31 @@ mod tests {
         let factory = factory();
         assert_eq!(factory.name, "工厂设置");
         assert_ne!(factory, builtins()[0]);
+    }
+
+    #[test]
+    fn a_missing_new_equation_file_is_the_factory_table() {
+        let path = std::env::temp_dir().join(format!(
+            "mt-new-equation-missing-{}.ini",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            new_equation_preset(&path).expect("the missing file"),
+            factory()
+        );
+    }
+
+    #[test]
+    fn a_new_equation_file_is_parsed_and_a_bad_one_is_an_error() {
+        let path = std::env::temp_dir().join(format!("mt-new-equation-{}.ini", std::process::id()));
+        std::fs::write(&path, "[meta]\nname = 新公式\n[sizes]\nfull = 11\n").unwrap();
+        let preset = new_equation_preset(&path).expect("the file parses");
+        assert_eq!(preset.name, "新公式");
+        assert_eq!(preset.sizes.full, 11.0);
+        std::fs::write(&path, "[sizes]\nunknown = 1\n").unwrap();
+        assert!(new_equation_preset(&path).is_err());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

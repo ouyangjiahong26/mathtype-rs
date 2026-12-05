@@ -20,6 +20,7 @@ mod com;
 mod commands;
 mod dialog;
 mod format_choice;
+mod format_selection;
 mod hex;
 mod icons;
 mod ribbon;

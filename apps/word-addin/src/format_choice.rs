@@ -1,8 +1,7 @@
 //! The choices the format dialog returns, and the rules that normalize them.
 //!
 //! The Win32 dialog reads control positions and text; everything that decides what those values
-//! mean lives here, so the rules can run without a host. `wdSelectionNormal` is 2,
-//! `wdSelectionInlineShape` is 3, `wdSelectionIP` is 1 and `wdMainTextStory` is 1.
+//! mean lives here, so the rules can run without a host.
 
 /// Which objects a format run covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,51 +69,9 @@ pub fn format_choice(scope_index: i32, source_index: i32, preset: &str) -> Forma
     }
 }
 
-/// What the host's Selection says about the range a bookmark would cover.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SelectionKind {
-    /// A normal text selection.
-    Normal,
-    /// One inline shape is selected.
-    InlineShape,
-    /// A collapsed caret.
-    Empty,
-    /// A story or range shape the format command does not handle.
-    Unsupported,
-}
-
-/// Classify the selection from the host's own numbers.
-///
-/// Only the main text story and a single range are accepted. Header, footer, footnote, text box
-/// and annotation selections live in other stories, whose bookmarks would not be in
-/// `word/document.xml`; a multi-area selection would make the bookmark cover the gaps between
-/// its areas. A table column selection is refused later, when the saved bookmark carries
-/// `w:colFirst` or `w:colLast`.
-pub fn classify_selection(
-    story_type: i32,
-    selection_type: i32,
-    start: i32,
-    end: i32,
-    range_count: i32,
-    inline_shape_count: i32,
-) -> SelectionKind {
-    if story_type != 1 || range_count != 1 {
-        return SelectionKind::Unsupported;
-    }
-    match selection_type {
-        1 => SelectionKind::Empty,
-        2 if start < end => SelectionKind::Normal,
-        2 => SelectionKind::Empty,
-        3 if inline_shape_count == 1 => SelectionKind::InlineShape,
-        _ => SelectionKind::Unsupported,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        FormatChoice, FormatScope, FormatSource, SelectionKind, classify_selection, format_choice,
-    };
+    use super::{FormatChoice, FormatScope, FormatSource, format_choice};
 
     #[test]
     fn the_default_dialog_positions_are_the_document_and_the_default_preset() {
@@ -150,32 +107,5 @@ mod tests {
         assert_eq!(choice.preset.as_deref(), Some("默认"));
         let choice = format_choice(1, 0, "  \"Default.ini\"  ");
         assert_eq!(choice.preset.as_deref(), Some("Default.ini"));
-    }
-
-    #[test]
-    fn only_a_single_main_story_range_is_supported() {
-        assert_eq!(classify_selection(1, 2, 5, 9, 1, 0), SelectionKind::Normal);
-        assert_eq!(
-            classify_selection(1, 3, 5, 9, 1, 1),
-            SelectionKind::InlineShape
-        );
-        assert_eq!(classify_selection(1, 1, 5, 5, 1, 0), SelectionKind::Empty);
-        assert_eq!(classify_selection(1, 2, 5, 5, 1, 0), SelectionKind::Empty);
-        assert_eq!(
-            classify_selection(2, 2, 5, 9, 1, 0),
-            SelectionKind::Unsupported
-        );
-        assert_eq!(
-            classify_selection(1, 2, 5, 9, 2, 0),
-            SelectionKind::Unsupported
-        );
-        assert_eq!(
-            classify_selection(1, 3, 5, 9, 1, 2),
-            SelectionKind::Unsupported
-        );
-        assert_eq!(
-            classify_selection(1, 6, 5, 9, 1, 0),
-            SelectionKind::Unsupported
-        );
     }
 }

@@ -19,13 +19,13 @@ WPS 加载项现在直接在打开的文档里插入 MathType 公式，不再要
 - WPS 加载项改为进程内插入公式，不再保存或重开文档；Ctrl+S 即时写入（#162）
 - 三个加载项的第 18 条“重设公式首选项…”改为“格式化公式…”。WPS 已支持选中公式或全文档，以及样式预设、剪贴板里的公式、编辑器的新公式偏好三种基准。转换桥的 `/format-equations` 增加 `from`、`only`、`count`、`progid` 参数，命令行增加 `--from`、`--only`（#159）
 - LibreOffice 加载项的“格式化公式…”支持选中公式或全文档，以及样式预设、剪贴板里的公式、编辑器的新公式偏好三种基准。选区按对象部件名交给桥，只改与选区相交的对象；桥的 `/format-equations` 新增 `parts` 参数（#161）
-- Word 加载项的“格式化公式…”支持选中公式或全文档，以及样式预设、剪贴板里的公式、编辑器的新公式偏好三种基准。功能区原四个预设菜单项合并为一个按钮，选区用临时书签映射到目标序号，结果另存为 `<名>-formatted.docx`，原文档不变（#160）
+- Word 加载项的“格式化公式…”支持选中公式或全文档，以及样式预设、剪贴板里的公式、编辑器的新公式偏好三种基准。功能区原四个预设菜单项合并为一个按钮，原 `FormatEquationsDefault`、`FormatEquationsClassic`、`FormatEquationsCompact`、`FormatEquationsLargePrint` 四个自动化成员并入 `FormatEquations`，按旧名称调用的自动化需要改。选区用临时书签映射到目标序号，结果另存为 `<名>-formatted.docx`，原文档不变（#160）
 - 方程对象的自动化接口新增 `GetMtef`，Word 的“复制公式”在复制时把公式流放进 `application/x-mathtype-mtef` 剪贴板格式，供剪贴板基准读取（#160）
 
 ### 公开 API
 
 - `mt-batch` 新增 `FormatScope` 与 `format_equations_with_scope`，原 `format_equations` 保持整篇文档的签名与行为（#159）
-- `mt-style-preset` 新增 `builtin`、`resolve` 与 `factory`，`mt-mtef` 新增 `Parsed::declared_preferences` 与 `CLIPBOARD_FORMAT`，`mt-batch` 新增 `format_targets` 与 `format_target_indices_in_range`（#160）
+- `mt-style-preset` 新增 `builtin`、`resolve`、`factory` 与 `new_equation_preset`，`mt-mtef` 新增 `Parsed::declared_preferences` 与 `CLIPBOARD_FORMAT`，`mt-batch` 新增 `format_targets` 与 `format_target_indices_in_range`（#160）
 
 ## v1.1.0
 

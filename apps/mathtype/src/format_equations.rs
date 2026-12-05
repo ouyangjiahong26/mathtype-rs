@@ -219,17 +219,8 @@ pub(crate) fn load_source(value: &str) -> Result<(Preferences, String), String> 
 /// be read or parsed is an error: applying an unintended table would be worse than stopping.
 fn new_equation_preferences() -> Result<Preferences, String> {
     let path = crate::settings::new_equation_path();
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            let preset = mt_style_preset::parse(&text)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            Ok(mt_style_preset::to_preferences(&preset))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(mt_style_preset::to_preferences(&mt_style_preset::factory()))
-        }
-        Err(error) => Err(format!("cannot read {}: {error}", path.display())),
-    }
+    let preset = mt_style_preset::new_equation_preset(&path)?;
+    Ok(mt_style_preset::to_preferences(&preset))
 }
 
 /// Parses `--only` as comma-separated 1-based ordinals.

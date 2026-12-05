@@ -15,9 +15,8 @@ use windows::core::PCWSTR;
 use crate::browse::is_equation_prog_id;
 use crate::clipboard;
 use crate::com::{Object, Variant};
-use crate::format_choice::{
-    FormatChoice, FormatScope, FormatSource, SelectionKind, classify_selection,
-};
+use crate::format_choice::{FormatChoice, FormatScope, FormatSource};
+use crate::format_selection::{SelectionKind, classify_selection, shared_part};
 use crate::word;
 
 /// The size used when the host reports no usable font size for the selection.
@@ -1381,17 +1380,9 @@ fn new_equation_preferences() -> Result<mt_mtef::Preferences, String> {
         .ok_or_else(|| "找不到 APPDATA，无法读取新公式偏好。".to_string())?
         .join("mathtype-rs")
         .join("new-equation.ini");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            let preset = mt_style_preset::parse(&text)
-                .map_err(|error| format!("新公式偏好无法读取（{}）：{error}", path.display()))?;
-            Ok(mt_style_preset::to_preferences(&preset))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(mt_style_preset::to_preferences(&mt_style_preset::factory()))
-        }
-        Err(error) => Err(format!("不能读取 {}：{error}", path.display())),
-    }
+    let preset = mt_style_preset::new_equation_preset(&path)
+        .map_err(|error| format!("新公式偏好无法读取：{error}"))?;
+    Ok(mt_style_preset::to_preferences(&preset))
 }
 
 /// The range whose objects a selection-scoped run covers.
@@ -1541,32 +1532,14 @@ fn map_selection(
                     "删除临时书签后文档的公式对象顺序发生了变化，已停止格式化。".to_string()
                 );
             }
-            ensure_parts_are_not_shared(&after, &indices)?;
-            Ok((clean, indices))
-        }
-    }
-}
-
-/// Refuses a selection that shares an embedding part with an unselected object: rewriting the
-/// part would change both.
-fn ensure_parts_are_not_shared(parts: &[Option<String>], indices: &[usize]) -> Result<(), String> {
-    let selected: std::collections::HashSet<&str> = indices
-        .iter()
-        .filter_map(|index| parts.get(index.saturating_sub(1))?.as_deref())
-        .collect();
-    for (position, part) in parts.iter().enumerate() {
-        if indices.contains(&(position + 1)) {
-            continue;
-        }
-        if let Some(part) = part.as_deref() {
-            if selected.contains(part) {
+            if let Some(part) = shared_part(&after, &indices) {
                 return Err(format!(
                     "选中的公式与未选中的公式共用嵌入部件 {part}，无法只改其中一个。请改选全文档。"
                 ));
             }
+            Ok((clean, indices))
         }
     }
-    Ok(())
 }
 
 /// The per-failure lines of a report, one per failure.
