@@ -15,8 +15,8 @@
 | `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节与 `docs/releases/<标签>.md`（仅标签） |
 | `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 的 tar.gz 与 deb，标签与派发运行上传构件 |
 | `build-linux-arm64` | ubuntu-24.04-arm 加 Debian 12 容器 | 同一流程在 ARM64 容器里生成 Linux arm64 的 tar.gz 与 deb |
-| `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，配置密钥时做 Authenticode 签名并上传签名报告，标签与派发运行上传构件 |
-| `build-windows-arm64` | windows-11-arm | 生成 Windows arm64 的 zip 与安装包，编辑器原生 ARM64，Word 加载项与 OLE 对象服务器交叉编译为 x64，同样签名并冒烟 |
+| `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，配置密钥时做 Authenticode 签名并上传签名报告，标签与派发运行上传构件，最后对已发布的最新 Release 跑一遍一行命令安装脚本 |
+| `build-windows-arm64` | windows-11-arm | 生成 Windows arm64 的 zip 与安装包，编辑器原生 ARM64，Word 加载项与 OLE 对象服务器交叉编译为 x64，同样签名并冒烟，最后对已发布的最新 Release 跑一遍一行命令安装脚本 |
 | `report-checks` | ubuntu-24.04 | 派发运行结束后按十个作业的结果写同名提交状态（仅派发） |
 | `release` | ubuntu-24.04，`release` 环境 | 汇总两个平台各两种架构的八个产物，在人工核对冒烟证据并批准 `release` 环境后创建或幂等更新 GitHub Release（仅标签） |
 
@@ -26,7 +26,7 @@
 
 `.github/workflows/publish-crates.yml` 通过手动触发（`workflow_dispatch`）运行，分 `preflight`、`publish` 两阶段将 14 个库 crate 按拓扑顺序发布到 crates.io，或按逆向拓扑顺序执行版本撤回（yank）。
 
-`.github/workflows/pages.yml` 在推送 `main` 后运行 `bash ci/pages/build.sh` 组装 `public/`，再上传并部署到 GitHub Pages。站点包含项目主页、404 页、sitemap 与 `tutorial/latex-to-docx/` 子路径，不发布 `docs/` 下的其他文件。
+`.github/workflows/pages.yml` 在推送 `main` 后运行 `bash ci/pages/build.sh` 组装 `public/`，再上传并部署到 GitHub Pages。站点包含项目主页、404 页、sitemap、`tutorial/latex-to-docx/` 子路径、一行命令安装脚本的发布副本 `install-mathtype-rs.ps1.txt`，不发布 `docs/` 下的其他文件。
 
 ## 公开 API 检查
 
@@ -50,7 +50,7 @@ Linux 检查作业用 GitHub 托管的 `ubuntu-24.04`，ARM64 打包作业用 `u
 
 `build-linux` 与 `build-linux-arm64` 不用宿主的工具链。两者都在 `rust:1.99.1-bookworm` 容器里编译，容器镜像按运行器架构选择 amd64 或 arm64 变体，产物的 glibc 下限为 2.35，Ubuntu 22.04、Debian 12、更新的发行版都能启动。`package-linux.sh` 按 `uname -m` 决定产物名与 deb 的 `Architecture`，并核对可执行文件的 ELF 机器类型。容器挂载工作区目录、宿主 `~/.cargo/registry` 目录、宿主 `~/.cargo/git` 目录，按需安装 `binutils`、`dpkg-dev` 与 `python3`，分别供脚本读取 GLIBC 符号版本与 ELF 机器类型、计算 deb 依赖与打包 LibreOffice 扩展，退出时通过 `EXIT` 钩子把 `/work`、`/usr/local/cargo/registry`、`/usr/local/cargo/git` 属主归还宿主用户。
 
-Windows 作业用 `windows-latest`，ARM64 打包作业用 `windows-11-arm`。`build-windows` 运行 `ci/release/package-windows.ps1`，以静态链接的 MSVC 运行库（`+crt-static`）出包。`build-windows-arm64` 先运行 `ci/check-windows.ps1`，在 ARM64 宿主上编译并测试加载项与对象服务器，再传入 `-Architecture arm64` 打包：编辑器用 `aarch64-pc-windows-msvc`，Word 加载项与 OLE 对象服务器用 `x86_64-pc-windows-msvc` 交叉编译。原因是 ARM64 Windows 上的 Office 与 WPS 是 ARM64EC 进程，进程内 COM 组件只能是 x64 或 ARM64EC，纯 ARM64 DLL 无法加载。x64 的 OLE 对象服务器通过进程外 COM 被 ARM64EC 宿主调用。脚本读取每个 PE 头的机器类型，编辑器必须是 ARM64（`0xAA64`），加载项与对象服务器必须是 x64（`0x8664`），安装后再核对一次。安装包由 Inno Setup 6.3 或更高版本编译，工作流在缺少 `ISCC.exe` 时用 `choco install innosetup` 安装。签名用 Windows SDK 自带的 `signtool.exe`，脚本先查 PATH，再从 `Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe` 或同目录的 `arm64\signtool.exe` 取最高版本。
+Windows 作业用 `windows-latest`，ARM64 打包作业用 `windows-11-arm`。`build-windows` 运行 `ci/release/package-windows.ps1`，以静态链接的 MSVC 运行库（`+crt-static`）出包。`build-windows-arm64` 先运行 `ci/check-windows.ps1`，在 ARM64 宿主上编译并测试加载项与对象服务器，再传入 `-Architecture arm64` 打包：编辑器用 `aarch64-pc-windows-msvc`，Word 加载项与 OLE 对象服务器用 `x86_64-pc-windows-msvc` 交叉编译。原因是 ARM64 Windows 上的 Office 与 WPS 是 ARM64EC 进程，进程内 COM 组件只能是 x64 或 ARM64EC，纯 ARM64 DLL 无法加载。x64 的 OLE 对象服务器通过进程外 COM 被 ARM64EC 宿主调用。脚本读取每个 PE 头的机器类型，编辑器必须是 ARM64（`0xAA64`），加载项与对象服务器必须是 x64（`0x8664`），安装后再核对一次。安装包由 Inno Setup 6.3 或更高版本编译，工作流在缺少 `ISCC.exe` 时用 `choco install innosetup` 安装。签名用 Windows SDK 自带的 `signtool.exe`，脚本先查 PATH，再从 `Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe` 或同目录的 `arm64\signtool.exe` 取最高版本。打包冒烟之后，两个作业各运行 `ci/smoke-install-script.ps1`，用已发布的最新 Release 走一遍 `installer/windows/install-mathtype-rs.ps1`，阶段见 `docs/testing.md` 的一行命令安装冒烟一节。
 
 ## 发布产物
 

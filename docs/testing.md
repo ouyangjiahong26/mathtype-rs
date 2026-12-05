@@ -78,6 +78,21 @@ Remove-Item .\test-signing.pfx, .\test-signing.cer -ErrorAction SilentlyContinue
 
 演练跑完检查 `$env:TEMP\mathtype-rs-signatures\summary.txt` 的状态为 `signed`，再把 `MATHTYPE_RS_REQUIRE_SIGNING` 改为 `false` 验证跳过签名的分支。CI 运行器上该目录是 `RUNNER_TEMP` 下的 `mathtype-rs-signatures`。
 
+## 一行命令安装冒烟
+
+`installer/windows/install-mathtype-rs.ps1` 是 Windows 的命令行安装入口。它从 `releases/latest` 的跳转读出标签，下载 `SHA256SUMS` 与安装包，核对 SHA256 后运行安装包。两个 Windows 打包作业在打包冒烟之后运行 `ci/smoke-install-script.ps1`，对已发布的最新 Release 走一遍用户路径：
+
+1. 传入错误的 `-Sha256`，脚本以非零退出码拒绝，机器上没有安装痕迹。
+2. 把脚本文本经 `[scriptblock]::Create` 加上 `-Quiet` 运行，加载方式与 `irm ... | iex` 一致。调用之后写一个标记文件，脚本若在其中调用 `exit`，标记就不会出现。
+3. 安装目录里的 `mathtype-rs.exe --version` 与脚本输出的版本一致，卸载条目的 `DisplayVersion` 相同，`install-log.txt` 含 `configuration finished`。
+4. 注册的卸载器清掉安装目录、卸载条目、桌面快捷方式、开始菜单快捷方式。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-install-script.ps1
+```
+
+冒烟需要网络与一个已发布的 Release。机器上已经装有 mathtype-rs 时直接跳过，不替换开发者自己的安装。运行器不模拟浏览器的下载标记，一行命令安装能否避开 SmartScreen 只能在真实 Windows 上确认，记录项在 `docs/releases/RELEASE_CHECKLIST.md` 里。
+
 ## Windows 宿主冒烟门禁
 
 `check-windows` 只在托管运行器上编译并运行单元测试，两个 Windows 打包作业的安装冒烟用注册表与目录模拟宿主，两者都不能证明装完以后能在 Word 或 WPS 里编辑公式。发布前按 `docs/releases/RELEASE_CHECKLIST.md` 在干净 Windows 虚拟机上执行真实宿主验收，x64 与 arm64 各一次，使用同一次标签 CI 运行产出的对应架构安装包与 zip。
