@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 标签发布收尾与受控回滚：收集两个平台的四个产物，生成 SHA256SUMS，
-# 取 docs/releases/<标签>.md 作为 Release 说明，用 gh 创建或幂等更新 GitHub Release 并同步五个附件。
+# 标签发布收尾与受控回滚：收集两个平台各两种架构的八个产物，生成 SHA256SUMS，
+# 取 docs/releases/<标签>.md 作为 Release 说明，用 gh 创建或幂等更新 GitHub Release 并同步九个附件。
 #
 # 首次创建时单条命令原子化上传全部附件，避免先创建空 Release 再补传。
 # Release 已存在时覆盖同名附件、清理多余旧附件、更新发布标题及说明正文。
@@ -107,56 +107,50 @@ OUT="${RELEASE_OUT_DIR:-release-out}"
 rm -f "$OUT/SHA256SUMS" "$OUT/release-notes.md"
 rm -rf "$OUT/linux-stage" "$OUT/windows-stage"
 
+# 两个平台各两种架构，共八个产物。文件名是打包脚本与 Release 之间的约定，
+# 逐个列出而不是按通配收集，少一个或混入旧架构都会在这里失败。
+RELEASE_ASSETS=(
+    "mathtype-rs-$VERSION-linux-amd64.tar.gz"
+    "mathtype-rs_${VERSION}_amd64.deb"
+    "mathtype-rs-$VERSION-linux-arm64.tar.gz"
+    "mathtype-rs_${VERSION}_arm64.deb"
+    "mathtype-rs-$VERSION-windows-x64.zip"
+    "mathtype-rs-$VERSION-windows-x64-setup.exe"
+    "mathtype-rs-$VERSION-windows-arm64.zip"
+    "mathtype-rs-$VERSION-windows-arm64-setup.exe"
+)
+
+for asset in "${RELEASE_ASSETS[@]}"; do
+    [ -s "$OUT/$asset" ] || fail "产物缺失或为空文件：$OUT/$asset"
+done
+
 shopt -s nullglob
-linux_archives=( "$OUT"/*-linux-amd64.tar.gz )
-debs=( "$OUT"/*_amd64.deb )
-windows_archives=( "$OUT"/*-windows-x64.zip )
-setups=( "$OUT"/*-windows-x64-setup.exe )
 all_entries=( "$OUT"/* )
 shopt -u nullglob
-
-if [ "${#linux_archives[@]}" -ne 1 ]; then
-    fail "预期 1 个 Linux 压缩包，实际 ${#linux_archives[@]} 个"
-fi
-if [ "${#debs[@]}" -ne 1 ]; then
-    fail "预期 1 个 Debian 包，实际 ${#debs[@]} 个"
-fi
-if [ "${#windows_archives[@]}" -ne 1 ]; then
-    fail "预期 1 个 Windows 压缩包，实际 ${#windows_archives[@]} 个"
-fi
-if [ "${#setups[@]}" -ne 1 ]; then
-    fail "预期 1 个 Windows 安装包，实际 ${#setups[@]} 个"
-fi
-
-LINUX_NAME="mathtype-rs-$VERSION-linux-amd64.tar.gz"
-DEB_NAME="mathtype-rs_${VERSION}_amd64.deb"
-WINDOWS_NAME="mathtype-rs-$VERSION-windows-x64.zip"
-SETUP_NAME="mathtype-rs-$VERSION-windows-x64-setup.exe"
-[ "$(basename "${linux_archives[0]}")" = "$LINUX_NAME" ] ||
-    fail "Linux 压缩包名与标签版本不一致：$(basename "${linux_archives[0]}")"
-[ "$(basename "${debs[0]}")" = "$DEB_NAME" ] ||
-    fail "Debian 包名与标签版本不一致：$(basename "${debs[0]}")"
-[ "$(basename "${windows_archives[0]}")" = "$WINDOWS_NAME" ] ||
-    fail "Windows 压缩包名与标签版本不一致：$(basename "${windows_archives[0]}")"
-[ "$(basename "${setups[0]}")" = "$SETUP_NAME" ] ||
-    fail "Windows 安装包名与标签版本不一致：$(basename "${setups[0]}")"
-[ -s "$OUT/$LINUX_NAME" ] || fail "Linux 压缩包为空文件：$OUT/$LINUX_NAME"
-[ -s "$OUT/$DEB_NAME" ] || fail "Debian 包为空文件：$OUT/$DEB_NAME"
-[ -s "$OUT/$WINDOWS_NAME" ] || fail "Windows 压缩包为空文件：$OUT/$WINDOWS_NAME"
-[ -s "$OUT/$SETUP_NAME" ] || fail "Windows 安装包为空文件：$OUT/$SETUP_NAME"
-
 for entry in "${all_entries[@]}"; do
     base="$(basename "$entry")"
-    if [ "$base" != "$LINUX_NAME" ] && [ "$base" != "$DEB_NAME" ] &&        [ "$base" != "$WINDOWS_NAME" ] && [ "$base" != "$SETUP_NAME" ]; then
+    wanted=0
+    for asset in "${RELEASE_ASSETS[@]}"; do
+        if [ "$base" = "$asset" ]; then
+            wanted=1
+            break
+        fi
+    done
+    if [ "$wanted" -ne 1 ]; then
         fail "产物目录 $OUT 含预期之外的残留文件或目录：$base"
     fi
 done
 
 (
     cd "$OUT"
-    sha256sum "$LINUX_NAME" "$DEB_NAME" "$WINDOWS_NAME" "$SETUP_NAME" > SHA256SUMS
+    sha256sum "${RELEASE_ASSETS[@]}" > SHA256SUMS
     sha256sum --check --quiet SHA256SUMS
 )
+
+UPLOAD_PATHS=("$OUT/SHA256SUMS")
+for asset in "${RELEASE_ASSETS[@]}"; do
+    UPLOAD_PATHS+=("$OUT/$asset")
+done
 
 CURATED_NOTES="docs/releases/$TAG.md"
 [ -f "$CURATED_NOTES" ] || fail "缺少发布说明：$CURATED_NOTES，按 docs/releases/README.md 编写"
@@ -165,7 +159,7 @@ cp "$CURATED_NOTES" "$OUT/release-notes.md"
 
 if [ "$DRY_RUN" = "1" ]; then
     echo "RELEASE_DRY_RUN=1，未创建 Release。生成的文件："
-    ls -l "$OUT/SHA256SUMS" "$OUT/release-notes.md" "$OUT/$LINUX_NAME" "$OUT/$DEB_NAME" "$OUT/$WINDOWS_NAME" "$OUT/$SETUP_NAME"
+    ls -l "$OUT/SHA256SUMS" "$OUT/release-notes.md" "${RELEASE_ASSETS[@]/#/$OUT/}"
     exit 0
 fi
 
@@ -175,8 +169,7 @@ VIEW_RC=$?
 set -e
 
 if [ "$VIEW_RC" -eq 0 ]; then
-    "$GH_BIN" release upload "$TAG" --repo "$REPO" --clobber \
-        "$OUT/SHA256SUMS" "$OUT/$LINUX_NAME" "$OUT/$DEB_NAME" "$OUT/$WINDOWS_NAME" "$OUT/$SETUP_NAME"
+    "$GH_BIN" release upload "$TAG" --repo "$REPO" --clobber "${UPLOAD_PATHS[@]}"
 
     STALE_ASSETS="$(python3 -c '
 import json, sys
@@ -186,7 +179,7 @@ for asset in data.get("assets", []):
     name = asset.get("name", "")
     if name and name not in wanted:
         print(name)
-' "$VIEW_OUT" "SHA256SUMS" "$LINUX_NAME" "$DEB_NAME" "$WINDOWS_NAME" "$SETUP_NAME")"
+' "$VIEW_OUT" "SHA256SUMS" "${RELEASE_ASSETS[@]}")"
 
     if [ -n "$STALE_ASSETS" ]; then
         while IFS= read -r stale_name; do
@@ -206,11 +199,7 @@ else
         fail "查询 Release $TAG 失败：$VIEW_OUT"
     fi
     "$GH_BIN" release create "$TAG" \
-        "$OUT/SHA256SUMS" \
-        "$OUT/$LINUX_NAME" \
-        "$OUT/$DEB_NAME" \
-        "$OUT/$WINDOWS_NAME" \
-        "$OUT/$SETUP_NAME" \
+        "${UPLOAD_PATHS[@]}" \
         --repo "$REPO" \
         --title "$VERSION" \
         --notes-file "$OUT/release-notes.md" \
@@ -218,7 +207,7 @@ else
     ACTION_WORD="已创建"
 fi
 
-# 读回核验 Release 已处于正式公开状态，且附件集合精确等于预期五项且均非空。
+# 读回核验 Release 已处于正式公开状态，且附件集合精确等于预期九项且均非空。
 VERIFY_JSON="$("$GH_BIN" release view "$TAG" --repo "$REPO" --json isDraft,assets)"
 python3 -c '
 import json, sys
@@ -232,6 +221,6 @@ if set(assets.keys()) != wanted:
 empty = [k for k, sz in assets.items() if sz <= 0]
 if empty:
     sys.exit(f"Release 存在空附件：{empty}")
-' "$VERIFY_JSON" "SHA256SUMS" "$LINUX_NAME" "$DEB_NAME" "$WINDOWS_NAME" "$SETUP_NAME"
+' "$VERIFY_JSON" "SHA256SUMS" "${RELEASE_ASSETS[@]}"
 
 echo "Release $TAG $ACTION_WORD：https://github.com/$REPO/releases/tag/$TAG"

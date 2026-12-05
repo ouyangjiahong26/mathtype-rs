@@ -8,8 +8,8 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#许可)
 [![CI](https://github.com/ouyangjiahong26/mathtype-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/ouyangjiahong26/mathtype-rs/actions/workflows/ci.yml)
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
-![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)
-![Linux amd64](https://img.shields.io/badge/Linux-amd64-FCC624)
+![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
+![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
 
 ## 简介
 
@@ -72,10 +72,16 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | --- | --- | --- |
 | Windows x64 | `mathtype-rs-<版本>-windows-x64-setup.exe` | 一次装好编辑器、Word 加载项、OLE 对象服务器、WPS 加载项与 LibreOffice 扩展 |
 | Windows x64 | `mathtype-rs-<版本>-windows-x64.zip` | 免安装，解压后运行 `install.ps1` |
+| Windows ARM64 | `mathtype-rs-<版本>-windows-arm64-setup.exe` | 同上，编辑器与转换桥为原生 ARM64 |
+| Windows ARM64 | `mathtype-rs-<版本>-windows-arm64.zip` | 同上，免安装 |
 | Linux amd64 | `mathtype-rs_<版本>_amd64.deb` | 安装编辑器、WPS 加载项文件、LibreOffice 扩展与转换桥用户单元 |
 | Linux amd64 | `mathtype-rs-<版本>-linux-amd64.tar.gz` | 免安装，解压后运行 `apps/wps-addin/install-linux.sh` |
+| Linux arm64 | `mathtype-rs_<版本>_arm64.deb` | 同上，编辑器与转换桥为原生 ARM64 |
+| Linux arm64 | `mathtype-rs-<版本>-linux-arm64.tar.gz` | 同上，免安装 |
 
 <https://github.com/ouyangjiahong26/mathtype-rs/releases>
+
+Windows ARM64 安装包要求 Windows 11 ARM64 并支持 x64 模拟。包里的编辑器与转换桥是原生 ARM64，Word 加载项与 OLE 对象服务器保持 x64。ARM64 Windows 上的 Office 与 WPS 以 ARM64EC 进程运行，进程内 COM 组件只能加载 x64 或 ARM64EC，纯 ARM64 DLL 无法加载。x64 的 OLE 对象服务器通过进程外 COM 被 ARM64EC 宿主调用。取舍见 [ADR 0019](docs/adr/0019-arm64-release-artifacts.md)。
 
 Windows 安装包启动时选择完整模式或精简模式：
 
@@ -89,7 +95,7 @@ Windows 安装包启动时选择完整模式或精简模式：
 Linux deb：
 
 ```bash
-sudo apt install ./mathtype-rs_<版本>_amd64.deb
+sudo apt install ./mathtype-rs_<版本>_<架构>.deb   # 架构取 amd64 或 arm64
 mathtype-rs-install-addons   # 为当前用户注册 WPS 加载项与 LibreOffice 扩展
 ```
 
@@ -105,6 +111,8 @@ mathtype-rs-install-addons   # 为当前用户注册 WPS 加载项与 LibreOffic
 | 公式插入 | 不关闭文档，也不要求先保存。加载项让转换桥生成单段 docx，再由宿主插入光标处，未保存的内容不受影响 |
 | 编号复位、章节断点、交叉引用 | 按磁盘文件改写，写回时短暂关闭重开，要求文档已保存 |
 | 图形编辑器 | 需要桌面环境与 OpenGL，Linux 上走 Wayland 或 X11 |
+| Windows ARM64 图形驱动 | 编辑器用 OpenGL 3.3 及以上。设备驱动不提供时，安装微软的 OpenGL/OpenCL/Vulkan 兼容包。模拟运行的 x64 包同样受此限制 |
+| Windows ARM64 加载项 | ARM64 Office 与 WPS 以 ARM64EC 进程加载 x64 或 ARM64EC 的进程内组件。ARM64 包提供 x64 加载项与对象服务器，编辑器与转换桥为原生 ARM64 |
 
 ## 从源码编译
 

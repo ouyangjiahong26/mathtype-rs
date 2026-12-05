@@ -1,20 +1,21 @@
 # Windows 与 LibreOffice 发布冒烟检查单
 
-本检查单是标签发布的放行记录模板。每个 `vMAJOR.MINOR.PATCH` 标签在批准 `release` 环境前，由操作者在干净的 Windows 虚拟机上按本单执行。冒烟用的安装包与 zip 必须来自该标签的同一次 CI 运行，不能用本地重新构建的产物顶替。
+本检查单是标签发布的放行记录模板。每个 `vMAJOR.MINOR.PATCH` 标签在批准 `release` 环境前，由操作者在干净的 Windows 虚拟机上按本单执行。x64 与 arm64 各执行一次，各自使用对应架构的安装包与 zip，二者都必须来自该标签的同一次 CI 运行，不能用本地重新构建的产物顶替。ARM64 检查在 Windows 11 ARM64 虚拟机上执行，Word 与 WPS 也用 ARM64EC 版本。
 
 ## 发布信息
 
 | 项目 | 值 |
 | --- | --- |
 | 版本 | `<版本>` |
+| 架构 | `<x64 或 arm64>` |
 | 标签 | `v<版本>` |
 | 源码提交 | `<40 位提交 SHA>` |
 | CI 运行 | `<https://github.com/ouyangjiahong26/mathtype-rs/actions/runs/编号>` |
-| 安装包 | `mathtype-rs-<版本>-windows-x64-setup.exe` |
+| 安装包 | `mathtype-rs-<版本>-windows-<架构>-setup.exe` |
 | 安装包 SHA256 | `<64 位十六进制>` |
-| 免安装包 | `mathtype-rs-<版本>-windows-x64.zip` |
+| 免安装包 | `mathtype-rs-<版本>-windows-<架构>.zip` |
 | 免安装包 SHA256 | `<64 位十六进制>` |
-| 证据目录 | `D:\mathtype-evidence\v<版本>` |
+| 证据目录 | `D:\mathtype-evidence\v<版本>-<架构>` |
 | 操作者 | `<姓名>` |
 | 执行日期 | `<YYYY-MM-DD>` |
 
@@ -25,6 +26,7 @@
 | 虚拟机管理程序 | `<Hyper-V、VMware 或 VirtualBox>` |
 | 干净快照 | `<快照名>` |
 | Windows 版本与内部版本 | `<Windows 11 23H2，22631.x>` |
+| 系统架构 | `<x64 或 arm64>` |
 | 账户 | `<管理员账户>` |
 | Microsoft Word 版本 | `<16.0.x>` |
 | WPS 版本 | `<12.1.x>` |
@@ -36,26 +38,27 @@
 - 虚拟机从干净快照启动，未安装 mathtype-rs。
 - Word、WPS、编辑器、OLE 对象服务器没有运行。
 - PowerShell 以管理员身份启动，完整模式需要机器级 OLE 注册。
-- 已从该标签的同一次 CI 运行下载两个 Windows 产物到 `release-out`。
+- 已从该标签的同一次 CI 运行下载该架构的两个 Windows 产物到 `release-out`。
 - 已检出标签 `v<版本>` 的源码，`-RepoRoot` 指向该检出。
-- 证据目录不存在或为空，每次执行使用新目录。失败后先恢复快照，不要复用旧证据目录。
+- 证据目录不存在或为空，每次执行使用新目录，x64 与 arm64 不共用目录。失败后先恢复快照，不要复用旧证据目录。
 
 ## 执行
 
 1. 只读预检，不写证据，不安装任何东西。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-windows.ps1 -PlanOnly
+powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-windows.ps1 -Architecture <架构> -PlanOnly
 ```
 
 2. 正式执行。脚本在 WPS 阶段暂停，等人工完成首次启用与插入编辑。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-windows.ps1 `
-  -Setup release-out\mathtype-rs-<版本>-windows-x64-setup.exe `
-  -Zip release-out\mathtype-rs-<版本>-windows-x64.zip `
+  -Setup release-out\mathtype-rs-<版本>-windows-<架构>-setup.exe `
+  -Zip release-out\mathtype-rs-<版本>-windows-<架构>.zip `
+  -Architecture <架构> `
   -RepoRoot <源码目录> `
-  -EvidenceRoot D:\mathtype-evidence\v<版本> `
+  -EvidenceRoot D:\mathtype-evidence\v<版本>-<架构> `
   -Tag v<版本> `
   -CiRunUrl <CI 运行 URL>
 ```
@@ -64,12 +67,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-windows.ps1 `
 
 ```bash
 bash ci/release/check-smoke-evidence.sh --self-test
-bash ci/release/check-smoke-evidence.sh \
+bash ci/release/check-smoke-evidence.sh --arch <架构> \
   --evidence <证据目录> \
   --release-out <下载产物的 release-out 目录>
 ```
 
-`--self-test` 在临时目录运行正反样例，不需要真实证据。正式校验要求 `manifest.json` 的 `overall` 为 `PASS`，六个阶段全部 `PASS`，日志与截图的 SHA256 匹配，安装包与 zip 的 SHA256 与 `release-out` 同名文件一致。
+`--self-test` 在临时目录运行正反样例，不需要真实证据。正式校验要求 `manifest.json` 的 `overall` 为 `PASS`，机器架构与 `--arch` 一致，六个阶段全部 `PASS`，日志与截图的 SHA256 匹配，安装包与 zip 的 SHA256 与 `release-out` 同名文件一致。
 
 ## 阶段结果
 
@@ -108,7 +111,7 @@ bash ci/release/check-smoke-evidence.sh \
 - 签名状态：`<未签名>` 或 `<证书主题、颁发者、指纹>`。
 - 未签名时记录打开安装包时的 SmartScreen 提示，以及选择“更多信息”和“仍要运行”的过程。2.0.0 的退出条件包含 Windows 产物签名（#134），未签名时本项记未完成，不记通过。
 - 已签名时用 `Get-AuthenticodeSignature` 读回 `Status=Valid` 与签名者。
-- 用 `SHA256SUMS` 校验下载的四个产物。
+- 用 `SHA256SUMS` 校验该架构下载的四个 Windows 产物，另一架构的四个文件由另一份检查单记录。
 
 ## LibreOffice 安装后 .oxt 冒烟
 
@@ -124,10 +127,10 @@ bash ci/release/check-smoke-evidence.sh \
 
 ## 放行
 
-- `manifest.json` 的 `overall` 为 `PASS`，`check-smoke-evidence.sh` 正式校验通过。
+- x64 与 arm64 两份 `manifest.json` 的 `overall` 均为 `PASS`，两次 `check-smoke-evidence.sh --arch` 正式校验通过。
 - 上面六个阶段全部 `PASS`，三份宿主输出、WPS 截图齐全。
 - 签名与 LibreOffice 两项已记录，未完成项不得留空。
-- 证据目录、`manifest.json` 的摘要与 `check-smoke-evidence.sh` 的输出附在 `release` 环境的审批说明里，供审批人核对同一次 CI 运行的产物。
+- 两份证据目录、各自 `manifest.json` 的摘要与 `check-smoke-evidence.sh` 的输出附在 `release` 环境的审批说明里，供审批人核对同一次 CI 运行的产物。
 - 审批人 `<姓名>`，审批日期 `<YYYY-MM-DD>`。
 - 审批动作：`release` 环境已配置必需审批人（仓库所有者）。审批前作业不会创建或更新 Release，审批说明按上一条附上证据。
 - 遗留问题：`<无或具体条目>`。

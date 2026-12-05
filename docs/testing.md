@@ -51,12 +51,12 @@ PYTHONPATH=apps/libreoffice-addin/extension/pythonpath python3 -m unittest disco
 在 Windows 上验收发布产物：
 
 ```powershell
-Get-AuthenticodeSignature .\mathtype-rs-<版本>-windows-x64-setup.exe |
+Get-AuthenticodeSignature .\mathtype-rs-<版本>-windows-<架构>-setup.exe |
   Format-List Status, StatusMessage, SignerCertificate
-signtool verify /pa /all /v .\mathtype-rs-<版本>-windows-x64-setup.exe
+signtool verify /pa /all /v .\mathtype-rs-<版本>-windows-<架构>-setup.exe
 ```
 
-四个产物的 `Status` 都应为 `Valid`。`signtool verify` 退出码非 0 表示签名缺失、证书链不受信任或文件被改动。CI 的签名报告在 `windows-signatures` 构件里。已签名构建包含 `summary.txt`、`signtool-sign.log`、`signtool-verify.log` 与 `authenticode.txt`，未签名构建只有 `summary.txt`。
+每个架构包四个文件（编辑器、Word 加载项、OLE 对象服务器与安装包）的 `Status` 都应为 `Valid`。`signtool verify` 退出码非 0 表示签名缺失、证书链不受信任或文件被改动。CI 的签名报告在 `windows-x64-signatures` 与 `windows-arm64-signatures` 构件里。已签名构建包含 `summary.txt`、`signtool-sign.log`、`signtool-verify.log` 与 `authenticode.txt`，未签名构建只有 `summary.txt`。
 
 自签名证书只用于在 Windows 运行器或开发机上演练脚本。证书导入 `Cert:\CurrentUser\Root` 后 `/pa` 校验才会通过，演练产物不能发布。演练需要能访问时间戳服务：
 

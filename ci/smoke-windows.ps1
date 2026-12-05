@@ -38,10 +38,14 @@
     native command stderr becomes an error record under Stop, so native calls are bounded.
 
 .PARAMETER Setup
-    Path to mathtype-rs-<version>-windows-x64-setup.exe from the tag CI run.
+    Path to mathtype-rs-<version>-windows-<architecture>-setup.exe from the tag CI run.
 
 .PARAMETER Zip
-    Path to mathtype-rs-<version>-windows-x64.zip from the same run.
+    Path to mathtype-rs-<version>-windows-<architecture>.zip from the same run.
+
+.PARAMETER Architecture
+    x64 or arm64. Defaults to the architecture of this machine. The setup and zip
+    names and the evidence manifest must carry the same architecture.
 
 .PARAMETER RepoRoot
     Checkout of the tagged source, used for the three verify.ps1 scripts and the source commit.
@@ -81,10 +85,17 @@ param(
     [string] $SourceCommit = '',
     [string] $Operator = $env:USERNAME,
     [string] $InstallDir = '',
+    [ValidateSet('x64', 'arm64')]
+    [string] $Architecture = '',
     [switch] $PlanOnly
 )
 
 $ErrorActionPreference = 'Stop'
+
+$hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+if (-not $Architecture) { $Architecture = $hostArch }
+$script:architecture = $Architecture
+$script:hostArchitecture = $hostArch
 
 if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
 if ($RepoRoot) { $RepoRoot = [IO.Path]::GetFullPath($RepoRoot) }
@@ -476,7 +487,7 @@ function Write-Manifest([string] $Overall) {
     }
     $setupFile = if ($Setup) { Split-Path -Leaf $Setup } else { '' }
     $zipFile = if ($Zip) { Split-Path -Leaf $Zip } else { '' }
-    $architecture = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }
+    $architecture = $script:architecture
     $manifest = [ordered]@{
         schema = 1
         version = $script:version
@@ -529,6 +540,7 @@ if ($PlanOnly) {
     Write-Host 'Required: elevated shell, 64-bit Windows, Microsoft Word, WPS Office,'
     Write-Host 'a clean VM snapshot with no existing mathtype-rs installation, and the'
     Write-Host 'setup.exe and zip from one tag CI run.'
+    Write-Host "Architecture: $Architecture (this machine: $hostArch)"
     Write-Host 'LibreOffice is not part of the scripted stages; its .oxt post-install'
     Write-Host 'check is a manual item in docs/releases/RELEASE_CHECKLIST.md.'
     Write-Host ''
@@ -577,6 +589,9 @@ try {
     $onWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
     Add-PreflightCheck 'running on Windows' $onWindows ([Environment]::OSVersion.Platform.ToString())
     Add-PreflightCheck '64-bit operating system' ([Environment]::Is64BitOperatingSystem) ''
+    Add-PreflightCheck 'the requested architecture matches this machine' `
+        ($script:architecture -eq $script:hostArchitecture) `
+        "$($script:architecture) requested on $($script:hostArchitecture)"
     Add-PreflightCheck 'Windows PowerShell 5.1 or newer' `
         ($PSVersionTable.PSVersion -ge [Version]'5.1') $PSVersionTable.PSVersion.ToString()
 
@@ -604,8 +619,8 @@ try {
         Add-PreflightCheck 'the tag is vMAJOR.MINOR.PATCH' $false $Tag
     }
 
-    $expectedSetup = if ($script:version) { "mathtype-rs-$($script:version)-windows-x64-setup.exe" } else { '' }
-    $expectedZip = if ($script:version) { "mathtype-rs-$($script:version)-windows-x64.zip" } else { '' }
+    $expectedSetup = if ($script:version) { "mathtype-rs-$($script:version)-windows-$($script:architecture)-setup.exe" } else { '' }
+    $expectedZip = if ($script:version) { "mathtype-rs-$($script:version)-windows-$($script:architecture).zip" } else { '' }
     $setupLeaf = if ($Setup) { Split-Path -Leaf $Setup } else { '' }
     $zipLeaf = if ($Zip) { Split-Path -Leaf $Zip } else { '' }
     $setupExists = if ($Setup) { Test-Path -LiteralPath $Setup } else { $false }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 构建 Linux amd64 发布产物：
-#   release-out/mathtype-rs-<版本>-linux-amd64.tar.gz
-#   release-out/mathtype-rs_<版本>_amd64.deb
+# 构建 Linux 发布产物，架构取自运行主机的 uname：
+#   release-out/mathtype-rs-<版本>-linux-amd64.tar.gz  或  -linux-arm64.tar.gz
+#   release-out/mathtype-rs_<版本>_amd64.deb           或  mathtype-rs_<版本>_arm64.deb
 #
 # 两个产物包含同一套组件：编辑器、两份代码许可、Latin Modern Math 许可、
 # 字体 NOTICE、WPS 加载项与 LibreOffice 扩展。deb 另带 systemd 用户单元、
@@ -17,8 +17,19 @@ if [ -z "$VERSION" ]; then
     exit 1
 fi
 
-NAME="mathtype-rs-$VERSION-linux-amd64"
-DEB_NAME="mathtype-rs_${VERSION}_amd64"
+# 文件名与 deb 的 Architecture 字段都用 dpkg 的架构名。构建在目标架构的容器里
+# 原生进行，所以主机架构就是目标架构。
+case "$(uname -m)" in
+    x86_64) DEB_ARCH=amd64 ;;
+    aarch64) DEB_ARCH=arm64 ;;
+    *)
+        echo "错误：不支持的构建架构 $(uname -m)，只发布 amd64 与 arm64" >&2
+        exit 1
+        ;;
+esac
+
+NAME="mathtype-rs-$VERSION-linux-$DEB_ARCH"
+DEB_NAME="mathtype-rs_${VERSION}_$DEB_ARCH"
 OUT="release-out"
 STAGE="$OUT/linux-stage"
 DEB_ROOT="$OUT/deb-root"
@@ -76,6 +87,19 @@ if [ "$ACTUAL" != "$EXPECTED" ]; then
     echo "错误：$BIN --version 输出为“$ACTUAL”，预期“$EXPECTED”" >&2
     exit 1
 fi
+
+# 产物名与 deb 架构由主机架构决定，可执行文件也要真的是这个架构，避免在错误的
+# 运行器上打出名字与内容不符的包。
+MACHINE="$(LC_ALL=C readelf -h "$BIN" | awk -F: '/Machine:/ { gsub(/^[ \t]+/, "", $2); print $2; exit }')"
+case "$DEB_ARCH" in
+    amd64) EXPECTED_MACHINE='Advanced Micro Devices X86-64' ;;
+    arm64) EXPECTED_MACHINE='AArch64' ;;
+esac
+if [ "$MACHINE" != "$EXPECTED_MACHINE" ]; then
+    echo "错误：$BIN 的 ELF 机器类型为“$MACHINE”，预期“$EXPECTED_MACHINE”" >&2
+    exit 1
+fi
+echo "可执行文件架构：$MACHINE"
 
 if [ "${#EMBED[@]}" -gt 0 ]; then
     REPORT="$("$BIN" --font-report)"
@@ -209,7 +233,7 @@ COPYRIGHT
 # 动态库依赖交给 dpkg-shlibdeps 计算，避免手写列表与构建镜像不一致。
 SHLIBS_DIR="$(mktemp -d)"
 mkdir -p "$SHLIBS_DIR/debian"
-printf 'Source: mathtype-rs\n\nPackage: mathtype-rs\nArchitecture: amd64\n' > "$SHLIBS_DIR/debian/control"
+printf 'Source: mathtype-rs\n\nPackage: mathtype-rs\nArchitecture: %s\n' "$DEB_ARCH" > "$SHLIBS_DIR/debian/control"
 BIN_ABS="$(realpath "$BIN")"
 DEPS="$(cd "$SHLIBS_DIR" && dpkg-shlibdeps -O "$BIN_ABS" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
 if [ -z "$DEPS" ]; then
@@ -226,7 +250,7 @@ Package: mathtype-rs
 Version: $VERSION
 Section: editors
 Priority: optional
-Architecture: amd64
+Architecture: $DEB_ARCH
 Maintainer: cislunarspace <ouyangjiahong26@users.noreply.github.com>
 Installed-Size: $INSTALLED_SIZE
 Depends: $DEPS
@@ -274,8 +298,8 @@ if [ "$(dpkg-deb -f "$DEB" Version)" != "$VERSION" ]; then
     echo "错误：$DEB 的 Version 字段与工作区版本不一致" >&2
     exit 1
 fi
-if [ "$(dpkg-deb -f "$DEB" Architecture)" != "amd64" ]; then
-    echo "错误：$DEB 的 Architecture 字段不是 amd64" >&2
+if [ "$(dpkg-deb -f "$DEB" Architecture)" != "$DEB_ARCH" ]; then
+    echo "错误：$DEB 的 Architecture 字段不是 $DEB_ARCH" >&2
     exit 1
 fi
 

@@ -1,8 +1,9 @@
 ﻿; mathtype-rs 的 Windows 安装包。由 ci/release/package-windows.ps1 用 ISCC 编译，
-; 三个 define 由命令行传入：
-;   Version    工作区版本，例如 0.8.0
-;   StageDir   已暂存的发布树，包含四个组件与 install.ps1
-;   OutputDir  安装包输出目录
+; 四个 define 由命令行传入：
+;   Version       工作区版本，例如 0.8.0
+;   Architecture  x64 或 arm64，默认 x64
+;   StageDir      已暂存的发布树，包含四个组件与 install.ps1
+;   OutputDir     安装包输出目录
 ;
 ; 两种安装模式，启动时由 Inno 的模式对话框选择，静默安装用 /ALLUSERS 或 /CURRENTUSER：
 ;   完整模式  提权装到 Program Files，OLE 对象服务器用机器级注册，Word 可插入与双击编辑。
@@ -10,15 +11,29 @@
 ; 用户数据在 %APPDATA%\mathtype-rs，卸载默认保留，交互卸载结束时询问是否删除。
 ; 宿主检测与注册交给 install.ps1，安装包只负责落文件、建快捷方式与调用它。
 ; 开始菜单与桌面各建一个快捷方式，桌面项列在附加任务里并默认勾选。
+;
+; ARM64 包里编辑器是 ARM64，Word 加载项与 OLE 对象服务器是 x64，因此安装包要求
+; 同时具备 ARM64 与 x64 模拟能力，只落在 ARM64 Windows 11 上。
 
 #ifndef Version
   #define Version "0.0.0"
+#endif
+#ifndef Architecture
+  #define Architecture "x64"
 #endif
 #ifndef StageDir
   #define StageDir "..\..\release-out\windows-stage"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\..\release-out"
+#endif
+
+#if Architecture == "arm64"
+  #define ArchitecturesAllowed "arm64 and x64compatible"
+  #define ArchitecturesInstallIn64BitMode "arm64"
+#else
+  #define ArchitecturesAllowed "x64compatible"
+  #define ArchitecturesInstallIn64BitMode "x64compatible"
 #endif
 
 [Setup]
@@ -34,11 +49,11 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
 OutputDir={#OutputDir}
-OutputBaseFilename=mathtype-rs-{#Version}-windows-x64-setup
+OutputBaseFilename=mathtype-rs-{#Version}-windows-{#Architecture}-setup
 Compression=lzma2/max
 SolidCompression=yes
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#ArchitecturesAllowed}
+ArchitecturesInstallIn64BitMode={#ArchitecturesInstallIn64BitMode}
 UninstallDisplayIcon={app}\mathtype-rs.exe
 ; 安装程序与卸载项自己的图标。相对路径以本文件所在目录为基准。
 SetupIconFile=..\..\assets\brand\icon.ico

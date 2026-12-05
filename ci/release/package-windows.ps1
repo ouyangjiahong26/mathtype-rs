@@ -1,11 +1,13 @@
 ﻿<#
 .SYNOPSIS
-    构建 Windows x64 发布产物：免安装 zip 与 Inno Setup 安装包。
+    构建 Windows x64 或 ARM64 发布产物：免安装 zip 与 Inno Setup 安装包。
 
 .DESCRIPTION
-    产物都有两个：
+    产物都有两个，架构由 -Architecture 选择：
       release-out\mathtype-rs-<版本>-windows-x64.zip
       release-out\mathtype-rs-<版本>-windows-x64-setup.exe
+      release-out\mathtype-rs-<版本>-windows-arm64.zip
+      release-out\mathtype-rs-<版本>-windows-arm64-setup.exe
 
     两个产物包含同一套组件：
       mathtype-rs.exe                 编辑器与命令行
@@ -17,6 +19,11 @@
       apps\libreoffice-addin\mathtype-rs-libreoffice-addin.oxt
       install.ps1                     宿主检测与注册入口
       许可文件
+
+    ARM64 包只把编辑器与转换桥编译为原生 ARM64。Word 加载项与 OLE 对象服务器
+    保持 x64：ARM64 Windows 上的 Office 与 WPS 是 ARM64EC 进程，进程内 COM
+    组件只能是 x64 或 ARM64EC，纯 ARM64 DLL 无法加载。x64 的 OLE 对象服务器
+    通过进程外 COM 被 ARM64EC 宿主调用。脚本断言每个 PE 文件的机器类型。
 
     构建完成后对安装包跑一次静默安装与卸载冒烟测试。Windows 运行器上没有
     Word 与 WPS，测试用注册表键与目录模拟两个宿主存在，LibreOffice 不存在，
@@ -33,6 +40,11 @@
     runner 重定向 stderr 时，原生命令的告警会被包装成 ErrorRecord，Stop 会让
     第一条告警终止脚本。
 #>
+[CmdletBinding()]
+param(
+    [ValidateSet('x64', 'arm64')]
+    [string] $Architecture = 'x64'
+)
 
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $root
@@ -53,6 +65,23 @@ if (-not $version) {
     Write-Error 'Cargo.toml 缺少 [workspace.package] version'
     exit 1
 }
+
+$isArm64 = $Architecture -eq 'arm64'
+$platformArch = $Architecture
+$script:platformArch = $platformArch
+$script:version = $version
+# ARM64 编辑器不能在 x64 Windows 上运行，--version 与安装冒烟都要原生执行。
+$hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+if ($isArm64 -and $hostArch -ne 'arm64') {
+    Write-Error 'ARM64 包必须在 ARM64 Windows 上构建并运行安装冒烟'
+    exit 1
+}
+# 编辑器跟随包架构。Word 加载项与 OLE 对象服务器固定在 x64。ARM64 运行器上
+# 两者用 x86_64-pc-windows-msvc 交叉编译，x64 运行器上就是宿主目标。
+$editorArgs = if ($isArm64) { @('--target', 'aarch64-pc-windows-msvc') } else { @() }
+$x64Args = if ($isArm64) { @('--target', 'x86_64-pc-windows-msvc') } else { @() }
+$editorOutDir = if ($isArm64) { 'target\aarch64-pc-windows-msvc\release' } else { 'target\release' }
+$x64OutDir = if ($isArm64) { 'target\x86_64-pc-windows-msvc\release' } else { 'target\release' }
 
 # --- Authenticode signing ------------------------------------------------------
 # Sign when the PFX and its password are present. When MATHTYPE_RS_REQUIRE_SIGNING is
@@ -136,11 +165,14 @@ function Resolve-SignTool {
     foreach ($root in $roots) {
         if (-not (Test-Path -LiteralPath $root)) { continue }
         foreach ($versionDir in @(Get-ChildItem -LiteralPath $root -Directory)) {
-            $candidate = Join-Path $versionDir.FullName 'x64\signtool.exe'
-            if (-not (Test-Path -LiteralPath $candidate)) { continue }
-            $version = [version]'0.0.0.0'
-            try { $version = [version]$versionDir.Name } catch { }
-            $candidates.Add([pscustomobject]@{ Path = $candidate; Version = $version; Name = $versionDir.Name })
+            # ARM64 运行器上 Windows SDK 通常只装 x64 的 signtool，靠系统模拟运行。
+            foreach ($toolArch in @('x64', 'arm64')) {
+                $candidate = Join-Path $versionDir.FullName "$toolArch\signtool.exe"
+                if (-not (Test-Path -LiteralPath $candidate)) { continue }
+                $version = [version]'0.0.0.0'
+                try { $version = [version]$versionDir.Name } catch { }
+                $candidates.Add([pscustomobject]@{ Path = $candidate; Version = $version; Name = $versionDir.Name })
+            }
         }
     }
     if ($candidates.Count -eq 0) { return $null }
@@ -284,7 +316,7 @@ function Fail([string] $Message) {
         Remove-Item -Force $script:archive -ErrorAction SilentlyContinue
     }
     if ($script:out -and $script:version) {
-        $partialSetup = Join-Path $script:out "mathtype-rs-$($script:version)-windows-x64-setup.exe"
+        $partialSetup = Join-Path $script:out "mathtype-rs-$($script:version)-windows-$($script:platformArch)-setup.exe"
         if (Test-Path -LiteralPath $partialSetup) {
             Remove-Item -Force $partialSetup -ErrorAction SilentlyContinue
         }
@@ -294,6 +326,8 @@ function Fail([string] $Message) {
 
 $out = Join-Path $root 'release-out'
 $stage = Join-Path $out 'windows-stage'
+$script:out = $out
+$script:stage = $stage
 if (Test-Path $out) {
     Remove-Item -Recurse -Force $out
 }
@@ -327,21 +361,56 @@ if ($embedFonts) {
     $addinFeatures = @('--features', 'mt-render/euclid-fonts')
 }
 
-cargo build --release --locked -p mathtype-rs --bin mathtype-rs @editorFeatures
+cargo build --release --locked -p mathtype-rs --bin mathtype-rs @editorArgs @editorFeatures
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-cargo build --release --locked -p mathtype-word-addin @addinFeatures
+cargo build --release --locked -p mathtype-word-addin @x64Args @addinFeatures
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-cargo build --release --locked -p mathtype-ole-server --bin mathtype-ole-server @addinFeatures
+cargo build --release --locked -p mathtype-ole-server --bin mathtype-ole-server @x64Args @addinFeatures
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$exe = Join-Path $root 'target\release\mathtype-rs.exe'
-$wordLibrary = Join-Path $root 'target\release\mathtype_word_addin.dll'
-$oleServer = Join-Path $root 'target\release\mathtype-ole-server.exe'
+$exe = Join-Path $root "$editorOutDir\mathtype-rs.exe"
+$wordLibrary = Join-Path $root "$x64OutDir\mathtype_word_addin.dll"
+$oleServer = Join-Path $root "$x64OutDir\mathtype-ole-server.exe"
 foreach ($built in @($exe, $wordLibrary, $oleServer)) {
     if (-not (Test-Path $built)) { Fail "未找到构建产物 $built" }
 }
+
+# PE 头偏移 0x3C 指向 PE 签名，签名的四个字节之后是机器类型。
+function Get-PeMachine([string] $Path) {
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -lt 0x40) { throw "PE 文件过短：$Path" }
+    $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+    if ($peOffset -lt 0 -or ($peOffset + 6) -gt $bytes.Length) { throw "PE 头偏移越界：$Path" }
+    if ([BitConverter]::ToUInt32($bytes, $peOffset) -ne 0x00004550) {
+        throw "缺少 PE 签名：$Path"
+    }
+    return [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+}
+
+function Format-PeMachine([int] $Machine) {
+    switch ($Machine) {
+        0x8664 { return 'x64' }
+        0xAA64 { return 'ARM64' }
+        default { return ('0x{0:X4}' -f $Machine) }
+    }
+}
+
+function Assert-PeMachine([string] $Path, [int] $Expected, [string] $Label) {
+    $machine = Get-PeMachine $Path
+    if ($machine -ne $Expected) {
+        throw "$Label 的 PE 机器类型为 $(Format-PeMachine $machine)，预期 $(Format-PeMachine $Expected)：$Path"
+    }
+}
+
+$editorMachine = if ($isArm64) { 0xAA64 } else { 0x8664 }
+$editorLabel = if ($isArm64) { 'ARM64' } else { 'x64' }
+Assert-PeMachine $exe $editorMachine "编辑器（$editorLabel）"
+# ARM64 包里的 Word 加载项与 OLE 对象服务器仍是 x64：Office 与 WPS 在 ARM64
+# Windows 上以 ARM64EC 进程加载进程内组件，纯 ARM64 DLL 无法加载。
+Assert-PeMachine $wordLibrary 0x8664 'Word 加载项（x64）'
+Assert-PeMachine $oleServer 0x8664 'OLE 对象服务器（x64）'
 
 $expected = "mathtype-rs $version"
 $actual = (& $exe --version | Out-String).Trim()
@@ -450,8 +519,9 @@ if ($hasSigningSecrets) {
     Write-Host '本次构建不签名，Windows 产物按未签名发布'
 }
 
-$name = "mathtype-rs-$version-windows-x64"
+$name = "mathtype-rs-$version-windows-$platformArch"
 $archive = Join-Path $out "$name.zip"
+$script:archive = $archive
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -CompressionLevel Optimal
 if (-not (Test-Path $archive)) { Fail "未生成 $archive" }
 
@@ -508,8 +578,8 @@ if (-not $iscc) {
     Fail "未找到 Inno Setup 6 的 ISCC.exe。安装 Inno Setup 6 后重跑，或运行 choco install innosetup -y。"
 }
 
-$setup = Join-Path $out "mathtype-rs-$version-windows-x64-setup.exe"
-& $iscc "/DVersion=$version" "/DStageDir=$stage" "/DOutputDir=$out" 'installer\windows\mathtype-rs.iss'
+$setup = Join-Path $out "mathtype-rs-$version-windows-$platformArch-setup.exe"
+& $iscc "/DVersion=$version" "/DArchitecture=$platformArch" "/DStageDir=$stage" "/DOutputDir=$out" 'installer\windows\mathtype-rs.iss'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if (-not (Test-Path $setup)) { Fail "未生成安装包 $setup" }
 
@@ -589,6 +659,19 @@ try {
         )) {
         $path = Join-Path $installDir $relative
         if (-not (Test-Path -LiteralPath $path)) { throw "安装目录缺少 $relative" }
+    }
+
+    # 安装包按架构选择文件，落地后的 PE 机器类型也要与 stage 一致。
+    foreach ($check in @(
+            @{ Name = 'mathtype-rs.exe'; Machine = $editorMachine },
+            @{ Name = 'mathtype-rs-word-addin.dll'; Machine = 0x8664 },
+            @{ Name = 'mathtype-rs-ole-server.exe'; Machine = 0x8664 }
+        )) {
+        $installedPath = Join-Path $installDir $check.Name
+        $installedMachine = Get-PeMachine $installedPath
+        if ($installedMachine -ne $check.Machine) {
+            throw "$($check.Name) 安装后的 PE 机器类型为 $(Format-PeMachine $installedMachine)，预期 $(Format-PeMachine $check.Machine)"
+        }
     }
 
     # Verify the installed copies again, so an installer that strips or rewrites the
