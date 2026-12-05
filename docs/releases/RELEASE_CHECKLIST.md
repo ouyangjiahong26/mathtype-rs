@@ -111,7 +111,7 @@ bash ci/release/check-smoke-evidence.sh --arch <架构> \
 - 签名状态：`<未签名>` 或 `<证书主题、颁发者、指纹>`。
 - 未签名时记录打开安装包时的 SmartScreen 提示，以及选择“更多信息”和“仍要运行”的过程。2.0.0 的退出条件包含 Windows 产物签名（#134），未签名时本项记未完成，不记通过。
 - 已签名时用 `Get-AuthenticodeSignature` 读回 `Status=Valid` 与签名者。
-- 用 `SHA256SUMS` 校验该架构下载的四个 Windows 产物，另一架构的四个文件由另一份检查单记录。
+- 用 `SHA256SUMS` 校验该架构下载的两个 Windows 产物，另一架构的两个文件由另一份检查单记录。
 
 ## LibreOffice 安装后 .oxt 冒烟
 

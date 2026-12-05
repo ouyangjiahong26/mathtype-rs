@@ -4,6 +4,12 @@
 
 v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `GitLab !NNN` 都是极狐 GitLab 的 issue 与合并请求编号。
 
+## [Unreleased]
+
+### 发布与 CI
+
+- 发布产物增加 Windows 与 Linux 的 ARM64 包，共八个文件。Windows ARM64 包的编辑器与转换桥为原生 ARM64，Word 加载项与 OLE 对象服务器保持 x64，以适配 ARM64EC 的 Office 与 WPS。新增 `build-linux-arm64` 与 `build-windows-arm64` 作业，发布门禁按架构核对冒烟证据（#187）
+
 ## v1.2.0
 
 1.2.0 把“格式化公式…”补齐到三个加载项。WPS、LibreOffice 与 Word 都能按选中的公式或全文档，以样式预设、剪贴板里的公式或编辑器的新公式偏好为基准统一公式。WPS 的插入改为进程内完成，几百页文档不再保存重开，编辑器右下角显示版本号。Windows 与 LibreOffice 的安装到编辑冒烟在发布前执行，Windows 产物仍未做 Authenticode 签名，签名按 #134 移到 2.0.0。

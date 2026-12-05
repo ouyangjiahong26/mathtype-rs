@@ -20,7 +20,7 @@
 | `report-checks` | ubuntu-24.04 | 派发运行结束后按十个作业的结果写同名提交状态（仅派发） |
 | `release` | ubuntu-24.04，`release` 环境 | 汇总两个平台各两种架构的八个产物，在人工核对冒烟证据并批准 `release` 环境后创建或幂等更新 GitHub Release（仅标签） |
 
-推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余十个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在十个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`semver`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。`semver` 的状态暂不列入规则集，线上仍只要求其余九个检查。推送 `v*` 标签时，四个 `build-*` 作业等待 `validate-release` 通过后再打包，`release` 等待 `validate-release` 与九个必需检查作业全部通过并在 `release` 环境批准后执行，`semver` 不阻塞发布。
+推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余十个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在十个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`semver`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。`semver` 的状态暂不列入规则集，规则集文件要求其余九个检查，线上规则集在改动合入后同步。推送 `v*` 标签时，四个 `build-*` 作业等待 `validate-release` 通过后再打包，`release` 等待 `validate-release` 与九个必需检查作业全部通过并在 `release` 环境批准后执行，`semver` 不阻塞发布。
 
 `.github/workflows/review-gate.yml` 在 `pull_request_review` 事件中运行，只接受 `cislunarspace-bot` 对当前 head 的 `APPROVED`。它确认评审仍是对该 head 的最新状态且 head 未移动后，用 `gh workflow run` 在 PR head 分支上派发 `ci.yml`。`ci.yml` 的 `workflow_dispatch` 接收 `pr_number` 与 `head_sha`，每个必需作业在 checkout 之后用 `.github/actions/require-bot-approval` 核对派发 head 与当前 head 一致，且 bot 对 `head_sha` 的最近一次评审为 `APPROVED`。不一致或未批准时该作业失败，`report-checks` 随之为对应检查写 `failure` 提交状态，规则集挡住合并。核对放在每个必需作业内，作业在 checkout 之后即失败，不进入耗时步骤。
 
