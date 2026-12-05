@@ -15,6 +15,7 @@
 //! POST /batch?to=&mode=&dpi= body=.docx -> JSON report (+ base64 docx in replace mode)
 //! POST /format-equations?preset=<id|name>[&only=1,3&count=N&progid=...] body=.docx
 //! POST /format-equations?from=clipboard|new-equation[&only=1,3&count=N&progid=...] body=.docx
+//! POST /format-equations?preset=<id|name>[&parts=word/embeddings/oleObject1.bin,...] body=.docx
 //!     -> JSON report (+ base64 docx when rewritten)
 //! POST /number?style=&side=&at= body=.docx -> JSON {"docx": base64, "count": n}
 //! POST /crossref?to=N|latest[&at=N] body=.docx -> JSON {"docx": base64, "bookmark": name}

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import uno
 
-from mathtyper import numbering
+from mathtyper import dialogs, numbering
 from mathtyper.bridge import BridgeFailure
 from mathtyper.commands import NumberedEquation
 
@@ -83,6 +83,56 @@ class WriterGlue:
                 if hit(text, chosen, anchor):
                     return obj
         return None
+
+    def selected_equations(self, doc, docx_bytes=None):
+        """The selected equation objects' DOCX package parts.
+
+        The bridge selects targets by part. Each object's compound bytes are
+        read from an ODT export, which includes objects inserted since the last
+        save, and matched against the `word/embeddings/*` parts of the DOCX
+        copy. The part number never depends on the `Obj` import order or the
+        document order: the bytes decide. A selected object is the object
+        itself, or an object whose anchor lies inside a text selection.
+        `docx_bytes`, when the caller already exported the document, is reused
+        instead of exporting it again."""
+        from mathtyper import oleio
+
+        selected = _selected_objects(doc, _each(doc.getEmbeddedObjects()))
+        if not selected:
+            return []
+        entries = oleio.object_bytes_by_name(self.odt_bytes(doc))
+        if docx_bytes is None:
+            docx_bytes = self.docx_bytes(doc)
+        parts = oleio.docx_object_parts(docx_bytes)
+        out = []
+        for obj in selected:
+            name = _object_name(obj)
+            if name is None:
+                continue
+            compound = entries.get(name)
+            if compound is None or not mt_mtef_like_has_equation(compound):
+                continue
+            matches = [part for part, data in parts if data == compound]
+            if len(matches) != 1:
+                # Two copies of the same formula export identical bytes; bytes cannot
+                # tell them apart, so refuse rather than format the wrong one.
+                raise ValueError(
+                    "公式对象 %s 在导出的 DOCX 里没有唯一对应部件。" % name)
+            out.append(matches[0])
+        return out
+
+    def odt_bytes(self, doc):
+        """The open document as .odt, written to a temporary file (so unsaved
+        objects are included) without changing the document's own location."""
+        from com.sun.star.beans import PropertyValue
+
+        with tempfile.TemporaryDirectory(prefix="mt-addin-odt-") as directory:
+            path = Path(directory) / "document.odt"
+            fltr = PropertyValue()
+            fltr.Name = "FilterName"
+            fltr.Value = "writer8"
+            doc.storeToURL(path.as_uri(), (fltr,))
+            return path.read_bytes()
 
     def insertion_point(self, doc):
         """Where the user is typing: the view cursor's range, or None when the
@@ -363,13 +413,14 @@ class WriterGlue:
 
         return ask_numbering_settings(self.ctx, doc, style, start)
 
-    def ask_style_preset(self, doc):
-        """The style preset dialog (`dialog_windows.ask_style_preset`): the
-        chosen preset id, or None when it is dismissed."""
+    def ask_format_equations(self, doc):
+        """The format dialog (`dialog_windows.ask_format_equations`): the
+        chosen `(scope, source, preset)`, or None when it is dismissed."""
         from mathtyper.commands import STYLE_PRESETS
-        from mathtyper.dialog_windows import ask_style_preset
+        from mathtyper.dialog_windows import ask_format_equations
 
-        return ask_style_preset(self.ctx, doc, STYLE_PRESETS)
+        answer = ask_format_equations(self.ctx, doc, STYLE_PRESETS)
+        return None if answer is None else dialogs.format_result(*answer, STYLE_PRESETS)
 
     def ensure_break_numbering(self, doc, style):
         """Make the chapter numbering rules count the levels the document's style
@@ -766,6 +817,43 @@ def _filter_name(name):
 def _each(collection):
     """Iterate a UNO index collection (`EmbeddedObjects`) as a list."""
     return [collection.getByIndex(i) for i in range(collection.Count)]
+
+
+def _object_name(obj):
+    """The object's package entry name, or None when the host does not
+    expose it."""
+    try:
+        return obj.getPropertyValue("StreamName")
+    except Exception:  # noqa: BLE001 (not every embedded object exposes it)
+        return None
+
+
+def _selected_objects(doc, objects):
+    """The embedded objects the current selection covers.
+
+    A click on an object selects the object itself; a text selection covers
+    the objects whose anchors sit strictly inside it. A collapsed caret covers
+    nothing, so an adjacent formula is not formatted by accident."""
+    controller = doc.getCurrentController()
+    selection = controller.getSelection() if controller is not None else None
+    if selection is None:
+        return []
+    if selection.supportsService("com.sun.star.text.TextEmbeddedObject"):
+        chosen = _object_name(selection)
+        if chosen is None:
+            return []
+        return [obj for obj in objects if _object_name(obj) == chosen]
+    text = doc.getText()
+    count = selection.getCount() if hasattr(selection, "getCount") else 0
+    selected = []
+    for obj in objects:
+        anchor = obj.getAnchor()
+        for scope in range(max(count, 1)):
+            chosen = selection.getByIndex(scope) if count else selection
+            if _anchor_in_range(text, chosen, anchor):
+                selected.append(obj)
+                break
+    return selected
 
 
 def _is_math_object(obj):

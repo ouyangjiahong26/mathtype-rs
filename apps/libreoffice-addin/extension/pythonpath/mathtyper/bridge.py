@@ -337,14 +337,33 @@ class Bridge:
             answer["docx"] = base64.b64decode(answer["docx"])
         return answer
 
-    def format_equations(self, docx_bytes, preset):
+    def format_equations(self, docx_bytes, preset=None, from_source=None,
+                         only=None, count=None, progid=None, parts=None):
         """POST /format-equations with a .docx, returning `{report, docx}` with
         the report as a dict and the rewritten docx as bytes when at least one
-        equation object changed."""
+        equation object changed.
+
+        Exactly one baseline is given: `preset` (a built-in preset id) or
+        `from_source` (`clipboard` or `new-equation`). A selection is named
+        either by `parts` (DOCX package part names) or by `only` (1-based
+        ordinals among the objects the `progid` filter matches, with `count`
+        the number of matching objects the host saw)."""
+        if (preset is None) == (from_source is None):
+            raise ValueError("give exactly one of preset or from_source")
+        if only is not None and parts is not None:
+            raise ValueError("give only or parts, not both")
         self.ensure_running()
-        query = urllib.parse.urlencode({"preset": preset})
+        query = {"preset": preset} if preset is not None else {"from": from_source}
+        if parts is not None:
+            query["parts"] = ",".join(parts)
+        if only is not None:
+            query["only"] = ",".join(str(index) for index in only)
+        if count is not None:
+            query["count"] = str(count)
+        if progid is not None:
+            query["progid"] = progid
         data, _headers = self._send(
-            "/format-equations?" + query,
+            "/format-equations?" + urllib.parse.urlencode(query),
             docx_bytes,
             DOCUMENT_TIMEOUT,
             headers={"Content-Type": "application/octet-stream"},

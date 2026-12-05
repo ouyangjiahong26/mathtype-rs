@@ -39,14 +39,26 @@ class BreakResultTests(unittest.TestCase):
         self.assertEqual(dialogs.break_result("5", None, 1, None), (5, None))
 
 
-class PresetResultTests(unittest.TestCase):
-    def test_the_selected_position_picks_its_preset_id(self):
-        presets = [("default", "默认"), ("compact", "紧凑")]
-        self.assertEqual(dialogs.preset_result(1, presets), "compact")
+class FormatResultTests(unittest.TestCase):
+    presets = [("default", "默认"), ("compact", "紧凑")]
 
-    def test_nothing_selected_picks_nothing(self):
-        self.assertIsNone(dialogs.preset_result(-1, [("default", "默认")]))
-        self.assertIsNone(dialogs.preset_result(0, []))
+    def test_scope_source_and_preset_positions_win(self):
+        self.assertEqual(
+            dialogs.format_result(0, 1, 1, self.presets),
+            ("selection", "clipboard", "compact"),
+        )
+
+    def test_the_whole_document_and_preset_are_the_defaults(self):
+        self.assertEqual(
+            dialogs.format_result(-1, -1, -1, self.presets),
+            ("document", "preset", "default"),
+        )
+
+    def test_a_new_equation_source_keeps_a_complete_choice(self):
+        self.assertEqual(
+            dialogs.format_result(1, 2, 0, self.presets),
+            ("document", "new-equation", "default"),
+        )
 
 
 class PickedEntryTests(unittest.TestCase):
@@ -92,10 +104,10 @@ class DialogBuildTests(SofficeCase):
         entries = [NumberedEquation("1", "x^2", "ZEqnNum000001"), NumberedEquation("2", "", "ZEqnNum000002")]
         self.assertIsNone(self.windows.choose_equation(self.ctx, self.doc, entries))
 
-    def test_the_preset_dialog_builds_and_disposes(self):
+    def test_the_format_dialog_builds_and_disposes(self):
         from mathtyper.commands import STYLE_PRESETS
 
-        self.assertIsNone(self.windows.ask_style_preset(self.ctx, self.doc, STYLE_PRESETS))
+        self.assertIsNone(self.windows.ask_format_equations(self.ctx, self.doc, STYLE_PRESETS))
 
     def test_the_break_dialog_builds_and_disposes(self):
         self.assertIsNone(self.windows.ask_break_edit(self.ctx, self.doc, 1, 2, True))

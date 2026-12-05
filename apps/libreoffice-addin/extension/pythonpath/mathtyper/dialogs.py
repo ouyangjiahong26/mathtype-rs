@@ -46,10 +46,36 @@ def break_result(chapter_text, section_text, current_chapter, current_section):
     return number(chapter_text, current_chapter), number(section_text, current_section)
 
 
-def preset_result(position, presets):
-    """The preset id at `position` in `presets` (`(id, label)` pairs), or None
-    when the position selects nothing."""
-    return presets[position][0] if 0 <= position < len(presets) else None
+# What the format dialog's two lists stand for, in display order.
+FORMAT_SCOPES = ("selection", "document")
+FORMAT_SOURCES = ("preset", "clipboard", "new-equation")
+
+
+def format_result(scope_position, source_position, preset_position, presets):
+    """The `(scope, source, preset)` a confirmed format dialog stands for.
+
+    `scope` is `selection` or `document`, `source` is `preset`, `clipboard` or
+    `new-equation`. An out-of-range scope or source falls back to the dialog's
+    default (the whole document and a style preset); the preset is the id at
+    `preset_position`, or the first preset when the position selects nothing.
+    The preset is returned even when another source is chosen, so the caller
+    always has a complete choice."""
+    scope = (
+        FORMAT_SCOPES[scope_position]
+        if 0 <= scope_position < len(FORMAT_SCOPES)
+        else "document"
+    )
+    source = (
+        FORMAT_SOURCES[source_position]
+        if 0 <= source_position < len(FORMAT_SOURCES)
+        else "preset"
+    )
+    preset = (
+        presets[preset_position][0]
+        if 0 <= preset_position < len(presets)
+        else presets[0][0]
+    )
+    return scope, source, preset
 
 
 def picked_entry(position, entries):

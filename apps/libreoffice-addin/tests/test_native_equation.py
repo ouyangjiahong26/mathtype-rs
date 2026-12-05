@@ -206,6 +206,104 @@ class SelectionTests(SofficeCase):
         cursor.gotoStart(False)
         self.assertIsNone(self.writer.selected_equation(self.doc))
 
+    @staticmethod
+    def _filter(name):
+        from com.sun.star.beans import PropertyValue
+
+        value = PropertyValue()
+        value.Name = "FilterName"
+        value.Value = name
+        return (value,)
+
+    def _save(self, name):
+        self.doc.storeAsURL(self.file_url(name), self._filter("MS Word 2007 XML"))
+
+    def test_selected_equations_reads_an_unsaved_object(self):
+        controller = self.doc.CurrentController
+        cursor = controller.ViewCursor
+        cursor.gotoStart(False)
+        self.assertEqual(self.writer.selected_equations(self.doc), [])
+        cursor.gotoEnd(True)
+        first_part = "word/embeddings/oleObject1.bin"
+        self.assertEqual(self.writer.selected_equations(self.doc), [first_part])
+
+        controller.select(self.doc.DrawPage.getByIndex(0))
+        self.assertEqual(self.writer.selected_equations(self.doc), [first_part])
+
+    def test_selected_equations_lists_the_selected_second_object(self):
+        text = self.doc.getText()
+        text.insertString(text.getEnd(), " middle ", False)
+        second = self.writer.insert_native_equation(self.doc, self.bridge, "y^2")
+
+        controller = self.doc.CurrentController
+        cursor = controller.ViewCursor
+        cursor.gotoStart(False)
+        cursor.gotoEnd(True)
+        parts = self.writer.selected_equations(self.doc)
+        self.assertEqual(len(parts), 2)
+
+        controller.select(second)
+        selected = self.writer.selected_equations(self.doc)
+        self.assertEqual(len(selected), 1)
+        self.assertIn(selected[0], parts)
+
+    def _docx_parts(self, docx):
+        import io
+        import zipfile
+
+        with zipfile.ZipFile(io.BytesIO(docx)) as archive:
+            return {
+                name: archive.read(name)
+                for name in archive.namelist()
+                if name.startswith("word/embeddings/")
+            }
+
+    def _odt_entries(self):
+        self.doc.storeAsURL(self.file_url("part-mapping.odt"), self._filter("writer8"))
+        objects = self.doc.getEmbeddedObjects()
+        entries = {}
+        for index in range(objects.Count):
+            obj = objects.getByIndex(index)
+            entries[obj.getPropertyValue("StreamName")] = (
+                self.writer.native_equation_bytes(self.doc, obj))
+        return entries
+
+    def _assert_part_mapping(self, objects):
+        """Each object's exported part is the part whose bytes are its own
+        compound file, found without the word/embeddings numbering rule."""
+        entries = self._odt_entries()
+        parts = self._docx_parts(self.writer.docx_bytes(self.doc))
+        for obj in objects:
+            name = obj.getPropertyValue("StreamName")
+            matches = [part for part, data in parts.items() if data == entries[name]]
+            self.assertEqual(len(matches), 1, "one exported part holds %s" % name)
+            self.doc.CurrentController.select(obj)
+            selected = self.writer.selected_equations(self.doc)
+            self.assertEqual(selected, matches)
+
+    def test_selected_equations_refuses_two_identical_objects(self):
+        # Two copies of the same formula export identical compound bytes; the
+        # bytes cannot tell which selected object is which, so refuse.
+        self.writer.insert_native_equation(self.doc, self.bridge, "x^2")
+        controller = self.doc.CurrentController
+        cursor = controller.ViewCursor
+        cursor.gotoStart(False)
+        cursor.gotoEnd(True)
+        with self.assertRaises(ValueError):
+            self.writer.selected_equations(self.doc)
+
+    def test_the_part_mapping_holds_for_a_formula_inserted_before_another(self):
+        second = self.writer.insert_native_equation(
+            self.doc, self.bridge, "y^2", at=self.doc.getText().getStart())
+        self._assert_part_mapping([self.obj, second])
+
+    def test_the_part_mapping_holds_after_deleting_and_inserting(self):
+        self.doc.storeAsURL(self.file_url("part-mapping-before-delete.odt"),
+                            self._filter("writer8"))
+        self.doc.getText().removeTextContent(self.obj)
+        replacement = self.writer.insert_native_equation(self.doc, self.bridge, "z^2")
+        self._assert_part_mapping([replacement])
+
 
 class FidelityTests(SofficeCase):
     """LaTeX -> object -> compound file -> LaTeX keeps the structure."""
