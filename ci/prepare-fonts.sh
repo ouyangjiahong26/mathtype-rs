@@ -93,18 +93,20 @@ if [ "${#expected_files[@]}" -ne "${#required_fonts[@]}" ]; then
     exit 1
 fi
 
+declare -a expected_for_font=()
 for font in "${required_fonts[@]}"; do
-    found=0
-    for expected in "${expected_files[@]}"; do
-        if [ "$expected" = "$font" ]; then
-            found=1
+    found_hash=""
+    for i in "${!expected_files[@]}"; do
+        if [ "${expected_files[$i]}" = "$font" ]; then
+            found_hash="${expected_hashes[$i]}"
             break
         fi
     done
-    if [ "$found" = "0" ]; then
+    if [ -z "$found_hash" ]; then
         echo "错误：字体哈希清单缺少 $font" >&2
         exit 1
     fi
+    expected_for_font+=("$found_hash")
 done
 
 hash_file() {
@@ -120,7 +122,9 @@ hash_file() {
     fi
 }
 
-for font in "${required_fonts[@]}"; do
+for idx in "${!required_fonts[@]}"; do
+    font="${required_fonts[$idx]}"
+    expected_hash="${expected_for_font[$idx]}"
     candidate="$src_dir/$font"
     if [ -L "$candidate" ] || [ ! -f "$candidate" ]; then
         echo "错误：字体源目录缺少普通文件 $font：$src_dir" >&2
@@ -140,13 +144,6 @@ for font in "${required_fonts[@]}"; do
             exit 1
             ;;
     esac
-    expected_hash=""
-    for i in "${!expected_files[@]}"; do
-        if [ "${expected_files[$i]}" = "$font" ]; then
-            expected_hash="${expected_hashes[$i]}"
-            break
-        fi
-    done
     if ! actual_hash="$(hash_file "$candidate")"; then
         echo "错误：当前环境缺少 sha256sum、shasum 或 openssl，无法核对字体哈希" >&2
         exit 1
