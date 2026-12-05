@@ -591,6 +591,50 @@ pub fn builtin_id(preset: &StylePreset) -> Option<&'static str> {
         .map(|(_, builtin)| builtin.id)
 }
 
+/// A built-in preset by id or by its display name.
+pub fn builtin(value: &str) -> Option<StylePreset> {
+    PARSED_BUILTINS
+        .iter()
+        .zip(BUILTINS.iter())
+        .find(|(parsed, builtin)| builtin.id == value || parsed.name == value)
+        .map(|(parsed, _)| parsed.clone())
+}
+
+/// Resolve a preset spec: a built-in by id or display name, otherwise a preset file.
+pub fn resolve(spec: &str) -> Result<StylePreset, String> {
+    if let Some(preset) = builtin(spec) {
+        return Ok(preset);
+    }
+    let text = std::fs::read_to_string(spec).map_err(|error| {
+        format!(
+            "{spec}: not a built-in preset (default, classic, compact, large-print), \
+             and cannot be read as a preset file: {error}"
+        )
+    })?;
+    parse(&text).map_err(|error| format!("{spec}: {error}"))
+}
+
+/// MathType's factory equation preferences: the table "restore factory settings" installs and
+/// the one new equations start from when no preference file exists.
+///
+/// This is not the built-in 默认 preset, which is tuned for this editor's own default.
+pub fn factory() -> StylePreset {
+    StylePreset {
+        name: "工厂设置".to_owned(),
+        ..StylePreset::default()
+    }
+}
+
+/// The preset in a new-equation file. A missing file is the factory table; a file that cannot
+/// be read or parsed is an error.
+pub fn new_equation_preset(path: &std::path::Path) -> Result<StylePreset, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text).map_err(|error| format!("{}: {error}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(factory()),
+        Err(error) => Err(format!("cannot read {}: {error}", path.display())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -657,6 +701,63 @@ mod tests {
         }
         assert_eq!(builtin_id(&presets[0]), Some("default"));
         assert_eq!(builtin_id(&presets[3]), Some("large-print"));
+    }
+
+    #[test]
+    fn builtins_resolve_by_id_and_by_name() {
+        let by_id = builtin("compact").expect("the compact id");
+        let by_name = builtin("紧凑").expect("the compact name");
+        assert_eq!(by_id, by_name);
+        assert_eq!(builtin_id(&by_id), Some("compact"));
+        assert!(builtin("nonesuch").is_none());
+    }
+
+    #[test]
+    fn a_preset_spec_can_name_a_file() {
+        let path = std::env::temp_dir().join(format!("mt-style-preset-{}.ini", std::process::id()));
+        std::fs::write(&path, "[meta]\nname = 测试\n[sizes]\nfull = 13\n").unwrap();
+        let preset = resolve(path.to_str().unwrap()).expect("the preset file resolves");
+        assert_eq!(preset.name, "测试");
+        assert_eq!(preset.sizes.full, 13.0);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_unreadable_spec_names_the_spec() {
+        let error = resolve("definitely-not-a-preset").expect_err("no built-in and no file");
+        assert!(error.contains("definitely-not-a-preset"), "{error}");
+    }
+
+    #[test]
+    fn the_factory_preset_is_not_the_default_builtin() {
+        let factory = factory();
+        assert_eq!(factory.name, "工厂设置");
+        assert_ne!(factory, builtins()[0]);
+    }
+
+    #[test]
+    fn a_missing_new_equation_file_is_the_factory_table() {
+        let path = std::env::temp_dir().join(format!(
+            "mt-new-equation-missing-{}.ini",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            new_equation_preset(&path).expect("the missing file"),
+            factory()
+        );
+    }
+
+    #[test]
+    fn a_new_equation_file_is_parsed_and_a_bad_one_is_an_error() {
+        let path = std::env::temp_dir().join(format!("mt-new-equation-{}.ini", std::process::id()));
+        std::fs::write(&path, "[meta]\nname = 新公式\n[sizes]\nfull = 11\n").unwrap();
+        let preset = new_equation_preset(&path).expect("the file parses");
+        assert_eq!(preset.name, "新公式");
+        assert_eq!(preset.sizes.full, 11.0);
+        std::fs::write(&path, "[sizes]\nunknown = 1\n").unwrap();
+        assert!(new_equation_preset(&path).is_err());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

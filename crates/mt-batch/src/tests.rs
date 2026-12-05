@@ -8,10 +8,11 @@ use std::io::{Read, Write};
 
 use crate::{
     Entry, Failure, FormatScope, Mode, Options, PlanStats, Progress, Report, TargetFormat,
-    format_equations, format_equations_with_scope, plan, run,
+    format_equations, format_equations_with_scope, format_target_indices_in_range, format_targets,
+    plan, run,
 };
 use mt_core::{AccentKind, Node};
-use mt_docx::Document;
+use mt_docx::{Block, Document, Item};
 
 /// The LaTeX sources of the fixture's Office Math formulas; 22 of them.
 fn formulas() -> Vec<&'static str> {
@@ -2034,4 +2035,107 @@ fn the_whole_document_wrapper_still_covers_every_object() {
         format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
     assert_eq!(outcome.report.total, 3);
     assert_eq!(outcome.report.succeeded, 3);
+}
+
+/// The `w:object` byte ranges of the embedded objects in document order.
+fn object_ranges(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
+    let document = Document::open(bytes).expect("the fixture opens");
+    document
+        .equations()
+        .iter()
+        .filter_map(|equation| {
+            let Block::Paragraph(paragraph) = &document.blocks()[equation.block] else {
+                return None;
+            };
+            match &paragraph.items[equation.item] {
+                Item::Object { range, .. } => Some(range.clone()),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// A compound file holding one equation, for target-list tests.
+fn equation_part(source: &str) -> Vec<u8> {
+    mt_mtef::create_ole(&mt_mtef::write(&mt_tex::parse(source).unwrap()).value).unwrap()
+}
+
+#[test]
+fn the_target_list_skips_objects_without_an_equation_stream() {
+    let equation = equation_part("x^2");
+    let workbook = compound_without_equation();
+    let bytes = objects_fixture(
+        &[("rIdObj1", "Equation.DSMT4"), ("rIdWork", "Equation.DSMT4")],
+        &[
+            ("word/embeddings/rIdObj1.bin", &equation),
+            ("word/embeddings/rIdWork.bin", &workbook),
+        ],
+        &["x^2"],
+    );
+    let targets = format_targets(&bytes).expect("the document opens");
+    assert_eq!(targets.len(), 1, "the workbook is not a format target");
+    assert_eq!(targets[0].index, 1);
+    assert_eq!(
+        targets[0].part.as_deref(),
+        Some("word/embeddings/rIdObj1.bin")
+    );
+}
+
+#[test]
+fn a_range_selects_the_objects_wholly_inside_it() {
+    let (bytes, _) = three_objects_fixture();
+    let ranges = object_ranges(&bytes);
+    assert_eq!(ranges.len(), 3);
+
+    assert_eq!(
+        format_target_indices_in_range(&bytes, ranges[1].clone()).unwrap(),
+        [2]
+    );
+    let both = ranges[0].start..ranges[1].end;
+    assert_eq!(
+        format_target_indices_in_range(&bytes, both).unwrap(),
+        [1, 2]
+    );
+    let inside_second = (ranges[1].start + 1)..(ranges[1].end - 1);
+    assert!(
+        format_target_indices_in_range(&bytes, inside_second)
+            .unwrap()
+            .is_empty(),
+        "a partial overlap is not selected"
+    );
+    let between = ranges[0].end..ranges[1].start;
+    assert!(
+        format_target_indices_in_range(&bytes, between)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_range_keeps_the_ordinals_of_the_whole_document_list() {
+    // A workbook comes first, so the equation object's ordinal is 1, not 2.
+    let equation = equation_part("x^2");
+    let workbook = compound_without_equation();
+    let bytes = objects_fixture(
+        &[("rIdWork", "Equation.DSMT4"), ("rIdObj1", "Equation.DSMT4")],
+        &[
+            ("word/embeddings/rIdWork.bin", &workbook),
+            ("word/embeddings/rIdObj1.bin", &equation),
+        ],
+        &[],
+    );
+    let ranges = object_ranges(&bytes);
+    assert_eq!(
+        format_target_indices_in_range(&bytes, ranges[1].clone()).unwrap(),
+        [1]
+    );
+
+    // A missing part still counts as a target, as it does for the reset itself.
+    let missing = objects_fixture(&[("rIdObj1", "Equation.DSMT4")], &[], &[]);
+    let ranges = object_ranges(&missing);
+    assert_eq!(
+        format_target_indices_in_range(&missing, ranges[0].clone()).unwrap(),
+        [1]
+    );
+    assert_eq!(format_targets(&missing).unwrap().len(), 1);
 }

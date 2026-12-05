@@ -9,10 +9,13 @@
 use windows::Win32::Foundation::{E_FAIL, GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::Globalization::{CP_ACP, WideCharToMultiByte};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    SetClipboardData,
 };
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows::core::{Error, PCSTR, Result, w};
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
+use windows::core::{Error, PCSTR, PCWSTR, Result, w};
 
 /// The Office Math namespace Office's HTML importer recognises.
 pub const HTML_MATH_NAMESPACE: &str = "http://schemas.microsoft.com/office/2004/12/omml";
@@ -47,8 +50,10 @@ const FALLBACK_CLOSE: &str = "<![endif]>";
 /// Puts an equation on the clipboard, ready to be pasted into the selection.
 ///
 /// `omml` is an `<m:oMath>` fragment and `latex` the plain text fallback. The clipboard also gets
-/// `CF_UNICODETEXT`, so applications that cannot take the markup see the LaTeX source.
-pub fn put_equation(omml: &str, latex: &str) -> Result<()> {
+/// `CF_UNICODETEXT`, so applications that cannot take the markup see the LaTeX source. When the
+/// caller has the equation stream, it is written under the editor's custom format so a format
+/// run can take the source formula's preferences as its baseline.
+pub fn put_equation(omml: &str, latex: &str, mtef: Option<&[u8]>) -> Result<()> {
     let markup = mark_italic_runs(omml).replace(mt_omml::NAMESPACE, HTML_MATH_NAMESPACE);
     let fragment = format!(
         "{EQUATION_OPEN}{markup}{EQUATION_CLOSE}{FALLBACK_OPEN}<span>{}</span>{FALLBACK_CLOSE}",
@@ -60,18 +65,78 @@ pub fn put_equation(omml: &str, latex: &str) -> Result<()> {
         .chain(std::iter::once(0))
         .flat_map(u16::to_le_bytes)
         .collect();
+    let mtef_name: Vec<u16> = mt_mtef::CLIPBOARD_FORMAT
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
 
     // SAFETY: the clipboard is opened, filled with moveable memory that the system takes over,
     // and closed again before returning.
     unsafe {
         OpenClipboard(None)?;
-        let outcome = fill(&[
-            (RegisterClipboardFormatW(w!("HTML Format")), html.as_bytes()),
-            (CF_UNICODETEXT, &text),
-        ]);
+        let mut entries: Vec<(u32, &[u8])> = Vec::new();
+        if let Some(mtef) = mtef {
+            entries.push((RegisterClipboardFormatW(PCWSTR(mtef_name.as_ptr())), mtef));
+        }
+        entries.push((RegisterClipboardFormatW(w!("HTML Format")), html.as_bytes()));
+        entries.push((CF_UNICODETEXT, &text));
+        let outcome = fill(&entries);
         let _ = CloseClipboard();
         outcome
     }
+}
+
+/// The preferences the equation on the clipboard declares.
+///
+/// Only the equation stream carries a preference table; HTML, LaTeX and pictures have no sizes
+/// or styles to take, and a stream that declares no preferences is refused rather than guessed.
+pub fn preferences() -> Result<mt_mtef::Preferences> {
+    unsafe {
+        OpenClipboard(None)?;
+        let outcome = read_preferences();
+        let _ = CloseClipboard();
+        outcome
+    }
+}
+
+unsafe fn read_preferences() -> Result<mt_mtef::Preferences> {
+    let name: Vec<u16> = mt_mtef::CLIPBOARD_FORMAT
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let format = unsafe { RegisterClipboardFormatW(PCWSTR(name.as_ptr())) };
+    let Some(bytes) = (unsafe { read_format(format) }) else {
+        return Err(Error::new(E_FAIL, "剪贴板里没有带公式偏好的 MTEF 公式。"));
+    };
+    let parsed = mt_mtef::read(&bytes)
+        .map_err(|error| Error::new(E_FAIL, format!("剪贴板公式读取失败：{error}")))?;
+    parsed
+        .declared_preferences()
+        .ok_or_else(|| Error::new(E_FAIL, "剪贴板公式没有声明字号、样式、间距。"))
+}
+
+/// One registered format's bytes, or `None` when the clipboard does not offer it.
+///
+/// # Safety
+///
+/// The clipboard must be open.
+unsafe fn read_format(format: u32) -> Option<Vec<u8>> {
+    // SAFETY: the caller opened the clipboard.
+    let handle = unsafe { GetClipboardData(format) }.ok()?;
+    let global = HGLOBAL(handle.0);
+    // SAFETY: the handle came from the clipboard and is locked for the copy.
+    let target = unsafe { GlobalLock(global) };
+    if target.is_null() {
+        return None;
+    }
+    // SAFETY: the block is at least `size` bytes and locked for the duration of the copy.
+    let size = unsafe { GlobalSize(global) };
+    let bytes = unsafe { std::slice::from_raw_parts(target.cast::<u8>(), size) }.to_vec();
+    // SAFETY: the block was locked above and is unlocked after the copy.
+    unsafe {
+        let _ = GlobalUnlock(global);
+    }
+    Some(bytes)
 }
 
 /// Puts the LaTeX source on the clipboard on its own.

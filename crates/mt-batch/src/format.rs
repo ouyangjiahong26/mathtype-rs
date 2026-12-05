@@ -14,6 +14,7 @@
 //! number them among the objects whose streams a reader can open.
 
 use std::fmt::Write as _;
+use std::ops::Range;
 
 use mt_core::Loss;
 use mt_docx::{Document, EquationKind};
@@ -105,6 +106,8 @@ struct Target {
     location: String,
     /// The relationship target of the object's data part.
     part: Option<String>,
+    /// The `w:object` element's bytes in `word/document.xml`.
+    range: Option<Range<usize>>,
 }
 
 /// Locates every embedded equation object. Objects that hold no equation stream are skipped
@@ -126,9 +129,72 @@ fn targets(document: &Document) -> Vec<Target> {
                 equation.block, equation.item, label
             ),
             part: part.clone(),
+            range: object_range(document, equation.block, equation.item),
         });
     }
     targets
+}
+
+/// The `w:object` bytes of the object at `block` and `item`, when the index still points at one.
+fn object_range(document: &Document, block: usize, item: usize) -> Option<Range<usize>> {
+    let Some(mt_docx::Block::Paragraph(paragraph)) = document.blocks().get(block) else {
+        return None;
+    };
+    match paragraph.items.get(item) {
+        Some(mt_docx::Item::Object { range, .. }) => Some(range.clone()),
+        _ => None,
+    }
+}
+
+/// One object a whole-document preference reset would cover.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FormatTarget {
+    /// The 1-based position in document order, the 序号 every failure is reported under.
+    pub index: usize,
+    /// The relationship target of the object's data part, when it has one.
+    pub part: Option<String>,
+}
+
+/// The objects a whole-document preference reset would cover, in document order.
+///
+/// The filter is the one [`format_equations_with_scope`] uses: an OLE object whose part holds an
+/// equation stream, or whose part is missing, unreadable or broken. Objects without an equation
+/// stream (an embedded workbook, say) are not listed.
+pub fn format_targets(bytes: &[u8]) -> Result<Vec<FormatTarget>, String> {
+    let document =
+        Document::open(bytes).map_err(|error| format!("cannot open the document: {error}"))?;
+    Ok(targets(&document)
+        .into_iter()
+        .map(|target| FormatTarget {
+            index: target.index,
+            part: target.part,
+        })
+        .collect())
+}
+
+/// The ordinals of the format targets whose `w:object` element lies wholly inside `range`.
+///
+/// `range` is a byte range of `word/document.xml`, as a bookmark's content range is. An object
+/// that only overlaps the range's edge is not selected: a host's selection contains whole
+/// objects, so a partial overlap means the range and this document disagree, and rewriting a
+/// neighbouring object would be worse than leaving it out.
+pub fn format_target_indices_in_range(
+    bytes: &[u8],
+    range: Range<usize>,
+) -> Result<Vec<usize>, String> {
+    let document =
+        Document::open(bytes).map_err(|error| format!("cannot open the document: {error}"))?;
+    Ok(targets(&document)
+        .into_iter()
+        .filter(|target| {
+            target
+                .range
+                .as_ref()
+                .is_some_and(|object| range.start <= object.start && object.end <= range.end)
+        })
+        .map(|target| target.index)
+        .collect())
 }
 
 /// Whether an object's data part holds an equation stream. A part that is a compound file
