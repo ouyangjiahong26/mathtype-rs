@@ -12,7 +12,7 @@
 | `test-addin-python` | ubuntu-24.04 | 安装 LibreOffice 及 UNO 组件，构建 `mathtype-rs` 后跑加载项的 unittest 与 UNO 测试 |
 | `check-windows` | windows-latest | 恢复缓存并清理工作区产物后运行 `ci/check-windows.ps1`，检查并测试 `mathtype-word-addin` |
 | `semver` | ubuntu-24.04 | 用 `cargo-semver-checks` 按各 crate 在 crates.io 上的最近发布版本检查 14 个库 crate 的公开 API，1.1.0 发布前为 0.9.0 |
-| `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节（仅标签） |
+| `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节与 `docs/releases/<标签>.md`（仅标签） |
 | `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 的 tar.gz 与 deb，标签与派发运行上传构件 |
 | `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，配置密钥时做 Authenticode 签名并上传签名报告，标签与派发运行上传构件 |
 | `report-checks` | ubuntu-24.04 | 派发运行结束后按八个作业的结果写同名提交状态（仅派发） |
@@ -80,7 +80,7 @@ gh secret set MATHTYPE_RS_SIGN_PFX_PASSWORD
 
 每个签名步骤后立即对文件执行 `signtool verify /pa /all /v`，退出码非 0 即失败。zip 解压冒烟与安装冒烟再对副本执行同一校验。`signtool sign`、`signtool verify` 的输出与 `Get-AuthenticodeSignature` 摘要写到 `RUNNER_TEMP\mathtype-rs-signatures\`，由 `build-windows` 以 `windows-signatures` 名称单独上传，不进入 `release-out`。
 
-发布说明的签名状态由 `release` 作业从 `build-windows` 的 `signed` 输出传给 `publish.sh` 的 `MATHTYPE_RS_SIGNED`。值为 `true` 时说明里写已签名，其他值写未签名、SHA256 校验与 SmartScreen 的“更多信息”“仍要运行”步骤。
+发布说明由 `docs/releases/<标签>.md` 提供，签名状态写在该文件里。`publish.sh` 不再追加签名段落，`release` 作业也不再传 `MATHTYPE_RS_SIGNED`。写法见 `docs/releases/README.md`。
 
 验收在 Windows 上对四个产物执行：
 
@@ -149,11 +149,10 @@ gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
 
 ## 发布
 
-推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 运行 `ci/release/validate.sh`，核对标签格式、根 `Cargo.toml` 的工作区版本、`[workspace.dependencies]` 内全部 `mt-*` 版本、`CHANGELOG.md` 对应版本的非空小节。两个平台的打包脚本异常退出时自动清理临时目录与未完成自检的压缩包，构件上传均开启 `overwrite: true`。`build-windows` 另把签名报告作为 `windows-signatures` 构件上传，报告不进入 `release-out`。`release` 作业把 `build-windows` 的 `signed` 输出作为 `MATHTYPE_RS_SIGNED` 传给 `publish.sh`，清空 `release-out/` 后按名称下载 `linux` 与 `windows` 两个构件，运行 `ci/release/publish.sh`：
+推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 运行 `ci/release/validate.sh`，核对标签格式、根 `Cargo.toml` 的工作区版本、`[workspace.dependencies]` 内全部 `mt-*` 版本、`CHANGELOG.md` 对应版本的非空小节，以及 `docs/releases/<标签>.md` 存在且非空。两个平台的打包脚本异常退出时自动清理临时目录与未完成自检的压缩包，构件上传均开启 `overwrite: true`。`build-windows` 另把签名报告作为 `windows-signatures` 构件上传，报告不进入 `release-out`。`release` 作业清空 `release-out/` 后按名称下载 `linux` 与 `windows` 两个构件，运行 `ci/release/publish.sh`：
 
 - 清理 `release-out/` 下的旧衍生文件与打包临时目录，核对目录内只有与标签版本一致且非空的 Linux `.tar.gz`、Linux `.deb`、Windows `.zip`、Windows 安装包各一个，生成覆盖四者的 `SHA256SUMS` 并自检。
-- 若存在 `docs/releases/<标签>.md`，直接用它作为 `release-notes.md`。否则从 `CHANGELOG.md` 抽取该版本小节，补上安装说明，写成 `release-notes.md`。
-- 从 CHANGELOG 生成的发布说明末尾按 `MATHTYPE_RS_SIGNED` 追加 Windows 代码签名状态。值为 `true` 时写已签名，其他值写未签名与 SmartScreen 的“更多信息”“仍要运行”步骤。精选发布说明直接使用，不追加这一段。
+- 要求 `docs/releases/<标签>.md` 存在且非空，并按 `docs/releases/README.md` 编写。`publish.sh` 只把它复制成 `release-notes.md`，缺少文件时直接失败。
 - Release 尚不存在时，用单条 `gh release create --verify-tag` 原子化创建 Release 并一并上传 `SHA256SUMS`、Linux 的 tar.gz 与 deb、Windows 的 zip 与安装包。
 - 重跑同一标签且 Release 已存在（含草稿状态）时，用 `gh release upload --clobber` 覆盖同名附件，删除不属于上述五项的多余旧附件，再用 `gh release edit --draft=false` 更新标题与说明正文。
 - 末尾读回核验 Release 已处于非草稿公开状态，且线上附件集合精确等于上述五项、大小均大于 0。
@@ -164,10 +163,10 @@ gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
 GITHUB_REF_NAME=v0.8.0 RELEASE_DRY_RUN=1 bash ci/release/publish.sh
 ```
 
-默认按未签名生成发布说明。加 `MATHTYPE_RS_SIGNED=true` 可预览已签名版本：
+发布说明必须已写好，试跑会直接读取 `docs/releases/<标签>.md`：
 
 ```sh
-GITHUB_REF_NAME=v0.8.0 MATHTYPE_RS_SIGNED=true RELEASE_DRY_RUN=1 bash ci/release/publish.sh
+GITHUB_REF_NAME=v1.1.0 RELEASE_DRY_RUN=1 bash ci/release/publish.sh
 ```
 
 需要撤回某个标签的 GitHub Release（删除 Release 但保留 Git 标签）时，传入 `--rollback`（或设 `RELEASE_ROLLBACK=1`，Release 不存在时幂等退出 0，可加 `--dry-run` 预览）：

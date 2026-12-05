@@ -11,7 +11,7 @@
 
 ## 写作要求
 
-新增或改动文档前，先套 `docs/templates/` 里对应的一份。四类文档各有一份骨架，issue 与 PR 的骨架由 `.github/ISSUE_TEMPLATE/` 与 `.github/PULL_REQUEST_TEMPLATE.md` 提供，不另抄副本。
+新增或改动文档前，先套 `docs/templates/` 里对应的一份。使用文档、ADR、注释、提交信息、发布说明五类各有一份骨架，issue 与 PR 的骨架由 `.github/ISSUE_TEMPLATE/` 与 `.github/PULL_REQUEST_TEMPLATE.md` 提供，不另抄副本。
 
 所有供人阅读的文本（GLOSSARY.md、ADR、issue 评论、合并请求描述、agent brief、分诊记录、文档、Agent 回复）应当：
 
@@ -23,7 +23,7 @@
 - 标点符号：中文语境用全角中文标点（句号“。”、逗号“，”、顿号“、”）。纯英文句子用英文标点。行内代码、文件名、命令后的标点根据所在句子语境选择。引号：中文用弯引号“”，英文用直引号""。列举用顿号（“、”）分隔，最后一项前不加“和”或“与”。
 - 不用破折号（“——”、“—”）、分号、箭头（“→”）、markdown 加粗和表情符号。补充说明用括号，并列与分支写成独立句子，顺序与对应关系用文字表达。
 - 单位用国标：带单位的数值用 GB 3100～3102 的法定计量单位。写单位符号时，数值与符号之间留一个空格（`200 ms`、`5 min`、`64 MB`），不写 `200MS`、`64MB` 这类变体。中文行文里用汉字单位名称（30 秒、5 分钟）同样合规。
-- 文档骨架看 `docs/templates/doc.md`，ADR 骨架看 `docs/templates/adr.md`。按骨架回改已有文档时只统一结构与节名，不补内容。
+- 文档骨架看 `docs/templates/doc.md`，ADR 骨架看 `docs/templates/adr.md`。发布说明按 `docs/releases/README.md` 写，骨架看 `docs/templates/release-notes.md`，源文件放在 `docs/releases/<标签>.md`。按骨架回改已有文档时只统一结构与节名，不补内容。
 
 ## 编码准则
 
@@ -44,4 +44,4 @@
 - `mt-core` 的树形结构是冻结契约：其它 crate 只读它，不改它。确需扩展时先改契约再加功能。字符到原子类的分类按格式约定放在 `mt_core::faces`：MTEF 读写与预览用 MathType 约定，`mt-mathml` 与 `mt-omml` 用标记语言约定，这四侧直接调用，不各抄一份字符表。Symbol 面判定同样在这里，供 MTEF 读写与预览共用。字面的取值同样在这里定义：公式流里以 typeface 或显式字体定义命名的字面在 `mt_core::Font` 里各占一个变体（含 Fences、Euclid、Euclid Symbol、Euclid Extra），新增这样的字面先在这个枚举里定名，再到各 crate 接线。汉字面按字符判定另行处理。输入侧（LaTeX 源码解析与编辑器键入）有自己的约定，另行处理。
 - 每个 crate 自带测试，验证命令为 `cargo test -p <crate>`。
 - 新增第三方依赖需要在提交说明里给出理由。
-- 提交标题用逗号、冒号或空格分隔语义，不用破折号（`——`/`—`/`--`）。提交信息按 `docs/templates/commit.md` 写，AI 生成的提交在标题最前面加 `[AI Generated]`，不写署名 trailer。
+- 提交标题用逗号、冒号或空格分隔语义，不用破折号（`——`/`—`/`--`）。提交信息按 `docs/templates/commit.md` 写。AI 标记只加在 issue 与 PR 的标题上，提交标题一律不加，也不写署名 trailer。
