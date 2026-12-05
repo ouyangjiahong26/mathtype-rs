@@ -125,6 +125,7 @@ MATHTYPE_RS_FONT_DIR="/path/to/MathType/Fonts/TrueType" tools/fetch-fonts.sh
 
 - **Linux 上双击公式进不了编辑器。** Linux 没有 COM 与类注册机制，宿主对第三方对象的双击既不激活也不报错。Linux 上的入口是工具栏的“编辑公式”按钮，实测见 [docs/wps-activation-report.md](docs/wps-activation-report.md)。
 - **写回时文档会短暂关闭重开。** Linux 上加载项让转换桥直接改磁盘上的副本，不调用宿主的保存，这样宿主不会重写整篇文档。代价是每次保存时文档关闭再打开。
+- **插入前要求文档已保存。** 插入公式、编号复位段、交叉引用与修改断点都会关闭文档再写回，未保存的修改只存在于 WPS 内存里。加载项遇到未保存修改时提示先保存，不提供丢弃修改的选项。插入过程中在 WPS 里继续编辑同样会中止插入并保留公式。
 - **图形编辑器需要桌面环境与 OpenGL。** Linux 上走 Wayland 或 X11。
 - **Rust 1.85 及以上**，edition 2024。
 

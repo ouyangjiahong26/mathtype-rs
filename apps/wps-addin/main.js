@@ -475,6 +475,19 @@ function abandonedInsertionMessage(reason, latex) {
 }
 
 // Insert one equation object in the requested form.
+// The bridge rewrites the file on disk, so an insert closes the document first and
+// unsaved edits would be lost. Never offer to drop them: require a save and stop.
+// A document opened in compatibility mode also reports itself unsaved.
+function requireSavedDocument(doc, action) {
+  var saved = true;
+  try { saved = doc.Saved !== false; } catch (e) { saved = true; }
+  if (saved) return true;
+  alert('文档有未保存的修改（兼容模式打开也会这样标记）。\n' +
+        action + '前请先保存文档（Ctrl+S）。\n' +
+        '如果保存后仍被标记为未保存，请另存为 Word 文档（.docx）后重试。');
+  return false;
+}
+
 function insertEquationObject(form) {
   if (inserting) return;
   if (activating) { alert('公式正在编辑器中编辑，请保存或取消后再插入。'); return; }
@@ -484,29 +497,19 @@ function insertEquationObject(form) {
     alert('请先保存文档，再插入公式。');
     return;
   }
-  // The bridge edits the file on disk; unsaved WPS-side edits would be discarded.
-  var unsaved = true;
-  try { unsaved = doc.Saved === false; } catch (e0) { unsaved = false; }
-  if (unsaved) {
-    var go = false;
-    try { go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n插入公式将以磁盘上的版本为准并重新打开，未保存的修改会丢弃。会话结束时若仍未保存，插入点按会话开始时的位置计算。继续吗？'); } catch (e1) { go = true; }
-    if (!go) return;
-  }
-  // The paragraph is fixed before the editor opens. If the session leaves unsaved
-  // edits that the user agrees to discard, the file on disk is the one from this
-  // point, and the caret's later position has no paragraph number in that file.
-  var paraAtStart = caretParagraphIndex(app);
-  if (!paraAtStart) {
+  // The bridge edits the file on disk and the insert closes the document first, so
+  // unsaved text cannot survive. Require a save instead of offering to drop it.
+  if (!requireSavedDocument(doc, '插入公式')) return;
+  // The caret must name a paragraph before the editor opens; it is read again after
+  // the session, when the file on disk and the caret agree.
+  if (!caretParagraphIndex(app)) {
     alert('无法定位插入点，请将光标放在正文段落中再试。');
     return;
   }
   // The editor runs in its own process while the WPS window stays editable. Record
-  // which document this command started on and whether it was already unsaved, so
-  // the return path can tell new edits from the state confirmed above.
+  // which document this command started on, so the return path refuses another one.
   var session = {
-    fullPath: doc.FullName,
-    dirtyAtStart: unsaved,
-    paraAtStart: paraAtStart
+    fullPath: doc.FullName
   };
   inserting = true;
   bridgeCompose(function (err, latex) {
@@ -520,35 +523,22 @@ function insertEquationObject(form) {
       alert(abandonedInsertionMessage('文档已切换，公式未插入。请回到原文档后重试。', latex));
       return;
     }
-    // Text typed during the session and not saved would be discarded by the close.
-    // Edits already saved to disk are not lost: the bridge rewrites the file it finds.
+    // Text typed during the session and not saved would be lost when the document is
+    // closed for the write. Keep it and ask for a save instead of discarding it.
     var unsavedNow = false;
     try { unsavedNow = current.Saved === false; } catch (e2) { unsavedNow = false; }
-    var para = 0;
     if (unsavedNow) {
-      if (!session.dirtyAtStart) {
-        var discard = false;
-        try {
-          discard = wps.confirm('文档在编辑公式期间有未保存的修改。\n继续插入会关闭文档且不保存，这些修改会丢弃，插入点按会话开始时的位置计算。继续吗？');
-        } catch (e3) { discard = true; }
-        if (!discard) {
-          inserting = false;
-          alert(abandonedInsertionMessage('公式未插入，文档里的未保存修改保持不变。', latex));
-          return;
-        }
-      }
-      // The file on disk lacks these unsaved edits, so the caret counts paragraphs
-      // the bridge cannot see. Use the paragraph captured before the editor opened.
-      para = session.paraAtStart;
-    } else {
-      // Everything in memory is on disk, so the caret still names the paragraph the
-      // bridge will see.
-      para = caretParagraphIndex(app);
-      if (!para) {
-        inserting = false;
-        alert(abandonedInsertionMessage('无法定位插入点，请将光标放在正文段落中再试。', latex));
-        return;
-      }
+      inserting = false;
+      alert(abandonedInsertionMessage('公式未插入：文档在编辑公式期间有未保存的修改。请先保存文档，再重新插入。', latex));
+      return;
+    }
+    // Everything in memory is on disk, so the caret still names the paragraph the
+    // bridge will see.
+    var para = caretParagraphIndex(app);
+    if (!para) {
+      inserting = false;
+      alert(abandonedInsertionMessage('无法定位插入点，请将光标放在正文段落中再试。', latex));
+      return;
     }
     var fullPath = session.fullPath;
     // The bridge replaces the file on disk. WPS keeps an open document locked on
@@ -639,14 +629,7 @@ function insertBreak(kind) {
     alert('请先保存文档，再插入编号复位段。');
     return;
   }
-  // The bridge edits the file on disk; unsaved WPS-side edits would be discarded.
-  var unsaved = true;
-  try { unsaved = doc.Saved === false; } catch (e0) { unsaved = false; }
-  if (unsaved) {
-    var go = false;
-    try { go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n插入复位段将以磁盘上的版本为准并重新打开，未保存的修改会丢弃。继续吗？'); } catch (e1) { go = true; }
-    if (!go) return;
-  }
+  if (!requireSavedDocument(doc, '插入编号复位段')) return;
   // The caret's paragraph number, as the host counts paragraphs; the bridge places the
   // break after that paragraph. Nothing is typed or saved in WPS, so WPS's writer never
   // touches the document.
@@ -712,6 +695,7 @@ function modifyBreak() {
     alert('请先保存文档，再修改章节断点。');
     return;
   }
+  if (!requireSavedDocument(doc, '修改章节断点')) return;
   // An unrecognised answer must not fall back to a chapter change: the user typed
   // something else, so the command stops and says what it accepts.
   var operation = null;
@@ -755,14 +739,6 @@ function modifyBreak() {
       return;
     }
     query = operation + '=' + value;
-  }
-  // The bridge edits the file on disk; unsaved WPS-side edits would be discarded.
-  var unsaved = true;
-  try { unsaved = doc.Saved === false; } catch (e0) { unsaved = false; }
-  if (unsaved) {
-    var go = false;
-    try { go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n修改断点将以磁盘上的版本为准并重新打开，未保存的修改会丢弃。继续吗？'); } catch (e1) { go = true; }
-    if (!go) return;
   }
   var para = caretParagraphIndex(app);
   if (!para) {
@@ -838,6 +814,7 @@ function OnCrossReference(control) {
     alert('请先保存文档，再执行“交叉引用”。');
     return;
   }
+  if (!requireSavedDocument(doc, '插入交叉引用')) return;
   var target = 'latest';
   try {
     var asked = window.prompt('引用第几个编号公式？（数字，或 latest 表示最近一个）', 'latest');
@@ -845,17 +822,6 @@ function OnCrossReference(control) {
     asked = (asked || '').replace(/\s/g, '');
     if (/^\d+$/.test(asked) || asked.toLowerCase() === 'latest') target = asked;
   } catch (e) { /* keep the default */ }
-  // The bridge edits the file on disk; unsaved WPS-side edits would be discarded.
-  var unsaved = true;
-  try { unsaved = doc.Saved === false; } catch (e0) { unsaved = false; }
-  if (unsaved) {
-    var go = false;
-    try {
-      go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n' +
-        '插入交叉引用将以磁盘上的版本为准并重新打开，未保存的修改会丢弃。继续吗？');
-    } catch (e1) { go = true; }
-    if (!go) return;
-  }
   var para = caretParagraphIndex(app);
   if (!para) {
     alert('无法定位插入点，请将光标放在正文段落中再试。');
@@ -1054,10 +1020,10 @@ function activateEquationObject(app, index) {
   }
   // Never call doc.Save() here: WPS's own writer re-serialises the whole document
   // (and that is what scrambles MathType documents). Unsaved text cannot survive the
-  // first write-back, so it is confirmed once here, the way the insert path does;
-  // compatibility mode reports an unmodified document as unsaved too, so this prompt
-  // can appear there as well. Later write-backs only ask about edits made during the
-  // session.
+  // first write-back, so it is confirmed once here. The insert path instead requires
+  // a save before it starts. Compatibility mode reports an unmodified document as
+  // unsaved too, so this prompt can appear there as well. Later write-backs only ask
+  // about edits made during the session.
   var unsaved = false;
   try { unsaved = doc.Saved === false; } catch (e0) { unsaved = false; }
   if (unsaved) {
