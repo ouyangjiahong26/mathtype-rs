@@ -761,6 +761,13 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_new_equation_path_is_an_error() {
+        let directory = std::env::temp_dir();
+        let error = new_equation_preset(&directory).expect_err("a directory is not a preset file");
+        assert!(error.contains("cannot read"), "{error}");
+    }
+
+    #[test]
     fn the_builtins_keep_their_atomic_spacing_and_spatial_scale() {
         let presets = builtins();
         assert_eq!(presets[0].spaces, Spacing::default(), "默认用出厂表");

@@ -19,11 +19,12 @@ pub enum SelectionKind {
 
 /// Classify the selection from the host's own numbers.
 ///
-/// Only the main text story and a single range are accepted. Header, footer, footnote, text box
-/// and annotation selections live in other stories, whose bookmarks would not be in
-/// `word/document.xml`; a multi-area selection would make the bookmark cover the gaps between
-/// its areas. A table column selection is refused later, when the saved bookmark carries
-/// `w:colFirst` or `w:colLast`.
+/// The numbers are Word's: `wdMainTextStory` is 1, and the selection types are `wdSelectionIP`
+/// 1, `wdSelectionNormal` 2 and `wdSelectionInlineShape` 3. Only the main text story and a
+/// single range are accepted. Header, footer, footnote, text box and annotation selections live
+/// in other stories, whose bookmarks would not be in `word/document.xml`; a multi-area selection
+/// would make the bookmark cover the gaps between its areas. A table column selection is refused
+/// later, when the saved bookmark carries `w:colFirst` or `w:colLast`.
 pub fn classify_selection(
     story_type: i32,
     selection_type: i32,
