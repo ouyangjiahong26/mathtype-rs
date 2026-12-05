@@ -91,7 +91,7 @@ Remove-Item .\test-signing.pfx, .\test-signing.cer -ErrorAction SilentlyContinue
 powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-install-script.ps1
 ```
 
-冒烟需要网络与一个已发布的 Release。开发机上已经装有 mathtype-rs 时直接跳过，不替换开发者自己的安装。GitHub 运行器上出现已安装的 mathtype-rs 说明前序步骤没有清理，冒烟直接失败。
+冒烟需要网络与一个已发布的 Release。机器上已经装有 mathtype-rs 时冒烟默认失败，错误信息列出找到的卸载条目或安装目录。冒烟不替换已有的安装，运行器上出现安装说明前序步骤没有清理。开发机上要跳过时加 `-SkipIfInstalled`。
 
 冒烟读的是仓库里的脚本文本，内容与 `irm` 取回的发布副本相同，参数经脚本块形式传入。不带参数的 `irm ... | iex` 把参数变量绑定在调用方的作用域里，这条路径不在冒烟范围内，区别写在脚本开头的注释里。运行器不模拟浏览器的下载标记，一行命令安装能否避开 SmartScreen 只能在真实 Windows 上确认，记录项在 `docs/releases/RELEASE_CHECKLIST.md` 里。
 
