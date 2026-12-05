@@ -50,6 +50,10 @@ fn create_staging_directory(path: &Path) -> Result<(), String> {
 /// The directories and files a bridge session may touch.
 pub(crate) struct PathPolicy {
     roots: Vec<PathBuf>,
+    /// The staging directory as published in the discovery file. It stays uncanonicalised so a
+    /// caller can save into it with the ordinary path syntax: on Windows, canonicalising adds
+    /// the `\\?\` extended-length prefix, which some document hosts refuse in SaveAs.
+    staging_public: PathBuf,
     registered: Mutex<Vec<PathBuf>>,
 }
 
@@ -62,19 +66,17 @@ impl PathPolicy {
         })?;
         let staging = data.join(STAGING_DIRECTORY);
         create_staging_directory(&staging)?;
-        let staging = std::fs::canonicalize(&staging).unwrap_or(staging);
         Ok(PathPolicy::new(home_directory(), staging))
     }
 
     /// The staging directory this policy allows, for the discovery file.
     pub(crate) fn staging(&self) -> &Path {
-        self.roots
-            .last()
-            .expect("the staging root is always present")
+        &self.staging_public
     }
 
-    /// A policy with explicit roots. The staging directory and the home directory are
-    /// canonicalised when they exist.
+    /// A policy with explicit roots. The home directory and the staging directory are
+    /// canonicalised when they exist; the staging path kept for the discovery file is the one
+    /// the caller passed in.
     pub(crate) fn new(home: Option<PathBuf>, staging: PathBuf) -> PathPolicy {
         let mut roots = Vec::new();
         if let Some(home) = home
@@ -83,10 +85,12 @@ impl PathPolicy {
         {
             roots.push(home);
         }
+        let staging_public = staging.clone();
         let staging = std::fs::canonicalize(&staging).unwrap_or(staging);
         roots.push(staging);
         PathPolicy {
             roots,
+            staging_public,
             registered: Mutex::new(Vec::new()),
         }
     }
@@ -215,6 +219,23 @@ mod tests {
 
     fn policy(staging: &Path) -> PathPolicy {
         PathPolicy::new(None, staging.to_path_buf())
+    }
+
+    #[test]
+    fn the_discovery_staging_path_stays_as_the_caller_gave_it() {
+        let directory =
+            std::env::temp_dir().join(format!("mathtype-rs-policy-public-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("the staging directory");
+        let policy = PathPolicy::new(None, directory.clone());
+        assert_eq!(policy.staging(), directory.as_path());
+        #[cfg(windows)]
+        assert!(
+            !policy.staging().to_string_lossy().starts_with(r"\\?\"),
+            "{}",
+            policy.staging().display()
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
