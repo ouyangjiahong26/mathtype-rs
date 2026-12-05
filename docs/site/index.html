@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mathtype-rs：让 Word、WPS、LibreOffice 文档里的公式可编辑</title>
-<meta name="description" content="mathtype-rs 把 Word、WPS、LibreOffice 文档里的 MathType 公式变成可编辑对象，也能把 LaTeX 源码转成带编号与交叉引用的 docx。Windows x64 与 Linux amd64 有发布包。">
+<meta name="description" content="mathtype-rs 把 Word、WPS、LibreOffice 文档里的 MathType 公式变成可编辑对象，也能把 LaTeX 源码转成带编号与交叉引用的 docx。Windows 与 Linux 的 x64 与 ARM64 有发布包。">
 <link rel="canonical" href="https://ouyangjiahong26.github.io/mathtype-rs/">
 <meta property="og:title" content="mathtype-rs：让文档里的公式可编辑">
 <meta property="og:description" content="桌面编辑器与 Word、WPS、LibreOffice 加载项共用一套公式树，命令行把 LaTeX 转成带编号与交叉引用的 docx。">
@@ -25,7 +25,7 @@
   "@type": "SoftwareApplication",
   "name": "mathtype-rs",
   "applicationCategory": "ProductivityApplication",
-  "operatingSystem": "Windows x64, Linux amd64",
+  "operatingSystem": "Windows x64, Windows ARM64, Linux amd64, Linux arm64",
   "offers": {
     "@type": "Offer",
     "price": "0",
@@ -71,10 +71,10 @@
         <p class="eyebrow">mathtype-rs</p>
         <h1 id="hero-title">Linux 版 WPS 文字里，双击 MathType 公式没有反应。</h1>
         <p class="lede">装上 mathtype-rs，在文档工具栏点“编辑公式”，公式在桌面编辑器里打开。改完按 Ctrl+S 写回原位，编号与正文交叉引用不动。</p>
-        <p class="scope">入口分三类：桌面编辑器，Word、WPS、LibreOffice 三个加载项，命令行。Windows x64 与 Linux amd64 有发布包，macOS 没有发布包。</p>
+        <p class="scope">入口分三类：桌面编辑器，Word、WPS、LibreOffice 三个加载项，命令行。Windows 与 Linux 的 x64 与 ARM64 有发布包，macOS 没有发布包。</p>
         <div class="actions">
-          <a class="button" href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">下载 Windows x64 版</a>
-          <a class="button" href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">下载 Linux amd64 版</a>
+          <a class="button" href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">下载 Windows 版</a>
+          <a class="button" href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">下载 Linux 版</a>
           <a class="button secondary" href="tutorial/latex-to-docx/">读 LaTeX 到 docx 教程</a>
           <a class="button ghost" href="#roundtrip">看四步写回</a>
         </div>
@@ -416,35 +416,36 @@ unzip -p 论文.docx word/document.xml | grep -o 'SEQ MTEqn' | wc -l</code></pre
       </div>
       <div class="install-grid">
         <div class="install-card">
-          <h3>Windows x64</h3>
+          <h3>Windows x64 与 ARM64</h3>
           <p>安装包启动时选择完整模式或精简模式。完整模式提权装到 Program Files，注册机器级 OLE 对象服务器，Word 可插入与双击编辑内嵌公式。精简模式按用户安装，不需要管理员权限，不注册 OLE，Word 内嵌公式不可用。</p>
           <div class="code-block">
             <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>复制</button></div>
-            <pre><code>.\mathtype-rs-&lt;版本&gt;-windows-x64-setup.exe /ALLUSERS /SILENT</code></pre>
+            <pre><code>.\mathtype-rs-&lt;版本&gt;-windows-&lt;架构&gt;-setup.exe /ALLUSERS /SILENT</code></pre>
             <p class="copy-status" role="status" aria-live="polite"></p>
           </div>
           <p>免安装包解压后在管理员 PowerShell 里运行 install.ps1 -Scope Machine，去掉参数为精简模式。</p>
           <div class="code-block">
             <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>复制</button></div>
-            <pre><code>Expand-Archive mathtype-rs-&lt;版本&gt;-windows-x64.zip -DestinationPath $env:LOCALAPPDATA\Programs\mathtype-rs
+            <pre><code>Expand-Archive mathtype-rs-&lt;版本&gt;-windows-&lt;架构&gt;.zip -DestinationPath $env:LOCALAPPDATA\Programs\mathtype-rs
 powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\Programs\mathtype-rs\install.ps1 -Scope Machine</code></pre>
             <p class="copy-status" role="status" aria-live="polite"></p>
           </div>
           <p>Windows 安装包在配置签名证书的发布里做 Authenticode 签名，以发布说明为准。未签名版本遇到 SmartScreen 提示时选“更多信息”，再选“仍要运行”。从“应用和功能”卸载，免安装包用 install.ps1 -Uninstall -Scope Machine 卸载，精简模式去掉 -Scope Machine。</p>
+          <p>ARM64 包要求 Windows 11 ARM64 且支持 x64 模拟。包里的编辑器与转换桥是原生 ARM64，Word 加载项与 OLE 对象服务器是 x64，由 ARM64EC 的 Office 与 WPS 加载或通过进程外 COM 调用。下载文件名把 x64 换成 arm64。</p>
         </div>
         <div class="install-card">
-          <h3>Linux amd64</h3>
+          <h3>Linux amd64 与 arm64</h3>
           <p>deb 安装编辑器、WPS 加载项文件、LibreOffice 扩展与转换桥用户单元。包在 Debian 12 上构建，需要 glibc 2.35 或更高。</p>
           <div class="code-block">
             <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>复制</button></div>
-            <pre><code>sudo apt install ./mathtype-rs_&lt;版本&gt;_amd64.deb
+            <pre><code>sudo apt install ./mathtype-rs_&lt;版本&gt;_&lt;架构&gt;.deb
 mathtype-rs-install-addons</code></pre>
             <p class="copy-status" role="status" aria-live="polite"></p>
           </div>
           <p>tar.gz 免安装。解压后把可执行文件放进 PATH 内的目录，再用 --binary 交给 WPS 安装脚本，LibreOffice 扩展用 unopkg 注册。</p>
           <div class="code-block">
             <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>复制</button></div>
-            <pre><code>tar -xzf mathtype-rs-&lt;版本&gt;-linux-amd64.tar.gz
+            <pre><code>tar -xzf mathtype-rs-&lt;版本&gt;-linux-&lt;架构&gt;.tar.gz
 mkdir -p ~/.local/bin
 mv mathtype-rs ~/.local/bin/
 apps/wps-addin/install-linux.sh --binary "$HOME/.local/bin/mathtype-rs"
@@ -463,13 +464,13 @@ mathtype-rs --version</code></pre>
             <tr><th scope="col">操作系统</th><th scope="col">宿主</th><th scope="col">能否</th><th scope="col">输入与产物</th><th scope="col">GUI 依赖</th><th scope="col">入口</th></tr>
           </thead>
           <tbody>
-            <tr><td>Windows x64</td><td>Word</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面编辑器需要图形环境</td><td>Word 加载项，双击对象</td></tr>
-            <tr><td>Windows x64</td><td>WPS</td><td>能</td><td>docx 里的 MathType 对象</td><td>同上</td><td>WPS 加载项</td></tr>
-            <tr><td>Windows x64</td><td>LibreOffice</td><td>能</td><td>docx 里的 MathType 对象</td><td>同上</td><td>LibreOffice 扩展</td></tr>
-            <tr><td>Windows x64</td><td>命令行</td><td>能</td><td>tex 到 docx，单条公式转换</td><td>无</td><td>终端</td></tr>
-            <tr><td>Linux amd64</td><td>WPS</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面环境与 OpenGL</td><td>WPS 加载项，工具栏“编辑公式”</td></tr>
-            <tr><td>Linux amd64</td><td>LibreOffice</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面环境与 OpenGL</td><td>LibreOffice 扩展</td></tr>
-            <tr><td>Linux amd64</td><td>命令行</td><td>能</td><td>tex 到 docx，单条公式转换</td><td>无</td><td>终端</td></tr>
+            <tr><td>Windows x64 与 ARM64</td><td>Word</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面编辑器需要图形环境</td><td>Word 加载项，双击对象</td></tr>
+            <tr><td>Windows x64 与 ARM64</td><td>WPS</td><td>能</td><td>docx 里的 MathType 对象</td><td>同上</td><td>WPS 加载项</td></tr>
+            <tr><td>Windows x64 与 ARM64</td><td>LibreOffice</td><td>能</td><td>docx 里的 MathType 对象</td><td>同上</td><td>LibreOffice 扩展</td></tr>
+            <tr><td>Windows x64 与 ARM64</td><td>命令行</td><td>能</td><td>tex 到 docx，单条公式转换</td><td>无</td><td>终端</td></tr>
+            <tr><td>Linux amd64 与 arm64</td><td>WPS</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面环境与 OpenGL</td><td>WPS 加载项，工具栏“编辑公式”</td></tr>
+            <tr><td>Linux amd64 与 arm64</td><td>LibreOffice</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面环境与 OpenGL</td><td>LibreOffice 扩展</td></tr>
+            <tr><td>Linux amd64 与 arm64</td><td>命令行</td><td>能</td><td>tex 到 docx，单条公式转换</td><td>无</td><td>终端</td></tr>
             <tr><td>macOS</td><td>无发布包</td><td>不能</td><td>不适用</td><td>不适用</td><td>没有发布包</td></tr>
           </tbody>
         </table>

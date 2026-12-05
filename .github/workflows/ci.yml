@@ -1,8 +1,9 @@
 # GitHub Actions：格式检查、代码静态分析、测试、跨平台打包、标签发布。
 #
 # Linux 检查作业运行在 ubuntu-24.04，Windows 作业运行在 windows-latest。
+# 发布打包另在 ubuntu-24.04-arm 与 windows-11-arm 上原生生成 arm64 产物。
 # 测试所需的 LibreOffice 组件通过本地复合动作安装并复用共享 APT 包缓存。
-# 各编译作业按平台共享 Cargo 注册表缓存、第三方依赖编译缓存，构建前清理工作区自身包产物以防链接旧 rlib。
+# 各编译作业按平台与架构共享 Cargo 注册表缓存、第三方依赖编译缓存，构建前清理工作区自身包产物以防链接旧 rlib。
 # Linux 发布包在 Debian 12 容器内编译，产物 glibc 下限为 2.35，退出时将挂载目录属主归还宿主用户。
 
 name: CI
@@ -286,7 +287,83 @@ jobs:
       - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
-          name: linux
+          name: linux-amd64
+          path: |
+            release-out/*.tar.gz
+            release-out/*.deb
+          if-no-files-found: error
+          overwrite: true
+
+  build-linux-arm64:
+    name: build-linux-arm64
+    needs: [validate-release]
+    if: >-
+      !cancelled() &&
+      (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped')
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/require-bot-approval
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pr_number: ${{ github.event.inputs.pr_number }}
+          head_sha: ${{ github.event.inputs.head_sha }}
+      - id: cargo-cache
+        uses: ./.github/actions/cargo-cache
+        with:
+          target-key: debian-12-bookworm-arm64-${{ env.RUST_TOOLCHAIN }}-release
+          restore-prefixes: |
+            cargo-target-debian-12-bookworm-arm64-${{ env.RUST_TOOLCHAIN }}-release-
+          clean-on-restore: "false"
+      # 五个 Euclid 字母面保存在私有仓库，用只读部署密钥检出。拉取请求没有密钥时
+      # 按无内嵌字体构建，标签发布缺少密钥或字体直接失败。
+      - name: 准备内嵌字体
+        if: vars.EMBED_EUCLID_FONTS != 'false'
+        uses: ./.github/actions/prepare-fonts
+        with:
+          required: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          deploy-key: ${{ secrets.MATHTYPE_FONTS_DEPLOY_KEY }}
+      - name: 在 Debian 12 容器里构建
+        env:
+          TARGET_CACHE_HIT: ${{ steps.cargo-cache.outputs.target-cache-hit }}
+        run: |
+          mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git" target
+          container_script="$(cat <<'EOF'
+          set -euo pipefail
+          cleanup_owner() {
+            chown -R "$HOST_UID:$HOST_GID" /work /usr/local/cargo/registry /usr/local/cargo/git
+          }
+          trap cleanup_owner EXIT
+          if ! command -v objdump >/dev/null 2>&1 || \
+             ! command -v dpkg-shlibdeps >/dev/null 2>&1 || \
+             ! command -v python3 >/dev/null 2>&1; then
+            apt-get update
+            apt-get install -y --no-install-recommends binutils dpkg-dev python3
+          fi
+          bash ci/clean-workspace-target.sh
+          bash ci/release/package-linux.sh
+          if [ "${TARGET_CACHE_HIT:-}" != "true" ]; then
+            bash ci/clean-workspace-target.sh
+          fi
+          EOF
+          )"
+          docker run --rm \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -e TARGET_CACHE_HIT="$TARGET_CACHE_HIT" \
+            -e CARGO_TERM_COLOR=always \
+            -v "$PWD:/work" \
+            -v "$HOME/.cargo/registry:/usr/local/cargo/registry" \
+            -v "$HOME/.cargo/git:/usr/local/cargo/git" \
+            -w /work \
+            "rust:${RUST_TOOLCHAIN}-bookworm" \
+            bash -c "$container_script"
+      - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-arm64
           path: |
             release-out/*.tar.gz
             release-out/*.deb
@@ -349,7 +426,7 @@ jobs:
       - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
-          name: windows
+          name: windows-x64
           path: |
             release-out/*.zip
             release-out/*-setup.exe
@@ -359,14 +436,92 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: windows-signatures
+          name: windows-x64-signatures
+          path: ${{ runner.temp }}/mathtype-rs-signatures
+          if-no-files-found: warn
+          overwrite: true
+
+  build-windows-arm64:
+    name: build-windows-arm64
+    needs: [validate-release]
+    if: >-
+      !cancelled() &&
+      (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped')
+    runs-on: windows-11-arm
+    env:
+      # 该作业在同一个 target 目录里构建 ARM64 与 x64，缓存恢复后两个三元组都要清理。
+      MATHTYPE_RS_CLEAN_TARGETS: aarch64-pc-windows-msvc,x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/require-bot-approval
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pr_number: ${{ github.event.inputs.pr_number }}
+          head_sha: ${{ github.event.inputs.head_sha }}
+      # 宿主编译为 ARM64，Word 加载项与 OLE 对象服务器交叉编译为 x64。
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+          targets: aarch64-pc-windows-msvc, x86_64-pc-windows-msvc
+      - id: cargo-cache
+        uses: ./.github/actions/cargo-cache
+        with:
+          target-key: windows-arm-${{ env.RUST_TOOLCHAIN }}-release-crt-static
+          restore-prefixes: |
+            cargo-target-windows-arm-${{ env.RUST_TOOLCHAIN }}-release-crt-static-
+      # 五个 Euclid 字母面保存在私有仓库，用只读部署密钥检出。拉取请求没有密钥时
+      # 按无内嵌字体构建，标签发布缺少密钥或字体直接失败。
+      - name: 准备内嵌字体
+        if: vars.EMBED_EUCLID_FONTS != 'false'
+        uses: ./.github/actions/prepare-fonts
+        with:
+          required: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          deploy-key: ${{ secrets.MATHTYPE_FONTS_DEPLOY_KEY }}
+      - name: 安装 Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+      - name: 检查 ARM64 加载项与对象服务器
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/check-windows.ps1
+      # 签名密钥只传给标签构建，有密钥就签名，没有就跳过。仓库变量
+      # SIGN_WINDOWS=required 时，标签构建缺密钥会让脚本在创建 release-out 前失败。
+      - name: 打包并签名
+        env:
+          MATHTYPE_RS_SIGN_PFX_B64: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MATHTYPE_RS_SIGN_PFX_B64 || '' }}
+          MATHTYPE_RS_SIGN_PFX_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MATHTYPE_RS_SIGN_PFX_PASSWORD || '' }}
+          MATHTYPE_RS_REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGN_WINDOWS == 'required' && 'true' || 'false' }}
+          MATHTYPE_RS_SIGN_TIMESTAMP_URL: ${{ vars.MATHTYPE_RS_SIGN_TIMESTAMP_URL }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/release/package-windows.ps1 -Architecture arm64
+      - name: 保存缓存前清理工作区包产物
+        if: steps.cargo-cache.outputs.target-cache-hit != 'true'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/clean-workspace-target.ps1
+      - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-arm64
+          path: |
+            release-out/*.zip
+            release-out/*-setup.exe
+          if-no-files-found: error
+          overwrite: true
+      - name: 上传签名报告
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-arm64-signatures
           path: ${{ runner.temp }}/mathtype-rs-signatures
           if-no-files-found: warn
           overwrite: true
 
   # workflow_dispatch 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查。
-  # 该作业按八个作业的结果写同名提交状态，规则集按提交状态判定。
-  # semver 的提交状态暂不列入规则集，线上仍只要求七个检查。
+  # 该作业按十个作业的结果写同名提交状态，规则集按提交状态判定。
+  # semver 的提交状态暂不列入规则集，规则集要求其余九个检查，线上规则集在改动合入后同步。
   report-checks:
     name: report-checks
     if: always() && github.event_name == 'workflow_dispatch'
@@ -378,12 +533,14 @@ jobs:
       - check-windows
       - semver
       - build-linux
+      - build-linux-arm64
       - build-windows
+      - build-windows-arm64
     runs-on: ubuntu-24.04
     permissions:
       statuses: write
     steps:
-      - name: 写八个作业的提交状态
+      - name: 写十个作业的提交状态
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.sha }}
@@ -403,10 +560,12 @@ jobs:
           post check-windows "${{ needs['check-windows'].result }}"
           post semver "${{ needs.semver.result }}"
           post build-linux "${{ needs['build-linux'].result }}"
+          post build-linux-arm64 "${{ needs['build-linux-arm64'].result }}"
           post build-windows "${{ needs['build-windows'].result }}"
+          post build-windows-arm64 "${{ needs['build-windows-arm64'].result }}"
 
-  # 标签发布在人工核对同一次运行的 Windows 宿主冒烟证据后批准。仓库设置给该环境配置
-  # 必需审批人，未批准时本作业不会创建或更新 GitHub Release。
+  # 标签发布在人工核对同一次运行的 Windows x64 与 ARM64 宿主冒烟证据后批准。
+  # 仓库设置给该环境配置必需审批人，未批准时本作业不会创建或更新 GitHub Release。
   release:
     name: release
     if: startsWith(github.ref, 'refs/tags/v')
@@ -419,7 +578,9 @@ jobs:
       - test-addin-python
       - check-windows
       - build-linux
+      - build-linux-arm64
       - build-windows
+      - build-windows-arm64
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -429,15 +590,23 @@ jobs:
           fetch-depth: 0
       - name: 清理发布输出目录
         run: rm -rf release-out
-      # 只下载两个平台的产物。签名报告是单独构件，留在工作流附件里，不进入
-      # release-out，publish.sh 的产物集合仍只有四个发布文件。
+      # 只下载两个平台各两种架构的产物。签名报告是单独构件，留在工作流附件里，
+      # 不进入 release-out，publish.sh 的产物集合仍只有八个发布文件。
       - uses: actions/download-artifact@v8
         with:
-          name: linux
+          name: linux-amd64
           path: release-out
       - uses: actions/download-artifact@v8
         with:
-          name: windows
+          name: linux-arm64
+          path: release-out
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64
+          path: release-out
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-arm64
           path: release-out
       - run: bash ci/release/publish.sh
         env:

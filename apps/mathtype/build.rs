@@ -48,12 +48,14 @@ fn main() {
     println!("cargo:rustc-link-arg={}", out.join("icon.res").display());
 }
 
-/// `rc.exe` under the Windows Kit for the host architecture, newest version first.
+/// `rc.exe` under the Windows Kit for the target architecture, newest version first.
+/// An ARM64 Windows host can run the x64 compiler under emulation, so the ARM64
+/// target falls back to it when the SDK ships no ARM64 resource compiler.
 fn find_rc() -> Option<PathBuf> {
-    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
-        Ok("aarch64") => "arm64",
-        Ok("x86") => "x86",
-        _ => "x64",
+    let archs: &[&str] = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => &["arm64", "x64"],
+        Ok("x86") => &["x86", "x64"],
+        _ => &["x64"],
     };
     let roots = [
         env::var_os("ProgramFiles(x86)").map(PathBuf::from),
@@ -75,12 +77,11 @@ fn find_rc() -> Option<PathBuf> {
             .filter(|p| p.is_dir())
             .collect();
         versions.sort();
-        candidates.extend(
-            versions
-                .into_iter()
-                .rev()
-                .map(|v| v.join(arch).join("rc.exe")),
-        );
+        for version in versions.into_iter().rev() {
+            for arch in archs {
+                candidates.push(version.join(arch).join("rc.exe"));
+            }
+        }
     }
     candidates.into_iter().find(|p| p.is_file())
 }

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # 校验 Windows 宿主冒烟证据目录。manifest.json 的必填字段、六个阶段、阶段日志与截图的
 # SHA256、安装包与 zip 的 SHA256 都要核对，只有 overall 为 PASS 且全部检查成立时通过。
+# 证据按架构区分，清单里的机器架构与产物文件名必须同 --arch 一致。
 #
 # 用法：
-#   bash ci/release/check-smoke-evidence.sh --evidence <证据目录> --release-out <产物目录>
+#   bash ci/release/check-smoke-evidence.sh --arch x64|arm64 --evidence <证据目录> --release-out <产物目录>
 #   bash ci/release/check-smoke-evidence.sh --self-test
 #
 # --release-out 里的安装包与 zip 必须与清单里的文件名、SHA256 一致，用来证明冒烟用的是
@@ -13,18 +14,24 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 用法：
-  bash ci/release/check-smoke-evidence.sh --evidence <证据目录> --release-out <产物目录>
+  bash ci/release/check-smoke-evidence.sh --arch x64|arm64 --evidence <证据目录> --release-out <产物目录>
   bash ci/release/check-smoke-evidence.sh --self-test
   bash ci/release/check-smoke-evidence.sh -h|--help
 EOF
 }
 
 MODE=validate
+ARCH=x64
 EVIDENCE=""
 RELEASE_OUT=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --arch)
+            [ "$#" -ge 2 ] || { echo "错误：--arch 需要 x64 或 arm64" >&2; exit 1; }
+            ARCH="$2"
+            shift 2
+            ;;
         --evidence)
             [ "$#" -ge 2 ] || { echo "错误：--evidence 需要目录" >&2; exit 1; }
             EVIDENCE="$2"
@@ -51,9 +58,17 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+case "$ARCH" in
+    x64|arm64) ;;
+    *)
+        echo "错误：--arch 只接受 x64 或 arm64，实际 $ARCH" >&2
+        exit 1
+        ;;
+esac
+
 command -v python3 >/dev/null 2>&1 || { echo "错误：需要 python3" >&2; exit 1; }
 
-exec python3 -I - "$MODE" "$EVIDENCE" "$RELEASE_OUT" <<'PY'
+exec python3 -I - "$MODE" "$EVIDENCE" "$RELEASE_OUT" "$ARCH" <<'PY'
 import hashlib
 import json
 import os
@@ -135,7 +150,7 @@ def check_file_hash(evidence, entry, errors, label):
     return path
 
 
-def validate(evidence, release_out):
+def validate(evidence, release_out, arch):
     errors = []
     manifest_path = os.path.join(evidence, "manifest.json")
     if not os.path.isfile(manifest_path):
@@ -190,6 +205,11 @@ def validate(evidence, release_out):
             value = machine.get(key)
             if not isinstance(value, str) or not value.strip():
                 errors.append("machine.%s 不能为空" % key)
+        if machine.get("architecture") != arch:
+            errors.append(
+                "machine.architecture 应为 %s，实际 %r"
+                % (arch, machine.get("architecture"))
+            )
 
     hosts = manifest.get("hosts")
     if not isinstance(hosts, dict):
@@ -223,8 +243,8 @@ def validate(evidence, release_out):
         errors.append("artifacts 必须是对象")
     else:
         expected = {
-            "setup": "mathtype-rs-%s-windows-x64-setup.exe" % version,
-            "zip": "mathtype-rs-%s-windows-x64.zip" % version,
+            "setup": "mathtype-rs-%s-windows-%s-setup.exe" % (version, arch),
+            "zip": "mathtype-rs-%s-windows-%s.zip" % (version, arch),
         }
         for kind in ("setup", "zip"):
             artifact = artifacts.get(kind)
@@ -320,13 +340,13 @@ def validate(evidence, release_out):
     return errors
 
 
-def build_fixture(root):
+def build_fixture(root, arch):
     evidence = os.path.join(root, "evidence")
     release_out = os.path.join(root, "release-out")
     version = "1.1.0"
     tag = "v1.1.0"
-    setup_name = "mathtype-rs-%s-windows-x64-setup.exe" % version
-    zip_name = "mathtype-rs-%s-windows-x64.zip" % version
+    setup_name = "mathtype-rs-%s-windows-%s-setup.exe" % (version, arch)
+    zip_name = "mathtype-rs-%s-windows-%s.zip" % (version, arch)
 
     def write(relative, data):
         path = os.path.join(root, relative)
@@ -390,7 +410,7 @@ def build_fixture(root):
             "name": "SMOKE-VM",
             "os": "Microsoft Windows 11 Pro",
             "version": "10.0.22631 build 22631",
-            "architecture": "x64",
+            "architecture": arch,
             "is_admin": True,
         },
         "hosts": {"word": "16.0.17928", "wps": "12.1.0.16910", "libreoffice": "24.2"},
@@ -417,97 +437,111 @@ def write_manifest(evidence, manifest):
 
 
 def self_test():
-    cases = []
-
-    def rewrite(evidence, manifest):
-        write_manifest(evidence, manifest)
-
-    def corrupt(relative):
-        def apply(evidence, release_out, manifest):
-            if relative.startswith("release-out/"):
-                base = os.path.dirname(os.path.abspath(release_out))
-            else:
-                base = evidence
-            path = os.path.join(base, relative)
-            with open(path, "ab") as handle:
-                handle.write(b"tamper")
-        return apply
-
-    def missing_field(evidence, _release_out, manifest):
-        del manifest["ci_run_url"]
-        rewrite(evidence, manifest)
-
-    def overall_fail(evidence, _release_out, manifest):
-        manifest["overall"] = "FAIL"
-        rewrite(evidence, manifest)
-
-    def stage_fail(evidence, _release_out, manifest):
-        manifest["stages"][1]["status"] = "FAIL"
-        rewrite(evidence, manifest)
-
-    def missing_screenshot(evidence, _release_out, manifest):
-        manifest["stages"][3]["screenshots"] = []
-        rewrite(evidence, manifest)
-
-    def missing_stage(evidence, _release_out, manifest):
-        del manifest["stages"][5]
-        rewrite(evidence, manifest)
-
-    def traversal(evidence, _release_out, manifest):
-        manifest["stages"][0]["log"] = "../../manifest.json"
-        rewrite(evidence, manifest)
-
-    def not_manual(evidence, _release_out, manifest):
-        manifest["stages"][3]["manual"] = False
-        rewrite(evidence, manifest)
-
-    def missing_confirmer(evidence, _release_out, manifest):
-        manifest["stages"][3]["manual_confirmed_by"] = ""
-        rewrite(evidence, manifest)
-
-    cases.append(("完整样例通过", None, True))
-    cases.append(("缺少必填字段失败", missing_field, False))
-    cases.append(("overall 不为 PASS 失败", overall_fail, False))
-    cases.append(("阶段失败失败", stage_fail, False))
-    cases.append(("日志 SHA256 不匹配失败", corrupt("logs/word-smoke.log"), False))
-    cases.append(("产物 SHA256 不匹配失败", corrupt("release-out/mathtype-rs-1.1.0-windows-x64-setup.exe"), False))
-    cases.append(("WPS 缺截图失败", missing_screenshot, False))
-    cases.append(("阶段缺失失败", missing_stage, False))
-    cases.append(("日志路径跳出证据目录失败", traversal, False))
-    cases.append(("WPS 未标记人工失败", not_manual, False))
-    cases.append(("WPS 缺人工确认人失败", missing_confirmer, False))
-
     failures = 0
-    for name, prepare, expected_ok in cases:
-        root = tempfile.mkdtemp(prefix="mathtype-smoke-evidence-")
-        try:
-            evidence, release_out, manifest = build_fixture(root)
-            if prepare is not None:
-                prepare(evidence, release_out, manifest)
-            errors = validate(evidence, release_out)
-            ok = not errors
-            if ok == expected_ok:
-                print("[ok]   %s" % name)
-            else:
-                failures += 1
-                print("[FAIL] %s：预期%s，实际%s%s" % (
-                    name,
-                    "通过" if expected_ok else "失败",
-                    "通过" if ok else "失败",
-                    "" if ok else "（%s）" % "；".join(errors),
-                ))
-        finally:
-            shutil.rmtree(root, ignore_errors=True)
+    total = 0
+    for arch in ("x64", "arm64"):
+        other = "arm64" if arch == "x64" else "x64"
+        cases = []
+
+        def rewrite(evidence, manifest):
+            write_manifest(evidence, manifest)
+
+        def corrupt(relative):
+            def apply(evidence, release_out, manifest):
+                if relative.startswith("release-out/"):
+                    base = os.path.dirname(os.path.abspath(release_out))
+                else:
+                    base = evidence
+                path = os.path.join(base, relative)
+                with open(path, "ab") as handle:
+                    handle.write(b"tamper")
+            return apply
+
+        def missing_field(evidence, _release_out, manifest):
+            del manifest["ci_run_url"]
+            rewrite(evidence, manifest)
+
+        def overall_fail(evidence, _release_out, manifest):
+            manifest["overall"] = "FAIL"
+            rewrite(evidence, manifest)
+
+        def stage_fail(evidence, _release_out, manifest):
+            manifest["stages"][1]["status"] = "FAIL"
+            rewrite(evidence, manifest)
+
+        def missing_screenshot(evidence, _release_out, manifest):
+            manifest["stages"][3]["screenshots"] = []
+            rewrite(evidence, manifest)
+
+        def missing_stage(evidence, _release_out, manifest):
+            del manifest["stages"][5]
+            rewrite(evidence, manifest)
+
+        def traversal(evidence, _release_out, manifest):
+            manifest["stages"][0]["log"] = "../../manifest.json"
+            rewrite(evidence, manifest)
+
+        def not_manual(evidence, _release_out, manifest):
+            manifest["stages"][3]["manual"] = False
+            rewrite(evidence, manifest)
+
+        def missing_confirmer(evidence, _release_out, manifest):
+            manifest["stages"][3]["manual_confirmed_by"] = ""
+            rewrite(evidence, manifest)
+
+        def wrong_arch(evidence, _release_out, manifest):
+            manifest["machine"]["architecture"] = other
+            rewrite(evidence, manifest)
+
+        cases.append(("完整样例通过", None, True))
+        cases.append(("缺少必填字段失败", missing_field, False))
+        cases.append(("overall 不为 PASS 失败", overall_fail, False))
+        cases.append(("阶段失败失败", stage_fail, False))
+        cases.append(("日志 SHA256 不匹配失败", corrupt("logs/word-smoke.log"), False))
+        cases.append((
+            "产物 SHA256 不匹配失败",
+            corrupt("release-out/mathtype-rs-1.1.0-windows-%s-setup.exe" % arch),
+            False,
+        ))
+        cases.append(("WPS 缺截图失败", missing_screenshot, False))
+        cases.append(("阶段缺失失败", missing_stage, False))
+        cases.append(("日志路径跳出证据目录失败", traversal, False))
+        cases.append(("WPS 未标记人工失败", not_manual, False))
+        cases.append(("WPS 缺人工确认人失败", missing_confirmer, False))
+        cases.append(("机器架构不匹配失败", wrong_arch, False))
+
+        for name, prepare, expected_ok in cases:
+            label = "%s（%s）" % (name, arch)
+            total += 1
+            root = tempfile.mkdtemp(prefix="mathtype-smoke-evidence-")
+            try:
+                evidence, release_out, manifest = build_fixture(root, arch)
+                if prepare is not None:
+                    prepare(evidence, release_out, manifest)
+                errors = validate(evidence, release_out, arch)
+                ok = not errors
+                if ok == expected_ok:
+                    print("[ok]   %s" % label)
+                else:
+                    failures += 1
+                    print("[FAIL] %s：预期%s，实际%s%s" % (
+                        label,
+                        "通过" if expected_ok else "失败",
+                        "通过" if ok else "失败",
+                        "" if ok else "（%s）" % "；".join(errors),
+                    ))
+            finally:
+                shutil.rmtree(root, ignore_errors=True)
 
     if failures:
         print("自测失败：%d 个样例结果不符合预期" % failures)
         return 1
-    print("自测通过：%d 个样例" % len(cases))
+    print("自测通过：%d 个样例" % total)
     return 0
 
 
 def main():
-    mode, evidence, release_out = sys.argv[1], sys.argv[2], sys.argv[3]
+    mode, evidence, release_out, arch = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
     if mode == "self-test":
         return self_test()
     if not evidence or not release_out:
@@ -519,7 +553,7 @@ def main():
     if not os.path.isdir(release_out):
         print("错误：产物目录不存在：%s" % release_out, file=sys.stderr)
         return 1
-    errors = validate(evidence, release_out)
+    errors = validate(evidence, release_out, arch)
     if errors:
         print("冒烟证据校验失败：", file=sys.stderr)
         for error in errors:

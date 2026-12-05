@@ -51,12 +51,12 @@ PYTHONPATH=apps/libreoffice-addin/extension/pythonpath python3 -m unittest disco
 在 Windows 上验收发布产物：
 
 ```powershell
-Get-AuthenticodeSignature .\mathtype-rs-<版本>-windows-x64-setup.exe |
+Get-AuthenticodeSignature .\mathtype-rs-<版本>-windows-<架构>-setup.exe |
   Format-List Status, StatusMessage, SignerCertificate
-signtool verify /pa /all /v .\mathtype-rs-<版本>-windows-x64-setup.exe
+signtool verify /pa /all /v .\mathtype-rs-<版本>-windows-<架构>-setup.exe
 ```
 
-四个产物的 `Status` 都应为 `Valid`。`signtool verify` 退出码非 0 表示签名缺失、证书链不受信任或文件被改动。CI 的签名报告在 `windows-signatures` 构件里。已签名构建包含 `summary.txt`、`signtool-sign.log`、`signtool-verify.log` 与 `authenticode.txt`，未签名构建只有 `summary.txt`。
+每个架构包四个文件（编辑器、Word 加载项、OLE 对象服务器与安装包）的 `Status` 都应为 `Valid`。`signtool verify` 退出码非 0 表示签名缺失、证书链不受信任或文件被改动。CI 的签名报告在 `windows-x64-signatures` 与 `windows-arm64-signatures` 构件里。已签名构建包含 `summary.txt`、`signtool-sign.log`、`signtool-verify.log` 与 `authenticode.txt`，未签名构建只有 `summary.txt`。
 
 自签名证书只用于在 Windows 运行器或开发机上演练脚本。证书导入 `Cert:\CurrentUser\Root` 后 `/pa` 校验才会通过，演练产物不能发布。演练需要能访问时间戳服务：
 
@@ -80,13 +80,14 @@ Remove-Item .\test-signing.pfx, .\test-signing.cer -ErrorAction SilentlyContinue
 
 ## Windows 宿主冒烟门禁
 
-`check-windows` 只在托管运行器上编译并运行单元测试，`build-windows` 的安装冒烟用注册表与目录模拟宿主，两者都不能证明装完以后能在 Word 或 WPS 里编辑公式。发布前按 `docs/releases/RELEASE_CHECKLIST.md` 在干净 Windows 虚拟机上执行真实宿主验收，使用同一次标签 CI 运行产出的安装包与 zip。
+`check-windows` 只在托管运行器上编译并运行单元测试，两个 Windows 打包作业的安装冒烟用注册表与目录模拟宿主，两者都不能证明装完以后能在 Word 或 WPS 里编辑公式。发布前按 `docs/releases/RELEASE_CHECKLIST.md` 在干净 Windows 虚拟机上执行真实宿主验收，x64 与 arm64 各一次，使用同一次标签 CI 运行产出的对应架构安装包与 zip。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-windows.ps1 -PlanOnly
+powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-windows.ps1 -Architecture <x64|arm64> -PlanOnly
 powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-windows.ps1 `
   -Setup <setup.exe> `
   -Zip <zip> `
+  -Architecture <x64|arm64> `
   -RepoRoot <源码目录> `
   -EvidenceRoot <证据目录> `
   -Tag vX.Y.Z `
@@ -99,6 +100,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-windows.ps1 `
 | --- | --- | --- |
 | `-Setup` | 无 | 同一次 CI 运行的安装包路径，必填 |
 | `-Zip` | 无 | 同一次运行的免安装包路径，必填 |
+| `-Architecture` | 本机架构 | `x64` 或 `arm64`，必须与产物文件名和本机架构一致 |
 | `-RepoRoot` | 脚本所在目录的上级 | 标签源码检出，用于三个 `verify.ps1` 与源码提交 |
 | `-EvidenceRoot` | 无 | 证据目录，必须不存在或为空，必填 |
 | `-Tag` | 无 | 发布标签，必须是 `vMAJOR.MINOR.PATCH`，必填 |
@@ -108,15 +110,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ci\smoke-windows.ps1 `
 | `-InstallDir` | 从 `install.json` 读取 | 完整模式安装目录 |
 | `-PlanOnly` | 关闭 | 只打印阶段与前提，不安装、不写证据 |
 
-六个阶段的内容与外部资源要求见 `ci/README.md` 的 Windows 宿主冒烟门禁一节。证据目录里的 `manifest.json` 由 `ci/release/check-smoke-evidence.sh` 校验，检查器需要 python3，核对必填字段、六个阶段、日志与截图的 SHA256、安装包与 zip 的 SHA256 是否与 `release-out` 同名文件一致：
+六个阶段的内容与外部资源要求见 `ci/README.md` 的 Windows 宿主冒烟门禁一节。证据目录里的 `manifest.json` 由 `ci/release/check-smoke-evidence.sh` 校验，检查器需要 python3，核对必填字段、机器架构、六个阶段、日志与截图的 SHA256、安装包与 zip 的 SHA256 是否与 `release-out` 同名文件一致：
 
 ```bash
 bash ci/release/check-smoke-evidence.sh --self-test
-bash ci/release/check-smoke-evidence.sh --evidence <证据目录> --release-out <产物目录>
+bash ci/release/check-smoke-evidence.sh --arch <x64|arm64> \
+  --evidence <证据目录> --release-out <产物目录>
 ```
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
+| `--arch` | `x64` | 证据的架构，必须与清单里的机器架构和产物名一致 |
 | `--evidence` | 无 | 证据目录，正式校验必填 |
 | `--release-out` | 无 | 安装包与 zip 所在目录，正式校验必填 |
 | `--self-test` | 关闭 | 在临时目录运行正反样例，不读仓库文件 |

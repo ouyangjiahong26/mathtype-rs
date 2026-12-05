@@ -27,7 +27,9 @@
           { "context": "test-addin-python" },
           { "context": "check-windows" },
           { "context": "build-linux" },
-          { "context": "build-windows" }
+          { "context": "build-linux-arm64" },
+          { "context": "build-windows" },
+          { "context": "build-windows-arm64" }
         ]
     } }
   ]
