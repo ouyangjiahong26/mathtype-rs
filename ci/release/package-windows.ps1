@@ -391,6 +391,7 @@ Copy-Item $wordLibrary (Join-Path $stage 'mathtype-rs-word-addin.dll')
 Copy-Item $oleServer (Join-Path $stage 'mathtype-rs-ole-server.exe')
 Copy-Item 'LICENSE-MIT', 'LICENSE-APACHE' $stage
 Copy-Item 'crates\mt-render\assets\fonts\LM-MATH-LICENSE.txt' $stage
+Copy-Item 'crates\mt-render\assets\fonts\LPPL-1.3c.txt' $stage
 Copy-Item 'assets\fonts\mathtype\NOTICE' $stage
 Copy-Item 'installer\windows\install.ps1' $stage
 
@@ -462,6 +463,7 @@ $required = @(
     'LICENSE-APACHE'
     'LICENSE-MIT'
     'LM-MATH-LICENSE.txt'
+    'LPPL-1.3c.txt'
     'NOTICE'
     'mathtype-rs.exe'
     'mathtype-rs-word-addin.dll'

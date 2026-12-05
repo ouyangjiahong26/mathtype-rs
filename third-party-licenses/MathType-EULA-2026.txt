@@ -1,0 +1,254 @@
+               MathType for Office Tools
+              End-user License Agreement
+
+This End-User License Agreement ("EULA" or "Agreement") is a legal agreement
+between you ("you") and Maths for More, S.L. ("Wiris" or the "Company"). Read it
+carefully before using any of the solutions included in the MathType for Office Tools
+subscription.
+By installing or using the Software, you acknowledge that you have read and
+understood and that you agree to be bound by the terms and conditions of this EULA.
+If you do not fully agree to these terms, you should immediately remove the Software
+from your device.
+If you are entering into this EULA on behalf of a company or other legal entity, you
+represent that you have the authority to bind such entity and its affiliates to these
+terms and conditions. If you do not have such authority or if you do not agree with this
+EULA, do not install or use the Software.
+
+
+ 1.    Definitions
+
+
+"Academic User" means a person with a teaching or research role at an academic
+institution.
+"Access method" means having a Valid License, using a Product Key or another
+authentication process to enable the software's functionality, and complying with the
+terms and conditions outlined herein.
+"Deprecated Solution" means an older release of the Software that is no longer
+developed, actively maintained, commercialized, and has limited technical support.
+"Devices" means any supported desktop and laptop computers or any other supported
+handheld mobile device.
+"End User" means an individual authorized by Wiris (or its authorized reseller) to use
+the Software.
+“Fonts” shall have the meaning indicated in clause 2.5.1.
+“Intellectual Property” means inventions, articles of manufacture, compositions of
+matter, methods, apparatus, improvements thereof, ideas, conceptions, formulas,
+data, programs, other works of authorship, derivative works, know-how,
+improvements, discoveries, developments, designs and techniques, technical or
+business information, names or marks, characters, other proprietary information, or
+any other intellectual property anywhere in the world, whether tangible or intangible.
+"Intellectual Property Rights" means all proprietary and intellectual property rights
+worldwide, including without limitation any and all utility patents, design patents,
+copyrights, trademarks, trade secrets, moral rights, database rights, topography rights,
+character rights, sui generis protection, rights of publication, rights of privacy, trade
+dress, and any other worldwide intangible or tangible right related to Intellectual
+Property (including without limitation the right to apply for the same together with any
+pending registrations, applications, divisional, continuations, derivatives, reissues, and
+re-examinations associated therewith).
+"License Period" means the period from the date that the license is granted until the
+expiration date unless terminated earlier under the terms hereof.
+"Product Key" means a unique key code issued by Wiris to activate and use the
+Software for the License Period.
+"Software" means the executable code of the solutions included in the MathType for
+Office Tools subscription and any updates or error corrections provided by Wiris.
+"Solution" means the Software developed by Wiris included in the MathType for Office
+Tools subscription.
+"Subscription" means Wiris' licensing model that allows the end-user to have access
+to the Software and continue to use it for the License Period.
+"Valid License" means a current and subsisting license issued by Wiris.
+
+
+ 2.    Usage Terms and Conditions
+
+
+      2.1.    License Grant
+The Software is a proprietary product owned by Wiris. Wiris grants you a non-
+exclusive, non-transferable license to use the Software for personal, non-commercial
+use only. This Software is licensed, not sold.
+The License grants you the right to:
+   a. Use the Solutions included in the Subscription on up to three (3) Devices per
+      user (according to the number of users allowed in the License).
+   b. Copy the Software in machine-readable form for backup purposes, provided
+      that all titles and trademarks, copyright, and restricted rights notices are
+      reproduced on the copy.
+Your rights to use the Software are limited to the License Period. After the expiration
+of your Subscription, if you do not have a Valid License, your access to the Software
+will be terminated.
+
+
+      2.2.      Solutions Granted
+Currently, the Solutions included in the Software subscription are:
+             ● MathType for Windows,
+             ● MathType add-in for Microsoft 365, and
+             ● MathType add-on for Google Workspace.
+The above list is not exhaustive. Wiris, at any time and at its own discretion, may add
+or remove Solutions from the Software.
+Unless expressly stated, the Software does not currently provide generative artificial
+intelligence (GenAI) features, including AI-generated content creation or assistance
+tools.
+      2.3.      License Restrictions
+
+
+             2.3.1.   You may not sell, sublicense, or distribute the Software, in whole
+                      or in part, to any third party without prior written consent from
+                      Wiris.
+             2.3.2.   You may not modify, adapt, translate, reverse engineer,
+                      decompile, disassemble, or otherwise modify the Software.
+             2.3.3.   You may not make copies of the Software unless in machine-
+                      readable form solely for backup purposes.
+             2.3.4.   You may not use the Software for any illegal or unauthorized
+                      purpose or in a manner that violates any applicable laws or
+                      regulations.
+
+
+To protect the License from unauthorized use:
+   a. You may not provide or make available your Access Method to any third party.
+   b. You may not resell the License to any third party.
+   c. You may not install the Software on more than three Devices per user
+      (according to the number of users allowed in the License).
+Breach of the above will result in service interruption without the right to claim a
+refund.
+      2.4.     Fonts License
+             2.4.1.   Grant of License
+Upon installation of the Software, you are granted a nonexclusive, non-transferable
+license to use the included fonts ("Fonts") provided by Wiris without any usage limits
+or expiration. This license allows you to use the Fonts for both personal and
+commercial purposes.
+             2.4.2.   Usage Rights
+You may use the Fonts:
+   ● In any project, commercial or non-commercial.
+   ● In printed materials, web pages, digital documents, and other media.
+   ● In applications, software, or products you create, develop, or distribute.
+             2.4.3.   Restrictions
+You are not permitted to:
+   ● Sell, sublicense, or redistribute the Fonts on a standalone basis.
+   ● Claim ownership of the Fonts.
+   ● Modify the Fonts or create derivative works based on the Fonts without prior
+     written consent from Wiris.
+The usage rights and restrictions are not limited to the License Period.
+
+
+ 3.    Content Created
+You maintain full ownership rights to the content created when using the Software.
+Wiris does not make any claims on such content created. Wiris shall not be held
+responsible for any decisions taken by your educational institution, company or
+organization regarding the ownership of the content created by you. Any disputes
+pertaining to this matter should be brought to your educational institution, company
+or organization.
+You are responsible for the content you create. Wiris will not be held liable for any
+errors or omissions in the content created.
+
+
+ 4.    Trial Period
+You may download and use the Software for free for thirty (30) days after the
+installation ("Trial Period"). During the Trial Period, Wiris grants you a non-exclusive,
+non-transferable, non-renewable license to use the Software for trial purposes only.
+The Software will be automatically disabled at the end of the Trial Period. During the
+Trial Period, you have the option of purchasing a license to use the Software. You can
+activate the Software after the Trial Period or at any time during said trial by entering
+a valid Product Key. Wiris will have no liability for the Software being disabled after the
+Trial Period.
+ 5.    Beta Software
+Notwithstanding anything to the contrary in this Agreement, if the Software is
+designated as beta Software, you may use it in a manner consistent with the terms of
+this EULA solely for the Software evaluation purposes until the commercial release
+thereof. You acknowledge that beta Software may contain bugs, may not operate
+properly or perform all intended functions, may interfere with the functioning of other
+software applications, and may cause errors, data loss, or other problems. Wiris shall
+not be held liable for any damages caused by the beta Software.
+
+
+ 6.    Support and Maintenance
+
+
+      6.1.    Technical Support
+Technical support is included in the Software subscription. Incidents can be submitted
+via e-mail at support@wiris.com.
+
+
+      6.2.    Updates
+Notwithstanding any other terms in this Agreement, Wiris may, at its discretion,
+provide updates, bug fixes, or new versions of the Software, as well as add or remove
+features. When a new version is released, the latest update available replaces the
+previous version of the Software.
+The Software periodically checks for updates and prompts you to install them. You
+may obtain updates only from Wiris or authorized sources.
+All updates to any of the Solutions included in the Software released during your
+License Period are included in your Subscription. Versions previous to the latest
+released one will be considered "Prior Versions."
+
+
+      6.3.    Prior Versions
+You may use Prior Versions of the Software with a proper license instead of the current
+version of the Software.
+By using a Prior Version, you accept that (i) the Prior Version you are using may have
+errors, (ii) Wiris cannot guarantee full compatibility with current or future operating
+systems or third-party applications, (iii) Wiris will provide technical support to Prior
+Versions, (iv) Prior Versions are no longer updated or maintained, no new features,
+fixes or enhancements will be introduced, and (v) you may need to update your version
+of the Software to solve a technical problem.
+
+
+      6.4.    Deprecated Solution
+Wiris, at its own discretion, may deprecate any of the Solutions.
+You may use the Deprecated Solution as long as it is compatible with your operating
+systems or third-party applications technology. However, the technical support
+provided for Deprecated Solution will be limited to addressing only critical issues of
+those users who already own a Valid License. Wiris technical support team will make
+reasonable efforts to assist users facing such critical issues, but responses may be
+delayed beyond the regular company SLA, and resolution cannot be guaranteed.
+By using a Deprecated Solution, you acknowledge that Wiris will no longer update the
+Solution; that is, no new features, fixes, or enhancements will be introduced to the
+Deprecated Solution. Furthermore, Wiris cannot ensure full compatibility of the
+Deprecated Solution with current or future operating system updates or third-party
+applications. Users may encounter compatibility issues that the official technical
+support team may not be able to address.
+Wiris technical support team will offer assistance for a maximum of 10 years from
+when the Solution was last released, subject to compatibility with currently available
+operating systems and third-party applications.
+
+
+ 7.    Intellectual Property
+The Software and all associated intellectual property rights, including but not limited
+to copyrights, trademarks, and trade secrets, are and shall remain the exclusive
+property of Wiris. This EULA does not grant the End User any ownership rights to the
+Software.
+
+
+ 8.    Use of Personal Information
+You agree that Wiris may, on legitimate business grounds, collect and use technical
+data and related information — including but not limited to technical information about
+your device, system and application software, and peripherals — that is gathered
+periodically to facilitate the provision of Software updates, product support, and other
+services to you.
+Wiris processes the personal information (more information on our Privacy Policy
+https://www.wiris.com/en/mathtype-privacy-policy/) for the purposes of providing
+technical support and maintenance services to you, and you acknowledge and agree
+to the use of its personal information for such purpose. Wiris does not disclose any
+personal information to any outside parties.
+
+
+ 9.      Disclaimer of Warranties
+The Software is provided "as is" without any warranties or representations, express or
+implied. Wiris makes no warranties, including warranties of the Software meeting the
+End User requirements, being error-free, or fitting a particular purpose.
+
+
+10.      Liability
+To the maximum extent permitted by applicable law, Wiris shall not be liable for any
+direct, indirect, incidental, special, or consequential damages, including but not limited
+to loss of data, profits, or business opportunities, arising out of the use or inability to
+use the Software.
+You agree to indemnify, defend, and hold Wiris harmless from and against any and all
+claims, damages, liabilities, costs, and expenses arising out of your use of the
+Software or any breach of this EULA.
+      9. Governing Law
+This Agreement shall be governed by and construed in accordance with the laws of
+Spain for users located in the European Economic Area (EEA) and any other non-EEA
+jurisdictions, except the United States of America, and with the laws of the State of
+California, United States, for users located in the United States.
+Any disputes arising from or related to this Agreement shall be resolved:
+      ● For users located in the EEA and other non-EEA jurisdictions, except the United
+        States, in the courts of Barcelona, Spain.
+      ● For users located in the United States, in the state or federal courts located in
+        California, United States.
+
