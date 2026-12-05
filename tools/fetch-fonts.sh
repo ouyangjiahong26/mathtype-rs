@@ -11,14 +11,30 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest="$root/crates/mt-render/assets/fonts/mathtype"
-files=(eumat1.ttf eumat1b.ttf eumat2.ttf eufrak.ttf eufrakb.ttf)
-expected=(
-    "5786ddd61ac02d08f8cb4efd3580c77406bafd6afd3edb5187a21da547333bf0"
-    "3cb281b0e938291b86762abb29532e24a89ebc9a91891f0cc4befaba76af9d15"
-    "2b62705aea1ca12e97b9e6c4274bed6b0e56fff01c155e52ed164fea2be43172"
-    "7b82500c4ee4d3672bc4e0087176816a1f6e93add95cb8a4adc691ac7cf73c5b"
-    "8af28754eeff64637b1a75d2876f7bbdc266b2b3c251f11fc0305b6c5712bd57"
-)
+manifest="$root/ci/fonts.sha256"
+files=()
+expected=()
+if [ ! -f "$manifest" ]; then
+    echo "错误：缺少字体哈希清单 $manifest" >&2
+    exit 1
+fi
+while read -r hash name _rest; do
+    [ -n "${hash:-}" ] || continue
+    case "$hash" in
+        \#*) continue ;;
+    esac
+    name="${name%$'\r'}"
+    if [[ ! "$hash" =~ ^[0-9a-f]{64}$ ]] || [ -z "${name:-}" ]; then
+        echo "错误：字体哈希清单格式无效：$manifest" >&2
+        exit 1
+    fi
+    expected+=("$hash")
+    files+=("$name")
+done < "$manifest"
+if [ "${#files[@]}" -ne 5 ]; then
+    echo "错误：字体哈希清单应列出 5 个文件，实际 ${#files[@]} 个" >&2
+    exit 1
+fi
 
 candidates=()
 [ -n "${MATHTYPE_RS_FONT_DIR:-}" ] && candidates+=("$MATHTYPE_RS_FONT_DIR")

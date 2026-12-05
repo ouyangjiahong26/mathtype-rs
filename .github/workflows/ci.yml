@@ -103,15 +103,14 @@ jobs:
           restore-prefixes: |
             cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-dev-
             cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-clippy-
+      # 字体来自私有仓库，部署密钥只在仓库设置里配置。
       - name: 准备测试字体
         if: vars.EMBED_EUCLID_FONTS != 'false'
         uses: ./.github/actions/prepare-fonts
         with:
           required: ${{ startsWith(github.ref, 'refs/tags/v') }}
           dest: assets/fonts/mathtype
-          fonts-a: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
-          fonts-b: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
-          fonts-c: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
+          deploy-key: ${{ secrets.MATHTYPE_FONTS_DEPLOY_KEY }}
       - run: cargo test --workspace --no-fail-fast
       - name: 组装并检查项目站点
         run: |
@@ -241,16 +240,14 @@ jobs:
           restore-prefixes: |
             cargo-target-debian-12-bookworm-${{ env.RUST_TOOLCHAIN }}-release-
           clean-on-restore: "false"
-      # 五个 Euclid 字母面打包编码后约 131 KB，超过 GitHub Secret 的 48 KB 上限，按三段传入。
-      # 拉取请求未配置密钥时按无内嵌字体构建，标签发布缺失密钥直接失败。
+      # 五个 Euclid 字母面保存在私有仓库，用只读部署密钥检出。拉取请求没有密钥时
+      # 按无内嵌字体构建，标签发布缺少密钥或字体直接失败。
       - name: 准备内嵌字体
         if: vars.EMBED_EUCLID_FONTS != 'false'
         uses: ./.github/actions/prepare-fonts
         with:
           required: ${{ startsWith(github.ref, 'refs/tags/v') }}
-          fonts-a: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
-          fonts-b: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
-          fonts-c: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
+          deploy-key: ${{ secrets.MATHTYPE_FONTS_DEPLOY_KEY }}
       - name: 在 Debian 12 容器里构建
         env:
           TARGET_CACHE_HIT: ${{ steps.cargo-cache.outputs.target-cache-hit }}
@@ -321,16 +318,14 @@ jobs:
           target-key: windows-${{ env.RUST_TOOLCHAIN }}-release-crt-static
           restore-prefixes: |
             cargo-target-windows-${{ env.RUST_TOOLCHAIN }}-release-crt-static-
-      # 五个 Euclid 字母面打包编码后约 131 KB，超过 GitHub Secret 的 48 KB 上限，按三段传入。
-      # 拉取请求未配置密钥时按无内嵌字体构建，标签发布缺失密钥直接失败。
+      # 五个 Euclid 字母面保存在私有仓库，用只读部署密钥检出。拉取请求没有密钥时
+      # 按无内嵌字体构建，标签发布缺少密钥或字体直接失败。
       - name: 准备内嵌字体
         if: vars.EMBED_EUCLID_FONTS != 'false'
         uses: ./.github/actions/prepare-fonts
         with:
           required: ${{ startsWith(github.ref, 'refs/tags/v') }}
-          fonts-a: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_A }}
-          fonts-b: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_B }}
-          fonts-c: ${{ secrets.MATHTYPE_FONTS_ZIP_B64_C }}
+          deploy-key: ${{ secrets.MATHTYPE_FONTS_DEPLOY_KEY }}
       - name: 安装 Inno Setup
         shell: pwsh
         run: |

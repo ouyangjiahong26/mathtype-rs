@@ -3,6 +3,7 @@ Noto Serif CJK SC 测试子集
 文件：cjk-subset.otf
 来源：Noto Serif CJK SC Regular（noto-cjk，https://github.com/notofonts/noto-cjk），
 由 fontTools pyftsubset 从 NotoSerifCJK-Regular.ttc 中只保留测试用到的汉字生成。
+版权：© 2017-2024 Adobe (http://www.adobe.com/)。
 用途：mt-render 的测试把它当作 CJK 面加载，验证含中文的公式在预览里有墨迹。
 许可：SIL Open Font License 1.1，全文如下。
 
