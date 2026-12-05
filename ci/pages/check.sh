@@ -43,6 +43,7 @@ required = [
     "tutorial/latex-to-docx/index.html",
     "assets/site.css",
     "assets/site.js",
+    "install-mathtype-rs.ps1.txt",
     "assets/brand/tokens.css",
     "assets/brand/icon.svg",
     "assets/brand/lockup-light.svg",
@@ -104,6 +105,14 @@ required = [
 for item in required:
     if not (public / item).is_file():
         fail(f"missing required output: {item}")
+
+# Invoke-RestMethod decodes the published installer as UTF-8, while Windows PowerShell 5.1
+# reads a BOM-less file as the ANSI code page. Only plain ASCII reaches both paths unchanged.
+installer = public / "install-mathtype-rs.ps1.txt"
+if installer.is_file():
+    installer_bytes = installer.read_bytes()
+    if installer_bytes.startswith(b"\xef\xbb\xbf") or not installer_bytes.isascii():
+        fail("install-mathtype-rs.ps1.txt must be plain ASCII without a BOM")
 
 # Only allow the file types and files the site needs.
 allowed_suffixes = {

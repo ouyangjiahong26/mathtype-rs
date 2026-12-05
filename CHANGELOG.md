@@ -9,10 +9,17 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 ### 发布与 CI
 
 - 发布产物增加 Windows 与 Linux 的 ARM64 包，共八个文件。Windows ARM64 包的编辑器与转换桥为原生 ARM64，Word 加载项与 OLE 对象服务器保持 x64，以适配 ARM64EC 的 Office 与 WPS。新增 `build-linux-arm64` 与 `build-windows-arm64` 作业，发布门禁按架构核对冒烟证据（#187）
+- Windows 新增一行命令安装。`installer/windows/install-mathtype-rs.ps1` 从 Release 下载安装包，按 `SHA256SUMS` 核对后安装，文件由脚本直接下载，不经过浏览器。脚本随项目站点发布为 `install-mathtype-rs.ps1.txt`，两个 Windows 打包作业对已发布的最新 Release 冒烟这条路径（#196）
+- 仓库收进 1.1.0 的 winget 清单，目录结构与 `microsoft/winget-pkgs` 一致，提交步骤见 `docs/winget.md`（#196）
+
+### 文档
+
+- 站点的下载按钮旁说明 SmartScreen 提示怎么过，安装卡片给出一行命令安装的精简模式与完整模式两种写法，README 同步（#196）
+- Windows 产物签名不再列入 2.0.0 的退出条件，发布检查单只记录签名状态（#196）
 
 ## v1.2.0
 
-1.2.0 把“格式化公式…”补齐到三个加载项。WPS、LibreOffice 与 Word 都能按选中的公式或全文档，以样式预设、剪贴板里的公式或编辑器的新公式偏好为基准统一公式。WPS 的插入改为进程内完成，几百页文档不再保存重开，编辑器右下角显示版本号。Windows 与 LibreOffice 的安装到编辑冒烟在发布前执行，Windows 产物仍未做 Authenticode 签名，签名按 #134 移到 2.0.0。
+1.2.0 把“格式化公式…”补齐到三个加载项。WPS、LibreOffice 与 Word 都能按选中的公式或全文档，以样式预设、剪贴板里的公式或编辑器的新公式偏好为基准统一公式。WPS 的插入改为进程内完成，几百页文档不再保存重开，编辑器右下角显示版本号。Windows 与 LibreOffice 的安装到编辑冒烟在发布前执行，Windows 产物仍未做 Authenticode 签名，签名不列入 2.0.0 的退出条件（#134）。
 
 ### 编辑器
 
@@ -50,7 +57,7 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 - Word 的四个自动化成员 `FormatEquationsDefault`、`FormatEquationsClassic`、`FormatEquationsCompact`、`FormatEquationsLargePrint` 合并为 `FormatEquations`。按旧名称调用的外部自动化需要改。
 - 选区格式化为了写入临时书签会保存文档。结果另存为 `<名>-formatted.docx`，原文档的公式内容与未选中的对象不变。
 - 剪贴板基准需要带 MTEF 与偏好声明的公式。Word 里用“复制公式”，编辑器或 WPS 的复制也可以。第三方公式服务没有 `GetMtef`，不能作为 Word 的剪贴板基准。
-- Windows 产物本轮仍未做 Authenticode 签名。下载后按 `SHA256SUMS` 校验，SmartScreen 提示时选“更多信息”，再选“仍要运行”。签名按 #134 移到 2.0.0。
+- Windows 产物本轮仍未做 Authenticode 签名。下载后按 `SHA256SUMS` 校验，SmartScreen 提示时选“更多信息”，再选“仍要运行”。签名不列入 2.0.0 的退出条件（#134）。
 - Euclid 字体按 ADR 0018 处理，发布包内嵌五个字母面，crates.io 源码包不含字体。ADR 0013 的书面确认截止门禁由 ADR 0018 取代。
 
 ## v1.1.0

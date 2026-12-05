@@ -33,6 +33,10 @@ copy "${ROOT}/docs/site/sitemap.xml" "${PUBLIC}/sitemap.xml"
 copy "${ROOT}/docs/site/assets/site.css" "${PUBLIC}/assets/site.css"
 copy "${ROOT}/docs/site/assets/site.js" "${PUBLIC}/assets/site.js"
 
+# The one-command installer is published under a .txt name. GitHub Pages returns unknown
+# extensions as application/octet-stream, and Invoke-RestMethod would hand that back as bytes.
+copy "${ROOT}/installer/windows/install-mathtype-rs.ps1" "${PUBLIC}/install-mathtype-rs.ps1.txt"
+
 # Brand tokens and the selected brand assets.
 copy "${ROOT}/docs/brand/tokens.css" "${PUBLIC}/assets/brand/tokens.css"
 for name in \
