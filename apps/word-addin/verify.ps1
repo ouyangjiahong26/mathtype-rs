@@ -235,7 +235,8 @@ try {
     if ($registered -and $document.InlineShapes.Count -eq 0) {
         Set-SelectedText $document $latex | Out-Null
         $word.Selection.Font.Size = 12
-        $null = $addinObject.InsertInlineEquation()
+        $message = $addinObject.InsertInlineEquation()
+        Write-Host ("message: " + $message)
     }
     if (-not $registered) {
         Write-Host '  (skipped: the object server is not registered, so no embedded equation exists to copy)'
