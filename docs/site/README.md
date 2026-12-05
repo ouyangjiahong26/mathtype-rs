@@ -37,7 +37,7 @@
 
 对照区的 `eq-3.1-omml.png` 与 `eq-3.1-euler.png` 来自 `promo/assets/thesis/`。前者是 pandoc 直接生成的 OMML 公式渲染，后者是 mathtype-rs 写回的 Equation.DSMT4 对象预览。两张 PNG 另有 `-dark` 变体，只把不透明像素换成深色主题的墨色。
 
-宿主截图在本目录的 `assets/images/wps-addin.png`、`libreoffice-addin.png` 与 `word-addin.png`，原图保存在 `docs/images/`。WPS 与 Word 取自 Windows 虚拟机，LibreOffice 取自 Linux 桌面上的临时配置，只裁切，不重绘。三张图各有 1x 与 2x 两档，输出 AVIF、WebP 与 PNG。四步里的加载项入口用 `wps-ribbon.png`，它是 WPS 截图的顶部裁切。
+宿主截图在本目录的 `assets/images/wps-addin.png`、`libreoffice-addin.png` 与 `word-addin.png`，原图保存在 `docs/images/`。WPS 与 Word 取自 Windows 虚拟机，LibreOffice 取自 Linux 桌面上的临时配置，只裁切，不重绘。三张图各有 1x 与 2x 两档，输出 AVIF、WebP 与 PNG。四步里的加载项入口用 `wps-ribbon.png`，它是 WPS 截图的顶部裁切。教程页的“在宿主里打开”一节复用这三张宿主截图。
 
 标识、字标、社交预览与 `NOTICE` 来自 `assets/brand/`。颜色与字体栈见 `docs/brand/tokens.css` 和 `docs/brand/README.md`。
 
