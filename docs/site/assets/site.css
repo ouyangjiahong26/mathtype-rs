@@ -373,6 +373,12 @@ pre code {
   gap: 0.75rem;
 }
 
+.figure-triple {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
 /* 章节 */
 
 .section {
@@ -450,24 +456,6 @@ pre code {
 .step .figure-card,
 .step .writeback {
   margin-block-start: 0.8rem;
-}
-
-/* 加载项入口 */
-
-.command-entry {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius);
-  background: var(--surface);
-  font-size: var(--step-2);
-}
-
-.command-entry img {
-  width: 2rem;
-  height: 2rem;
 }
 
 /* 写回示意 */
@@ -816,7 +804,8 @@ math {
 @media (max-width: 48rem) {
   .compare,
   .install-grid,
-  .footer-grid {
+  .footer-grid,
+  .figure-triple {
     grid-template-columns: 1fr;
   }
 

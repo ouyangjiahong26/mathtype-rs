@@ -55,6 +55,7 @@
     <nav class="site-nav" aria-label="主导航">
       <ul>
         <li><a href="#roundtrip">四步写回</a></li>
+        <li><a href="#hosts">加载项</a></li>
         <li><a href="#evidence">能力与证据</a></li>
         <li><a href="#install">安装</a></li>
         <li><a href="tutorial/latex-to-docx/">教程</a></li>
@@ -83,14 +84,14 @@
         </noscript>
       </div>
       <figure class="figure-card">
-        <a class="figure-zoom" href="assets/images/editor-final-1800.png" data-lightbox data-full="assets/images/editor-final-1800.png" data-alt="mathtype-rs 桌面编辑器窗口，编辑区显示欧拉恒等式 e 的 iπ 次方加 1 等于 0">
+        <a class="figure-zoom" href="assets/images/editor-hero-1800.png" data-lightbox data-full="assets/images/editor-hero-1800.png" data-alt="mathtype-rs 桌面编辑器窗口，400% 缩放下显示欧拉恒等式 e 的 iπ 次方加 1 等于 0">
           <picture>
-            <source type="image/avif" srcset="assets/images/editor-final-900.avif 900w, assets/images/editor-final-1800.avif 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem">
-            <source type="image/webp" srcset="assets/images/editor-final-900.webp 900w, assets/images/editor-final-1800.webp 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem">
-            <img src="assets/images/editor-final-900.png" srcset="assets/images/editor-final-900.png 900w, assets/images/editor-final-1800.png 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem" width="1800" height="1080" alt="mathtype-rs 桌面编辑器窗口，编辑区显示欧拉恒等式 e 的 iπ 次方加 1 等于 0" loading="eager" decoding="async" fetchpriority="high">
+            <source type="image/avif" srcset="assets/images/editor-hero-900.avif 900w, assets/images/editor-hero-1800.avif 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem">
+            <source type="image/webp" srcset="assets/images/editor-hero-900.webp 900w, assets/images/editor-hero-1800.webp 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem">
+            <img src="assets/images/editor-hero-900.png" srcset="assets/images/editor-hero-900.png 900w, assets/images/editor-hero-1800.png 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem" width="1800" height="1080" alt="mathtype-rs 桌面编辑器窗口，400% 缩放下显示欧拉恒等式 e 的 iπ 次方加 1 等于 0" loading="eager" decoding="async" fetchpriority="high">
           </picture>
         </a>
-        <figcaption>真实界面：mathtype-rs 桌面编辑器，公式已改为 e^{iπ} + 1 = 0。截图来自 promo/assets/editor/edit-05-window.png。</figcaption>
+        <figcaption>真实界面：mathtype-rs 桌面编辑器，公式为 e^{iπ} + 1 = 0，画布为 400% 缩放。截图取自 1.1.0 构建。</figcaption>
       </figure>
     </div>
   </section>
@@ -99,7 +100,7 @@
     <div class="wrap">
       <div class="section-head">
         <h2 id="roundtrip-title">一个公式的往返</h2>
-        <p>宣传片《一个公式的往返》把过程拆成四步。每一步的图注写明素材是真实截图、按版式重排、按加载项命令面重绘，还是由 mathtype-rs 排版或渲染。</p>
+        <p>宣传片《一个公式的往返》把过程拆成四步。每一步的图注写明素材是真实截图、按版式重排，还是由 mathtype-rs 排版或渲染。</p>
       </div>
       <div class="steps-wrap">
         <ol class="steps">
@@ -118,14 +119,10 @@
             <h3>加载项里的“编辑公式”</h3>
             <p>选中公式，点功能区里的“编辑公式”。加载项把公式交给转换桥，桌面编辑器打开同一条公式。</p>
             <figure class="figure">
-              <div class="command-entry">
-                <picture>
-                  <source media="(prefers-color-scheme: dark)" srcset="assets/images/edit-equation-dark.png">
-                  <img src="assets/images/edit-equation.png" alt="加载项“编辑公式”图标" width="32" height="32" loading="lazy" decoding="async">
-                </picture>
-                <span>编辑公式</span>
-              </div>
-              <figcaption>按加载项命令面重绘的“编辑公式”图标，不是宿主截图。素材来自 apps/wps-addin/images/edit_equation.png。</figcaption>
+              <a class="figure-zoom" href="assets/images/wps-addin.png" data-lightbox data-full="assets/images/wps-addin.png" data-alt="WPS 文字功能区里的 MathType-rs 加载项">
+                <img src="assets/images/wps-ribbon.png" width="1280" height="168" alt="WPS 文字功能区里的 MathType-rs 加载项，显示内联公式、行间公式、编号、编辑与转换命令" loading="lazy" decoding="async">
+              </a>
+              <figcaption>真实界面：WPS 文字功能区里的 MathType-rs 加载项。截图取自 Windows 虚拟机。</figcaption>
             </figure>
           </li>
           <li class="step">
@@ -180,6 +177,35 @@
             <p>公式由 mathtype-rs 渲染。编号与正文引用按 thesis-euler.docx 版式重排，两处都指向 (3.1)。</p>
           </li>
         </ol>
+      </div>
+    </div>
+  </section>
+
+  <section id="hosts" class="section" aria-labelledby="hosts-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="hosts-title">三个加载项在宿主里的样子</h2>
+        <p>WPS、LibreOffice 与 Word 都能从功能区或菜单打开同一条公式。截图取自 Windows 虚拟机与 Linux 桌面，只裁切，不重绘。</p>
+      </div>
+      <div class="figure-triple">
+        <figure class="figure-card">
+          <a class="figure-zoom" href="assets/images/wps-addin.png" data-lightbox data-full="assets/images/wps-addin.png" data-alt="WPS 文字里的 MathType-rs 功能区">
+            <img src="assets/images/wps-addin.png" width="1280" height="768" alt="WPS 文字里的 MathType-rs 功能区，显示插入公式、编号、编辑与转换命令" loading="lazy" decoding="async">
+          </a>
+          <figcaption>WPS 文字：功能区“MathType-rs”。</figcaption>
+        </figure>
+        <figure class="figure-card">
+          <a class="figure-zoom" href="assets/images/libreoffice-addin.png" data-lightbox data-full="assets/images/libreoffice-addin.png" data-alt="LibreOffice Writer 里的 MathType-rs 菜单">
+            <img src="assets/images/libreoffice-addin.png" width="1200" height="720" alt="LibreOffice Writer 里打开的 MathType-rs 菜单，显示插入、编号、编辑与转换命令" loading="lazy" decoding="async">
+          </a>
+          <figcaption>LibreOffice Writer：菜单栏的“MathType-rs”。</figcaption>
+        </figure>
+        <figure class="figure-card">
+          <a class="figure-zoom" href="assets/images/word-addin.png" data-lightbox data-full="assets/images/word-addin.png" data-alt="Word 里的 MathType-rs 功能区">
+            <img src="assets/images/word-addin.png" width="1280" height="768" alt="Word 里的 MathType-rs 功能区，显示插入公式、编号、编辑与转换命令" loading="lazy" decoding="async">
+          </a>
+          <figcaption>Word：功能区“MathType-rs”。</figcaption>
+        </figure>
       </div>
     </div>
   </section>
