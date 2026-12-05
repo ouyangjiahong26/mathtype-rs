@@ -111,15 +111,18 @@ done
 
 hash_file() {
     local file="$1"
+    local digest
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$file" | awk '{ print $1 }'
+        digest="$(sha256sum "$file" | awk '{ print $1 }')"
     elif command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 "$file" | awk '{ print $1 }'
+        digest="$(shasum -a 256 "$file" | awk '{ print $1 }')"
     elif command -v openssl >/dev/null 2>&1; then
-        openssl dgst -sha256 "$file" | awk '{ print $NF }'
+        digest="$(openssl dgst -sha256 "$file" | awk '{ print $NF }')"
     else
         return 1
     fi
+    # Windows 路径含反斜杠时 GNU sha256sum 会在行首加转义反斜杠。
+    printf '%s\n' "${digest#\\}"
 }
 
 for idx in "${!required_fonts[@]}"; do
