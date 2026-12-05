@@ -20,9 +20,15 @@ pub(crate) const DISCOVERY_FILE: &str = "bridge.json";
 /// Length of the bearer token before hex encoding.
 const TOKEN_BYTES: usize = 32;
 
-/// The origins the add-ins are served from. `null` is the origin a page loaded from a local
-/// file reports; the two loopback origins are the WPS Linux add-in server.
-const DEFAULT_ORIGINS: [&str; 3] = ["null", "http://127.0.0.1:3890", "http://localhost:3890"];
+/// The origins the add-ins are served from. `null` is what Chrome reports for a page loaded
+/// from a local file, while some CEF builds, WPS on Windows among them, report the literal
+/// `file://` instead. The two loopback origins are the WPS Linux add-in server.
+const DEFAULT_ORIGINS: [&str; 4] = [
+    "null",
+    "file://",
+    "http://127.0.0.1:3890",
+    "http://localhost:3890",
+];
 
 /// The bearer token and CORS origin whitelist for one bridge process.
 pub(crate) struct Auth {
@@ -333,6 +339,7 @@ mod tests {
     fn the_default_and_added_origins_are_allowed() {
         let auth = Auth::with_token("token", vec!["http://127.0.0.1:1234".to_owned()]);
         assert!(auth.allows_origin("null"));
+        assert!(auth.allows_origin("file://"));
         assert!(auth.allows_origin("http://127.0.0.1:3890"));
         assert!(auth.allows_origin("http://localhost:3890"));
         assert!(auth.allows_origin("http://127.0.0.1:1234"));

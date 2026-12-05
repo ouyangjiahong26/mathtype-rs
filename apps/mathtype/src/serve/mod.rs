@@ -685,6 +685,16 @@ mod tests {
     }
 
     #[test]
+    fn a_file_origin_from_a_local_page_is_allowed() {
+        let raw = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: file://\r\nAuthorization: Bearer test-token\r\n\r\n";
+        let text = String::from_utf8_lossy(&exchange(raw)).into_owned();
+        assert!(
+            text.contains("Access-Control-Allow-Origin: file://\r\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn an_options_preflight_is_answered_204_with_no_body_and_no_token() {
         let raw = b"OPTIONS /convert HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:3890\r\nAccess-Control-Request-Headers: authorization,content-type\r\nContent-Length: 0\r\n\r\n";
         let text = String::from_utf8_lossy(&exchange(raw)).into_owned();
