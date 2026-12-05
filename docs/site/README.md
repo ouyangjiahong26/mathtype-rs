@@ -63,7 +63,7 @@ python3 -m http.server --directory /tmp/pages-preview 8000
 
 然后打开 <http://localhost:8000/mathtype-rs/> 与 <http://localhost:8000/mathtype-rs/tutorial/latex-to-docx/>。
 
-## AVIF
+## AVIF 与 WebP
 
 大图同时提供 AVIF、WebP 与 PNG，`srcset` 按这个顺序让浏览器取第一个支持的格式。AVIF 用 FFmpeg 的 `libaom-av1` 编码，例如：
 
@@ -72,6 +72,18 @@ ffmpeg -i editor-final-1800.png -c:v libaom-av1 -still-picture 1 -crf 26 -pix_fm
 ```
 
 900 px 与 1800 px 两档都按同一命令生成。Pillow 12.1 不带 AVIF 写入支持，`avifenc` 也没有安装，生成时不依赖它们。
+
+PNG 与 WebP 用 Pillow 生成。1800 px 档从 `promo/assets/editor/edit-01-window.png` 与 `edit-05-window.png` 原样保存，900 px 档用 LANCZOS 缩到 900 × 540，WebP 取 quality 82、method 6。以 `editor-final` 为例：
+
+```python
+from PIL import Image
+
+img = Image.open("editor-final-1800.png").convert("RGB")
+small = img.resize((900, 540), Image.Resampling.LANCZOS)
+small.save("editor-final-900.png")
+img.save("editor-final-1800.webp", quality=82, method=6)
+small.save("editor-final-900.webp", quality=82, method=6)
+```
 
 ## 字体与外部资源
 
