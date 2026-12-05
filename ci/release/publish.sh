@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 标签发布收尾与受控回滚：收集两个平台的四个产物，生成 SHA256SUMS 与 Release 说明，
-# 用 gh 创建或幂等更新 GitHub Release 并同步五个附件。
+# 标签发布收尾与受控回滚：收集两个平台的四个产物，生成 SHA256SUMS，
+# 取 docs/releases/<标签>.md 作为 Release 说明，用 gh 创建或幂等更新 GitHub Release 并同步五个附件。
 #
 # 首次创建时单条命令原子化上传全部附件，避免先创建空 Release 再补传。
 # Release 已存在时覆盖同名附件、清理多余旧附件、更新发布标题及说明正文。
@@ -28,17 +28,11 @@ usage() {
   --dry-run         本地试跑，等同于 RELEASE_DRY_RUN=1
   --rollback        删除对应标签的 GitHub Release（保留 Git 标签），等同于 RELEASE_ROLLBACK=1
   -h, --help        显示本帮助说明
-
-环境变量：
-  MATHTYPE_RS_SIGNED=true
-                    本次 Windows 产物的签名结果，取 build-windows 作业的 signed 输出。
-                    为 true 时发布说明写已签名，其他值写未签名与 SmartScreen 步骤。
 EOF
 }
 
 DRY_RUN="${RELEASE_DRY_RUN:-0}"
 ROLLBACK="${RELEASE_ROLLBACK:-0}"
-SIGNED="${MATHTYPE_RS_SIGNED:-false}"
 CLI_TAG=""
 
 while [ "$#" -gt 0 ]; do
@@ -165,58 +159,9 @@ done
 )
 
 CURATED_NOTES="docs/releases/$TAG.md"
-if [ -f "$CURATED_NOTES" ]; then
-    [ -s "$CURATED_NOTES" ] || fail "发布说明文件为空：$CURATED_NOTES"
-    cp "$CURATED_NOTES" "$OUT/release-notes.md"
-else
-    [ -f CHANGELOG.md ] || fail "未找到 CHANGELOG.md"
-    SECTION="$(extract_changelog_section "$VERSION")"
-    if [ -z "$SECTION" ]; then
-        fail "CHANGELOG.md 缺少 v$VERSION 小节或小节正文为空"
-    fi
-
-    {
-        printf '%s\n\n' "$SECTION"
-        printf '## 安装\n\n'
-        printf 'Linux amd64：\n\n'
-        printf '```bash\n'
-        printf 'sudo apt install ./%s\n' "$DEB_NAME"
-        printf 'mathtype-rs-install-addons\n'
-        printf '```\n\n'
-        printf '也可以解压 tar 包直接运行：\n\n'
-        printf '```bash\n'
-        printf 'tar -xzf %s\n' "$LINUX_NAME"
-        printf 'mkdir -p ~/.local/bin\n'
-        printf 'mv mathtype-rs ~/.local/bin/\n'
-        printf 'export PATH="$HOME/.local/bin:$PATH"\n'
-        printf 'mathtype-rs --version\n'
-        printf '```\n\n'
-        printf 'Linux 包在 Debian 12 上构建，需要 glibc 2.35 或更高，Ubuntu 22.04、Debian 12 及更新版本满足。\n\n'
-        printf 'Windows x64 安装包（完整模式）：\n\n'
-        printf '```powershell\n'
-        printf '.\\%s /ALLUSERS /SILENT\n' "$SETUP_NAME"
-        printf '```\n\n'
-        printf '精简模式把 /ALLUSERS 换成 /CURRENTUSER，不注册 OLE，Word 内嵌公式不可用。\n\n'
-        printf '免安装包解压后在管理员 PowerShell 里运行 install.ps1 -Scope Machine 配置加载项，精简模式去掉 -Scope Machine：\n\n'
-        printf '```powershell\n'
-        printf 'Expand-Archive %s -DestinationPath $env:LOCALAPPDATA\\Programs\\mathtype-rs\n' "$WINDOWS_NAME"
-        printf 'powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\\Programs\\mathtype-rs\\install.ps1 -Scope Machine\n'
-        printf '```\n\n'
-        printf '卸载在管理员 PowerShell 里运行 install.ps1 -Uninstall -Scope Machine，精简模式去掉 -Scope Machine。\n\n'
-        printf '用 SHA256SUMS 校验下载：\n\n'
-        printf '```bash\n'
-        printf 'sha256sum --check SHA256SUMS\n'
-        printf '```\n\n'
-        # 签名状态取 build-windows 作业的输出。精选发布说明自己写签名段落，
-        # 这里只给从 CHANGELOG 生成的说明补一段。
-        printf '## Windows 代码签名\n\n'
-        if [ "$SIGNED" = "true" ]; then
-            printf 'Windows 安装包与三个可执行文件已做 Authenticode 签名。\n'
-        else
-            printf 'Windows 产物尚未做 Authenticode 签名。SmartScreen 提示时选“更多信息”，再选“仍要运行”。\n'
-        fi
-    } > "$OUT/release-notes.md"
-fi
+[ -f "$CURATED_NOTES" ] || fail "缺少发布说明：$CURATED_NOTES，按 docs/releases/README.md 编写"
+[ -s "$CURATED_NOTES" ] || fail "发布说明文件为空：$CURATED_NOTES"
+cp "$CURATED_NOTES" "$OUT/release-notes.md"
 
 if [ "$DRY_RUN" = "1" ]; then
     echo "RELEASE_DRY_RUN=1，未创建 Release。生成的文件："

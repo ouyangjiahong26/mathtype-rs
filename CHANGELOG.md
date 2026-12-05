@@ -1,6 +1,6 @@
 # Changelog
 
-本项目的显著变更记录在此文件中。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。发布说明默认取对应版本小节的正文，末尾由发布作业追加两个平台的解压与放入 PATH 的步骤。仓库提供 `docs/releases/<标签>.md` 时以该文件为发布说明，不再追加。
+本项目的显著变更记录在此文件中。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。发布说明不由本文件生成，按 `docs/releases/README.md` 写在 `docs/releases/<标签>.md`，由发布作业原样上传。
 
 v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `GitLab !NNN` 都是极狐 GitLab 的 issue 与合并请求编号。
 

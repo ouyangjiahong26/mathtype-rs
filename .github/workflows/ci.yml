@@ -303,8 +303,6 @@ jobs:
       !cancelled() &&
       (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped')
     runs-on: windows-latest
-    outputs:
-      signed: ${{ steps.package.outputs.signed }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -449,4 +447,3 @@ jobs:
       - run: bash ci/release/publish.sh
         env:
           GH_TOKEN: ${{ github.token }}
-          MATHTYPE_RS_SIGNED: ${{ needs.build-windows.outputs.signed }}
