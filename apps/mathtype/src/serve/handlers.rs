@@ -256,7 +256,9 @@ pub(crate) fn batch(request: Request) -> Reply {
 /// the OLE equation objects whose ProgID matches `?progid=Prefix,...` (our objects and
 /// MathType's by default); the parts are resolved here so the core rewrites the named objects
 /// and no others. `?count=N` is the number of matching objects the host saw: a mismatch refuses
-/// the request instead of risking a wrong ordinal.
+/// the request instead of risking a wrong ordinal. A host that can name the selected objects
+/// directly sends `?parts=word/embeddings/oleObject1.bin,...` instead of `?only=`; parts are
+/// resolved against the document's format targets without a ProgID or count filter.
 ///
 /// The answer is JSON like /batch in replace mode: `{"report":{...},"docx":"<base64>"}` when at
 /// least one object was rewritten, `{"report":{...}}` otherwise. `skipped` counts the selected
@@ -288,13 +290,23 @@ pub(crate) fn format_equations(request: Request) -> Reply {
         Ok(only) => only,
         Err(message) => return Reply::text(400, &message),
     };
+    let parts = match request.object_parts() {
+        Ok(parts) => parts,
+        Err(message) => return Reply::text(400, &message),
+    };
+    if only.is_some() && parts.is_some() {
+        return Reply::text(400, "give only ?only= or ?parts=, not both");
+    }
+    if parts.is_some() && request.param("count").is_some() {
+        return Reply::text(400, "?count= only applies to ?only=");
+    }
     let expected = match request.object_count() {
         Ok(count) => count,
         Err(message) => return Reply::text(400, &message),
     };
-    let (parts, skipped) = match &only {
-        None => (None, 0),
-        Some(indices) => {
+    let (selected_parts, skipped) = match (&only, &parts) {
+        (None, None) => (None, 0),
+        (Some(indices), None) => {
             match selected_equation_parts(
                 &request.body,
                 indices,
@@ -305,8 +317,10 @@ pub(crate) fn format_equations(request: Request) -> Reply {
                 Err(message) => return Reply::text(400, &message),
             }
         }
+        (None, Some(parts)) => (Some(parts.clone()), 0),
+        (Some(_), Some(_)) => unreachable!("the both-given case returned above"),
     };
-    let scope = match &parts {
+    let scope = match &selected_parts {
         None => mt_batch::FormatScope::All,
         Some(parts) => mt_batch::FormatScope::Parts(parts),
     };
@@ -2253,6 +2267,51 @@ mod tests {
         assert!(json.contains("\"total\":0"), "{json}");
         assert!(json.contains("\"skipped\":1"), "{json}");
         assert!(!json.contains("\"docx\""), "{json}");
+    }
+
+    #[test]
+    fn format_equations_parts_selects_the_named_object() {
+        let reply = call(
+            "POST",
+            "/format-equations?preset=compact&parts=word%2Fembeddings%2FoleObject1.bin",
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let json = text(&reply);
+        assert!(json.contains("\"total\":1"), "{json}");
+        assert!(json.contains("\"succeeded\":1"), "{json}");
+        assert!(json.contains("\"docx\""), "{json}");
+
+        let reply = call(
+            "POST",
+            "/format-equations?preset=compact&parts=word%2Fembeddings%2FoleObject9.bin",
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(
+            text(&reply).contains("not a format target"),
+            "{}",
+            text(&reply)
+        );
+    }
+
+    #[test]
+    fn format_equations_parts_cannot_be_combined_with_only_or_count() {
+        let reply = call(
+            "POST",
+            "/format-equations?preset=compact&parts=word%2Fembeddings%2FoleObject1.bin&only=1",
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains("?parts="), "{}", text(&reply));
+
+        let reply = call(
+            "POST",
+            "/format-equations?preset=compact&parts=word%2Fembeddings%2FoleObject1.bin&count=1",
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains("?count="), "{}", text(&reply));
     }
 
     #[test]

@@ -669,6 +669,77 @@ class BridgeDocumentTests(unittest.TestCase):
         self.assertEqual(answer["report"]["succeeded"], 1)
         self.assertEqual(answer["docx"], b"FORMATTED")
 
+    def test_format_equations_sends_the_selection_and_source_params(self):
+        seen = {}
+
+        def case(handler):
+            seen["path"] = urlparse(handler.path)
+            seen["body"] = read_body(handler)
+            payload = json.dumps({
+                "report": {"preset": "剪贴板", "total": 2, "succeeded": 2, "failures": []},
+                "docx": "Rk9STUFUVEVE",
+                "skipped": 1,
+            }).encode()
+            reply(handler, 200, payload, "application/json")
+
+        with BridgeServer(case) as server:
+            bridge = Bridge(f"http://127.0.0.1:{server.port}")
+            answer = bridge.format_equations(
+                b"<docx>",
+                from_source="clipboard",
+                only=[1, 3],
+                count=4,
+                progid="MathTypeRs,Equation.DSMT4",
+            )
+
+        self.assertEqual(seen["path"].path, "/format-equations")
+        self.assertEqual(
+            seen["path"].query,
+            "from=clipboard&only=1%2C3&count=4&progid=MathTypeRs%2CEquation.DSMT4",
+        )
+        self.assertEqual(seen["body"], b"<docx>")
+        self.assertEqual(answer["skipped"], 1)
+
+    def test_format_equations_sends_parts(self):
+        seen = {}
+
+        def case(handler):
+            seen["path"] = urlparse(handler.path)
+            seen["body"] = read_body(handler)
+            payload = json.dumps({
+                "report": {"preset": "紧凑", "total": 2, "succeeded": 2, "failures": []},
+                "docx": "Rk9STUFUVEVE",
+            }).encode()
+            reply(handler, 200, payload, "application/json")
+
+        with BridgeServer(case) as server:
+            bridge = Bridge(f"http://127.0.0.1:{server.port}")
+            bridge.format_equations(
+                b"<docx>",
+                preset="compact",
+                parts=[
+                    "word/embeddings/oleObject1.bin",
+                    "word/embeddings/oleObject2.bin",
+                ],
+            )
+
+        self.assertEqual(
+            seen["path"].query,
+            "preset=compact&parts=word%2Fembeddings%2FoleObject1.bin%2C"
+            "word%2Fembeddings%2FoleObject2.bin",
+        )
+
+    def test_format_equations_refuses_two_or_no_baselines(self):
+        bridge = Bridge("http://127.0.0.1:1")
+        with self.assertRaises(ValueError):
+            bridge.format_equations(b"<docx>")
+        with self.assertRaises(ValueError):
+            bridge.format_equations(b"<docx>", preset="compact", from_source="clipboard")
+        with self.assertRaises(ValueError):
+            bridge.format_equations(
+                b"<docx>", preset="compact", only=[1], parts=["word/embeddings/oleObject1.bin"]
+            )
+
     def test_export_html_returns_the_page_bytes(self):
         seen = {}
 

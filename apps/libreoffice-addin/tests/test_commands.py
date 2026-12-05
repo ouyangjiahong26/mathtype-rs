@@ -98,8 +98,17 @@ class FakeBridge:
             answer = dict(answer, docx=base64.b64decode(answer["docx"]))
         return answer
 
-    def format_equations(self, docx_bytes, preset):
-        self.format_calls.append((docx_bytes, preset))
+    def format_equations(self, docx_bytes, preset=None, from_source=None,
+                         only=None, count=None, progid=None, parts=None):
+        self.format_calls.append({
+            "docx": docx_bytes,
+            "preset": preset,
+            "from": from_source,
+            "only": only,
+            "count": count,
+            "progid": progid,
+            "parts": parts,
+        })
         answer = self.format_answers.pop(0)
         if "docx" in answer:
             answer = dict(answer, docx=base64.b64decode(answer["docx"]))
@@ -164,7 +173,9 @@ class FakeWriter:
         self.numbered_list = []
         self.latest = None
         self.asked = ("plain", 1)
-        self.preset = "compact"
+        self.format_choice = ("document", "preset", "compact")
+        self.selected_parts = []
+        self.selected_error = None
         self.stored = None
         self.break_values = (1, None)
         self.break_edit = (2, None, False)
@@ -218,8 +229,13 @@ class FakeWriter:
     def ask_numbering_settings(self, doc, style, start):
         return self.asked
 
-    def ask_style_preset(self, doc):
-        return self.preset
+    def ask_format_equations(self, doc):
+        return self.format_choice
+
+    def selected_equations(self, doc, docx_bytes=None):
+        if self.selected_error is not None:
+            raise self.selected_error
+        return self.selected_parts
 
     def ensure_break_numbering(self, doc, style):
         self.break_numbering.append(style)
@@ -824,22 +840,100 @@ class DocumentFlowTests(unittest.TestCase):
             "report": {"preset": "紧凑", "total": 2, "succeeded": 1,
                        "failures": [{"index": 2, "location": "第 2 段", "error": "读不出公式"}]},
             "docx": base64.b64encode(b"FORMATTED").decode(),
+            "skipped": 1,
         }])
         writer = FakeWriter()
 
         format_equations_flow(DOC, bridge, writer)
 
-        self.assertEqual(bridge.format_calls, [(b"<docx>", "compact")])
+        self.assertEqual(bridge.format_calls, [{
+            "docx": b"<docx>", "preset": "compact", "from": None,
+            "only": None, "count": None, "progid": None, "parts": None,
+        }])
         self.assertEqual(writer.files, {"/tmp/doc-formatted.docx": b"FORMATTED"})
         self.assertEqual(writer.opened, ["/tmp/doc-formatted.docx"])
         self.assertEqual(len(writer.messages), 1)
-        self.assertIn("已重设 1 个", writer.messages[0])
+        self.assertIn("已格式化 1 个公式对象", writer.messages[0])
+        self.assertIn("跳过 1 个没有公式流的对象", writer.messages[0])
         self.assertIn("失败 1 个", writer.messages[0])
         self.assertIn("读不出公式", writer.messages[0])
 
-    def test_a_cancelled_preset_dialog_writes_nothing(self):
+    def test_format_selected_equations_sends_parts(self):
+        bridge = FakeBridge(format_answers=[{
+            "report": {"preset": "紧凑", "total": 2, "succeeded": 2, "failures": []},
+            "docx": base64.b64encode(b"FORMATTED").decode(),
+        }])
+        parts = ["word/embeddings/oleObject1.bin", "word/embeddings/oleObject2.bin"]
+        writer = FakeWriter(format_choice=("selection", "preset", "compact"),
+                            selected_parts=parts)
+
+        format_equations_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.format_calls, [{
+            "docx": b"<docx>", "preset": "compact", "from": None,
+            "only": None, "count": None, "progid": None, "parts": parts,
+        }])
+        self.assertEqual(writer.opened, ["/tmp/doc-formatted.docx"])
+
+    def test_format_selection_without_equations_writes_nothing(self):
         bridge = FakeBridge()
-        writer = FakeWriter(preset=None)
+        writer = FakeWriter(format_choice=("selection", "preset", "default"),
+                            selected_parts=[])
+
+        format_equations_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.format_calls, [])
+        self.assertEqual(writer.files, {})
+        self.assertEqual(writer.messages, [
+            "选区里没有公式对象，未写出文档。请先选中公式，或改用全文档。"
+        ])
+
+    def test_format_selection_reports_an_unmatched_part(self):
+        bridge = FakeBridge()
+        writer = FakeWriter(
+            format_choice=("selection", "preset", "default"),
+            selected_error=ValueError("公式对象 Obj100 在导出的 DOCX 里没有唯一对应部件。"),
+        )
+
+        with self.assertRaises(CommandError):
+            format_equations_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.format_calls, [])
+        self.assertEqual(writer.files, {})
+
+    def test_format_selected_equations_from_clipboard_sends_no_preset(self):
+        bridge = FakeBridge(format_answers=[{
+            "report": {"preset": "剪贴板", "total": 2, "succeeded": 2, "failures": []},
+            "docx": base64.b64encode(b"FORMATTED").decode(),
+        }])
+        parts = ["word/embeddings/oleObject1.bin", "word/embeddings/oleObject3.bin"]
+        writer = FakeWriter(format_choice=("selection", "clipboard", "default"),
+                            selected_parts=parts)
+
+        format_equations_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.format_calls, [{
+            "docx": b"<docx>", "preset": None, "from": "clipboard",
+            "only": None, "count": None, "progid": None, "parts": parts,
+        }])
+
+    def test_format_from_new_equation_sends_no_preset(self):
+        bridge = FakeBridge(format_answers=[{
+            "report": {"preset": "新公式偏好", "total": 1, "succeeded": 1, "failures": []},
+            "docx": base64.b64encode(b"FORMATTED").decode(),
+        }])
+        writer = FakeWriter(format_choice=("document", "new-equation", "default"))
+
+        format_equations_flow(DOC, bridge, writer)
+
+        self.assertEqual(bridge.format_calls, [{
+            "docx": b"<docx>", "preset": None, "from": "new-equation",
+            "only": None, "count": None, "progid": None, "parts": None,
+        }])
+
+    def test_a_cancelled_format_dialog_writes_nothing(self):
+        bridge = FakeBridge()
+        writer = FakeWriter(format_choice=None)
 
         format_equations_flow(DOC, bridge, writer)
 

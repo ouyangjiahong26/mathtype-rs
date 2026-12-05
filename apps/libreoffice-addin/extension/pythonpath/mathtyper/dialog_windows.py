@@ -1,13 +1,13 @@
 """Dialogs built from UNO toolkit windows (ADR 0006, ADR 0007).
 
-Three dialogs serve commands: the numbering settings dialog asks which style
+Four dialogs serve commands: the numbering settings dialog asks which style
 and start value the document uses, the reference dialog lists the numbered
-equations for the user to pick one, and the preset dialog asks which style
-preset to apply to every equation object. All are built from
-`com.sun.star.awt` windows so they run inside any LibreOffice, and all return
-plain values so the command flows stay testable with fakes. What a confirmed
-dialog stands for is parsed in `dialogs`, which is pure Python; this module
-needs UNO.
+equations for the user to pick one, the format dialog asks the range and
+baseline for “格式化公式”, and the break dialog edits a chapter break. All are
+built from `com.sun.star.awt` windows so they run inside any LibreOffice, and
+all return plain values so the command flows stay testable with fakes. What a
+confirmed dialog stands for is parsed in `dialogs`, which is pure Python; this
+module needs UNO.
 
 Every window was verified by probe against LibreOffice 26.2: a `dialog` is
 a TOP-class window that answers `XDialog.execute()`; `pushbutton`, `fixedtext`,
@@ -51,25 +51,40 @@ def ask_numbering_settings(ctx, document, style, start):
         dialog.dispose()
 
 
-def ask_style_preset(ctx, document, presets):
-    """Ask which style preset to apply (the shared “格式化公式” command).
+def ask_format_equations(ctx, document, presets):
+    """Ask the range and baseline for “格式化公式”.
 
-    `presets` are `(id, label)` pairs; the dialog lists the labels and returns
-    the id, or None on cancel."""
-    dialog = _Dialog(ctx, document, "格式化公式", 320, 110)
+    `presets` are `(id, label)` pairs; the preset list shows the labels. Returns
+    `(scope_position, source_position, preset_position)`, or None on cancel;
+    `dialogs.format_result` turns the positions into a choice."""
+    dialog = _Dialog(ctx, document, "格式化公式", 340, 260)
     try:
-        dialog.label("样式预设", 10, 14)
-        presets_box = dialog.control("listbox", 90, 10, 210, 70)
+        dialog.label("范围", 10, 14)
+        scopes = dialog.control("listbox", 90, 10, 220, 48)
+        for label in ("选中的公式", "全文档"):
+            scopes.addItem(label, scopes.getItemCount())
+        scopes.selectItemPos(1, True)
+
+        dialog.label("基准", 10, 70)
+        sources = dialog.control("listbox", 90, 66, 220, 64)
+        for label in ("样式预设", "剪贴板里的公式", "新公式偏好"):
+            sources.addItem(label, sources.getItemCount())
+        sources.selectItemPos(0, True)
+
+        dialog.label("样式预设", 10, 134)
+        presets_box = dialog.control("listbox", 90, 130, 220, 76)
         for _, label in presets:
             presets_box.addItem(label, presets_box.getItemCount())
         presets_box.selectItemPos(0, True)
-        ok = dialog.control("pushbutton", 150, 78, 70, 24, label="确定")
-        cancel = dialog.control("pushbutton", 230, 78, 60, 24, label="取消")
+
+        ok = dialog.control("pushbutton", 160, 216, 70, 24, label="确定")
+        cancel = dialog.control("pushbutton", 240, 216, 70, 24, label="取消")
         dialog.on_command(ok, _OK)
         dialog.on_command(cancel, _CANCEL)
         if dialog.execute() != _OK:
             return None
-        return dialogs.preset_result(presets_box.getSelectedItemPos(), presets)
+        return (scopes.getSelectedItemPos(), sources.getSelectedItemPos(),
+                presets_box.getSelectedItemPos())
     finally:
         dialog.dispose()
 

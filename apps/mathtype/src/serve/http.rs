@@ -93,6 +93,22 @@ impl Request {
         crate::format_equations::parse_indices(&value, "?only=").map(Some)
     }
 
+    /// The `?parts=` object part names, comma-separated after percent-decoding.
+    pub(crate) fn object_parts(&self) -> Result<Option<Vec<String>>, String> {
+        let Some(value) = self.param("parts") else {
+            return Ok(None);
+        };
+        let parts: Vec<String> = value
+            .split(',')
+            .map(|part| part.trim().to_owned())
+            .filter(|part| !part.is_empty())
+            .collect();
+        if parts.is_empty() {
+            return Err("?parts= must name at least one object part".to_owned());
+        }
+        Ok(Some(parts))
+    }
+
     /// The `?count=` of matching equation objects the host saw, when it can count them.
     pub(crate) fn object_count(&self) -> Result<Option<usize>, String> {
         match self.param("count") {

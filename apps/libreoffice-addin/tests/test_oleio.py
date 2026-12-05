@@ -6,12 +6,19 @@ xlink:href="./ObjN">`. The reader maps object names to entries and pulls the
 compound file bytes; these tests build the package by hand.
 """
 
+import io
 import unittest
 import zipfile
 from pathlib import Path
 import tempfile
 
-from mathtyper.oleio import object_entries, read_object_bytes, object_entry_for_name
+from mathtyper.oleio import (
+    docx_object_parts,
+    object_bytes_by_name,
+    object_entries,
+    object_entry_for_name,
+    read_object_bytes,
+)
 
 CFB_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 
@@ -61,6 +68,34 @@ class ObjectEntryTests(unittest.TestCase):
     def test_reading_a_missing_entry_raises(self):
         with self.assertRaises(KeyError):
             read_object_bytes(self.path, "Obj999")
+
+
+class ExportPartsTests(unittest.TestCase):
+    """The DOCX embeddings and ODT object entries, read from package bytes."""
+
+    def test_docx_object_parts_lists_the_embeddings(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("word/document.xml", "<w:document/>")
+            archive.writestr("word/embeddings/oleObject1.bin", CFB_MAGIC + b"\x00" * 100)
+            archive.writestr("word/embeddings/oleObject2.bin", CFB_MAGIC + b"\x01" * 50)
+        parts = docx_object_parts(buffer.getvalue())
+        self.assertEqual(
+            [name for name, _ in parts],
+            ["word/embeddings/oleObject1.bin", "word/embeddings/oleObject2.bin"],
+        )
+        self.assertEqual(parts[0][1][:8], CFB_MAGIC)
+        self.assertEqual(parts[1][1][8:], b"\x01" * 50)
+
+    def test_object_bytes_by_name_lists_obj_entries(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("content.xml", "<office/>")
+            archive.writestr("Obj100", CFB_MAGIC + b"\x00" * 10)
+            archive.writestr("Obj101", CFB_MAGIC + b"\x01" * 10)
+        entries = object_bytes_by_name(buffer.getvalue())
+        self.assertEqual(sorted(entries), ["Obj100", "Obj101"])
+        self.assertEqual(entries["Obj101"][8:], b"\x01" * 10)
 
 
 if __name__ == "__main__":

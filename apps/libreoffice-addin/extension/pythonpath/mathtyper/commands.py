@@ -374,21 +374,41 @@ def check_service_flow(doc, bridge, writer):
 
 
 def format_equations_flow(doc, bridge, writer):
-    """Reset every embedded equation object's preferences to a built-in preset.
+    """Set the selected equation objects' preferences, or every equation
+    object's, from a style preset, the clipboard formula, or the editor's
+    new-equation preferences.
 
     The bridge works on a docx copy of the open document and answers with the
     rewritten docx and the per-item report. The copy is written beside the
     original as `<名>-formatted.docx` and opened; the original stays as it is.
-    A document whose objects hold no equation stream has nothing to rewrite,
-    so no copy is written.
+    A selection with no equation object writes nothing.
     """
-    preset = writer.ask_style_preset(doc)
-    if preset is None:
-        return
     path = _output_path(doc, writer, "-formatted.docx", "格式化公式")
-    answer = bridge.format_equations(writer.docx_bytes(doc), preset)
+    choice = writer.ask_format_equations(doc)
+    if choice is None:
+        return
+    scope, source, preset = choice
+    docx = writer.docx_bytes(doc)
+    parts = []
+    if scope == "selection":
+        try:
+            parts = writer.selected_equations(doc, docx)
+        except ValueError as error:
+            raise CommandError(str(error))
+        if not parts:
+            writer.show_message(
+                doc, "选区里没有公式对象，未写出文档。请先选中公式，或改用全文档。")
+            return
+    answer = bridge.format_equations(
+        docx,
+        preset=preset if source == "preset" else None,
+        from_source=source if source != "preset" else None,
+        parts=parts if scope == "selection" else None,
+    )
     report = answer.get("report", {})
     failures = report.get("failures", [])
+    skipped = answer.get("skipped", 0)
+    skipped_note = "，跳过 %d 个没有公式流的对象" % skipped if skipped else ""
     if "docx" not in answer:
         if not report.get("total", 0):
             writer.show_message(doc, "文档里没有公式对象，未写出文档。")
@@ -399,8 +419,8 @@ def format_equations_flow(doc, bridge, writer):
     writer.write_file(path, answer["docx"])
     writer.open_document(path)
     writer.show_message(doc, _failure_lines(
-        "已重设 %d 个公式对象的首选项，失败 %d 个，结果：%s"
-        % (report.get("succeeded", 0), len(failures), path), failures))
+        "已格式化 %d 个公式对象%s，失败 %d 个，结果：%s"
+        % (report.get("succeeded", 0), skipped_note, len(failures), path), failures))
 
 
 def _failure_lines(headline, failures):
