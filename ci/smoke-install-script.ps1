@@ -20,16 +20,22 @@
       4. The registered uninstaller removes the install directory, the uninstall entry and both
          shortcuts.
 
-    A developer machine that already has mathtype-rs skips the smoke, so an existing installation
-    is never replaced. A GitHub runner starts clean, so an installation found there was left
-    behind by an earlier stage and fails the smoke instead of skipping it. LibreOffice is skipped
-    through MATHTYPE_RS_TEST_SKIP_HOSTS for the same reason as in ci/release/package-windows.ps1.
+    A machine that already has mathtype-rs fails the smoke with the uninstall entries and
+    directory that were found, because the smoke never replaces an existing installation and a
+    runner should not have one before this step. -SkipIfInstalled skips instead, for a developer
+    machine. LibreOffice is skipped through MATHTYPE_RS_TEST_SKIP_HOSTS for the same reason as in
+    ci/release/package-windows.ps1.
 
     Windows PowerShell 5.1 turns a native command's stderr into a terminating error under Stop.
     This script leaves ErrorActionPreference alone and runs children with redirected output.
+
+.PARAMETER SkipIfInstalled
+    Skips instead of failing when mathtype-rs is already installed on this machine.
 #>
 [CmdletBinding()]
-param()
+param(
+    [switch] $SkipIfInstalled
+)
 
 $root = Split-Path -Parent $PSScriptRoot
 $script = Join-Path $root 'installer\windows\install-mathtype-rs.ps1'
@@ -59,6 +65,13 @@ function Assert-NotInstalled([string] $Stage) {
     foreach ($shortcut in $shortcuts) {
         if (Test-Path -LiteralPath $shortcut) { throw "$Stage left $shortcut behind" }
     }
+}
+
+function Get-InstallLeftovers {
+    # The uninstall entries and the install directory are what an installation leaves behind.
+    $found = @($uninstallKeys | Where-Object { Test-Path -LiteralPath $_ })
+    if (Test-Path -LiteralPath $installRoot) { $found += $installRoot }
+    return $found
 }
 
 function Invoke-ChildPowerShell([string[]] $Arguments, [string] $Label) {
@@ -109,14 +122,14 @@ function Remove-Installation([string] $Stage) {
     }
 }
 
-$alreadyInstalled = @($uninstallKeys | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0 -or
-    (Test-Path -LiteralPath $installRoot)
-if ($alreadyInstalled) {
+$leftovers = @(Get-InstallLeftovers)
+if ($leftovers.Count -gt 0) {
+    $found = $leftovers -join ', '
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
-    if ($env:GITHUB_ACTIONS -eq 'true') {
-        throw "mathtype-rs is already installed in $installRoot. The smoke does not replace an existing installation, and a runner should not have one before this step."
+    if (-not $SkipIfInstalled) {
+        throw "mathtype-rs is already installed on this machine ($found). The smoke does not replace an existing installation, and a runner should not have one before this step. Pass -SkipIfInstalled to skip."
     }
-    Write-Host 'skipping: mathtype-rs is already installed on this machine'
+    Write-Host "skipping: mathtype-rs is already installed on this machine ($found)"
     exit 0
 }
 foreach ($shortcut in $shortcuts) {
