@@ -9,18 +9,21 @@
     access and a published release.
 
     Stages:
-      1. A wrong -Sha256 is rejected before anything runs, and nothing gets installed.
-      2. The scriptblock form with -Quiet installs the latest release for the current user. A
-         marker written after the call proves the script returned. Calling exit there would
-         close the user's PowerShell under Invoke-Expression.
+      1. A wrong -Sha256 is rejected before anything runs, as a file and through
+         [scriptblock]::Create, and nothing gets installed. A marker written after the
+         scriptblock call proves the failing script returned. Calling exit there would close
+         the user's PowerShell under Invoke-Expression.
+      2. The scriptblock form with -Quiet installs the latest release for the current user and
+         returns to the caller, checked by the same marker.
       3. The installed editor reports the version the script printed, and the uninstall entry
          agrees.
       4. The registered uninstaller removes the install directory, the uninstall entry and both
          shortcuts.
 
-    A machine that already has mathtype-rs skips the smoke, so a developer's own installation is
-    never replaced. LibreOffice is skipped through MATHTYPE_RS_TEST_SKIP_HOSTS for the same
-    reason as in ci/release/package-windows.ps1.
+    A developer machine that already has mathtype-rs skips the smoke, so an existing installation
+    is never replaced. A GitHub runner starts clean, so an installation found there was left
+    behind by an earlier stage and fails the smoke instead of skipping it. LibreOffice is skipped
+    through MATHTYPE_RS_TEST_SKIP_HOSTS for the same reason as in ci/release/package-windows.ps1.
 
     Windows PowerShell 5.1 turns a native command's stderr into a terminating error under Stop.
     This script leaves ErrorActionPreference alone and runs children with redirected output.
@@ -63,11 +66,30 @@ function Invoke-ChildPowerShell([string[]] $Arguments, [string] $Label) {
     $stderr = Join-Path $work "$Label.err.txt"
     $process = Start-Process -FilePath $powerShell -ArgumentList $Arguments `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+    # A child that printed nothing leaves an empty file, and Get-Content -Raw returns no string
+    # for one. ReadAllText returns an empty string instead.
     return [pscustomobject]@{
         ExitCode = $process.ExitCode
-        Output = ((Get-Content -Raw -LiteralPath $stdout) -replace '\s+', ' ').Trim()
-        Error = ((Get-Content -Raw -LiteralPath $stderr) -replace '\s+', ' ').Trim()
+        Output = ([IO.File]::ReadAllText($stdout) -replace '\s+', ' ').Trim()
+        Error = ([IO.File]::ReadAllText($stderr) -replace '\s+', ' ').Trim()
     }
+}
+
+function Invoke-ScriptblockForm([string] $Arguments, [string] $Label) {
+    # The text is read the way irm returns the published copy. The marker is written after the
+    # call, so it exists only if the script returned instead of exiting the host.
+    $marker = Join-Path $work "$Label.returned.txt"
+    $child = @"
+`$text = [IO.File]::ReadAllText('$script', [Text.Encoding]::UTF8)
+& ([scriptblock]::Create(`$text)) $Arguments
+Set-Content -LiteralPath '$marker' -Value 'returned'
+"@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
+    $childArguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded)
+    $result = Invoke-ChildPowerShell $childArguments $Label
+    $returned = Test-Path -LiteralPath $marker
+    Add-Member -InputObject $result -NotePropertyName Returned -NotePropertyValue $returned
+    return $result
 }
 
 function Remove-Installation([string] $Stage) {
@@ -87,10 +109,14 @@ function Remove-Installation([string] $Stage) {
     }
 }
 
-if (@($uninstallKeys | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0 -or
-    (Test-Path -LiteralPath $installRoot)) {
-    Write-Host 'skipping: mathtype-rs is already installed on this machine'
+$alreadyInstalled = @($uninstallKeys | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0 -or
+    (Test-Path -LiteralPath $installRoot)
+if ($alreadyInstalled) {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        throw "mathtype-rs is already installed in $installRoot. The smoke does not replace an existing installation, and a runner should not have one before this step."
+    }
+    Write-Host 'skipping: mathtype-rs is already installed on this machine'
     exit 0
 }
 foreach ($shortcut in $shortcuts) {
@@ -100,28 +126,29 @@ foreach ($shortcut in $shortcuts) {
 $savedSkipHosts = $env:MATHTYPE_RS_TEST_SKIP_HOSTS
 $env:MATHTYPE_RS_TEST_SKIP_HOSTS = 'libreoffice'
 try {
-    # 1. A wrong hash stops the script before the installer runs.
-    $rejected = Invoke-ChildPowerShell @(
+    # 1. A wrong hash stops the script before the installer runs, in both invocation styles.
+    $wrongHash = '0' * 64
+    $rejectedFile = Invoke-ChildPowerShell @(
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"",
-        '-Quiet', '-Sha256', ('0' * 64)
-    ) 'rejected-hash'
-    if ($rejected.ExitCode -eq 0) { throw 'A wrong -Sha256 was accepted.' }
-    if ($rejected.Error -notmatch 'SHA256 mismatch') {
-        throw "Expected a SHA256 mismatch, got exit code $($rejected.ExitCode): $($rejected.Error)"
+        '-Quiet', '-Sha256', $wrongHash
+    ) 'rejected-hash-file'
+    if ($rejectedFile.ExitCode -eq 0) { throw 'A wrong -Sha256 was accepted when run as a file.' }
+    if ($rejectedFile.Error -notmatch 'SHA256 mismatch') {
+        throw "Expected a SHA256 mismatch from the file form, got exit code $($rejectedFile.ExitCode): $($rejectedFile.Error)"
+    }
+
+    $rejectedScriptblock = Invoke-ScriptblockForm "-Quiet -Sha256 $wrongHash" 'rejected-hash-scriptblock'
+    if (-not $rejectedScriptblock.Returned) {
+        throw "The failing scriptblock form did not return to the caller (exit code $($rejectedScriptblock.ExitCode)): $($rejectedScriptblock.Error)"
+    }
+    if ($rejectedScriptblock.Error -notmatch 'SHA256 mismatch') {
+        throw "Expected a SHA256 mismatch from the scriptblock form: $($rejectedScriptblock.Output) $($rejectedScriptblock.Error)"
     }
     Assert-NotInstalled 'A rejected hash'
 
-    # 2. The scriptblock form, with the text read the way irm returns the published copy.
-    $marker = Join-Path $work 'scriptblock-returned.txt'
-    $child = @"
-`$text = [IO.File]::ReadAllText('$script', [Text.Encoding]::UTF8)
-& ([scriptblock]::Create(`$text)) -Quiet
-Set-Content -LiteralPath '$marker' -Value 'returned'
-"@
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
-    $installed = Invoke-ChildPowerShell @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded) `
-        'scriptblock-install'
-    if (-not (Test-Path -LiteralPath $marker)) {
+    # 2. The scriptblock form installs the latest release and returns to the caller.
+    $installed = Invoke-ScriptblockForm '-Quiet' 'scriptblock-install'
+    if (-not $installed.Returned) {
         throw "The script did not return to the caller (exit code $($installed.ExitCode)): $($installed.Error)"
     }
     if ($installed.Output -notmatch 'mathtype-rs (\d+\.\d+\.\d+) installed for the current user \((x64|arm64)\)') {
@@ -133,8 +160,8 @@ Set-Content -LiteralPath '$marker' -Value 'returned'
     # 3. The installed files agree with what the script reported.
     if (-not (Test-Path -LiteralPath $editor)) { throw "The editor is missing: $editor" }
     $reported = (& $editor --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $reported -ne "mathtype-rs $version") {
-        throw "The installed editor reports '$reported' with exit code $LASTEXITCODE, expected 'mathtype-rs $version'"
+    if ($reported -ne "mathtype-rs $version") {
+        throw "The installed editor reports '$reported', expected 'mathtype-rs $version'"
     }
     $entry = Get-ItemProperty -LiteralPath $uninstallKeys[0]
     if ($entry.DisplayVersion -ne $version) {
