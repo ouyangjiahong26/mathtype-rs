@@ -5,6 +5,7 @@
 本仓库工程技能的配置入口。`/triage`、`/code-review`、`/implement`、`/open-pr`、`/merge-pr`、`/git-commit`、`/repo-governance`、`/resolving-merge-conflicts`、`/domain-modeling` 等技能运行时读取：
 
 - `docs/agents/issue-tracker.md`：issue 与任务要求的存放位置、`gh` CLI 约定、PR 与标签约定、分支规则、合并方式与清理动作
+- `docs/agents/pr-status.sh`：等待 PR 评审与检查，评审按当前 head 的 `commit_id` 对齐，检查等派发的 `ci.yml` 与七个提交状态，不按时间戳轮询
 - `docs/agents/triage-labels.md`：分诊角色到本仓库标签字符串的映射
 - `docs/agents/domain.md`：领域文档（`GLOSSARY.md`、`docs/adr/`）的读取与使用方式
 
