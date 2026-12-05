@@ -393,9 +393,9 @@ function OnAddinLoad(ribbonUI) {
 // equation and inserts the result as a real equation OBJECT in MathType's own
 // format (ProgID Equation.DSMT4, an MTEF stream inside a compound file plus a
 // rendered preview), so MathType users can edit the same equations. Because the
-// host cannot create such an object directly, the add-in leaves a marker text
-// in the document; the bridge replaces it at the file level and the document
-// is reopened.
+// host cannot create such an object directly, the bridge answers with a
+// one-paragraph docx and the host imports it at the caret; the document stays
+// open, so unsaved edits are kept.
 // ---------------------------------------------------------------------------
 
 var inserting = false;

@@ -2989,6 +2989,7 @@ exit 0
         let reply = session_document(Request::parse(
             &format!("token={token}&revision=1"),
             Vec::new(),
+            test_policy(),
         ));
         assert_eq!(reply.status, 200, "{}", text(&reply));
         assert_eq!(String::from_utf8_lossy(&reply.body), "a+b");

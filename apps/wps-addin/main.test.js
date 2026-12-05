@@ -2676,18 +2676,3 @@ test('a 401 rereads the discovery file and retries with the new token', async ()
   assert.strictEqual(answer.body, 'ok');
 });
 
-test('a file-level command registers the document before it asks the bridge to rewrite it', async () => {
-  const host = makeHost();
-  const urls = [];
-  const context = load(host, (url) => {
-    urls.push(url);
-    return { status: 200, body: '{"latex":"x+1"}' };
-  });
-  context.insertEquationObject('inline');
-  await flush();
-
-  const registered = urls.findIndex((url) => url.indexOf('/document/register?path=') >= 0);
-  const rewritten = urls.findIndex((url) => url.indexOf('/objectize?') >= 0);
-  assert.ok(registered >= 0, 'the document is registered: ' + urls.join(', '));
-  assert.ok(rewritten > registered, 'registration precedes the rewrite: ' + urls.join(', '));
-});
