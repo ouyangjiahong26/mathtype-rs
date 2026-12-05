@@ -213,18 +213,25 @@ fn both_sides_place_the_number_against_the_tab() {
         "ZEqnNum100000",
         1,
     );
-    let tab = right.find("<w:tab/>").unwrap();
+    let first_tab = right.find("<w:tab/>").unwrap();
+    let equation_at = right.find(equation).unwrap();
+    let second_tab = equation_at + right[equation_at..].find("<w:tab/>").unwrap();
     let number = right.find("MACROBUTTON").unwrap();
     assert!(
-        tab < number,
-        "right side: the tab comes between equation and number: {right}"
+        first_tab < equation_at,
+        "right side: a tab leads the equation to the center stop: {right}"
+    );
+    assert!(
+        equation_at < second_tab && second_tab < number,
+        "right side: the second tab comes between equation and number: {right}"
     );
     let left = numbered_inline(equation, NumberStyle::Plain, Side::Left, "ZEqnNum100000", 1);
     let tab = left.find("<w:tab/>").unwrap();
+    let equation_at = left.find(equation).unwrap();
     let number = left.find("MACROBUTTON").unwrap();
     assert!(
-        number < tab,
-        "left side: the number comes before the tab: {left}"
+        number < tab && tab < equation_at,
+        "left side: the number comes before the tab, the equation after it: {left}"
     );
     let paragraph = numbered_paragraph(
         equation,
@@ -234,13 +241,21 @@ fn both_sides_place_the_number_against_the_tab() {
         1,
     );
     assert!(
+        paragraph.contains("<w:tab w:val=\"center\" w:pos=\"4148\"/>"),
+        "{paragraph}"
+    );
+    assert!(
         paragraph.contains("<w:tab w:val=\"right\" w:pos=\"8296\"/>"),
         "{paragraph}"
     );
     let left_paragraph =
         numbered_paragraph_standalone(equation, NumberStyle::Plain, Side::Left, "ZEqnNum100000", 1);
     assert!(
-        left_paragraph.contains("<w:tab w:val=\"left\" w:pos=\"0\"/>"),
+        left_paragraph.contains("<w:tab w:val=\"center\" w:pos=\"4148\"/>"),
+        "{left_paragraph}"
+    );
+    assert!(
+        !left_paragraph.contains("w:val=\"left\""),
         "{left_paragraph}"
     );
     well_formed(&paragraph);
@@ -420,10 +435,116 @@ fn numbering_existing_equations_appends_fields_that_survive_reopening() {
     // The numbers join the equations' own paragraphs, one per paragraph of the fixture.
     let blocks: Vec<_> = numbered.iter().map(|found| found.block).collect();
     assert_eq!(blocks, [0, 1, 2, 3, 4], "each in its equation's paragraph");
+    let xml = document.document_xml();
     assert!(
-        document
-            .document_xml()
-            .contains("<w:tab w:val=\"right\" w:pos=\"8296\"/>")
+        xml.contains("<w:tab w:val=\"center\" w:pos=\"4148\"/>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<w:tab w:val=\"right\" w:pos=\"8296\"/>"),
+        "{xml}"
+    );
+    let equation_at = xml.find("<m:oMath").unwrap();
+    let leading = xml[..equation_at].rfind("<w:tab/>").unwrap();
+    let trailing = equation_at + xml[equation_at..].find("<w:tab/>").unwrap();
+    let number = equation_at + xml[equation_at..].find("MACROBUTTON").unwrap();
+    assert!(
+        leading < equation_at && equation_at < trailing && trailing < number,
+        "right side: tab, equation, tab, number: {xml}"
+    );
+}
+
+#[test]
+fn ensure_tab_stop_adds_the_center_stop_to_old_tabs() {
+    let mut document = Document::open(&fixture(1)).unwrap();
+    document
+        .insert_fragment(
+            Position::ParagraphPropertiesStart { block: 0 },
+            "<w:pPr><w:tabs><w:tab w:val=\"right\" w:pos=\"8296\"/></w:tabs></w:pPr>",
+        )
+        .unwrap();
+    ensure_tab_stop(&mut document, 0, Side::Right).unwrap();
+    let xml = document.document_xml();
+    assert!(
+        xml.contains("<w:tab w:val=\"center\" w:pos=\"4148\"/>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<w:tab w:val=\"right\" w:pos=\"8296\"/>"),
+        "{xml}"
+    );
+}
+
+#[test]
+fn next_numbers_continue_after_the_equations_already_numbered() {
+    let mut document = Document::open(&fixture(2)).unwrap();
+    number_existing(&mut document, NumberStyle::Plain, Side::Right, None).unwrap();
+    let last = document
+        .paragraphs()
+        .last()
+        .map(|(block, _)| block)
+        .unwrap();
+    assert_eq!(next_numbers(&document, last, NumberStyle::Plain), (1, 1, 3));
+}
+
+#[test]
+fn next_numbers_restart_plain_after_a_break() {
+    let mut document = Document::open(&fixture(2)).unwrap();
+    number_existing(&mut document, NumberStyle::Plain, Side::Right, None).unwrap();
+    insert_break(&mut document, BreakKind::Chapter).unwrap();
+    let last = document
+        .paragraphs()
+        .last()
+        .map(|(block, _)| block)
+        .unwrap();
+    assert_eq!(next_numbers(&document, last, NumberStyle::Plain), (1, 1, 1));
+}
+
+#[test]
+fn next_numbers_restart_paragraph_at_a_heading() {
+    let mut document = Document::open(&fixture(2)).unwrap();
+    number_existing(&mut document, NumberStyle::Plain, Side::Right, None).unwrap();
+    document
+        .insert_fragment(
+            Position::AfterParagraph { block: 0 },
+            "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr></w:p>",
+        )
+        .unwrap();
+    let last = document
+        .paragraphs()
+        .last()
+        .map(|(block, _)| block)
+        .unwrap();
+    assert_eq!(next_numbers(&document, last, NumberStyle::Paragraph).2, 2);
+}
+
+#[test]
+fn numbering_only_one_equation_caches_the_first_segment_number() {
+    let mut document = Document::open(&fixture(5)).unwrap();
+    number_existing(&mut document, NumberStyle::Plain, Side::Right, Some(2)).unwrap();
+    let xml = document.document_xml();
+    let at = xml.find("SEQ MTEqn \\c").expect("the label field");
+    let tail = &xml[at..];
+    let text_at = tail.find("<w:t").expect("a cached result");
+    let result = &tail[text_at..];
+    assert!(
+        result.starts_with("<w:t xml:space=\"preserve\">1</w:t>"),
+        "{result}"
+    );
+}
+
+#[test]
+fn next_numbers_count_from_the_last_break_for_composite_styles() {
+    let mut document = Document::open(&fixture(2)).unwrap();
+    insert_break(&mut document, BreakKind::Chapter).unwrap();
+    let last = document
+        .paragraphs()
+        .last()
+        .map(|(block, _)| block)
+        .unwrap();
+    assert_eq!(
+        next_numbers(&document, last, NumberStyle::Chapter),
+        (1, 1, 1)
     );
 }
 
@@ -783,8 +904,10 @@ fn the_number_tab_sits_at_the_side_edge() {
     assert_eq!(tab_alignment(Side::Left).word_value(), 0);
     assert_eq!(tab_position_twips(Side::Right), 8296);
     assert_eq!(tab_position_twips(Side::Left), 0);
+    assert!(tabs_paragraph_properties(Side::Right).contains("w:val=\"center\""));
     assert!(tabs_paragraph_properties(Side::Right).contains("w:val=\"right\""));
-    assert!(tabs_paragraph_properties(Side::Left).contains("w:val=\"left\""));
+    assert!(tabs_paragraph_properties(Side::Left).contains("w:val=\"center\""));
+    assert!(!tabs_paragraph_properties(Side::Left).contains("w:val=\"left\""));
 }
 
 // ------------------------------------------------------------------ cached labels and starts
