@@ -22,6 +22,7 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 - Word 加载项的“格式化公式…”支持选中公式或全文档，以及样式预设、剪贴板里的公式、编辑器的新公式偏好三种基准。功能区原四个预设菜单项合并为一个按钮，原 `FormatEquationsDefault`、`FormatEquationsClassic`、`FormatEquationsCompact`、`FormatEquationsLargePrint` 四个自动化成员并入 `FormatEquations`，按旧名称调用的自动化需要改。选区用临时书签映射到目标序号，结果另存为 `<名>-formatted.docx`，原文档不变（#160）
 - 方程对象的自动化接口新增 `GetMtef`，Word 的“复制公式”在复制时把公式流放进 `application/x-mathtype-mtef` 剪贴板格式，供剪贴板基准读取（#160）
 - 转换桥的来源白名单加入 `file://`，WPS 在 Windows 上从本地页面加载加载项时可以连上转换桥（#177）
+- WPS 的编辑公式流程不再把带 `\\?\` 扩展前缀的暂存路径交给 WPS，Windows 上双击公式可以进入编辑器（#184）
 
 ### 公开 API
 
