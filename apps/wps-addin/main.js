@@ -424,33 +424,16 @@ function caretParagraphIndex(app) {
 // every save the editor makes while it stays open, so a save reaches the document
 // before the editor closes.
 function bridgeCompose(token, onDone) {
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + '/compose?token=' + encodeURIComponent(token), true);
-  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  xhr.timeout = 3600000;
-  bridgeArm(xhr, function (err, response) {
-    if (err) { onDone(err, null); return; }
-    try {
-      onDone(null, JSON.parse(response.responseText));
-    } catch (e) {
-      onDone(new Error('编辑器返回了无法解析的结果：' + (e && e.message ? e.message : e)), null);
-    }
-  });
-  xhr.send('');
-}
-
-// The bridge makes the object at the file level and answers with a receipt.
-function bridgeObjectize(path, latex, form, para, onDone) {
-  var query = '/objectize?path=' + encodeURIComponent(path) +
-    '&latex=' + encodeURIComponent(latex) +
-    '&progid=' + encodeURIComponent('Equation.DSMT4') +
-    '&form=' + encodeURIComponent(form) +
-    '&para=' + para;
-  // Writing the file is quick. A hung bridge must not leave the document closed
-  // for long, so this request times out like a network failure and reopens it.
-  bridgeXhr('POST', query, '',
-    { contentType: 'text/plain; charset=utf-8', timeout: 60000 },
-    function (err) { onDone(err || null); });
+  bridgeXhr('POST', '/compose?token=' + encodeURIComponent(token), '',
+    { contentType: 'text/plain; charset=utf-8', timeout: 3600000 },
+    function (err, response) {
+      if (err) { onDone(err, null); return; }
+      try {
+        onDone(null, JSON.parse(response.responseText));
+      } catch (e) {
+        onDone(new Error('编辑器返回了无法解析的结果：' + (e && e.message ? e.message : e)), null);
+      }
+    });
 }
 
 // The host's file API writes one byte per character. Encoding the composed LaTeX
@@ -509,27 +492,25 @@ function freshEquationBookmark(doc) {
 
 // POST /snippet and answer with the one-paragraph docx bytes and the preview's
 // baseline in EMU.
-function bridgeSnippet(form, latex, bookmark, onDone) {
+function bridgeSnippet(form, latex, bookmark, path, para, onDone) {
   var query = '/snippet?latex=' + encodeURIComponent(latex) +
     '&form=' + encodeURIComponent(form);
   if (bookmark) {
     query += '&bookmark=' + encodeURIComponent(bookmark.name) +
-      '&id=' + bookmark.id + '&number=1';
+      '&id=' + bookmark.id;
   }
-  var xhr = new XMLHttpRequest();
-  xhr.open('POST', BRIDGE_BASE + query, true);
-  xhr.overrideMimeType('text/plain; charset=x-user-defined');
-  xhr.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
-  xhr.timeout = 60000;
-  bridgeArm(xhr, function (err, response) {
-    if (err) { onDone(err, null); return; }
-    var baseline = 0;
-    try {
-      baseline = parseInt(response.getResponseHeader('X-MathType-Baseline-EMU') || '0', 10) || 0;
-    } catch (e) { baseline = 0; }
-    onDone(null, { bytes: response.responseText, baseline: baseline });
-  });
-  xhr.send('');
+  if (path) query += '&path=' + encodeURIComponent(path);
+  if (para) query += '&para=' + para;
+  bridgeXhr('POST', query, '',
+    { contentType: 'text/plain; charset=utf-8', timeout: 60000, binary: true },
+    function (err, response) {
+      if (err) { onDone(err, null); return; }
+      var baseline = 0;
+      try {
+        baseline = parseInt(response.getResponseHeader('X-MathType-Baseline-EMU') || '0', 10) || 0;
+      } catch (e) { baseline = 0; }
+      onDone(null, { bytes: response.responseText, baseline: baseline });
+    });
 }
 
 // A saved text may arrive as one byte per character; decode the UTF-8 the file holds.
@@ -543,10 +524,10 @@ function freshComposeBookmarkName() {
 
 // The snippet one save produces: its docx bytes and, for numbered forms, the
 // bookmark that wraps the number.
-function fetchSnippet(form, latex, onDone) {
+function fetchSnippet(form, latex, live, onDone) {
   var numbered = form === 'numbered-left' || form === 'numbered-right';
   var bookmark = numbered ? freshEquationBookmark(hostApp().ActiveDocument) : null;
-  bridgeSnippet(form, latex, bookmark, function (err, snippet) {
+  bridgeSnippet(form, latex, bookmark, live.path, live.para, function (err, snippet) {
     if (err) { onDone(err, null); return; }
     onDone(null, {
       bytes: snippet.bytes,
@@ -573,9 +554,13 @@ function dropComposeAnchor(live, keepContent) {
 // the current caret.
 function selectComposeAnchor(live, onDone) {
   var app = hostApp();
+  var doc = sameDocumentAsSession(app, { fullPath: live.fullPath });
+  if (!doc) {
+    onDone(new Error('文档已切换，公式未插入。请回到原文档后重试。'), 0);
+    return;
+  }
   if (!live.inserted) { onDone(null, app.Selection.Start); return; }
   try {
-    var doc = app.ActiveDocument;
     var bookmark = doc.Bookmarks.Item(live.bookmarkName);
     var start = bookmark.Range.Start;
     bookmark.Range.Delete();
@@ -600,7 +585,7 @@ function markComposeAnchor(live, start, end) {
 function applyComposeLatex(live, latex, onDone) {
   if (isBlank(latex)) { onDone(null); return; }
   live.applying = true;
-  fetchSnippet(live.form, latex, function (err, snippet) {
+  fetchSnippet(live.form, latex, live, function (err, snippet) {
     if (err) { live.applying = false; onDone(err); return; }
     var path = tempPath('.docx');
     try {
@@ -626,7 +611,7 @@ function applyComposeLatex(live, latex, onDone) {
         live.lastLatex = latex;
         if (snippet.numbered) {
           try {
-            app.ActiveDocument.Bookmarks.Item(snippet.bookmarkName).Range.Fields.Update();
+            app.ActiveDocument.Bookmarks.Item(live.bookmarkName).Range.Fields.Update();
           } catch (e3) {
             try { app.ActiveDocument.Fields.Update(); } catch (e4) { /* cached label */ }
           }
@@ -734,6 +719,9 @@ function insertEquationObject(form) {
   var live = {
     token: token,
     form: form,
+    fullPath: name,
+    path: path ? name : '',
+    para: caretParagraphIndex(app) || 0,
     bookmarkName: freshComposeBookmarkName(),
     inserted: false,
     applying: false,

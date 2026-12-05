@@ -78,8 +78,10 @@ function makeHost() {
     removed: [],
     inserted: [],
     fieldsUpdated: 0,
+    targetedFieldUpdates: 0,
     insertFails: false,
     fieldsUpdateFails: false,
+    targetedFieldsUpdateFails: false,
     selectionStart: 0,
     selectionEnd: 0,
     bookmarks: new Map(),
@@ -145,6 +147,14 @@ function makeHost() {
           Range: {
             Start: bookmark.Start,
             End: bookmark.End,
+            Fields: {
+              Update() {
+                if (state.targetedFieldsUpdateFails || state.fieldsUpdateFails) {
+                  throw new Error('targeted field update refused');
+                }
+                state.targetedFieldUpdates += 1;
+              },
+            },
             Delete() {
               state.rangeDeletes.push({ start: bookmark.Start, end: bookmark.End });
               state.bookmarks.delete(name);
@@ -374,9 +384,41 @@ test('gives a numbered snippet a fresh bookmark and updates fields', async () =>
   const request = host.state.requests.find((url) => url.indexOf('/snippet') >= 0);
   assert.match(request, /form=numbered-right/);
   assert.match(request, /&bookmark=ZEqnNum\d{6}&/);
-  assert.match(request, /&id=\d+&number=1/);
-  assert.strictEqual(host.state.fieldsUpdated, 1, 'the host renumbers the field');
+  assert.match(request, /&id=\d+/);
+  assert.match(request, /&path=C%3A%5Cdocs%5Clocked.docx/);
+  assert.match(request, /&para=1/);
+  assert.strictEqual(host.state.targetedFieldUpdates, 1, 'the new bookmark range is updated');
+  assert.strictEqual(host.state.fieldsUpdated, 0, 'the whole document is not updated');
   assert.strictEqual(host.state.closed, false);
+});
+
+test('the snippet and compose requests carry the discovered port and token', async () => {
+  const host = makeHost();
+  host.state.files[DISCOVERY_PATH] = discoveryFile(43210, 'secret-token');
+  const context = load(host, insertResponder(host, {}));
+  context.insertEquationObject('inline');
+  await flush();
+
+  const compose = host.state.sent.find((request) => request.url.indexOf('/compose') >= 0);
+  const snippet = host.state.sent.find((request) => request.url.indexOf('/snippet') >= 0);
+  assert.ok(compose, 'the editor is opened');
+  assert.ok(snippet, 'the snippet is requested');
+  assert.ok(compose.url.startsWith('http://127.0.0.1:43210/'), compose.url);
+  assert.ok(snippet.url.startsWith('http://127.0.0.1:43210/'), snippet.url);
+  assert.strictEqual(compose.headers.Authorization, 'Bearer secret-token');
+  assert.strictEqual(snippet.headers.Authorization, 'Bearer secret-token');
+});
+
+test('falls back to the whole document when the bookmark range cannot update fields', async () => {
+  const host = makeHost();
+  host.state.targetedFieldsUpdateFails = true;
+  const context = load(host, insertResponder(host, {}));
+  context.insertEquationObject('numbered-left');
+  await flush();
+
+  assert.strictEqual(host.state.inserted.length, 1);
+  assert.strictEqual(host.state.targetedFieldUpdates, 0);
+  assert.strictEqual(host.state.fieldsUpdated, 1);
 });
 
 test('imports into an unsaved document that has no path', async () => {

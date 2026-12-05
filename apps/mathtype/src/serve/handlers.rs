@@ -977,10 +977,43 @@ pub(crate) fn snippet(request: Request) -> Reply {
         .param("number")
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(1);
-    let number_style = request
+    let mut number_style = request
         .param("style")
         .and_then(|name| mt_numbering::NumberStyle::parse(&name))
         .unwrap_or(mt_numbering::NumberStyle::Plain);
+    let mut chapter = 1;
+    let mut section = 1;
+    let mut equation = number;
+    if numbered {
+        if let (Some(path), Some(para)) = (
+            request.param("path"),
+            request
+                .param("para")
+                .and_then(|value| value.parse::<usize>().ok()),
+        ) {
+            if let Ok(allowed) = read_allowed(&request, &path) {
+                if let Ok(bytes) = std::fs::read(&allowed) {
+                    if let Ok(document) = mt_docx::Document::open(&bytes) {
+                        if let Some(index) = para.checked_sub(1) {
+                            if let Some((block, _)) = document.paragraphs().nth(index) {
+                                let document_style =
+                                    mt_numbering::parse_settings(document.document_xml()).0;
+                                number_style = request
+                                    .param("style")
+                                    .and_then(|name| mt_numbering::NumberStyle::parse(&name))
+                                    .unwrap_or(document_style);
+                                let (c, s, e) =
+                                    mt_numbering::next_numbers(&document, block, number_style);
+                                chapter = c;
+                                section = s;
+                                equation = e;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     let math = match mt_tex::parse(&latex) {
         Ok(math) => math,
         Err(error) => {
@@ -1048,9 +1081,9 @@ pub(crate) fn snippet(request: Request) -> Reply {
         };
         let field = mt_numbering::bookmarked_numbering_field_runs_at(
             number_style,
-            1,
-            1,
-            number,
+            chapter,
+            section,
+            equation,
             &bookmark,
             id,
         );
@@ -2573,6 +2606,32 @@ mod tests {
             objects,
             [Some("Equation.DSMT4".to_owned())],
             "exactly one MathType object"
+        );
+    }
+
+    #[test]
+    fn snippet_numbered_right_carries_a_bookmark_a_field_and_tab_stops() {
+        let reply = call(
+            "POST",
+            "/snippet?latex=x&form=numbered-right&bookmark=ZEqnNum123456&id=123456",
+            b"",
+        );
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let document = mt_docx::Document::open(&reply.body).expect("the snippet opens");
+        let xml = document.document_xml();
+        assert!(xml.contains("ZEqnNum123456"), "{xml}");
+        assert!(xml.contains("SEQ MTEqn"), "{xml}");
+        assert!(
+            xml.contains("<w:tab w:val=\"center\" w:pos=\"4148\"/>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<w:tab w:val=\"right\" w:pos=\"8296\"/>"),
+            "{xml}"
+        );
+        assert!(
+            xml.matches("<w:tab/>").count() >= 2,
+            "the equation and the number each follow a tab: {xml}"
         );
     }
 
