@@ -246,36 +246,84 @@ pub(crate) fn batch(request: Request) -> Reply {
     Reply::json(200, json)
 }
 
-/// POST /format-equations?preset=<id|name>, body a .docx container: every embedded
-/// equation object's preferences reset to the style preset (#188), the same work
-/// `mathtype-rs format-equations` does.
+/// POST /format-equations, body a .docx container: embedded equation objects' preferences set
+/// to one baseline, the same work `mathtype-rs format-equations` does.
+///
+/// Exactly one baseline is named: `?preset=` with one of the four built-in presets, or
+/// `?from=clipboard` for the formula on the system clipboard, or `?from=new-equation` for the
+/// editor's `new-equation.ini`. A caller-named preset file is not accepted: the bridge does not
+/// read paths chosen by another machine. `?only=1,3` covers just those objects, numbered among
+/// the OLE equation objects whose ProgID matches `?progid=Prefix,...` (our objects and
+/// MathType's by default); the parts are resolved here so the core rewrites the named objects
+/// and no others. `?count=N` is the number of matching objects the host saw: a mismatch refuses
+/// the request instead of risking a wrong ordinal.
 ///
 /// The answer is JSON like /batch in replace mode: `{"report":{...},"docx":"<base64>"}` when at
-/// least one object was rewritten, `{"report":{...}}` otherwise. Only the built-in presets are
-/// accepted: a caller-named file path has no place in a request from another machine.
+/// least one object was rewritten, `{"report":{...}}` otherwise. `skipped` counts the selected
+/// objects that hold no equation stream and were not rewritten.
 pub(crate) fn format_equations(request: Request) -> Reply {
-    let Some(value) = request.param("preset") else {
-        return Reply::text(400, "?preset= is required: a built-in id or name");
-    };
-    let preset = match crate::format_equations::builtin_preset(&value) {
-        Some(preset) => preset,
-        None => {
-            return Reply::text(
-                400,
-                &format!("unknown ?preset= {value}: default, classic, compact, or large-print"),
-            );
+    let has_preset = request.param("preset").is_some();
+    let has_from = request.param("from").is_some();
+    if has_preset == has_from {
+        return Reply::text(400, "give exactly one of ?preset= or ?from=");
+    }
+    let (preferences, preset_name) = if let Some(value) = request.param("preset") {
+        match crate::format_equations::builtin_preset(&value) {
+            Some(preset) => (mt_style_preset::to_preferences(&preset), preset.name),
+            None => {
+                return Reply::text(
+                    400,
+                    &format!("unknown ?preset= {value}: default, classic, compact, or large-print"),
+                );
+            }
+        }
+    } else {
+        let value = request.param("from").expect("from is present");
+        match crate::format_equations::load_source(&value) {
+            Ok(source) => source,
+            Err(message) => return Reply::text(400, &message),
         }
     };
-    let preferences = mt_style_preset::to_preferences(&preset);
-    let outcome =
-        mt_batch::format_equations(&request.body, &preferences, &preset.name, &mut |progress| {
+    let only = match request.object_indices() {
+        Ok(only) => only,
+        Err(message) => return Reply::text(400, &message),
+    };
+    let expected = match request.object_count() {
+        Ok(count) => count,
+        Err(message) => return Reply::text(400, &message),
+    };
+    let (parts, skipped) = match &only {
+        None => (None, 0),
+        Some(indices) => {
+            match selected_equation_parts(
+                &request.body,
+                indices,
+                &request.equation_filters(),
+                expected,
+            ) {
+                Ok((parts, skipped)) => (Some(parts), skipped),
+                Err(message) => return Reply::text(400, &message),
+            }
+        }
+    };
+    let scope = match &parts {
+        None => mt_batch::FormatScope::All,
+        Some(parts) => mt_batch::FormatScope::Parts(parts),
+    };
+    let outcome = mt_batch::format_equations_with_scope(
+        &request.body,
+        &preferences,
+        &preset_name,
+        scope,
+        &mut |progress| {
             // The bridge's own log is where a host watches the run go by.
             println!(
                 "format-equations {}/{} {}",
                 progress.index, progress.total, progress.location
             );
             true
-        });
+        },
+    );
     let outcome = match outcome {
         Ok(outcome) => outcome,
         Err(message) => return Reply::text(400, &message),
@@ -283,8 +331,11 @@ pub(crate) fn format_equations(request: Request) -> Reply {
     let json = match outcome.docx {
         Some(bytes) => Json::object()
             .raw("report", &outcome.report.to_json())
-            .string("docx", &base64(&bytes)),
-        None => Json::object().raw("report", &outcome.report.to_json()),
+            .string("docx", &base64(&bytes))
+            .number("skipped", skipped),
+        None => Json::object()
+            .raw("report", &outcome.report.to_json())
+            .number("skipped", skipped),
     };
     Reply::json(200, json)
 }
@@ -1382,14 +1433,8 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((width, height))
 }
 
-/// Read the equation stored in the `index`-th object of the document bytes whose ProgID
-/// starts with one of `filters`.
-fn read_equation_object(
-    bytes: &[u8],
-    index: usize,
-    filters: &[String],
-) -> Result<mt_core::Math, String> {
-    let document = open_document(bytes)?;
+/// The OLE equation objects whose ProgID starts with one of `filters`, in document order.
+fn matching_equations(document: &mt_docx::Document, filters: &[String]) -> Vec<mt_docx::Equation> {
     document
         .equations()
         .into_iter()
@@ -1399,9 +1444,119 @@ fn read_equation_object(
                 .is_some_and(|id| filters.iter().any(|filter| id.starts_with(filter.as_str()))),
             _ => false,
         })
-        .nth(index - 1)
-        .and_then(|equation| equation.math)
+        .collect()
+}
+
+/// Whether an object part holds an equation stream. A part that is a compound file without the
+/// stream is not a formula object; an unreadable or corrupt part is kept so the core reports it.
+fn part_holds_an_equation(document: &mt_docx::Document, part: &str) -> bool {
+    match document.part(part) {
+        Some(Ok(contents)) => match mt_mtef::read_from_ole(&contents) {
+            Ok(Some(_)) => true,
+            Ok(None) | Err(mt_mtef::MtefError::NoEquationStream) => false,
+            Err(_) => true,
+        },
+        _ => true,
+    }
+}
+
+/// The `index`-th OLE equation object whose ProgID starts with one of `filters`.
+fn equation_object(
+    document: &mt_docx::Document,
+    index: usize,
+    filters: &[String],
+) -> Result<mt_docx::Equation, String> {
+    matching_equations(document, filters)
+        .into_iter()
+        .nth(index.saturating_sub(1))
         .ok_or_else(|| format!("no equation object {index} in the document"))
+}
+
+/// The data parts of the `indices`-th OLE equation objects whose ProgID starts with one of
+/// `filters`, in the order the indices list them.
+///
+/// The ordinal space is the one `/equation` uses, so a host that counted the objects it has
+/// selected from its own object model names the same objects here. A selected object without a
+/// data part cannot be rewritten and is an error rather than a silent skip.
+fn selected_equation_parts(
+    bytes: &[u8],
+    indices: &[usize],
+    filters: &[String],
+    expected: Option<usize>,
+) -> Result<(Vec<String>, usize), String> {
+    let document = open_document(bytes)?;
+    let equations = matching_equations(&document, filters);
+    if let Some(expected) = expected {
+        if equations.len() != expected {
+            return Err(format!(
+                "选区与转换桥看到的公式对象数不一致（请求方 {expected} 个，文档 {} 个），请改用全文档格式化",
+                equations.len()
+            ));
+        }
+    }
+    let mut parts = Vec::new();
+    let mut skipped = 0;
+    for &index in indices {
+        let equation = index
+            .checked_sub(1)
+            .and_then(|position| equations.get(position))
+            .ok_or_else(|| format!("no equation object {index} in the document"))?;
+        let mt_docx::EquationKind::Ole { part, .. } = &equation.kind else {
+            unreachable!("the filter keeps OLE objects only")
+        };
+        let part = part
+            .clone()
+            .ok_or_else(|| format!("formula object {index} has no data part"))?;
+        if part_holds_an_equation(&document, &part) {
+            parts.push(part);
+        } else {
+            skipped += 1;
+        }
+    }
+    Ok((parts, skipped))
+}
+
+/// Read the equation stored in the `index`-th object of the document bytes whose ProgID
+/// starts with one of `filters`.
+fn read_equation_object(
+    bytes: &[u8],
+    index: usize,
+    filters: &[String],
+) -> Result<mt_core::Math, String> {
+    let document = open_document(bytes)?;
+    equation_object(&document, index, filters)?
+        .math
+        .ok_or_else(|| format!("equation object {index} has no readable tree"))
+}
+
+/// Read the equation stored in the `index`-th object and the preferences its stream declares.
+///
+/// The tree alone is not enough for a clipboard copy that is later used as a formatting
+/// baseline: the recipient needs the source object's typesizes, spacing and styles as well.
+/// A stream that cannot be read or declares no preferences gives `None`, and the caller falls
+/// back to the factory table.
+fn read_equation_object_with_preferences(
+    bytes: &[u8],
+    index: usize,
+    filters: &[String],
+) -> Result<(mt_core::Math, Option<mt_mtef::Preferences>), String> {
+    let document = open_document(bytes)?;
+    let equation = equation_object(&document, index, filters)?;
+    let preferences = match &equation.kind {
+        mt_docx::EquationKind::Ole {
+            part: Some(part), ..
+        } => document
+            .part(part)
+            .and_then(Result::ok)
+            .and_then(|contents| mt_mtef::read_from_ole(&contents).ok().flatten())
+            .and_then(|stream| mt_mtef::read(&stream).ok())
+            .and_then(crate::declared_preferences),
+        _ => None,
+    };
+    let math = equation
+        .math
+        .ok_or_else(|| format!("equation object {index} has no readable tree"))?;
+    Ok((math, preferences))
 }
 
 /// POST /equation?index=N[&progid=Prefix,...], body a .docx container: the LaTeX of one
@@ -1428,7 +1583,7 @@ pub(crate) fn clipboard_write(request: Request) -> Reply {
     fn bad(message: String) -> Reply {
         Reply::text(400, &message)
     }
-    let math = if request.param("path").is_some() {
+    let (math, preferences) = if request.param("path").is_some() {
         let (path, index, filters) = match request.equation_location() {
             Ok(location) => location,
             Err(message) => return bad(message),
@@ -1441,8 +1596,8 @@ pub(crate) fn clipboard_write(request: Request) -> Reply {
             Ok(bytes) => bytes,
             Err(error) => return bad(format!("cannot read {}: {error}", path.display())),
         };
-        match read_equation_object(&bytes, index, &filters) {
-            Ok(math) => math,
+        match read_equation_object_with_preferences(&bytes, index, &filters) {
+            Ok(equation) => equation,
             Err(message) => return bad(message),
         }
     } else {
@@ -1451,7 +1606,7 @@ pub(crate) fn clipboard_write(request: Request) -> Reply {
             return bad("the body must carry LaTeX, or give ?path=&index=".to_owned());
         }
         match mt_tex::parse(&latex) {
-            Ok(math) => math,
+            Ok(math) => (math, None),
             Err(error) => {
                 return bad(format!(
                     "the equation does not parse at byte {}: {}",
@@ -1460,9 +1615,10 @@ pub(crate) fn clipboard_write(request: Request) -> Reply {
             }
         }
     };
+    let preferences = preferences.unwrap_or_else(mt_mtef::default_preferences);
     match crate::clipboard::copy(
         &math,
-        &mt_mtef::default_preferences(),
+        &preferences,
         crate::settings::ClipboardTargets::all(),
     ) {
         Ok(()) => {
@@ -1903,6 +2059,103 @@ mod tests {
         let json = text(&reply);
         assert!(json.contains("\"total\":0"), "{json}");
         assert!(!json.contains("\"docx\""), "{json}");
+    }
+
+    #[test]
+    fn format_equations_selection_uses_the_equation_ordinal_space() {
+        let reply = call(
+            "POST",
+            "/format-equations?preset=compact&only=1&count=1&progid=MathTypeRs",
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let json = text(&reply);
+        assert!(json.contains("\"total\":1"), "{json}");
+        assert!(json.contains("\"succeeded\":1"), "{json}");
+
+        let reply = call(
+            "POST",
+            "/format-equations?preset=compact&only=2&progid=MathTypeRs",
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains("object 2"), "{}", text(&reply));
+    }
+
+    #[test]
+    fn format_equations_selection_count_must_match_the_document() {
+        let reply = call(
+            "POST",
+            "/format-equations?preset=compact&only=1&count=2&progid=MathTypeRs",
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains("不一致"), "{}", text(&reply));
+
+        let reply = call(
+            "POST",
+            "/format-equations?preset=compact&only=1&count=1&progid=MathTypeRs",
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+    }
+
+    #[test]
+    fn format_equations_selection_skips_objects_without_an_equation_stream() {
+        let bytes = ole_docx_with(&compound_without_equation());
+        let reply = call(
+            "POST",
+            "/format-equations?preset=compact&only=1&count=1&progid=MathTypeRs",
+            &bytes,
+        );
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let json = text(&reply);
+        assert!(json.contains("\"total\":0"), "{json}");
+        assert!(json.contains("\"skipped\":1"), "{json}");
+        assert!(!json.contains("\"docx\""), "{json}");
+    }
+
+    #[test]
+    fn format_equations_requires_exactly_one_baseline() {
+        let reply = call("POST", "/format-equations", &ole_docx());
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains("?preset="), "{}", text(&reply));
+
+        let reply = call(
+            "POST",
+            "/format-equations?preset=compact&from=clipboard",
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+
+        let reply = call("POST", "/format-equations?from=no-such-source", &ole_docx());
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains("no-such-source"), "{}", text(&reply));
+    }
+
+    #[test]
+    fn format_equations_rejects_a_malformed_selection() {
+        let reply = call(
+            "POST",
+            "/format-equations?preset=compact&only=0",
+            &ole_docx(),
+        );
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains("?only="), "{}", text(&reply));
+    }
+
+    #[test]
+    fn a_document_object_copy_keeps_the_preferences_its_stream_declares() {
+        let preset = crate::format_equations::load_preset("compact").expect("the compact preset");
+        let preferences = mt_style_preset::to_preferences(&preset);
+        let math = mt_tex::parse("x^2").expect("the test equation parses");
+        let stream = mt_mtef::write_with_preferences(&math, &preferences).value;
+        let bin = mt_mtef::ole::create_ole(&stream).expect("the compound file is written");
+        let bytes = ole_docx_with(&bin);
+        let filters = vec!["MathTypeRs".to_owned()];
+        let (_, declared) =
+            read_equation_object_with_preferences(&bytes, 1, &filters).expect("the object reads");
+        assert_eq!(declared, Some(preferences));
     }
 
     #[test]
@@ -3466,11 +3719,28 @@ exit 0
         document.into_bytes().expect("the document is written")
     }
 
-    fn ole_docx() -> Vec<u8> {
+    fn compound_without_equation() -> Vec<u8> {
         use std::io::Write;
+        let mut file =
+            cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).expect("a compound file");
+        {
+            let mut stream = file.create_stream("Data").expect("a stream");
+            stream.write_all(b"not an equation").expect("writable");
+        }
+        file.flush().expect("flushed");
+        file.into_inner().into_inner()
+    }
+
+    fn ole_docx() -> Vec<u8> {
         let math = mt_tex::parse("\\frac{a+b}{c}").expect("the object equation parses");
         let stream = mt_mtef::write(&math).value;
         let bin = mt_mtef::ole::create_ole(&stream).expect("the compound file is written");
+        ole_docx_with(&bin)
+    }
+
+    /// The same document with `bin` as the embedded equation object.
+    fn ole_docx_with(bin: &[u8]) -> Vec<u8> {
+        use std::io::Write;
         let document = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
              <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
              xmlns:v=\"urn:schemas-microsoft-com:vml\" \
@@ -3519,7 +3789,7 @@ exit 0
         writer
             .start_file("word/embeddings/oleObject1.bin", options)
             .expect("start bin");
-        writer.write_all(&bin).expect("write bin");
+        writer.write_all(bin).expect("write bin");
         writer
             .start_file("word/media/image1.png", options)
             .expect("start preview");

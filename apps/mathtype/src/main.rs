@@ -1067,7 +1067,7 @@ fn equation_save_bytes(
 /// MathType's factory equation preferences: the table "restore factory settings" installs and
 /// the one new equations start from when no preference file exists. The built-in 默认 preset is
 /// a different table, tuned for this editor's own default.
-fn factory_preset() -> StylePreset {
+pub(crate) fn factory_preset() -> StylePreset {
     StylePreset {
         name: "工厂设置".to_owned(),
         ..StylePreset::default()
@@ -1097,7 +1097,7 @@ fn load_new_equation(path: &std::path::Path) -> (StylePreset, Option<String>) {
 
 /// The preferences a stream declares, when it declares any. A stream written before it carried
 /// preferences reads back with an empty table, which is not a preference the author set.
-fn declared_preferences(parsed: mt_mtef::Parsed) -> Option<mt_mtef::Preferences> {
+pub(crate) fn declared_preferences(parsed: mt_mtef::Parsed) -> Option<mt_mtef::Preferences> {
     let preferences = parsed.header.preferences;
     let declared = !preferences.sizes.is_empty()
         || !preferences.spaces.is_empty()

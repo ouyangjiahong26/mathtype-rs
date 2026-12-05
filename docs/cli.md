@@ -101,9 +101,11 @@ mathtype-rs batch-convert doc.docx --to ole --mode replace
 ```bash
 mathtype-rs format-equations doc.docx --preset compact
 mathtype-rs format-equations doc.docx --preset 紧凑 --out out.docx --json
+mathtype-rs format-equations doc.docx --from clipboard --only 2,4 --out out.docx
+mathtype-rs format-equations doc.docx --from new-equation
 ```
 
-`--preset` 取四个内置预设的 id（`default`、`classic`、`compact`、`large-print`）或名称（默认、经典 MathType、紧凑、大字号），也可给预设文件路径。命令读入文档，把每个嵌入式公式对象的 `Equation Native` 流按公式树与预设的首选项重写，再放回原复合文件。对象的其他流、预览、尺寸、ProgID、文档 XML、其他包部件都不变。公式树不保存颜色与标尺记录，这类记录重写时不会写回，逐项结果给出跳过条数。Office Math 公式与不含公式流的嵌入对象不动。默认写 `<名>-formatted.docx`，`--out` 改路径。`report.txt` 与 `--json` 时的 `report.json` 记逐项结果，失败项只记录不中断整次运行，有失败时退出码为 1。文档里没有公式对象时不写出文档，退出码为 0。转换桥的 `/format-equations?preset=` 提供同一操作。
+`--preset` 取四个内置预设的 id（`default`、`classic`、`compact`、`large-print`）或名称（默认、经典 MathType、紧凑、大字号），也可给预设文件路径。`--from` 取 `clipboard`（剪贴板里公式流声明的字号、样式、间距）或 `new-equation`（编辑器的新公式偏好，文件是用户数据目录里的 `new-equation.ini`，缺失时按工厂设置）。`--preset` 与 `--from` 只能给一个。`--only` 取 1 起的序号，逗号分隔，只处理这些对象。序号按文档顺序里可格式化的嵌入对象计数。命令读入文档，把每个嵌入式公式对象的 `Equation Native` 流按公式树与基准的首选项重写，再放回原复合文件。对象的其他流、预览、尺寸、ProgID、文档 XML、其他包部件都不变。公式树不保存颜色与标尺记录，这类记录重写时不会写回，逐项结果给出跳过条数。Office Math 公式与不含公式流的嵌入对象不动。默认写 `<名>-formatted.docx`，`--out` 改路径。`report.txt` 与 `--json` 时的 `report.json` 记逐项结果，失败项只记录不中断整次运行，有失败时退出码为 1。文档里没有公式对象时不写出文档，退出码为 0。转换桥的 `/format-equations` 承担同一操作，但只接受四个内置预设，另接受 `from=clipboard|new-equation`、`only`、`count`、`progid`。`count` 只用于选区数量校验，省略即放弃该校验。
 
 ## LaTeX 到 docx
 

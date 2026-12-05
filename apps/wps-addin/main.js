@@ -944,6 +944,42 @@ function selectedEquationOrdinal(app) {
   return ordinal === 1 ? 1 : 0;
 }
 
+// The 1-based ordinals of the equation objects the selection range covers,
+// counting only the objects the bridge's default ProgID filter counts. Unlike
+// selectedEquationOrdinal this reports every object the range touches, and a
+// collapsed caret at an object edge does not count.
+function selectedEquationOrdinals(app) {
+  var none = { ordinals: [], count: 0 };
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.InlineShapes) return none;
+  var start = null;
+  var end = null;
+  try {
+    start = app.Selection.Range.Start;
+    end = app.Selection.Range.End;
+  } catch (e) { return none; }
+  if (typeof start !== 'number' || typeof end !== 'number') return none;
+  var ordinals = [];
+  var count = 0;
+  var ordinal = 0;
+  for (var i = 1; i <= doc.InlineShapes.Count; i++) {
+    var shape;
+    try { shape = doc.InlineShapes.Item(i); } catch (e2) { continue; }
+    if (!isOurEquationShape(shape)) continue;
+    ordinal++;
+    count++;
+    var shapeStart = null;
+    var shapeEnd = null;
+    try {
+      shapeStart = shape.Range.Start;
+      shapeEnd = shape.Range.End;
+    } catch (e3) { continue; }
+    if (typeof shapeStart !== 'number' || typeof shapeEnd !== 'number') continue;
+    if (shapeStart < end && shapeEnd > start) ordinals.push(ordinal);
+  }
+  return { ordinals: ordinals, count: count };
+}
+
 // Select the index-th equation object among the editable ones, so the document shows
 // which object the editor is working on. Returns false when the host cannot select.
 function selectEquationObject(app, index) {
@@ -1719,24 +1755,59 @@ function OnNumberEquations(control) {
   });
 }
 
-// Ribbon entry: reset every embedded equation object's preferences to a style
-// preset, into a separate copy. Objects without an equation stream are skipped
-// by the bridge; one that cannot be read is listed in the answer's failures.
+// Ribbon entry: set the preferences of the selected equations, or of every
+// equation, from a style preset, the formula on the clipboard, or the editor's
+// new-equation preferences. The result is a separate copy; the original stays
+// as it is. Selection ordinals use the bridge's ProgID-filtered object order,
+// the same order /equation uses.
 function OnFormatEquations(control) {
-  if (busyWithDocument('重设公式首选项')) return;
+  if (busyWithDocument('格式化公式')) return;
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert('请先保存文档，再执行“重设公式首选项”。');
+    alert('请先保存文档，再执行“格式化公式”。');
     return;
   }
-  var preset = promptChoice(
-    '样式预设：default（默认）/ classic（经典 MathType）/ compact（紧凑）/ large-print（大字号）',
-    'default',
-    ['default', 'classic', 'compact', 'large-print']
+  var scope = promptChoice(
+    '范围：selection（选中的公式）/ document（全文档）',
+    'document',
+    ['selection', 'document']
   );
-  if (preset === null) return;
-  if (!confirmDiskVersion(doc, '重设公式首选项')) return;
+  if (scope === null) return;
+  var ordinals = [];
+  var inlineCount = 0;
+  if (scope === 'selection') {
+    var selection = selectedEquationOrdinals(app);
+    ordinals = selection.ordinals;
+    inlineCount = selection.count;
+    if (ordinals.length === 0) {
+      alert('选区里没有公式对象。请先选中公式，或改用全文档。');
+      return;
+    }
+  }
+  var source = promptChoice(
+    '基准：preset（样式预设）/ clipboard（剪贴板里的公式）/ new-equation（新公式偏好）',
+    'preset',
+    ['preset', 'clipboard', 'new-equation']
+  );
+  if (source === null) return;
+  var query;
+  if (source === 'preset') {
+    var preset = promptChoice(
+      '样式预设：default / classic / compact / large-print',
+      'default',
+      ['default', 'classic', 'compact', 'large-print']
+    );
+    if (preset === null) return;
+    query = 'preset=' + preset;
+  } else {
+    query = 'from=' + source;
+  }
+  if (scope === 'selection') {
+    query += '&only=' + ordinals.join(',') + '&count=' + inlineCount +
+      '&progid=' + encodeURIComponent('MathTypeRs,Equation.DSMT4');
+  }
+  if (!confirmDiskVersion(doc, '格式化公式')) return;
   var data;
   try {
     data = readDocumentBytes(app, doc);
@@ -1745,21 +1816,24 @@ function OnFormatEquations(control) {
     return;
   }
   var outPath = documentOutputPath(doc, '-formatted.docx');
-  bridgePostDocument('/format-equations?preset=' + preset, data, false,
+  bridgePostDocument('/format-equations?' + query, data, false,
     function (err, text) {
     if (err) { alert(bridgeFailureMessage(err)); return; }
     var answer;
     try {
       answer = JSON.parse(text);
     } catch (e) {
-      alert('重设公式首选项返回了无法解析的结果：' + (e && e.message ? e.message : e));
+      alert('格式化公式返回了无法解析的结果：' + (e && e.message ? e.message : e));
       return;
     }
     var report = answer.report || {};
     var failures = report.failures || [];
+    var skipped = answer.skipped || 0;
+    var skippedNote = skipped ? '，跳过 ' + skipped + ' 个没有公式流的对象' : '';
     if (typeof answer.docx !== 'string') {
       var headline = (report.total || 0) === 0
-        ? '文档里没有公式对象，未写出文档。'
+        ? '没有找到可格式化的公式对象' +
+          (skipped ? '（跳过 ' + skipped + ' 个没有公式流的对象）' : '') + '，未写出文档。'
         : '没有可写出的公式对象，全部 ' + report.total + ' 个失败。';
       alert(headline + formatFailureLines(failures));
       return;
@@ -1767,12 +1841,16 @@ function OnFormatEquations(control) {
     try {
       writeBinaryFile(outPath, base64ToBinary(answer.docx));
     } catch (e) {
-      alert('写入重设后的文档失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
+      alert('写入格式化后的文档失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
       return;
     }
     var reopened = reopenDocument(app, outPath);
-    var summary = '重设公式首选项完成：共 ' + (report.total || 0) + ' 个，成功 ' +
-      (report.succeeded || 0) + '，失败 ' + failures.length + '。\n' +
+    var scopeLabel = scope === 'selection' ? '选中的 ' + ordinals.length + ' 个公式' : '全文档';
+    var sourceLabel = source === 'preset' ? '样式预设' :
+      source === 'clipboard' ? '剪贴板公式' : '新公式偏好';
+    var summary = '格式化公式完成（' + scopeLabel + '，基准：' + sourceLabel + '）：共 ' +
+      (report.total || 0) + ' 个，成功 ' + (report.succeeded || 0) + '，失败 ' +
+      failures.length + skippedNote + '。\n' +
       '已另存为：' + outPath + formatFailureLines(failures) +
       (reopened ? '\n副本已在新窗口打开。' : '\n无法自动打开副本，请手动打开：' + outPath) +
       '\n原文档未被修改。';

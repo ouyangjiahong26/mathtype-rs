@@ -340,6 +340,43 @@ pub fn paste() -> Result<Paste, String> {
     windows::paste()
 }
 
+/// The preferences the formula on the clipboard declares, for a formatting run to use as its
+/// baseline.
+///
+/// Only the MTEF format carries a preference table. HTML, LaTeX and pictures have no sizes or
+/// styles to take, and a stream that declares no preferences is refused rather than guessed.
+pub fn preferences() -> Result<mt_mtef::Preferences, String> {
+    #[cfg(windows)]
+    {
+        windows::preferences()
+    }
+    #[cfg(not(windows))]
+    {
+        x11_preferences()
+    }
+}
+
+/// The preferences one MTEF stream declares.
+fn declared_preferences(data: &[u8]) -> Result<mt_mtef::Preferences, String> {
+    let parsed = mt_mtef::read(data).map_err(|error| format!("剪贴板公式读取失败：{error}"))?;
+    crate::declared_preferences(parsed)
+        .ok_or_else(|| "剪贴板公式没有声明字号、样式、间距".to_owned())
+}
+
+/// The preferences from the MTEF target on the X11 clipboard.
+#[cfg(not(windows))]
+fn x11_preferences() -> Result<mt_mtef::Preferences, String> {
+    let targets = clipboard_targets()?;
+    if !targets
+        .iter()
+        .any(|target| target == "application/x-mathtype-mtef")
+    {
+        return Err("剪贴板里没有带公式偏好的 MTEF 公式".to_owned());
+    }
+    let data = clipboard_read("application/x-mathtype-mtef")?;
+    declared_preferences(&data)
+}
+
 /// 取出 HTML 中的 MathML 部分（detect 只认纯文本形态，HTML 里先剥离标签外的说明）。
 fn strip_html(html: &str) -> String {
     if !html.contains('<') {
@@ -624,5 +661,22 @@ mod tests {
     fn an_html_format_block_without_offsets_falls_back_to_the_first_tag() {
         let block = b"Version:1.0\r\nStartHTML:0000000000\r\n\r\n<html></html>";
         assert_eq!(cf_html_fragment(block), b"<html></html>");
+    }
+
+    #[test]
+    fn declared_preferences_rejects_an_empty_stream() {
+        assert!(declared_preferences(&[]).is_err());
+    }
+
+    #[test]
+    fn declared_preferences_reads_the_table_from_an_mtef_stream() {
+        let math = mt_tex::parse("x^2").expect("the test equation parses");
+        let preset = mt_style_preset::builtins()
+            .iter()
+            .find(|preset| preset.name == "紧凑")
+            .expect("the compact preset");
+        let preferences = mt_style_preset::to_preferences(preset);
+        let stream = mt_mtef::write_with_preferences(&math, &preferences).value;
+        assert_eq!(declared_preferences(&stream), Ok(preferences));
     }
 }

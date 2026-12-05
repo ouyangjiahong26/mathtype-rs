@@ -156,8 +156,8 @@
           </node>
           <node oor:name="m15" oor:op="fuse">
             <prop oor:name="Title" oor:op="fuse">
-              <value xml:lang="zh-CN">重设公式首选项…</value>
-              <value xml:lang="en">Reset Equation Preferences…</value>
+              <value xml:lang="zh-CN">格式化公式…</value>
+              <value xml:lang="en">Format Equations…</value>
             </prop>
             <prop oor:name="URL" oor:op="fuse">
               <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$format_equations?language=Python&amp;location=user:uno_packages</value>
@@ -463,8 +463,8 @@
             <value>vnd.sun.star.script:mathtype-rs-libreoffice-addin.oxt|python|mathtyper_addin.py$format_equations?language=Python&amp;location=user:uno_packages</value>
           </prop>
           <prop oor:name="Title">
-            <value xml:lang="zh-CN">重设公式首选项…</value>
-            <value xml:lang="en">Reset Equation Preferences…</value>
+            <value xml:lang="zh-CN">格式化公式…</value>
+            <value xml:lang="en">Format Equations…</value>
           </prop>
           <prop oor:name="Target">
             <value>_self</value>

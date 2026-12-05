@@ -84,6 +84,26 @@ impl Request {
             .ok_or_else(|| "?index= must give the 1-based number of the object".to_owned())
     }
 
+    /// The `?only=` list of 1-based object ordinals, or `None` when the request covers every
+    /// object.
+    pub(crate) fn object_indices(&self) -> Result<Option<Vec<usize>>, String> {
+        let Some(value) = self.param("only") else {
+            return Ok(None);
+        };
+        crate::format_equations::parse_indices(&value, "?only=").map(Some)
+    }
+
+    /// The `?count=` of matching equation objects the host saw, when it can count them.
+    pub(crate) fn object_count(&self) -> Result<Option<usize>, String> {
+        match self.param("count") {
+            None => Ok(None),
+            Some(value) => value
+                .parse::<usize>()
+                .map(Some)
+                .map_err(|_| "?count= must be a non-negative number".to_owned()),
+        }
+    }
+
     /// The `?progid=` list an equation object must match, defaulting to our objects and
     /// MathType's.
     pub(crate) fn equation_filters(&self) -> Vec<String> {

@@ -7,8 +7,8 @@
 use std::io::{Read, Write};
 
 use crate::{
-    Entry, Failure, Mode, Options, PlanStats, Progress, Report, TargetFormat, format_equations,
-    plan, run,
+    Entry, Failure, FormatScope, Mode, Options, PlanStats, Progress, Report, TargetFormat,
+    format_equations, format_equations_with_scope, plan, run,
 };
 use mt_core::{AccentKind, Node};
 use mt_docx::Document;
@@ -1636,8 +1636,14 @@ fn formatting_rewrites_each_equation_object_to_the_preset() {
         &[("word/embeddings/rIdObj1.bin", &ole)],
         &["x^2"],
     );
-    let outcome =
-        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    let outcome = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::All,
+        &mut keep_going,
+    )
+    .unwrap();
     assert_eq!(outcome.report.total, 1);
     assert_eq!(outcome.report.succeeded, 1);
     assert!(outcome.report.failures.is_empty());
@@ -1693,8 +1699,14 @@ fn formatting_skips_objects_without_an_equation_stream() {
         ],
         &[],
     );
-    let outcome =
-        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    let outcome = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::All,
+        &mut keep_going,
+    )
+    .unwrap();
     assert_eq!(outcome.report.total, 1);
     assert_eq!(outcome.report.succeeded, 1);
 
@@ -1728,8 +1740,14 @@ fn formatting_records_a_broken_object_and_keeps_going() {
         ],
         &[],
     );
-    let outcome =
-        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    let outcome = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::All,
+        &mut keep_going,
+    )
+    .unwrap();
     assert_eq!(outcome.report.total, 2);
     assert_eq!(outcome.report.succeeded, 1);
     assert_eq!(outcome.report.failures.len(), 1);
@@ -1780,8 +1798,14 @@ fn formatting_reports_the_records_the_tree_does_not_keep() {
         &[("word/embeddings/rIdRuler.bin", &ole)],
         &[],
     );
-    let outcome =
-        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    let outcome = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::All,
+        &mut keep_going,
+    )
+    .unwrap();
     assert_eq!(outcome.report.succeeded, 1);
     let output = &outcome.report.entries[0].output;
     assert!(output.contains("未写回"), "{output}");
@@ -1797,8 +1821,14 @@ fn formatting_does_not_report_size_records_the_tree_keeps() {
         &[("word/embeddings/rIdScript.bin", &ole)],
         &[],
     );
-    let outcome =
-        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    let outcome = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::All,
+        &mut keep_going,
+    )
+    .unwrap();
     assert_eq!(outcome.report.succeeded, 1);
     let output = &outcome.report.entries[0].output;
     assert!(
@@ -1810,9 +1840,198 @@ fn formatting_does_not_report_size_records_the_tree_keeps() {
 #[test]
 fn formatting_a_document_without_objects_writes_no_container() {
     let bytes = one_display_fixture("x^2");
-    let outcome =
-        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    let outcome = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::All,
+        &mut keep_going,
+    )
+    .unwrap();
     assert_eq!(outcome.report.total, 0);
     assert_eq!(outcome.report.succeeded, 0);
     assert!(outcome.docx.is_none());
+}
+
+/// Three equation objects in document order, with distinct trees.
+fn three_objects_fixture() -> (Vec<u8>, Vec<Vec<u8>>) {
+    let mut compounds = Vec::new();
+    let mut objects = Vec::new();
+    let mut parts = Vec::new();
+    for index in 1..=3 {
+        let source = match index {
+            1 => "x^2",
+            2 => "\\frac{a}{b}",
+            _ => "\\sqrt{2}",
+        };
+        let ole =
+            mt_mtef::create_ole(&mt_mtef::write(&mt_tex::parse(source).unwrap()).value).unwrap();
+        objects.push((format!("rIdObj{index}"), "Equation.DSMT4".to_owned()));
+        parts.push((format!("word/embeddings/rIdObj{index}.bin"), ole.clone()));
+        compounds.push(ole);
+    }
+    let object_refs: Vec<(&str, &str)> = objects
+        .iter()
+        .map(|(id, prog_id)| (id.as_str(), prog_id.as_str()))
+        .collect();
+    let part_refs: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    (objects_fixture(&object_refs, &part_refs, &[]), compounds)
+}
+
+#[test]
+fn formatting_an_ordinal_selection_leaves_the_other_objects_alone() {
+    let (bytes, compounds) = three_objects_fixture();
+    let mut seen = Vec::new();
+    let outcome = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::Indices(&[2]),
+        &mut |progress| {
+            seen.push((progress.index, progress.total));
+            true
+        },
+    )
+    .unwrap();
+    assert_eq!(seen, [(1, 1)], "progress counts the selected objects");
+    assert_eq!(outcome.report.total, 1);
+    assert_eq!(outcome.report.succeeded, 1);
+    assert_eq!(
+        outcome.report.entries[0].index, 2,
+        "the report keeps the ordinal"
+    );
+
+    let after = Document::open(&outcome.docx.expect("a rewritten container")).unwrap();
+    for index in [0, 2] {
+        let part = after
+            .part(&format!("word/embeddings/rIdObj{}.bin", index + 1))
+            .expect("the object part")
+            .expect("readable");
+        assert_eq!(part, compounds[index], "object {} changed", index + 1);
+    }
+    let part = after
+        .part("word/embeddings/rIdObj2.bin")
+        .expect("the selected part")
+        .expect("readable");
+    let stream = mt_mtef::read_from_ole(&part)
+        .expect("readable")
+        .expect("a compound file");
+    let parsed = mt_mtef::read(&stream).expect("a parseable stream");
+    assert_eq!(parsed.header.preferences, compact_preferences());
+}
+
+#[test]
+fn formatting_a_part_selection_covers_the_named_objects() {
+    let (bytes, compounds) = three_objects_fixture();
+    let parts = ["word/embeddings/rIdObj3.bin".to_owned()];
+    let outcome = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::Parts(&parts),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert_eq!(outcome.report.total, 1);
+    assert_eq!(outcome.report.succeeded, 1);
+    assert_eq!(outcome.report.entries[0].index, 3);
+
+    let after = Document::open(&outcome.docx.expect("a rewritten container")).unwrap();
+    for (name, before) in [
+        ("word/embeddings/rIdObj1.bin", compounds[0].as_slice()),
+        ("word/embeddings/rIdObj2.bin", compounds[1].as_slice()),
+    ] {
+        assert_eq!(
+            after.part(name).expect("the part").expect("readable"),
+            before,
+            "{name} changed"
+        );
+    }
+    let stream = mt_mtef::read_from_ole(
+        &after
+            .part("word/embeddings/rIdObj3.bin")
+            .expect("the selected part")
+            .expect("readable"),
+    )
+    .expect("readable")
+    .expect("a compound file");
+    let parsed = mt_mtef::read(&stream).expect("a parseable stream");
+    assert_eq!(parsed.header.preferences, compact_preferences());
+}
+
+#[test]
+fn formatting_rejects_a_selection_that_names_no_target() {
+    let (bytes, _) = three_objects_fixture();
+    let error = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::Indices(&[4]),
+        &mut keep_going,
+    )
+    .expect_err("an ordinal past the last object");
+    assert!(error.contains('4'), "{error}");
+
+    let error = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::Indices(&[0]),
+        &mut keep_going,
+    )
+    .expect_err("ordinals are 1-based");
+    assert!(error.contains('0'), "{error}");
+
+    let parts = ["word/embeddings/missing.bin".to_owned()];
+    let error = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::Parts(&parts),
+        &mut keep_going,
+    )
+    .expect_err("a part that is not a target");
+    assert!(error.contains("missing.bin"), "{error}");
+}
+
+#[test]
+fn formatting_an_empty_selection_writes_no_container() {
+    let (bytes, _) = three_objects_fixture();
+    let outcome = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::Indices(&[]),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert_eq!(outcome.report.total, 0);
+    assert!(outcome.docx.is_none());
+}
+
+#[test]
+fn formatting_a_duplicate_nomination_covers_the_object_once() {
+    let (bytes, _) = three_objects_fixture();
+    let outcome = format_equations_with_scope(
+        &bytes,
+        &compact_preferences(),
+        "紧凑",
+        FormatScope::Indices(&[2, 2]),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert_eq!(outcome.report.total, 1);
+    assert_eq!(outcome.report.succeeded, 1);
+}
+
+#[test]
+fn the_whole_document_wrapper_still_covers_every_object() {
+    let (bytes, _) = three_objects_fixture();
+    let outcome =
+        format_equations(&bytes, &compact_preferences(), "紧凑", &mut keep_going).unwrap();
+    assert_eq!(outcome.report.total, 3);
+    assert_eq!(outcome.report.succeeded, 3);
 }

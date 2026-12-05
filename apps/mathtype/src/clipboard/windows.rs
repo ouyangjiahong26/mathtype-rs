@@ -64,6 +64,26 @@ pub fn paste() -> Result<Paste, String> {
     }
 }
 
+/// The preferences the equation on the clipboard declares.
+pub fn preferences() -> Result<mt_mtef::Preferences, String> {
+    unsafe {
+        open()?;
+        let outcome = read_preferences();
+        let _ = CloseClipboard();
+        outcome
+    }
+}
+
+/// The body of [`preferences`], with the clipboard already open.
+unsafe fn read_preferences() -> Result<mt_mtef::Preferences, String> {
+    let format = registered(MTEF_FORMAT)?;
+    // SAFETY: the clipboard is open for this thread.
+    let Some(data) = (unsafe { read_format(format) }) else {
+        return Err("剪贴板里没有带公式偏好的 MTEF 公式".to_owned());
+    };
+    super::declared_preferences(&data)
+}
+
 /// The body of [`paste`], with the clipboard already open.
 unsafe fn read() -> Result<Paste, String> {
     let mtef_format = registered(MTEF_FORMAT)?;

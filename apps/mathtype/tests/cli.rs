@@ -362,6 +362,259 @@ fn format_equations_rewrites_the_objects_and_writes_the_report() {
 }
 
 #[test]
+fn format_equations_only_rewrites_the_named_ordinal() {
+    let first = mt_tex::parse("x^2").expect("the first equation parses");
+    let second = mt_tex::parse("\\frac{a}{b}").expect("the second equation parses");
+    let first =
+        mt_mtef::create_ole(&mt_mtef::write(&first).value).expect("the first compound file");
+    let second =
+        mt_mtef::create_ole(&mt_mtef::write(&second).value).expect("the second compound file");
+    let dir = std::env::temp_dir().join(format!("mathtype-format-cli-only-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the test directory");
+    let input = dir.join("doc.docx");
+    let output = dir.join("out.docx");
+    std::fs::write(
+        &input,
+        objects_docx(
+            &[
+                ("word/embeddings/first.bin", first.as_slice()),
+                ("word/embeddings/second.bin", second.as_slice()),
+            ],
+            false,
+        ),
+    )
+    .expect("write the input");
+
+    let run = Command::new(BIN)
+        .arg("format-equations")
+        .arg(&input)
+        .arg("--preset")
+        .arg("compact")
+        .arg("--only")
+        .arg("2")
+        .arg("--out")
+        .arg(&output)
+        .arg("--json")
+        .output()
+        .expect("run the command line");
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let report = std::fs::read_to_string(dir.join("report.json")).expect("read the report");
+    assert!(report.contains("\"total\":1"), "{report}");
+    assert!(report.contains("\"succeeded\":1"), "{report}");
+
+    let rewritten =
+        mt_docx::Document::open(&std::fs::read(&output).expect("read the output")).expect("opens");
+    assert_eq!(
+        rewritten
+            .part("word/embeddings/first.bin")
+            .expect("the first part")
+            .expect("readable"),
+        first,
+        "the unselected object changed"
+    );
+    let stream = mt_mtef::read_from_ole(
+        &rewritten
+            .part("word/embeddings/second.bin")
+            .expect("the second part")
+            .expect("readable"),
+    )
+    .expect("readable")
+    .expect("a compound file");
+    let parsed = mt_mtef::read(&stream).expect("a parseable stream");
+    let preset = mt_style_preset::builtins()
+        .iter()
+        .find(|preset| preset.name == "紧凑")
+        .expect("the compact preset");
+    assert_eq!(
+        parsed.header.preferences,
+        mt_style_preset::to_preferences(preset)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn format_equations_reads_the_new_equation_preferences() {
+    let dir = std::env::temp_dir().join(format!("mathtype-format-cli-new-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("mathtype-rs")).expect("create the data directory");
+    let preset_text = "[meta]\nname = 测试\n[sizes]\nfull = 10\n";
+    std::fs::write(
+        dir.join("mathtype-rs").join("new-equation.ini"),
+        preset_text,
+    )
+    .expect("write the new-equation preferences");
+    let input = dir.join("doc.docx");
+    let output = dir.join("out.docx");
+    std::fs::write(&input, equation_object_docx()).expect("write the input");
+
+    let data_variable = if cfg!(windows) {
+        "APPDATA"
+    } else {
+        "XDG_DATA_HOME"
+    };
+    let run = Command::new(BIN)
+        .arg("format-equations")
+        .arg(&input)
+        .arg("--from")
+        .arg("new-equation")
+        .arg("--out")
+        .arg(&output)
+        .env(data_variable, &dir)
+        .output()
+        .expect("run the command line");
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let rewritten =
+        mt_docx::Document::open(&std::fs::read(&output).expect("read the output")).expect("opens");
+    let stream = mt_mtef::read_from_ole(
+        &rewritten
+            .part("word/embeddings/oleObject1.bin")
+            .expect("the object part")
+            .expect("readable"),
+    )
+    .expect("readable")
+    .expect("a compound file");
+    let parsed = mt_mtef::read(&stream).expect("a parseable stream");
+    let expected = mt_style_preset::to_preferences(
+        &mt_style_preset::parse(preset_text).expect("the new-equation file parses"),
+    );
+    assert_eq!(parsed.header.preferences, expected);
+    let report = std::fs::read_to_string(dir.join("report.txt")).expect("read the report");
+    assert!(report.contains("新公式偏好"), "{report}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn format_equations_uses_factory_preferences_when_new_equation_is_missing() {
+    let dir = std::env::temp_dir().join(format!(
+        "mathtype-format-cli-new-missing-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the data directory");
+    let input = dir.join("doc.docx");
+    let output = dir.join("out.docx");
+    std::fs::write(&input, equation_object_docx()).expect("write the input");
+
+    let data_variable = if cfg!(windows) {
+        "APPDATA"
+    } else {
+        "XDG_DATA_HOME"
+    };
+    let run = Command::new(BIN)
+        .arg("format-equations")
+        .arg(&input)
+        .arg("--from")
+        .arg("new-equation")
+        .arg("--out")
+        .arg(&output)
+        .env(data_variable, &dir)
+        .output()
+        .expect("run the command line");
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let rewritten =
+        mt_docx::Document::open(&std::fs::read(&output).expect("read the output")).expect("opens");
+    let stream = mt_mtef::read_from_ole(
+        &rewritten
+            .part("word/embeddings/oleObject1.bin")
+            .expect("the object part")
+            .expect("readable"),
+    )
+    .expect("readable")
+    .expect("a compound file");
+    let parsed = mt_mtef::read(&stream).expect("a parseable stream");
+    let factory = mt_style_preset::StylePreset {
+        name: "工厂设置".to_owned(),
+        ..Default::default()
+    };
+    assert_eq!(
+        parsed.header.preferences,
+        mt_style_preset::to_preferences(&factory)
+    );
+    let report = std::fs::read_to_string(dir.join("report.txt")).expect("read the report");
+    assert!(report.contains("新公式偏好"), "{report}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn format_equations_rejects_a_broken_new_equation_file() {
+    let dir = std::env::temp_dir().join(format!(
+        "mathtype-format-cli-new-broken-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("mathtype-rs")).expect("create the data directory");
+    std::fs::write(
+        dir.join("mathtype-rs").join("new-equation.ini"),
+        "[sizes]\nfull = nope\n",
+    )
+    .expect("write the broken preferences");
+    let input = dir.join("doc.docx");
+    let output = dir.join("out.docx");
+    std::fs::write(&input, equation_object_docx()).expect("write the input");
+
+    let data_variable = if cfg!(windows) {
+        "APPDATA"
+    } else {
+        "XDG_DATA_HOME"
+    };
+    let run = Command::new(BIN)
+        .arg("format-equations")
+        .arg(&input)
+        .arg("--from")
+        .arg("new-equation")
+        .arg("--out")
+        .arg(&output)
+        .env(data_variable, &dir)
+        .output()
+        .expect("run the command line");
+    assert_eq!(run.status.code(), Some(2));
+    assert!(!output.exists(), "no document is written");
+    assert!(!dir.join("report.txt").exists(), "no report is written");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("new-equation.ini"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn format_equations_rejects_two_baselines_without_writing() {
+    let dir = std::env::temp_dir().join(format!("mathtype-format-cli-both-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the test directory");
+    let input = dir.join("doc.docx");
+    let output = dir.join("out.docx");
+    std::fs::write(&input, equation_object_docx()).expect("write the input");
+
+    let run = Command::new(BIN)
+        .arg("format-equations")
+        .arg(&input)
+        .arg("--preset")
+        .arg("compact")
+        .arg("--from")
+        .arg("new-equation")
+        .arg("--out")
+        .arg(&output)
+        .output()
+        .expect("run the command line");
+    assert_eq!(run.status.code(), Some(2));
+    assert!(!output.exists(), "no document is written");
+    assert!(!dir.join("report.txt").exists(), "no report is written");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn format_equations_rejects_an_unknown_preset_without_writing() {
     let dir = std::env::temp_dir().join(format!("mathtype-format-cli-bad-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

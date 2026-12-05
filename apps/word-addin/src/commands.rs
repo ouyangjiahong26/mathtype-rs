@@ -1233,7 +1233,7 @@ pub fn numbering_settings(application: &Object, style: mt_numbering::NumberStyle
 }
 
 /// Resets every embedded equation object's preferences to a built-in style preset (ADR 0007's
-/// 重设公式首选项) through the shared `mt-batch` operation, writing `<名>-formatted.docx` beside
+/// 格式化公式) through the shared `mt-batch` operation, writing `<名>-formatted.docx` beside
 /// the saved document and opening it.
 ///
 /// The preset comes from the ribbon menu (`FormatEquationsDefault` and its siblings): Word's
@@ -1247,7 +1247,7 @@ pub fn format_equations(application: &Object, preset_id: &str) -> Outcome {
         .get_string("FullName")
         .map_err(|error| format!("读取文档路径失败：{error}"))?;
     if !path.contains(['/', '\\']) {
-        return Err("请先保存文档，再执行“重设公式首选项”。".to_string());
+        return Err("请先保存文档，再执行“格式化公式”。".to_string());
     }
     let preset = mt_style_preset::builtins()
         .iter()
@@ -1274,7 +1274,7 @@ pub fn format_equations(application: &Object, preset_id: &str) -> Outcome {
     let bytes = std::fs::read(&input).map_err(|error| format!("读取 {path} 失败：{error}"))?;
     let preferences = mt_style_preset::to_preferences(&preset);
     let outcome = mt_batch::format_equations(&bytes, &preferences, &preset.name, &mut |_| true)
-        .map_err(|error| format!("重设公式首选项失败：{error}"))?;
+        .map_err(|error| format!("格式化公式失败：{error}"))?;
     let report = &outcome.report;
     std::fs::write(&report_path, report.to_text())
         .map_err(|error| format!("写不出 {}：{error}", report_path.display()))?;
@@ -1302,7 +1302,7 @@ pub fn format_equations(application: &Object, preset_id: &str) -> Outcome {
         })
         .map_err(|error| format!("打开重设后的副本失败：{error}"))?;
     let mut message = format!(
-        "重设公式首选项完成：共 {} 个，成功 {}，失败 {}，另存为 {}，报告 {}",
+        "格式化公式完成：共 {} 个，成功 {}，失败 {}，另存为 {}，报告 {}",
         report.total,
         report.succeeded,
         report.failures.len(),
