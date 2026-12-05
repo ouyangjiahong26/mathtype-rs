@@ -731,20 +731,36 @@ function insertEquationObject(form) {
     pollTimer: null
   };
   inserting = true;
-  bridgeCompose(token, function (err, answer) {
-    if (err) {
+  var compose = function () {
+    bridgeCompose(token, function (err, answer) {
+      if (err) {
+        live.done = true;
+        if (live.pollTimer) { clearTimeout(live.pollTimer); live.pollTimer = null; }
+        if (live.inserted) dropComposeAnchor(live, true);
+        inserting = false;
+        alert(bridgeFailureMessage(err));
+        return;
+      }
       live.done = true;
       if (live.pollTimer) { clearTimeout(live.pollTimer); live.pollTimer = null; }
-      if (live.inserted) dropComposeAnchor(live, true);
-      inserting = false;
-      alert(bridgeFailureMessage(err));
-      return;
-    }
-    live.done = true;
-    if (live.pollTimer) { clearTimeout(live.pollTimer); live.pollTimer = null; }
-    finalizeCompose(live, answer);
-  });
-  pollComposeSession(live);
+      finalizeCompose(live, answer);
+    });
+    pollComposeSession(live);
+  };
+  // /snippet reads the document for its numbering style, and the bridge only reads
+  // paths it was allowed to see. Register a saved document before the first save.
+  if (live.path) {
+    bridgeRegister(live.path, function (registerErr) {
+      if (registerErr) {
+        inserting = false;
+        alert(bridgeFailureMessage(registerErr));
+        return;
+      }
+      compose();
+    });
+  } else {
+    compose();
+  }
 }
 
 // Close the document without saving so the bridge can rewrite the file, then

@@ -994,14 +994,14 @@ pub(crate) fn snippet(request: Request) -> Reply {
             if let Ok(allowed) = read_allowed(&request, &path) {
                 if let Ok(bytes) = std::fs::read(&allowed) {
                     if let Ok(document) = mt_docx::Document::open(&bytes) {
+                        let document_style =
+                            mt_numbering::parse_settings(document.document_xml()).0;
+                        number_style = request
+                            .param("style")
+                            .and_then(|name| mt_numbering::NumberStyle::parse(&name))
+                            .unwrap_or(document_style);
                         if let Some(index) = para.checked_sub(1) {
                             if let Some((block, _)) = document.paragraphs().nth(index) {
-                                let document_style =
-                                    mt_numbering::parse_settings(document.document_xml()).0;
-                                number_style = request
-                                    .param("style")
-                                    .and_then(|name| mt_numbering::NumberStyle::parse(&name))
-                                    .unwrap_or(document_style);
                                 let (c, s, e) =
                                     mt_numbering::next_numbers(&document, block, number_style);
                                 chapter = c;
@@ -2633,6 +2633,43 @@ mod tests {
             xml.matches("<w:tab/>").count() >= 2,
             "the equation and the number each follow a tab: {xml}"
         );
+    }
+
+    #[test]
+    fn snippet_numbered_reads_the_document_style_and_next_number() {
+        // A document numbered by chapter carries its numbering settings. The snippet for
+        // an insertion at its first paragraph must use those settings and continue the
+        // sequence instead of falling back to a plain number.
+        let numbered = call("POST", "/number?style=chapter&side=right", &tiny_docx());
+        assert_eq!(numbered.status, 200, "{}", text(&numbered));
+        let json = text(&numbered);
+        let document_bytes = base64_decode(
+            json.rsplit_once("\"docx\":\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap(),
+        );
+        let path = staging_file("snippet-numbered");
+        std::fs::write(&path, &document_bytes).expect("stage the numbered document");
+        let reply = call(
+            "POST",
+            &format!(
+                "/snippet?latex=x&form=numbered-right&bookmark=ZEqnNum123456&id=123456&path={}&para=1",
+                path.display()
+            ),
+            b"",
+        );
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let document = mt_docx::Document::open(&reply.body).expect("the snippet opens");
+        let xml = document.document_xml();
+        assert!(
+            xml.contains("SEQ MTChap"),
+            "the chapter style is read: {xml}"
+        );
+        assert!(xml.contains("SEQ MTEqn"), "{xml}");
     }
 
     #[test]

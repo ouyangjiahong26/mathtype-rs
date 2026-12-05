@@ -433,6 +433,22 @@ test('imports into an unsaved document that has no path', async () => {
   assert.deepStrictEqual(host.state.alerts, []);
 });
 
+test('registers a saved document before the first snippet save', async () => {
+  const host = makeHost();
+  const context = load(host, insertResponder(host, {}));
+  context.insertEquationObject('inline');
+  await flush();
+
+  const register = host.state.requests.findIndex(
+    (url) => String(url).indexOf('/document/register') >= 0
+  );
+  const snippet = host.state.requests.findIndex(
+    (url) => String(url).indexOf('/snippet') >= 0
+  );
+  assert.ok(register >= 0, 'the document is registered');
+  assert.ok(snippet > register, 'registration precedes the snippet request');
+});
+
 test('refuses a binary wps document before opening the editor', async () => {
   const host = makeHost();
   host.app.ActiveDocument.FullName = 'C:\\docs\\notes.wps';
