@@ -902,6 +902,8 @@ fn the_number_tab_sits_at_the_side_edge() {
     assert_eq!(tab_alignment(Side::Left), TabAlignment::Left);
     assert_eq!(tab_alignment(Side::Right).word_value(), 2);
     assert_eq!(tab_alignment(Side::Left).word_value(), 0);
+    assert_eq!(tab_position_twips(Side::Right), 8296);
+    assert_eq!(tab_position_twips(Side::Left), 0);
     assert!(tabs_paragraph_properties(Side::Right).contains("w:val=\"center\""));
     assert!(tabs_paragraph_properties(Side::Right).contains("w:val=\"right\""));
     assert!(tabs_paragraph_properties(Side::Left).contains("w:val=\"center\""));

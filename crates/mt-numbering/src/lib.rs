@@ -106,6 +106,18 @@ pub fn tab_alignment(side: Side) -> TabAlignment {
     }
 }
 
+/// The tab stop's position in twentieths of a point, for a paragraph that carries no page of
+/// its own: the right margin for a right-side number, the left edge for a left-side one.
+///
+/// The raw-XML layout writes a center stop beside the number's stop; this helper still names
+/// the number's own stop for hosts that set stops through their object model.
+pub fn tab_position_twips(side: Side) -> i64 {
+    match side {
+        Side::Right => MARGIN_TAB,
+        Side::Left => 0,
+    }
+}
+
 /// How a number is composed. Each style is one spelling of the SEQ fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NumberStyle {
