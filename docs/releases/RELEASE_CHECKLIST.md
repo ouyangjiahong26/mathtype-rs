@@ -6,8 +6,8 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本 | `<1.1.0>` |
-| 标签 | `<v1.1.0>` |
+| 版本 | `<版本>` |
+| 标签 | `<v版本>` |
 | 源码提交 | `<40 位提交 SHA>` |
 | CI 运行 | `<https://github.com/ouyangjiahong26/mathtype-rs/actions/runs/编号>` |
 | 安装包 | `mathtype-rs-<版本>-windows-x64-setup.exe` |
@@ -37,7 +37,7 @@
 - Word、WPS、编辑器、OLE 对象服务器没有运行。
 - PowerShell 以管理员身份启动，完整模式需要机器级 OLE 注册。
 - 已从该标签的同一次 CI 运行下载两个 Windows 产物到 `release-out`。
-- 已检出标签 `<v1.1.0>` 的源码，`-RepoRoot` 指向该检出。
+- 已检出标签 `<v版本>` 的源码，`-RepoRoot` 指向该检出。
 - 证据目录不存在或为空，每次执行使用新目录。失败后先恢复快照，不要复用旧证据目录。
 
 ## 执行
@@ -122,14 +122,12 @@ bash ci/release/check-smoke-evidence.sh \
 
 虚拟机未安装 LibreOffice 时本项记“未执行”，发布不得放行。Linux CI 的 UNO 测试只覆盖源码树里的扩展，不等于 Windows 安装后的验收。
 
-1.1.0 例外：本轮跳过实机证据，本项未执行，例外记录见“放行”一节。
-
 ## 放行
 
 - `manifest.json` 的 `overall` 为 `PASS`，`check-smoke-evidence.sh` 正式校验通过。
 - 上面六个阶段全部 `PASS`，三份宿主输出、WPS 截图齐全。
 - 签名与 LibreOffice 两项已记录，未完成项不得留空。
-- 1.1.0 例外：本轮跳过实机证据，`manifest.json` 校验、六个阶段与 LibreOffice 项均未执行，证据与门禁执行留到 1.2.0（#133）。
+- 证据目录、`manifest.json` 的摘要与 `check-smoke-evidence.sh` 的输出附在 `release` 环境的审批说明里，供审批人核对同一次 CI 运行的产物。
 - 审批人 `<姓名>`，审批日期 `<YYYY-MM-DD>`。
-- 审批动作：`release` 环境配置了必需审批人时，在 GitHub 的环境里批准该标签的 `release` 作业。环境批准后作业才创建或更新 GitHub Release。1.1.0 未配置审批人，Release 在标签 CI 通过后直接创建。
+- 审批动作：`release` 环境已配置必需审批人（仓库所有者）。审批前作业不会创建或更新 Release，审批说明按上一条附上证据。
 - 遗留问题：`<无或具体条目>`。
