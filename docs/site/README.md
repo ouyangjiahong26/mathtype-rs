@@ -29,7 +29,7 @@
 
 ## 素材来源
 
-真实编辑器截图来自 `promo/assets/editor/edit-01-window.png` 与 `edit-05-window.png`，展示欧拉公式从 `e^{iπ} = −1` 改到 `e^{iπ} + 1 = 0`。站点保留截图自身的颜色，不重上色、不加滤镜。每张图有 1x（900 px 宽）与 2x（1800 px 宽）两档，各出 AVIF、WebP 与 PNG 三个格式。
+首屏编辑器截图取自本仓库 1.1.0 构建的 400% 画布，图内公式为 `e^{iπ} + 1 = 0`。四步里的编辑前后截图来自 `promo/assets/editor/edit-01-window.png` 与 `edit-05-window.png`，展示欧拉公式从 `e^{iπ} = −1` 改到 `e^{iπ} + 1 = 0`。站点保留截图自身的颜色，不重上色、不加滤镜。每张图有 1x（900 px 宽）与 2x（1800 px 宽）两档，各出 AVIF、WebP 与 PNG 三个格式。
 
 论文页图片按 `promo/assets/thesis/thesis-page.html` 的版式重排，公式用该目录的实际预览图 `eq-3.1-euler.png`、`eq-3.2-period.png`、`eq-3.3-general.png`。图注写明“按 thesis-euler.docx 版式重排”，不写成 Word 截图。
 
@@ -37,7 +37,7 @@
 
 对照区的 `eq-3.1-omml.png` 与 `eq-3.1-euler.png` 来自 `promo/assets/thesis/`。前者是 pandoc 直接生成的 OMML 公式渲染，后者是 mathtype-rs 写回的 Equation.DSMT4 对象预览。两张 PNG 另有 `-dark` 变体，只把不透明像素换成深色主题的墨色。
 
-加载项入口图标来自 `apps/wps-addin/images/edit_equation.png`，按加载项命令面重绘。图注写明来源，不写成宿主截图。
+宿主截图在本目录的 `assets/images/wps-addin.png`、`libreoffice-addin.png` 与 `word-addin.png`，原图保存在 `docs/images/`。WPS 与 Word 取自 Windows 虚拟机，LibreOffice 取自 Linux 桌面上的临时配置，只裁切，不重绘。三张图各有 1x 与 2x 两档，输出 AVIF、WebP 与 PNG。四步里的加载项入口用 `wps-ribbon.png`，它是 WPS 截图的顶部裁切。
 
 标识、字标、社交预览与 `NOTICE` 来自 `assets/brand/`。颜色与字体栈见 `docs/brand/tokens.css` 和 `docs/brand/README.md`。
 
