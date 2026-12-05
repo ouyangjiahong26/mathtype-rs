@@ -393,9 +393,9 @@ function OnAddinLoad(ribbonUI) {
 // equation and inserts the result as a real equation OBJECT in MathType's own
 // format (ProgID Equation.DSMT4, an MTEF stream inside a compound file plus a
 // rendered preview), so MathType users can edit the same equations. Because the
-// host cannot create such an object directly, the add-in leaves a marker text
-// in the document; the bridge replaces it at the file level and the document
-// is reopened.
+// host cannot create such an object directly, the bridge answers with a
+// one-paragraph docx and the host imports it at the caret; the document stays
+// open, so unsaved edits are kept.
 // ---------------------------------------------------------------------------
 
 var inserting = false;
@@ -420,33 +420,20 @@ function caretParagraphIndex(app) {
   return 0;
 }
 
-// POST /compose and answer with the LaTeX the user typed in the editor.
-function bridgeCompose(onDone) {
-  bridgeXhr('POST', '/compose', '',
+// POST /compose?token=... and answer the editor's final result. The token publishes
+// every save the editor makes while it stays open, so a save reaches the document
+// before the editor closes.
+function bridgeCompose(token, onDone) {
+  bridgeXhr('POST', '/compose?token=' + encodeURIComponent(token), '',
     { contentType: 'text/plain; charset=utf-8', timeout: 3600000 },
     function (err, response) {
       if (err) { onDone(err, null); return; }
       try {
-        var answer = JSON.parse(response.responseText);
-        onDone(null, answer.latex || '');
+        onDone(null, JSON.parse(response.responseText));
       } catch (e) {
         onDone(new Error('编辑器返回了无法解析的结果：' + (e && e.message ? e.message : e)), null);
       }
     });
-}
-
-// The bridge makes the object at the file level and answers with a receipt.
-function bridgeObjectize(path, latex, form, para, onDone) {
-  var query = '/objectize?path=' + encodeURIComponent(path) +
-    '&latex=' + encodeURIComponent(latex) +
-    '&progid=' + encodeURIComponent('Equation.DSMT4') +
-    '&form=' + encodeURIComponent(form) +
-    '&para=' + para;
-  // Writing the file is quick. A hung bridge must not leave the document closed
-  // for long, so this request times out like a network failure and reopens it.
-  bridgeXhr('POST', query, '',
-    { contentType: 'text/plain; charset=utf-8', timeout: 60000 },
-    function (err) { onDone(err || null); });
 }
 
 // The host's file API writes one byte per character. Encoding the composed LaTeX
@@ -488,90 +475,292 @@ function requireSavedDocument(doc, action) {
   return false;
 }
 
+// A bookmark name unique in the open document: MathType's ZEqnNum prefix and a
+// six-digit number, the range its own objects use.
+function freshEquationBookmark(doc) {
+  for (var attempt = 0; attempt < 20; attempt++) {
+    var digits = String(100000 + Math.floor(Math.random() * 900000));
+    var name = 'ZEqnNum' + digits;
+    try {
+      if (doc.Bookmarks && typeof doc.Bookmarks.Exists === 'function' && doc.Bookmarks.Exists(name)) continue;
+    } catch (e) { /* no bookmark collection on this build */ }
+    return { name: name, id: parseInt(digits, 10) };
+  }
+  var fallback = Date.now() % 1000000;
+  return { name: 'ZEqnNum' + fallback, id: fallback };
+}
+
+// POST /snippet and answer with the one-paragraph docx bytes and the preview's
+// baseline in EMU.
+function bridgeSnippet(form, latex, bookmark, path, para, onDone) {
+  var query = '/snippet?latex=' + encodeURIComponent(latex) +
+    '&form=' + encodeURIComponent(form);
+  if (bookmark) {
+    query += '&bookmark=' + encodeURIComponent(bookmark.name) +
+      '&id=' + bookmark.id;
+  }
+  if (path) query += '&path=' + encodeURIComponent(path);
+  if (para) query += '&para=' + para;
+  bridgeXhr('POST', query, '',
+    { contentType: 'text/plain; charset=utf-8', timeout: 60000, binary: true },
+    function (err, response) {
+      if (err) { onDone(err, null); return; }
+      var baseline = 0;
+      try {
+        baseline = parseInt(response.getResponseHeader('X-MathType-Baseline-EMU') || '0', 10) || 0;
+      } catch (e) { baseline = 0; }
+      onDone(null, { bytes: response.responseText, baseline: baseline });
+    });
+}
+
+// A saved text may arrive as one byte per character; decode the UTF-8 the file holds.
+function utf8FromBinaryString(binary) {
+  try { return decodeURIComponent(escape(binary)); } catch (e) { return binary; }
+}
+
+function freshComposeBookmarkName() {
+  return 'MTCompose' + Date.now() + Math.floor(Math.random() * 1000);
+}
+
+// The snippet one save produces: its docx bytes and, for numbered forms, the
+// bookmark that wraps the number.
+function fetchSnippet(form, latex, live, onDone) {
+  var numbered = form === 'numbered-left' || form === 'numbered-right';
+  var bookmark = numbered ? freshEquationBookmark(hostApp().ActiveDocument) : null;
+  bridgeSnippet(form, latex, bookmark, live.path, live.para, function (err, snippet) {
+    if (err) { onDone(err, null); return; }
+    onDone(null, {
+      bytes: snippet.bytes,
+      baseline: snippet.baseline,
+      numbered: numbered,
+      bookmarkName: bookmark ? bookmark.name : null
+    });
+  });
+}
+
+// Remove the live session's anchor, optionally removing the equation itself when
+// the session was cancelled.
+function dropComposeAnchor(live, keepContent) {
+  var doc = hostApp().ActiveDocument;
+  try {
+    if (!doc.Bookmarks || !doc.Bookmarks.Exists(live.bookmarkName)) return;
+    var bookmark = doc.Bookmarks.Item(live.bookmarkName);
+    if (keepContent) bookmark.Delete(); else bookmark.Range.Delete();
+  } catch (e) { /* nothing to remove */ }
+}
+
+// Put the caret at the previous save's equation, deleting it first, so a later save
+// replaces the equation instead of stacking another copy. The first save starts at
+// the current caret.
+function selectComposeAnchor(live, onDone) {
+  var app = hostApp();
+  var doc = sameDocumentAsSession(app, { fullPath: live.fullPath });
+  if (!doc) {
+    onDone(new Error('文档已切换，公式未插入。请回到原文档后重试。'), 0);
+    return;
+  }
+  if (!live.inserted) { onDone(null, app.Selection.Start); return; }
+  try {
+    var bookmark = doc.Bookmarks.Item(live.bookmarkName);
+    var start = bookmark.Range.Start;
+    bookmark.Range.Delete();
+    doc.Range(start, start).Select();
+    onDone(null, start);
+  } catch (e) {
+    onDone(new Error('无法定位上一次插入的公式：' + (e && e.message ? e.message : e)), 0);
+  }
+}
+
+function markComposeAnchor(live, start, end) {
+  try {
+    if (end > start) {
+      var doc = hostApp().ActiveDocument;
+      doc.Bookmarks.Add(live.bookmarkName, doc.Range(start, end));
+    }
+  } catch (e) { /* the next save falls back to the caret */ }
+}
+
+// Import one save's snippet. Numbered forms get the host field update just for the
+// new number's bookmark, with a whole-document fallback.
+function applyComposeLatex(live, latex, onDone) {
+  if (isBlank(latex)) { onDone(null); return; }
+  live.applying = true;
+  fetchSnippet(live.form, latex, live, function (err, snippet) {
+    if (err) { live.applying = false; onDone(err); return; }
+    var path = tempPath('.docx');
+    try {
+      writeBinaryFile(path, snippet.bytes);
+    } catch (e2) {
+      live.applying = false;
+      onDone(new Error('无法写入临时片段：' + (e2 && e2.message ? e2.message : e2)));
+      return;
+    }
+    selectComposeAnchor(live, function (err2, start) {
+      if (err2) {
+        removeTempFile(path);
+        live.applying = false;
+        onDone(err2);
+        return;
+      }
+      var app = hostApp();
+      try {
+        app.Selection.InsertFile(path);
+        var end = app.Selection.End;
+        markComposeAnchor(live, start, end);
+        live.inserted = true;
+        live.lastLatex = latex;
+        if (snippet.numbered) {
+          try {
+            app.ActiveDocument.Bookmarks.Item(live.bookmarkName).Range.Fields.Update();
+          } catch (e3) {
+            try { app.ActiveDocument.Fields.Update(); } catch (e4) { /* cached label */ }
+          }
+        }
+        onDone(null);
+      } catch (e5) {
+        onDone(new Error('无法插入公式：' + (e5 && e5.message ? e5.message : e5)));
+      } finally {
+        removeTempFile(path);
+        live.applying = false;
+      }
+    });
+  });
+}
+
+// Poll the compose session for a save the editor published while it stays open.
+function pollComposeSession(live) {
+  if (live.done) return;
+  bridgeGet('/session?token=' + encodeURIComponent(live.token), function (err, text) {
+    if (live.done) return;
+    var status = null;
+    if (!err) {
+      try { status = JSON.parse(text); } catch (e) { status = null; }
+    }
+    if (!status) {
+      live.pollTimer = setTimeout(function () { pollComposeSession(live); }, 500);
+      return;
+    }
+    if (status.revision > live.appliedRevision && !live.applying) {
+      bridgeGetBinary('/session/document?token=' + encodeURIComponent(live.token) +
+        '&revision=' + status.revision, function (err2, binary) {
+        if (live.done) return;
+        if (err2) {
+          live.pollTimer = setTimeout(function () { pollComposeSession(live); }, 300);
+          return;
+        }
+        live.appliedRevision = status.revision;
+        applyComposeLatex(live, utf8FromBinaryString(binary), function () {
+          if (!live.done) {
+            live.pollTimer = setTimeout(function () { pollComposeSession(live); }, 200);
+          }
+        });
+      });
+      return;
+    }
+    if (status.active) {
+      live.pollTimer = setTimeout(function () { pollComposeSession(live); }, 200);
+    }
+  });
+}
+
+// The editor closed: apply its last state, remove the temporary anchor, and clean up
+// an insertion the user cancelled.
+function finalizeCompose(live, answer) {
+  if (live.applying) {
+    setTimeout(function () { finalizeCompose(live, answer); }, 50);
+    return;
+  }
+  if (answer.cancelled) {
+    if (live.inserted) dropComposeAnchor(live, false);
+    inserting = false;
+    return;
+  }
+  if (isBlank(answer.latex)) {
+    if (live.inserted) dropComposeAnchor(live, true);
+    inserting = false;
+    return;
+  }
+  if (!live.inserted || answer.latex !== live.lastLatex) {
+    applyComposeLatex(live, answer.latex, function (err) {
+      if (err) {
+        inserting = false;
+        alert(abandonedInsertionMessage('公式未插入。\n' + err.message, answer.latex));
+        return;
+      }
+      dropComposeAnchor(live, true);
+      inserting = false;
+    });
+    return;
+  }
+  dropComposeAnchor(live, true);
+  inserting = false;
+}
+
+// Insert one equation object in the requested form. The editor publishes every save
+// while it stays open, and each one is imported into the document, so Ctrl+S shows
+// the equation without closing the editor and without saving the document.
 function insertEquationObject(form) {
   if (inserting) return;
   if (activating) { alert('公式正在编辑器中编辑，请保存或取消后再插入。'); return; }
   var app = hostApp();
   var doc = app.ActiveDocument;
-  if (!doc || !doc.FullName || !doc.Path) {
-    alert('请先保存文档，再插入公式。');
+  if (!doc) return;
+  // The object is imported into the open document, so a binary .wps/.doc cannot keep
+  // it in a form the bridge reads back. An unsaved document may still be saved as .docx.
+  var path = '';
+  try { path = String(doc.Path || ''); } catch (e0) { path = ''; }
+  var name = '';
+  try { name = String(doc.FullName || ''); } catch (e1) { name = ''; }
+  if (path && !/\.docx$/i.test(name)) {
+    alert('进程内插入只支持 Word 文档（.docx）。请把文档另存为 .docx 后再插入。');
     return;
   }
-  // The bridge edits the file on disk and the insert closes the document first, so
-  // unsaved text cannot survive. Require a save instead of offering to drop it.
-  if (!requireSavedDocument(doc, '插入公式')) return;
-  // The caret must name a paragraph before the editor opens; it is read again after
-  // the session, when the file on disk and the caret agree.
-  if (!caretParagraphIndex(app)) {
-    alert('无法定位插入点，请将光标放在正文段落中再试。');
-    return;
-  }
-  // The editor runs in its own process while the WPS window stays editable. Record
-  // which document this command started on, so the return path refuses another one.
-  var session = {
-    fullPath: doc.FullName
+  var token = 'compose-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
+  var live = {
+    token: token,
+    form: form,
+    fullPath: name,
+    path: path ? name : '',
+    para: caretParagraphIndex(app) || 0,
+    bookmarkName: freshComposeBookmarkName(),
+    inserted: false,
+    applying: false,
+    done: false,
+    lastLatex: '',
+    appliedRevision: 0,
+    pollTimer: null
   };
   inserting = true;
-  bridgeCompose(function (err, latex) {
-    if (err) { inserting = false; alert(bridgeFailureMessage(err)); return; }
-    if (isBlank(latex)) { inserting = false; return; } // empty session: nothing to insert
-    // Only the document this command started on may be closed and rewritten. The
-    // user may have switched documents while the editor was open.
-    var current = sameDocumentAsSession(app, session);
-    if (!current) {
-      inserting = false;
-      alert(abandonedInsertionMessage('文档已切换，公式未插入。请回到原文档后重试。', latex));
-      return;
-    }
-    // Text typed during the session and not saved would be lost when the document is
-    // closed for the write. Keep it and ask for a save instead of discarding it.
-    var unsavedNow = false;
-    try { unsavedNow = current.Saved === false; } catch (e2) { unsavedNow = false; }
-    if (unsavedNow) {
-      inserting = false;
-      alert(abandonedInsertionMessage('公式未插入：文档在编辑公式期间有未保存的修改。请先保存文档，再重新插入。', latex));
-      return;
-    }
-    // Everything in memory is on disk, so the caret still names the paragraph the
-    // bridge will see.
-    var para = caretParagraphIndex(app);
-    if (!para) {
-      inserting = false;
-      alert(abandonedInsertionMessage('无法定位插入点，请将光标放在正文段落中再试。', latex));
-      return;
-    }
-    var fullPath = session.fullPath;
-    // The bridge replaces the file on disk. WPS keeps an open document locked on
-    // Windows, so close it first to release the lock, then reopen it once the
-    // write has finished or failed.
-    if (!closeDocumentForBridge(app, current)) {
-      inserting = false;
-      alert(abandonedInsertionMessage('无法关闭文档，公式未插入。请关闭文档后重试。', latex));
-      return;
-    }
-    bridgeRegister(fullPath, function (registerErr) {
-      if (registerErr) {
+  var compose = function () {
+    bridgeCompose(token, function (err, answer) {
+      if (err) {
+        live.done = true;
+        if (live.pollTimer) { clearTimeout(live.pollTimer); live.pollTimer = null; }
+        if (live.inserted) dropComposeAnchor(live, true);
         inserting = false;
-        var reopenedAfterRegister = reopenDocument(app, fullPath);
-        var failure = abandonedInsertionMessage(
-          '公式未插入。\n' + bridgeFailureMessage(registerErr), latex);
-        if (!reopenedAfterRegister) failure += '\n\n' + closedDocumentMessage(fullPath);
-        alert(failure);
+        alert(bridgeFailureMessage(err));
         return;
       }
-      bridgeObjectize(fullPath, latex, form, para, function (err2) {
-        inserting = false;
-        var reopened = reopenDocument(app, fullPath);
-        if (err2) {
-          var failure = abandonedInsertionMessage('公式未插入。\n' + bridgeFailureMessage(err2), latex);
-          if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
-          alert(failure);
-          return;
-        }
-        if (!reopened) alert('公式已写入。' + closedDocumentMessage(fullPath));
-      });
+      live.done = true;
+      if (live.pollTimer) { clearTimeout(live.pollTimer); live.pollTimer = null; }
+      finalizeCompose(live, answer);
     });
-  });
+    pollComposeSession(live);
+  };
+  // /snippet reads the document for its numbering style, and the bridge only reads
+  // paths it was allowed to see. Register a saved document before the first save.
+  if (live.path) {
+    bridgeRegister(live.path, function (registerErr) {
+      if (registerErr) {
+        inserting = false;
+        alert(bridgeFailureMessage(registerErr));
+        return;
+      }
+      compose();
+    });
+  } else {
+    compose();
+  }
 }
 
 // Close the document without saving so the bridge can rewrite the file, then
