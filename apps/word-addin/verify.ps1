@@ -192,14 +192,38 @@ try {
         $progId = if ($shapes -ge 1) { $document.InlineShapes.Item(1).OLEFormat.ProgID } else { '' }
         Test-It 'an embedded equation object was inserted' ($shapes -eq 1 -and $progId -eq $server) ("InlineShapes=$shapes ProgID=$progId")
         $shape = $null
-        $reported = @()
+        $shapeHeight = -1
+        $equationHeight = -1
         if ($shapes -eq 1) {
             $shape = $document.InlineShapes.Item(1)
-            try { $reported = @($shape.OLEFormat.Object.GetSize()) }
+            try {
+                $reported = @($shape.OLEFormat.Object.GetSize())
+                if ($reported.Count -ge 2) {
+                    $equationHeight = [math]::Round([double]$reported[1], 1)
+                }
+            }
             catch { Write-Host ("  GetSize failed: " + $_.Exception.Message) }
+            # Word gives the shape its new box when it handles the object's view change, which
+            # arrives as a posted notification rather than inside the insert call. Until then the
+            # shape keeps the default box, so its height is read until Word has caught up. The
+            # deadline keeps a host that never applies the size a failure rather than a hang. The
+            # height is read even when GetSize failed, so the detail shows what Word did set, and
+            # a read that throws fails this check instead of ending the run.
+            $deadline = (Get-Date).AddSeconds(5)
+            while ($true) {
+                try {
+                    $shapeHeight = [math]::Round($shape.Height, 1)
+                }
+                catch {
+                    Write-Host ("  reading the shape height failed: " + $_.Exception.Message)
+                    $shapeHeight = -1
+                    break
+                }
+                if ($equationHeight -le 0 -or [math]::Abs($shapeHeight - $equationHeight) -le 0.5) { break }
+                if ((Get-Date) -ge $deadline) { break }
+                Start-Sleep -Milliseconds 100
+            }
         }
-        $shapeHeight = if ($null -ne $shape) { [math]::Round($shape.Height, 1) } else { -1 }
-        $equationHeight = if ($reported.Count -ge 2) { [math]::Round([double]$reported[1], 1) } else { -1 }
         # The object draws at the size it was set to, and Word's box around it has that same
         # height. A picture drawn at 12 pt inside an 18 pt box fails this check.
         Test-It 'the inline equation is set in the 12 pt body size' `
@@ -230,9 +254,12 @@ try {
     Test-It 'the cross-reference carries a REF field' ($refFields.Count -ge 1) ("fields=" + $document.Fields.Count)
 
     Write-Host '--- 10. copy and paste ---'
-    # Step 9 set the whole document text, which replaced the object inserted in step 8. Put one
-    # back so the copy check always works from a real embedded equation object.
+    # Step 9 set the whole document text, which replaced the object inserted in step 8 and left
+    # the paragraph in a math run. A fresh document keeps the ASCII LaTeX ASCII instead of the
+    # Unicode math italics Word stores under that run, and gives the copy check a real object.
     if ($registered -and $document.InlineShapes.Count -eq 0) {
+        $document.Close(0)
+        $document = $word.Documents.Add()
         Set-SelectedText $document $latex | Out-Null
         $word.Selection.Font.Size = 12
         $message = $addinObject.InsertInlineEquation()
