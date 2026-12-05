@@ -61,6 +61,10 @@ wait_review() {
     state=$(review_state) || { echo "Failed to read reviews" >&2; exit 1; }
     case "$state" in
       APPROVED)
+        if [ "$(head_sha)" != "$head" ]; then
+          echo "head changed after the review, waiting for the new head" >&2
+          continue
+        fi
         echo "head=$head review=APPROVED"
         return 0 ;;
       CHANGES_REQUESTED)
@@ -127,6 +131,10 @@ wait_checks() {
       esac
     done
     if [ -z "$missing" ] && [ -z "$failed" ]; then
+      if [ "$(head_sha)" != "$head" ]; then
+        echo "head changed during the wait, rerun the script" >&2
+        return 1
+      fi
       echo "head=$head checks=success"
       return 0
     fi
