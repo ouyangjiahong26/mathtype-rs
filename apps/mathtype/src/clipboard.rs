@@ -111,7 +111,7 @@ pub fn copy(
     let script = stage_owner_script()?;
     let mut files = Vec::new();
     for (name, bytes) in [
-        ("application/x-mathtype-mtef", payload.mtef.as_deref()),
+        (mt_mtef::CLIPBOARD_FORMAT, payload.mtef.as_deref()),
         ("text/html", payload.html.as_deref().map(str::as_bytes)),
         ("text/plain", payload.latex.as_deref().map(str::as_bytes)),
         ("image/png", payload.png.as_deref()),
@@ -226,9 +226,9 @@ impl Paste {
 pub fn paste() -> Result<Paste, String> {
     let targets = clipboard_targets()?;
     let offers = |name: &str| targets.iter().any(|offered| offered == name);
-    if offers("application/x-mathtype-mtef") {
-        let data = clipboard_read("application/x-mathtype-mtef")?;
-        if let Some(paste) = parse_clipboard("application/x-mathtype-mtef", &data) {
+    if offers(mt_mtef::CLIPBOARD_FORMAT) {
+        let data = clipboard_read(mt_mtef::CLIPBOARD_FORMAT)?;
+        if let Some(paste) = parse_clipboard(mt_mtef::CLIPBOARD_FORMAT, &data) {
             return Ok(paste);
         }
     }
@@ -261,7 +261,7 @@ pub fn paste() -> Result<Paste, String> {
 /// 把一种 target 的字节解析成粘贴内容，解析不了返回 None。
 fn parse_clipboard(target: &str, data: &[u8]) -> Option<Paste> {
     match target {
-        "application/x-mathtype-mtef" => mt_mtef::read(data)
+        mt_mtef::CLIPBOARD_FORMAT => mt_mtef::read(data)
             .ok()
             .map(|parsed| Paste::Equation(parsed.math)),
         "text/html" => parse_text(&strip_html(&String::from_utf8_lossy(data))).map(Paste::Equation),
@@ -369,11 +369,11 @@ fn x11_preferences() -> Result<mt_mtef::Preferences, String> {
     let targets = clipboard_targets()?;
     if !targets
         .iter()
-        .any(|target| target == "application/x-mathtype-mtef")
+        .any(|target| target == mt_mtef::CLIPBOARD_FORMAT)
     {
         return Err("剪贴板里没有带公式偏好的 MTEF 公式".to_owned());
     }
-    let data = clipboard_read("application/x-mathtype-mtef")?;
+    let data = clipboard_read(mt_mtef::CLIPBOARD_FORMAT)?;
     declared_preferences(&data)
 }
 

@@ -23,7 +23,7 @@ const CF_UNICODETEXT: u32 = 13;
 const CF_TEXT: u32 = 1;
 
 /// The names the editor's own formats take on the Windows clipboard.
-const MTEF_FORMAT: &str = "application/x-mathtype-mtef";
+const MTEF_FORMAT: &str = mt_mtef::CLIPBOARD_FORMAT;
 const HTML_FORMAT: &str = "HTML Format";
 const PNG_FORMAT: &str = "PNG";
 

@@ -1193,6 +1193,7 @@ dependencies = [
  "mt-docx",
  "mt-html",
  "mt-layout",
+ "mt-mtef",
  "mt-numbering",
  "mt-omml",
  "mt-render",

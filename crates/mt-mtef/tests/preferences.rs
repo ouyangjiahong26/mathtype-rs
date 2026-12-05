@@ -1,6 +1,9 @@
 //! The default typesize table and the form a caller scales it to.
 
-use mt_mtef::{Preferences, Unit, default_preferences, default_preferences_at, preferences_at};
+use mt_mtef::{
+    CLIPBOARD_FORMAT, Parsed, Preferences, Unit, default_preferences, default_preferences_at,
+    preferences_at,
+};
 
 fn value(preferences: &Preferences, index: usize) -> &str {
     preferences.sizes[index].value.as_str()
@@ -39,6 +42,15 @@ fn the_scaled_table_keeps_the_default_ratios() {
 #[test]
 fn a_table_at_the_default_size_is_the_default_table() {
     assert_eq!(default_preferences_at(12.0), default_preferences());
+}
+
+#[test]
+fn only_a_non_empty_table_is_declared() {
+    let mut parsed = Parsed::default();
+    assert!(parsed.declared_preferences().is_none());
+    parsed.header.preferences = default_preferences();
+    assert_eq!(parsed.declared_preferences(), Some(default_preferences()));
+    assert_eq!(CLIPBOARD_FORMAT, "application/x-mathtype-mtef");
 }
 
 #[test]

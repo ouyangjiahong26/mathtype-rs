@@ -12,12 +12,15 @@
 // spelling of the Office object model rather than Rust's.
 #![allow(non_snake_case)]
 
+mod bookmarks;
 mod browse;
 mod browse_word;
 mod clipboard;
 mod com;
 mod commands;
 mod dialog;
+mod format_choice;
+mod hex;
 mod icons;
 mod ribbon;
 mod word;

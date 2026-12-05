@@ -16,6 +16,7 @@ mt-docx.workspace = true
 mt-html.workspace = true
 mt-batch.workspace = true
 mt-layout.workspace = true
+mt-mtef.workspace = true
 mt-omml.workspace = true
 mt-numbering.workspace = true
 mt-render.workspace = true
@@ -33,5 +34,6 @@ windows = { version = "0.62", features = [
     "Win32_System_Ole",
     "Win32_System_Variant",
     "Win32_System_LibraryLoader",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }

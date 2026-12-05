@@ -1068,10 +1068,7 @@ fn equation_save_bytes(
 /// the one new equations start from when no preference file exists. The built-in 默认 preset is
 /// a different table, tuned for this editor's own default.
 pub(crate) fn factory_preset() -> StylePreset {
-    StylePreset {
-        name: "工厂设置".to_owned(),
-        ..StylePreset::default()
-    }
+    mt_style_preset::factory()
 }
 
 /// The equation preferences new equations start with, read from `path`.
@@ -1098,11 +1095,7 @@ fn load_new_equation(path: &std::path::Path) -> (StylePreset, Option<String>) {
 /// The preferences a stream declares, when it declares any. A stream written before it carried
 /// preferences reads back with an empty table, which is not a preference the author set.
 pub(crate) fn declared_preferences(parsed: mt_mtef::Parsed) -> Option<mt_mtef::Preferences> {
-    let preferences = parsed.header.preferences;
-    let declared = !preferences.sizes.is_empty()
-        || !preferences.spaces.is_empty()
-        || !preferences.styles.is_empty();
-    declared.then_some(preferences)
+    parsed.declared_preferences()
 }
 
 /// How `bytes` (already known to be `format`) should be written back.

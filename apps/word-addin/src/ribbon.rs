@@ -5,10 +5,10 @@
 /// The `onAction` values are member names of the add-in object, which Office looks up with
 /// `GetIDsOfNames` and calls through `Invoke`; `getImage` names the one callback that answers
 /// every button's icon (see [`crate::icons`]). The command surface is the one every add-in shares
-/// (ADR 0007): five groups, nineteen commands, in this order. The 公式编号设置 and 格式化公式
-/// commands are menus here, with the four numbering styles or the four style presets as their
-/// entries: Word's object model has no input box to ask with. The modify-break command draws
-/// its own small dialog instead, because its values are free text.
+/// (ADR 0007): five groups, nineteen commands, in this order. The 公式编号设置 command is a menu
+/// here, with the four numbering styles as its entries: Word's object model has no input box to
+/// ask with. The modify-break and format commands draw their own dialogs instead, because their
+/// values are free text or a combination of choices.
 ///
 /// The 浏览 group is document navigation, not a command: it lists the document's own objects and
 /// selects them, so it is not part of the shared surface and only this host has it. Its three
@@ -109,19 +109,10 @@ pub const CUSTOM_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
                   supertip="把选区中的 LaTeX 排版渲染为 PNG，写到文档所在目录。"/>
         </group>
         <group id="MathTypeRsDocumentGroup" label="文档">
-          <menu id="btnFormatEquations" label="格式化公式…"
-                  getImage="GetImage"
-                  screentip="重设已有公式对象的首选项"
-                  supertip="选择样式预设，把文档里每个公式对象的字号、样式与间距换成该预设，结果另存为 &lt;名&gt;-formatted.docx，原文档不变。">
-            <button id="btnFormatDefault" label="默认"
-                    onAction="FormatEquationsDefault"/>
-            <button id="btnFormatClassic" label="经典 MathType"
-                    onAction="FormatEquationsClassic"/>
-            <button id="btnFormatCompact" label="紧凑"
-                    onAction="FormatEquationsCompact"/>
-            <button id="btnFormatLargePrint" label="大字号"
-                    onAction="FormatEquationsLargePrint"/>
-          </menu>
+          <button id="btnFormatEquations" label="格式化公式…"
+                  onAction="FormatEquations" getImage="GetImage"
+                  screentip="按选区或全文档重设公式首选项"
+                  supertip="选择范围（选中的公式或全文档）与基准（样式预设、剪贴板里的公式或新公式偏好），把公式对象的字号、样式与间距换成该基准，结果另存为 &lt;名&gt;-formatted.docx，原文档不变。选区定位会先保存文档。"/>
           <button id="btnBatchConvert" label="批量转换…" size="large"
                   onAction="BatchConvertDocument" getImage="GetImage"
                   screentip="整篇文档的公式批量转换"
@@ -369,10 +360,7 @@ mod tests {
                 "ConvertSelectionToLatex",
                 "TeXToggle",
                 "ExportSelectionPng",
-                "FormatEquationsDefault",
-                "FormatEquationsClassic",
-                "FormatEquationsCompact",
-                "FormatEquationsLargePrint",
+                "FormatEquations",
                 "BatchConvertDocument",
                 "ExportDocumentHtml",
                 "CheckService",
@@ -426,37 +414,22 @@ mod tests {
     }
 
     #[test]
-    fn the_style_presets_are_the_menu_of_the_format_command() {
-        // Word's object model has no input box to ask the preset with, so the four built-in
-        // presets are the menu's entries, each naming its own command.
-        let menu = CUSTOM_UI
-            .split("<menu id=\"btnFormatEquations\"")
-            .nth(1)
-            .expect("the format menu");
-        let menu = &menu[..menu.find("</menu>").expect("the format menu closes")];
-        let entries: Vec<(&str, &str)> = menu
-            .split("<button")
-            .skip(1)
-            .map(|entry| {
-                let label = label_of(entry);
-                let action = entry
-                    .split("onAction=\"")
-                    .nth(1)
-                    .and_then(|rest| rest.split('"').next())
-                    .expect("a menu entry names a command");
-                (label, action)
-            })
-            .collect();
-        assert_eq!(
-            entries.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
-            ["默认", "经典 MathType", "紧凑", "大字号"]
+    fn the_format_command_is_a_single_button() {
+        // The scope, source and preset are asked in a dialog; the ribbon only needs one button.
+        assert!(!CUSTOM_UI.contains("<menu id=\"btnFormatEquations\""));
+        let start = CUSTOM_UI
+            .find("<button id=\"btnFormatEquations\"")
+            .expect("the format button");
+        let tag = CUSTOM_UI[start..]
+            .split('>')
+            .next()
+            .expect("the button tag ends");
+        assert!(tag.contains("label=\"格式化公式…\""), "{tag}");
+        assert!(tag.contains("onAction=\"FormatEquations\""), "{tag}");
+        assert!(
+            crate::commands::Command::from_name("FormatEquations").is_some(),
+            "the button names a command"
         );
-        for (_, action) in &entries {
-            assert!(
-                crate::commands::Command::from_name(action).is_some(),
-                "{action} is not a command"
-            );
-        }
     }
 
     #[test]
@@ -476,7 +449,7 @@ mod tests {
         }
         outside_menus.push_str(rest);
         let buttons: Vec<&str> = outside_menus.split("<button").skip(1).collect();
-        assert_eq!(buttons.len(), 17);
+        assert_eq!(buttons.len(), 18);
         for button in buttons {
             assert!(button.contains("getImage=\"GetImage\""), "{button}");
             let id = button
@@ -489,7 +462,7 @@ mod tests {
                 "{id} has no icon"
             );
         }
-        // Both menus (the numbering styles and the style presets) draw one icon of their own.
+        // The numbering styles menu draws one icon of its own.
         for menu in CUSTOM_UI.split("<menu").skip(1) {
             let open_tag = menu.split('>').next().expect("the menu tag opens");
             assert!(open_tag.contains("getImage=\"GetImage\""), "{open_tag}");
