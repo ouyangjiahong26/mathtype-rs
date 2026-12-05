@@ -92,7 +92,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+. (Join-Path $PSScriptRoot 'windows-arch.ps1')
+$hostArch = Get-WindowsArchitecture
 if (-not $Architecture) { $Architecture = $hostArch }
 $script:architecture = $Architecture
 $script:hostArchitecture = $hostArch

@@ -48,6 +48,7 @@ param(
 
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $root
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'windows-arch.ps1')
 
 $version = $null
 $inSection = $false
@@ -71,7 +72,8 @@ $platformArch = $Architecture
 $script:platformArch = $platformArch
 $script:version = $version
 # ARM64 编辑器不能在 x64 Windows 上运行，--version 与安装冒烟都要原生执行。
-$hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+# 架构探测见 ci/windows-arch.ps1，不能依赖 PROCESSOR_ARCHITECTURE。
+$hostArch = Get-WindowsArchitecture
 if ($isArm64 -and $hostArch -ne 'arm64') {
     Write-Error 'ARM64 包必须在 ARM64 Windows 上构建并运行安装冒烟'
     exit 1
