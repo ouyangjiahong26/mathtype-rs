@@ -33,7 +33,7 @@ gh auth status
 
 创建 PR：`gh pr create --title "..." --body-file body.md --base main`。正文模板见 `.github/PULL_REQUEST_TEMPLATE.md`，四节依次是关联 issue、背景、改动、验证、风险，按节填，不要自造结构。
 
-读取检查：`gh pr checks <编号>`。等待结束用 `gh pr checks <编号> --watch`。需要原始数据时用 `gh api "repos/ouyangjiahong26/mathtype-rs/commits/<sha>/check-runs"`。
+读取检查：`gh pr checks <编号>` 只反映 PR 页面上可见的检查。等评审与派发运行用 `bash docs/agents/pr-status.sh <编号> all`，不要用 `gh pr checks <编号> --watch`，原因见 bot 评审一节的等待说明。需要原始数据时用 `gh api "repos/ouyangjiahong26/mathtype-rs/commits/<sha>/status"`。
 
 评论、评审、打标签：`gh pr comment`、`gh pr review --approve|--request-changes`、`gh pr edit --add-label`。
 
@@ -54,6 +54,24 @@ gh auth status
 评审结论跟着最后一轮 diff 走。push 后旧的批准会因 ruleset 的 `dismiss_stale_reviews_on_push` 失效，需要重新评审。
 
 bot 批准当前 head 后，`review-gate` 工作流在 PR head 分支上派发 `ci.yml`。派发运行的作业检查不进入 PR 的检查列表，运行结束由 `report-checks` 为七个必需检查写提交状态，规则集按提交状态判定。push 后不启动 CI，等下一轮批准。
+
+### 等待评审与检查
+
+等待时不按时间戳判断。GitHub API 返回 UTC 时间，本地 `date` 用本地时区，两边直接比较会漏掉刚到的事件。评审按 `commit_id` 对齐 PR 当前的 `headRefOid`，检查按 `headSha` 对齐当前 head。
+
+批准后 `review-gate` 派发的 `ci.yml` 是 `workflow_dispatch` 运行，运行结束由 `report-checks` 写七个提交状态。`gh pr checks --watch` 在提交状态写入前只看得到 `dispatch CI` 作业，会提前返回，不能用它判断检查是否齐备。
+
+用 `docs/agents/pr-status.sh` 等待：
+
+```bash
+bash docs/agents/pr-status.sh <编号> review   # 等当前 head 的 bot 评审
+bash docs/agents/pr-status.sh <编号> checks   # 等派发的 ci.yml 与七个提交状态
+bash docs/agents/pr-status.sh <编号> all      # 先评审后检查，默认
+```
+
+退出码 0 表示齐备，1 表示阻塞或失败，124 表示超时。脚本默认每 20 秒轮询一次，总超时 30 分钟，可用后面的位置参数改。push 后 head 变化，重新运行。
+
+评审读 `repos/<repo>/pulls/<编号>/reviews`，过滤 bot 用户名与 `commit_id`，取最后一条的状态。检查先按 `event=workflow_dispatch` 与 `headSha` 找到 `ci.yml` 运行，等运行结束后读 `repos/<repo>/commits/<sha>/status`，逐个核对七个必需检查。`review` 通过时输出 head，阻塞时附上评审正文。超时只说明还在等，不说明失败。
 
 ## 分支规则
 
@@ -82,10 +100,10 @@ gh api repos/ouyangjiahong26/mathtype-rs/rulesets | jq -r '.[] | [.name,.enforce
 
 ```sh
 gh pr update-branch <编号>
-gh pr checks <编号>
+bash docs/agents/pr-status.sh <编号> all
 ```
 
-更新分支是向 PR 分支推送，旧的批准会失效。等 bot 对新 head 的评审结论，批准后 `review-gate` 自动派发 `ci.yml`。
+更新分支是向 PR 分支推送，旧的批准会失效。脚本会等 bot 对新 head 的评审结论，批准后再等 `review-gate` 派发的 `ci.yml`。
 
 ## 产品验证
 
