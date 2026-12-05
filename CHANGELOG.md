@@ -4,20 +4,6 @@
 
 v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `GitLab !NNN` 都是极狐 GitLab 的 issue 与合并请求编号。
 
-## [Unreleased]
-
-### 加载项
-
-- 转换桥的来源白名单加入 `file://`，WPS 在 Windows 上从本地页面加载加载项时可以连上转换桥（#177）
-
-### 发布与 CI
-
-- Euclid 字体改存私有 GitHub 仓库，CI 与标签发布用只读部署密钥检出，发布构建默认内嵌五个字母面。删除三段 Base64 仓库密钥，ADR 0013 的书面确认截止门禁由 ADR 0018 取代（#175）
-
-### 文档
-
-- README 按简介、业务场景、界面、安装与许可重排，补编辑器、WPS、LibreOffice 与 Word 的界面截图。GUST Font License 1.0、LPPL 1.3c 与 MathType EULA 原文收进 `third-party-licenses/`，LPPL 随 `mt-render` 与三个发布包分发（#179）
-
 ## v1.2.0
 
 1.2.0 把“格式化公式…”补齐到三个加载项。WPS、LibreOffice 与 Word 都能按选中的公式或全文档，以样式预设、剪贴板里的公式或编辑器的新公式偏好为基准统一公式。WPS 的插入改为进程内完成，几百页文档不再保存重开，编辑器右下角显示版本号。Windows 与 LibreOffice 的安装到编辑冒烟在发布前执行，Windows 产物仍未做 Authenticode 签名，签名按 #134 移到 2.0.0。
@@ -35,15 +21,21 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 - LibreOffice 加载项的“格式化公式…”支持选中公式或全文档，以及样式预设、剪贴板里的公式、编辑器的新公式偏好三种基准。选区按对象部件名交给桥，只改与选区相交的对象，桥的 `/format-equations` 新增 `parts` 参数（#161）
 - Word 加载项的“格式化公式…”支持选中公式或全文档，以及样式预设、剪贴板里的公式、编辑器的新公式偏好三种基准。功能区原四个预设菜单项合并为一个按钮，原 `FormatEquationsDefault`、`FormatEquationsClassic`、`FormatEquationsCompact`、`FormatEquationsLargePrint` 四个自动化成员并入 `FormatEquations`，按旧名称调用的自动化需要改。选区用临时书签映射到目标序号，结果另存为 `<名>-formatted.docx`，原文档不变（#160）
 - 方程对象的自动化接口新增 `GetMtef`，Word 的“复制公式”在复制时把公式流放进 `application/x-mathtype-mtef` 剪贴板格式，供剪贴板基准读取（#160）
+- 转换桥的来源白名单加入 `file://`，WPS 在 Windows 上从本地页面加载加载项时可以连上转换桥（#177）
 
 ### 公开 API
 
 - `mt-batch` 新增 `FormatScope` 与 `format_equations_with_scope`，原 `format_equations` 保持整篇文档的签名与行为（#159）
 - `mt-style-preset` 新增 `builtin`、`resolve`、`factory` 与 `new_equation_preset`，`mt-mtef` 新增 `Parsed::declared_preferences` 与 `CLIPBOARD_FORMAT`，`mt-batch` 新增 `format_targets` 与 `format_target_indices_in_range`（#160）
 
+### 文档
+
+- README 按简介、业务场景、界面、安装与许可重排，补编辑器、WPS、LibreOffice 与 Word 的界面截图。GUST Font License 1.0、LPPL 1.3c 与 MathType EULA 原文收进 `third-party-licenses/`，LPPL 随 `mt-render` 与三个发布包分发（#179）
+
 ### 发布与 CI
 
 - 发布环境新增仓库所有者审批。Windows 与 LibreOffice 的安装到编辑冒烟证据、`manifest.json` 摘要与 `check-smoke-evidence.sh` 输出附在审批说明里，未批准不创建 Release（#133）
+- Euclid 字体改存私有 GitHub 仓库，CI 与标签发布用只读部署密钥检出，发布构建默认内嵌五个字母面。删除三段 Base64 仓库密钥，ADR 0013 的书面确认截止门禁由 ADR 0018 取代（#175）
 
 ### 升级须知
 
@@ -52,7 +44,7 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 - 选区格式化为了写入临时书签会保存文档。结果另存为 `<名>-formatted.docx`，原文档的公式内容与未选中的对象不变。
 - 剪贴板基准需要带 MTEF 与偏好声明的公式。Word 里用“复制公式”，编辑器或 WPS 的复制也可以。第三方公式服务没有 `GetMtef`，不能作为 Word 的剪贴板基准。
 - Windows 产物本轮仍未做 Authenticode 签名。下载后按 `SHA256SUMS` 校验，SmartScreen 提示时选“更多信息”，再选“仍要运行”。签名按 #134 移到 2.0.0。
-- Euclid 字体仍按 ADR 0013 处理，发布包不内嵌，crates.io 源码包不含字体，预览回退 Latin Modern Math。书面确认截止 2026-12-31。
+- Euclid 字体按 ADR 0018 处理，发布包内嵌五个小写字母面，crates.io 源码包不含字体。ADR 0013 的书面确认截止门禁由 ADR 0018 取代。
 
 ## v1.1.0
 
