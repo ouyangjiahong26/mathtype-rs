@@ -52,3 +52,11 @@
 - ADR 0001 的字体资源段已按本条改成源码树不含字体、发布产物在获准后内嵌。
 - 已发布 tag 与旧分支仍能在历史里找到字体文件。本决策不重写历史，避免破坏已有克隆、校验和与引用，新 tag 不再包含字体。历史清理单独评估。
 - crates.io 上已发布的版本本来不含字体，不受影响。
+
+## 2026-12-05 修订
+
+字体改存私有 GitHub 仓库 `ouyangjiahong26/mathtype-rs-euclid-fonts`。仓库保存五个 `.ttf`、`SHA256SUMS`、`NOTICE` 与 MathType EULA 原文，保持私有，不挂 Release 附件。公共仓库通过只读 SSH 部署密钥检出，密钥存为 `MATHTYPE_FONTS_DEPLOY_KEY`。决策 1 的私有 CI 凭据改为这条路径，三段 Base64 仓库密钥不再使用。
+
+项目所有者同日决定按 EULA 2.4.2 随发布二进制内嵌五个字母面，接受未取得 Wiris 书面答复的风险。决策 5 的 2026-12-31 截止与未答复回退不再作为发布门禁。发布包仍不出现独立 `.ttf`，crates.io 源码包仍不含字体，不得单独再分发。
+
+`ci/prepare-fonts.sh` 按 `ci/fonts.sha256` 核对字体，标签发布缺少部署密钥或字体时失败。仓库变量 `EMBED_EUCLID_FONTS` 保留为临时停用开关。

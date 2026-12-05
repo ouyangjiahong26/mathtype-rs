@@ -144,7 +144,7 @@ MATHTYPE_RS_FONT_DIR="/path/to/MathType/Fonts/TrueType" tools/fetch-fonts.sh
 ## 致谢
 
 - [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math)：随 `mt-render` 分发的数学字体，采用 GUST Font License 与 LPPL 1.3c 双重许可，许可证原文见 `crates/mt-render/assets/fonts/LM-MATH-LICENSE.txt`。
-- MathType 的 Euclid Math One、Euclid Math Two、Euclid Fraktur 与粗体变体：不放在源码仓库与 crate 源码包里。发布构建在取得权利人书面确认前不内嵌，确认后依据 MathType EULA 2.4.2 内嵌五个字母面，截止与回退见 ADR 0013，来源与范围见 `assets/fonts/mathtype/NOTICE`。源码构建从本机 MathType 安装或 `MATHTYPE_RS_FONT_DIR` 读取。
+- MathType 的 Euclid Math One、Euclid Math Two、Euclid Fraktur 与粗体变体：不放在源码仓库与 crate 源码包里，也不单独分发。字体存于私有仓库，发布构建按 MathType EULA 2.4.2 内嵌五个字母面，来源与范围见 `assets/fonts/mathtype/NOTICE`，边界见 ADR 0013。源码构建从本机 MathType 安装或 `MATHTYPE_RS_FONT_DIR` 读取。
 - [Noto Serif CJK SC](https://github.com/notofonts/noto-cjk)：`mt-render` 测试用的汉字子集 `crates/mt-render/tests/data/cjk-subset.otf`，采用 SIL Open Font License 1.1，来源与许可证原文见同目录 `NOTICE`。
 - [quick-xml](https://github.com/tafia/quick-xml)：`mt-mathml` 与 `mt-omml` 用它解析不可信 XML，读取器直接在借用切片上工作。
 - [cfb](https://github.com/mdsteele/rust-cfb)：`mt-mtef` 用它读写 OLE 复合文件容器。
@@ -155,4 +155,4 @@ MATHTYPE_RS_FONT_DIR="/path/to/MathType/Fonts/TrueType" tools/fetch-fonts.sh
 
 ## 许可
 
-MIT OR Apache-2.0，见 `LICENSE-MIT` 与 `LICENSE-APACHE`。随包分发的 Latin Modern Math 字体按 GUST Font License 与 LPPL 1.3c 授权，与上述代码许可无关。MathType 的 Euclid 字体按 MathType EULA 使用，不放在源码仓库或 crate 源码包里，不得单独再分发，也不得修改。取得书面确认后随发布产物分发依据 EULA 2.4.2，截止与回退见 ADR 0013。
+MIT OR Apache-2.0，见 `LICENSE-MIT` 与 `LICENSE-APACHE`。随包分发的 Latin Modern Math 字体按 GUST Font License 与 LPPL 1.3c 授权，与上述代码许可无关。MathType 的 Euclid 字体按 MathType EULA 使用，不放在源码仓库或 crate 源码包里，不得单独再分发，也不得修改。发布构建按 EULA 2.4.2 随二进制内嵌五个字母面，字体存于私有仓库，边界见 ADR 0013。

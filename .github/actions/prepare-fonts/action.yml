@@ -1,27 +1,19 @@
-# 复合动作：准备并核验 mt-render 内嵌的五个 Euclid 字体文件。
+# 复合动作：从私有字体仓库准备并核验 mt-render 内嵌的五个 Euclid 字体文件。
 
 name: 准备内嵌字体
-description: 按顺序拼接三段字体密钥（兼容单变量输入），解码、解压并核验五个 Euclid 内嵌字体文件，未配置时安全跳过
+description: 用只读部署密钥检出私有字体仓库，核验并复制五个 Euclid 字体文件，未配置凭据时安全跳过
 
 inputs:
-  fonts-a:
-    description: 五个 Euclid .ttf 顶层打包成 ZIP 并 Base64 编码后的第一段字符串
+  repository:
+    description: 保存五个 Euclid .ttf 的私有仓库，格式为 owner/repo
     required: false
-    default: ""
-  fonts-b:
-    description: 五个 Euclid .ttf 顶层打包成 ZIP 并 Base64 编码后的第二段字符串
-    required: false
-    default: ""
-  fonts-c:
-    description: 五个 Euclid .ttf 顶层打包成 ZIP 并 Base64 编码后的第三段字符串
-    required: false
-    default: ""
-  fonts-b64:
-    description: 完整的字体 ZIP Base64 字符串（供本地单变量调试兼容）
+    default: ouyangjiahong26/mathtype-rs-euclid-fonts
+  deploy-key:
+    description: 对私有字体仓库有只读权限的 SSH 部署密钥
     required: false
     default: ""
   required:
-    description: 设为 true 时，字体密钥为空直接失败，用于标签发布
+    description: 设为 true 时，缺少部署密钥或字体直接失败，用于标签发布
     required: false
     default: "false"
   dest:
@@ -32,13 +24,22 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: 解压并核验内嵌字体
+    - name: 检出私有字体仓库
+      if: inputs.deploy-key != ''
+      uses: actions/checkout@v7
+      with:
+        repository: ${{ inputs.repository }}
+        ssh-key: ${{ inputs.deploy-key }}
+        path: .mathtype-fonts
+        persist-credentials: false
+    - name: 核验并复制内嵌字体
       shell: bash
       env:
-        FONTS_A: ${{ inputs.fonts-a }}
-        FONTS_B: ${{ inputs.fonts-b }}
-        FONTS_C: ${{ inputs.fonts-c }}
-        FONTS_B64: ${{ inputs.fonts-b64 }}
+        FONTS_SRC_DIR: ${{ inputs.deploy-key != '' && format('{0}/.mathtype-fonts', github.workspace) || '' }}
         FONTS_DEST_DIR: ${{ inputs.dest }}
         REQUIRE_FONTS: ${{ inputs.required == 'true' && '1' || '0' }}
       run: bash ci/prepare-fonts.sh
+    - name: 清理字体仓库检出
+      if: always() && inputs.deploy-key != ''
+      shell: bash
+      run: rm -rf .mathtype-fonts

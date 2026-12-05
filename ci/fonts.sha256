@@ -1,0 +1,6 @@
+# Euclid 字母面的 SHA-256。ci/prepare-fonts.sh 与 tools/fetch-fonts.sh 按本清单核对。
+5786ddd61ac02d08f8cb4efd3580c77406bafd6afd3edb5187a21da547333bf0  eumat1.ttf
+3cb281b0e938291b86762abb29532e24a89ebc9a91891f0cc4befaba76af9d15  eumat1b.ttf
+2b62705aea1ca12e97b9e6c4274bed6b0e56fff01c155e52ed164fea2be43172  eumat2.ttf
+7b82500c4ee4d3672bc4e0087176816a1f6e93add95cb8a4adc691ac7cf73c5b  eufrak.ttf
+8af28754eeff64637b1a75d2876f7bbdc266b2b3c251f11fc0305b6c5712bd57  eufrakb.ttf

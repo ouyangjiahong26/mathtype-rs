@@ -2,20 +2,21 @@
 # 准备并核验 mt-render 内嵌的五个 Euclid 字母面字体文件。
 #
 # 环境变量说明：
-#   FONTS_A、FONTS_B、FONTS_C（或 MATHTYPE_FONTS_ZIP_B64_A、MATHTYPE_FONTS_ZIP_B64_B、
-#   MATHTYPE_FONTS_ZIP_B64_C）：五个 .ttf 文件顶层打包成 ZIP 再做 Base64 编码后按顺序切分的三段字符串。
-#   FONTS_B64（或 MATHTYPE_FONTS_ZIP_B64）：单变量传入的完整 Base64 字符串，供本地测试兼容。
+#   FONTS_SRC_DIR（可选）：含五个 .ttf 的字体源目录，通常是私有字体仓库的检出目录。
 #   FONTS_DEST_DIR（可选）：字体输出目录，默认为 crates/mt-render/assets/fonts/mathtype。
-#   REQUIRE_FONTS（可选）：设为 1 时，三段密钥与单变量均为空直接失败，用于标签发布。
+#   REQUIRE_FONTS（可选）：设为 1 时，源目录为空或字体不合规直接失败，用于标签发布。
 #
-# 三段密钥与单变量均为空且未要求字体时（例如拉取请求），删掉目标目录里的五个字体文件并以
-# 退出码 0 放行，后续打包脚本按无内嵌字体方式完成构建。标签发布要求字体时缺失密钥按错误退出。
-# 任一段非空时按 A、B、C 顺序拼接，在隔离临时目录完成
-# 解码、归档完整性校验、解压、顶层文件名核对、64 B 最小体积检查、sfnt 字体头魔数校验，
-# 全部通过后才写入目标目录，任一环节不合规即报错终止。
+# 源目录为空且未要求字体时（例如 fork 发起的拉取请求），删掉目标目录里的五个字体文件
+# 并以退出码 0 放行，后续打包脚本按无内嵌字体方式完成构建。标签发布要求字体时缺失源目录
+# 按错误退出。
+#
+# 字体源目录非空时，脚本核对五个文件是普通文件，体积不低于 64 B，文件头符合 TrueType
+# 或 OpenType sfnt 魔数，SHA-256 与 ci/fonts.sha256 一致。全部通过后才写入目标目录，
+# 任一环节不合规即报错终止。
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+manifest="$root/ci/fonts.sha256"
 
 dest_input="${FONTS_DEST_DIR:-crates/mt-render/assets/fonts/mathtype}"
 case "$dest_input" in
@@ -42,105 +43,89 @@ for font in "${required_fonts[@]}"; do
     rm -f "$dest_dir/$font"
 done
 
-part_a="${FONTS_A:-${MATHTYPE_FONTS_ZIP_B64_A:-}}"
-part_b="${FONTS_B:-${MATHTYPE_FONTS_ZIP_B64_B:-}}"
-part_c="${FONTS_C:-${MATHTYPE_FONTS_ZIP_B64_C:-}}"
-single_b64="${FONTS_B64:-${MATHTYPE_FONTS_ZIP_B64:-}}"
-
-joined_parts="$(printf '%s%s%s' "$part_a" "$part_b" "$part_c" | tr -d '[:space:]')"
-clean_single="$(printf '%s' "$single_b64" | tr -d '[:space:]')"
-
-if [ -n "$joined_parts" ]; then
-    clean_b64="$joined_parts"
-    source_label="MATHTYPE_FONTS_ZIP_B64_A/B/C"
-elif [ -n "$clean_single" ]; then
-    clean_b64="$clean_single"
-    source_label="FONTS_B64"
-else
+src_input="${FONTS_SRC_DIR:-}"
+if [ -z "$src_input" ]; then
     if [ "${REQUIRE_FONTS:-0}" = "1" ]; then
-        echo "错误：标签发布必须配置 MATHTYPE_FONTS_ZIP_B64_A/B/C，不能产出无内嵌字体的发布包" >&2
+        echo "错误：标签发布必须配置 MATHTYPE_FONTS_DEPLOY_KEY，不能产出无内嵌字体的发布包" >&2
         exit 1
     fi
-    echo "未配置 MATHTYPE_FONTS_ZIP_B64_A/B/C，跳过内嵌字体准备，按无内嵌字体构建"
+    echo "未配置字体源目录，跳过内嵌字体准备，按无内嵌字体构建"
     exit 0
 fi
 
-if [[ ! "$clean_b64" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || [ $(( ${#clean_b64} % 4 )) -ne 0 ]; then
-    echo "错误：$source_label 不是合法的 Base64 编码字符串" >&2
+case "$src_input" in
+    /*|[A-Za-z]:/*|[A-Za-z]:\\*)
+        src_dir="$src_input"
+        ;;
+    *)
+        src_dir="$root/$src_input"
+        ;;
+esac
+
+if [ ! -d "$src_dir" ]; then
+    echo "错误：字体源目录不存在：$src_dir" >&2
     exit 1
 fi
 
-tmp_dir="$(mktemp -d)"
-trap 'rm -rf "$tmp_dir"' EXIT
-
-zip_file="$tmp_dir/fonts.zip"
-extract_dir="$tmp_dir/extracted"
-mkdir -p "$extract_dir"
-
-if ! printf '%s' "$clean_b64" | base64 -d > "$zip_file" 2>/dev/null; then
-    echo "错误：$source_label Base64 解码失败" >&2
+if [ ! -f "$manifest" ]; then
+    echo "错误：缺少字体哈希清单 $manifest" >&2
     exit 1
 fi
 
-if [ ! -s "$zip_file" ]; then
-    echo "错误：$source_label 解码后文件为空" >&2
-    exit 1
-fi
-
-zip_magic="$(od -An -tx1 -N4 "$zip_file" | tr -d '[:space:]')"
-if [ "$zip_magic" != "504b0304" ]; then
-    echo "错误：$source_label 解码结果不是有效的非空 ZIP 压缩包" >&2
-    exit 1
-fi
-
-if command -v unzip >/dev/null 2>&1; then
-    if ! unzip -tq "$zip_file" >/dev/null 2>&1 || ! unzip -q "$zip_file" -d "$extract_dir"; then
-        echo "错误：内嵌字体 ZIP 压缩包损坏或解压失败" >&2
+declare -a expected_hashes=()
+declare -a expected_files=()
+while read -r hash file _rest; do
+    [ -n "${hash:-}" ] || continue
+    case "$hash" in
+        \#*) continue ;;
+    esac
+    file="${file%$'\r'}"
+    if [[ ! "$hash" =~ ^[0-9a-f]{64}$ ]] || [ -z "${file:-}" ]; then
+        echo "错误：字体哈希清单格式无效：$manifest" >&2
         exit 1
     fi
-elif command -v python3 >/dev/null 2>&1; then
-    if ! python3 -m zipfile -t "$zip_file" >/dev/null 2>&1 || ! python3 -m zipfile -e "$zip_file" "$extract_dir"; then
-        echo "错误：内嵌字体 ZIP 压缩包损坏或解压失败" >&2
-        exit 1
-    fi
-elif command -v python >/dev/null 2>&1; then
-    if ! python -m zipfile -t "$zip_file" >/dev/null 2>&1 || ! python -m zipfile -e "$zip_file" "$extract_dir"; then
-        echo "错误：内嵌字体 ZIP 压缩包损坏或解压失败" >&2
-        exit 1
-    fi
-else
-    echo "错误：当前环境缺少 unzip 或 python，无法解压内嵌字体压缩包" >&2
+    expected_hashes+=("$hash")
+    expected_files+=("$file")
+done < "$manifest"
+
+if [ "${#expected_files[@]}" -ne "${#required_fonts[@]}" ]; then
+    echo "错误：字体哈希清单应列出 ${#required_fonts[@]} 个文件，实际 ${#expected_files[@]} 个" >&2
     exit 1
 fi
 
-top_entries="$(ls -1 "$extract_dir")"
-missing=()
 for font in "${required_fonts[@]}"; do
-    if ! printf '%s\n' "$top_entries" | grep -Fxq "$font"; then
-        missing+=("$font")
-        continue
-    fi
-    candidate="$extract_dir/$font"
-    if [ -L "$candidate" ] || [ ! -f "$candidate" ]; then
-        missing+=("$font")
+    found=0
+    for expected in "${expected_files[@]}"; do
+        if [ "$expected" = "$font" ]; then
+            found=1
+            break
+        fi
+    done
+    if [ "$found" = "0" ]; then
+        echo "错误：字体哈希清单缺少 $font" >&2
+        exit 1
     fi
 done
 
-if [ "${#missing[@]}" -gt 0 ]; then
-    missing_list=""
-    for item in "${missing[@]}"; do
-        if [ -z "$missing_list" ]; then
-            missing_list="$item"
-        else
-            missing_list="${missing_list}、${item}"
-        fi
-    done
-    echo "错误：字体压缩包顶层缺少必需文件（$missing_list），请确认五个小写命名的 .ttf 文件直接位于压缩包根目录" >&2
-    exit 1
-fi
+hash_file() {
+    local file="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$file" | awk '{ print $1 }'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$file" | awk '{ print $1 }'
+    elif command -v openssl >/dev/null 2>&1; then
+        openssl dgst -sha256 "$file" | awk '{ print $NF }'
+    else
+        return 1
+    fi
+}
 
 for font in "${required_fonts[@]}"; do
-    candidate="$extract_dir/$font"
+    candidate="$src_dir/$font"
+    if [ -L "$candidate" ] || [ ! -f "$candidate" ]; then
+        echo "错误：字体源目录缺少普通文件 $font：$src_dir" >&2
+        exit 1
+    fi
     size="$(wc -c < "$candidate" | tr -d '[:space:]')"
     if [ "$size" -lt 64 ]; then
         echo "错误：字体文件 $font 大小异常（$size B），小于最小字体头长度 64 B" >&2
@@ -155,19 +140,30 @@ for font in "${required_fonts[@]}"; do
             exit 1
             ;;
     esac
+    expected_hash=""
+    for i in "${!expected_files[@]}"; do
+        if [ "${expected_files[$i]}" = "$font" ]; then
+            expected_hash="${expected_hashes[$i]}"
+            break
+        fi
+    done
+    if ! actual_hash="$(hash_file "$candidate")"; then
+        echo "错误：当前环境缺少 sha256sum、shasum 或 openssl，无法核对字体哈希" >&2
+        exit 1
+    fi
+    if [ "$actual_hash" != "$expected_hash" ]; then
+        echo "错误：字体文件 $font 的 SHA-256 与 ci/fonts.sha256 不一致" >&2
+        echo "  期望：$expected_hash" >&2
+        echo "  实际：$actual_hash" >&2
+        exit 1
+    fi
 done
 
-mkdir -p "$dest_dir"
 for font in "${required_fonts[@]}"; do
-    src="$extract_dir/$font"
-    cp "$src" "$dest_dir/$font"
+    cp "$src_dir/$font" "$dest_dir/$font"
     size="$(wc -c < "$dest_dir/$font" | tr -d '[:space:]')"
-    if command -v sha256sum >/dev/null 2>&1; then
-        digest="$(sha256sum "$dest_dir/$font" | awk '{ print substr($1, 1, 12) }')"
-        echo "已核验 $font（$size B，SHA256 前缀 $digest）"
-    else
-        echo "已核验 $font（$size B）"
-    fi
+    digest="$(hash_file "$dest_dir/$font" | cut -c1-12)"
+    echo "已核验 $font（$size B，SHA256 前缀 $digest）"
 done
 
 echo "内嵌 Euclid 字体准备完成，共 ${#required_fonts[@]} 个文件已写入 $dest_dir"

@@ -124,26 +124,28 @@ docker build --platform linux/amd64 -f ci/Dockerfile -t mathtype-ci:libreoffice-
 
 发布包可以带上 MathType 的五个 Euclid 字母面。`mt-render` 开启 `euclid-fonts` 特性（由 `mathtype-rs` 同名特性透传）时，在编译期通过 `include_bytes!` 读取 `crates/mt-render/assets/fonts/mathtype/` 下的五个文件：`eumat1.ttf`、`eumat1b.ttf`、`eumat2.ttf`、`eufrak.ttf`、`eufrakb.ttf`。没有字体文件时按无内嵌方式构建，源码与 crate 源码包均不含字体。
 
-五个 `.ttf` 顶层打包成 ZIP 再做 Base64 编码后约 131 KB，超过 GitHub Secret 的 48 KB 上限，因此拆成三段仓库密钥：`MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C`。更新字体时重新生成 ZIP，重新切分三段，覆盖这三个密钥：
+五个 `.ttf` 保存在私有仓库 `ouyangjiahong26/mathtype-rs-euclid-fonts`。仓库只存字体、`SHA256SUMS`、`NOTICE` 与 MathType EULA 原文，保持私有，不挂 Release 附件。公共仓库用只读 SSH 部署密钥检出该仓库，密钥存为仓库密钥 `MATHTYPE_FONTS_DEPLOY_KEY`。
 
-```sh
-cd crates/mt-render/assets/fonts/mathtype
-zip -q -X /tmp/fonts.zip eumat1.ttf eumat1b.ttf eumat2.ttf eufrak.ttf eufrakb.ttf
-base64 -w0 /tmp/fonts.zip | split -b 44700 --numeric-suffixes=0 --suffix-length=1 - /tmp/font-part-
-gh secret set MATHTYPE_FONTS_ZIP_B64_A < /tmp/font-part-0
-gh secret set MATHTYPE_FONTS_ZIP_B64_B < /tmp/font-part-1
-gh secret set MATHTYPE_FONTS_ZIP_B64_C < /tmp/font-part-2
-```
-
-`split` 的第三段可能不满 44700 B，生成的段名与上述命令一致时共三个文件。切分成其他段数时，同步修改复合动作与脚本里的拼接参数。
-
-`build-linux`、`build-windows` 与 `test` 调用本地复合动作 `.github/actions/prepare-fonts`（底层执行 `ci/prepare-fonts.sh`，本地测试也可传入单变量 `FONTS_B64`）还原并核验字体：
+`build-linux`、`build-windows` 与 `test` 调用本地复合动作 `.github/actions/prepare-fonts`。动作把私有仓库检出到 `.mathtype-fonts`，再由 `ci/prepare-fonts.sh` 核验并复制字体：
 
 - 每次运行先删掉目标目录（默认 `crates/mt-render/assets/fonts/mathtype/`）里的五个 `.ttf`，保留 `NOTICE` 等已入库文件，防止残留字体触发不完整的特性构建。
-- 三段密钥均未配置或均为空（例如外部复刻仓库发起的拉取请求）时，打印提示并以退出码 0 放行，打包脚本按无内嵌字体方式构建，拉取请求检查正常通过。标签发布给动作传 `required: true`，缺失密钥直接失败，不会产出无内嵌字体的发布包。
-- 仓库变量 `EMBED_EUCLID_FONTS` 设为 `false` 时，三个准备字体的步骤跳过，打包脚本按无内嵌字体构建。1.0 发布前未取得书面确认时用这个开关。
-- `test` 作业通过动作的 `dest` 输入把同一批文件写到仓库根的 `assets/fonts/mathtype/`，`mt-render` 读取该目录的五个 Euclid 字母面断言在 CI 生效。`Symbol`、`Fences` 断言走 `FaceMetrics::load()`，需要 `MATHTYPE_RS_FONT_DIR` 与密钥包里没有的 `symbol.ttf`、`fences.ttf`，在 CI 里仍按缺字体跳过。
-- 任一段密钥非空时，脚本按 `A`、`B`、`C` 顺序拼接，在隔离临时目录完成 Base64 格式校验与解码、ZIP 头魔数（`504b0304`）及归档完整性核验、解压，核对五个小写命名的 `.ttf` 普通文件直接位于压缩包顶层、每个文件大小不低于 64 B、文件头符合 TrueType 或 OpenType `sfnt` 魔数，全部通过后写入目标目录并输出文件大小与 SHA256 前缀。任一校验不通过（含分段残缺或压缩包嵌套子目录）立即报错退出，避免静默漏编。
+- 字体源目录为空（例如外部复刻仓库发起的拉取请求没有部署密钥）时，打印提示并以退出码 0 放行，打包脚本按无内嵌字体方式构建，拉取请求检查正常通过。标签发布给动作传 `required: true`，缺少部署密钥或字体直接失败，不会产出无内嵌字体的发布包。
+- 源目录非空时，脚本核对五个 `.ttf` 是普通文件，体积不低于 64 B，文件头符合 TrueType 或 OpenType `sfnt` 魔数，SHA-256 与 `ci/fonts.sha256` 一致。全部通过后才写入目标目录，任一不符立即报错退出。
+- `test` 作业通过动作的 `dest` 输入把同一批文件写到仓库根的 `assets/fonts/mathtype/`，`mt-render` 读取该目录的五个 Euclid 字母面断言在 CI 生效。`Symbol`、`Fences` 断言走 `FaceMetrics::load()`，需要 `MATHTYPE_RS_FONT_DIR` 与私有仓库里没有的 `symbol.ttf`、`fences.ttf`，在 CI 里仍按缺字体跳过。
+- 仓库变量 `EMBED_EUCLID_FONTS` 设为 `false` 时，三个准备字体的步骤跳过，打包脚本按无内嵌字体构建。它用于临时停用内嵌。
+
+更新字体时，替换私有仓库里的五个文件并重新生成它的 `SHA256SUMS`，再同步更新公共仓库的 `ci/fonts.sha256`。公共仓库的清单是 CI 核对的权威副本，私有仓库的 `SHA256SUMS` 用于人工核对。
+
+初始化或轮换部署密钥：
+
+```sh
+ssh-keygen -t ed25519 -N '' -C 'mathtype-rs CI read-only' -f /tmp/mathtype-fonts
+gh repo deploy-key add /tmp/mathtype-fonts.pub \
+  --repo ouyangjiahong26/mathtype-rs-euclid-fonts \
+  --title 'mathtype-rs CI read-only'
+gh secret set MATHTYPE_FONTS_DEPLOY_KEY --repo ouyangjiahong26/mathtype-rs < /tmp/mathtype-fonts
+rm -f /tmp/mathtype-fonts /tmp/mathtype-fonts.pub
+```
 
 `ci/release/package-linux.sh` 与 `ci/release/package-windows.ps1` 在目标目录下检测到任意 Euclid 字体文件时，再次核对全部五个文件齐全且非空，随后传入 `--features euclid-fonts` 构建，并用 `mathtype-rs --font-report` 逐个断言五个字母面既来自可执行文件内嵌（`source: embedded in the executable`），又是 MathType 使用的字面（`status: the face MathType draws this slot with`），任一面不符时打包失败。
 
@@ -251,4 +253,4 @@ yank 只影响新的依赖解析，已有 `Cargo.lock` 锁定的版本不变。c
 
 `main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、七个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-windows`）。规则已经应用，更新命令见 `docs/agents/issue-tracker.md`。`semver` 作业写同名提交状态，但尚未加入规则集的必需检查。
 
-管理员另在仓库设置发布配置。可选仓库密钥 `MATHTYPE_FONTS_ZIP_B64_A`、`MATHTYPE_FONTS_ZIP_B64_B`、`MATHTYPE_FONTS_ZIP_B64_C` 存放五个小写 Euclid `.ttf` 顶层打包编码后切分的三段 Base64 字符串，供发布包内嵌字体。仓库密钥 `MATHTYPE_RS_SIGN_PFX_B64` 与 `MATHTYPE_RS_SIGN_PFX_PASSWORD` 存放 Windows 代码签名证书与密码。仓库密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用。`crates-io` 环境当前没有配置必需审批人。`release` 环境已配置仓库所有者作为必需审批人，标签 CI 的 `release` 作业在批准后执行。`Publish Crates` 的 `publish` 作业在 `crates-io` 环境配置审批人后同样在批准后执行。
+管理员另在仓库设置发布配置。仓库密钥 `MATHTYPE_FONTS_DEPLOY_KEY` 存放私有字体仓库的只读 SSH 部署密钥，供发布包内嵌字体。仓库密钥 `MATHTYPE_RS_SIGN_PFX_B64` 与 `MATHTYPE_RS_SIGN_PFX_PASSWORD` 存放 Windows 代码签名证书与密码。仓库密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用。`crates-io` 环境当前没有配置必需审批人。`release` 环境已配置仓库所有者作为必需审批人，标签 CI 的 `release` 作业在批准后执行。`Publish Crates` 的 `publish` 作业在 `crates-io` 环境配置审批人后同样在批准后执行。
