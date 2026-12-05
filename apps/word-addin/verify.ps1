@@ -206,15 +206,22 @@ try {
             # Word gives the shape its new box when it handles the object's view change, which
             # arrives as a posted notification rather than inside the insert call. Until then the
             # shape keeps the default box, so its height is read until Word has caught up. The
-            # deadline keeps a host that never applies the size a failure rather than a hang.
-            if ($equationHeight -gt 0) {
-                $deadline = (Get-Date).AddSeconds(5)
-                while ($true) {
+            # deadline keeps a host that never applies the size a failure rather than a hang. The
+            # height is read even when GetSize failed, so the detail shows what Word did set, and
+            # a read that throws fails this check instead of ending the run.
+            $deadline = (Get-Date).AddSeconds(5)
+            while ($true) {
+                try {
                     $shapeHeight = [math]::Round($shape.Height, 1)
-                    if ([math]::Abs($shapeHeight - $equationHeight) -le 0.5) { break }
-                    if ((Get-Date) -ge $deadline) { break }
-                    Start-Sleep -Milliseconds 100
                 }
+                catch {
+                    Write-Host ("  reading the shape height failed: " + $_.Exception.Message)
+                    $shapeHeight = -1
+                    break
+                }
+                if ($equationHeight -le 0 -or [math]::Abs($shapeHeight - $equationHeight) -le 0.5) { break }
+                if ((Get-Date) -ge $deadline) { break }
+                Start-Sleep -Milliseconds 100
             }
         }
         # The object draws at the size it was set to, and Word's box around it has that same
