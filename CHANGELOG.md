@@ -30,7 +30,7 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 
 ### 文档
 
-- README 按简介、业务场景、界面、安装与许可重排，补编辑器、WPS、LibreOffice 与 Word 的界面截图。GUST Font License 1.0、LPPL 1.3c 与 MathType EULA 原文收进 `third-party-licenses/`，LPPL 随 `mt-render` 与三个发布包分发（#179）
+- README 按简介、业务场景、界面、安装与许可重排，补编辑器、WPS、LibreOffice 与 Word 的界面截图。GUST Font License 1.0、LPPL 1.3c 与 MathType EULA 原文收进 `third-party-licenses/`，LPPL 随 `mt-render` 与四个发布包分发（#179）
 
 ### 发布与 CI
 
@@ -44,7 +44,7 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 - 选区格式化为了写入临时书签会保存文档。结果另存为 `<名>-formatted.docx`，原文档的公式内容与未选中的对象不变。
 - 剪贴板基准需要带 MTEF 与偏好声明的公式。Word 里用“复制公式”，编辑器或 WPS 的复制也可以。第三方公式服务没有 `GetMtef`，不能作为 Word 的剪贴板基准。
 - Windows 产物本轮仍未做 Authenticode 签名。下载后按 `SHA256SUMS` 校验，SmartScreen 提示时选“更多信息”，再选“仍要运行”。签名按 #134 移到 2.0.0。
-- Euclid 字体按 ADR 0018 处理，发布包内嵌五个小写字母面，crates.io 源码包不含字体。ADR 0013 的书面确认截止门禁由 ADR 0018 取代。
+- Euclid 字体按 ADR 0018 处理，发布包内嵌五个字母面，crates.io 源码包不含字体。ADR 0013 的书面确认截止门禁由 ADR 0018 取代。
 
 ## v1.1.0
 
