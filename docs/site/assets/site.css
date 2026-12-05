@@ -680,6 +680,13 @@ math {
   margin-block-end: 0.5rem;
 }
 
+/* The install commands run past 100 characters. Wrapping keeps a trailing
+   parameter in view instead of hiding it behind horizontal scrolling. */
+.install-card pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* 继续读 */
 
 .link-grid {
