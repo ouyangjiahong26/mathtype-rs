@@ -84,7 +84,7 @@ Windows 安装包启动时选择完整模式或精简模式：
 | 完整 | `%ProgramFiles%\mathtype-rs` | 需要提权 | 机器级注册 | 可插入，可双击编辑 |
 | 精简 | `%LOCALAPPDATA%\Programs\mathtype-rs` | 当前用户 | 不注册 | 不可用，安装向导会说明原因 |
 
-静默安装用 `/ALLUSERS` 选完整模式，`/CURRENTUSER` 选精简模式，两者都支持 `/SILENT` 与 `/VERYSILENT`。用户数据在 `%APPDATA%\mathtype-rs`，升级与卸载默认保留。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载。
+静默安装用 `/ALLUSERS` 选完整模式，`/CURRENTUSER` 选精简模式，两者都支持 `/SILENT` 与 `/VERYSILENT`。用户数据在 `%APPDATA%\mathtype-rs`，升级与卸载默认保留。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载，用 `-Scope Machine` 安装的再加同一参数。
 
 Linux deb：
 
@@ -127,7 +127,13 @@ cargo build --release -p mathtype-rs --features euclid-fonts
 target/release/mathtype-rs --font-report
 ```
 
-Windows 用 `tools\fetch-fonts.ps1`。脚本按 SHA-256 核对五个文件，字体装在别处时用 `MATHTYPE_RS_FONT_DIR` 指定目录。`--font-report` 里五个字母面应显示 `source: embedded in the executable`。字体不随仓库分发，对外分发按 [MathType EULA](third-party-licenses/MathType-EULA-2026.pdf) 处理。
+Windows 用 `tools\fetch-fonts.ps1`。脚本按 SHA-256 核对五个文件，字体装在别处时用 `MATHTYPE_RS_FONT_DIR` 指定目录。`--font-report` 里五个字母面应显示 `source: embedded in the executable`。
+
+没有 MathType 的机器可以装官方试用版：
+
+<https://www.mathtype.com/download/>
+
+按 EULA 2.4，试用到期后字体仍保留在本机，装完再运行脚本即可。字体不随仓库分发，对外分发按 [MathType EULA](third-party-licenses/MathType-EULA-2026.pdf) 处理。
 
 ## 文档
 
