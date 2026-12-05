@@ -230,9 +230,12 @@ try {
     Test-It 'the cross-reference carries a REF field' ($refFields.Count -ge 1) ("fields=" + $document.Fields.Count)
 
     Write-Host '--- 10. copy and paste ---'
-    # Step 9 set the whole document text, which replaced the object inserted in step 8. Put one
-    # back so the copy check always works from a real embedded equation object.
+    # Step 9 set the whole document text, which replaced the object inserted in step 8 and left
+    # the paragraph in a math run. A fresh document keeps the ASCII LaTeX ASCII instead of the
+    # Unicode math italics Word stores under that run, and gives the copy check a real object.
     if ($registered -and $document.InlineShapes.Count -eq 0) {
+        $document.Close(0)
+        $document = $word.Documents.Add()
         Set-SelectedText $document $latex | Out-Null
         $word.Selection.Font.Size = 12
         $message = $addinObject.InsertInlineEquation()
