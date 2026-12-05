@@ -7,6 +7,8 @@ MathType 预览字体
 
 分发范围：字体文件不放进源码仓库与 crate 源码包。随可执行文件分发依据 MathType EULA 2.4.2（in applications, software, or products you create, develop, or distribute）。不得单独再分发字体文件，不得修改字体，不得主张所有权。字体许可的最终条款以 Wiris 的 MathType for Office Tools EULA 为准。
 
+协议原文存在仓库的 `third-party-licenses/MathType-EULA-2026.pdf`，同目录的 `.txt` 是从该 PDF 提取的检索用文本。原始地址：<https://docs.wiris.com/en_US/mathtype-office-tools/mathtype-for-office-tools-end-user-license-agreement>。
+
 Euclid Math Two 的粗体变体没有对应的 Font 变体，未随仓库分发。
 
 非商用与私有使用不改变字体的著作权归属。

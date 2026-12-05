@@ -118,6 +118,7 @@ echo "可执行文件最高引用 GLIBC_$MAX_GLIBC"
 cp "$BIN" "$STAGE/mathtype-rs"
 cp LICENSE-MIT LICENSE-APACHE "$STAGE/"
 cp crates/mt-render/assets/fonts/LM-MATH-LICENSE.txt "$STAGE/"
+cp crates/mt-render/assets/fonts/LPPL-1.3c.txt "$STAGE/"
 cp assets/fonts/mathtype/NOTICE "$STAGE/"
 
 # 加载项随包发布。VERSION 取同一个工作区版本，install.ps1 在没有仓库 Cargo.toml 时读它。
@@ -133,11 +134,11 @@ ARCHIVE="$OUT/$NAME.tar.gz"
 (
     cd "$STAGE"
     tar -czf "../$NAME.tar.gz" \
-        mathtype-rs LICENSE-APACHE LICENSE-MIT LM-MATH-LICENSE.txt NOTICE apps
+        mathtype-rs LICENSE-APACHE LICENSE-MIT LM-MATH-LICENSE.txt LPPL-1.3c.txt NOTICE apps
 )
 
 ACTUAL_MEMBERS="$(tar -tzf "$ARCHIVE" | sed 's:/$::' | LC_ALL=C sort -u)"
-UNEXPECTED="$(printf '%s\n' "$ACTUAL_MEMBERS" | grep -Ev '^(LICENSE-APACHE|LICENSE-MIT|LM-MATH-LICENSE\.txt|NOTICE|mathtype-rs|apps(/(wps-addin|libreoffice-addin)(/.*)?)?)$' || true)"
+UNEXPECTED="$(printf '%s\n' "$ACTUAL_MEMBERS" | grep -Ev '^(LICENSE-APACHE|LICENSE-MIT|LM-MATH-LICENSE\.txt|LPPL-1\.3c\.txt|NOTICE|mathtype-rs|apps(/(wps-addin|libreoffice-addin)(/.*)?)?)$' || true)"
 if [ -n "$UNEXPECTED" ]; then
     echo "错误：$ARCHIVE 含预期之外的成员" >&2
     printf '%s\n' "$UNEXPECTED" >&2
@@ -184,7 +185,7 @@ mkdir -p \
 install -m 755 "$BIN" "$DEB_ROOT/usr/bin/mathtype-rs"
 cp -R "$STAGE/apps" "$DEB_ROOT/usr/share/mathtype-rs/"
 install -m 644 "$STAGE/LICENSE-MIT" "$STAGE/LICENSE-APACHE" \
-    "$STAGE/LM-MATH-LICENSE.txt" "$STAGE/NOTICE" \
+    "$STAGE/LM-MATH-LICENSE.txt" "$STAGE/LPPL-1.3c.txt" "$STAGE/NOTICE" \
     "$DEB_ROOT/usr/share/doc/mathtype-rs/"
 install -m 644 installer/linux/README.Debian "$DEB_ROOT/usr/share/doc/mathtype-rs/README.Debian"
 install -m 644 installer/linux/mathtype-rs-bridge.service "$DEB_ROOT/usr/lib/systemd/user/"
@@ -254,6 +255,8 @@ for required in \
     usr/share/doc/mathtype-rs/copyright \
     usr/share/doc/mathtype-rs/LICENSE-MIT \
     usr/share/doc/mathtype-rs/LICENSE-APACHE \
+    usr/share/doc/mathtype-rs/LM-MATH-LICENSE.txt \
+    usr/share/doc/mathtype-rs/LPPL-1.3c.txt \
     usr/share/mathtype-rs/apps/wps-addin/uninstall-linux.sh \
     usr/share/mathtype-rs/apps/wps-addin/version.sh
 do

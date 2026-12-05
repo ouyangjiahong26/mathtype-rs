@@ -14,6 +14,10 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 
 - Euclid 字体改存私有 GitHub 仓库，CI 与标签发布用只读部署密钥检出，发布构建默认内嵌五个字母面。删除三段 Base64 仓库密钥，ADR 0013 的书面确认截止门禁由 ADR 0018 取代（#175）
 
+### 文档
+
+- README 按简介、业务场景、界面、安装与许可重排，补编辑器、WPS、LibreOffice 与 Word 的界面截图。GUST Font License 1.0、LPPL 1.3c 与 MathType EULA 原文收进 `third-party-licenses/`，LPPL 随 `mt-render` 与三个发布包分发（#179）
+
 ## v1.2.0
 
 1.2.0 把“格式化公式…”补齐到三个加载项。WPS、LibreOffice 与 Word 都能按选中的公式或全文档，以样式预设、剪贴板里的公式或编辑器的新公式偏好为基准统一公式。WPS 的插入改为进程内完成，几百页文档不再保存重开，编辑器右下角显示版本号。Windows 与 LibreOffice 的安装到编辑冒烟在发布前执行，Windows 产物仍未做 Authenticode 签名，签名按 #134 移到 2.0.0。
