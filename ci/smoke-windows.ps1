@@ -170,9 +170,22 @@ function Add-StageExtraLog([string] $Path, [string] $Name = '') {
     if ([IO.Path]::GetFullPath($Path) -ne [IO.Path]::GetFullPath($destination)) {
         Copy-Item -LiteralPath $Path -Destination $destination -Force
     }
+    # A host can still hold the log briefly after its process exits. Retry within the same
+    # 60-second budget the uninstall stage uses for the installation directory to disappear,
+    # and keep the last real error so a lock is distinguishable from a missing file.
+    $sha = $null
+    $lastError = $null
+    $deadline = (Get-Date).AddSeconds(60)
+    while ($null -eq $sha -and (Get-Date) -lt $deadline) {
+        try { $sha = Get-Sha256 $destination } catch {
+            $lastError = $_.Exception.Message
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    if ($null -eq $sha) { throw "cannot hash the stage log: $destination ($lastError)" }
     $script:currentStage.extra_logs.Add([ordered]@{
         file = $relative
-        sha256 = Get-Sha256 $destination
+        sha256 = $sha
     }) | Out-Null
 }
 
@@ -788,9 +801,10 @@ Invoke-Stage 'uninstall-reinstall' 'Uninstall and reinstall' $false {
         $uninstallLog = Join-Path $EvidenceRoot 'logs\setup-uninstall.log'
         $code = Invoke-Uninstall $directory $uninstallLog
         Add-Check 'the uninstaller exited with code 0' ($code -eq 0) "exit code $code"
-        Add-StageExtraLog $uninstallLog
         Add-Check 'the installation directory is gone' (Wait-PathGone $directory 60) $directory
         Assert-Uninstalled
+        # Hash after the uninstaller's child has finished so the log handle is released.
+        Add-StageExtraLog $uninstallLog
     }
 
     $reinstallLog = Join-Path $EvidenceRoot 'logs\setup-reinstall.log'
@@ -816,8 +830,8 @@ Invoke-Stage 'portable-zip' 'Portable zip extraction and install' $false {
         $code = Invoke-Uninstall $directory $uninstallLog
         Add-Check 'the installer-based copy was removed before the zip smoke' `
             ($code -eq 0 -and (Wait-PathGone $directory 60)) "exit code $code"
-        Add-StageExtraLog $uninstallLog
         Assert-Uninstalled
+        Add-StageExtraLog $uninstallLog
     }
 
     $work = Join-Path $EvidenceRoot 'work\portable'
