@@ -80,6 +80,7 @@ const DISPID_SAVE: i32 = 3;
 const DISPID_GET_SIZE: i32 = 4;
 const DISPID_GET_STATUS: i32 = 5;
 const DISPID_SET_SIZE_POINTS: i32 = 6;
+const DISPID_GET_MTEF: i32 = 7;
 
 /// Smallest and largest full size the object accepts from automation, in points. The range is the
 /// one the Word add-in believes the host about, so a value that reaches here has already passed
@@ -474,6 +475,26 @@ fn opens_editor(iverb: i32) -> bool {
     iverb == OLEIVERB_PRIMARY.0 || iverb == OLEIVERB_SHOW.0 || iverb == OLEIVERB_OPEN.0 || iverb > 0
 }
 
+/// The equation stream this object would save: the raw bytes when the server could not parse the
+/// loaded stream, otherwise the tree written with the preferences and size it holds.
+fn native_stream(state: &Inner) -> Vec<u8> {
+    state.raw_native.clone().unwrap_or_else(|| {
+        let preferences =
+            crate::size::preferences_for(state.size_points, state.preferences.as_ref());
+        mt_mtef::write_with_preferences(&state.math, &preferences).value
+    })
+}
+
+/// Lower-case hex for the automation member that hands the stream to the add-in.
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
 /// Write both streams into the host's storage, and commit when `commit` is true.
 ///
 /// `IPersistStorage::Save` MUST pass `commit = false`: during a Save call the host owns the
@@ -491,11 +512,7 @@ fn write_streams(inner: &RefCell<Inner>, commit: bool) -> Result<String, String>
         // object lays out at, so an embedded object round-trips the document's spacings and
         // styles and still declares the size it is drawn at; a stream this server could not read
         // keeps its raw bytes.
-        let native = state.raw_native.clone().unwrap_or_else(|| {
-            let preferences =
-                crate::size::preferences_for(state.size_points, state.preferences.as_ref());
-            mt_mtef::write_with_preferences(&state.math, &preferences).value
-        });
+        let native = native_stream(&state);
         (storage, native, state.latex.clone())
     };
     // The storage says whose it is and carries the class information stream, which is how a
@@ -1442,6 +1459,10 @@ impl IDispatch_Impl for EquationObject_Impl {
                 };
                 variant::text(&self.set_size_points(points))
             }
+            DISPID_GET_MTEF => {
+                let stream = native_stream(&self.inner.borrow());
+                variant::text(&hex(&stream))
+            }
             _ => return Err(Error::from_hresult(DISP_E_MEMBERNOTFOUND)),
         };
         if !pvarresult.is_null() {
@@ -1471,6 +1492,8 @@ fn dispid_of(name: &str) -> i32 {
         DISPID_GET_STATUS
     } else if name.eq_ignore_ascii_case("SetSizePoints") {
         DISPID_SET_SIZE_POINTS
+    } else if name.eq_ignore_ascii_case("GetMtef") {
+        DISPID_GET_MTEF
     } else {
         DISPID_UNKNOWN
     }
@@ -1504,8 +1527,8 @@ fn default_equation() -> (Math, String) {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_LATEX, DISPID_GET_LATEX, DISPID_SET_SIZE_POINTS, DISPID_UNKNOWN, Inner,
-        OLECLOSE_SAVEIFDIRTY, default_equation, dispid_of, opens_editor, save_on_close,
+        DEFAULT_LATEX, DISPID_GET_LATEX, DISPID_GET_MTEF, DISPID_SET_SIZE_POINTS, DISPID_UNKNOWN,
+        Inner, OLECLOSE_SAVEIFDIRTY, default_equation, dispid_of, hex, opens_editor, save_on_close,
     };
     use windows::Win32::System::Ole::{
         OLECLOSE_NOSAVE, OLECLOSE_PROMPTSAVE, OLEIVERB_HIDE, OLEIVERB_OPEN, OLEIVERB_PRIMARY,
@@ -1526,7 +1549,15 @@ mod tests {
         assert_eq!(dispid_of("GetLatex"), DISPID_GET_LATEX);
         assert_eq!(dispid_of("setsizepoints"), DISPID_SET_SIZE_POINTS);
         assert_eq!(dispid_of("SetSizePoints"), DISPID_SET_SIZE_POINTS);
+        assert_eq!(dispid_of("getmtef"), DISPID_GET_MTEF);
+        assert_eq!(dispid_of("GetMtef"), DISPID_GET_MTEF);
         assert_eq!(dispid_of("nonesuch"), DISPID_UNKNOWN);
+    }
+
+    #[test]
+    fn the_stream_is_handed_out_as_lowercase_hex() {
+        assert_eq!(hex(&[0x00, 0x0f, 0xa1, 0xff]), "000fa1ff");
+        assert_eq!(hex(&[]), "");
     }
 
     #[test]

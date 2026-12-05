@@ -194,24 +194,12 @@ pub fn run(args: &[String]) -> Result<i32, String> {
 /// Resolves a built-in preset by id or Chinese name. The bridge accepts only these: a file
 /// path in an HTTP request would let a caller read files on the bridge's machine.
 pub(crate) fn builtin_preset(value: &str) -> Option<StylePreset> {
-    mt_style_preset::builtins()
-        .iter()
-        .find(|preset| mt_style_preset::builtin_id(preset) == Some(value) || preset.name == value)
-        .cloned()
+    mt_style_preset::builtin(value)
 }
 
 /// Resolves `--preset`: a built-in by id or name first, a preset file otherwise.
 pub(crate) fn load_preset(value: &str) -> Result<StylePreset, String> {
-    if let Some(preset) = builtin_preset(value) {
-        return Ok(preset);
-    }
-    let text = std::fs::read_to_string(value).map_err(|error| {
-        format!(
-            "{value}: not a built-in preset (default, classic, compact, large-print), \
-             and cannot be read as a preset file: {error}"
-        )
-    })?;
-    mt_style_preset::parse(&text).map_err(|error| format!("{value}: {error}"))
+    mt_style_preset::resolve(value)
 }
 
 /// Resolves `--from`: the formula on the clipboard, or the editor's new-equation preferences.
@@ -231,17 +219,8 @@ pub(crate) fn load_source(value: &str) -> Result<(Preferences, String), String> 
 /// be read or parsed is an error: applying an unintended table would be worse than stopping.
 fn new_equation_preferences() -> Result<Preferences, String> {
     let path = crate::settings::new_equation_path();
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            let preset = mt_style_preset::parse(&text)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            Ok(mt_style_preset::to_preferences(&preset))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(mt_style_preset::to_preferences(&crate::factory_preset()))
-        }
-        Err(error) => Err(format!("cannot read {}: {error}", path.display())),
-    }
+    let preset = mt_style_preset::new_equation_preset(&path)?;
+    Ok(mt_style_preset::to_preferences(&preset))
 }
 
 /// Parses `--only` as comma-separated 1-based ordinals.

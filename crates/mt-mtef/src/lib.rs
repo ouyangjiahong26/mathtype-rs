@@ -312,6 +312,26 @@ pub struct Parsed {
     pub report: Report,
 }
 
+impl Parsed {
+    /// The preferences this stream declares, when it declares any.
+    ///
+    /// A stream written before it carried preferences reads back with an empty table, which is
+    /// not a preference the author set.
+    pub fn declared_preferences(&self) -> Option<Preferences> {
+        let preferences = self.header.preferences.clone();
+        let declared = !preferences.sizes.is_empty()
+            || !preferences.spaces.is_empty()
+            || !preferences.styles.is_empty();
+        declared.then_some(preferences)
+    }
+}
+
+/// The clipboard format carrying an equation stream with its preferences.
+///
+/// The editor, the WPS add-in and the Word add-in all write this format when an equation is
+/// copied, and a format-equations baseline reads it back.
+pub const CLIPBOARD_FORMAT: &str = "application/x-mathtype-mtef";
+
 /// The stream header and the records that describe the equation rather than build it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Header {

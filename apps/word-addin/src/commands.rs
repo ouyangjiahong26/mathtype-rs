@@ -15,6 +15,8 @@ use windows::core::PCWSTR;
 use crate::browse::is_equation_prog_id;
 use crate::clipboard;
 use crate::com::{Object, Variant};
+use crate::format_choice::{FormatChoice, FormatScope, FormatSource};
+use crate::format_selection::{SelectionKind, classify_selection, shared_part};
 use crate::word;
 
 /// The size used when the host reports no usable font size for the selection.
@@ -104,7 +106,7 @@ fn paste_equation(
     let before = count(&document)?;
     let mut last = None;
     for _ in 0..3 {
-        let attempt = clipboard::put_equation(omml, latex)
+        let attempt = clipboard::put_equation(omml, latex, None)
             .and_then(|_| selection.call("Paste", Vec::new()).map(|_| ()))
             .and_then(|_| {
                 if count(&document)? == before + 1 {
@@ -378,35 +380,20 @@ pub fn batch_convert(application: &Object) -> Outcome {
 }
 
 /// The name of the bookmark that marks a selection's scope.
-const SCOPE_BOOKMARK: &str = "MTRSBatchScope";
+const SCOPE_BOOKMARK: &str = crate::bookmarks::BATCH_SCOPE_BOOKMARK;
 
 /// The byte range of the scope bookmark in `word/document.xml`, when it is there and whole.
 ///
 /// The pipeline works on the file's markup, and a bookmark is the one marker that survives the
 /// round trip through the host's save. When anything about it cannot be found, `None` means the
-/// whole document.
+/// whole document; batch conversion keeps that fallback, while the format command does not.
 fn scope_of(bytes: &[u8], scoped: bool) -> Option<(usize, usize)> {
     if !scoped {
         return None;
     }
     let document = mt_docx::Document::open(bytes).ok()?;
-    let xml = document.document_xml();
-    let name = xml.find(format!("w:name=\"{SCOPE_BOOKMARK}\"").as_str())?;
-    let start = xml[..name].rfind("<w:bookmarkStart")?;
-    let attributes = &xml[start..name];
-    let id = attributes
-        .split("w:id=\"")
-        .nth(1)?
-        .split('"')
-        .next()?
-        .to_owned();
-    let end_marker = format!("w:id=\"{id}\"");
-    let end = xml[name..].find("<w:bookmarkEnd")? + name;
-    if xml[end..].contains(&end_marker) {
-        Some((start, end))
-    } else {
-        None
-    }
+    let range = crate::bookmarks::batch_scope_range(document.document_xml())?;
+    Some((range.start, range.end))
 }
 
 /// The class of the object server that provides the embedded equation.
@@ -1167,15 +1154,28 @@ pub fn edit_equation(application: &Object) -> Outcome {
 
 /// Puts the selected equation object on the clipboard in every format (ADR 0007's 复制公式):
 /// Office Math, MathML, LaTeX and the rendered image.
+///
+/// The object's own equation stream is copied too when its server exposes one, so a later
+/// format run can take this formula's preferences as its baseline. A third-party server that
+/// does not answer `GetMtef` still gets the other formats.
 pub fn copy_equation(application: &Object) -> Outcome {
     let shape = selected_equation_shape(application)?;
     let latex = object_latex(&shape)?;
     let math = mt_tex::parse(&latex).map_err(|error| format!("not LaTeX: {error}"))?;
     let markup = mt_omml::write(&math);
     let warning = loss_warning(&markup.report);
-    clipboard::put_equation(&markup.value, &latex)
+    let mtef = object_mtef(&shape);
+    clipboard::put_equation(&markup.value, &latex, mtef.as_deref())
         .map_err(failed("the clipboard could not be filled"))?;
     Ok(format!("equation copied: {latex}{warning}"))
+}
+
+/// The equation stream behind a selected object, when its server exposes one.
+fn object_mtef(shape: &Object) -> Option<Vec<u8>> {
+    let format = shape.get_object("OLEFormat").ok()?;
+    let object = format.get_object("Object").ok()?;
+    let text = object.call("GetMtef", Vec::new()).ok()?.string().ok()?;
+    crate::hex::decode(&text).ok()
 }
 
 /// Numbers every equation of the document (ADR 0007's 公式编号设置) through the command line
@@ -1232,15 +1232,15 @@ pub fn numbering_settings(application: &Object, style: mt_numbering::NumberStyle
     ))
 }
 
-/// Resets every embedded equation object's preferences to a built-in style preset (ADR 0007's
-/// 格式化公式) through the shared `mt-batch` operation, writing `<名>-formatted.docx` beside
-/// the saved document and opening it.
+/// Formats the document's embedded equation objects with a baseline chosen in a dialog (ADR
+/// 0007's 格式化公式), writing `<名>-formatted.docx` beside the saved document and opening it.
 ///
-/// The preset comes from the ribbon menu (`FormatEquationsDefault` and its siblings): Word's
-/// object model has no input box to ask for it with. The operation runs on the saved file, which
-/// is saved first when the host reports unsaved changes; the open document stays untouched, as
-/// on the WPS side, where the same request goes to the bridge.
-pub fn format_equations(application: &Object, preset_id: &str) -> Outcome {
+/// The dialog asks for the scope and the baseline. A selection is located by a temporary
+/// bookmark, saved into the document, mapped to the ordinals `mt-batch` would use, and removed
+/// again before the run; a selection that cannot be located is an error, never a whole-document
+/// fallback. The operation itself is the shared `mt-batch` reset, so the Word entry adds only the
+/// dialog, the selection mapping and the baseline resolution.
+pub fn format_equations(application: &Object) -> Outcome {
     let document =
         word::active_document(application).map_err(|error| format!("读取当前文档失败：{error}"))?;
     let path = document
@@ -1249,39 +1249,58 @@ pub fn format_equations(application: &Object, preset_id: &str) -> Outcome {
     if !path.contains(['/', '\\']) {
         return Err("请先保存文档，再执行“格式化公式”。".to_string());
     }
-    let preset = mt_style_preset::builtins()
-        .iter()
-        .find(|candidate| mt_style_preset::builtin_id(candidate) == Some(preset_id))
-        .cloned()
-        .ok_or_else(|| format!("未知的样式预设：{preset_id}"))?;
-    let saved = document
-        .get("Saved")
-        .and_then(|value| value.number())
-        .map(|value| value != 0.0)
-        .unwrap_or(false);
-    if !saved {
-        document
-            .call("Save", Vec::new())
-            .map_err(|error| format!("保存文档失败：{error}"))?;
-    }
+    let Some(choice) = crate::dialog::ask_format_equations(parent_window(application)) else {
+        return Ok("已取消格式化公式。".to_string());
+    };
     let input = PathBuf::from(&path);
+    let (preferences, preset_name) = format_preferences(&document, &choice)?;
     let stem = input
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or("document");
     let out = input.with_file_name(format!("{stem}-formatted.docx"));
     let report_path = input.with_file_name(format!("{stem}-formatted-report.txt"));
-    let bytes = std::fs::read(&input).map_err(|error| format!("读取 {path} 失败：{error}"))?;
-    let preferences = mt_style_preset::to_preferences(&preset);
-    let outcome = mt_batch::format_equations(&bytes, &preferences, &preset.name, &mut |_| true)
-        .map_err(|error| format!("格式化公式失败：{error}"))?;
+
+    let (bytes, indices) = match choice.scope {
+        FormatScope::Document => {
+            save_document(&document, false)?;
+            let bytes =
+                std::fs::read(&input).map_err(|error| format!("读取 {path} 失败：{error}"))?;
+            (bytes, None)
+        }
+        FormatScope::Selection => {
+            let selection = format_selection_range(application)?;
+            let name = unique_bookmark_name(&document)?;
+            let (bytes, indices) = map_selection(&document, &input, &selection, &name)?;
+            if indices.is_empty() {
+                return Ok("选中的内容里没有公式对象，未写出文件。".to_string());
+            }
+            (bytes, Some(indices))
+        }
+    };
+    let scope = match &indices {
+        None => mt_batch::FormatScope::All,
+        Some(indices) => mt_batch::FormatScope::Indices(indices),
+    };
+    let outcome = mt_batch::format_equations_with_scope(
+        &bytes,
+        &preferences,
+        &preset_name,
+        scope,
+        &mut |_| true,
+    )
+    .map_err(|error| format!("格式化公式失败：{error}"))?;
     let report = &outcome.report;
+    let scope_note = match &indices {
+        None => "整篇文档".to_owned(),
+        Some(indices) => format!("选中的 {} 个公式", indices.len()),
+    };
     std::fs::write(&report_path, report.to_text())
         .map_err(|error| format!("写不出 {}：{error}", report_path.display()))?;
     let Some(docx) = &outcome.docx else {
         if report.total == 0 {
             return Ok(format!(
-                "文档里没有公式对象，未写出 {}，报告 {}",
+                "{scope_note}里没有公式对象，未写出 {}，报告 {}",
                 out.display(),
                 report_path.display()
             ));
@@ -1302,7 +1321,7 @@ pub fn format_equations(application: &Object, preset_id: &str) -> Outcome {
         })
         .map_err(|error| format!("打开重设后的副本失败：{error}"))?;
     let mut message = format!(
-        "格式化公式完成：共 {} 个，成功 {}，失败 {}，另存为 {}，报告 {}",
+        "格式化公式完成（{scope_note}）：共 {} 个，成功 {}，失败 {}，另存为 {}，报告 {}",
         report.total,
         report.succeeded,
         report.failures.len(),
@@ -1311,6 +1330,216 @@ pub fn format_equations(application: &Object, preset_id: &str) -> Outcome {
     );
     message.push_str(&failure_lines(&report.failures));
     Ok(message)
+}
+
+/// Resolves the baseline the dialog chose, before the document is touched.
+fn format_preferences(
+    document: &Object,
+    choice: &FormatChoice,
+) -> Result<(mt_mtef::Preferences, String), String> {
+    match choice.source {
+        FormatSource::Preset => {
+            let spec = choice.preset.as_deref().unwrap_or("默认");
+            let spec = preset_spec(document, spec)?;
+            let preset = mt_style_preset::resolve(&spec)
+                .map_err(|error| format!("读取样式预设失败：{error}"))?;
+            Ok((mt_style_preset::to_preferences(&preset), preset.name))
+        }
+        FormatSource::Clipboard => {
+            let preferences =
+                clipboard::preferences().map_err(|error| format!("读取剪贴板公式失败：{error}"))?;
+            Ok((preferences, "剪贴板公式".to_owned()))
+        }
+        FormatSource::NewEquation => Ok((new_equation_preferences()?, "新公式偏好".to_owned())),
+    }
+}
+
+/// A preset spec relative to the document's directory, so a typed file name finds the file the
+/// user sees next to the document instead of one relative to Word's working directory.
+fn preset_spec(document: &Object, spec: &str) -> Result<String, String> {
+    if mt_style_preset::builtin(spec).is_some() {
+        return Ok(spec.to_owned());
+    }
+    let path = Path::new(spec);
+    if path.is_absolute() {
+        return Ok(spec.to_owned());
+    }
+    let full = document
+        .get_string("FullName")
+        .map_err(|error| format!("读取文档路径失败：{error}"))?;
+    let directory = Path::new(&full)
+        .parent()
+        .ok_or_else(|| "文档没有所在目录。".to_string())?;
+    Ok(directory.join(path).to_string_lossy().into_owned())
+}
+
+/// The editor's new-equation preferences, read from the user's data directory.
+fn new_equation_preferences() -> Result<mt_mtef::Preferences, String> {
+    let path = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| "找不到 APPDATA，无法读取新公式偏好。".to_string())?
+        .join("mathtype-rs")
+        .join("new-equation.ini");
+    let preset = mt_style_preset::new_equation_preset(&path)
+        .map_err(|error| format!("新公式偏好无法读取：{error}"))?;
+    Ok(mt_style_preset::to_preferences(&preset))
+}
+
+/// The range whose objects a selection-scoped run covers.
+fn format_selection_range(application: &Object) -> Result<Object, String> {
+    let selection =
+        word::selection(application).map_err(|error| format!("读取选区失败：{error}"))?;
+    let story = selection
+        .get_i32("StoryType")
+        .map_err(|error| format!("读取选区范围失败：{error}"))?;
+    let kind = selection
+        .get_i32("Type")
+        .map_err(|error| format!("读取选区类型失败：{error}"))?;
+    let start = selection
+        .get_i32("Start")
+        .map_err(|error| format!("读取选区范围失败：{error}"))?;
+    let end = selection
+        .get_i32("End")
+        .map_err(|error| format!("读取选区范围失败：{error}"))?;
+    let ranges = selection
+        .get_object("Ranges")
+        .map_err(|error| format!("读取选区范围失败：{error}"))?;
+    let range_count = word::count(&ranges).map_err(|error| format!("读取选区范围失败：{error}"))?;
+    let shapes = if kind == 3 {
+        Some(
+            selection
+                .get_object("InlineShapes")
+                .map_err(|error| format!("读取选区对象失败：{error}"))?,
+        )
+    } else {
+        None
+    };
+    let shape_count = match &shapes {
+        Some(shapes) => {
+            word::count(shapes).map_err(|error| format!("读取选区对象失败：{error}"))?
+        }
+        None => 0,
+    };
+    match classify_selection(story, kind, start, end, range_count, shape_count) {
+        SelectionKind::Normal => selection
+            .get_object("Range")
+            .map_err(|error| format!("读取选区范围失败：{error}")),
+        SelectionKind::InlineShape => {
+            let shapes = shapes.expect("counted above");
+            let shape =
+                word::item(&shapes, 1).map_err(|error| format!("读取选区对象失败：{error}"))?;
+            shape
+                .get_object("Range")
+                .map_err(|error| format!("读取选区范围失败：{error}"))
+        }
+        SelectionKind::Empty => Err("请先选中公式，或改选全文档。".to_string()),
+        SelectionKind::Unsupported => Err(
+            "只支持正文中的单选区。页眉、页脚、脚注、文本框、表格列与多区域选区暂不支持。"
+                .to_string(),
+        ),
+    }
+}
+
+/// Saves the document; `force` also saves when Word thinks nothing changed.
+fn save_document(document: &Object, force: bool) -> Result<(), String> {
+    let saved = document
+        .get("Saved")
+        .and_then(|value| value.number())
+        .map(|value| value != 0.0)
+        .unwrap_or(false);
+    if force || !saved {
+        document
+            .call("Save", Vec::new())
+            .map_err(|error| format!("保存文档失败：{error}"))?;
+    }
+    Ok(())
+}
+
+/// Whether a bookmark of this name exists in the document.
+fn bookmark_exists(document: &Object, name: &str) -> Result<bool, String> {
+    let bookmarks = document
+        .get_object("Bookmarks")
+        .map_err(|error| format!("读取书签失败：{error}"))?;
+    let value = bookmarks
+        .call("Exists", vec![Variant::bstr(name)])
+        .map_err(|error| format!("读取书签失败：{error}"))?;
+    Ok(value.number().map(|number| number != 0.0).unwrap_or(false))
+}
+
+/// A temporary bookmark name that is not in the document yet.
+fn unique_bookmark_name(document: &Object) -> Result<String, String> {
+    static FORMAT_BOOKMARK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    for _ in 0..100 {
+        let counter = FORMAT_BOOKMARK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("MTRSFormatScope{:x}{:x}", std::process::id(), counter);
+        if !bookmark_exists(document, &name)? {
+            return Ok(name);
+        }
+    }
+    Err("无法生成唯一的临时书签名。".to_string())
+}
+
+/// Marks the selection, maps the bookmark to `mt-batch` ordinals, and removes the bookmark
+/// again. Every exit removes the bookmark; a failed removal is reported instead of continuing.
+fn map_selection(
+    document: &Object,
+    input: &Path,
+    range: &Object,
+    name: &str,
+) -> Result<(Vec<u8>, Vec<usize>), String> {
+    range
+        .get_object("Bookmarks")
+        .and_then(|bookmarks| bookmarks.call_object("Add", vec![Variant::bstr(name)]))
+        .map_err(|error| format!("添加临时书签失败：{error}"))?;
+    let mapped = (|| -> Result<(Vec<u8>, Vec<usize>), String> {
+        save_document(document, true)?;
+        let bookmarked = std::fs::read(input)
+            .map_err(|error| format!("读取 {} 失败：{error}", input.display()))?;
+        let document = mt_docx::Document::open(&bookmarked)
+            .map_err(|error| format!("读取文档 XML 失败：{error}"))?;
+        let content = crate::bookmarks::content_range(document.document_xml(), name)?;
+        let indices = mt_batch::format_target_indices_in_range(&bookmarked, content)?;
+        Ok((bookmarked, indices))
+    })();
+    let cleaned = (|| -> Result<(), String> {
+        document
+            .get_object("Bookmarks")
+            .and_then(|bookmarks| bookmarks.call_object("Item", vec![Variant::bstr(name)]))
+            .and_then(|bookmark| bookmark.call("Delete", Vec::new()))
+            .map_err(|error| format!("删除临时书签失败：{error}"))?;
+        if bookmark_exists(document, name)? {
+            return Err(format!("临时书签“{name}”没有删除，请手动删除后再试。"));
+        }
+        save_document(document, true)
+    })();
+    match (mapped, cleaned) {
+        (Err(mapping), Err(cleanup)) => Err(format!("{mapping}。删除临时书签也失败：{cleanup}")),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok((bookmarked, indices)), Ok(())) => {
+            let clean = std::fs::read(input)
+                .map_err(|error| format!("读取 {} 失败：{error}", input.display()))?;
+            let before: Vec<Option<String>> = mt_batch::format_targets(&bookmarked)?
+                .into_iter()
+                .map(|target| target.part)
+                .collect();
+            let after: Vec<Option<String>> = mt_batch::format_targets(&clean)?
+                .into_iter()
+                .map(|target| target.part)
+                .collect();
+            if before != after {
+                return Err(
+                    "删除临时书签后文档的公式对象顺序发生了变化，已停止格式化。".to_string()
+                );
+            }
+            if let Some(part) = shared_part(&after, &indices) {
+                return Err(format!(
+                    "选中的公式与未选中的公式共用嵌入部件 {part}，无法只改其中一个。请改选全文档。"
+                ));
+            }
+            Ok((clean, indices))
+        }
+    }
 }
 
 /// The per-failure lines of a report, one per failure.
@@ -1557,14 +1786,8 @@ pub enum Command {
     Toggle,
     /// `ExportSelectionPng`: the selected LaTeX is rendered next to the document.
     ExportPng,
-    /// `FormatEquationsDefault`: every equation object's preferences become the default preset.
-    FormatEquationsDefault,
-    /// `FormatEquationsClassic`: the same, with the classic MathType preset.
-    FormatEquationsClassic,
-    /// `FormatEquationsCompact`: the same, with the compact preset.
-    FormatEquationsCompact,
-    /// `FormatEquationsLargePrint`: the same, with the large-print preset.
-    FormatEquationsLargePrint,
+    /// `FormatEquations`: the dialog-driven preference reset for the whole document or a selection.
+    FormatEquations,
     /// `BatchConvertDocument`: every formula of the document (or selection) becomes Office Math.
     BatchConvert,
     /// `ExportDocumentHtml`: the document becomes a web page directory next to itself.
@@ -1575,9 +1798,9 @@ pub enum Command {
 
 impl Command {
     /// Every command, in the ribbon's order, for the name and member id lookups. The four
-    /// numbering styles and the four style presets are the children of two menus, so the surface
-    /// stays the nineteen commands of ADR 0007.
-    const ALL: [Self; 25] = [
+    /// numbering styles are the children of a menu, so the surface stays the nineteen commands
+    /// of ADR 0007.
+    const ALL: [Self; 22] = [
         Self::InsertInlineEquation,
         Self::InsertDisplayEquation,
         Self::InsertNumberedRightEquation,
@@ -1596,10 +1819,7 @@ impl Command {
         Self::ToLatex,
         Self::Toggle,
         Self::ExportPng,
-        Self::FormatEquationsDefault,
-        Self::FormatEquationsClassic,
-        Self::FormatEquationsCompact,
-        Self::FormatEquationsLargePrint,
+        Self::FormatEquations,
         Self::BatchConvert,
         Self::ExportHtml,
         Self::CheckService,
@@ -1626,10 +1846,7 @@ impl Command {
             Self::ToLatex => "ConvertSelectionToLatex",
             Self::Toggle => "TeXToggle",
             Self::ExportPng => "ExportSelectionPng",
-            Self::FormatEquationsDefault => "FormatEquationsDefault",
-            Self::FormatEquationsClassic => "FormatEquationsClassic",
-            Self::FormatEquationsCompact => "FormatEquationsCompact",
-            Self::FormatEquationsLargePrint => "FormatEquationsLargePrint",
+            Self::FormatEquations => "FormatEquations",
             Self::ExportHtml => "ExportDocumentHtml",
             Self::BatchConvert => "BatchConvertDocument",
             Self::CheckService => "CheckService",
@@ -1657,10 +1874,7 @@ impl Command {
             Self::ToLatex => 102,
             Self::Toggle => 103,
             Self::ExportPng => 104,
-            Self::FormatEquationsDefault => 121,
-            Self::FormatEquationsClassic => 122,
-            Self::FormatEquationsCompact => 123,
-            Self::FormatEquationsLargePrint => 124,
+            Self::FormatEquations => 121,
             Self::ExportHtml => 105,
             Self::BatchConvert => 106,
             Self::CheckService => 116,
@@ -1710,10 +1924,7 @@ impl Command {
             Self::ToLatex => to_latex(application),
             Self::Toggle => toggle(application),
             Self::ExportPng => export_png(application),
-            Self::FormatEquationsDefault => format_equations(application, "default"),
-            Self::FormatEquationsClassic => format_equations(application, "classic"),
-            Self::FormatEquationsCompact => format_equations(application, "compact"),
-            Self::FormatEquationsLargePrint => format_equations(application, "large-print"),
+            Self::FormatEquations => format_equations(application),
             Self::ExportHtml => export_html(application),
             Self::BatchConvert => batch_convert(application),
             Self::CheckService => check_service(application),
