@@ -155,6 +155,25 @@
   .stage dl { margin: 0; }
   .stage dt { color: var(--muted); font-size: 0.9rem; margin-top: 0.6rem; }
   .stage dd { margin: 0.1rem 0 0; }
+  figure { margin: 1.2rem 0; }
+  figure img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--panel);
+  }
+  figcaption {
+    margin-top: 0.5rem;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  .figure-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
   footer {
     margin-top: 4rem;
     padding-top: 1.2rem;
@@ -165,11 +184,14 @@
   @media (prefers-reduced-motion: no-preference) {
     @view-transition { navigation: auto; }
   }
+  @media (max-width: 40rem) {
+    .figure-row { grid-template-columns: 1fr; }
+  }
   @media print {
     body { font-size: 11pt; }
     main { max-width: none; padding: 0; }
     nav { break-inside: avoid; }
-    pre, table, .stage { break-inside: avoid; }
+    pre, table, .stage, figure { break-inside: avoid; }
   }
 </style>
 </head>
@@ -188,6 +210,7 @@
     <li><a href="#stages">四个阶段与分工</a></li>
     <li><a href="#not-ours">mathtype-rs 不负责什么</a></li>
     <li><a href="#artifact">产物结构</a></li>
+    <li><a href="#open">在宿主里打开</a></li>
     <li><a href="#fonts">字体与预览</a></li>
     <li><a href="#limits">当前边界</a></li>
     <li><a href="#verify">验证</a></li>
@@ -400,6 +423,37 @@
   <p>复合文档的根存储类标识是 <code>0002CE03-0000-0000-C000-000000000046</code>，这是 MathType 的类。MathType 靠 ProgID 与这个类标识认领对象，所以本工具不换这两个值。</p>
 
   <p><code>Equation Native</code> 开头 28 字节是头，偏移 8 的 4 字节小端整数记录后面的公式数据长度。头之后是 MTEF，MathType 双击编辑时读写的正是这段数据。预览图只是显示用的位图，不参与编辑。替换预览图不会改变公式，删掉预览图则 Word 里只剩一个没有内容的方框。</p>
+</section>
+
+<section id="open">
+  <h2>在宿主里打开</h2>
+  <p>产物是标准 docx。公式位置显示预览图，双击由本机注册的 <code>Equation.DSMT4</code> 服务打开。下面三张图取自同一份 thesis-euler.docx。</p>
+  <figure>
+    <picture>
+      <source type="image/avif" srcset="../../assets/images/word-addin-640.avif 640w, ../../assets/images/word-addin.avif 1280w" sizes="(max-width: 54rem) calc(100vw - 3rem), 51rem">
+      <source type="image/webp" srcset="../../assets/images/word-addin-640.webp 640w, ../../assets/images/word-addin.webp 1280w" sizes="(max-width: 54rem) calc(100vw - 3rem), 51rem">
+      <img src="../../assets/images/word-addin-640.png" srcset="../../assets/images/word-addin-640.png 640w, ../../assets/images/word-addin.png 1280w" sizes="(max-width: 54rem) calc(100vw - 3rem), 51rem" width="1280" height="768" alt="Word 打开 thesis-euler.docx，功能区显示 MathType-rs，正文三条公式显示预览图" loading="lazy" decoding="async">
+    </picture>
+    <figcaption>Word：功能区“MathType-rs”，三条公式是 (3.1) 到 (3.3) 的嵌入对象。</figcaption>
+  </figure>
+  <div class="figure-row">
+    <figure>
+      <picture>
+        <source type="image/avif" srcset="../../assets/images/wps-addin-640.avif 640w, ../../assets/images/wps-addin.avif 1280w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem">
+        <source type="image/webp" srcset="../../assets/images/wps-addin-640.webp 640w, ../../assets/images/wps-addin.webp 1280w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem">
+        <img src="../../assets/images/wps-addin-640.png" srcset="../../assets/images/wps-addin-640.png 640w, ../../assets/images/wps-addin.png 1280w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem" width="1280" height="768" alt="WPS 文字打开 thesis-euler.docx，功能区显示 MathType-rs" loading="lazy" decoding="async">
+      </picture>
+      <figcaption>WPS 文字：同一份 docx 的功能区入口。</figcaption>
+    </figure>
+    <figure>
+      <picture>
+        <source type="image/avif" srcset="../../assets/images/libreoffice-addin-600.avif 600w, ../../assets/images/libreoffice-addin.avif 1200w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem">
+        <source type="image/webp" srcset="../../assets/images/libreoffice-addin-600.webp 600w, ../../assets/images/libreoffice-addin.webp 1200w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem">
+        <img src="../../assets/images/libreoffice-addin-600.png" srcset="../../assets/images/libreoffice-addin-600.png 600w, ../../assets/images/libreoffice-addin.png 1200w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem" width="1200" height="720" alt="LibreOffice Writer 打开 thesis-euler.docx，菜单栏显示 MathType-rs" loading="lazy" decoding="async">
+      </picture>
+      <figcaption>LibreOffice Writer：工具菜单旁的 MathType-rs。</figcaption>
+    </figure>
+  </div>
 </section>
 
 <section id="fonts">
