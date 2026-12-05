@@ -64,7 +64,7 @@ Word/WPS 的加载项和多种外部格式的互通。这些能力差异很大�
 字体资源：`crates/mt-render/assets/fonts/latinmodern-math.otf` 为 Latin Modern Math，采用 GUST Font License +
 LPPL 1.3c 许可（`crates/mt-render/assets/fonts/LM-MATH-LICENSE.txt` 随字体一同入库），作为排版
 与渲染的默认字形。源码仓库的 `assets/fonts/mathtype/` 只有 `NOTICE`，不包含 MathType 的 Euclid Math One、
-Euclid Math Two、Euclid Fraktur 与粗体变体。发布构建按 ADR 0013 内嵌五个字母面，源码构建按 ADR 0004 从
+Euclid Math Two、Euclid Fraktur 与粗体变体。发布构建按 ADR 0018 内嵌五个字母面，源码构建按 ADR 0004 从
 `MATHTYPE_RS_FONT_DIR` 或本机字体运行时加载。crates.io 源码包不含字体。
 来源、版权、使用范围见同目录 `NOTICE`，不得单独再分发。其余字体运行时从本机读取，不入库：预览的正文字体 Times New Roman、
 无衬线 Arial、等宽 Courier New、符号 Symbol、补充记号 MT Extra、栅栏 Fences、Euclid、Euclid Symbol、
