@@ -69,7 +69,7 @@ bash docs/agents/pr-status.sh <编号> checks   # 等派发的 ci.yml 与七个�
 bash docs/agents/pr-status.sh <编号> all      # 先评审后检查，默认
 ```
 
-退出码 0 表示齐备，1 表示阻塞或失败，124 表示超时。脚本默认每 20 秒轮询一次，总超时 30 分钟，可用后面的位置参数改。push 后 head 变化，重新运行。
+退出码 0 表示齐备，1 表示阻塞或失败，124 表示超时。bot 提交 `CHANGES_REQUESTED` 时输出评审正文，提交 `COMMENT`（需要维护者决定）时同样返回 1。脚本默认每 20 秒轮询一次，总超时 30 分钟，可用后面的位置参数改。等待期间 head 变化时，脚本自动改等新 head，不按旧 head 报成功。
 
 评审读 `repos/<repo>/pulls/<编号>/reviews`，过滤 bot 用户名与 `commit_id`，取最后一条的状态。检查先按 `event=workflow_dispatch` 与 `headSha` 找到 `ci.yml` 运行，等运行结束后读 `repos/<repo>/commits/<sha>/status`，逐个核对七个必需检查。`review` 通过时输出 head，阻塞时附上评审正文。超时只说明还在等，不说明失败。
 

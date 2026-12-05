@@ -71,6 +71,10 @@ wait_review() {
         echo "head=$head review=CHANGES_REQUESTED"
         review_body
         return 1 ;;
+      COMMENTED)
+        echo "head=$head review=COMMENTED"
+        review_body
+        return 1 ;;
     esac
     if [ "$(date +%s)" -ge "$deadline" ]; then
       echo "Timed out waiting for a review: head=$head last state=${state:-none}" >&2
@@ -87,66 +91,86 @@ ci_run_for_head() {
 }
 
 wait_checks() {
-  local head run status conclusion info payload missing failed ctx st
+  local head run status conclusion info payload missing failed ctx st new_head completed
   head=$(head_sha) || { echo "Failed to read the PR head" >&2; exit 1; }
-  run=""
-  while [ -z "$run" ]; do
-    run=$(ci_run_for_head "$head") || { echo "Failed to list ci.yml runs" >&2; exit 1; }
-    [ -n "$run" ] && break
-    if [ "$(date +%s)" -ge "$deadline" ]; then
-      echo "Timed out waiting for a dispatched ci.yml run: head=$head" >&2
-      exit 124
-    fi
-    sleep "$interval"
-  done
-  echo "head=$head run=$run" >&2
   while :; do
-    info=$(gh run view "$run" --json status,conclusion --jq '[.status, .conclusion] | @tsv') \
-      || { echo "Failed to read the CI run" >&2; exit 1; }
-    status=${info%%$'\t'*}
-    conclusion=${info#*$'\t'}
-    [ "$status" = "completed" ] && break
-    if [ "$(date +%s)" -ge "$deadline" ]; then
-      echo "Timed out waiting for the CI run: run=$run status=$status" >&2
-      exit 124
-    fi
-    sleep "$interval"
-  done
-  if [ "$conclusion" != "success" ]; then
-    echo "CI run did not succeed: run=$run conclusion=$conclusion" >&2
-    return 1
-  fi
-  while :; do
-    payload=$(gh api "repos/$repo/commits/$head/status" \
-      --jq '[.statuses[] | {key: .context, value: .state}] | from_entries') \
-      || { echo "Failed to read commit statuses" >&2; exit 1; }
-    missing=""
-    failed=""
-    for ctx in "${required[@]}"; do
-      st=$(jq -r --arg c "$ctx" '.[$c] // ""' <<<"$payload")
-      case "$st" in
-        success) ;;
-        ""|pending) missing+=" $ctx" ;;
-        *) failed+=" $ctx=$st" ;;
-      esac
-    done
-    if [ -z "$missing" ] && [ -z "$failed" ]; then
-      if [ "$(head_sha)" != "$head" ]; then
-        echo "head changed during the wait, rerun the script" >&2
-        return 1
+    run=""
+    while [ -z "$run" ]; do
+      new_head=$(head_sha) || { echo "Failed to read the PR head" >&2; exit 1; }
+      if [ "$new_head" != "$head" ]; then
+        head=$new_head
+        echo "head changed to $head, waiting for its ci.yml run" >&2
       fi
-      echo "head=$head checks=success"
-      return 0
-    fi
-    if [ -n "$failed" ]; then
-      echo "Commit status failed:$failed" >&2
+      run=$(ci_run_for_head "$head") || { echo "Failed to list ci.yml runs" >&2; exit 1; }
+      [ -n "$run" ] && break
+      if [ "$(date +%s)" -ge "$deadline" ]; then
+        echo "Timed out waiting for a dispatched ci.yml run: head=$head" >&2
+        exit 124
+      fi
+      sleep "$interval"
+    done
+    echo "head=$head run=$run" >&2
+    completed=""
+    while :; do
+      new_head=$(head_sha) || { echo "Failed to read the PR head" >&2; exit 1; }
+      if [ "$new_head" != "$head" ]; then
+        echo "head changed to $new_head, restarting" >&2
+        head=$new_head
+        break
+      fi
+      info=$(gh run view "$run" --json status,conclusion --jq '[.status, .conclusion] | @tsv') \
+        || { echo "Failed to read the CI run" >&2; exit 1; }
+      status=${info%%$'\t'*}
+      conclusion=${info#*$'\t'}
+      if [ "$status" = "completed" ]; then
+        completed=1
+        break
+      fi
+      if [ "$(date +%s)" -ge "$deadline" ]; then
+        echo "Timed out waiting for the CI run: run=$run status=$status" >&2
+        exit 124
+      fi
+      sleep "$interval"
+    done
+    [ -n "$completed" ] || continue
+    if [ "$conclusion" != "success" ]; then
+      echo "CI run did not succeed: run=$run conclusion=$conclusion" >&2
       return 1
     fi
-    if [ "$(date +%s)" -ge "$deadline" ]; then
-      echo "Timed out waiting for commit statuses: run=$run missing$missing" >&2
-      exit 124
-    fi
-    sleep "$interval"
+    while :; do
+      new_head=$(head_sha) || { echo "Failed to read the PR head" >&2; exit 1; }
+      if [ "$new_head" != "$head" ]; then
+        echo "head changed to $new_head, restarting" >&2
+        head=$new_head
+        continue 2
+      fi
+      payload=$(gh api "repos/$repo/commits/$head/status" \
+        --jq '[.statuses[] | {key: .context, value: .state}] | from_entries') \
+        || { echo "Failed to read commit statuses" >&2; exit 1; }
+      missing=""
+      failed=""
+      for ctx in "${required[@]}"; do
+        st=$(jq -r --arg c "$ctx" '.[$c] // ""' <<<"$payload")
+        case "$st" in
+          success) ;;
+          ""|pending) missing+=" $ctx" ;;
+          *) failed+=" $ctx=$st" ;;
+        esac
+      done
+      if [ -z "$missing" ] && [ -z "$failed" ]; then
+        echo "head=$head checks=success"
+        return 0
+      fi
+      if [ -n "$failed" ]; then
+        echo "Commit status failed:$failed" >&2
+        return 1
+      fi
+      if [ "$(date +%s)" -ge "$deadline" ]; then
+        echo "Timed out waiting for commit statuses: run=$run missing$missing" >&2
+        exit 124
+      fi
+      sleep "$interval"
+    done
   done
 }
 
