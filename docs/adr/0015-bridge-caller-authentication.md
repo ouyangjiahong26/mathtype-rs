@@ -1,6 +1,6 @@
 # ADR 0015：转换桥用调用方令牌与发现文件限制本机访问
 
-日期：2026-12-05 · 状态：已接受
+日期：2026-12-05 · 状态：已接受，第 3 条的默认来源白名单与“后果”第 5 条于 2026-12-05 修订
 
 ## 背景
 
@@ -12,7 +12,7 @@
 
 1. 桥启动时生成 32 字节随机令牌，转成十六进制，写入用户数据目录下的发现文件。Unix 权限为 0600，Windows 依赖 `%APPDATA%` 的用户级 ACL。发现文件字段为 `protocol`、`port`、`token`、`pid`、`version`、`staging`，其中 `staging` 是本用户的暂存目录绝对路径。进程正常退出时只在文件仍属于自己时删除。
 2. 协议版本为 2。除 `OPTIONS` 预检外，所有请求必须带 `Authorization: Bearer <token>`，包括 `GET /health`。令牌缺失或错误在读请求体前返回 401。`Host` 只接受 `127.0.0.1` 或 `localhost`。
-3. 去掉 `Access-Control-Allow-Origin: *`，按请求来源回显白名单并写 `Vary: Origin`。默认白名单为 `null`、`http://127.0.0.1:3890`、`http://localhost:3890`，`--allow-origin` 可重复追加。`Access-Control-Allow-Headers` 写 `authorization, content-type`。
+3. 去掉 `Access-Control-Allow-Origin: *`，按请求来源回显白名单并写 `Vary: Origin`。默认白名单为 `null`、`file://`、`http://127.0.0.1:3890`、`http://localhost:3890`，`--allow-origin` 可重复追加。`Access-Control-Allow-Headers` 写 `authorization, content-type`。2026-12-05 修订：加入 `file://`，WPS 在 Windows 上的 CEF 从本地文件加载加载项时以 `file://` 报告来源。
 4. `--serve` 不带端口或以 `--serve 0` 启动时绑定系统分配的临时端口，把实际端口写入发现文件。`--serve 8760` 保留为显式固定端口。加载项先读发现文件，读不到再退回 8760 的旧协议。安装脚本与登录自启动改用临时端口。
 5. 发现文件与桥暂存目录都放在 `library::data_dir()` 下，发现文件名为 `bridge.json`，暂存目录名为 `mathtype-rs-bridge`。多用户各自一个数据目录、一个端口、一个令牌。
 6. `path` 与 `out` 在访问前做规范化。允许根为用户主目录、桥暂存目录与通过 `POST /document/register` 登记的当前文档。规范化后逐组件比较，指向允许根之外的符号链接一律拒绝。写入时先规范化父目录，最终路径本身是符号链接时拒绝。越界返回 403。
@@ -35,5 +35,5 @@
 - `GET /health` 不再能无令牌探测，Word 的 TCP 探活、LibreOffice 的 `ensure_running`、WPS 的加载探针都要读发现文件并带令牌；旧桥 8760 的回退路径仍按旧协议探测。
 - 发现文件与令牌的生命周期要覆盖进程崩溃遗留、重复启动与卸载清理，测试要覆盖原子替换与权限。
 - 路径允许根依赖用户主目录与登记接口，网络共享或用户主目录之外的文档必须先登记。
-- WPS 内嵌浏览器对 `Authorization` 预检的实际行为需要在 Windows 实机确认，仓库内的 XHR 桩只能验证请求头构造。
+- WPS 内嵌浏览器对 `Authorization` 预检的实际行为需要在 Windows 实机确认，仓库内的 XHR 桩只能验证请求头构造。2026-12-05 修订：已在 Windows 实机确认，WPS 的 CEF 以 `file://` 报告本地页面来源，默认白名单已加入该来源。
 - 请求体上限提高后，20 MB 级文档的批量转换可以使用，但内存峰值随请求体与 base64 响应增加。
