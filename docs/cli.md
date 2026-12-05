@@ -200,7 +200,7 @@ mathtype-rs --serve --allow-origin http://127.0.0.1:4000
 
 发现文件在 Unix 上权限为 0600。桥正常退出时只在文件仍属于自己时删除它。加载项先读发现文件，用其中的端口和令牌连接。读不到文件时退回 `http://127.0.0.1:8760` 的旧协议。
 
-除 `OPTIONS` 预检外，所有请求都要带 `Authorization: Bearer <令牌>`，`GET /health` 也不例外。令牌缺失或错误时，桥在读请求体之前返回 401。`Host` 只接受 `127.0.0.1` 或 `localhost`。CORS 不再回 `*`，而是按来源回显白名单并写 `Vary: Origin`，默认白名单为 `null`、`http://127.0.0.1:3890`、`http://localhost:3890`，`--allow-origin` 可重复追加。
+除 `OPTIONS` 预检外，所有请求都要带 `Authorization: Bearer <令牌>`，`GET /health` 也不例外。令牌缺失或错误时，桥在读请求体之前返回 401。`Host` 只接受 `127.0.0.1` 或 `localhost`。CORS 不再回 `*`，而是按来源回显白名单并写 `Vary: Origin`，默认白名单为 `null`、`file://`、`http://127.0.0.1:3890`、`http://localhost:3890`，`--allow-origin` 可重复追加。WPS 在 Windows 上的 CEF 以 `file://` 报告本地页面来源。
 
 接收 `path` 与 `out` 的端点只允许用户主目录、桥暂存目录（用户数据目录下的 `mathtype-rs-bridge`）和通过 `POST /document/register?path=` 登记的 docx。路径先规范化，越界或符号链接逃逸返回 403。WPS 加载项在每个文件级命令前登记当前文档。`/format-equations` 的 `preset` 只接受内置预设。请求体上限为 64 MiB。
 
