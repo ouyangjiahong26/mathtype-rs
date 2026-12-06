@@ -34,8 +34,8 @@ apps/wps-addin/install-linux.sh
 
 脚本完成四件事：
 
-1. 把 `ribbon.xml`、`main.js`、`images/`、`index.html` 写入 `~/.local/share/Kingsoft/wps/jsaddons/` 下的两个目录：`MathTypeRs_<版本>/` 与 `MathTypeRs_/`。前者是带版本号的目录，后者是 WPS 按加载项名解析的目录。`<版本>` 取仓库根 `Cargo.toml` 的 `[workspace.package] version`。
-2. 把版本号与发现文件目录写进两份 `main.js`，让加载项的“检查转换服务”弹窗能报出版本，并读到 `$XDG_DATA_HOME/mathtype-rs/bridge.json`（未设置 `XDG_DATA_HOME` 时为 `~/.local/share/mathtype-rs/bridge.json`）。
+1. 把 `ribbon.xml`、`main.js`、`images/`、`index.html` 写入 `~/.local/share/Kingsoft/wps/jsaddons/` 下的两个目录：`MathTypeRs_<版本>/` 与 `MathTypeRs_/`。前者是带版本号的目录，后者是 WPS 按加载项名解析的目录。`<版本>` 取仓库根 `Cargo.toml` 的 `[workspace.package] version`。`ribbon.xml` 是按系统语言从 `ribbon.zh-CN.xml` 与 `ribbon.en-US.xml` 里选定的一份：`LC_ALL`、`LC_MESSAGES`、`LANG` 中第一个设了非空值的，主语言是中文就选中文，否则选英文。
+2. 把版本号、发现文件目录与选定的语言写进两份 `main.js`，让加载项的“检查转换服务”弹窗能报出版本，并读到 `$XDG_DATA_HOME/mathtype-rs/bridge.json`（未设置 `XDG_DATA_HOME` 时为 `~/.local/share/mathtype-rs/bridge.json`）。
 3. 在 `publish.xml` 里增加本加载项的 `jspluginonline` 条目，指向 `http://127.0.0.1:3890/`。其它加载项的条目原样保留。清单已存在但无法解析时脚本停止，不覆盖。
 4. 写入并启用两个 systemd 用户单元，开机登录后自动运行，见下面“转换桥怎么起来”：
    - `mathtype-rs-bridge.service`：转换桥，用 `--serve 0` 让系统分配临时端口，再把实际端口与令牌写进发现文件。

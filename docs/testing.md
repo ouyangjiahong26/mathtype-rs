@@ -44,6 +44,8 @@ PYTHONPATH=apps/libreoffice-addin/extension/pythonpath python3 -m unittest disco
 
 纯逻辑测试（桥客户端、命令编排、MathML 归一化、打包）只要 python3 就能跑。UNO 测试（胶水、保真度、入口脚本）另需 `soffice`、`python3-uno`、`libreoffice-script-provider-python`，缺哪个就显式跳过哪一类。保真度测试还需要 `mathtype-rs` 二进制，测试会先用 cargo 构建它。CI 的 `test-addin-python` 作业通过共享 APT 缓存安装上述五个包并构建 `mathtype-rs` 后运行全部测试。在本地 CI 镜像等容器里以 root 运行时，两项 unopkg 注册测试借 `nobody` 执行，因为 `unopkg` 拒绝以 root 装进用户配置目录。
 
+界面文字的语言资源各有一条测试核对中文与英文两套逐条对应：编辑器与 Word 加载项在 `cargo test -p mathtype-rs` 与 `cargo test -p mathtype-word-addin` 的 `both_languages_carry_the_same_entries`，Word 加载项另用 `both_languages_carry_the_same_ribbon` 比较两份功能区文件，WPS 在 `node --test apps/wps-addin/main.test.js`，LibreOffice 在 `test_i18n.py`。`test_command_surface_parity.py` 按语言核对三个加载项的分组与命令名一致。
+
 ## Windows 发布签名
 
 `ci/release/package-windows.ps1` 在配置签名证书时对 `mathtype-rs.exe`、`mathtype-rs-word-addin.dll`、`mathtype-rs-ole-server.exe` 与安装包做 Authenticode 签名，签名后立即执行 `signtool verify /pa /all /v`。没有证书时按未签名出包，仓库变量 `SIGN_WINDOWS=required` 时才要求标签构建必须签名。证书密钥、时间戳服务与未签名回退见 `ci/README.md`。
