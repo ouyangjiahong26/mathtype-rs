@@ -4,6 +4,12 @@
 
 v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `GitLab !NNN` 都是极狐 GitLab 的 issue 与合并请求编号。
 
+## [Unreleased]
+
+### 文档
+
+- 14 个库 crate 补中英双语 README，`README.md` 为英文，`README_zh.md` 为中文，crates.io 与 docs.rs 展示英文版
+
 ## v1.3.0
 
 1.3.0 把发布产物从四个增加到九个，新增 macOS Apple Silicon 包，以及 Windows 与 Linux 的 ARM64 包。编辑器、命令行、Word、WPS 与 LibreOffice 三个加载项以及 Windows 安装向导按系统显示语言显示中文或英文，不提供手动切换。Windows 增加一行命令安装，LibreOffice 按选区格式化公式时不再漏掉条目名为 `Object 1` 的公式。Windows 与 macOS 产物仍未做代码签名，macOS 包不带 WPS 加载项。
