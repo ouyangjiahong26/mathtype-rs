@@ -3,6 +3,7 @@
 //! type; HTML, LaTeX text and PNG take the system uniform type identifiers, so browsers and
 //! office suites find the flavors they understand.
 
+use crate::i18n::{Text, t};
 use objc2_app_kit::NSPasteboard;
 use objc2_foundation::{NSData, NSString};
 
@@ -44,7 +45,7 @@ pub fn copy(payload: &Payload) -> Result<(), String> {
         payload.png.as_deref().map(|bytes| (PNG_TYPE, bytes)),
     ];
     if selected.iter().all(Option::is_none) {
-        return Err("没有选中的剪贴板格式".to_owned());
+        return Err(t!(Text::ClipNoFormat).to_owned());
     }
     let board = NSPasteboard::generalPasteboard();
     board.clearContents();
@@ -56,7 +57,7 @@ pub fn copy(payload: &Payload) -> Result<(), String> {
         }
     }
     if written == 0 {
-        return Err("写入剪贴板失败：NSPasteboard 拒收全部格式".to_owned());
+        return Err(t!(Text::ClipPasteboardWriteRefused).to_owned());
     }
     Ok(())
 }
@@ -76,7 +77,7 @@ pub fn preferences() -> Result<mt_mtef::Preferences, String> {
 pub(super) fn targets() -> Result<Vec<String>, String> {
     let types = NSPasteboard::generalPasteboard()
         .types()
-        .ok_or_else(|| "剪贴板不可用".to_owned())?;
+        .ok_or_else(|| t!(Text::ClipPasteboardUnavailable).to_owned())?;
     let mut names: Vec<String> = Vec::new();
     for uti in types.to_vec() {
         if let Some(name) = internal_name(&uti.to_string()) {
@@ -93,14 +94,14 @@ pub(super) fn read(target: &str) -> Result<Vec<u8>, String> {
     let board = NSPasteboard::generalPasteboard();
     let Some((_, candidates)) = FORMAT_TYPES.iter().find(|(name, _)| *name == target) else {
         // Negotiate and the preferences reader only ask for names the table covers.
-        return Err(format!("剪贴板 {target} 没有内容"));
+        return Err(t!(Text::ClipTargetEmpty, target = target));
     };
     for uti in candidates.iter() {
         if let Some(data) = board.dataForType(&NSString::from_str(uti)) {
             return Ok(data.to_vec());
         }
     }
-    Err(format!("剪贴板 {target} 没有内容"))
+    Err(t!(Text::ClipTargetEmpty, target = target))
 }
 
 /// The editor's format name a pasteboard UTI stands for, `None` for types we do not read.

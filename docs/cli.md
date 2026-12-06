@@ -4,6 +4,8 @@
 
 Windows 构建是图形子系统程序，直接启动不会新建控制台窗口。cmd 批处理会等待进程结束并给出退出码。PowerShell 只在图形子系统程序后面还有管道阶段时等待并设置 `$LASTEXITCODE`，直接运行或只做重定向都不等待。捕获输出时把命令放进管道，需要一并取标准错误时写 `2>&1`，例如 `mathtype-rs --to latex '\frac{a}{b}' 2>&1 | Out-String`。只需要退出码时读取 `(Start-Process -Wait -PassThru -FilePath mathtype-rs -ArgumentList '--to','latex','\frac{a}{b}').ExitCode`。交互式命令提示符里直接运行同样不等待。
 
+帮助与报错跟随系统显示语言，主语言是中文就用中文，否则用英文。语言取自环境变量 `LC_ALL`、`LC_MESSAGES`、`LANG` 中第一个设了非空值的，Windows 上三者都没设时取用户的界面语言。本文的输出示例取自中文系统。
+
 ## 单次转换
 
 给公式文本就做一次转换：

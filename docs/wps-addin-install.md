@@ -38,6 +38,8 @@ powershell -ExecutionPolicy Bypass -File apps\wps-addin\install.ps1
 - `publish.xml`：较新 WPS 版本读取的清单，条目与 `jsplugins.xml` 用同一种 `jsplugin` 元素，`enable` 为 `enable_dev`，`version` 与 `jsplugins.xml` 相同。
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 中的 `MathTypeRsBridge`：登录时启动转换桥，值形如 `"<安装目录>\mathtype-rs.exe" --serve 0`。`--serve 0` 让系统分配临时端口，每个用户各有一个桥。
 
+加载项的文字跟随 Windows 界面语言。脚本在 `ribbon.zh-CN.xml` 与 `ribbon.en-US.xml` 之间按界面语言选一份，装成 WPS 只认的 `ribbon.xml`，主语言是中文就选中文，否则选英文。选定的语言同时写进两份 `main.js`，加载项运行时不再切换。系统显示语言改变后要重新运行本脚本。
+
 `images\` 保存功能区按钮图标。WPS 的 `image` 属性只识别内置图标，自定义图标由 `main.js` 的 `GetImage` 返回相对加载项目录的路径。每个按钮一张 32×32 像素的 PNG，同一张图供 large 与 normal 两种按钮尺寸使用。
 
 `install.ps1` 接受 `-AddinName`、`-Version`、`-AddinType`、`-Binary` 四个参数，默认 `MathTypeRs`、工作区版本、`wps`、自动查找的可执行文件。`-Version` 不传时依次读取仓库根 `Cargo.toml` 的 `[workspace.package] version` 与发布包内 `apps\wps-addin\VERSION` 标记，两处都取不到就报错，不回退到内置版本。`-Binary` 不传时按上一节的顺序查找。前两个决定上面两个目录名，`-AddinType` 是清单里的宿主类型，装 WPS 文字加载项时不用改。清单文件已存在但解析失败时脚本会停止并提示，不会覆盖它，以免丢掉其它加载项的条目。

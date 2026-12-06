@@ -10,6 +10,7 @@ and a built bridge; elsewhere they skip with a reason.
 
 import unittest
 
+from mathtyper import i18n
 from uno_harness import Soffice, SofficeCase, skip_unless_uno, start_bridge
 
 AS_CHARACTER = "AS_CHARACTER"  # com.sun.star.text.TextContentAnchorType
@@ -388,7 +389,9 @@ class SelectionTests(SofficeCase):
             ExportWithoutEntries(self.ctx).selected_equations(self.doc)
 
         name = self.obj.getPropertyValue("StreamName")
-        self.assertEqual(str(raised.exception), "选区里的对象 %s 读不到，未写出文档。" % name)
+        self.assertEqual(
+            str(raised.exception), i18n.text("error.object_unreadable", name=name)
+        )
 
     def test_a_math_object_in_the_selection_is_passed_over_as_no_equation(self):
         # A LibreOffice Math formula is stored as a sub-package of the document, not as

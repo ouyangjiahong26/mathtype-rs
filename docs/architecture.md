@@ -113,6 +113,8 @@ sequenceDiagram
 
 Word 一侧是原生 COM Ribbon 加载项，只编译于 Windows。三个加载项共用一套 19 条的命令面（分组、措辞与顺序见 [ADR 0007](adr/0007-addin-command-surface.md)），入口形态随宿主：Word 与 WPS 是功能区标签页，LibreOffice 是工具条加菜单。公式界面只有 `apps/mathtype` 一份实现，加载项经桥拉起同一个可执行文件，不自己造界面。Word 的功能区另有“浏览”组，按公式、公式编号与章节断点列出正文条目并跳转，它是文档导航界面，不在共享命令面里，也只有 Word 提供。
 
+界面文字按语言资源提供，中文与英文各一套，逐条对应。编辑器与 Word 加载项各带一张中文表和一张英文表，选语言、查表与填占位符由 `apps/i18n` 负责。WPS 加载项的文案在 `main.js`，功能区在安装时按系统语言从两份文件里选一份。LibreOffice 扩展的文案在 `i18n.py`，功能区标题在 `Addons.xcu`。语言跟随系统显示语言，主语言是中文就用中文，否则用英文，不提供手动切换，见 [ADR 0020](adr/0020-ui-text-follows-the-system-language.md)。
+
 ## 对象里存了什么
 
 公式对象是一个 OLE 复合文件，作为部件挂在文档里。同一份公式在里面存两遍，一遍给别的公式工具读，一遍给编辑器读：
@@ -153,5 +155,6 @@ WPS 打开并保存文档后会把对象再包一层：外层复合文件只剩 
 | `apps/ole-server` | 嵌入对象服务器：宿主双击激活与保存写回 |
 | `apps/word-addin` | Word 加载项：在文档里插入与转换公式 |
 | `apps/wps-addin` | WPS 加载项：纯 JS 资源树，不是 Rust 包 |
+| `apps/i18n` | 界面文字的语言选择、查表与填占位符，编辑器与 Word 加载项共用，不对外发布 |
 
-`apps/word-addin` 与 `apps/ole-server` 只在 Windows 编译，Linux 工作区构建时它们是空 crate。
+`apps/word-addin` 与 `apps/ole-server` 只在 Windows 编译，Linux 工作区构建时它们是空 crate。`apps/i18n` 在两个平台都编译。

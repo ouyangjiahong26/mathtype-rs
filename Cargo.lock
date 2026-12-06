@@ -1143,6 +1143,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
+name = "mathtype-i18n"
+version = "1.2.0"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "mathtype-ole-server"
 version = "1.2.0"
 dependencies = [
@@ -1164,6 +1171,7 @@ dependencies = [
  "eframe",
  "egui",
  "getrandom 0.3.4",
+ "mathtype-i18n",
  "mt-batch",
  "mt-core",
  "mt-docx",
@@ -1190,6 +1198,7 @@ dependencies = [
 name = "mathtype-word-addin"
 version = "1.2.0"
 dependencies = [
+ "mathtype-i18n",
  "mt-batch",
  "mt-core",
  "mt-docx",

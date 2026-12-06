@@ -16,10 +16,17 @@
     from the VERSION marker shipped next to this script in a release package. Pass
     -Version to override both.
 
-    Each add-in directory contains ribbon.xml, main.js, images/ and js/main.js,
-    plus an index.html that loads js/main.js (WPS generates the same index.html
-    when it loads an add-in that has none). The images/ directory holds the
-    ribbon button icons that ribbon.xml asks for through getImage.
+    Each add-in directory contains ribbon.xml (the ribbon.<language>.xml resource
+    picked at install time, copied under the fixed name WPS loads), main.js,
+    images/ and js/main.js, plus an index.html that loads js/main.js (WPS
+    generates the same index.html when it loads an add-in that has none). The
+    images/ directory holds the ribbon button icons that ribbon.xml asks for
+    through getImage.
+
+    The language of the user-facing text is chosen once at install time from the
+    system UI language: a zh prefix (simplified and traditional alike) installs
+    the Chinese ribbon and messages, everything else the English ones. There is
+    no in-app switch.
 
     Existing entries for other add-ins are preserved; only the entry for this
     add-in is added or replaced. A manifest that exists but cannot be parsed is
@@ -58,6 +65,19 @@ $LinkName    = "${AddinName}_"
 $JsAddonsDir = Join-Path $env:APPDATA 'kingsoft\wps\jsaddons'
 
 if (-not (Test-Path -LiteralPath $ImagesDir)) { throw "missing add-in directory: $ImagesDir" }
+
+# The same language rule verify.ps1 applies: the system UI language decides between
+# the zh-CN and en-US resources. Get-UICulture answers the user interface language,
+# whose zh prefix covers every Chinese variant.
+function Get-AddinLanguage {
+    $name = ''
+    try { $name = (Get-UICulture).Name } catch { $name = '' }
+    if ($name -and $name.ToLower().StartsWith('zh')) { return 'zh-CN' }
+    return 'en-US'
+}
+$Language     = Get-AddinLanguage
+$RibbonSource = Join-Path $SourceDir ('ribbon.' + $Language + '.xml')
+if (-not (Test-Path -LiteralPath $RibbonSource)) { throw "missing ribbon resource: $RibbonSource" }
 
 # The logon entry starts this executable, so it has to be there before anything
 # is written. A release package puts it next to apps/, a checkout under
@@ -127,12 +147,24 @@ function Set-AddinDataDir([string]$Path, [string]$Value) {
     [IO.File]::WriteAllText($Path, $text.Replace($placeholder, "var BRIDGE_DATA_DIR = $literal;"), (New-Object System.Text.UTF8Encoding($false)))
 }
 
+# The installed copy cannot read the system language at run time, so the language
+# the messages and the ribbon were written for travels in the code as well.
+function Set-AddinLanguage([string]$Path, [string]$Value) {
+    $placeholder = "'__MATHTYPE_RS_LANGUAGE__'"
+    $text = [IO.File]::ReadAllText($Path)
+    if (-not $text.Contains($placeholder)) { throw "main.js has no language placeholder: $Path" }
+    [IO.File]::WriteAllText($Path, $text.Replace($placeholder, "'$Value'"), (New-Object System.Text.UTF8Encoding($false)))
+}
+
 # --- 1. copy the add-in files ------------------------------------------------
 foreach ($dirName in @($RealName, $LinkName)) {
     $dir = Join-Path $JsAddonsDir $dirName
     Remove-AnyDir $dir
     New-Item -ItemType Directory -Force -Path (Join-Path $dir 'js') | Out-Null
-    foreach ($f in @('ribbon.xml', 'main.js')) {
+    # WPS only loads the ribbon under the fixed name ribbon.xml, so the language
+    # resource chosen above is copied under that name.
+    Copy-Item -LiteralPath $RibbonSource -Destination (Join-Path $dir 'ribbon.xml') -Force
+    foreach ($f in @('main.js')) {
         $src = Join-Path $SourceDir $f
         if (-not (Test-Path -LiteralPath $src)) { throw "missing add-in file: $src" }
         Copy-Item -LiteralPath $src -Destination (Join-Path $dir $f) -Force
@@ -140,12 +172,14 @@ foreach ($dirName in @($RealName, $LinkName)) {
     # WPS's generated index.html loads js/main.js.
     Copy-Item -LiteralPath (Join-Path $SourceDir 'main.js') -Destination (Join-Path $dir 'js\main.js') -Force
     # Both copies are entry points (WPS loads main.js directly or index.html -> js/main.js),
-    # so both carry the version the check-service dialog reports and the platform
-    # whose start-up steps the unreachable dialog shows.
+    # so both carry the version the check-service dialog reports, the platform
+    # whose start-up steps the unreachable dialog shows, and the language the
+    # messages were written for.
     foreach ($copy in @((Join-Path $dir 'main.js'), (Join-Path $dir 'js\main.js'))) {
         Set-AddinVersion $copy $Version
         Set-AddinPlatform $copy 'windows'
         Set-AddinDataDir $copy $DataDir
+        Set-AddinLanguage $copy $Language
     }
     Copy-Item -LiteralPath $ImagesDir -Destination $dir -Recurse -Force
     [IO.File]::WriteAllText((Join-Path $dir 'index.html'), $IndexHtml)

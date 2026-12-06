@@ -11,6 +11,7 @@ name = "mathtype_word_addin"
 crate-type = ["cdylib"]
 
 [dependencies]
+mathtype-i18n = { path = "../i18n" }
 mt-core.workspace = true
 mt-docx.workspace = true
 mt-html.workspace = true

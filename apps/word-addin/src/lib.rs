@@ -22,6 +22,7 @@ mod dialog;
 mod format_choice;
 mod format_selection;
 mod hex;
+mod i18n;
 mod icons;
 mod ribbon;
 mod word;
@@ -48,6 +49,8 @@ use windows::core::{
 
 use com::{Object, Variant};
 use commands::{Command, Outcome};
+use i18n::{Text, t};
+use mathtype_i18n::{init, language};
 
 /// The class id the host finds in the registry; `install.ps1` writes the same value.
 pub const CLSID_ADDIN: GUID = GUID::from_u128(0x8f6c2b41_5a7d_4e93_b0c1_2d4e6f8a9b3c);
@@ -175,6 +178,8 @@ impl Addin {
         add_in_instance: Option<Object>,
         dispatch: IDispatch,
     ) -> HRESULT {
+        // Every message a command reports is worded in the system's language.
+        init();
         // SAFETY: the table is a process-wide object and the thread has COM initialised because the
         // host called us through it.
         let table: IGlobalInterfaceTable = match unsafe {
@@ -231,7 +236,7 @@ impl Addin {
     fn callback(&self, command: Command) -> String {
         let message = match self.run(command) {
             Ok(message) => message,
-            Err(reason) => format!("公式: {reason}"),
+            Err(reason) => t!(Text::StatusReason, reason = reason),
         };
         if let Some(application) = self.application() {
             // The status bar is the only place a ribbon button can report anything, and a failure
@@ -268,6 +273,13 @@ fn argument_object(parameters: *const DISPPARAMS, index: usize) -> Option<IDispa
 }
 
 impl Addin_Impl {
+    /// The ribbon markup in the language of the system. The host may ask for it before it
+    /// connects the add-in, so the language is selected here as well.
+    fn custom_ui(&self) -> &'static str {
+        init();
+        ribbon::custom_ui_in(language())
+    }
+
     /// The value a member id answers with.
     fn dispatch_invoke(&self, dispid: i32, parameters: *const DISPPARAMS) -> Result<Variant> {
         if dispid == ribbon::dispid::DEFAULT {
@@ -276,7 +288,7 @@ impl Addin_Impl {
             return Ok(Variant::dispatch(&self_dispatch(self)));
         }
         if dispid == ribbon::dispid::GET_CUSTOM_UI {
-            return Ok(Variant::bstr(ribbon::CUSTOM_UI));
+            return Ok(Variant::bstr(self.custom_ui()));
         }
         if let Some(command) = Command::from_dispid(dispid) {
             return Ok(Variant::bstr(&self.callback(command)));
@@ -354,7 +366,7 @@ impl Addin_Impl {
     /// Runs the browse entry or step a clicked menu item names, reporting in the status bar.
     fn browse_action(&self, parameters: *const DISPPARAMS) -> String {
         let Some(application) = self.application() else {
-            return "公式: the add-in is not connected to Word".to_string();
+            return t!(Text::NotConnected).to_string();
         };
         let outcome = argument_object(parameters, 0)
             .map(Object::from_dispatch)
@@ -362,7 +374,7 @@ impl Addin_Impl {
             .and_then(|control| browse_word::act(&application, &control));
         let message = match outcome {
             Ok(message) => message,
-            Err(reason) => format!("公式: {reason}"),
+            Err(reason) => t!(Text::StatusReason, reason = reason),
         };
         let _ = application.put_string("StatusBar", &message);
         message
@@ -410,7 +422,7 @@ impl IRibbonExtensibility_Impl for Addin_Impl {
             return E_POINTER;
         }
         // SAFETY: the host offers a slot for the markup, and it takes over the string.
-        unsafe { ribbon_xml.write(BSTR::from(ribbon::CUSTOM_UI)) };
+        unsafe { ribbon_xml.write(BSTR::from(self.custom_ui())) };
         S_OK
     }
 }

@@ -10,9 +10,15 @@ manual step.
 
 import unittest
 
-from mathtyper import dialogs
+from mathtyper import dialogs, i18n
 from mathtyper.commands import NumberedEquation
 from uno_harness import SofficeCase, skip_unless_uno
+
+
+def setUpModule():
+    # The dialog text is asserted in Chinese; pin the language so the results
+    # do not follow the machine's locale.
+    i18n.select("zh-CN")
 
 
 class SettingsResultTests(unittest.TestCase):

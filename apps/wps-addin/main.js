@@ -29,23 +29,409 @@ var BRIDGE_COMMAND = 'mathtype-rs --serve 0';
 // the two-platform explanation below.
 var BRIDGE_PLATFORM = '__MATHTYPE_RS_BRIDGE_PLATFORM__';
 
-// Where the bridge comes from on each platform, and how to check that entry.
-// The unreachable message needs a next step, not just the manual command.
-var BRIDGE_START_HINTS = {
-  windows: '自启动项：HKCU 的 Run 键 MathTypeRsBridge，登录时启动转换桥。\n' +
-    '查询：Get-ItemProperty \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\' MathTypeRsBridge\n' +
-    '手工排查：' + BRIDGE_COMMAND,
-  linux: '自启动项：systemd 用户单元 mathtype-rs-bridge.service，登录时启动转换桥。\n' +
-    '查询：systemctl --user status mathtype-rs-bridge\n' +
-    '手工排查：' + BRIDGE_COMMAND
+// The language of the user-facing text, chosen at install time from the system
+// language and stamped by the install scripts. A copy WPS loads straight from the
+// source tree keeps the placeholder and follows the host's UI language instead.
+var ADDIN_LANGUAGE = '__MATHTYPE_RS_LANGUAGE__';
+
+// The text the add-in shows the user, per language. Keys are dot-separated ids;
+// values carry {name} placeholders that t() fills in. The ribbon labels live in
+// ribbon.zh-CN.xml and ribbon.en-US.xml under the same group.* and cmd.* names.
+var MESSAGES = {
+  'zh-CN': {
+    // Ribbon groups and command names, shared with ribbon.zh-CN.xml.
+    'group.insert': '插入公式',
+    'group.numbering': '编号',
+    'group.edit': '编辑与转换',
+    'group.document': '文档',
+    'group.service': '服务',
+    'cmd.insert_inline': '内联公式',
+    'cmd.insert_display': '行间公式',
+    'cmd.insert_numbered_right': '右编号公式',
+    'cmd.insert_numbered_left': '左编号公式',
+    'cmd.insert_chapter_break': '下一章',
+    'cmd.insert_section_break': '下一节',
+    'cmd.modify_break': '修改章节断点…',
+    'cmd.cross_reference': '交叉引用',
+    'cmd.number_equations': '公式编号设置',
+    'cmd.edit_equation': '编辑公式',
+    'cmd.copy_equation': '复制公式',
+    'cmd.latex_to_equation': '转为公式',
+    'cmd.equation_to_latex': '转为 LaTeX',
+    'cmd.toggle_tex': '智能切换',
+    'cmd.export_png': '导出 PNG',
+    'cmd.format_equations': '格式化公式…',
+    'cmd.batch_convert': '批量转换…',
+    'cmd.export_html': '导出网页',
+    'cmd.check_bridge': '检查转换服务',
+
+    // Action phrases embedded in the sentences below.
+    'act.insert_break': '插入编号复位段',
+    'act.modify_break': '修改章节断点',
+    'act.insert_crossref': '插入交叉引用',
+    'act.convert': '转换公式',
+    'act.number': '公式编号设置',
+    'act.format': '格式化公式',
+    'act.batch_convert': '批量转换',
+    'act.export_html': '导出网页',
+
+    // Why a command refuses to run while the host is busy.
+    'busy.insert': '公式正在编辑器中编辑，请保存或取消后再插入。',
+    'busy.insert_break': '公式正在编辑器中编辑，请保存或取消后再插入复位段。',
+    'busy.modify_break': '公式正在编辑器中编辑，请保存或取消后再修改断点。',
+    'busy.cross_reference': '公式正在编辑器中编辑，请保存或取消后再插入交叉引用。',
+    'busy.insert_running_edit': '插入公式或编号复位正在进行，请完成后再编辑公式。',
+    'busy.convert': '公式正在编辑器中编辑，请保存或取消后再转换公式。',
+    'busy.toggle': '公式正在编辑器中编辑，请保存或取消后再切换公式。',
+    'busy.export_png': '公式正在编辑器中编辑，请保存或取消后再导出 PNG。',
+    'busy.number_equations': '公式正在编辑器中编辑，请保存或取消后再设置公式编号。',
+    'busy.format_equations': '公式正在编辑器中编辑，请保存或取消后再格式化公式。',
+    'busy.batch_convert': '公式正在编辑器中编辑，请保存或取消后再批量转换。',
+    'busy.export_html': '公式正在编辑器中编辑，请保存或取消后再导出网页。',
+
+    // Save-first prompts.
+    'msg.save_before_action': '文档有未保存的修改（兼容模式打开也会这样标记）。\n{action}前请先保存文档（Ctrl+S）。\n如果保存后仍被标记为未保存，请另存为 Word 文档（.docx）后重试。',
+    'msg.save_before_insert_break': '请先保存文档，再插入编号复位段。',
+    'msg.save_before_modify_break': '请先保存文档，再修改章节断点。',
+    'msg.save_before_edit_equation': '请先保存文档，再编辑公式对象。',
+    'msg.save_before_copy_equation': '请先保存文档，再复制公式。',
+    'msg.save_before_convert': '请先保存文档，再转换公式。',
+    'msg.save_before_crossref': '请先保存文档，再执行“交叉引用”。',
+    'msg.save_before_export_png': '请先保存文档，再执行“导出 PNG”。',
+    'msg.save_before_number': '请先保存文档，再执行“公式编号设置”。',
+    'msg.save_before_format': '请先保存文档，再执行“格式化公式”。',
+    'msg.save_before_batch': '请先保存文档，再执行“批量转换”。',
+    'msg.save_before_export_html': '请先保存文档，再执行“导出网页”。',
+
+    // Prompts and their validation.
+    'dialog.modify_break.operation': '修改什么：chapter（章号）/ section（节号）/ delete（删除断点）',
+    'dialog.modify_break.invalid': '请输入 chapter（章号）、section（节号）或 delete（删除断点）。',
+    'dialog.modify_break.chapter_value': '新的章号（1 起的整数）',
+    'dialog.modify_break.section_value': '新的节号（1 起的整数）',
+    'error.modify_break_value': '新值必须是 1 起的整数。',
+    'dialog.crossref.target': '引用第几个编号公式？（数字，或 latest 表示最近一个）',
+    'dialog.numbering.style': '编号格式：plain（纯序号）/ chapter（章.序号）/ section（章.节.序号）/ paragraph（按标题重排）',
+    'dialog.format.scope': '范围：selection（选中的公式）/ document（全文档）',
+    'dialog.format.source': '基准：preset（样式预设）/ clipboard（剪贴板里的公式）/ new-equation（新公式偏好）',
+    'dialog.format.preset': '样式预设：default / classic / compact / large-print',
+    'dialog.batch.format': '目标格式：latex / mathml / omath / png',
+
+    // Bridge and command failures.
+    'error.bridge_unreachable': '无法连接本地转换服务 {base}。',
+    'error.detail': '详细信息：{detail}',
+    'hint.bridge_start.windows': '自启动项：HKCU 的 Run 键 MathTypeRsBridge，登录时启动转换桥。\n查询：Get-ItemProperty \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\' MathTypeRsBridge\n手工排查：{command}',
+    'hint.bridge_start.linux': '自启动项：systemd 用户单元 mathtype-rs-bridge.service，登录时启动转换桥。\n查询：systemctl --user status mathtype-rs-bridge\n手工排查：{command}',
+    'hint.bridge_start.unknown': '自启动项：Windows 上是 HKCU 的 Run 键 MathTypeRsBridge，Linux 上是 systemd 用户单元 mathtype-rs-bridge.service。\n手工排查：{command}',
+    'error.network': '网络错误',
+    'error.bridge_failure': '转换服务返回错误。',
+    'error.bridge_server': '转换服务返回服务器错误',
+    'error.bridge_rejected': '转换服务拒绝了请求',
+    'error.http_detail': '（HTTP {status}）。',
+    'error.bridge_message': '转换服务返回错误：{message}',
+    'error.editor_unparseable': '编辑器返回了无法解析的结果：{message}',
+    'error.document_switched_insert': '文档已切换，公式未插入。请回到原文档后重试。',
+    'error.locate_previous_equation': '无法定位上一次插入的公式：{message}',
+    'error.write_temp_snippet': '无法写入临时片段：{message}',
+    'error.insert_equation': '无法插入公式：{message}',
+    'error.read_document': '读取文档失败：{message}',
+    'error.convert_unparseable': '转换服务返回了无法解析的结果：{message}',
+    'error.close_failed_insert_break': '无法关闭文档，编号复位段未插入。请关闭文档后重试。',
+    'error.close_failed_modify_break': '无法关闭文档，章节断点未修改。请关闭文档后重试。',
+    'error.close_failed_crossref': '无法关闭文档，交叉引用未插入。请关闭文档后重试。',
+    'error.no_numbered_equation': '文档里没有可用于交叉引用的编号公式。',
+    'error.crossref_unparseable': '交叉引用返回了无法解析的结果：{message}',
+    'error.crossref_unexpected': '交叉引用返回了意外的结果形态。',
+    'error.write_back_document': '写回文档失败：{message}',
+    'error.copy_create_failed': '无法创建文档副本，公式未进入编辑：{path}',
+    'error.edit_not_started': '公式未进入编辑：{message}\n副本保留在：{path}',
+    'error.close_failed_write_back': '无法关闭文档，编辑结果未写回。副本保留在：{path}',
+    'error.switched_write_back': '文档已切换，编辑结果未写回。副本保留在：{path}',
+    'error.write_back_kept_open': '编辑结果未写回，文档保持打开。副本保留在：{path}',
+    'error.write_back_failed': '编辑结果无法写回：{path}\n副本保留在：{copy}',
+    'error.read_edited_copy': '无法读取编辑后的副本，原文档未改动。副本保留在：{path}',
+    'error.last_save_not_written': '编辑器最后一次保存未能写回，副本保留在：{path}\n\n{message}',
+    'error.number_unparseable': '编号返回了无法解析的结果：{message}',
+    'error.number_unexpected': '编号返回了意外的结果形态。',
+    'error.write_numbered_failed': '写入编号后的文档失败：{message}\n路径：{path}',
+    'error.format_unparseable': '格式化公式返回了无法解析的结果：{message}',
+    'error.write_formatted_failed': '写入格式化后的文档失败：{message}\n路径：{path}',
+    'error.no_format_total_zero': '没有找到可格式化的公式对象{skipped}，未写出文档。',
+    'error.no_format_all_failed': '没有可写出的公式对象，全部 {total} 个失败。',
+    'error.batch_unparseable': '批量转换返回了无法解析的结果：{message}',
+    'error.batch_unexpected': '批量转换返回了意外的结果形态。',
+    'error.write_converted_failed': '写入转换后的文档失败：{message}\n路径：{path}',
+    'error.write_png_failed': '写入 PNG 失败：{message}\n路径：{path}',
+    'error.write_html_failed': '写入网页失败：{message}\n路径：{path}',
+    'error.replace_text_failed': '替换文本失败：{message}',
+    'error.paste_failed': '粘贴公式失败：{message}',
+
+    // Results, notes and selection complaints.
+    'msg.not_installed': '未安装',
+    'msg.insertion_failed': '公式未插入。\n{message}',
+    'msg.abandoned_no_temp': '\n\n编辑器结果也无法保存到临时文件，请重新插入。',
+    'msg.abandoned_saved_to': '\n\n编辑器结果已保存到：{path}',
+    'msg.docx_only_insert': '进程内插入只支持 Word 文档（.docx）。请把文档另存为 .docx 后再插入。',
+    'msg.no_caret': '无法定位插入点，请将光标放在正文段落中再试。',
+    'msg.health_ok': '转换服务正常（{base}）：{body}\n加载项版本：{version}',
+    'msg.closed_document': '文档处于关闭状态，请手动打开：{path}\n（不要用 WPS“保存/另存”，那会重写整个文档并破坏 MathType 格式）',
+    'msg.editing_equation': '正在编辑第 {index} 个公式',
+    'msg.failure_copy_kept': '{message}\n\n副本保留在：{path}',
+    'msg.equation_updated': '公式已更新。',
+    'msg.writes_go_to_copy': '\n后续保存会写入副本：{copy}',
+    'msg.pending_saves_at_end': '会话结束时仍有未写回的保存，副本保留在：{path}',
+    'msg.select_object_copy': '请先点击选中一个 MathType 公式对象，再点“复制公式”。',
+    'msg.select_object_edit': '请先点击选中一个 MathType 公式对象，再点“编辑公式”。',
+    'msg.select_equation_or_latex': '请先选中一个公式对象或 LaTeX 文本，再执行“{command}”。',
+    'msg.select_latex_only': '请先选中 LaTeX 文本，再执行“{command}”。',
+    'msg.selection_is_equation': '选区已经是公式，不需要转换。',
+    'msg.exported': '已导出：{path}',
+    'msg.numbered_done': '已为 {count} 个公式编号（{style} 格式）。\n已另存为：{path}\n编号是 Word 域：在宿主里全选后按 F9 更新域即可重排。',
+    'term.next_chapter': '下一章',
+    'term.next_section': '下一节',
+    'msg.break_inserted': '{kind}复位段已插入{ordinal}。',
+    'msg.at_ordinal': '（第 {index} 个）',
+    'msg.break_deleted': '章节断点已删除{ordinal}，更新域后编号重排。',
+    'msg.break_changed_chapter': '断点已改为章号 {value}{ordinal}，更新域后编号重排。',
+    'msg.break_changed_section': '断点已改为节号 {value}{ordinal}，更新域后编号重排。',
+    'msg.crossref_inserted': '交叉引用已插入{name}。',
+    'msg.name_paren': '（{name}）',
+    'msg.no_equations_in_selection': '选区里没有公式对象。请先选中公式，或改用全文档。',
+    'msg.skipped_paren': '（跳过 {count} 个没有公式流的对象）',
+    'msg.skipped_note': '，跳过 {count} 个没有公式流的对象',
+    'msg.format_scope_selection': '选中的 {count} 个公式',
+    'msg.format_scope_document': '全文档',
+    'msg.format_source_preset': '样式预设',
+    'msg.format_source_clipboard': '剪贴板公式',
+    'msg.format_source_new_equation': '新公式偏好',
+    'msg.format_done': '格式化公式完成（{scope}，基准：{source}）：共 {total} 个，成功 {succeeded}，失败 {failed}{skipped}。\n已另存为：{path}{failures}{reopen}\n原文档未被修改。',
+    'msg.copy_opened': '\n副本已在新窗口打开。',
+    'msg.copy_open_failed': '\n无法自动打开副本，请手动打开：{path}',
+    'msg.batch_done': '批量转换完成：共 {total} 个，成功 {succeeded}，失败 {failed}。\n已另存为：{path}{failures}{more}\n注意：整篇文档级转换。原文档未被修改。',
+    'msg.batch_more_failures': '\n  …（其余见转换服务日志）',
+
+    // Confirmations.
+    'confirm.replace_edits': '文档里有编辑公式期间产生的修改，或会话开始前就没保存的修改。\n写回编辑结果会丢弃它们并重新打开，继续吗？',
+    'confirm.unsaved_edit_start': 'WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n编辑公式会在写回时改用磁盘上的版本并重新打开，未保存的修改会丢弃。继续吗？',
+    'confirm.disk_version': 'WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n{action}将以磁盘上的版本为准，未保存的修改不会出现在结果里。继续吗？'
+  },
+  'en-US': {
+    // Ribbon groups and command names, shared with ribbon.en-US.xml.
+    'group.insert': 'Insert Equation',
+    'group.numbering': 'Numbering',
+    'group.edit': 'Edit and Convert',
+    'group.document': 'Document',
+    'group.service': 'Service',
+    'cmd.insert_inline': 'Inline Equation',
+    'cmd.insert_display': 'Display Equation',
+    'cmd.insert_numbered_right': 'Right-numbered Equation',
+    'cmd.insert_numbered_left': 'Left-numbered Equation',
+    'cmd.insert_chapter_break': 'Next Chapter',
+    'cmd.insert_section_break': 'Next Section',
+    'cmd.modify_break': 'Modify Chapter/Section Break…',
+    'cmd.cross_reference': 'Cross-reference',
+    'cmd.number_equations': 'Equation Numbering Settings',
+    'cmd.edit_equation': 'Edit Equation',
+    'cmd.copy_equation': 'Copy Equation',
+    'cmd.latex_to_equation': 'Convert to Equation',
+    'cmd.equation_to_latex': 'Convert to LaTeX',
+    'cmd.toggle_tex': 'Toggle TeX',
+    'cmd.export_png': 'Export PNG',
+    'cmd.format_equations': 'Format Equations…',
+    'cmd.batch_convert': 'Batch Convert…',
+    'cmd.export_html': 'Export Web Page',
+    'cmd.check_bridge': 'Check Conversion Service',
+
+    // Action phrases embedded in the sentences below.
+    'act.insert_break': 'inserting a numbering reset paragraph',
+    'act.modify_break': 'modifying the chapter/section break',
+    'act.insert_crossref': 'inserting a cross-reference',
+    'act.convert': 'Converting the equations',
+    'act.number': 'Numbering the equations',
+    'act.format': 'Formatting the equations',
+    'act.batch_convert': 'Running the batch conversion',
+    'act.export_html': 'Exporting the web page',
+
+    // Why a command refuses to run while the host is busy.
+    'busy.insert': 'An equation is being edited in the editor. Save or cancel it before inserting.',
+    'busy.insert_break': 'An equation is being edited in the editor. Save or cancel it before inserting a numbering reset paragraph.',
+    'busy.modify_break': 'An equation is being edited in the editor. Save or cancel it before modifying the break.',
+    'busy.cross_reference': 'An equation is being edited in the editor. Save or cancel it before inserting a cross-reference.',
+    'busy.insert_running_edit': 'An insert or a numbering reset is running. Finish it before editing the equation.',
+    'busy.convert': 'An equation is being edited in the editor. Save or cancel it before converting the equation.',
+    'busy.toggle': 'An equation is being edited in the editor. Save or cancel it before toggling.',
+    'busy.export_png': 'An equation is being edited in the editor. Save or cancel it before exporting the PNG.',
+    'busy.number_equations': 'An equation is being edited in the editor. Save or cancel it before setting the equation numbering.',
+    'busy.format_equations': 'An equation is being edited in the editor. Save or cancel it before formatting the equations.',
+    'busy.batch_convert': 'An equation is being edited in the editor. Save or cancel it before running the batch conversion.',
+    'busy.export_html': 'An equation is being edited in the editor. Save or cancel it before exporting the web page.',
+
+    // Save-first prompts.
+    'msg.save_before_action': 'The document has unsaved changes (a document opened in compatibility mode is marked this way too).\nSave the document (Ctrl+S) before {action}.\nIf it is still marked unsaved after saving, save a copy as a Word document (.docx) and try again.',
+    'msg.save_before_insert_break': 'Save the document before inserting a numbering reset paragraph.',
+    'msg.save_before_modify_break': 'Save the document before modifying the chapter/section break.',
+    'msg.save_before_edit_equation': 'Save the document before editing an equation object.',
+    'msg.save_before_copy_equation': 'Save the document before copying the equation.',
+    'msg.save_before_convert': 'Save the document before converting an equation.',
+    'msg.save_before_crossref': 'Save the document before running Cross-reference.',
+    'msg.save_before_export_png': 'Save the document before running Export PNG.',
+    'msg.save_before_number': 'Save the document before running Equation Numbering Settings.',
+    'msg.save_before_format': 'Save the document before running Format Equations.',
+    'msg.save_before_batch': 'Save the document before running Batch Convert.',
+    'msg.save_before_export_html': 'Save the document before running Export Web Page.',
+
+    // Prompts and their validation.
+    'dialog.modify_break.operation': 'What to change: chapter (the chapter number) / section (the section number) / delete (remove the break)',
+    'dialog.modify_break.invalid': 'Enter chapter (the chapter number), section (the section number) or delete (remove the break).',
+    'dialog.modify_break.chapter_value': 'New chapter number (an integer from 1 up)',
+    'dialog.modify_break.section_value': 'New section number (an integer from 1 up)',
+    'error.modify_break_value': 'The new value must be an integer from 1 up.',
+    'dialog.crossref.target': 'Which numbered equation to reference? (a number, or latest for the most recent one)',
+    'dialog.numbering.style': 'Numbering format: plain (sequence only) / chapter (chapter.sequence) / section (chapter.section.sequence) / paragraph (renumber by heading)',
+    'dialog.format.scope': 'Scope: selection (the selected equations) / document (the whole document)',
+    'dialog.format.source': 'Baseline: preset (a style preset) / clipboard (the equation on the clipboard) / new-equation (the new-equation preferences of the editor)',
+    'dialog.format.preset': 'Style preset: default / classic / compact / large-print',
+    'dialog.batch.format': 'Target format: latex / mathml / omath / png',
+
+    // Bridge and command failures.
+    'error.bridge_unreachable': 'Cannot reach the local conversion service at {base}.',
+    'error.detail': 'Details: {detail}',
+    'hint.bridge_start.windows': 'Autostart: the HKCU Run key MathTypeRsBridge starts the bridge at sign-in.\nCheck: Get-ItemProperty \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\' MathTypeRsBridge\nManual check: {command}',
+    'hint.bridge_start.linux': 'Autostart: the systemd user unit mathtype-rs-bridge.service starts the bridge at sign-in.\nCheck: systemctl --user status mathtype-rs-bridge\nManual check: {command}',
+    'hint.bridge_start.unknown': 'Autostart: on Windows the HKCU Run key MathTypeRsBridge, on Linux the systemd user unit mathtype-rs-bridge.service.\nManual check: {command}',
+    'error.network': 'Network error',
+    'error.bridge_failure': 'The conversion service returned an error.',
+    'error.bridge_server': 'The conversion service returned a server error',
+    'error.bridge_rejected': 'The conversion service rejected the request',
+    'error.http_detail': ' (HTTP {status}).',
+    'error.bridge_message': 'The conversion service returned an error: {message}',
+    'error.editor_unparseable': 'The editor returned a result that cannot be parsed: {message}',
+    'error.document_switched_insert': 'The document has switched; the equation was not inserted. Return to the original document and try again.',
+    'error.locate_previous_equation': 'Cannot locate the equation inserted last: {message}',
+    'error.write_temp_snippet': 'Cannot write the temporary snippet: {message}',
+    'error.insert_equation': 'Cannot insert the equation: {message}',
+    'error.read_document': 'Cannot read the document: {message}',
+    'error.convert_unparseable': 'The conversion service returned a result that cannot be parsed: {message}',
+    'error.close_failed_insert_break': 'Cannot close the document; the numbering reset paragraph was not inserted. Close the document and try again.',
+    'error.close_failed_modify_break': 'Cannot close the document; the chapter/section break was not changed. Close the document and try again.',
+    'error.close_failed_crossref': 'Cannot close the document; the cross-reference was not inserted. Close the document and try again.',
+    'error.no_numbered_equation': 'The document has no numbered equation to cross-reference.',
+    'error.crossref_unparseable': 'The cross-reference returned a result that cannot be parsed: {message}',
+    'error.crossref_unexpected': 'The cross-reference returned an unexpected result shape.',
+    'error.write_back_document': 'Cannot write the document back: {message}',
+    'error.copy_create_failed': 'Cannot create the copy of the document; the equation was not opened for editing: {path}',
+    'error.edit_not_started': 'The equation was not opened for editing: {message}\nThe copy is kept at: {path}',
+    'error.close_failed_write_back': 'Cannot close the document; the edited result was not written back. The copy is kept at: {path}',
+    'error.switched_write_back': 'The document has switched; the edited result was not written back. The copy is kept at: {path}',
+    'error.write_back_kept_open': 'The edited result was not written back; the document stays open. The copy is kept at: {path}',
+    'error.write_back_failed': 'The edited result cannot be written back to {path}.\nThe copy is kept at: {copy}',
+    'error.read_edited_copy': 'The edited copy cannot be read; the original document is unchanged. The copy is kept at: {path}',
+    'error.last_save_not_written': 'The last save of the editor could not be written back. The copy is kept at: {path}\n\n{message}',
+    'error.number_unparseable': 'The numbering command returned a result that cannot be parsed: {message}',
+    'error.number_unexpected': 'The numbering command returned an unexpected result shape.',
+    'error.write_numbered_failed': 'Cannot write the numbered document: {message}\nPath: {path}',
+    'error.format_unparseable': 'The formatting command returned a result that cannot be parsed: {message}',
+    'error.write_formatted_failed': 'Cannot write the formatted document: {message}\nPath: {path}',
+    'error.no_format_total_zero': 'No formattable equation objects were found{skipped}; nothing was written.',
+    'error.no_format_all_failed': 'No equation objects to write out; all {total} failed.',
+    'error.batch_unparseable': 'The batch conversion returned a result that cannot be parsed: {message}',
+    'error.batch_unexpected': 'The batch conversion returned an unexpected result shape.',
+    'error.write_converted_failed': 'Cannot write the converted document: {message}\nPath: {path}',
+    'error.write_png_failed': 'Cannot write the PNG: {message}\nPath: {path}',
+    'error.write_html_failed': 'Cannot write the web page: {message}\nPath: {path}',
+    'error.replace_text_failed': 'Cannot replace the text: {message}',
+    'error.paste_failed': 'Cannot paste the equation: {message}',
+
+    // Results, notes and selection complaints.
+    'msg.not_installed': 'not installed',
+    'msg.insertion_failed': 'The equation was not inserted.\n{message}',
+    'msg.abandoned_no_temp': '\n\nThe editor result could not be saved to a temporary file either. Insert it again.',
+    'msg.abandoned_saved_to': '\n\nThe editor result was saved to: {path}',
+    'msg.docx_only_insert': 'In-process insertion supports Word documents (.docx) only. Save a copy as .docx before inserting.',
+    'msg.no_caret': 'The insertion point cannot be located. Put the cursor in a body paragraph and try again.',
+    'msg.health_ok': 'The conversion service is healthy ({base}): {body}\nAdd-in version: {version}',
+    'msg.closed_document': 'The document is closed. Open it manually: {path}\n(Do not use WPS Save or Save As: that rewrites the whole document and damages the MathType format.)',
+    'msg.editing_equation': 'Editing equation {index}',
+    'msg.failure_copy_kept': '{message}\n\nThe copy is kept at: {path}',
+    'msg.equation_updated': 'The equation was updated.',
+    'msg.writes_go_to_copy': '\nFurther saves are written to the copy: {copy}',
+    'msg.pending_saves_at_end': 'Saves were still unwritten when the session ended. The copy is kept at: {path}',
+    'msg.select_object_copy': 'Click a MathType equation object to select it first, then click "Copy Equation".',
+    'msg.select_object_edit': 'Click a MathType equation object to select it first, then click "Edit Equation".',
+    'msg.select_equation_or_latex': 'Select an equation object or LaTeX text first, then run {command}.',
+    'msg.select_latex_only': 'Select LaTeX text first, then run {command}.',
+    'msg.selection_is_equation': 'The selection already holds an equation; there is nothing to convert.',
+    'msg.exported': 'Exported: {path}',
+    'msg.numbered_done': 'Numbered {count} equations ({style} format).\nSaved as: {path}\nThe numbers are Word fields: select the whole document in the host and press F9 to update the fields and renumber.',
+    'term.next_chapter': 'next chapter',
+    'term.next_section': 'next section',
+    'msg.break_inserted': 'The {kind} reset paragraph was inserted{ordinal}.',
+    'msg.at_ordinal': ' (break {index})',
+    'msg.break_deleted': 'The chapter/section break was deleted{ordinal}. Update the fields to renumber the equations.',
+    'msg.break_changed_chapter': 'The break now sets the chapter number to {value}{ordinal}. Update the fields to renumber the equations.',
+    'msg.break_changed_section': 'The break now sets the section number to {value}{ordinal}. Update the fields to renumber the equations.',
+    'msg.crossref_inserted': 'The cross-reference was inserted{name}.',
+    'msg.name_paren': ' ({name})',
+    'msg.no_equations_in_selection': 'No equation objects in the selection. Select equations first, or use the whole document.',
+    'msg.skipped_paren': ' (skipping {count} objects without an equation stream)',
+    'msg.skipped_note': ', skipping {count} objects without an equation stream',
+    'msg.format_scope_selection': 'the {count} selected equations',
+    'msg.format_scope_document': 'the whole document',
+    'msg.format_source_preset': 'style preset',
+    'msg.format_source_clipboard': 'the clipboard equation',
+    'msg.format_source_new_equation': 'new-equation preferences',
+    'msg.format_done': 'Equations formatted ({scope}, baseline: {source}): {total} in total, {succeeded} succeeded, {failed} failed{skipped}.\nSaved as: {path}{failures}{reopen}\nThe original document was not modified.',
+    'msg.copy_opened': '\nThe copy was opened in a new window.',
+    'msg.copy_open_failed': '\nThe copy could not be opened automatically; open it manually: {path}',
+    'msg.batch_done': 'Batch conversion finished: {total} in total, {succeeded} succeeded, {failed} failed.\nSaved as: {path}{failures}{more}\nNote: this converts the whole document. The original document was not modified.',
+    'msg.batch_more_failures': '\n  ... (the remaining failures are in the conversion service log)',
+
+    // Confirmations.
+    'confirm.replace_edits': 'The document holds changes made while the equation was being edited, or changes that were already unsaved when the session started.\nWriting the edited result back discards them and reopens the document. Continue?',
+    'confirm.unsaved_edit_start': 'WPS reports unsaved changes in the document (a document opened in compatibility mode is marked this way too).\nEditing the equation uses the version on disk at the write-back and reopens the document; unsaved changes are discarded. Continue?',
+    'confirm.disk_version': 'WPS reports unsaved changes in the document (a document opened in compatibility mode is marked this way too).\n{action} works on the version on disk; unsaved changes will not appear in the result. Continue?'
+  }
 };
 
-var BRIDGE_START_HINT_FALLBACK =
-  '自启动项：Windows 上是 HKCU 的 Run 键 MathTypeRsBridge，Linux 上是 systemd 用户单元 mathtype-rs-bridge.service。\n' +
-  '手工排查：' + BRIDGE_COMMAND;
+// The language code the texts are looked up in. The stamped placeholder wins;
+// otherwise the host's UI language decides, zh prefixes (all variants) reading
+// the Chinese entries. Contexts without a navigator (Node test runs) get English.
+function addinLanguage() {
+  if (ADDIN_LANGUAGE.indexOf('__MATHTYPE_RS_') !== 0) return ADDIN_LANGUAGE;
+  try {
+    if (typeof navigator !== 'undefined' && navigator && navigator.language) {
+      if (String(navigator.language).toLowerCase().indexOf('zh') === 0) return 'zh-CN';
+      return 'en-US';
+    }
+  } catch (e) { /* fall through to English */ }
+  return 'en-US';
+}
+
+// Look up one text in the current language and fill its {name} placeholders from
+// params. A missing entry falls back to English, then to the key itself, so a
+// gap shows up as the key instead of silently empty text.
+function t(id, params) {
+  var dictionary = MESSAGES[addinLanguage()] || MESSAGES['en-US'];
+  var text = dictionary[id];
+  if (text === undefined) text = MESSAGES['en-US'][id];
+  if (text === undefined) return id;
+  return text.replace(/\{([a-z_]+)\}/g, function (whole, name) {
+    return params && Object.prototype.hasOwnProperty.call(params, name)
+      ? String(params[name])
+      : whole;
+  });
+}
+
+// Where the bridge comes from on each platform, and how to check that entry.
+// The unreachable message needs a next step, not just the manual command; the
+// texts live in the language resources.
+var BRIDGE_START_HINT_KEYS = {
+  windows: 'hint.bridge_start.windows',
+  linux: 'hint.bridge_start.linux'
+};
 
 function bridgeStartHint() {
-  return BRIDGE_START_HINTS[BRIDGE_PLATFORM] || BRIDGE_START_HINT_FALLBACK;
+  var key = BRIDGE_START_HINT_KEYS[BRIDGE_PLATFORM] || 'hint.bridge_start.unknown';
+  return t(key, { command: BRIDGE_COMMAND });
 }
 
 // The add-in version. install.ps1 replaces the placeholder with the resolved
@@ -54,7 +440,7 @@ function bridgeStartHint() {
 var ADDIN_VERSION = '__MATHTYPE_RS_VERSION__';
 
 function addinVersion() {
-  return ADDIN_VERSION.indexOf('__MATHTYPE_RS_') === 0 ? '未安装' : ADDIN_VERSION;
+  return ADDIN_VERSION.indexOf('__MATHTYPE_RS_') === 0 ? t('msg.not_installed') : ADDIN_VERSION;
 }
 
 // ProgID of the equation OLE server. When it is registered, "插入公式" embeds
@@ -147,9 +533,9 @@ function bridgeStagingPath(extension) {
 }
 
 function bridgeUnreachableMessage(detail) {
-  return '无法连接本地转换服务 ' + BRIDGE_BASE + '。\n' +
+  return t('error.bridge_unreachable', { base: BRIDGE_BASE }) + '\n' +
     bridgeStartHint() + '\n\n' +
-    '详细信息：' + detail;
+    t('error.detail', { detail: detail });
 }
 
 // Network errors have no status, HTTP errors carry one plus the bridge's own
@@ -163,20 +549,21 @@ function bridgeHttpError(status, body) {
 }
 
 function bridgeNetworkError() {
-  var error = new Error('网络错误');
+  var error = new Error(t('error.network'));
   error.unreachable = true;
   return error;
 }
 
 function bridgeFailureMessage(error) {
-  if (!error) return '转换服务返回错误。';
+  if (!error) return t('error.bridge_failure');
   if (error.unreachable) return bridgeUnreachableMessage(error.message);
   if (typeof error.status === 'number') {
-    var title = error.status >= 500 ? '转换服务返回服务器错误' : '转换服务拒绝了请求';
-    if (error.body) return title + '（HTTP ' + error.status + '）。\n\n' + error.body;
-    return title + '（HTTP ' + error.status + '）。';
+    var title = error.status >= 500 ? t('error.bridge_server') : t('error.bridge_rejected');
+    var detail = t('error.http_detail', { status: error.status });
+    if (error.body) return title + detail + '\n\n' + error.body;
+    return title + detail;
   }
-  return '转换服务返回错误：' + (error.message || error);
+  return t('error.bridge_message', { message: error.message || error });
 }
 
 // ---------------------------------------------------------------------------
@@ -431,7 +818,7 @@ function bridgeCompose(token, onDone) {
       try {
         onDone(null, JSON.parse(response.responseText));
       } catch (e) {
-        onDone(new Error('编辑器返回了无法解析的结果：' + (e && e.message ? e.message : e)), null);
+        onDone(new Error(t('error.editor_unparseable', { message: (e && e.message ? e.message : e) })), null);
       }
     });
 }
@@ -457,21 +844,19 @@ function keepComposedLatex(latex) {
 
 function abandonedInsertionMessage(reason, latex) {
   var path = keepComposedLatex(latex);
-  if (!path) return reason + '\n\n编辑器结果也无法保存到临时文件，请重新插入。';
-  return reason + '\n\n编辑器结果已保存到：' + path;
+  if (!path) return reason + t('msg.abandoned_no_temp');
+  return reason + t('msg.abandoned_saved_to', { path: path });
 }
 
 // Insert one equation object in the requested form.
 // The bridge rewrites the file on disk, so an insert closes the document first and
 // unsaved edits would be lost. Never offer to drop them: require a save and stop.
 // A document opened in compatibility mode also reports itself unsaved.
-function requireSavedDocument(doc, action) {
+function requireSavedDocument(doc, actionKey) {
   var saved = true;
   try { saved = doc.Saved !== false; } catch (e) { saved = true; }
   if (saved) return true;
-  alert('文档有未保存的修改（兼容模式打开也会这样标记）。\n' +
-        action + '前请先保存文档（Ctrl+S）。\n' +
-        '如果保存后仍被标记为未保存，请另存为 Word 文档（.docx）后重试。');
+  alert(t('msg.save_before_action', { action: t(actionKey) }));
   return false;
 }
 
@@ -556,7 +941,7 @@ function selectComposeAnchor(live, onDone) {
   var app = hostApp();
   var doc = sameDocumentAsSession(app, { fullPath: live.fullPath });
   if (!doc) {
-    onDone(new Error('文档已切换，公式未插入。请回到原文档后重试。'), 0);
+    onDone(new Error(t('error.document_switched_insert')), 0);
     return;
   }
   if (!live.inserted) { onDone(null, app.Selection.Start); return; }
@@ -567,7 +952,7 @@ function selectComposeAnchor(live, onDone) {
     doc.Range(start, start).Select();
     onDone(null, start);
   } catch (e) {
-    onDone(new Error('无法定位上一次插入的公式：' + (e && e.message ? e.message : e)), 0);
+    onDone(new Error(t('error.locate_previous_equation', { message: (e && e.message ? e.message : e) })), 0);
   }
 }
 
@@ -592,7 +977,7 @@ function applyComposeLatex(live, latex, onDone) {
       writeBinaryFile(path, snippet.bytes);
     } catch (e2) {
       live.applying = false;
-      onDone(new Error('无法写入临时片段：' + (e2 && e2.message ? e2.message : e2)));
+      onDone(new Error(t('error.write_temp_snippet', { message: (e2 && e2.message ? e2.message : e2) })));
       return;
     }
     selectComposeAnchor(live, function (err2, start) {
@@ -618,7 +1003,7 @@ function applyComposeLatex(live, latex, onDone) {
         }
         onDone(null);
       } catch (e5) {
-        onDone(new Error('无法插入公式：' + (e5 && e5.message ? e5.message : e5)));
+        onDone(new Error(t('error.insert_equation', { message: (e5 && e5.message ? e5.message : e5) })));
       } finally {
         removeTempFile(path);
         live.applying = false;
@@ -684,7 +1069,7 @@ function finalizeCompose(live, answer) {
     applyComposeLatex(live, answer.latex, function (err) {
       if (err) {
         inserting = false;
-        alert(abandonedInsertionMessage('公式未插入。\n' + err.message, answer.latex));
+        alert(abandonedInsertionMessage(t('msg.insertion_failed', { message: err.message }), answer.latex));
         return;
       }
       dropComposeAnchor(live, true);
@@ -701,7 +1086,7 @@ function finalizeCompose(live, answer) {
 // the equation without closing the editor and without saving the document.
 function insertEquationObject(form) {
   if (inserting) return;
-  if (activating) { alert('公式正在编辑器中编辑，请保存或取消后再插入。'); return; }
+  if (activating) { alert(t('busy.insert')); return; }
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc) return;
@@ -712,7 +1097,7 @@ function insertEquationObject(form) {
   var name = '';
   try { name = String(doc.FullName || ''); } catch (e1) { name = ''; }
   if (path && !/\.docx$/i.test(name)) {
-    alert('进程内插入只支持 Word 文档（.docx）。请把文档另存为 .docx 后再插入。');
+    alert(t('msg.docx_only_insert'));
     return;
   }
   var token = 'compose-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
@@ -790,8 +1175,7 @@ function reopenDocument(app, fullPath) {
 // The bridge is done with the file, but WPS does not have it open. Tell the user
 // which file to open and why saving from WPS would damage it.
 function closedDocumentMessage(fullPath) {
-  return '文档处于关闭状态，请手动打开：' + fullPath +
-    '\n（不要用 WPS“保存/另存”，那会重写整个文档并破坏 MathType 格式）';
+  return t('msg.closed_document', { path: fullPath });
 }
 
 function OnInsertInline(control) { insertEquationObject('inline'); }
@@ -811,27 +1195,27 @@ function OnInsertNumberedLeft(control) { insertEquationObject('numbered-left'); 
 // the page and never appears in print.
 function insertBreak(kind) {
   if (inserting) return;
-  if (activating) { alert('公式正在编辑器中编辑，请保存或取消后再插入复位段。'); return; }
+  if (activating) { alert(t('busy.insert_break')); return; }
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
-    alert('请先保存文档，再插入编号复位段。');
+    alert(t('msg.save_before_insert_break'));
     return;
   }
-  if (!requireSavedDocument(doc, '插入编号复位段')) return;
+  if (!requireSavedDocument(doc, 'act.insert_break')) return;
   // The caret's paragraph number, as the host counts paragraphs; the bridge places the
   // break after that paragraph. Nothing is typed or saved in WPS, so WPS's writer never
   // touches the document.
   var para = caretParagraphIndex(app);
   if (!para) {
-    alert('无法定位插入点，请将光标放在正文段落中再试。');
+    alert(t('msg.no_caret'));
     return;
   }
   var fullPath = doc.FullName;
   inserting = true;
   if (!closeDocumentForBridge(app, doc)) {
     inserting = false;
-    alert('无法关闭文档，编号复位段未插入。请关闭文档后重试。');
+    alert(t('error.close_failed_insert_break'));
     return;
   }
   bridgeRegister(fullPath, function (registerErr) {
@@ -858,10 +1242,12 @@ function insertBreak(kind) {
         }
         var index = 0;
         try { index = JSON.parse(response.responseText).index || 0; } catch (e2) { index = 0; }
-        var message = (kind === 'chapter' ? '下一章' : '下一节') + '复位段已插入' +
-          (index ? '（第 ' + index + ' 个）' : '');
+        var message = t('msg.break_inserted', {
+          kind: kind === 'chapter' ? t('term.next_chapter') : t('term.next_section'),
+          ordinal: index ? t('msg.at_ordinal', { index: index }) : ''
+        });
         if (!reopened) {
-          alert(message + '。' + closedDocumentMessage(fullPath));
+          alert(message + closedDocumentMessage(fullPath));
           return;
         }
         console.log('[MathTypeRs] ' + message);
@@ -877,22 +1263,20 @@ function OnInsertSectionBreak(control) { insertBreak('section'); }
 // for the write and reopened afterwards.
 function modifyBreak() {
   if (inserting) return;
-  if (activating) { alert('公式正在编辑器中编辑，请保存或取消后再修改断点。'); return; }
+  if (activating) { alert(t('busy.modify_break')); return; }
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
-    alert('请先保存文档，再修改章节断点。');
+    alert(t('msg.save_before_modify_break'));
     return;
   }
-  if (!requireSavedDocument(doc, '修改章节断点')) return;
+  if (!requireSavedDocument(doc, 'act.modify_break')) return;
   // An unrecognised answer must not fall back to a chapter change: the user typed
-  // something else, so the command stops and says what it accepts.
+  // something else, so the command stops and says what it accepts. The Chinese
+  // aliases are accepted in both languages, so an existing habit keeps working.
   var operation = null;
   try {
-    var askedOperation = window.prompt(
-      '修改什么：chapter（章号）/ section（节号）/ delete（删除断点）',
-      'chapter'
-    );
+    var askedOperation = window.prompt(t('dialog.modify_break.operation'), 'chapter');
     if (askedOperation === null) return;
     askedOperation = (askedOperation || '').replace(/\s/g, '').toLowerCase();
     if (askedOperation === 'chapter' || askedOperation === '章号' || askedOperation === '章') {
@@ -907,7 +1291,7 @@ function modifyBreak() {
     operation = 'chapter';
   }
   if (operation === null) {
-    alert('请输入 chapter（章号）、section（节号）或 delete（删除断点）。');
+    alert(t('dialog.modify_break.invalid'));
     return;
   }
   var query = '';
@@ -917,28 +1301,28 @@ function modifyBreak() {
     var value = null;
     try {
       value = window.prompt(
-        operation === 'chapter' ? '新的章号（1 起的整数）' : '新的节号（1 起的整数）',
+        operation === 'chapter' ? t('dialog.modify_break.chapter_value') : t('dialog.modify_break.section_value'),
         '1'
       );
     } catch (e) { value = null; }
     if (value === null) return;
     value = (value || '').replace(/\s/g, '');
     if (!/^[1-9]\d*$/.test(value)) {
-      alert('新值必须是 1 起的整数。');
+      alert(t('error.modify_break_value'));
       return;
     }
     query = operation + '=' + value;
   }
   var para = caretParagraphIndex(app);
   if (!para) {
-    alert('无法定位插入点，请将光标放在正文段落中再试。');
+    alert(t('msg.no_caret'));
     return;
   }
   var fullPath = doc.FullName;
   inserting = true;
   if (!closeDocumentForBridge(app, doc)) {
     inserting = false;
-    alert('无法关闭文档，章节断点未修改。请关闭文档后重试。');
+    alert(t('error.close_failed_modify_break'));
     return;
   }
   bridgeRegister(fullPath, function (registerErr) {
@@ -965,11 +1349,11 @@ function modifyBreak() {
         }
         var at = 0;
         try { at = JSON.parse(response.responseText).at || 0; } catch (e2) { at = 0; }
+        var ordinal = at ? t('msg.at_ordinal', { index: at }) : '';
         var message = operation === 'delete'
-          ? '章节断点已删除' + (at ? '（第 ' + at + ' 个）' : '')
-          : '断点已改为' + (operation === 'chapter' ? '章号 ' : '节号 ') + query.split('=')[1] +
-            (at ? '（第 ' + at + ' 个）' : '');
-        message += '，更新域后编号重排。';
+          ? t('msg.break_deleted', { ordinal: ordinal })
+          : t(operation === 'chapter' ? 'msg.break_changed_chapter' : 'msg.break_changed_section',
+              { value: query.split('=')[1], ordinal: ordinal });
         if (!reopened) {
           alert(message + '\n' + closedDocumentMessage(fullPath));
           return;
@@ -984,7 +1368,7 @@ function OnModifyBreak(control) { modifyBreak(); }
 function OnCheckBridge(control) {
   bridgeGet('/health', function (err, body) {
     if (err) { alert(bridgeFailureMessage(err)); return; }
-    alert('转换服务正常（' + BRIDGE_BASE + '）：' + body + '\n加载项版本：' + addinVersion());
+    alert(t('msg.health_ok', { base: BRIDGE_BASE, body: body, version: addinVersion() }));
   });
 }
 
@@ -994,40 +1378,40 @@ function OnCheckBridge(control) {
 function OnCrossReference(control) {
   if (inserting) return;
   if (activating) {
-    alert('公式正在编辑器中编辑，请保存或取消后再插入交叉引用。');
+    alert(t('busy.cross_reference'));
     return;
   }
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
-    alert('请先保存文档，再执行“交叉引用”。');
+    alert(t('msg.save_before_crossref'));
     return;
   }
-  if (!requireSavedDocument(doc, '插入交叉引用')) return;
+  if (!requireSavedDocument(doc, 'act.insert_crossref')) return;
   var target = 'latest';
   try {
-    var asked = window.prompt('引用第几个编号公式？（数字，或 latest 表示最近一个）', 'latest');
+    var asked = window.prompt(t('dialog.crossref.target'), 'latest');
     if (asked === null) return;
     asked = (asked || '').replace(/\s/g, '');
     if (/^\d+$/.test(asked) || asked.toLowerCase() === 'latest') target = asked;
   } catch (e) { /* keep the default */ }
   var para = caretParagraphIndex(app);
   if (!para) {
-    alert('无法定位插入点，请将光标放在正文段落中再试。');
+    alert(t('msg.no_caret'));
     return;
   }
   var data;
   try {
     data = readDocumentBytes(app, doc);
   } catch (e0b) {
-    alert('读取文档失败：' + (e0b && e0b.message ? e0b.message : e0b));
+    alert(t('error.read_document', { message: (e0b && e0b.message ? e0b.message : e0b) }));
     return;
   }
   var fullPath = doc.FullName;
   inserting = true;
   if (!closeDocumentForBridge(app, doc)) {
     inserting = false;
-    alert('无法关闭文档，交叉引用未插入。请关闭文档后重试。');
+    alert(t('error.close_failed_crossref'));
     return;
   }
   bridgeXhr('POST', '/crossref?to=' + encodeURIComponent(target) + '&at=' + para,
@@ -1038,7 +1422,7 @@ function OnCrossReference(control) {
       if (err) {
         var failure = bridgeFailureMessage(err);
         if (err.status === 400 && /numbered equation/.test(err.body || '')) {
-          failure = '文档里没有可用于交叉引用的编号公式。\n\n' + failure;
+          failure = t('error.no_numbered_equation') + '\n\n' + failure;
         }
         var reopened = reopenDocument(app, fullPath);
         if (!reopened) failure += '\n\n' + closedDocumentMessage(fullPath);
@@ -1050,13 +1434,13 @@ function OnCrossReference(control) {
         answer = JSON.parse(response.responseText);
       } catch (e2) {
         var reopenedParse = reopenDocument(app, fullPath);
-        alert('交叉引用返回了无法解析的结果：' + (e2 && e2.message ? e2.message : e2) +
+        alert(t('error.crossref_unparseable', { message: (e2 && e2.message ? e2.message : e2) }) +
           (reopenedParse ? '' : '\n\n' + closedDocumentMessage(fullPath)));
         return;
       }
       if (typeof answer.docx !== 'string') {
         var reopenedShape = reopenDocument(app, fullPath);
-        alert('交叉引用返回了意外的结果形态。' +
+        alert(t('error.crossref_unexpected') +
           (reopenedShape ? '' : '\n\n' + closedDocumentMessage(fullPath)));
         return;
       }
@@ -1064,16 +1448,16 @@ function OnCrossReference(control) {
         writeBinaryFile(fullPath, base64ToBinary(answer.docx));
       } catch (e3) {
         var reopenedWrite = reopenDocument(app, fullPath);
-        var writeFailure = '写回文档失败：' + (e3 && e3.message ? e3.message : e3);
+        var writeFailure = t('error.write_back_document', { message: (e3 && e3.message ? e3.message : e3) });
         if (!reopenedWrite) writeFailure += '\n\n' + closedDocumentMessage(fullPath);
         alert(writeFailure);
         return;
       }
       var reopenedAfterWrite = reopenDocument(app, fullPath);
       var bookmark = answer.bookmark || '';
-      var message = '交叉引用已插入' + (bookmark ? '（' + bookmark + '）' : '');
+      var message = t('msg.crossref_inserted', { name: bookmark ? t('msg.name_paren', { name: bookmark }) : '' });
       if (!reopenedAfterWrite) {
-        alert(message + '。' + closedDocumentMessage(fullPath));
+        alert(message + closedDocumentMessage(fullPath));
         return;
       }
       console.log('[MathTypeRs] ' + message);
@@ -1192,7 +1576,7 @@ function selectEquationObject(app, index) {
 // in when the host cannot select an inline shape.
 function markEquationEdit(app, index) {
   if (selectEquationObject(app, index)) return;
-  try { app.StatusBar = '正在编辑第 ' + index + ' 个公式'; } catch (e) { /* not exposed */ }
+  try { app.StatusBar = t('msg.editing_equation', { index: index }); } catch (e) { /* not exposed */ }
 }
 
 function clearEquationMark(app) {
@@ -1204,7 +1588,7 @@ function clearEquationMark(app) {
 function confirmReplacingEdits() {
   var commit = false;
   try {
-    commit = wps.confirm('文档里有编辑公式期间产生的修改，或会话开始前就没保存的修改。\n写回编辑结果会丢弃它们并重新打开，继续吗？');
+    commit = wps.confirm(t('confirm.replace_edits'));
   } catch (e) { commit = true; }
   return commit;
 }
@@ -1237,10 +1621,10 @@ function sameDocumentAsSession(app, session) {
 // reopened at once and the edited object is selected again, like the insert path.
 function activateEquationObject(app, index) {
   if (activating) return;
-  if (inserting) { alert('插入公式或编号复位正在进行，请完成后再编辑公式。'); return; }
+  if (inserting) { alert(t('busy.insert_running_edit')); return; }
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
-    alert('请先保存文档，再编辑公式对象。');
+    alert(t('msg.save_before_edit_equation'));
     return;
   }
   // Never call doc.Save() here: WPS's own writer re-serialises the whole document
@@ -1254,7 +1638,7 @@ function activateEquationObject(app, index) {
   if (unsaved) {
     var go = false;
     try {
-      go = wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n编辑公式会在写回时改用磁盘上的版本并重新打开，未保存的修改会丢弃。继续吗？');
+      go = wps.confirm(t('confirm.unsaved_edit_start'));
     } catch (e1) { go = true; }
     if (!go) return;
   }
@@ -1288,7 +1672,7 @@ function activateEquationObject(app, index) {
     session.baseline = hostApp().FileSystem.readAsBinaryString(session.fullPath);
     writeBinaryFile(copyPath, session.baseline);
   } catch (e2) {
-    alert('无法创建文档副本，公式未进入编辑：' + copyPath);
+    alert(t('error.copy_create_failed', { path: copyPath }));
     return;
   }
   activating = true;
@@ -1298,8 +1682,7 @@ function activateEquationObject(app, index) {
       session.active = false;
       activating = false;
       clearEquationMark(app);
-      alert('公式未进入编辑：' + bridgeFailureMessage(registerErr) +
-        '\n副本保留在：' + copyPath);
+      alert(t('error.edit_not_started', { message: bridgeFailureMessage(registerErr), path: copyPath }));
       return;
     }
     var query = '/activate?index=' + index +
@@ -1391,26 +1774,26 @@ function writeBackDuringSession(session, data, done) {
   var current = sameDocumentAsSession(app, session);
   if (!current) {
     session.stopped = true;
-    alert('文档已切换，编辑结果未写回。副本保留在：' + session.copyPath);
+    alert(t('error.switched_write_back', { path: session.copyPath }));
     done(false);
     return;
   }
   if (documentChangedSince(session, current) && !confirmReplacingEdits()) {
     session.stopped = true;
-    alert('编辑结果未写回，文档保持打开。副本保留在：' + session.copyPath);
+    alert(t('error.write_back_kept_open', { path: session.copyPath }));
     done(false);
     return;
   }
   if (!closeDocumentForBridge(app, current)) {
     session.stopped = true;
-    alert('无法关闭文档，编辑结果未写回。副本保留在：' + session.copyPath);
+    alert(t('error.close_failed_write_back', { path: session.copyPath }));
     done(false);
     return;
   }
   try {
     writeBinaryFile(session.fullPath, data);
   } catch (e) {
-    var failure = '编辑结果无法写回：' + session.fullPath + '\n副本保留在：' + session.copyPath;
+    var failure = t('error.write_back_failed', { path: session.fullPath, copy: session.copyPath });
     if (!reopenDocument(app, session.fullPath)) failure += '\n\n' + closedDocumentMessage(session.fullPath);
     session.stopped = true;
     alert(failure);
@@ -1420,8 +1803,8 @@ function writeBackDuringSession(session, data, done) {
   session.baseline = data;
   if (!reopenDocument(app, session.fullPath)) {
     session.stopped = true;
-    alert('公式已更新。' + closedDocumentMessage(session.fullPath) +
-      '\n后续保存会写入副本：' + session.copyPath);
+    alert(t('msg.equation_updated') + closedDocumentMessage(session.fullPath) +
+      t('msg.writes_go_to_copy', { copy: session.copyPath }));
     done(true);
     return;
   }
@@ -1456,7 +1839,7 @@ function settleActivation(app, session, err, response) {
         activating = false;
         clearEquationMark(app);
         if (!settled) {
-          alert(bridgeFailureMessage(err) + '\n\n副本保留在：' + copyPath);
+          alert(t('msg.failure_copy_kept', { message: bridgeFailureMessage(err), path: copyPath }));
           return;
         }
         removeTempFile(copyPath);
@@ -1492,7 +1875,7 @@ function settleActivation(app, session, err, response) {
     // The user kept their edits, or the document could not take the write. Any save
     // the poll did not write is in the copy, which the alerts already named.
     if (revisioned && revision > session.written) {
-      alert('会话结束时仍有未写回的保存，副本保留在：' + copyPath);
+      alert(t('msg.pending_saves_at_end', { path: copyPath }));
     }
     clearEquationMark(app);
     return;
@@ -1507,12 +1890,12 @@ function settleActivation(app, session, err, response) {
   // bridge wrote the finished document to the copy, so it is written back as before.
   var current = sameDocumentAsSession(app, session);
   if (!current) {
-    alert('文档已切换，编辑结果未写回。副本保留在：' + copyPath);
+    alert(t('error.switched_write_back', { path: copyPath }));
     clearEquationMark(app);
     return;
   }
   if (documentChangedSince(session, current) && !confirmReplacingEdits()) {
-    alert('编辑结果未写回，文档保持打开。副本保留在：' + copyPath);
+    alert(t('error.write_back_kept_open', { path: copyPath }));
     clearEquationMark(app);
     return;
   }
@@ -1520,19 +1903,19 @@ function settleActivation(app, session, err, response) {
   try {
     edited = hostApp().FileSystem.readAsBinaryString(copyPath);
   } catch (e8) {
-    alert('无法读取编辑后的副本，原文档未改动。副本保留在：' + copyPath);
+    alert(t('error.read_edited_copy', { path: copyPath }));
     clearEquationMark(app);
     return;
   }
   if (!closeDocumentForBridge(app, current)) {
-    alert('无法关闭文档，编辑结果未写回。副本保留在：' + copyPath);
+    alert(t('error.close_failed_write_back', { path: copyPath }));
     clearEquationMark(app);
     return;
   }
   try {
     writeBinaryFile(session.fullPath, edited);
   } catch (e9) {
-    var failure = '编辑结果无法写回：' + session.fullPath + '\n副本保留在：' + copyPath;
+    var failure = t('error.write_back_failed', { path: session.fullPath, copy: copyPath });
     if (!reopenDocument(app, session.fullPath)) failure += '\n\n' + closedDocumentMessage(session.fullPath);
     alert(failure);
     clearEquationMark(app);
@@ -1542,7 +1925,7 @@ function settleActivation(app, session, err, response) {
   if (reopenDocument(app, session.fullPath)) {
     selectEquationObject(app, session.index);
   } else {
-    alert('公式已更新。' + closedDocumentMessage(session.fullPath));
+    alert(t('msg.equation_updated') + closedDocumentMessage(session.fullPath));
   }
   clearEquationMark(app);
 }
@@ -1561,8 +1944,8 @@ function flushSavedRevision(session, revision, done) {
   bridgeGetBinary('/session/document?token=' + encodeURIComponent(session.token) +
     '&revision=' + revision, function (err, data) {
     if (err) {
-      alert('编辑器最后一次保存未能写回，副本保留在：' + session.copyPath +
-        '\n\n' + bridgeFailureMessage(err));
+      alert(t('error.last_save_not_written',
+        { path: session.copyPath, message: bridgeFailureMessage(err) }));
       done(false);
       return;
     }
@@ -1576,12 +1959,12 @@ function OnCopyEquation(control) {
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
-    alert('请先保存文档，再复制公式。');
+    alert(t('msg.save_before_copy_equation'));
     return;
   }
   var index = selectedEquationOrdinal(app);
   if (index === 0) {
-    alert('请先点击选中一个 MathType 公式对象，再点"复制公式"。');
+    alert(t('msg.select_object_copy'));
     return;
   }
   var fullPath = doc.FullName;
@@ -1605,7 +1988,7 @@ function OnEditEquation(control) {
   var app = hostApp();
   var index = selectedEquationOrdinal(app);
   if (index === 0) {
-    alert('请先点击选中一个 MathType 公式对象，再点“编辑公式”。');
+    alert(t('msg.select_object_edit'));
     return;
   }
   activateEquationObject(app, index);
@@ -1658,10 +2041,10 @@ function selectionLatexSource(app, onDone) {
   }
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName) {
-    onDone(new Error('请先保存文档，再转换公式。'), null);
+    onDone(new Error(t('msg.save_before_convert')), null);
     return;
   }
-  if (!confirmDiskVersion(doc, '转换公式')) {
+  if (!confirmDiskVersion(doc, 'act.convert')) {
     onDone({ cancelled: true }, null);
     return;
   }
@@ -1669,7 +2052,7 @@ function selectionLatexSource(app, onDone) {
   try {
     data = readDocumentBytes(app, doc);
   } catch (e) {
-    onDone(new Error('读取文档失败：' + (e && e.message ? e.message : e)), null);
+    onDone(new Error(t('error.read_document', { message: (e && e.message ? e.message : e) })), null);
     return;
   }
   bridgePostDocument('/equation?index=' + index, data, false, function (err, text) {
@@ -1678,7 +2061,7 @@ function selectionLatexSource(app, onDone) {
       var answer = JSON.parse(text);
       onDone(null, answer.latex || '');
     } catch (e) {
-      onDone(new Error('转换服务返回了无法解析的结果：' + (e && e.message ? e.message : e)), null);
+      onDone(new Error(t('error.convert_unparseable', { message: (e && e.message ? e.message : e) })), null);
     }
   });
 }
@@ -1686,10 +2069,11 @@ function selectionLatexSource(app, onDone) {
 // A ribbon command that reads the document must not run while an insert or an
 // editing session owns it: the file on disk is then mid-change or unlocked only
 // for the bridge. Silent for an insert in flight, explained for an editor session.
-function busyWithDocument(action) {
+// `messageKey` names the busy.* entry of the command being refused.
+function busyWithDocument(messageKey) {
   if (inserting) return true;
   if (activating) {
-    alert('公式正在编辑器中编辑，请保存或取消后再' + action + '。');
+    alert(t(messageKey));
     return true;
   }
   return false;
@@ -1706,7 +2090,7 @@ function equationToLatex(app, done) {
   selectionLatexSource(app, function (err, latex) {
     if (err) { if (!err.cancelled) alert(bridgeOrLocalMessage(err)); done(false); return; }
     if (isBlank(latex)) {
-      alert('请先选中一个公式对象或 LaTeX 文本，再执行“转为 LaTeX”。');
+      alert(t('msg.select_equation_or_latex', { command: t('cmd.equation_to_latex') }));
       done(false);
       return;
     }
@@ -1717,7 +2101,7 @@ function equationToLatex(app, done) {
         else app.Selection.Text = canonical;
         done(true);
       } catch (e) {
-        alert('替换文本失败：' + (e && e.message ? e.message : e));
+        alert(t('error.replace_text_failed', { message: (e && e.message ? e.message : e) }));
         done(false);
       }
     });
@@ -1725,7 +2109,7 @@ function equationToLatex(app, done) {
 }
 
 function OnEquationToLatex(control) {
-  if (busyWithDocument('转换公式')) return;
+  if (busyWithDocument('busy.convert')) return;
   equationToLatex(hostApp(), function () {});
 }
 
@@ -1736,13 +2120,13 @@ function OnEquationToLatex(control) {
 // already holds an equation is refused, as on the Word side.
 function latexToEquation(app, done) {
   if (selectedEquationForConversion(app) !== 0) {
-    alert('选区已经是公式，不需要转换。');
+    alert(t('msg.selection_is_equation'));
     done(false);
     return;
   }
   var latex = selectionLatex();
   if (isBlank(latex)) {
-    alert('请先选中 LaTeX 文本，再执行“转为公式”。');
+    alert(t('msg.select_latex_only', { command: t('cmd.latex_to_equation') }));
     done(false);
     return;
   }
@@ -1754,28 +2138,28 @@ function latexToEquation(app, done) {
         app.Selection.Paste();
         done(true);
       } catch (e) {
-        alert('粘贴公式失败：' + (e && e.message ? e.message : e));
+        alert(t('error.paste_failed', { message: (e && e.message ? e.message : e) }));
         done(false);
       }
     });
 }
 
 function OnLatexToEquation(control) {
-  if (busyWithDocument('转换公式')) return;
+  if (busyWithDocument('busy.convert')) return;
   latexToEquation(hostApp(), function () {});
 }
 
 // Ribbon entry: TeX toggle. An equation becomes LaTeX, LaTeX becomes an
 // equation; anything else is reported.
 function OnToggleTex(control) {
-  if (busyWithDocument('切换公式')) return;
+  if (busyWithDocument('busy.toggle')) return;
   var app = hostApp();
   if (selectedEquationForConversion(app) !== 0) {
     equationToLatex(app, function () {});
     return;
   }
   if (isBlank(selectionLatex())) {
-    alert('请先选中一个公式对象或 LaTeX 文本，再执行“智能切换”。');
+    alert(t('msg.select_equation_or_latex', { command: t('cmd.toggle_tex') }));
     return;
   }
   latexToEquation(app, function () {});
@@ -1783,17 +2167,17 @@ function OnToggleTex(control) {
 
 // Ribbon entry: render the selected equation and save the PNG next to the document.
 function OnExportPng(control) {
-  if (busyWithDocument('导出 PNG')) return;
+  if (busyWithDocument('busy.export_png')) return;
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.Path || !doc.Name) {
-    alert('请先保存文档，再执行“导出 PNG”。');
+    alert(t('msg.save_before_export_png'));
     return;
   }
   selectionLatexSource(app, function (err, latex) {
     if (err) { if (!err.cancelled) alert(bridgeOrLocalMessage(err)); return; }
     if (isBlank(latex)) {
-      alert('请先选中一个公式对象或 LaTeX 文本，再执行“导出 PNG”。');
+      alert(t('msg.select_equation_or_latex', { command: t('cmd.export_png') }));
       return;
     }
     var outPath = documentOutputPath(doc, '.png');
@@ -1802,10 +2186,10 @@ function OnExportPng(control) {
       try {
         writeBinaryFile(outPath, data);
       } catch (e) {
-        alert('写入 PNG 失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
+        alert(t('error.write_png_failed', { message: (e && e.message ? e.message : e), path: outPath }));
         return;
       }
-      alert('已导出：' + outPath);
+      alert(t('msg.exported', { path: outPath }));
     });
   });
 }
@@ -1857,13 +2241,12 @@ function bridgePostDocument(path, data, binary, onDone) {
 
 // WPS marks documents as unsaved in compatibility mode. Any command that reads
 // the file from disk works on that version, so say so before going ahead.
-function confirmDiskVersion(doc, action) {
+function confirmDiskVersion(doc, actionKey) {
   var unsaved = true;
   try { unsaved = doc.Saved === false; } catch (e) { unsaved = false; }
   if (!unsaved) return true;
   try {
-    return wps.confirm('WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n' +
-      action + '将以磁盘上的版本为准，未保存的修改不会出现在结果里。继续吗？');
+    return wps.confirm(t('confirm.disk_version', { action: t(actionKey) }));
   } catch (e2) {
     return true;
   }
@@ -1896,25 +2279,23 @@ function promptChoice(question, fallback, choices) {
 
 // Ribbon entry: number every equation of the document into a separate copy.
 function OnNumberEquations(control) {
-  if (busyWithDocument('设置公式编号')) return;
+  if (busyWithDocument('busy.number_equations')) return;
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert('请先保存文档，再执行“公式编号设置”。');
+    alert(t('msg.save_before_number'));
     return;
   }
-  var style = promptChoice(
-    '编号格式：plain（纯序号）/ chapter（章.序号）/ section（章.节.序号）/ paragraph（按标题重排）',
-    'plain',
+  var style = promptChoice(t('dialog.numbering.style'), 'plain',
     ['plain', 'chapter', 'section', 'paragraph']
   );
   if (style === null) return;
-  if (!confirmDiskVersion(doc, '公式编号设置')) return;
+  if (!confirmDiskVersion(doc, 'act.number')) return;
   var data;
   try {
     data = readDocumentBytes(app, doc);
   } catch (e) {
-    alert('读取文档失败：' + (e && e.message ? e.message : e));
+    alert(t('error.read_document', { message: (e && e.message ? e.message : e) }));
     return;
   }
   var outPath = documentOutputPath(doc, '-numbered.docx');
@@ -1925,22 +2306,21 @@ function OnNumberEquations(control) {
     try {
       answer = JSON.parse(text);
     } catch (e) {
-      alert('编号返回了无法解析的结果：' + (e && e.message ? e.message : e));
+      alert(t('error.number_unparseable', { message: (e && e.message ? e.message : e) }));
       return;
     }
     if (typeof answer.docx !== 'string') {
-      alert('编号返回了意外的结果形态。');
+      alert(t('error.number_unexpected'));
       return;
     }
     try {
       writeBinaryFile(outPath, base64ToBinary(answer.docx));
     } catch (e) {
-      alert('写入编号后的文档失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
+      alert(t('error.write_numbered_failed', { message: (e && e.message ? e.message : e), path: outPath }));
       return;
     }
-    alert('已为 ' + (answer.count || 0) + ' 个公式编号（' + style + ' 格式）。\n' +
-      '已另存为：' + outPath + '\n' +
-      '编号是 Word 域：在宿主里全选后按 F9 更新域即可重排。');
+    alert(t('msg.numbered_done',
+      { count: answer.count || 0, style: style, path: outPath }));
   });
 }
 
@@ -1950,16 +2330,14 @@ function OnNumberEquations(control) {
 // as it is. Selection ordinals use the bridge's ProgID-filtered object order,
 // the same order /equation uses.
 function OnFormatEquations(control) {
-  if (busyWithDocument('格式化公式')) return;
+  if (busyWithDocument('busy.format_equations')) return;
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert('请先保存文档，再执行“格式化公式”。');
+    alert(t('msg.save_before_format'));
     return;
   }
-  var scope = promptChoice(
-    '范围：selection（选中的公式）/ document（全文档）',
-    'document',
+  var scope = promptChoice(t('dialog.format.scope'), 'document',
     ['selection', 'document']
   );
   if (scope === null) return;
@@ -1970,21 +2348,17 @@ function OnFormatEquations(control) {
     ordinals = selection.ordinals;
     inlineCount = selection.count;
     if (ordinals.length === 0) {
-      alert('选区里没有公式对象。请先选中公式，或改用全文档。');
+      alert(t('msg.no_equations_in_selection'));
       return;
     }
   }
-  var source = promptChoice(
-    '基准：preset（样式预设）/ clipboard（剪贴板里的公式）/ new-equation（新公式偏好）',
-    'preset',
+  var source = promptChoice(t('dialog.format.source'), 'preset',
     ['preset', 'clipboard', 'new-equation']
   );
   if (source === null) return;
   var query;
   if (source === 'preset') {
-    var preset = promptChoice(
-      '样式预设：default / classic / compact / large-print',
-      'default',
+    var preset = promptChoice(t('dialog.format.preset'), 'default',
       ['default', 'classic', 'compact', 'large-print']
     );
     if (preset === null) return;
@@ -1996,12 +2370,12 @@ function OnFormatEquations(control) {
     query += '&only=' + ordinals.join(',') + '&count=' + inlineCount +
       '&progid=' + encodeURIComponent('MathTypeRs,Equation.DSMT4');
   }
-  if (!confirmDiskVersion(doc, '格式化公式')) return;
+  if (!confirmDiskVersion(doc, 'act.format')) return;
   var data;
   try {
     data = readDocumentBytes(app, doc);
   } catch (e) {
-    alert('读取文档失败：' + (e && e.message ? e.message : e));
+    alert(t('error.read_document', { message: (e && e.message ? e.message : e) }));
     return;
   }
   var outPath = documentOutputPath(doc, '-formatted.docx');
@@ -2012,62 +2386,65 @@ function OnFormatEquations(control) {
     try {
       answer = JSON.parse(text);
     } catch (e) {
-      alert('格式化公式返回了无法解析的结果：' + (e && e.message ? e.message : e));
+      alert(t('error.format_unparseable', { message: (e && e.message ? e.message : e) }));
       return;
     }
     var report = answer.report || {};
     var failures = report.failures || [];
     var skipped = answer.skipped || 0;
-    var skippedNote = skipped ? '，跳过 ' + skipped + ' 个没有公式流的对象' : '';
+    var skippedNote = skipped ? t('msg.skipped_note', { count: skipped }) : '';
     if (typeof answer.docx !== 'string') {
       var headline = (report.total || 0) === 0
-        ? '没有找到可格式化的公式对象' +
-          (skipped ? '（跳过 ' + skipped + ' 个没有公式流的对象）' : '') + '，未写出文档。'
-        : '没有可写出的公式对象，全部 ' + report.total + ' 个失败。';
+        ? t('error.no_format_total_zero',
+            { skipped: skipped ? t('msg.skipped_paren', { count: skipped }) : '' })
+        : t('error.no_format_all_failed', { total: report.total });
       alert(headline + formatFailureLines(failures));
       return;
     }
     try {
       writeBinaryFile(outPath, base64ToBinary(answer.docx));
     } catch (e) {
-      alert('写入格式化后的文档失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
+      alert(t('error.write_formatted_failed', { message: (e && e.message ? e.message : e), path: outPath }));
       return;
     }
     var reopened = reopenDocument(app, outPath);
-    var scopeLabel = scope === 'selection' ? '选中的 ' + ordinals.length + ' 个公式' : '全文档';
-    var sourceLabel = source === 'preset' ? '样式预设' :
-      source === 'clipboard' ? '剪贴板公式' : '新公式偏好';
-    var summary = '格式化公式完成（' + scopeLabel + '，基准：' + sourceLabel + '）：共 ' +
-      (report.total || 0) + ' 个，成功 ' + (report.succeeded || 0) + '，失败 ' +
-      failures.length + skippedNote + '。\n' +
-      '已另存为：' + outPath + formatFailureLines(failures) +
-      (reopened ? '\n副本已在新窗口打开。' : '\n无法自动打开副本，请手动打开：' + outPath) +
-      '\n原文档未被修改。';
+    var summary = t('msg.format_done', {
+      scope: scope === 'selection'
+        ? t('msg.format_scope_selection', { count: ordinals.length })
+        : t('msg.format_scope_document'),
+      source: source === 'preset' ? t('msg.format_source_preset') :
+        source === 'clipboard' ? t('msg.format_source_clipboard') : t('msg.format_source_new_equation'),
+      total: report.total || 0,
+      succeeded: report.succeeded || 0,
+      failed: failures.length,
+      skipped: skippedNote,
+      path: outPath,
+      failures: formatFailureLines(failures),
+      reopen: reopened ? t('msg.copy_opened') : t('msg.copy_open_failed', { path: outPath })
+    });
     alert(summary);
   });
 }
 
 // Ribbon entry: convert every equation of the document into a separate copy.
 function OnBatchConvert(control) {
-  if (busyWithDocument('批量转换')) return;
+  if (busyWithDocument('busy.batch_convert')) return;
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert('请先保存文档，再执行“批量转换”。');
+    alert(t('msg.save_before_batch'));
     return;
   }
-  var format = promptChoice(
-    '目标格式：latex / mathml / omath / png',
-    'omath',
+  var format = promptChoice(t('dialog.batch.format'), 'omath',
     ['latex', 'mathml', 'omath', 'png']
   );
   if (format === null) return;
-  if (!confirmDiskVersion(doc, '批量转换')) return;
+  if (!confirmDiskVersion(doc, 'act.batch_convert')) return;
   var data;
   try {
     data = readDocumentBytes(app, doc);
   } catch (e) {
-    alert('读取文档失败：' + (e && e.message ? e.message : e));
+    alert(t('error.read_document', { message: (e && e.message ? e.message : e) }));
     return;
   }
   var outPath = documentOutputPath(doc, '-converted.docx');
@@ -2078,45 +2455,48 @@ function OnBatchConvert(control) {
     try {
       answer = JSON.parse(text);
     } catch (e) {
-      alert('批量转换返回了无法解析的结果：' + (e && e.message ? e.message : e));
+      alert(t('error.batch_unparseable', { message: (e && e.message ? e.message : e) }));
       return;
     }
     var report = answer.report || {};
     if (report.mode !== 'replace' || typeof answer.docx !== 'string') {
-      alert('批量转换返回了意外的结果形态。');
+      alert(t('error.batch_unexpected'));
       return;
     }
     try {
       writeBinaryFile(outPath, base64ToBinary(answer.docx));
     } catch (e) {
-      alert('写入转换后的文档失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
+      alert(t('error.write_converted_failed', { message: (e && e.message ? e.message : e), path: outPath }));
       return;
     }
     var failures = report.failures || [];
-    var summary = '批量转换完成：共 ' + (report.total || 0) + ' 个，成功 ' +
-      (report.succeeded || 0) + '，失败 ' + failures.length + '。\n' +
-      '已另存为：' + outPath + formatFailureLines(failures, 5);
-    if (failures.length > 5) summary += '\n  …（其余见转换服务日志）';
-    summary += '\n注意：整篇文档级转换。原文档未被修改。';
+    var summary = t('msg.batch_done', {
+      total: report.total || 0,
+      succeeded: report.succeeded || 0,
+      failed: failures.length,
+      path: outPath,
+      failures: formatFailureLines(failures, 5),
+      more: failures.length > 5 ? t('msg.batch_more_failures') : ''
+    });
     alert(summary);
   });
 }
 
 // Ribbon entry: export the whole document as one self-contained web page.
 function OnExportHtml(control) {
-  if (busyWithDocument('导出网页')) return;
+  if (busyWithDocument('busy.export_html')) return;
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert('请先保存文档，再执行“导出网页”。');
+    alert(t('msg.save_before_export_html'));
     return;
   }
-  if (!confirmDiskVersion(doc, '导出网页')) return;
+  if (!confirmDiskVersion(doc, 'act.export_html')) return;
   var data;
   try {
     data = readDocumentBytes(app, doc);
   } catch (e) {
-    alert('读取文档失败：' + (e && e.message ? e.message : e));
+    alert(t('error.read_document', { message: (e && e.message ? e.message : e) }));
     return;
   }
   var outPath = documentOutputPath(doc, '.html');
@@ -2125,10 +2505,10 @@ function OnExportHtml(control) {
     try {
       writeBinaryFile(outPath, html);
     } catch (e) {
-      alert('写入网页失败：' + (e && e.message ? e.message : e) + '\n路径：' + outPath);
+      alert(t('error.write_html_failed', { message: (e && e.message ? e.message : e), path: outPath }));
       return;
     }
-    alert('已导出：' + outPath);
+    alert(t('msg.exported', { path: outPath }));
   });
 }
 

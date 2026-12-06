@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use super::{Paste, Payload, mtef_preferences};
+use crate::i18n::{Text, t};
 
 /// Stage the clipboard owner script (deployed with the binary) into the temporary directory.
 fn stage_owner_script() -> Result<PathBuf, String> {
@@ -14,7 +15,7 @@ fn stage_owner_script() -> Result<PathBuf, String> {
         std::process::id()
     ));
     std::fs::write(&path, include_str!("../clipboard_owner.py"))
-        .map_err(|error| format!("写入剪贴板属主脚本失败：{error}"))?;
+        .map_err(|error| t!(Text::ClipOwnerScriptWriteFailed, error = error))?;
     Ok(path)
 }
 
@@ -36,11 +37,12 @@ pub fn copy(payload: &Payload) -> Result<(), String> {
             "mathtype-clip-{safe_name}-{}.bin",
             std::process::id()
         ));
-        std::fs::write(&path, bytes).map_err(|error| format!("写入负载失败：{error}"))?;
+        std::fs::write(&path, bytes)
+            .map_err(|error| t!(Text::ClipPayloadWriteFailed, error = error))?;
         files.push((name.to_owned(), path));
     }
     if files.is_empty() {
-        return Err("没有选中的剪贴板格式".to_owned());
+        return Err(t!(Text::ClipNoFormat).to_owned());
     }
     let mut arguments = vec![script.into_os_string()];
     for (name, path) in &files {
@@ -70,7 +72,7 @@ fn run_owner(program: &str, arguments: &[std::ffi::OsString]) -> Result<(), Stri
     }
     let mut child = command
         .spawn()
-        .map_err(|error| format!("启动剪贴板属主失败：{error}"))?;
+        .map_err(|error| t!(Text::ClipOwnerStartFailed, error = error))?;
     // Watch the interpreter for a moment after it starts. One that exits here never carried the
     // payload anywhere, and the caller has to hear that rather than be told the copy succeeded.
     // The wait is short because copying happens on the interface thread.
@@ -86,16 +88,16 @@ fn run_owner(program: &str, arguments: &[std::ffi::OsString]) -> Result<(), Stri
                 }
                 let detail = detail.trim();
                 let mut message = if detail.is_empty() {
-                    format!("剪贴板属主启动后退出（{status}）")
+                    t!(Text::ClipOwnerExited, status = status)
                 } else {
-                    format!("剪贴板属主启动后退出（{status}）：{detail}")
+                    t!(Text::ClipOwnerExitedWith, status = status, detail = detail)
                 };
                 if detail.contains("No module named") {
-                    message.push_str("\n复制与粘贴要用到 python3 的 xlib 模块与 xclip 命令");
+                    message.push_str(t!(Text::ClipOwnerNeedsXlib));
                 }
                 return Err(message);
             }
-            Err(error) => return Err(format!("读取剪贴板属主状态失败：{error}")),
+            Err(error) => return Err(t!(Text::ClipOwnerStatusFailed, error = error)),
         }
     }
 }
@@ -115,9 +117,9 @@ pub(super) fn targets() -> Result<Vec<String>, String> {
     let output = Command::new("xclip")
         .args(["-selection", "clipboard", "-t", "TARGETS", "-o"])
         .output()
-        .map_err(|error| format!("读取剪贴板清单失败：{error}"))?;
+        .map_err(|error| t!(Text::ClipTargetsFailed, error = error))?;
     if !output.status.success() {
-        return Err("剪贴板不可用（xclip 读取失败）".to_owned());
+        return Err(t!(Text::ClipUnavailable).to_owned());
     }
     Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
@@ -132,9 +134,9 @@ pub(super) fn read(target: &str) -> Result<Vec<u8>, String> {
     let output = Command::new("xclip")
         .args(["-selection", "clipboard", "-t", target, "-o"])
         .output()
-        .map_err(|error| format!("读取剪贴板 {target} 失败：{error}"))?;
+        .map_err(|error| t!(Text::ClipTargetReadFailed, target = target, error = error))?;
     if !output.status.success() || output.stdout.is_empty() {
-        return Err(format!("剪贴板 {target} 没有内容"));
+        return Err(t!(Text::ClipTargetEmpty, target = target));
     }
     Ok(output.stdout)
 }

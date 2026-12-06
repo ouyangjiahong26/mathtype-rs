@@ -3,11 +3,13 @@
 //! Automation passes strings, not byte arrays; the server writes the stream as lower-case hex
 //! and the add-in decodes it before putting it on the clipboard.
 
+use crate::i18n::{Text, t};
+
 /// Decode a hex string into bytes.
 pub fn decode(text: &str) -> Result<Vec<u8>, String> {
     let text = text.trim();
     if text.len() % 2 != 0 {
-        return Err("公式流长度不是偶数。".to_owned());
+        return Err(t!(Text::HexOddLength).to_owned());
     }
     let mut bytes = Vec::with_capacity(text.len() / 2);
     let mut digits = text.bytes();
@@ -22,7 +24,7 @@ fn nibble(digit: u8) -> Result<u8, String> {
         b'0'..=b'9' => Ok(digit - b'0'),
         b'a'..=b'f' => Ok(digit - b'a' + 10),
         b'A'..=b'F' => Ok(digit - b'A' + 10),
-        _ => Err(format!("不是十六进制字符：{}", char::from(digit))),
+        _ => Err(t!(Text::HexNotDigit, character = char::from(digit))),
     }
 }
 

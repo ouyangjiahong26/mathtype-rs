@@ -2,13 +2,12 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::Command;
 
+mod common;
+
+use common::editor;
 use mt_docx::Document;
 use mt_numbering::{BreakKind, break_paragraph};
-
-/// The binary under test, named by Cargo after the `[[bin]]` target.
-const BIN: &str = env!("CARGO_BIN_EXE_mathtype-rs");
 
 fn text_paragraph(text: &str) -> String {
     format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>")
@@ -69,7 +68,7 @@ fn chapter_values(path: &PathBuf) -> Vec<Option<usize>> {
 
 /// Runs the command and hands back its exit code and stderr.
 fn run(args: &[&str]) -> (i32, String) {
-    let output = Command::new(BIN)
+    let output = editor()
         .arg("modify-break")
         .args(args)
         .output()
@@ -83,7 +82,7 @@ fn run(args: &[&str]) -> (i32, String) {
 #[test]
 fn modifying_a_break_writes_the_default_copy() {
     let (input, output) = fixture("modify", &chapter_breaks());
-    let result = Command::new(BIN)
+    let result = editor()
         .arg("modify-break")
         .arg(&input)
         .args(["--at", "2", "--chapter", "5"])
@@ -112,7 +111,7 @@ fn modifying_a_break_writes_the_default_copy() {
 fn deleting_a_break_removes_it_from_the_copy() {
     let (input, _) = fixture("delete", &chapter_breaks());
     let deleted = input.with_file_name("deleted.docx");
-    let result = Command::new(BIN)
+    let result = editor()
         .arg("modify-break")
         .arg(&input)
         .args(["--at", "2", "--delete", "--out"])

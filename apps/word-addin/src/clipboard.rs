@@ -17,6 +17,8 @@ use windows::Win32::System::Memory::{
 };
 use windows::core::{Error, PCSTR, PCWSTR, Result, w};
 
+use crate::i18n::{Text, t};
+
 /// The Office Math namespace Office's HTML importer recognises.
 pub const HTML_MATH_NAMESPACE: &str = "http://schemas.microsoft.com/office/2004/12/omml";
 
@@ -106,13 +108,13 @@ unsafe fn read_preferences() -> Result<mt_mtef::Preferences> {
         .collect();
     let format = unsafe { RegisterClipboardFormatW(PCWSTR(name.as_ptr())) };
     let Some(bytes) = (unsafe { read_format(format) }) else {
-        return Err(Error::new(E_FAIL, "剪贴板里没有带公式偏好的 MTEF 公式。"));
+        return Err(Error::new(E_FAIL, t!(Text::ClipNoPreferences)));
     };
     let parsed = mt_mtef::read(&bytes)
-        .map_err(|error| Error::new(E_FAIL, format!("剪贴板公式读取失败：{error}")))?;
+        .map_err(|error| Error::new(E_FAIL, t!(Text::ClipReadFailed, error = error)))?;
     parsed
         .declared_preferences()
-        .ok_or_else(|| Error::new(E_FAIL, "剪贴板公式没有声明字号、样式、间距。"))
+        .ok_or_else(|| Error::new(E_FAIL, t!(Text::ClipNoDeclaration)))
 }
 
 /// One registered format's bytes, or `None` when the clipboard does not offer it.

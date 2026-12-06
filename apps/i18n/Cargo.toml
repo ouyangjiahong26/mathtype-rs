@@ -1,0 +1,10 @@
+[package]
+name = "mathtype-i18n"
+description = "Language selection and text lookup shared by the editor and the host add-ins."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Globalization"] }

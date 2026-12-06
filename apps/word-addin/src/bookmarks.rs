@@ -8,6 +8,8 @@
 
 use std::ops::Range;
 
+use crate::i18n::{Text, t};
+
 /// The content range of the bookmark `name`.
 ///
 /// The range runs from the end of the start tag to the start of the matching end tag, so the
@@ -27,13 +29,11 @@ pub fn content_range(xml: &str, name: &str) -> Result<Range<usize>, String> {
         if local == "bookmarkStart" {
             if attribute(attributes, "name") == Some(name) {
                 let id = attribute(attributes, "id")
-                    .ok_or_else(|| format!("书签“{name}”没有 w:id，无法配对结束标记。"))?;
+                    .ok_or_else(|| t!(Text::BookmarkNoId, name = name))?;
                 if attribute(attributes, "colFirst").is_some()
                     || attribute(attributes, "colLast").is_some()
                 {
-                    return Err(
-                        "表格列选区暂不支持格式化公式，请改选矩形单元格区域或全文档。".into(),
-                    );
+                    return Err(t!(Text::BookmarkColumnSelection).into());
                 }
                 starts.push((start, end + 1, id.to_owned()));
             }
@@ -46,20 +46,20 @@ pub fn content_range(xml: &str, name: &str) -> Result<Range<usize>, String> {
     }
 
     match starts.as_slice() {
-        [] => Err(format!("文档里找不到书签“{name}”，选区定位失败。")),
+        [] => Err(t!(Text::BookmarkMissing, name = name)),
         [(_, content_start, id)] => {
             let mut matching = ends
                 .iter()
                 .filter(|(end_id, end)| end_id == id && *end >= *content_start);
             let Some((_, content_end)) = matching.next() else {
-                return Err(format!("书签“{name}”没有配对的结束标记。"));
+                return Err(t!(Text::BookmarkNoEnd, name = name));
             };
             if matching.next().is_some() {
-                return Err(format!("书签“{name}”的结束标记不唯一。"));
+                return Err(t!(Text::BookmarkEndNotUnique, name = name));
             }
             Ok(*content_start..*content_end)
         }
-        _ => Err(format!("文档里有多处书签“{name}”。")),
+        _ => Err(t!(Text::BookmarkNotUnique, name = name)),
     }
 }
 

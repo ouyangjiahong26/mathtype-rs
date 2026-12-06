@@ -17,6 +17,7 @@ use super::{
     Paste, Payload, cf_html, cf_html_fragment, parse_clipboard, parse_plain, utf16_bytes,
     utf16_text,
 };
+use crate::i18n::{Text, t};
 
 /// `CF_UNICODETEXT` and the legacy ANSI text format.
 const CF_UNICODETEXT: u32 = 13;
@@ -44,13 +45,13 @@ pub fn copy(payload: &Payload) -> Result<(), String> {
         entries.push((registered(PNG_FORMAT)?, png.clone()));
     }
     if entries.is_empty() {
-        return Err("没有选中的剪贴板格式".to_owned());
+        return Err(t!(Text::ClipNoFormat).to_owned());
     }
     unsafe {
         open()?;
         let outcome = fill(&entries);
         let _ = CloseClipboard();
-        outcome.map_err(|error| format!("写入剪贴板失败：{error}"))
+        outcome.map_err(|error| t!(Text::ClipWriteFailed, error = error))
     }
 }
 
@@ -79,7 +80,7 @@ unsafe fn read_preferences() -> Result<mt_mtef::Preferences, String> {
     let format = registered(MTEF_FORMAT)?;
     // SAFETY: the clipboard is open for this thread.
     let Some(data) = (unsafe { read_format(format) }) else {
-        return Err("剪贴板里没有带公式偏好的 MTEF 公式".to_owned());
+        return Err(t!(Text::ClipNoMtefWithPreferences).to_owned());
     };
     super::declared_preferences(&data)
 }
@@ -117,7 +118,7 @@ unsafe fn read() -> Result<Paste, String> {
             return Ok(paste);
         }
     }
-    Err("剪贴板里没有可识别的公式格式".to_owned())
+    Err(t!(Text::ClipNoEquation).to_owned())
 }
 
 /// A registered clipboard format, or an error when Windows refuses the name.
@@ -126,7 +127,7 @@ fn registered(name: &str) -> Result<u32, String> {
     // SAFETY: the name is NUL terminated.
     let format = unsafe { RegisterClipboardFormatW(PCWSTR(wide.as_ptr())) };
     if format == 0 {
-        return Err(format!("无法注册剪贴板格式 {name}"));
+        return Err(t!(Text::ClipRegisterFailed, name = name));
     }
     Ok(format)
 }
@@ -142,13 +143,13 @@ unsafe fn open() -> Result<(), String> {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
-    Err("剪贴板暂时不可用，请稍后重试".to_owned())
+    Err(t!(Text::ClipBusy).to_owned())
 }
 
 /// Hand every entry to the clipboard, which takes ownership of the memory.
 unsafe fn fill(entries: &[(u32, Vec<u8>)]) -> Result<(), String> {
     // SAFETY: the caller opened the clipboard.
-    unsafe { EmptyClipboard() }.map_err(|error| format!("清空剪贴板失败：{error}"))?;
+    unsafe { EmptyClipboard() }.map_err(|error| t!(Text::ClipEmptyFailed, error = error))?;
     for (format, bytes) in entries {
         // SAFETY: the clipboard is open, so allocating and handing over memory is valid.
         let handle = unsafe { allocate(bytes)? };
@@ -158,7 +159,7 @@ unsafe fn fill(entries: &[(u32, Vec<u8>)]) -> Result<(), String> {
             unsafe {
                 let _ = GlobalFree(Some(handle));
             }
-            return Err("写入剪贴板失败".to_owned());
+            return Err(t!(Text::ClipWriteFailedPlain).to_owned());
         }
     }
     Ok(())
@@ -169,11 +170,11 @@ unsafe fn allocate(bytes: &[u8]) -> Result<HGLOBAL, String> {
     // SAFETY: the allocation is checked before it is locked and written through.
     unsafe {
         let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len())
-            .map_err(|error| format!("分配剪贴板内存失败：{error}"))?;
+            .map_err(|error| t!(Text::ClipAllocFailed, error = error))?;
         let target = GlobalLock(handle);
         if target.is_null() {
             let _ = GlobalFree(Some(handle));
-            return Err("锁定剪贴板内存失败".to_owned());
+            return Err(t!(Text::ClipLockFailed).to_owned());
         }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), target.cast::<u8>(), bytes.len());
         let _ = GlobalUnlock(handle);

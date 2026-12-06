@@ -25,6 +25,7 @@ use eframe::egui::{self, Key};
 use mt_core::Side;
 use mt_edit::{Editor, OneShot, PaletteItem, category_palettes, palettes};
 
+use crate::i18n::{Text, t};
 use crate::{App, MATH_FAMILY, MT_FAILURE, Pending, ZOOM_PRESETS, palette_text};
 
 /// 一个键位：一个键加上 Ctrl、Shift、Alt 三个修饰键的组合。
@@ -99,10 +100,10 @@ impl Chord {
                 "ctrl" | "control" | "cmd" | "command" => &mut command,
                 "shift" => &mut shift,
                 "alt" => &mut alt,
-                _ => return Err(format!("不认识的修饰键“{token}”（Ctrl、Shift、Alt）")),
+                _ => return Err(t!(Text::ShortcutUnknownModifier, token = token)),
             };
             if *flag {
-                return Err(format!("修饰键“{token}”写了两次"));
+                return Err(t!(Text::ShortcutModifierTwice, token = token));
             }
             *flag = true;
         }
@@ -110,7 +111,7 @@ impl Chord {
             .iter()
             .copied()
             .find(|key| usable_key(*key) && key.name().eq_ignore_ascii_case(key_name))
-            .ok_or_else(|| format!("不认识的键“{key_name}”"))?;
+            .ok_or_else(|| t!(Text::ShortcutUnknownKey, key_name = key_name))?;
         let chord = Self::new(key, command, shift, alt);
         chord.validate()?;
         Ok(chord)
@@ -119,17 +120,14 @@ impl Chord {
     /// 检查键位能不能分配：字符键要配合 Ctrl 或 Alt，否则会吞掉键入的字符。
     pub fn validate(self) -> Result<(), String> {
         if !usable_key(self.key) {
-            return Err(format!("{}不能用作快捷键", self.key.name()));
+            return Err(t!(Text::ShortcutKeyUnusable, key = self.key.name()));
         }
         let modified = self.command || self.alt || self.shift;
         if matches!(self.key, egui::Key::Escape | egui::Key::Enter) && !modified {
-            return Err(format!("{}用于确认和取消，需要配合修饰键", self.key.name()));
+            return Err(t!(Text::ShortcutKeyConfirms, key = self.key.name()));
         }
         if produces_text(self.key) && !self.command && !self.alt {
-            return Err(format!(
-                "{}会键入字符，需要配合 Ctrl 或 Alt",
-                self.key.name()
-            ));
+            return Err(t!(Text::ShortcutKeyTypes, key = self.key.name()));
         }
         Ok(())
     }
@@ -235,18 +233,18 @@ impl Category {
 
     pub fn name(self) -> &'static str {
         match self {
-            Category::File => "文件",
-            Category::Edit => "编辑",
-            Category::Selection => "选区",
-            Category::Cursor => "光标移动",
-            Category::View => "视图",
-            Category::Zoom => "缩放",
-            Category::Format => "格式与对齐",
-            Category::Nudge => "微调",
-            Category::OneShot => "一次性样式",
-            Category::Toolbar => "工具栏导航",
-            Category::Symbol => "符号",
-            Category::Template => "模板",
+            Category::File => t!(Text::MenuFile),
+            Category::Edit => t!(Text::MenuEdit),
+            Category::Selection => t!(Text::CategorySelection),
+            Category::Cursor => t!(Text::CategoryCursor),
+            Category::View => t!(Text::MenuView),
+            Category::Zoom => t!(Text::MenuZoom),
+            Category::Format => t!(Text::CategoryFormat),
+            Category::Nudge => t!(Text::CategoryNudge),
+            Category::OneShot => t!(Text::CategoryOneShot),
+            Category::Toolbar => t!(Text::CategoryToolbar),
+            Category::Symbol => t!(Text::LabelSymbol),
+            Category::Template => t!(Text::LabelTemplate),
         }
     }
 }
@@ -338,8 +336,8 @@ struct CommandDef {
     id: &'static str,
     category: Category,
     scope: Scope,
-    name: &'static str,
-    description: &'static str,
+    name: Text,
+    description: Text,
     factory: Option<Chord>,
     /// 带多余修饰键时仍按它处理。
     loose: bool,
@@ -352,8 +350,8 @@ const fn def(
     id: &'static str,
     category: Category,
     scope: Scope,
-    name: &'static str,
-    description: &'static str,
+    name: Text,
+    description: Text,
     factory: Option<Chord>,
 ) -> CommandDef {
     CommandDef {
@@ -387,8 +385,8 @@ static COMMANDS: [CommandDef; 59] = [
         "file.new",
         Category::File,
         Scope::Window,
-        "新建",
-        "打开一个新的公式窗口，当前公式留在原窗口。",
+        Text::CmdNew,
+        Text::CmdNewTip,
         Some(Chord::ctrl(Key::N)),
     ),
     def(
@@ -396,8 +394,8 @@ static COMMANDS: [CommandDef; 59] = [
         "file.open",
         Category::File,
         Scope::Window,
-        "打开",
-        "打开已有的公式文件。",
+        Text::CmdOpen,
+        Text::CmdOpenTip,
         Some(Chord::ctrl(Key::O)),
     ),
     def(
@@ -405,8 +403,8 @@ static COMMANDS: [CommandDef; 59] = [
         "file.save",
         Category::File,
         Scope::App,
-        "保存",
-        "写入公式文件。文本框占着键盘时也生效。",
+        Text::CmdSave,
+        Text::CmdSaveTip,
         Some(Chord::ctrl(Key::S)),
     ),
     def(
@@ -414,8 +412,8 @@ static COMMANDS: [CommandDef; 59] = [
         "file.save-as",
         Category::File,
         Scope::Window,
-        "另存为",
-        "换个路径或格式写一份，之后保存写回新文件。",
+        Text::CmdSaveAs,
+        Text::CmdSaveAsTip,
         None,
     ),
     def(
@@ -423,8 +421,8 @@ static COMMANDS: [CommandDef; 59] = [
         "file.print",
         Category::File,
         Scope::Window,
-        "打印",
-        "排成 PostScript 交给系统打印命令。",
+        Text::CmdPrint,
+        Text::CmdPrintTip,
         Some(Chord::ctrl(Key::P)),
     ),
     def(
@@ -432,8 +430,8 @@ static COMMANDS: [CommandDef; 59] = [
         "edit.undo",
         Category::Edit,
         Scope::Editor,
-        "撤销",
-        "撤销上一步。",
+        Text::CmdUndo,
+        Text::CmdUndoTip,
         Some(Chord::ctrl(Key::Z)),
     ),
     def(
@@ -441,8 +439,8 @@ static COMMANDS: [CommandDef; 59] = [
         "edit.redo",
         Category::Edit,
         Scope::Editor,
-        "重做",
-        "重做被撤销的一步。",
+        Text::CmdRedo,
+        Text::CmdRedoTip,
         Some(Chord::ctrl(Key::Y)),
     ),
     def(
@@ -450,8 +448,8 @@ static COMMANDS: [CommandDef; 59] = [
         "edit.redo-alt",
         Category::Edit,
         Scope::Editor,
-        "重做（备用）",
-        "重做被撤销的一步，与“重做”是同一个操作的第二个键位。",
+        Text::CmdRedoAlt,
+        Text::CmdRedoAltTip,
         Some(Chord::ctrl_shift(Key::Z)),
     ),
     def(
@@ -459,8 +457,8 @@ static COMMANDS: [CommandDef; 59] = [
         "edit.cut",
         Category::Edit,
         Scope::Clipboard,
-        "剪切",
-        "选中的内容进剪贴板并从公式删除。键位由平台固定。",
+        Text::CmdCut,
+        Text::CmdCutTip,
         Some(Chord::ctrl(Key::X)),
     )
     .fixed(),
@@ -469,8 +467,8 @@ static COMMANDS: [CommandDef; 59] = [
         "edit.copy",
         Category::Edit,
         Scope::Clipboard,
-        "复制",
-        "选中的内容，没有选区时是整个公式，放进剪贴板。键位由平台固定。",
+        Text::CmdCopy,
+        Text::CmdCopyTip,
         Some(Chord::ctrl(Key::C)),
     )
     .fixed(),
@@ -479,8 +477,8 @@ static COMMANDS: [CommandDef; 59] = [
         "edit.paste",
         Category::Edit,
         Scope::Clipboard,
-        "粘贴",
-        "从剪贴板在光标处插入公式。键位由平台固定。",
+        Text::CmdPaste,
+        Text::CmdPasteTip,
         Some(Chord::ctrl(Key::V)),
     )
     .fixed(),
@@ -489,8 +487,8 @@ static COMMANDS: [CommandDef; 59] = [
         "edit.clear",
         Category::Edit,
         Scope::Canvas,
-        "清空",
-        "删除选中的内容，不进剪贴板。",
+        Text::CmdClear,
+        Text::CmdClearTip,
         None,
     ),
     def(
@@ -498,8 +496,8 @@ static COMMANDS: [CommandDef; 59] = [
         "edit.backspace",
         Category::Edit,
         Scope::Editor,
-        "退格",
-        "删除选区，没有选区时删除光标前的一个字符或进入前一个构件。",
+        Text::CmdBackspace,
+        Text::CmdBackspaceTip,
         Some(Chord::plain(Key::Backspace)),
     )
     .loose(),
@@ -508,8 +506,8 @@ static COMMANDS: [CommandDef; 59] = [
         "edit.delete",
         Category::Edit,
         Scope::Editor,
-        "删除",
-        "删除选区，没有选区时删除光标后的一个字符或构件。",
+        Text::CmdDelete,
+        Text::CmdDeleteTip,
         Some(Chord::plain(Key::Delete)),
     )
     .loose(),
@@ -518,8 +516,8 @@ static COMMANDS: [CommandDef; 59] = [
         "edit.insert-symbols",
         Category::Edit,
         Scope::Window,
-        "插入符号对话框",
-        "按字面浏览并插入字符。",
+        Text::CmdInsertSymbols,
+        Text::CmdInsertSymbolsTip,
         None,
     ),
     def(
@@ -527,8 +525,8 @@ static COMMANDS: [CommandDef; 59] = [
         "select.all",
         Category::Selection,
         Scope::Canvas,
-        "全选",
-        "选中整个公式。",
+        Text::CmdSelectAll,
+        Text::CmdSelectAllTip,
         Some(Chord::ctrl(Key::A)),
     ),
     def(
@@ -536,8 +534,8 @@ static COMMANDS: [CommandDef; 59] = [
         "select.slot",
         Category::Selection,
         Scope::Editor,
-        "选中槽位",
-        "选中光标所在槽位的全部内容。",
+        Text::CmdSelectSlot,
+        Text::CmdSelectSlotTip,
         Some(Chord::ctrl_shift(Key::S)),
     ),
     def(
@@ -545,8 +543,8 @@ static COMMANDS: [CommandDef; 59] = [
         "select.extend-left",
         Category::Selection,
         Scope::Editor,
-        "向左扩选",
-        "把选区向左扩一个字符或构件。",
+        Text::CmdExtendLeft,
+        Text::CmdExtendLeftTip,
         Some(Chord::shift(Key::ArrowLeft)),
     )
     .loose(),
@@ -555,8 +553,8 @@ static COMMANDS: [CommandDef; 59] = [
         "select.extend-right",
         Category::Selection,
         Scope::Editor,
-        "向右扩选",
-        "把选区向右扩一个字符或构件。",
+        Text::CmdExtendRight,
+        Text::CmdExtendRightTip,
         Some(Chord::shift(Key::ArrowRight)),
     )
     .loose(),
@@ -565,8 +563,8 @@ static COMMANDS: [CommandDef; 59] = [
         "select.extend-word-left",
         Category::Selection,
         Scope::Editor,
-        "按词向左扩选",
-        "把选区向左扩一个词。",
+        Text::CmdExtendWordLeft,
+        Text::CmdExtendWordLeftTip,
         Some(Chord::ctrl_shift(Key::ArrowLeft)),
     ),
     def(
@@ -574,8 +572,8 @@ static COMMANDS: [CommandDef; 59] = [
         "select.extend-word-right",
         Category::Selection,
         Scope::Editor,
-        "按词向右扩选",
-        "把选区向右扩一个词。",
+        Text::CmdExtendWordRight,
+        Text::CmdExtendWordRightTip,
         Some(Chord::ctrl_shift(Key::ArrowRight)),
     ),
     def(
@@ -583,8 +581,8 @@ static COMMANDS: [CommandDef; 59] = [
         "select.extend-up",
         Category::Selection,
         Scope::Editor,
-        "向上扩选",
-        "把选区向上扩到相邻的槽位，跨过模板时整块选中。",
+        Text::CmdExtendUp,
+        Text::CmdExtendUpTip,
         Some(Chord::shift(Key::ArrowUp)),
     )
     .loose(),
@@ -593,8 +591,8 @@ static COMMANDS: [CommandDef; 59] = [
         "select.extend-down",
         Category::Selection,
         Scope::Editor,
-        "向下扩选",
-        "把选区向下扩到相邻的槽位，跨过模板时整块选中。",
+        Text::CmdExtendDown,
+        Text::CmdExtendDownTip,
         Some(Chord::shift(Key::ArrowDown)),
     )
     .loose(),
@@ -603,8 +601,8 @@ static COMMANDS: [CommandDef; 59] = [
         "cursor.left",
         Category::Cursor,
         Scope::Editor,
-        "光标左移",
-        "光标向左一步，到头后进入前一个槽位。",
+        Text::CmdMoveLeft,
+        Text::CmdMoveLeftTip,
         Some(Chord::plain(Key::ArrowLeft)),
     )
     .loose(),
@@ -613,8 +611,8 @@ static COMMANDS: [CommandDef; 59] = [
         "cursor.right",
         Category::Cursor,
         Scope::Editor,
-        "光标右移",
-        "光标向右一步，到头后进入后一个槽位。",
+        Text::CmdMoveRight,
+        Text::CmdMoveRightTip,
         Some(Chord::plain(Key::ArrowRight)),
     )
     .loose(),
@@ -623,8 +621,8 @@ static COMMANDS: [CommandDef; 59] = [
         "cursor.up",
         Category::Cursor,
         Scope::Editor,
-        "光标上移",
-        "光标移到上方的槽位或上一行。",
+        Text::CmdMoveUp,
+        Text::CmdMoveUpTip,
         Some(Chord::plain(Key::ArrowUp)),
     )
     .loose(),
@@ -633,8 +631,8 @@ static COMMANDS: [CommandDef; 59] = [
         "cursor.down",
         Category::Cursor,
         Scope::Editor,
-        "光标下移",
-        "光标移到下方的槽位或下一行。",
+        Text::CmdMoveDown,
+        Text::CmdMoveDownTip,
         Some(Chord::plain(Key::ArrowDown)),
     )
     .loose(),
@@ -643,8 +641,8 @@ static COMMANDS: [CommandDef; 59] = [
         "cursor.next-slot",
         Category::Cursor,
         Scope::Editor,
-        "下一个槽位",
-        "光标跳到下一个槽位。",
+        Text::CmdNextSlot,
+        Text::CmdNextSlotTip,
         Some(Chord::plain(Key::Tab)),
     )
     .loose(),
@@ -653,8 +651,8 @@ static COMMANDS: [CommandDef; 59] = [
         "cursor.prev-slot",
         Category::Cursor,
         Scope::Editor,
-        "上一个槽位",
-        "光标跳到上一个槽位。",
+        Text::CmdPrevSlot,
+        Text::CmdPrevSlotTip,
         Some(Chord::shift(Key::Tab)),
     )
     .loose(),
@@ -663,8 +661,8 @@ static COMMANDS: [CommandDef; 59] = [
         "cursor.line-start",
         Category::Cursor,
         Scope::Editor,
-        "行首",
-        "光标移到所在行的开头。",
+        Text::CmdLineStart,
+        Text::CmdLineStartTip,
         Some(Chord::plain(Key::Home)),
     )
     .loose(),
@@ -673,8 +671,8 @@ static COMMANDS: [CommandDef; 59] = [
         "cursor.line-end",
         Category::Cursor,
         Scope::Editor,
-        "行尾",
-        "光标移到所在行的末尾。",
+        Text::CmdLineEnd,
+        Text::CmdLineEndTip,
         Some(Chord::plain(Key::End)),
     )
     .loose(),
@@ -683,8 +681,8 @@ static COMMANDS: [CommandDef; 59] = [
         "view.show-all",
         Category::View,
         Scope::Window,
-        "显示全部",
-        "把显式空格画成灰标记，对齐点画成红标记。",
+        Text::CmdShowAll,
+        Text::CmdShowAllTip,
         Some(Chord::ctrl_shift(Key::Y)),
     ),
     def(
@@ -692,8 +690,8 @@ static COMMANDS: [CommandDef; 59] = [
         "view.nesting",
         Category::View,
         Scope::Window,
-        "嵌套视图",
-        "给每个槽位画灰色凹陷背景，便于看清光标所在位置。",
+        Text::CmdShowNesting,
+        Text::CmdShowNestingTip,
         Some(Chord::ctrl_shift(Key::N)),
     ),
     def(
@@ -701,8 +699,8 @@ static COMMANDS: [CommandDef; 59] = [
         "view.ruler",
         Category::View,
         Scope::Window,
-        "标尺",
-        "显示或隐藏画布顶部的标尺。",
+        Text::CmdRuler,
+        Text::CmdRulerTip,
         Some(Chord::ctrl_alt(Key::R)),
     ),
     def(
@@ -710,8 +708,8 @@ static COMMANDS: [CommandDef; 59] = [
         "zoom.100",
         Category::Zoom,
         Scope::Window,
-        "缩放 100%",
-        "画布倍率设为 100%，只影响显示。",
+        Text::CmdZoom100,
+        Text::CmdZoom100Tip,
         Some(Chord::ctrl(Key::Num1)),
     ),
     def(
@@ -719,8 +717,8 @@ static COMMANDS: [CommandDef; 59] = [
         "zoom.200",
         Category::Zoom,
         Scope::Window,
-        "缩放 200%",
-        "画布倍率设为 200%，只影响显示。",
+        Text::CmdZoom200,
+        Text::CmdZoom200Tip,
         Some(Chord::ctrl(Key::Num2)),
     ),
     def(
@@ -728,8 +726,8 @@ static COMMANDS: [CommandDef; 59] = [
         "zoom.400",
         Category::Zoom,
         Scope::Window,
-        "缩放 400%",
-        "画布倍率设为 400%，只影响显示。",
+        Text::CmdZoom400,
+        Text::CmdZoom400Tip,
         Some(Chord::ctrl(Key::Num4)),
     ),
     def(
@@ -737,8 +735,8 @@ static COMMANDS: [CommandDef; 59] = [
         "zoom.800",
         Category::Zoom,
         Scope::Window,
-        "缩放 800%",
-        "画布倍率设为 800%，只影响显示。",
+        Text::CmdZoom800,
+        Text::CmdZoom800Tip,
         Some(Chord::ctrl(Key::Num8)),
     ),
     def(
@@ -746,8 +744,8 @@ static COMMANDS: [CommandDef; 59] = [
         "format.align-left",
         Category::Format,
         Scope::Editor,
-        "左对齐",
-        "行栈或矩阵整体左对齐。",
+        Text::AlignLeft,
+        Text::CmdAlignLeftTip,
         Some(Chord::ctrl_shift(Key::L)),
     ),
     def(
@@ -755,8 +753,8 @@ static COMMANDS: [CommandDef; 59] = [
         "format.align-center",
         Category::Format,
         Scope::Editor,
-        "居中",
-        "行栈或矩阵整体居中。",
+        Text::AlignCenter,
+        Text::CmdAlignCenterTip,
         Some(Chord::ctrl_shift(Key::J)),
     ),
     def(
@@ -764,8 +762,8 @@ static COMMANDS: [CommandDef; 59] = [
         "format.align-right",
         Category::Format,
         Scope::Editor,
-        "右对齐",
-        "行栈或矩阵整体右对齐。",
+        Text::AlignRight,
+        Text::CmdAlignRightTip,
         Some(Chord::ctrl_shift(Key::R)),
     ),
     def(
@@ -773,8 +771,8 @@ static COMMANDS: [CommandDef; 59] = [
         "format.align-at-relation",
         Category::Format,
         Scope::Editor,
-        "在等号处对齐",
-        "按行内第一个关系符分列，左段右对齐、右段左对齐。",
+        Text::AlignAtRelation,
+        Text::CmdAlignAtRelationTip,
         None,
     ),
     def(
@@ -782,8 +780,8 @@ static COMMANDS: [CommandDef; 59] = [
         "format.align-at-decimal",
         Category::Format,
         Scope::Editor,
-        "在小数点处对齐",
-        "按行内第一个小数点分列。",
+        Text::AlignAtDecimal,
+        Text::CmdAlignAtDecimalTip,
         None,
     ),
     def(
@@ -791,8 +789,8 @@ static COMMANDS: [CommandDef; 59] = [
         "format.rotate-fence",
         Category::Format,
         Scope::Editor,
-        "旋转括号对齐",
-        "在括号对齐的几种方式之间轮换。",
+        Text::CmdRotateFence,
+        Text::CmdRotateFenceTip,
         Some(Chord::ctrl_shift(Key::A)),
     ),
     def(
@@ -800,8 +798,8 @@ static COMMANDS: [CommandDef; 59] = [
         "nudge.left",
         Category::Nudge,
         Scope::Editor,
-        "向左微调",
-        "选中项向左偏移一个屏幕像素。",
+        Text::CmdNudgeLeft,
+        Text::CmdNudgeLeftTip,
         Some(Chord::ctrl(Key::ArrowLeft)),
     ),
     def(
@@ -809,8 +807,8 @@ static COMMANDS: [CommandDef; 59] = [
         "nudge.right",
         Category::Nudge,
         Scope::Editor,
-        "向右微调",
-        "选中项向右偏移一个屏幕像素。",
+        Text::CmdNudgeRight,
+        Text::CmdNudgeRightTip,
         Some(Chord::ctrl(Key::ArrowRight)),
     ),
     def(
@@ -818,8 +816,8 @@ static COMMANDS: [CommandDef; 59] = [
         "nudge.up",
         Category::Nudge,
         Scope::Editor,
-        "向上微调",
-        "选中项向上偏移一个屏幕像素。",
+        Text::CmdNudgeUp,
+        Text::CmdNudgeUpTip,
         Some(Chord::ctrl(Key::ArrowUp)),
     ),
     def(
@@ -827,8 +825,8 @@ static COMMANDS: [CommandDef; 59] = [
         "nudge.down",
         Category::Nudge,
         Scope::Editor,
-        "向下微调",
-        "选中项向下偏移一个屏幕像素。",
+        Text::CmdNudgeDown,
+        Text::CmdNudgeDownTip,
         Some(Chord::ctrl(Key::ArrowDown)),
     ),
     def(
@@ -836,8 +834,8 @@ static COMMANDS: [CommandDef; 59] = [
         "nudge.reset",
         Category::Nudge,
         Scope::Canvas,
-        "清除微调",
-        "清除选中项的位置偏移。",
+        Text::CmdResetNudge,
+        Text::CmdResetNudgeTip,
         None,
     ),
     def(
@@ -845,8 +843,8 @@ static COMMANDS: [CommandDef; 59] = [
         "one-shot.greek",
         Category::OneShot,
         Scope::Editor,
-        "下一个字符用希腊符号样式",
-        "只对紧接着键入的一个字符生效。",
+        Text::CmdOneShotGreek,
+        Text::CmdOneShotTip,
         Some(Chord::ctrl(Key::G)),
     ),
     def(
@@ -854,8 +852,8 @@ static COMMANDS: [CommandDef; 59] = [
         "one-shot.vector",
         Category::OneShot,
         Scope::Editor,
-        "下一个字符用向量矩阵样式",
-        "只对紧接着键入的一个字符生效。",
+        Text::CmdOneShotVector,
+        Text::CmdOneShotTip,
         Some(Chord::ctrl(Key::B)),
     ),
     def(
@@ -863,8 +861,8 @@ static COMMANDS: [CommandDef; 59] = [
         "one-shot.user1",
         Category::OneShot,
         Scope::Editor,
-        "下一个字符用 User 1 样式",
-        "只对紧接着键入的一个字符生效。",
+        Text::CmdOneShotUser1,
+        Text::CmdOneShotTip,
         Some(Chord::ctrl(Key::U)),
     ),
     def(
@@ -872,8 +870,8 @@ static COMMANDS: [CommandDef; 59] = [
         "one-shot.user2",
         Category::OneShot,
         Scope::Editor,
-        "下一个字符用 User 2 样式",
-        "只对紧接着键入的一个字符生效。",
+        Text::CmdOneShotUser2,
+        Text::CmdOneShotTip,
         Some(Chord::ctrl_alt(Key::U)),
     ),
     def(
@@ -881,8 +879,8 @@ static COMMANDS: [CommandDef; 59] = [
         "toolbar.symbols",
         Category::Toolbar,
         Scope::Toolbar,
-        "转到符号面板按钮",
-        "键盘焦点移到符号面板按钮，用方向键选择，回车展开。",
+        Text::CmdFocusSymbols,
+        Text::CmdFocusSymbolsTip,
         Some(Chord::plain(Key::F2)),
     ),
     def(
@@ -890,8 +888,8 @@ static COMMANDS: [CommandDef; 59] = [
         "toolbar.symbols-alt",
         Category::Toolbar,
         Scope::Toolbar,
-        "转到符号面板按钮（备用）",
-        "与“转到符号面板按钮”是同一个操作的第二个键位。",
+        Text::CmdFocusSymbolsAlt,
+        Text::CmdFocusSymbolsAltTip,
         Some(Chord::plain(Key::F5)),
     ),
     def(
@@ -899,8 +897,8 @@ static COMMANDS: [CommandDef; 59] = [
         "toolbar.templates",
         Category::Toolbar,
         Scope::Toolbar,
-        "转到模板面板按钮",
-        "键盘焦点移到模板面板按钮。",
+        Text::CmdFocusTemplates,
+        Text::CmdFocusTemplatesTip,
         Some(Chord::plain(Key::F6)),
     ),
     def(
@@ -908,8 +906,8 @@ static COMMANDS: [CommandDef; 59] = [
         "toolbar.small-bar",
         Category::Toolbar,
         Scope::Toolbar,
-        "转到小工具条",
-        "键盘焦点移到小工具条。",
+        Text::CmdFocusSmallBar,
+        Text::CmdFocusSmallBarTip,
         Some(Chord::plain(Key::F7)),
     ),
     def(
@@ -917,8 +915,8 @@ static COMMANDS: [CommandDef; 59] = [
         "toolbar.category-bar",
         Category::Toolbar,
         Scope::Toolbar,
-        "转到分类条",
-        "键盘焦点移到当前分类的条目条。",
+        Text::CmdFocusCategoryBar,
+        Text::CmdFocusCategoryBarTip,
         Some(Chord::plain(Key::F8)),
     ),
     def(
@@ -926,8 +924,8 @@ static COMMANDS: [CommandDef; 59] = [
         "toolbar.category-tabs",
         Category::Toolbar,
         Scope::Toolbar,
-        "转到分类标签",
-        "按下后再按数字 1 到 7，焦点移到对应的分类标签。数字不能改。",
+        Text::CmdFocusCategoryTabs,
+        Text::CmdFocusCategoryTabsTip,
         Some(Chord::ctrl(Key::F10)),
     ),
 ];
@@ -985,8 +983,8 @@ fn build_table() -> Table {
         .map(|def| Entry {
             id: def.id.to_owned(),
             category: def.category,
-            name: def.name.to_owned(),
-            description: def.description.to_owned(),
+            name: t!(def.name).to_owned(),
+            description: t!(def.description).to_owned(),
             factory: def.factory,
             action: Action::Command(def.command),
             scope: def.scope,
@@ -1086,7 +1084,7 @@ impl Keymap {
     /// 悬停说明里的键位提示，如“撤销上一步（Ctrl+Z）”。
     pub fn noted(&self, text: &str, command: Command) -> String {
         match self.command_chord(command) {
-            Some(chord) => format!("{text}（{chord}）"),
+            Some(chord) => t!(Text::ShortcutNoted, text = text, chord = chord),
             None => text.to_owned(),
         }
     }
@@ -1180,18 +1178,23 @@ impl Keymap {
         let mut assigned: Vec<(usize, usize)> = Vec::new();
         for &(line, id, value) in pairs {
             let Some(&index) = table().by_id.get(id) else {
-                return Err((line, format!("未知的条目 ID“{id}”")));
+                return Err((line, t!(Text::ShortcutUnknownId, id = id)));
             };
             if let Some(first) = seen.insert(index, line) {
-                return Err((line, format!("条目“{id}”在第 {first} 行已经写过")));
+                return Err((line, t!(Text::ShortcutDuplicateId, id = id, first = first)));
             }
             let chord = if value == "none" {
                 None
             } else {
-                Some(Chord::parse(value).map_err(|message| (line, format!("“{id}”：{message}")))?)
+                Some(Chord::parse(value).map_err(|message| {
+                    (
+                        line,
+                        t!(Text::ShortcutIdMessage, id = id, message = message),
+                    )
+                })?)
             };
             if entries()[index].fixed && chord != entries()[index].factory {
-                return Err((line, format!("“{id}”的键位由平台固定，不能改")));
+                return Err((line, t!(Text::ShortcutFixedId, id = id)));
             }
             keymap.current[index] = chord;
             assigned.push((line, index));
@@ -1207,10 +1210,11 @@ impl Keymap {
                     .map_or(line, |(owner_line, _)| (*owner_line).max(line));
                 return Err((
                     owner_line,
-                    format!(
-                        "键位 {chord} 同时分配给“{}”和“{}”",
-                        entries()[index].id,
-                        entries()[owner].id
+                    t!(
+                        Text::ShortcutDoubleAssign,
+                        chord = chord,
+                        first = entries()[index].id,
+                        second = entries()[owner].id
                     ),
                 ));
             }
@@ -1499,11 +1503,11 @@ impl Page {
         };
         match keymap.set(conflict.index, Some(conflict.chord), true) {
             Ok(()) => {
-                self.message = Some(format!(
-                    "已把 {} 从“{}”改给“{}”",
-                    conflict.chord,
-                    entries()[conflict.owner].name,
-                    entries()[conflict.index].name
+                self.message = Some(t!(
+                    Text::ShortcutReassigned,
+                    chord = conflict.chord,
+                    from = entries()[conflict.owner].name,
+                    to = entries()[conflict.index].name
                 ));
                 true
             }
@@ -1522,7 +1526,7 @@ impl Page {
         self.capturing = false;
         self.conflict = None;
         if keymap.chord(index).is_none() {
-            self.message = Some(format!("“{}”本来就没有键位", entries()[index].name));
+            self.message = Some(t!(Text::ShortcutNoKey, name = entries()[index].name));
             return false;
         }
         self.try_set(keymap, index, None)
@@ -1536,7 +1540,10 @@ impl Page {
         self.capturing = false;
         self.conflict = None;
         if !keymap.is_modified(index) {
-            self.message = Some(format!("“{}”已经是工厂键位", entries()[index].name));
+            self.message = Some(t!(
+                Text::ShortcutAlreadyFactory,
+                name = entries()[index].name
+            ));
             return false;
         }
         self.try_set(keymap, index, entries()[index].factory)
@@ -1548,11 +1555,11 @@ impl Page {
         self.conflict = None;
         let factory = Keymap::factory();
         if *keymap == factory {
-            self.message = Some("当前已经是全部工厂键位".to_owned());
+            self.message = Some(t!(Text::ShortcutAllFactoryAlready).to_owned());
             return false;
         }
         *keymap = factory;
-        self.message = Some("已恢复全部工厂键位".to_owned());
+        self.message = Some(t!(Text::ShortcutAllRestored).to_owned());
         true
     }
 
@@ -1561,8 +1568,8 @@ impl Page {
             Ok(()) => {
                 let name = &entries()[index].name;
                 self.message = Some(match chord {
-                    Some(chord) => format!("已把 {chord} 分配给“{name}”"),
-                    None => format!("已移除“{name}”的键位"),
+                    Some(chord) => t!(Text::ShortcutAssigned, chord = chord, name = name),
+                    None => t!(Text::ShortcutRemoved, name = name),
                 });
                 true
             }
@@ -1593,12 +1600,13 @@ fn describe(error: &SetError, index: usize, chord: Option<Chord>) -> String {
     match error {
         SetError::Invalid(reason) => reason.clone(),
         SetError::Fixed(fixed) if *fixed == index => {
-            format!("“{}”的键位由平台固定，不能改动", entry.name)
+            t!(Text::ShortcutFixedOwn, name = entry.name)
         }
-        SetError::Fixed(fixed) => format!(
-            "{}由“{}”固定占用，不能分配",
-            chord.map_or("该键位".to_owned(), |chord| chord.to_string()),
-            entries()[*fixed].name
+        SetError::Fixed(fixed) => t!(
+            Text::ShortcutHeldByFixed,
+            chord = chord.map_or(t!(Text::ShortcutThisKey).to_owned(), |chord| chord
+                .to_string()),
+            owner = entries()[*fixed].name
         ),
         SetError::Conflict(_) => String::new(),
     }
@@ -1637,21 +1645,24 @@ fn take_capture(ctx: &egui::Context) -> Capture {
 /// 画设置页，返回键位表有没有变。
 pub fn show_page(ui: &mut egui::Ui, page: &mut Page, keymap: &mut Keymap) -> bool {
     let mut changed = false;
-    ui.label("为命令、符号、模板分配键盘快捷键。点一行选中，再点“录入键位”按下新的组合。");
+    ui.label(t!(Text::ShortcutIntro));
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("shortcut-category")
-            .selected_text(page.category.map_or("全部分类", Category::name))
+            .selected_text(
+                page.category
+                    .map_or(t!(Text::ShortcutAllCategories), Category::name),
+            )
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut page.category, None, "全部分类");
+                ui.selectable_value(&mut page.category, None, t!(Text::ShortcutAllCategories));
                 for category in Category::ALL {
                     ui.selectable_value(&mut page.category, Some(category), category.name());
                 }
             });
-        ui.label("搜索");
+        ui.label(t!(Text::LabelSearch));
         ui.add(
             egui::TextEdit::singleline(&mut page.query)
                 .desired_width(180.0)
-                .hint_text("名称、说明或键位"),
+                .hint_text(t!(Text::ShortcutSearchHint)),
         );
     });
     let visible = page.visible(keymap);
@@ -1676,9 +1687,11 @@ pub fn show_page(ui: &mut egui::Ui, page: &mut Page, keymap: &mut Keymap) -> boo
                     }
                     let chord = keymap
                         .chord(index)
-                        .map_or("未分配".to_owned(), |chord| chord.to_string());
+                        .map_or(t!(Text::ShortcutUnassigned).to_owned(), |chord| {
+                            chord.to_string()
+                        });
                     ui.weak(if keymap.is_modified(index) {
-                        format!("{chord}（已修改）")
+                        t!(Text::ShortcutModified, chord = chord)
                     } else {
                         chord
                     });
@@ -1686,13 +1699,13 @@ pub fn show_page(ui: &mut egui::Ui, page: &mut Page, keymap: &mut Keymap) -> boo
             }
         });
     if visible.is_empty() {
-        ui.weak("没有符合条件的条目");
+        ui.weak(t!(Text::ShortcutNoMatches));
     }
     ui.separator();
     if let Some(index) = page.selected {
         changed |= show_selected(ui, page, keymap, index);
     } else {
-        ui.weak("选中一行后，在这里分配、替换或移除它的键位。");
+        ui.weak(t!(Text::ShortcutSelectRow));
     }
     if let Some(message) = &page.message {
         let failed = page.conflict.is_some() || page.capturing;
@@ -1704,8 +1717,8 @@ pub fn show_page(ui: &mut egui::Ui, page: &mut Page, keymap: &mut Keymap) -> boo
     }
     ui.separator();
     if ui
-        .button("恢复全部工厂键位")
-        .on_hover_text("全部条目回到出厂时的键位，自己加的键位都会清掉")
+        .button(t!(Text::ShortcutRestoreAll))
+        .on_hover_text(t!(Text::ShortcutRestoreAllTip))
         .clicked()
     {
         changed |= page.restore_all(keymap);
@@ -1728,12 +1741,15 @@ fn show_selected(ui: &mut egui::Ui, page: &mut Page, keymap: &mut Keymap, index:
         ui.strong(&entry.name);
     });
     ui.label(&entry.description);
-    let chord_text =
-        |chord: Option<Chord>| chord.map_or("未分配".to_owned(), |chord| chord.to_string());
-    ui.label(format!(
-        "当前键位：{}，工厂键位：{}",
-        chord_text(keymap.chord(index)),
-        chord_text(entry.factory)
+    let chord_text = |chord: Option<Chord>| {
+        chord.map_or(t!(Text::ShortcutUnassigned).to_owned(), |chord| {
+            chord.to_string()
+        })
+    };
+    ui.label(t!(
+        Text::ShortcutCurrentAndFactory,
+        current = chord_text(keymap.chord(index)),
+        factory = chord_text(entry.factory)
     ));
     if page.capturing {
         match take_capture(ui.ctx()) {
@@ -1746,16 +1762,16 @@ fn show_selected(ui: &mut egui::Ui, page: &mut Page, keymap: &mut Keymap, index:
         ui.horizontal(|ui| {
             ui.colored_label(
                 MT_FAILURE,
-                format!(
-                    "{} 已被“{}”占用",
-                    conflict.chord,
-                    entries()[conflict.owner].name
+                t!(
+                    Text::ShortcutTakenBy,
+                    chord = conflict.chord,
+                    owner = entries()[conflict.owner].name
                 ),
             );
-            if ui.button("覆盖").clicked() {
+            if ui.button(t!(Text::ButtonOverwrite)).clicked() {
                 changed |= page.overwrite(keymap);
             }
-            if ui.button("取消").clicked() {
+            if ui.button(t!(Text::ButtonCancel)).clicked() {
                 page.cancel();
             }
         });
@@ -1763,11 +1779,11 @@ fn show_selected(ui: &mut egui::Ui, page: &mut Page, keymap: &mut Keymap, index:
     ui.horizontal(|ui| {
         ui.add_enabled_ui(!entry.fixed, |ui| {
             let label = if page.capturing {
-                "请按下新的键位，Esc 取消"
+                t!(Text::ShortcutPressKey)
             } else if keymap.chord(index).is_some() {
-                "替换键位"
+                t!(Text::ShortcutReplaceKey)
             } else {
-                "录入键位"
+                t!(Text::ShortcutRecordKey)
             };
             if ui.button(label).clicked() {
                 if page.capturing {
@@ -1777,14 +1793,20 @@ fn show_selected(ui: &mut egui::Ui, page: &mut Page, keymap: &mut Keymap, index:
                 }
             }
             if ui
-                .add_enabled(keymap.chord(index).is_some(), egui::Button::new("移除"))
+                .add_enabled(
+                    keymap.chord(index).is_some(),
+                    egui::Button::new(t!(Text::ButtonRemove)),
+                )
                 .clicked()
             {
                 changed |= page.remove(keymap);
             }
             if ui
-                .add_enabled(keymap.is_modified(index), egui::Button::new("恢复当前项"))
-                .on_hover_text("回到这一项的工厂键位")
+                .add_enabled(
+                    keymap.is_modified(index),
+                    egui::Button::new(t!(Text::ShortcutRestoreSelected)),
+                )
+                .on_hover_text(t!(Text::ShortcutRestoreSelectedTip))
                 .clicked()
             {
                 changed |= page.restore_selected(keymap);

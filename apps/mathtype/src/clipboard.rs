@@ -11,6 +11,7 @@
 //! target，`clipboard_owner.py` 就是这个属主（公式负载只有几 KB，不需要 INCR）。
 //! Wayland 应用经合成器桥接读取 X 属主的内容。
 
+use crate::i18n::{Text, t};
 use mt_core::{Math, Matrix, MatrixKind, Node, Side};
 
 #[cfg(target_os = "macos")]
@@ -189,9 +190,9 @@ fn negotiate(
         }
     }
     if targets.iter().any(|offered| offered.starts_with("image/")) {
-        return Err("剪贴板里是图片，无法还原成可编辑公式".to_owned());
+        return Err(t!(Text::ClipIsImage).to_owned());
     }
-    Err("剪贴板里没有可识别的公式格式".to_owned())
+    Err(t!(Text::ClipNoEquation).to_owned())
 }
 
 /// 把一种 target 的字节解析成粘贴内容，解析不了返回 None。
@@ -298,9 +299,8 @@ pub fn preferences() -> Result<mt_mtef::Preferences, String> {
 
 /// The preferences one MTEF stream declares.
 fn declared_preferences(data: &[u8]) -> Result<mt_mtef::Preferences, String> {
-    let parsed = mt_mtef::read(data).map_err(|error| format!("剪贴板公式读取失败：{error}"))?;
-    crate::declared_preferences(parsed)
-        .ok_or_else(|| "剪贴板公式没有声明字号、样式、间距".to_owned())
+    let parsed = mt_mtef::read(data).map_err(|error| t!(Text::ClipReadFailed, error = error))?;
+    crate::declared_preferences(parsed).ok_or_else(|| t!(Text::ClipNoPreferences).to_owned())
 }
 
 /// The preferences from the MTEF target on the system clipboard.
@@ -313,7 +313,7 @@ fn mtef_preferences(
         .iter()
         .any(|target| target == mt_mtef::CLIPBOARD_FORMAT)
     {
-        return Err("剪贴板里没有带公式偏好的 MTEF 公式".to_owned());
+        return Err(t!(Text::ClipNoMtefWithPreferences).to_owned());
     }
     let data = read(mt_mtef::CLIPBOARD_FORMAT)?;
     declared_preferences(&data)

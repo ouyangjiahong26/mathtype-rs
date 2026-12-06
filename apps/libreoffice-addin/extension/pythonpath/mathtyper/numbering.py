@@ -22,6 +22,7 @@ The UNO shapes were verified by probe against LibreOffice 26.2:
   of the sequence field inside the bookmark and jumps there on click.
 """
 
+from mathtyper import i18n
 from mathtyper.commands import SEQUENCE_NAME, BOOKMARK_PREFIX
 
 SET_EXPRESSION = "com.sun.star.text.TextField.SetExpression"
@@ -34,8 +35,9 @@ START_PROPERTY = "MTNumberingStart"
 
 PLAIN, CHAPTER, SECTION = "plain", "chapter", "section"
 STYLES = (PLAIN, CHAPTER, SECTION)
-# The styles as the settings dialog offers them, with their labels.
-STYLE_LABELS = ((PLAIN, "纯序号"), (CHAPTER, "章.序号"), (SECTION, "章.节.序号"))
+# The styles as the settings dialog offers them, in `STYLES` order, each label
+# a message key (`i18n.text` resolves it).
+STYLE_LABELS = ((PLAIN, "style.plain"), (CHAPTER, "style.chapter"), (SECTION, "style.section"))
 # The outline level each style restarts under, as Writer counts it (1 is Heading 1);
 # -1 restarts never.
 CHAPTER_LEVELS = {PLAIN: -1, CHAPTER: 1, SECTION: 2}
@@ -294,16 +296,22 @@ def apply_break(doc, at, chapter, section, delete):
     if delete:
         target = section_heading if section_heading is not None else chapter_heading
         if target is None:
-            raise CommandError("插入点之前还没有章节标题，先插入“下一章”或“下一节”。")
+            raise CommandError(i18n.text(
+                "error.no_chapter_section_heading",
+                chapter=i18n.text("cmd.insert_chapter_break"),
+                section=i18n.text("cmd.insert_section_break"),
+            ))
         cursor = target.getText().createTextCursorByRange(target.getStart())
         cursor.gotoEndOfParagraph(True)
         cursor.ParaStyleName = BODY_STYLE
         return
     if chapter is not None:
         if chapter_heading is None:
-            raise CommandError("插入点之前还没有章标题，先插入“下一章”。")
+            raise CommandError(i18n.text(
+                "error.no_chapter_heading", chapter=i18n.text("cmd.insert_chapter_break")))
         _set_heading_start(chapter_heading, chapter)
     if section is not None:
         if section_heading is None:
-            raise CommandError("当前章还没有节标题，先插入“下一节”。")
+            raise CommandError(i18n.text(
+                "error.no_section_heading", section=i18n.text("cmd.insert_section_break")))
         _set_heading_start(section_heading, section)

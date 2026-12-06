@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::i18n::{Text, t};
 use mt_mtef::Preferences;
 use mt_style_preset::StylePreset;
 
@@ -42,24 +43,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         };
         match argument {
             "--help" | "-h" => {
-                println!(
-                    "mathtype-rs format-equations <in.docx> \
-                     (--preset <id|name|file> | --from <clipboard|new-equation>) \
-                     [--only <1,3>] [--out <path>] [--json]\n\
-                     \n\
-                     --preset  内置预设的 id 或名称（default、classic、compact、large-print，\
-                     或默认、经典 MathType、紧凑、大字号），也可给预设文件\n\
-                     --from    取剪贴板里公式的偏好（clipboard），或编辑器的新公式偏好\
-                     （new-equation）\n\
-                     --only    只处理给定序号的对象，1 起，逗号分隔；序号按文档顺序里可格式化的\
-                     嵌入对象计数\n\
-                     --out     输出 docx 路径（默认 <名>-formatted.docx）\n\
-                     --json    同时写出机器可读的 report.json\n\
-                     \n\
-                     --preset 与 --from 只能给一个。重设每个嵌入公式对象的字号、样式与间距，\
-                     不改变承载形式与其他部件。公式树不保存颜色与标尺记录，这类记录重写时不会\
-                     写回，逐项结果给出跳过条数。"
-                );
+                println!("{}", t!(Text::FormatUsage));
                 return Ok(0);
             }
             "--preset" => {
@@ -124,7 +108,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             let cancelled = CANCELLED.load(Ordering::SeqCst);
             if cancelled {
                 if !seen_cancel {
-                    eprintln!("已中断，当前项未处理，已完成项保留");
+                    eprintln!("{}", t!(Text::FormatInterrupted));
                     seen_cancel = true;
                 }
                 return false;
@@ -160,23 +144,26 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     }
 
     if report.total == 0 {
-        println!("文档里没有公式对象，未写出文档");
+        println!("{}", t!(Text::FormatNoObjects));
     }
     println!(
-        "格式化公式{}：共 {} 个，成功 {}，失败 {}{}",
-        if report.aborted {
-            "已中止"
-        } else {
-            "完成"
-        },
-        report.total,
-        report.succeeded,
-        report.failures.len(),
-        if report.failures.is_empty() {
-            String::new()
-        } else {
-            "，失败项:".to_owned()
-        }
+        "{}",
+        t!(
+            Text::FormatSummary,
+            outcome = if report.aborted {
+                t!(Text::BatchAborted)
+            } else {
+                t!(Text::BatchDone)
+            },
+            total = report.total,
+            succeeded = report.succeeded,
+            failed = report.failures.len(),
+            failures = if report.failures.is_empty() {
+                String::new()
+            } else {
+                t!(Text::FormatFailuresHead).to_owned()
+            }
+        )
     );
     for failure in &report.failures {
         println!(
@@ -203,6 +190,9 @@ pub(crate) fn load_preset(value: &str) -> Result<StylePreset, String> {
 }
 
 /// Resolves `--from`: the formula on the clipboard, or the editor's new-equation preferences.
+///
+/// The name it returns goes into the report file, which stays Chinese whatever language the
+/// interface speaks, so it is a constant and not a text of the language tables.
 pub(crate) fn load_source(value: &str) -> Result<(Preferences, String), String> {
     match value {
         "clipboard" => Ok((crate::clipboard::preferences()?, "剪贴板公式".to_owned())),
