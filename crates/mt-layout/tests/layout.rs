@@ -2062,6 +2062,183 @@ fn a_brace_assembly_puts_its_cusp_on_the_centre() {
 }
 
 #[test]
+fn a_short_grown_brace_draws_its_base_glyph_stretched() {
+    // The brace template with nothing typed yet. Its material is a little taller than the base
+    // brace, far short of the top, cusp and bottom pieces' 2.01 em at the tightest joint.
+    // Assembling it would run the cusp's stems into the hooks' curves and square off the ends.
+    let laid = lay_with(
+        Node::Fence(Box::new(Fence {
+            open: Delim::Brace,
+            close: Delim::Brace,
+            body: Node::empty(),
+            align: FenceAlign::Axis,
+        })),
+        &Pieces,
+    );
+    assert!(
+        fence_pieces(&laid).is_empty(),
+        "a short brace is drawn as one glyph per side, not pieces: {:?}",
+        fence_pieces(&laid)
+    );
+    for ch in ['{', '}'] {
+        let glyph = glyph(&laid, ch);
+        assert!(
+            glyph.yscale > 1.0,
+            "the base glyph stretches to the material: {glyph:?}"
+        );
+    }
+}
+
+#[test]
+fn a_brace_stack_closes_no_joint_further_than_half_its_step() {
+    // The cusp's stem runs through its whole cell while a hook's covers about seven tenths. A
+    // joint closed well under half the step runs the cusp's stem past the hook's straight part
+    // into its curve. A brace too short for the pieces at half the step is one stretched glyph
+    // instead.
+    let short = [
+        Node::empty(),
+        Node::Scripts(Box::new(Scripts::attach(
+            Node::variable('a'),
+            None,
+            Some(Node::variable('b')),
+        ))),
+        Node::Scripts(Box::new(Scripts::attach(
+            Node::variable('a'),
+            Some(Node::variable('b')),
+            Some(Node::variable('c')),
+        ))),
+    ];
+    let mut stretched = false;
+    let mut assembled = false;
+    let bodies = short.into_iter().chain((1..=12).map(table_body));
+    for (index, body) in bodies.enumerate() {
+        let material = lay_with(body.clone(), &Pieces);
+        let laid = lay_with(
+            Node::Fence(Box::new(Fence {
+                open: Delim::Brace,
+                close: Delim::Brace,
+                body,
+                align: FenceAlign::Contents,
+            })),
+            &Pieces,
+        );
+        let pieces = opening_pieces(&laid);
+        if pieces.is_empty() {
+            let glyph = glyph(&laid, '{');
+            assert!(
+                glyph.yscale >= 1.0,
+                "body {index}: a brace that is not assembled is never squashed: {glyph:?}"
+            );
+            if glyph.yscale > 1.0 {
+                stretched = true;
+                // The stretched glyph covers exactly the material, like an assembled one does.
+                close(
+                    laid.height() + laid.depth(),
+                    material.height() + material.depth() + 2.0 * pct(spacing().fence_overhang),
+                );
+            }
+            continue;
+        }
+        assembled = true;
+        assert!(
+            pieces.iter().any(|piece| piece.ch == '\u{F0ED}'),
+            "body {index}: a brace carries its cusp: {pieces:?}"
+        );
+        for pair in pieces.windows(2) {
+            let advance = pair[1].y - pair[0].y;
+            let step = metrics_step(&pair[0], &pair[1]);
+            assert!(
+                advance > 0.0,
+                "body {index}: pieces stay ordered: {pieces:?}"
+            );
+            // The stack overlaps its pieces by a hair, 0.001 em, so the joint comes out a little
+            // under the exact half.
+            assert!(
+                advance >= 0.5 * step - 0.02,
+                "body {index}: the joint closes to {advance} of the {step} its pieces meet at: {pieces:?}"
+            );
+        }
+    }
+    assert!(
+        stretched && assembled,
+        "the bodies reach both the stretched glyph and the assembled stack"
+    );
+}
+
+/// The tall pieces, with the variable `a` standing as tall as the wrapped value, in em, so that a
+/// fence's material gets an exact height. A variable is laid out as its math italic glyph, so both
+/// spellings count.
+struct TallVariable(f64);
+
+impl FontMetrics for TallVariable {
+    fn advance(&self, ch: char, font: Font) -> f64 {
+        Pieces.advance(ch, font)
+    }
+
+    fn height(&self, ch: char, font: Font) -> f64 {
+        if ch == 'a' || math_base(ch) == Some('a') {
+            self.0
+        } else {
+            Pieces.height(ch, font)
+        }
+    }
+
+    fn depth(&self, ch: char, font: Font) -> f64 {
+        Pieces.depth(ch, font)
+    }
+
+    fn ink_left(&self, ch: char, font: Font) -> Option<f64> {
+        Pieces.ink_left(ch, font)
+    }
+
+    fn fence_piece(&self, face: PieceFace, ch: char) -> Option<GlyphVariant> {
+        Pieces.fence_piece(face, ch)
+    }
+}
+
+#[test]
+fn a_brace_switches_from_the_stretched_glyph_to_pieces_at_two_em() {
+    // The top, cusp and bottom pieces span 2.015 em at half the step: 0.926 em and 0.082 em of
+    // their own extents around two joints of half a 1.007 em step. The material adds the fence
+    // overhang, 0.08 em a side, so a variable 1.854 em tall falls just short of the switch and one
+    // 1.856 em tall reaches it.
+    let fence = |metrics: &dyn FontMetrics| {
+        lay_with(
+            Node::Fence(Box::new(Fence {
+                open: Delim::Brace,
+                close: Delim::Brace,
+                body: Node::variable('a'),
+                align: FenceAlign::Contents,
+            })),
+            metrics,
+        )
+    };
+    let short = fence(&TallVariable(1.854));
+    assert!(
+        opening_pieces(&short).is_empty(),
+        "just short of the switch the brace is one stretched glyph: {:?}",
+        opening_pieces(&short)
+    );
+    assert!(glyph(&short, '{').yscale > 1.0);
+    let tall = fence(&TallVariable(1.856));
+    let pieces = opening_pieces(&tall);
+    assert_eq!(
+        pieces.len(),
+        3,
+        "at the switch the brace is three pieces: {pieces:?}"
+    );
+    assert!(pieces.iter().any(|piece| piece.ch == '\u{F0ED}'));
+    for pair in pieces.windows(2) {
+        let advance = pair[1].y - pair[0].y;
+        assert!(
+            advance >= 0.5 * metrics_step(&pair[0], &pair[1]) - 0.02,
+            "the joint closes to {advance} of the {} its pieces meet at: {pieces:?}",
+            metrics_step(&pair[0], &pair[1])
+        );
+    }
+}
+
+#[test]
 fn a_tall_angle_bracket_is_drawn_with_two_strokes() {
     let laid = lay_with(fenced_body(Delim::Angle, 3), &Pieces);
     let strokes = strokes(&laid);

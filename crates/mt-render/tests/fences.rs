@@ -355,6 +355,97 @@ fn a_short_grown_parenthesis_is_one_continuous_stroke() {
 }
 
 #[test]
+fn a_short_grown_brace_ends_in_curves() {
+    let Some(metrics) = fence_metrics() else {
+        return;
+    };
+    // The brace template with nothing typed yet. Its fence is 1.03 em tall with the real Symbol
+    // face, between the base glyph's 0.91 em and the top, cusp and bottom pieces' 2.01 em at the
+    // tightest joint. A fitted assembly would run the cusp's stems into the hooks' curves and
+    // square off both ends of each brace.
+    let tree = layout(
+        &Math::new(Node::Fence(Box::new(Fence {
+            open: Delim::Brace,
+            close: Delim::Brace,
+            body: Node::empty(),
+            align: FenceAlign::Axis,
+        }))),
+        &metrics,
+        &style(12.0),
+    );
+    let mut pieces = 0;
+    let mut slot: Option<(f64, f64)> = None;
+    tree.visit(&mut |node| match node {
+        LBox::FenceGlyph { .. } => pieces += 1,
+        LBox::Rule {
+            x,
+            width,
+            dashed: true,
+            ..
+        } => slot = Some((*x, *width)),
+        _ => {}
+    });
+    assert_eq!(pieces, 0, "a short brace draws no pieces: {pieces} found");
+    let (slot_x, slot_width) = slot.expect("the empty slot draws its dashed box");
+
+    // Outside the slot the picture holds the two braces and nothing else. Each end of a brace
+    // curves in from the stem, so the ink at the very end starts well inside the stem. A squared
+    // end puts the stem's edge on the top row.
+    let options = RenderOptions::default().with_scale(8.0);
+    let image = render(&tree, &style(12.0), metrics.faces(), &options);
+    let (bx0, _, _, _) = image_bounds(&tree, &style(12.0), metrics.faces(), &options);
+    let scale = options.scale;
+    // The slot's dashes have a width of their own, so the regions stay clear of its edges.
+    let slot_left = ((slot_x - bx0) * scale).ceil() as u32 - 3;
+    let slot_right = ((slot_x + slot_width - bx0) * scale).floor() as u32 + 3;
+    assert!(
+        slot_left > 0 && slot_right + 3 < image.width,
+        "the slot sits inside the picture"
+    );
+    let inked = |col: u32, row: u32| {
+        image.rgba[((row as usize * image.width as usize + col as usize) * 4 + 3) as usize] > 0
+    };
+    // The column of the ink furthest out in `row` inside `columns`, left or right.
+    let outermost = |mut columns: std::ops::Range<u32>, row: u32, left: bool| -> Option<u32> {
+        if left {
+            columns.find(|col| inked(*col, row))
+        } else {
+            columns.rev().find(|col| inked(*col, row))
+        }
+    };
+    for (columns, left) in [(0..slot_left, true), (slot_right..image.width, false)] {
+        let rows: Vec<u32> = (0..image.height)
+            .filter(|row| outermost(columns.clone(), *row, left).is_some())
+            .collect();
+        let first = *rows.first().expect("the brace has ink");
+        let last = *rows.last().expect("the brace has ink");
+        let height = last - first;
+        let furthest = |from: u32, to: u32| -> u32 {
+            (first + height * from / 100..first + height * to / 100)
+                .filter_map(|row| outermost(columns.clone(), row, left))
+                .reduce(|a, b| if left { a.min(b) } else { a.max(b) })
+                .expect("ink in the band")
+        };
+        // A band between the hook and the cusp, where the stem or the shoulder runs.
+        let stem = furthest(15, 25);
+        for (end, band) in [("top", furthest(0, 3)), ("bottom", furthest(97, 100))] {
+            let inset = if left {
+                i64::from(band) - i64::from(stem)
+            } else {
+                i64::from(stem) - i64::from(band)
+            };
+            // A stretched brace's end sits about a tenth of the height inside its stem. A squared
+            // end sits on the stem, so a twentieth tells the two apart.
+            let curve = i64::from(height / 20);
+            assert!(
+                inset >= curve,
+                "the {end} of a {height} px brace sits {inset} px inside its stem, expected at least {curve} px of curve"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_tall_radical_is_one_stretched_symbol_glyph() {
     let Some(metrics) = fence_metrics() else {
         return;

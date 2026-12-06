@@ -141,16 +141,20 @@ pub(crate) fn face_of(ch: char) -> PieceFace {
 /// so the pieces overlap instead of leaving a gap. The top piece starts at the assembly's ink top
 /// and the stack grows downwards.
 ///
-/// A joint may close to no less than [`MIN_JOINT_FACTOR`] of its natural step when it joins the
-/// two hooks directly. A hook's straight stem is about a quarter of its piece, so a tighter joint
+/// A joint may close to no less than [`MIN_JOINT_FACTOR`] of its natural step when it joins two
+/// pieces that are not extension segments, which is the case once no segment separates them. A
+/// hook's straight stem is about a quarter of its piece, so a tighter joint between the two hooks
 /// slides the upper hook past the lower one's stem and the two no longer meet: the assembly looks
-/// like two detached strokes. A joint that has an extension segment or a cusp on one side stays
-/// connected at any overlap, because that piece is a straight stem through its whole cell.
+/// like two detached strokes. A cusp stays connected at any overlap, because its stem runs through
+/// its whole cell, but a tighter joint at a cusp carries that stem past the hook's straight part
+/// into its curve and squares the hook off. A joint beside an extension segment never closes that
+/// far: the stack takes the fewest segments that reach the target, so every such joint keeps more
+/// than half its step.
 ///
-/// A target short enough to need a tighter hook-to-hook joint is not a shorter assembly but a
-/// different shape, and the caller draws the stretched base glyph instead. Adding an extension
-/// segment cannot help there: the hooks still sit at the two ends of the same span, so their stems
-/// stay just as far apart.
+/// A target short enough to need a tighter joint between neighbouring pieces is not a shorter
+/// assembly but a different shape, and the caller draws the stretched base glyph instead. Adding an
+/// extension segment cannot help there: the hooks still sit at the two ends of the same span, so
+/// their stems stay just as far apart.
 ///
 /// A part the table names but the face lacks is a failure, not an absent part: an assembly without
 /// its hook looks like a broken glyph, and a face that ships partial coverage would otherwise be
@@ -214,12 +218,13 @@ pub(crate) fn assemble(
         if middle.is_some() && segments % 2 != 0 {
             continue;
         }
-        // The two hooks are neighbours only when nothing separates them. That is the one joint
-        // whose closure can pull the hooks apart.
-        let hooks_meet = segments == 0 && middle.is_none() && top.is_some() && bottom.is_some();
+        // With no segment between them, the pieces meet each other directly: a hook meets the
+        // cusp or the other hook. That is the one kind of joint whose closure pulls the pieces
+        // apart or squares a hook off.
+        let pieces_abut = segments == 0 && order.len() > 1;
         let fitted = stack(&order, step, need)?;
         if fitted.natural >= need {
-            if hooks_meet && fitted.factor < MIN_JOINT_FACTOR {
+            if pieces_abut && fitted.factor < MIN_JOINT_FACTOR {
                 return None;
             }
             let ink_left = fitted
@@ -246,7 +251,9 @@ const MAX_SEGMENTS: usize = 64;
 /// A hook's straight stem covers roughly the end quarter of its piece. Two hooks at the natural
 /// step meet stem to stem; closing the joint by half still overlaps their stems, while closing it
 /// further leaves the hooks facing each other with nothing between them. Half the natural step is
-/// the tightest hook-to-hook joint that keeps the stroke connected.
+/// the tightest hook-to-hook joint that keeps the stroke connected. A brace's cusp takes the same
+/// limit at its two joints: its stem runs through its whole cell, and a tighter joint would carry
+/// it into the hooks' curves.
 const MIN_JOINT_FACTOR: f64 = 0.5;
 
 /// How far each piece is drawn into the one below it, in em.
