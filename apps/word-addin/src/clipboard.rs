@@ -29,6 +29,17 @@ const CF_UNICODETEXT: u32 = 13;
 /// `CF_TEXT`, the legacy text format, which spells the text in the system's own encoding.
 const CF_TEXT: u32 = 1;
 
+/// The format the equation object server reads its new object's source from. The payload is
+/// [`SOURCE_MAGIC`], the full size in points as a little-endian `f64` (zero when the add-in has
+/// none), then the LaTeX as UTF-8 with a terminating NUL. Keep in step with
+/// `apps/ole-server/src/clipboard.rs`: the two applications are separate binaries, so the name
+/// and the layout are written in both places.
+const SOURCE_FORMAT: &str = "MathTypeRs LaTeX";
+
+/// Marks a payload that carries the size header. Without it a read falls back to the bare LaTeX
+/// an older add-in wrote, so the two layouts cannot be confused by their first bytes.
+const SOURCE_MAGIC: &[u8; 4] = b"MTL1";
+
 /// Start of the fragment inside the generated HTML.
 const FRAGMENT_START: &str = "<!--StartFragment-->";
 
@@ -139,24 +150,45 @@ unsafe fn read_format(format: u32) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Puts the LaTeX source on the clipboard on its own.
+/// Puts the LaTeX source and its full size on the clipboard for the object server to take as it
+/// creates the object.
 ///
-/// Creating an equation object gives its server no chance to take the source through the call, so
-/// the source is left on the clipboard for the server to pick up as it is created. Both the
-/// current and the legacy text formats are offered, so the server sees the source whichever it
-/// reads.
-pub fn put_latex(latex: &str) -> Result<()> {
+/// Creating an equation object gives its server no chance to take the source through a member:
+/// the host creates and activates the object before the add-in can hand anything over. The source
+/// is therefore left under `SOURCE_FORMAT`, which only this project reads, and the server takes it
+/// in `InitNew`. The size travels with it because the host caches the object's first picture: a
+/// size set only after creation leaves the cached picture at the wrong size, and the host crops it
+/// to the shape. The text formats stay on the clipboard for the paste fallback and for putting the
+/// source back when an insertion fails.
+pub fn put_latex(latex: &str, size_points: Option<f64>) -> Result<()> {
     let unicode: Vec<u8> = latex
         .encode_utf16()
         .chain(std::iter::once(0))
         .flat_map(u16::to_le_bytes)
         .collect();
     let ansi = ansi_bytes(latex);
+    let mut source: Vec<u8> =
+        Vec::with_capacity(SOURCE_MAGIC.len() + std::mem::size_of::<f64>() + latex.len() + 1);
+    source.extend_from_slice(SOURCE_MAGIC);
+    source.extend_from_slice(&size_points.unwrap_or(0.0).to_le_bytes());
+    source.extend_from_slice(latex.as_bytes());
+    source.push(0);
+    let source_name: Vec<u16> = SOURCE_FORMAT
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     // SAFETY: the clipboard is opened, filled with moveable memory that the system takes over, and
     // closed again before returning.
     unsafe {
         OpenClipboard(None)?;
-        let outcome = fill(&[(CF_UNICODETEXT, &unicode), (CF_TEXT, &ansi)]);
+        let outcome = fill(&[
+            (
+                RegisterClipboardFormatW(PCWSTR(source_name.as_ptr())),
+                &source,
+            ),
+            (CF_UNICODETEXT, &unicode),
+            (CF_TEXT, &ansi),
+        ]);
         let _ = CloseClipboard();
         outcome
     }
