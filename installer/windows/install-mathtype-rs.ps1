@@ -19,9 +19,6 @@
     The project site publishes this file under a .txt name. GitHub Pages returns unknown
     extensions as application/octet-stream, which Invoke-RestMethod hands back as a byte array.
 
-.PARAMETER Version
-    Release to install, with or without the leading v. Defaults to the latest release.
-
 .PARAMETER Scope
     Lite (the default) installs for the current user without administrator rights and leaves
     OLE unregistered, so embedded equations in Word documents stay unavailable. Machine is the
@@ -41,8 +38,6 @@
     PS> & ([scriptblock]::Create((irm https://ouyangjiahong26.github.io/mathtype-rs/install-mathtype-rs.ps1.txt))) -Scope Machine
 #>
 param(
-    [string] $Version,
-
     [ValidateSet('Lite', 'Machine')]
     [string] $Scope = 'Lite',
 
@@ -64,7 +59,7 @@ param(
 # are therefore checked in the body instead.
 try {
     & {
-        param($Version, $Scope, $Architecture, $Sha256, $Quiet)
+        param($Scope, $Architecture, $Sha256, $Quiet)
 
         $ErrorActionPreference = 'Stop'
         $ProgressPreference = 'SilentlyContinue'
@@ -128,14 +123,7 @@ try {
             Invoke-WebRequest -Uri $url.AbsoluteUri -OutFile $Destination -UseBasicParsing
         }
 
-        if ($Version) {
-            $tag = 'v' + $Version.TrimStart('v')
-            if ($tag -notmatch '^v\d+\.\d+\.\d+([-+][0-9A-Za-z.\-+]*)?$') {
-                throw "Not a release version: $Version"
-            }
-        } else {
-            $tag = Get-LatestTag
-        }
+        $tag = Get-LatestTag
         $version = $tag.TrimStart('v')
 
         $tempRoot = [IO.Path]::GetTempPath()
@@ -211,7 +199,7 @@ try {
         }
 
         Write-Host "mathtype-rs $version installed for $target ($arch). Start it from the Start menu."
-    } $Version $Scope $Architecture $Sha256 $Quiet
+    } $Scope $Architecture $Sha256 $Quiet
 } catch {
     $message = "Install failed: $($_.Exception.Message)"
     if ($MyInvocation.MyCommand.Path) {
