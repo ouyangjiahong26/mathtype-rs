@@ -46,17 +46,35 @@ $here = $PSScriptRoot
 $latex = '\frac{a}{b}'
 $addinKey = "HKCU:\Software\Microsoft\Office\Word\Addins\$progId"
 
-# The add-in chooses its ribbon by the system UI language, so the check reads the same
-# language. Get-UICulture answers the interface language, whose zh prefix covers every
-# Chinese variant, like the WPS acceptance script.
+# The add-in chooses its ribbon from the locale environment variables first and the Windows
+# UI language second (apps/i18n/src/lib.rs), so the check reads the same language. It then
+# takes the first group label from the ribbon resource next to this script, so a label change
+# in the XML does not turn into a false failure here.
 function Get-RibbonLanguage {
+    foreach ($name in 'LC_ALL', 'LC_MESSAGES', 'LANG') {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not $value) { continue }
+        $primary = ($value -split '[._@-]')[0]
+        if ($primary -eq 'zh') { return 'zh-CN' }
+        return 'en-US'
+    }
     $name = ''
     try { $name = (Get-UICulture).Name } catch { $name = '' }
     if ($name -and $name.ToLower().StartsWith('zh')) { return 'zh-CN' }
     return 'en-US'
 }
 $ribbonLanguage = Get-RibbonLanguage
-$ribbonGroup = if ($ribbonLanguage -eq 'zh-CN') { '插入公式' } else { 'Insert Equation' }
+$ribbonResource = Join-Path $here ('ribbon.' + $ribbonLanguage + '.xml')
+$ribbonGroup = ''
+if (Test-Path -LiteralPath $ribbonResource) {
+    try {
+        $ribbonXml = [xml](Get-Content -Raw -LiteralPath $ribbonResource)
+        $groupNode = $ribbonXml.SelectSingleNode("//*[local-name()='group']")
+        if ($null -ne $groupNode) { $ribbonGroup = [string]$groupNode.label }
+    } catch {
+        Write-Host ("could not read the ribbon resource: " + $_.Exception.Message)
+    }
+}
 
 if ($Installed) {
     if (-not $InstallDir) { throw '-Installed needs -InstallDir' }
@@ -150,7 +168,7 @@ try {
 
     $addinObject = $addin.Object
     Test-It 'COMAddIn.Object hands back the add-in' ($null -ne $addinObject) ("type=" + $(if ($null -ne $addinObject) { $addinObject.GetType().Name } else { 'nothing' }))
-    Test-It 'the ribbon markup is readable' ($null -ne $addinObject -and $addinObject.GetCustomUI('Microsoft.Word.Document').Contains($ribbonGroup)) "language=$ribbonLanguage group=$ribbonGroup"
+    Test-It 'the ribbon markup is readable' ($null -ne $addinObject -and $ribbonGroup -and $addinObject.GetCustomUI('Microsoft.Word.Document').Contains($ribbonGroup)) "language=$ribbonLanguage group=$ribbonGroup"
 
     Write-Host '--- 4. selection -> equation ---'
     $message = $addinObject.ConvertSelectionToEquation()
