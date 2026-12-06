@@ -59,9 +59,43 @@ UninstallDisplayIcon={app}\mathtype-rs.exe
 SetupIconFile=..\..\assets\brand\icon.ico
 WizardStyle=modern
 SetupLogging=yes
+; 界面文字按 Windows 显示语言选语言（见 [Languages]）。不弹语言选择对话框，
+; 也不用上次安装记录的语言，每次安装都按当前显示语言判定。
+ShowLanguageDialog=no
+UsePreviousLanguage=no
+
+[Languages]
+; 第一项是兜底：显示语言与两个条目都不匹配时用英文。Inno 的匹配规则是先比
+; 完整语言标识，再比主语言标识，主语言是 zh（0x04）且两侧默认代码页同为 936
+; 的（zh-CN、zh-SG 等简体变体）得到中文。Inno 还排除简繁混选：繁体中文
+; Windows（0x0404、0x0C04 等，代码页 950）不会匹配简体条目，落到英文。
+; 简体中文语言文件取自 jrsoftware/issrc 标签 is-6_7_1 的
+; Files/Languages/Unofficial/ChineseSimplified.isl，未做修改。Inno Setup 的
+; 官方安装包不带它：6.7.4 的 Languages 目录只有 29 种语言，没有简体中文。
+; CI 用 chocolatey 装的也是官方安装包，所以随仓库分发。
+; 该文件按 Inno Setup License 授权，维护者是 Zhenghan Yang，许可原文在
+; third-party-licenses/Inno-Setup-License.txt。
+Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
+
+[CustomMessages]
+; 向导里项目自己的界面文字。不带前缀的条目对所有语言生效，作为英文文案，
+; chinesesimplified. 前缀的条目只对简体中文生效，两种语言的条目一一对应。
+AdditionalTasks=Additional tasks:
+chinesesimplified.AdditionalTasks=附加任务：
+CreateDesktopShortcut=Create a desktop shortcut
+chinesesimplified.CreateDesktopShortcut=创建桌面快捷方式
+LaunchMathtypeRs=Launch mathtype-rs
+chinesesimplified.LaunchMathtypeRs=启动 mathtype-rs
+ConfigureAddinsFailed=Failed to configure the Word, WPS and LibreOffice add-ins. See the installation log at %1.
+chinesesimplified.ConfigureAddinsFailed=配置 Word、WPS 与 LibreOffice 加载项失败。安装日志见 %1。
+LiteModeNotice=Lite mode registers only the per-user add-ins and not the OLE object server, so embedded equations in Word documents cannot be inserted or opened for editing. For full functionality, run the installer again and choose "Install for all users".
+chinesesimplified.LiteModeNotice=精简模式只注册当前用户的加载项，不注册 OLE 对象服务器，Word 文档里的内嵌公式不能插入或双击编辑。需要完整功能请重新运行安装包并选择“为所有用户安装”。
+DeleteUserDataPrompt=Also delete user data (equation libraries, settings and recent files)?
+chinesesimplified.DeleteUserDataPrompt=是否同时删除用户数据（公式库、设置与最近文件）？
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："
+Name: "desktopicon"; Description: "{cm:CreateDesktopShortcut}"; GroupDescription: "{cm:AdditionalTasks}"
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -72,7 +106,7 @@ Name: "{autoprograms}\mathtype-rs"; Filename: "{app}\mathtype-rs.exe"; WorkingDi
 Name: "{autodesktop}\mathtype-rs"; Filename: "{app}\mathtype-rs.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\mathtype-rs.exe"; Description: "启动 mathtype-rs"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\mathtype-rs.exe"; Description: "{cm:LaunchMathtypeRs}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -112,8 +146,9 @@ begin
   else
     Scope := 'Lite';
   if not RunPowerShell('-Scope ' + Scope) then
-    RaiseException('配置 Word、WPS 与 LibreOffice 加载项失败。安装日志见 ' +
-      ExpandConstant('{app}\install-log.txt') + '。');
+    // Inno 把以“[”起头的行一律当成节标记，[Code] 里也不例外，所以参数列表不另起一行。
+    RaiseException(
+      FmtMessage(CustomMessage('ConfigureAddinsFailed'), [ExpandConstant('{app}\install-log.txt')]));
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -121,8 +156,7 @@ begin
   if (CurPageID = wpSelectDir) and (not IsAdminInstallMode) and (not LiteNoticeShown) then
   begin
     LiteNoticeShown := True;
-    SuppressibleMsgBox('精简模式只注册当前用户的加载项，不注册 OLE 对象服务器，' +
-      'Word 文档里的内嵌公式不能插入或双击编辑。需要完整功能请重新运行安装包并选择“为所有用户安装”。',
+    SuppressibleMsgBox(CustomMessage('LiteModeNotice'),
       mbInformation, MB_OK, IDOK);
   end;
 end;
@@ -147,7 +181,7 @@ begin
     // 静默卸载不询问，直接保留用户数据。
     if (not UninstallSilent) and DirExists(DataDir) then
     begin
-      if SuppressibleMsgBox('是否同时删除用户数据（公式库、设置与最近文件）？' + #13#10 +
+      if SuppressibleMsgBox(CustomMessage('DeleteUserDataPrompt') + #13#10 +
           DataDir, mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
         DelTree(DataDir, True, True, True);
     end;
