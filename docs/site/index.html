@@ -78,6 +78,7 @@
           <a class="button secondary" href="tutorial/latex-to-docx/">读 LaTeX 到 docx 教程</a>
           <a class="button ghost" href="#roundtrip">看四步写回</a>
         </div>
+        <p class="scope">安装包没有数字签名，浏览器下载后运行会出现“Windows 已保护你的电脑”，选“更多信息”，再选“仍要运行”。用一行命令安装可以避开这个提示，见<a href="#install-windows">Windows 安装</a>。</p>
         <p class="attribution">mathtype-rs 是独立实现，与 MathType 的厂商没有关联。MathType 是 Design Science 的商标，这里只在说明兼容的对象格式时使用。</p>
         <noscript>
           <p class="scope">脚本关闭时，页面内容仍可阅读，截图链接直接打开大图，命令可以直接选中复制。</p>
@@ -415,9 +416,28 @@ unzip -p 论文.docx word/document.xml | grep -o 'SEQ MTEqn' | wc -l</code></pre
         <p>下载按钮统一指向 releases/latest，不写死版本号。Windows 与 Linux 的产物、宿主矩阵与限制如下。</p>
       </div>
       <div class="install-grid">
-        <div class="install-card">
+        <div class="install-card" id="install-windows">
           <h3>Windows x64 与 ARM64</h3>
-          <p>安装包启动时选择完整模式或精简模式。完整模式提权装到 Program Files，注册机器级 OLE 对象服务器，Word 可插入与双击编辑内嵌公式。精简模式按用户安装，不需要管理员权限，不注册 OLE，Word 内嵌公式不可用。</p>
+          <p>安装包没有数字签名。用 PowerShell 一行命令安装可以避开 SmartScreen 提示：脚本下载最新发布包，按 SHA256SUMS 核对后安装。</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>复制</button></div>
+            <pre><code>irm https://ouyangjiahong26.github.io/mathtype-rs/install-mathtype-rs.ps1.txt | iex</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>默认装最新版的精简模式。完整模式需要管理员权限，把上面一行换成下面这行：</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>复制</button></div>
+            <pre><code>&amp; ([scriptblock]::Create((irm https://ouyangjiahong26.github.io/mathtype-rs/install-mathtype-rs.ps1.txt))) -Scope Machine</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>运行前可以先读<a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/installer/windows/install-mathtype-rs.ps1">脚本源码</a>。</p>
+          <p>完整模式提权装到 Program Files，注册机器级 OLE 对象服务器，Word 可插入与双击编辑内嵌公式。精简模式按用户安装，不需要管理员权限，不注册 OLE，Word 内嵌公式不可用。</p>
+          <p>手动下载安装包时，运行后 Windows 弹出“Windows 已保护你的电脑”：</p>
+          <ol>
+            <li>点“更多信息”，对话框出现“仍要运行”按钮。</li>
+            <li>确认对话框里的应用名与 Release 页面上的文件名一致，点“仍要运行”。</li>
+          </ol>
+          <p>安装包随后让你选完整模式或精简模式。静默安装用下面的命令，精简模式把 /ALLUSERS 换成 /CURRENTUSER：</p>
           <div class="code-block">
             <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>复制</button></div>
             <pre><code>.\mathtype-rs-&lt;版本&gt;-windows-&lt;架构&gt;-setup.exe /ALLUSERS /SILENT</code></pre>
@@ -430,7 +450,7 @@ unzip -p 论文.docx word/document.xml | grep -o 'SEQ MTEqn' | wc -l</code></pre
 powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\Programs\mathtype-rs\install.ps1 -Scope Machine</code></pre>
             <p class="copy-status" role="status" aria-live="polite"></p>
           </div>
-          <p>Windows 安装包在配置签名证书的发布里做 Authenticode 签名，以发布说明为准。未签名版本遇到 SmartScreen 提示时选“更多信息”，再选“仍要运行”。从“应用和功能”卸载，免安装包用 install.ps1 -Uninstall -Scope Machine 卸载，精简模式去掉 -Scope Machine。</p>
+          <p>从“应用和功能”卸载，免安装包用 install.ps1 -Uninstall -Scope Machine 卸载，精简模式去掉 -Scope Machine。</p>
           <p>ARM64 包要求 Windows 11 ARM64 且支持 x64 模拟。包里的编辑器与转换桥是原生 ARM64，Word 加载项与 OLE 对象服务器是 x64，由 ARM64EC 的 Office 与 WPS 加载或通过进程外 COM 调用。下载文件名把 x64 换成 arm64。</p>
         </div>
         <div class="install-card">
@@ -479,7 +499,7 @@ mathtype-rs --version</code></pre>
         <h3>边界</h3>
         <ul>
           <li>没有 macOS 发布包。桌面编辑器与命令行的 macOS 源码构建支持状态没有在发布验收里覆盖。</li>
-          <li>Windows 安装包在配置签名证书的发布里做 Authenticode 签名。未签名版本或本地构建首次运行会被 SmartScreen 拦一次。</li>
+          <li>Windows 安装包没有数字签名。浏览器下载的安装包首次运行会被 SmartScreen 拦一次，一行命令安装不经过浏览器下载。</li>
           <li>Linux 版 WPS 双击公式没有反应，入口是工具栏的“编辑公式”按钮。</li>
           <li>Linux 版 WPS 第一次加载加载项需要在界面里确认一次。</li>
           <li>Linux 上 WPS 写回时文档会短暂关闭再打开。加载项让转换桥直接改磁盘上的副本，不调用宿主的保存。</li>

@@ -420,6 +420,9 @@ jobs:
           MATHTYPE_RS_REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGN_WINDOWS == 'required' && 'true' || 'false' }}
           MATHTYPE_RS_SIGN_TIMESTAMP_URL: ${{ vars.MATHTYPE_RS_SIGN_TIMESTAMP_URL }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/release/package-windows.ps1
+      # 一行命令安装脚本面向已发布的最新 Release，与本次构建的产物无关。
+      - name: 冒烟一行命令安装脚本
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/smoke-install-script.ps1
       - name: 保存缓存前清理工作区包产物
         if: steps.cargo-cache.outputs.target-cache-hit != 'true'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/clean-workspace-target.ps1
@@ -498,6 +501,8 @@ jobs:
           MATHTYPE_RS_REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGN_WINDOWS == 'required' && 'true' || 'false' }}
           MATHTYPE_RS_SIGN_TIMESTAMP_URL: ${{ vars.MATHTYPE_RS_SIGN_TIMESTAMP_URL }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/release/package-windows.ps1 -Architecture arm64
+      - name: 冒烟一行命令安装脚本
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/smoke-install-script.ps1
       - name: 保存缓存前清理工作区包产物
         if: steps.cargo-cache.outputs.target-cache-hit != 'true'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/clean-workspace-target.ps1

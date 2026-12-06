@@ -92,6 +92,20 @@ Windows 安装包启动时选择完整模式或精简模式：
 
 静默安装用 `/ALLUSERS` 选完整模式，`/CURRENTUSER` 选精简模式，两者都支持 `/SILENT` 与 `/VERYSILENT`。用户数据在 `%APPDATA%\mathtype-rs`，升级与卸载默认保留。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载，用 `-Scope Machine` 安装的再加同一参数。
 
+Windows 也可以在 PowerShell 里用一行命令安装。脚本下载最新发布包，按 `SHA256SUMS` 核对后安装：
+
+```powershell
+irm https://ouyangjiahong26.github.io/mathtype-rs/install-mathtype-rs.ps1.txt | iex
+```
+
+默认装精简模式。完整模式需要管理员权限，参数通过脚本块形式传入：
+
+```powershell
+& ([scriptblock]::Create((irm https://ouyangjiahong26.github.io/mathtype-rs/install-mathtype-rs.ps1.txt))) -Scope Machine
+```
+
+脚本源码在 [installer/windows/install-mathtype-rs.ps1](installer/windows/install-mathtype-rs.ps1)。安装包没有数字签名，手动下载后运行会看到“Windows 已保护你的电脑”，选“更多信息”，再选“仍要运行”。一行命令安装的文件由脚本直接下载，不经过浏览器。winget 渠道的清单与提交步骤见 [docs/winget.md](docs/winget.md)。
+
 Linux deb：
 
 ```bash
