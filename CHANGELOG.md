@@ -8,7 +8,7 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 
 ### 文档
 
-- 14 个库 crate 补中英双语 README，`README.md` 为英文，`README_zh.md` 为中文，crates.io 与 docs.rs 展示英文版
+- 14 个库 crate 补中英双语 README，`README.md` 为英文，`README_zh.md` 为中文，crates.io 展示英文版
 
 ## v1.3.0
 
