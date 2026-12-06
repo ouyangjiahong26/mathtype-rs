@@ -8,6 +8,10 @@
 # port the system assigns, and the static server on 3890) are installed as
 # systemd user units so they come back after a reboot.
 #
+# The user-facing language is chosen at install time from the locale (LC_ALL,
+# LC_MESSAGES, then LANG): a zh prefix installs the Chinese ribbon and messages,
+# everything else the English ones.
+#
 # Usage: apps/wps-addin/install-linux.sh [--binary PATH] [--version VERSION]
 set -euo pipefail
 
@@ -49,6 +53,28 @@ VERSION=$(get_addin_version "$VERSION" "$SCRIPT_DIR") || exit 1
 REAL_NAME="${ADDIN_NAME}_$VERSION"
 LINK_NAME="${ADDIN_NAME}_"
 
+# The ribbon labels are static, so the language is chosen once at install time from
+# the locale: LC_ALL, LC_MESSAGES, then LANG, first one set and non-empty wins. The
+# primary tag (before the first "." or "@") decides; a zh prefix, simplified and
+# traditional alike, installs the Chinese resources, everything else the English
+# ones. There is no in-app switch.
+addin_language() {
+  local candidate tag
+  for candidate in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+    [ -n "$candidate" ] || continue
+    tag=${candidate%%.*}
+    tag=${tag%%@*}
+    [ -n "$tag" ] || continue
+    case "$tag" in
+      zh*) printf 'zh-CN\n' ;;
+      *) printf 'en-US\n' ;;
+    esac
+    return
+  done
+  printf 'en-US\n'
+}
+ADDIN_LANGUAGE=$(addin_language)
+
 # A release package puts the executable next to the apps/ directory; a repository
 # checkout has it under target/release. Try the package layout first, then the
 # checkout, so the same script works in both.
@@ -62,7 +88,7 @@ fi
                        echo "build it first with: cargo build -p mathtype-rs --release" >&2; exit 1; }
 BINARY=$(cd -- "$(dirname -- "$BINARY")" && pwd)/$(basename -- "$BINARY")
 
-for f in ribbon.xml main.js; do
+for f in "ribbon.$ADDIN_LANGUAGE.xml" main.js; do
   [ -f "$SCRIPT_DIR/$f" ] || { echo "missing add-in file: $SCRIPT_DIR/$f" >&2; exit 1; }
 done
 [ -d "$SCRIPT_DIR/images" ] || { echo "missing add-in directory: $SCRIPT_DIR/images" >&2; exit 1; }
@@ -90,6 +116,19 @@ import sys
 path, version = sys.argv[1], sys.argv[2]
 text = open(path, encoding='utf-8').read()
 open(path, 'w', encoding='utf-8').write(text.replace('__MATHTYPE_RS_VERSION__', version))
+PY
+}
+
+# The installed copy cannot read the installer's locale, so the language the
+# messages and the ribbon were written for travels in the code too.
+stamp_language() {
+  local path=$1
+  grep -q '__MATHTYPE_RS_LANGUAGE__' "$path" || { echo "no language placeholder in $path" >&2; exit 1; }
+  python3 - "$path" "$ADDIN_LANGUAGE" <<'PY'
+import sys
+path, language = sys.argv[1], sys.argv[2]
+text = open(path, encoding='utf-8').read()
+open(path, 'w', encoding='utf-8').write(text.replace("'__MATHTYPE_RS_LANGUAGE__'", "'" + language + "'"))
 PY
 }
 
@@ -131,7 +170,10 @@ for dir_name in "$REAL_NAME" "$LINK_NAME"; do
   dir="$JSADDONS_DIR/$dir_name"
   rm -rf "$dir"
   mkdir -p "$dir/js"
-  cp "$SCRIPT_DIR/ribbon.xml" "$SCRIPT_DIR/main.js" "$dir/"
+  # WPS only loads the ribbon under the fixed name ribbon.xml, so the language
+  # resource chosen above is copied under that name.
+  cp "$SCRIPT_DIR/ribbon.$ADDIN_LANGUAGE.xml" "$dir/ribbon.xml"
+  cp "$SCRIPT_DIR/main.js" "$dir/"
   cp "$SCRIPT_DIR/main.js" "$dir/js/main.js"
   cp -r "$SCRIPT_DIR/images" "$dir/images"
   write_index_html "$dir/index.html"
@@ -141,6 +183,8 @@ for dir_name in "$REAL_NAME" "$LINK_NAME"; do
   stamp_platform "$dir/js/main.js"
   stamp_data_dir "$dir/main.js"
   stamp_data_dir "$dir/js/main.js"
+  stamp_language "$dir/main.js"
+  stamp_language "$dir/js/main.js"
   echo "[install] copied add-in into $dir"
 done
 
