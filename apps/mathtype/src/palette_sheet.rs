@@ -6,6 +6,7 @@
 //! with a sample letter, so the shape of the construct is visible. The sheet is a review aid
 //! rather than a check: nothing here asserts that the two paths agree.
 
+use crate::i18n::{Text, t};
 use mt_core::{Char, Class, Font, Math, Node, Path, Space};
 use mt_edit::{Editor, PaletteItem, PaletteKind, category_palettes, palettes};
 
@@ -130,7 +131,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         std::fs::write(&path, png)
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     }
-    let mut listing = String::from("面板\t条目\t模板\n");
+    let mut listing = String::from(t!(Text::PaletteSheetColumns));
     for (index, entry) in templates.iter().enumerate() {
         listing.push_str(&format!(
             "{}\tT-{:02}-{index:03}.png\t{}\n",
@@ -142,7 +143,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     std::fs::write(outdir.join("templates.txt"), listing)
         .map_err(|error| format!("cannot write templates.txt: {error}"))?;
     let readme = outdir.join("README.txt");
-    std::fs::write(&readme, README)
+    std::fs::write(&readme, readme_text())
         .map_err(|error| format!("cannot write {}: {error}", readme.display()))?;
     let report = outdir.join("font-report.txt");
     std::fs::write(
@@ -198,20 +199,6 @@ pub(crate) fn clear_written(
 }
 
 /// What the sheet's files hold, in the terms a reviewer reads it in.
-const README: &str = "\
-面板希腊字母字形表
-
-每个希腊字母一张图，文件名是字符的码点，例如 U+03B1.png。
-
-图中一行三段：面板条目插入的字符，一个 quad 空格，手动键入的同一字符。两条
-路径应当画出同一字形。字形不同时，两段会明显不同。
-
-模板条目另有一张图，文件名是 T-<面板序号>-<条目序号>.png，templates.txt 列出每个
-文件对应的面板与模板名。图里每个空槽位都填了一个样例字母 a，用来看构造的形状。
-
-目录里本命令写过的同名文件（U+*.png、T-*.png、README.txt、templates.txt、
-font-report.txt）会先被清掉，面板里删掉的条目不留下旧图，其他文件不动。
-
-字体来源见同目录 font-report.txt。标为替代或缺失的字体槽会让字形回退到
-Latin Modern Math，此时图中无法体现字面差异，这份表只能作形状参考。
-";
+fn readme_text() -> &'static str {
+    t!(Text::PaletteSheetReadme)
+}

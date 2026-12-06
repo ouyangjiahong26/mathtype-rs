@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::i18n::{Text, t};
 use mt_batch::{self, Mode, Options, TargetFormat};
 
 /// Whether Ctrl-C has been seen; the progress callback turns it into an abort.
@@ -42,21 +43,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         };
         match argument {
             "--help" | "-h" => {
-                println!(
-                    "mathtype-rs batch-convert <in.docx> [--to latex|mathml|omath|png|ole] \
-                     [--mode report|replace|export] [--dpi N] [--size pt] [--out <path>] \
-                     [--json] [--dry-run]\n\
-                     \n\
-                     --to      目标格式（默认 latex）\n\
-                     --mode    report=清单不修改文档；export=逐个产物文件不修改文档；\
-                     replace=文档内替换（默认 report）\n\
-                     --dpi     图片分辨率（默认 300）\n\
-                     --size    图片排版磅值（默认 12）\n\
-                     --out     replace: 输出 docx 路径（默认 <名>-converted.docx）；\
-                     report/export: 输出目录（默认 <名>-batch）\n\
-                     --json    同时写出机器可读的 report.json\n\
-                     --dry-run 只打印预览统计，不执行"
-                );
+                println!("{}", t!(Text::BatchUsage));
                 return Ok(0);
             }
             "--to" => {
@@ -117,7 +104,11 @@ pub fn run(args: &[String]) -> Result<i32, String> {
                 "  #{} {} {}",
                 item.index,
                 item.location,
-                if item.readable { "" } else { "[无法解析]" }
+                if item.readable {
+                    ""
+                } else {
+                    t!(Text::BatchUnreadable)
+                }
             );
         }
         return Ok(0);
@@ -131,7 +122,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         let cancelled = CANCELLED.load(Ordering::SeqCst);
         if cancelled {
             if !seen_cancel {
-                eprintln!("interrupted; stopping after this item's predecessors — 已完成项保留");
+                eprintln!("{}", t!(Text::BatchInterrupted));
                 seen_cancel = true;
             }
             return false;
@@ -173,20 +164,23 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     }
 
     println!(
-        "批量转换{}：共 {} 个，成功 {}，失败 {}{}",
-        if report.aborted {
-            "已中止"
-        } else {
-            "完成"
-        },
-        report.total,
-        report.succeeded,
-        report.failures.len(),
-        if report.failures.is_empty() {
-            String::new()
-        } else {
-            "；失败项:".to_owned()
-        }
+        "{}",
+        t!(
+            Text::BatchSummary,
+            outcome = if report.aborted {
+                t!(Text::BatchAborted)
+            } else {
+                t!(Text::BatchDone)
+            },
+            total = report.total,
+            succeeded = report.succeeded,
+            failed = report.failures.len(),
+            failures = if report.failures.is_empty() {
+                String::new()
+            } else {
+                t!(Text::BatchFailuresHead).to_owned()
+            }
+        )
     );
     for failure in &report.failures {
         println!(

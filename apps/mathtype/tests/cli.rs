@@ -1,13 +1,12 @@
 //! The command line's own surface: the name it reports, the version it prints, and the usage line.
 
-use std::process::Command;
+mod common;
 
-/// The binary under test, named by Cargo after the `[[bin]]` target.
-const BIN: &str = env!("CARGO_BIN_EXE_mathtype-rs");
+use common::editor;
 
 #[test]
 fn version_prints_the_binary_name_and_package_version() {
-    let output = Command::new(BIN)
+    let output = editor()
         .arg("--version")
         .output()
         .expect("run the command line");
@@ -24,7 +23,7 @@ fn version_prints_the_binary_name_and_package_version() {
 
 #[test]
 fn help_names_the_command_by_the_new_name() {
-    let output = Command::new(BIN)
+    let output = editor()
         .arg("--help")
         .output()
         .expect("run the command line");
@@ -53,7 +52,7 @@ fn palette_sheet_writes_one_picture_per_greek_letter() {
     std::fs::write(&stale, b"stale").expect("write the stale picture");
     let stale_template = dir.join("T-99-999.png");
     std::fs::write(&stale_template, b"stale").expect("write the stale template picture");
-    let output = Command::new(BIN)
+    let output = editor()
         .arg("palette-sheet")
         .arg(&dir)
         .output()
@@ -134,7 +133,7 @@ fn palette_sheet_writes_one_picture_per_greek_letter() {
 
 #[test]
 fn palette_sheet_without_a_directory_prints_its_usage() {
-    let output = Command::new(BIN)
+    let output = editor()
         .arg("palette-sheet")
         .output()
         .expect("run the command line");
@@ -157,7 +156,7 @@ fn spacing_sheet_writes_the_four_presets_and_the_table() {
     std::fs::write(&stale, b"stale").expect("write the stale picture");
     let stale_table = dir.join("spacing-sheet.txt");
     std::fs::write(&stale_table, b"stale").expect("write the stale table");
-    let output = Command::new(BIN)
+    let output = editor()
         .arg("spacing-sheet")
         .arg(&dir)
         .output()
@@ -230,7 +229,7 @@ fn spacing_sheet_writes_the_four_presets_and_the_table() {
 
 #[test]
 fn spacing_sheet_without_a_directory_prints_its_usage() {
-    let output = Command::new(BIN)
+    let output = editor()
         .arg("spacing-sheet")
         .output()
         .expect("run the command line");
@@ -312,7 +311,7 @@ fn format_equations_rewrites_the_objects_and_writes_the_report() {
     let output = dir.join("out.docx");
     std::fs::write(&input, equation_object_docx()).expect("write the input");
 
-    let run = Command::new(BIN)
+    let run = editor()
         .arg("format-equations")
         .arg(&input)
         .arg("--preset")
@@ -386,7 +385,7 @@ fn format_equations_only_rewrites_the_named_ordinal() {
     )
     .expect("write the input");
 
-    let run = Command::new(BIN)
+    let run = editor()
         .arg("format-equations")
         .arg(&input)
         .arg("--preset")
@@ -457,7 +456,7 @@ fn format_equations_reads_the_new_equation_preferences() {
     } else {
         "XDG_DATA_HOME"
     };
-    let run = Command::new(BIN)
+    let run = editor()
         .arg("format-equations")
         .arg(&input)
         .arg("--from")
@@ -493,6 +492,48 @@ fn format_equations_reads_the_new_equation_preferences() {
 }
 
 #[test]
+fn format_report_keeps_its_baseline_name_under_an_english_interface() {
+    // The report file is data, not interface text: its baseline line stays Chinese while
+    // the command line itself speaks English.
+    let dir = std::env::temp_dir().join(format!("mathtype-format-cli-en-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the data directory");
+    let input = dir.join("doc.docx");
+    let output = dir.join("out.docx");
+    std::fs::write(&input, equation_object_docx()).expect("write the input");
+
+    let data_variable = if cfg!(windows) {
+        "APPDATA"
+    } else {
+        "XDG_DATA_HOME"
+    };
+    let run = editor()
+        .arg("format-equations")
+        .arg(&input)
+        .arg("--from")
+        .arg("new-equation")
+        .arg("--out")
+        .arg(&output)
+        .arg("--json")
+        .env("LC_ALL", "en_US.UTF-8")
+        .env(data_variable, &dir)
+        .output()
+        .expect("run the command line");
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(stdout.contains("Formatting equations"), "{stdout}");
+    let report = std::fs::read_to_string(dir.join("report.txt")).expect("read the report");
+    assert!(report.contains("基准: 新公式偏好"), "{report}");
+    let json = std::fs::read_to_string(dir.join("report.json")).expect("read the JSON report");
+    assert!(json.contains("\"preset\":\"新公式偏好\""), "{json}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn format_equations_uses_factory_preferences_when_new_equation_is_missing() {
     let dir = std::env::temp_dir().join(format!(
         "mathtype-format-cli-new-missing-{}",
@@ -509,7 +550,7 @@ fn format_equations_uses_factory_preferences_when_new_equation_is_missing() {
     } else {
         "XDG_DATA_HOME"
     };
-    let run = Command::new(BIN)
+    let run = editor()
         .arg("format-equations")
         .arg(&input)
         .arg("--from")
@@ -570,7 +611,7 @@ fn format_equations_rejects_a_broken_new_equation_file() {
     } else {
         "XDG_DATA_HOME"
     };
-    let run = Command::new(BIN)
+    let run = editor()
         .arg("format-equations")
         .arg(&input)
         .arg("--from")
@@ -597,7 +638,7 @@ fn format_equations_rejects_two_baselines_without_writing() {
     let output = dir.join("out.docx");
     std::fs::write(&input, equation_object_docx()).expect("write the input");
 
-    let run = Command::new(BIN)
+    let run = editor()
         .arg("format-equations")
         .arg(&input)
         .arg("--preset")
@@ -623,7 +664,7 @@ fn format_equations_rejects_an_unknown_preset_without_writing() {
     let output = dir.join("out.docx");
     std::fs::write(&input, equation_object_docx()).expect("write the input");
 
-    let run = Command::new(BIN)
+    let run = editor()
         .arg("format-equations")
         .arg(&input)
         .arg("--preset")
@@ -661,7 +702,7 @@ fn format_equations_records_a_broken_object_and_keeps_going() {
     )
     .expect("write the input");
 
-    let run = Command::new(BIN)
+    let run = editor()
         .arg("format-equations")
         .arg(&input)
         .arg("--preset")
@@ -714,7 +755,7 @@ fn mathrm_keeps_its_letters_upright_through_omml() {
             r"\frac{\mathrm {a}}{\mathrm {b}}",
         ),
     ] {
-        let written = Command::new(BIN)
+        let written = editor()
             .arg(latex)
             .args(["--to", "omml"])
             .output()
@@ -729,7 +770,7 @@ fn mathrm_keeps_its_letters_upright_through_omml() {
             let run = format!("<m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>{letter}</m:t></m:r>");
             assert!(omml.contains(&run), "{letter} is not upright in {omml}");
         }
-        let read = Command::new(BIN)
+        let read = editor()
             .args(["--from", "omml", "--to", "latex", omml.trim()])
             .output()
             .expect("run the command line");
@@ -751,7 +792,7 @@ fn format_equations_without_objects_writes_no_document() {
     let output = dir.join("out.docx");
     std::fs::write(&input, objects_docx(&[], true)).expect("write the input");
 
-    let run = Command::new(BIN)
+    let run = editor()
         .arg("format-equations")
         .arg(&input)
         .arg("--preset")

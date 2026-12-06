@@ -13,6 +13,7 @@
 //! convention elsewhere: `$XDG_DATA_HOME/mathtype-rs/library.txt`, falling back to
 //! `~/.local/share/mathtype-rs/library.txt`.
 
+use crate::i18n::{Text, t};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -193,7 +194,7 @@ impl Library {
     pub fn add(&mut self, name: &str, latex: &str) {
         let trimmed = name.trim();
         let name = if trimmed.is_empty() {
-            "未命名公式"
+            t!(Text::LibraryUntitled)
         } else {
             trimmed
         };

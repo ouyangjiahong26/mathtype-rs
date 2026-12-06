@@ -6,6 +6,7 @@
 //! matrices and accents. The sheet is a review aid rather than a check: nothing here asserts that
 //! a preset matches MathType's rendering.
 
+use crate::i18n::{Text, t};
 use mt_layout::Spacing;
 use mt_style_preset::builtin_id;
 
@@ -25,12 +26,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     clear_previous_sheet(&outdir)?;
     let math = mt_tex::parse(FORMULA)
         .map_err(|error| format!("the sample formula does not parse: {}", error.message))?;
-    let mut table = String::from("# 间距样张\n\n");
-    table.push_str(&format!("公式：{FORMULA}\n\n"));
-    table.push_str(
-        "每个预设一行。数值是间距表的项，单位为满尺寸百分比。第 16、17、22 项相对正常值。\n\
-         后六项只进样式预设，不进对话框，也不写入 MTEF。\n\n预设\t",
-    );
+    let mut table = String::from(t!(Text::SpacingSheetTitle));
+    table.push_str(&t!(Text::SpacingSheetFormula, FORMULA = FORMULA));
+    table.push_str(t!(Text::SpacingSheetTableIntro));
     for (index, key) in Spacing::KEYS.iter().enumerate() {
         if index > 0 {
             table.push('\t');
@@ -57,7 +55,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     std::fs::write(&table_path, table)
         .map_err(|error| format!("cannot write {}: {error}", table_path.display()))?;
     let readme = outdir.join("README.txt");
-    std::fs::write(&readme, README)
+    std::fs::write(&readme, readme_text())
         .map_err(|error| format!("cannot write {}: {error}", readme.display()))?;
     let report = outdir.join("font-report.txt");
     std::fs::write(
@@ -84,19 +82,6 @@ fn clear_previous_sheet(outdir: &std::path::Path) -> Result<(), String> {
 }
 
 /// What the sheet's files hold, in the terms a reviewer reads it in.
-const README: &str = "\
-间距样张
-
-每个内置预设一张图，文件名是 spacing-<预设 id>.png。四个预设依次是默认、经典 MathType、
-紧凑、大字号。同一公式在四张图里的差别，来自预设的字号与间距表。
-
-spacing-sheet.txt 列出每张图所用的间距表。数值单位为满尺寸百分比，第 16、17、22 项
-（运算符间距、非运算符间距、根号宽度）相对正常值。表末六项只进样式预设，不进对话框，
-也不写入 MTEF。
-
-目录里本命令写过的同名文件（spacing-*.png、spacing-sheet.txt、README.txt、
-font-report.txt）会先被清掉，其他文件不动。
-
-字体来源见同目录 font-report.txt。标为替代或缺失的字体槽会让字形回退到 Latin Modern
-Math，此时图中无法体现字面差异，这份表只能作形状参考。
-";
+fn readme_text() -> &'static str {
+    t!(Text::SpacingSheetReadme)
+}

@@ -6,6 +6,9 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
+use common::editor;
 use mt_docx::{Document, EquationKind};
 
 /// Whether pandoc can be run from the test process.
@@ -204,7 +207,7 @@ fn a_latex_source_becomes_a_docx_of_mathtype_objects() {
         return;
     }
     let fixture = Fixture::new("objects");
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
+    let result = editor()
         .arg("docx")
         .arg(fixture.main())
         .arg("-o")
@@ -312,7 +315,7 @@ fn a_draft_without_formulas_still_gets_a_docx() {
     )
     .expect("a main file");
     let output = directory.join("out.docx");
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
+    let result = editor()
         .arg("docx")
         .arg(directory.join("main.tex"))
         .arg("-o")
@@ -337,7 +340,7 @@ fn a_draft_without_formulas_still_gets_a_docx() {
 #[test]
 fn a_missing_pandoc_fails_and_names_it() {
     let fixture = Fixture::new("missing-pandoc");
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
+    let result = editor()
         .arg("docx")
         .arg(fixture.main())
         .arg("-o")
@@ -382,7 +385,7 @@ fn a_preset_applies_the_thesis_layout() {
     )
     .expect("a preset source");
 
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
+    let result = editor()
         .arg("docx")
         .arg(fixture.main())
         .arg("-o")
@@ -458,7 +461,7 @@ fn a_preset_file_can_override_the_chapter_start() {
     )
     .expect("a preset file");
 
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
+    let result = editor()
         .arg("docx")
         .arg(fixture.main())
         .arg("-o")
@@ -504,7 +507,7 @@ fn equations_get_native_fields_tags_and_cross_references() {
     )
     .expect("a numbering source");
 
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
+    let result = editor()
         .arg("docx")
         .arg(fixture.main())
         .arg("-o")
@@ -552,7 +555,7 @@ fn equations_get_native_fields_tags_and_cross_references() {
     assert_eq!(mt_numbering::enumerate(&document).len(), 3);
 
     let reference = fixture.directory.join("reference.docx");
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
+    let result = editor()
         .arg("crossref")
         .arg(fixture.output())
         .arg("--to")
@@ -593,7 +596,7 @@ fn the_start_option_moves_the_first_equation_number() {
          \\end{document}\n",
     )
     .expect("a numbering source");
-    let result = Command::new(env!("CARGO_BIN_EXE_mathtype-rs"))
+    let result = editor()
         .arg("docx")
         .arg(fixture.main())
         .arg("-o")

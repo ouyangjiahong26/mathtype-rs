@@ -20,6 +20,7 @@ mod define_spacing;
 mod docx;
 mod equation_source;
 mod format_equations;
+mod i18n;
 mod library;
 mod numbering;
 mod palette_sheet;
@@ -39,6 +40,7 @@ use eframe::egui::{
     self, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Sense,
     Stroke, Vec2, ViewportCommand,
 };
+use i18n::{Text, t};
 use mt_core::{Class, Font, LineStyle, Loss, MathStyle, Side, Space, StyleRef, VerticalAlign};
 use mt_edit::{Cursor, Editor, Palette, PaletteItem, PaletteKind, category_palettes, palettes};
 use mt_layout::{
@@ -176,6 +178,7 @@ pub(crate) fn validate_scale(scale: f64) -> Result<f64, String> {
 }
 
 fn main() -> eframe::Result<()> {
+    i18n::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // The graphical subsystem attaches no console. Take the parent's back when there is one,
     // and point the streams at NUL when there is not, before the first line is printed.
@@ -326,7 +329,7 @@ fn main() -> eframe::Result<()> {
         let math = match mt_tex::parse(&latex) {
             Ok(math) => math,
             Err(error) => {
-                eprintln!("公式解析失败：{}", error.message);
+                eprintln!("{}", t!(Text::CliParseFailed, error = error.message));
                 std::process::exit(2);
             }
         };
@@ -338,7 +341,7 @@ fn main() -> eframe::Result<()> {
             eprintln!("{error}");
             std::process::exit(2);
         }
-        println!("已复制到剪贴板（MTEF、HTML、LaTeX、PNG）");
+        println!("{}", t!(Text::CliCopied));
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("clip-paste") {
@@ -510,9 +513,9 @@ fn handoff_preset(size: f64) -> Option<StylePreset> {
 /// leaves the document alone even when an earlier save left something in the file. `size` is the
 /// object's full size in points, when the caller knows it.
 fn run_editor(path: std::path::PathBuf, size: Option<f64>) -> eframe::Result<i32> {
-    let title = format!(
-        "公式编辑器 — {}",
-        path.file_name().map_or_else(
+    let title = t!(
+        Text::EditorTitle,
+        name = path.file_name().map_or_else(
             || "equation".into(),
             |name| name.to_string_lossy().into_owned()
         )
@@ -558,51 +561,7 @@ fn run_cli(args: &[String]) -> Option<i32> {
 }
 
 fn usage() {
-    println!(
-        "mathtype-rs [options] [<text>]\n\
-         \n\
-         Formats: latex, mathml, omml, mtef, svg, png, emf, eps\n\
-         \n\
-         --version        print the version and exit\n\
-         --from <format>  input format; inferred from the text when omitted\n\
-         --to <format>    output format (default: svg)\n\
-         --in <file>      read the input from a file instead of the argument\n\
-         --out <file>     write the result to a file instead of standard output\n\
-         --size <points>  full size used when laying the equation out (default: 18)\n\
-         --scale <factor> device pixels per point for png (default: 3)\n\
-         --font-report    list the file, family, version and PostScript name of every preview face\n\
-         \n\
-         MATHTYPE_RS_FONT_DIR  directory holding the preview fonts. A face it lacks falls back\n\
-                               to the machine for the text, sans, mono, symbol, extra, fence, CJK\n\
-                               and Euclid faces, and to Latin Modern Math for the letter faces.\n\
-                               The directory may hold the Euclid letter faces eumat1.ttf,\n\
-                               eumat1b.ttf, eumat2.ttf, eufrak.ttf, eufrakb.ttf, the Euclid\n\
-                               definitions euclid.ttf, euclidi.ttf, euclidb.ttf, euclidbi.ttf,\n\
-                               eucsym.ttf, eucsymi.ttf, eucsymb.ttf, eucsymbi.ttf, euextra.ttf,\n\
-                               euextrab.ttf, and times.ttf, timesi.ttf, timesbd.ttf, timesbi.ttf,\n\
-                               arial.ttf, ariali.ttf, arialbd.ttf, arialbi.ttf, cour.ttf,\n\
-                               symbol.ttf, mtextra.ttf, fences.ttf, simsun.ttc, simsun.ttf (CJK;\n\
-                               otherwise the system's SimSun, Noto CJK, Source Han Serif,\n\
-                               PingFang or Songti is used). Tiger.ttf, Symbol Tiger.ttf and\n\
-                               Mt Extra Tiger.ttf replace the fences, symbol and extra faces.\n\
-         \n\
-         Examples:\n\
-         mathtype-rs '\\frac{{a}}{{b}}' --to omml\n\
-         mathtype-rs --from omml --to latex --in equation.xml\n\
-         mathtype-rs batch-convert doc.docx --to omath --mode replace --json   # 文档级批量转换\n\
-         mathtype-rs format-equations doc.docx --preset compact   # 重设已有公式对象的首选项\n\
-         mathtype-rs docx main.tex -o out.docx --preset school-thesis --bibliography refs.bib   # LaTeX 到 docx（样张版式，公式为嵌入对象）\n\
-         mathtype-rs export-html doc.docx web/  # --script=mathjax|katex|none, --math=mathml|image\n\
-         mathtype-rs palette-sheet target/visual   # 面板希腊字母与键入结果的字形对照图\n\
-         mathtype-rs spacing-sheet target/visual-spacing   # 四个预设的间距样张与间距表\n\
-         mathtype-rs number doc.docx --style chapter --side right   # 公式编号（--at 只编第 N 个）\n\
-         mathtype-rs crossref doc.docx --to 2   # 交叉引用（--to latest 为最近一个）\n\
-         mathtype-rs modify-break doc.docx --at 2 --chapter 5   # 改已有断点（--delete 删除）\n\
-         mathtype-rs --serve --idle 900        # loopback HTTP on a temporary port; exits
-                                               # by itself after 900s without requests
-         mathtype-rs --serve 8760              # the explicit fixed port (old clients)
-         mathtype-rs --serve --allow-origin http://127.0.0.1:4000"
-    );
+    println!("{}", t!(Text::CliUsage));
 }
 
 fn parse_job(args: &[String]) -> Result<Option<Job>, String> {
@@ -911,12 +870,16 @@ fn send_to_printer(program: &str, file: &std::path::Path) -> Result<(), String> 
         Ok(output) => {
             let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
             Err(if detail.is_empty() {
-                format!("{program} 退出码 {}", output.status)
+                t!(
+                    Text::PrintExitCode,
+                    program = program,
+                    status = output.status
+                )
             } else {
                 detail
             })
         }
-        Err(error) => Err(format!("无法运行 {program}：{error}")),
+        Err(error) => Err(t!(Text::PrintCannotRun, program = program, error = error)),
     }
 }
 
@@ -1081,13 +1044,13 @@ fn load_new_equation(path: &std::path::Path) -> (StylePreset, Option<String>) {
             Ok(preset) => (preset, None),
             Err(error) => (
                 factory_preset(),
-                Some(format!("新公式偏好无法读取：{error}")),
+                Some(t!(Text::PrefsNewUnreadable, error = error)),
             ),
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (factory_preset(), None),
         Err(error) => (
             factory_preset(),
-            Some(format!("新公式偏好无法读取：{error}")),
+            Some(t!(Text::PrefsNewUnreadable, error = error)),
         ),
     }
 }
@@ -1165,9 +1128,9 @@ impl DisplaySize {
 
     fn label(self) -> &'static str {
         match self {
-            DisplaySize::Small => "小",
-            DisplaySize::Medium => "中",
-            DisplaySize::Large => "大",
+            DisplaySize::Small => t!(Text::DisplaySmall),
+            DisplaySize::Medium => t!(Text::DisplayMedium),
+            DisplaySize::Large => t!(Text::DisplayLarge),
         }
     }
 
@@ -1379,8 +1342,8 @@ enum SaveFormat {
 impl SaveFormat {
     fn label(self) -> &'static str {
         match self {
-            SaveFormat::Object => "MathType 对象 (.bin)",
-            SaveFormat::Stream => "MTEF 流 (.mtef)",
+            SaveFormat::Object => t!(Text::SaveFormatObject),
+            SaveFormat::Stream => t!(Text::SaveFormatStream),
             SaveFormat::Latex => "LaTeX (.tex)",
             SaveFormat::MathMl => "MathML (.mml)",
             SaveFormat::Omml => "OMML (.omml)",
@@ -1466,91 +1429,94 @@ enum PointerPhase {
 /// Faces the editor offers (manual 6.9, 8.4.13 and 8.4.22), named the way the glossary names
 /// them: the style slot and explicit face pickers list every one, the insert-symbol dialog
 /// browses them.
-const FACE_CHOICES: [(Font, &str); 27] = [
-    (Font::Italic, "变量体"),
-    (Font::Upright, "正体"),
-    (Font::Bold, "粗体"),
-    (Font::BoldItalic, "粗斜体"),
-    (Font::SansSerif, "无衬线"),
-    (Font::SansSerifBold, "无衬线粗体"),
-    (Font::SansSerifItalic, "无衬线斜体"),
-    (Font::SansSerifBoldItalic, "无衬线粗斜体"),
-    (Font::Monospace, "等宽"),
-    (Font::Symbol, "符号面"),
-    (Font::Extra, "补充记号面"),
-    (Font::Fences, "栅栏面"),
-    (Font::Script, "花体"),
-    (Font::BoldScript, "花体粗体"),
-    (Font::Fraktur, "哥特体"),
-    (Font::BoldFraktur, "哥特体粗体"),
-    (Font::DoubleStruck, "双线体"),
-    (Font::Euclid, "Euclid"),
-    (Font::EuclidItalic, "Euclid 斜体"),
-    (Font::EuclidBold, "Euclid 粗体"),
-    (Font::EuclidBoldItalic, "Euclid 粗斜体"),
-    (Font::EuclidSymbol, "Euclid Symbol"),
-    (Font::EuclidSymbolItalic, "Euclid Symbol 斜体"),
-    (Font::EuclidSymbolBold, "Euclid Symbol 粗体"),
-    (Font::EuclidSymbolBoldItalic, "Euclid Symbol 粗斜体"),
-    (Font::EuclidExtra, "Euclid Extra"),
-    (Font::EuclidExtraBold, "Euclid Extra 粗体"),
+const FACE_CHOICES: [(Font, Text); 27] = [
+    (Font::Italic, Text::FaceItalic),
+    (Font::Upright, Text::FaceUpright),
+    (Font::Bold, Text::FaceBold),
+    (Font::BoldItalic, Text::FaceBoldItalic),
+    (Font::SansSerif, Text::FaceSansSerif),
+    (Font::SansSerifBold, Text::FaceSansSerifBold),
+    (Font::SansSerifItalic, Text::FaceSansSerifItalic),
+    (Font::SansSerifBoldItalic, Text::FaceSansSerifBoldItalic),
+    (Font::Monospace, Text::FaceMonospace),
+    (Font::Symbol, Text::FaceSymbol),
+    (Font::Extra, Text::FaceExtra),
+    (Font::Fences, Text::FaceFences),
+    (Font::Script, Text::FaceScript),
+    (Font::BoldScript, Text::FaceBoldScript),
+    (Font::Fraktur, Text::FaceFraktur),
+    (Font::BoldFraktur, Text::FaceBoldFraktur),
+    (Font::DoubleStruck, Text::FaceDoubleStruck),
+    (Font::Euclid, Text::FaceEuclid),
+    (Font::EuclidItalic, Text::FaceEuclidItalic),
+    (Font::EuclidBold, Text::FaceEuclidBold),
+    (Font::EuclidBoldItalic, Text::FaceEuclidBoldItalic),
+    (Font::EuclidSymbol, Text::FaceEuclidSymbol),
+    (Font::EuclidSymbolItalic, Text::FaceEuclidSymbolItalic),
+    (Font::EuclidSymbolBold, Text::FaceEuclidSymbolBold),
+    (
+        Font::EuclidSymbolBoldItalic,
+        Text::FaceEuclidSymbolBoldItalic,
+    ),
+    (Font::EuclidExtra, Text::FaceEuclidExtra),
+    (Font::EuclidExtraBold, Text::FaceEuclidExtraBold),
 ];
 
 /// The glossary name of a face.
 fn face_name(font: Font) -> &'static str {
     FACE_CHOICES
         .iter()
-        .find_map(|(candidate, name)| (*candidate == font).then_some(*name))
-        .unwrap_or("字面")
+        .find_map(|(candidate, name)| (*candidate == font).then_some(t!(*name)))
+        .unwrap_or(t!(Text::FaceDefault))
 }
 
 /// Column alignment names and their menu hints, shared by the Format menu and the
 /// change-matrix dialog so the same value reads the same way in both places. Every row names the
 /// command whose key the menu shows, whether or not the factory keymap binds one: a command
 /// without a factory key still shows the key the user assigns to it.
-const COLUMN_ALIGNMENTS: [(Side, &str, shortcuts::Command, &str); 5] = [
+const COLUMN_ALIGNMENTS: [(Side, Text, shortcuts::Command, Text); 5] = [
     (
         Side::Left,
-        "左对齐",
+        Text::AlignLeft,
         shortcuts::Command::AlignLeft,
-        "行栈或矩阵整体左对齐",
+        Text::AlignLeftHint,
     ),
     (
         Side::Center,
-        "居中",
+        Text::AlignCenter,
         shortcuts::Command::AlignCenter,
-        "行栈或矩阵整体居中",
+        Text::AlignCenterHint,
     ),
     (
         Side::Right,
-        "右对齐",
+        Text::AlignRight,
         shortcuts::Command::AlignRight,
-        "行栈或矩阵整体右对齐",
+        Text::AlignRightHint,
     ),
     (
         Side::AtRelation,
-        "在等号处对齐",
+        Text::AlignAtRelation,
         shortcuts::Command::AlignAtRelation,
-        "按行内第一个关系符分列，左段右对齐、右段左对齐",
+        Text::AlignAtRelationHint,
     ),
     (
         Side::AtDecimal,
-        "在小数点处对齐",
+        Text::AlignAtDecimal,
         shortcuts::Command::AlignAtDecimal,
-        "按行内第一个小数点分列",
+        Text::AlignAtDecimalHint,
     ),
 ];
 
 /// The name of a partition line style.
 fn line_style_name(style: LineStyle) -> &'static str {
     match style {
-        LineStyle::None => "无",
-        LineStyle::Solid => "实线",
-        LineStyle::Dashed => "虚线",
-        LineStyle::Dotted => "点线",
+        LineStyle::None => t!(Text::LineNone),
+        LineStyle::Solid => t!(Text::LineSolid),
+        LineStyle::Dashed => t!(Text::LineDashed),
+        LineStyle::Dotted => t!(Text::LineDotted),
         // A line style from a later version has no name here; the label says so rather than
         // pretending the boundary is one of the known styles.
-        _ => "未知线型",
+        _ => t!(Text::LineUnknown),
     }
 }
 
@@ -1570,26 +1536,34 @@ fn next_line_style(style: LineStyle) -> LineStyle {
 /// Label of one row boundary button: the top edge, a gap between two rows, or the bottom edge.
 fn row_boundary_label(boundary: usize, rows: usize, style: LineStyle) -> String {
     let name = if boundary == 0 {
-        "上边".to_owned()
+        t!(Text::BoundaryTop).to_owned()
     } else if boundary == rows {
-        "下边".to_owned()
+        t!(Text::BoundaryBottom).to_owned()
     } else {
-        format!("行间 {boundary}")
+        t!(Text::RowBoundary, boundary = boundary)
     };
-    format!("{name}：{}", line_style_name(style))
+    t!(
+        Text::BoundaryStyle,
+        name = name,
+        style = line_style_name(style)
+    )
 }
 
 /// Label of one column boundary button: the left edge, a gap between two columns, or the right
 /// edge.
 fn column_boundary_label(boundary: usize, columns: usize, style: LineStyle) -> String {
     let name = if boundary == 0 {
-        "左边".to_owned()
+        t!(Text::BoundaryLeft).to_owned()
     } else if boundary == columns {
-        "右边".to_owned()
+        t!(Text::BoundaryRight).to_owned()
     } else {
-        format!("列间 {boundary}")
+        t!(Text::ColumnBoundary, boundary = boundary)
     };
-    format!("{name}：{}", line_style_name(style))
+    t!(
+        Text::BoundaryStyle,
+        name = name,
+        style = line_style_name(style)
+    )
 }
 
 /// One page of the insert-symbol grid: 128 cells in 8 columns, the way MathType lays it out.
@@ -1598,14 +1572,14 @@ const SYMBOL_CELLS: usize = 128;
 const SYMBOL_CELL: f32 = 30.0;
 
 /// Size classes offered in the size menu: MathType's seven typesizes.
-const STYLE_CHOICES: [(MathStyle, &str); 7] = [
-    (MathStyle::Full, "标准"),
-    (MathStyle::Script, "下标"),
-    (MathStyle::ScriptScript, "二级下标"),
-    (MathStyle::Symbol, "符号"),
-    (MathStyle::SubSymbol, "符号下标"),
-    (MathStyle::User1, "User 1"),
-    (MathStyle::User2, "User 2"),
+const STYLE_CHOICES: [(MathStyle, Text); 7] = [
+    (MathStyle::Full, Text::SizeFull),
+    (MathStyle::Script, Text::LabelSubscript),
+    (MathStyle::ScriptScript, Text::SizeScriptScript),
+    (MathStyle::Symbol, Text::LabelSymbol),
+    (MathStyle::SubSymbol, Text::SizeSubSymbol),
+    (MathStyle::User1, Text::LabelUser1),
+    (MathStyle::User2, Text::LabelUser2),
 ];
 
 /// The style menu's functional styles.
@@ -1623,15 +1597,15 @@ enum StyleItem {
 }
 
 /// Label of each functional style, in menu order.
-const STYLE_ITEMS: [(StyleItem, &str); 8] = [
-    (StyleItem::Math, "数学"),
-    (StyleItem::Text, "文本"),
-    (StyleItem::Function, "函数"),
-    (StyleItem::Variable, "变量"),
-    (StyleItem::GreekSymbol, "希腊符号"),
-    (StyleItem::VectorMatrix, "向量矩阵"),
-    (StyleItem::User1, "User 1"),
-    (StyleItem::User2, "User 2"),
+const STYLE_ITEMS: [(StyleItem, Text); 8] = [
+    (StyleItem::Math, Text::StyleMath),
+    (StyleItem::Text, Text::StyleTextMode),
+    (StyleItem::Function, Text::StyleFunction),
+    (StyleItem::Variable, Text::StyleVariable),
+    (StyleItem::GreekSymbol, Text::StyleGreekSymbol),
+    (StyleItem::VectorMatrix, Text::StyleVectorMatrix),
+    (StyleItem::User1, Text::LabelUser1),
+    (StyleItem::User2, Text::LabelUser2),
 ];
 
 /// The pages of the define dialog.
@@ -1667,29 +1641,29 @@ enum SizeField {
 }
 
 /// The sizes the define dialog edits, in page order, with their labels.
-const SIZE_FIELDS: [(SizeField, &str); 9] = [
-    (SizeField::Full, "标准"),
-    (SizeField::Text, "正文"),
-    (SizeField::Script, "下标"),
-    (SizeField::ScriptScript, "二级下标"),
-    (SizeField::Symbol, "符号"),
-    (SizeField::SubSymbol, "符号下标"),
-    (SizeField::User1, "User 1（占标准的百分比）"),
-    (SizeField::User2, "User 2（占标准的百分比）"),
-    (SizeField::Step, "更小更大步长"),
+const SIZE_FIELDS: [(SizeField, Text); 9] = [
+    (SizeField::Full, Text::SizeFull),
+    (SizeField::Text, Text::SizeBody),
+    (SizeField::Script, Text::LabelSubscript),
+    (SizeField::ScriptScript, Text::SizeScriptScript),
+    (SizeField::Symbol, Text::LabelSymbol),
+    (SizeField::SubSymbol, Text::SizeSubSymbol),
+    (SizeField::User1, Text::SizeUser1),
+    (SizeField::User2, Text::SizeUser2),
+    (SizeField::Step, Text::SizeStep),
 ];
 
 /// The style slots the define dialog edits, in preset order, with their labels.
-const SLOT_FIELDS: [(&str, usize); 9] = [
-    ("文本", 0),
-    ("函数", 1),
-    ("变量", 2),
-    ("小写希腊", 3),
-    ("符号", 4),
-    ("向量", 5),
-    ("数字", 6),
-    ("User 1", 7),
-    ("User 2", 8),
+const SLOT_FIELDS: [(Text, usize); 9] = [
+    (Text::StyleTextMode, 0),
+    (Text::StyleFunction, 1),
+    (Text::StyleVariable, 2),
+    (Text::SlotLowercaseGreek, 3),
+    (Text::LabelSymbol, 4),
+    (Text::SlotVector, 5),
+    (Text::SlotNumber, 6),
+    (Text::LabelUser1, 7),
+    (Text::LabelUser2, 8),
 ];
 
 /// Apply a font to the selection (or record it for the next keystroke), reporting a math change.
@@ -1749,18 +1723,24 @@ impl App {
             if let Some(data) = library::data_dir() {
                 match library::migrate_legacy_files(&data, &legacy_dirs) {
                     Ok(migrated) if !migrated.is_empty() => {
-                        eprintln!("已迁移旧的用户数据：{}", migrated.join("、"));
+                        eprintln!(
+                            "{}",
+                            t!(
+                                Text::StartupMigrated,
+                                files = migrated.join(t!(Text::SepList))
+                            )
+                        );
                     }
                     Ok(_) => {}
                     Err(error) => {
-                        startup_failures.push(format!("旧的用户数据迁移失败：{error}"));
+                        startup_failures.push(t!(Text::StartupMigrationFailed, error = error));
                     }
                 }
             }
         }
         let settings_path = settings::default_path();
         let settings = settings::Settings::load(&settings_path).unwrap_or_else(|error| {
-            startup_failures.push(format!("设置无法读取：{error}"));
+            startup_failures.push(t!(Text::StartupSettingsUnreadable, error = error));
             settings::Settings::default()
         });
         let new_equation_path = settings::new_equation_path();
@@ -1778,7 +1758,7 @@ impl App {
                 path: library::default_path(),
                 ..Default::default()
             };
-            eprintln!("公式库无法读取：{error}");
+            eprintln!("{}", t!(Text::StartupLibraryUnreadable, error = error));
             empty
         });
         let library_path = library.path.display().to_string();
@@ -1898,10 +1878,10 @@ impl App {
         if let Err(message) = app.load_equation(&path) {
             app.fail(message);
         } else if !app.object_lost.is_empty() {
-            app.report(format!(
-                "公式含 {} 条读取时未能保留的记录，涉及字段 {}；未编辑保存会原样写回，编辑后请另存为副本。",
-                app.object_lost.len(),
-                app.object_lost_fields()
+            app.report(t!(
+                Text::LoadKeptRecords,
+                count = app.object_lost.len(),
+                fields = app.object_lost_fields()
             ));
         }
         // The object this equation lives in lays it out at its own size, which is not whatever
@@ -1916,19 +1896,29 @@ impl App {
     /// Read the equation stored in `path` into the editor, reporting why it could not. Nothing is
     /// pointed at the file here, so a failed read leaves the open equation and its path alone.
     fn load_equation(&mut self, path: &std::path::Path) -> Result<(), String> {
-        let bytes =
-            std::fs::read(path).map_err(|error| format!("无法读取 {}：{error}", path.display()))?;
+        let bytes = std::fs::read(path)
+            .map_err(|error| t!(Text::LoadCannotRead, path = path.display(), error = error))?;
         let (format, data) = equation_file(&bytes);
         let parsed = (format == Format::Mtef)
             .then(|| {
-                mt_mtef::read(&data)
-                    .map_err(|message| format!("{} 无法解析：{message}", path.display()))
+                mt_mtef::read(&data).map_err(|message| {
+                    t!(
+                        Text::LoadCannotParse,
+                        path = path.display(),
+                        message = message
+                    )
+                })
             })
             .transpose()?;
         let math = match &parsed {
             Some(parsed) => parsed.math.clone(),
-            None => read_math(&data, format)
-                .map_err(|message| format!("{} 无法解析：{message}", path.display()))?,
+            None => read_math(&data, format).map_err(|message| {
+                t!(
+                    Text::LoadCannotParse,
+                    path = path.display(),
+                    message = message
+                )
+            })?,
         };
         // The editor takes the equation first: setting it also resets its typing state, so the
         // adopted preferences below must come after it.
@@ -1970,14 +1960,14 @@ impl App {
         self.dirty = false;
         self.recent.record(&path);
         if !self.object_lost.is_empty() {
-            self.report(format!(
-                "已打开 {}。公式含 {} 条读取时未能保留的记录，涉及字段 {}；未编辑保存会原样写回，编辑后请另存为副本。",
-                path.display(),
-                self.object_lost.len(),
-                self.object_lost_fields()
+            self.report(t!(
+                Text::OpenedWithLoss,
+                path = path.display(),
+                count = self.object_lost.len(),
+                fields = self.object_lost_fields()
             ));
         } else {
-            self.report(format!("已打开 {}", path.display()));
+            self.report(t!(Text::StatusOpened, path = path.display()));
         }
     }
 
@@ -2002,8 +1992,8 @@ impl App {
     /// Start a window through `spawn`, which a test replaces so it can count the windows opened.
     fn new_window_to(&mut self, spawn: impl Fn() -> std::io::Result<()>) {
         match spawn() {
-            Ok(()) => self.report("已打开新的公式窗口".to_owned()),
-            Err(error) => self.fail(format!("新建窗口失败：{error}")),
+            Ok(()) => self.report(t!(Text::StatusNewWindow).to_owned()),
+            Err(error) => self.fail(t!(Text::StatusNewWindowFailed, error = error)),
         }
     }
 
@@ -2053,10 +2043,10 @@ impl App {
             return;
         };
         if self.dirty && !self.object_lost.is_empty() {
-            self.fail(format!(
-                "公式含 {} 条读取时未能保留的记录，涉及字段 {}；覆盖保存会丢失这些记录。请用“另存为”保存副本。",
-                self.object_lost.len(),
-                self.object_lost_fields()
+            self.fail(t!(
+                Text::SaveOverwriteLoss,
+                count = self.object_lost.len(),
+                fields = self.object_lost_fields()
             ));
             return;
         }
@@ -2101,18 +2091,18 @@ impl App {
                     self.original_object = Some(bytes.clone());
                 }
                 if losses.is_empty() {
-                    self.report(format!("已保存到 {}", path.display()));
+                    self.report(t!(Text::StatusSavedTo, path = path.display()));
                 } else {
-                    self.report(format!(
-                        "已保存到 {}；目标格式未携带 {} 条信息，涉及字段 {}",
-                        path.display(),
-                        losses.len(),
-                        Loss::fields(&losses).join("、")
+                    self.report(t!(
+                        Text::StatusSavedWithLoss,
+                        path = path.display(),
+                        count = losses.len(),
+                        fields = Loss::fields(&losses).join(t!(Text::SepList))
                     ));
                 }
                 self.resume_pending();
             }
-            Err(error) => self.fail(format!("保存失败：{error}")),
+            Err(error) => self.fail(t!(Text::StatusSaveFailed, error = error)),
         }
     }
 
@@ -2167,24 +2157,28 @@ impl App {
         let (bytes, losses) = match self.save_as_bytes(format) {
             Ok(written) => written,
             Err(message) => {
-                self.fail(format!("另存失败：{message}"));
+                self.fail(t!(Text::StatusSaveAsFailed, message = message));
                 return;
             }
         };
         if let Err(error) = std::fs::write(&path, &bytes) {
-            self.fail(format!("另存失败：无法写出 {}：{error}", path.display()));
+            self.fail(t!(
+                Text::StatusSaveAsWriteFailed,
+                path = path.display(),
+                error = error
+            ));
             self.pending = None;
             return;
         }
         self.recent.record(&path);
         if losses.is_empty() {
-            self.report(format!("已另存到 {}", path.display()));
+            self.report(t!(Text::StatusSavedAs, path = path.display()));
         } else {
-            self.report(format!(
-                "已另存到 {}；目标格式未携带 {} 条信息，涉及字段 {}",
-                path.display(),
-                losses.len(),
-                Loss::fields(&losses).join("、")
+            self.report(t!(
+                Text::StatusSavedAsWithLoss,
+                path = path.display(),
+                count = losses.len(),
+                fields = Loss::fields(&losses).join(t!(Text::SepList))
             ));
         }
         if self.hand_off {
@@ -2241,23 +2235,30 @@ impl App {
         ) {
             Ok(bytes) => bytes,
             Err(message) => {
-                self.fail(format!("打印失败：{message}"));
+                self.fail(t!(Text::StatusPrintFailed, message = message));
                 return;
             }
         };
         let file =
             std::env::temp_dir().join(format!("mathtype-rs-print-{}.ps", std::process::id()));
         if let Err(error) = std::fs::write(&file, &postscript) {
-            self.fail(format!("打印失败：无法写出 {}：{error}", file.display()));
+            self.fail(t!(
+                Text::StatusPrintWriteFailed,
+                path = file.display(),
+                error = error
+            ));
             return;
         }
         match send_to_printer(PRINT_COMMAND, &file) {
             // The spooler has the file once it accepts it; a failure keeps it for inspection.
             Ok(()) => {
                 let _ = std::fs::remove_file(&file);
-                self.report(format!("已把公式交给 {PRINT_COMMAND}"));
+                self.report(t!(
+                    Text::StatusHandedToPrinter,
+                    PRINT_COMMAND = PRINT_COMMAND
+                ));
             }
-            Err(message) => self.fail(format!("打印失败：{message}")),
+            Err(message) => self.fail(t!(Text::StatusPrintFailed, message = message)),
         }
     }
 
@@ -2293,13 +2294,16 @@ impl App {
     /// Restore the current equation's preferences to MathType's factory settings.
     fn factory_preferences(&mut self) {
         self.use_preferences(factory_preset());
-        self.report("公式偏好已恢复为工厂设置".to_owned());
+        self.report(t!(Text::StatusFactoryRestored).to_owned());
     }
 
     /// Set the current equation's preferences to the saved new-equation preferences.
     fn load_new_equation_preferences(&mut self) {
         self.use_preferences(self.new_equation.clone());
-        self.report(format!("已从新公式偏好加载“{}”", self.current.name.clone()));
+        self.report(t!(
+            Text::StatusLoadedNewPrefs,
+            name = self.current.name.clone()
+        ));
     }
 
     /// Save the current equation's preferences as the defaults for new equations.
@@ -2307,14 +2311,14 @@ impl App {
         let previous = self.new_equation.clone();
         self.new_equation = self.current.clone();
         match self.store_new_equation() {
-            Ok(()) => self.report(format!(
-                "已把“{}”保存为新公式偏好",
-                self.new_equation.name.clone()
+            Ok(()) => self.report(t!(
+                Text::StatusSavedNewPrefs,
+                name = self.new_equation.name.clone()
             )),
             Err(message) => {
                 // The file the next window reads still holds the old preferences.
                 self.new_equation = previous;
-                self.fail(format!("新公式偏好保存失败：{message}"));
+                self.fail(t!(Text::StatusNewPrefsSaveFailed, message = message));
             }
         }
     }
@@ -2349,13 +2353,13 @@ impl App {
                     self.new_equation = self.current.clone();
                     if let Err(message) = self.store_new_equation() {
                         self.new_equation = previous;
-                        self.fail(format!("新公式偏好保存失败：{message}"));
+                        self.fail(t!(Text::StatusNewPrefsSaveFailed, message = message));
                         return;
                     }
                 }
-                self.report(format!("已从 {} 加载公式偏好“{name}”", path));
+                self.report(t!(Text::StatusLoadedPrefs, path = path, name = name));
             }
-            Err(message) => self.fail(format!("加载公式偏好失败：{message}")),
+            Err(message) => self.fail(t!(Text::StatusLoadPrefsFailed, message = message)),
         }
     }
 
@@ -2364,8 +2368,8 @@ impl App {
         let path = path.trim();
         let preset = self.current.clone();
         match std::fs::write(path, preset.to_text()) {
-            Ok(()) => self.report(format!("已把公式偏好“{}”写到 {path}", preset.name)),
-            Err(error) => self.fail(format!("保存公式偏好失败：{error}")),
+            Ok(()) => self.report(t!(Text::StatusWrotePrefs, name = preset.name, path = path)),
+            Err(error) => self.fail(t!(Text::StatusSavePrefsFailed, error = error)),
         }
     }
 
@@ -2465,9 +2469,9 @@ impl App {
                 let name = preset.name.clone();
                 self.presets.push(preset.clone());
                 self.use_preferences(preset);
-                self.report(format!("已导入预置“{name}”"));
+                self.report(t!(Text::StatusImportedPreset, name = name));
             }
-            Err(message) => self.fail(format!("导入预设失败：{message}")),
+            Err(message) => self.fail(t!(Text::StatusImportPresetFailed, message = message)),
         }
     }
 
@@ -2476,8 +2480,12 @@ impl App {
         let preset = &self.current;
         let path = std::path::PathBuf::from(self.preset_path.trim());
         match std::fs::write(&path, preset.to_text()) {
-            Ok(()) => self.report(format!("已把预置“{}”写到 {}", preset.name, path.display())),
-            Err(error) => self.fail(format!("导出预设失败：{error}")),
+            Ok(()) => self.report(t!(
+                Text::StatusExportedPreset,
+                name = preset.name,
+                path = path.display()
+            )),
+            Err(error) => self.fail(t!(Text::StatusExportPresetFailed, error = error)),
         }
     }
 
@@ -2489,9 +2497,9 @@ impl App {
         match self.library.save() {
             Ok(()) => {
                 self.library_name.clear();
-                self.report(format!("已把公式“{name}”存进公式库"));
+                self.report(t!(Text::StatusStoredInLibrary, name = name));
             }
-            Err(message) => self.fail(format!("公式库保存失败：{message}")),
+            Err(message) => self.fail(t!(Text::StatusLibrarySaveFailed, message = message)),
         }
     }
 
@@ -2501,9 +2509,9 @@ impl App {
             Ok(loaded) => {
                 let count = loaded.entries.len();
                 self.library = loaded;
-                self.report(format!("已导入公式库，共 {count} 条"));
+                self.report(t!(Text::StatusImportedLibrary, count = count));
             }
-            Err(error) => self.fail(format!("导入公式库失败：{error}")),
+            Err(error) => self.fail(t!(Text::StatusImportLibraryFailed, error = error)),
         }
     }
 
@@ -2511,8 +2519,8 @@ impl App {
     fn export_library(&mut self) {
         let path = std::path::PathBuf::from(self.library_path.trim());
         match self.library.save_to(&path) {
-            Ok(()) => self.report(format!("已把公式库写到 {}", path.display())),
-            Err(message) => self.fail(format!("公式库另存失败：{message}")),
+            Ok(()) => self.report(t!(Text::StatusWroteLibrary, path = path.display())),
+            Err(message) => self.fail(t!(Text::StatusSaveLibraryFailed, message = message)),
         }
     }
 
@@ -2521,15 +2529,19 @@ impl App {
         match library::insert_entry(&mut self.editor, entry) {
             Ok(()) => {
                 self.dirty = true;
-                self.report(format!("已插入“{}”", entry.name));
+                self.report(t!(Text::StatusInserted, name = entry.name));
             }
-            Err(message) => self.fail(format!("插入“{}”失败：{message}", entry.name)),
+            Err(message) => self.fail(t!(
+                Text::StatusInsertFailed,
+                name = entry.name,
+                message = message
+            )),
         }
     }
 
     /// The preset and formula-library side panel.
     fn draw_side_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("样式预设");
+        ui.heading(t!(Text::PanelStylePresets));
         let names: Vec<String> = self
             .presets
             .iter()
@@ -2553,33 +2565,33 @@ impl App {
         }
         ui.weak(preset_status(&self.current));
         ui.horizontal(|ui| {
-            ui.label("预设文件");
+            ui.label(t!(Text::PanelPresetFile));
             ui.add(egui::TextEdit::singleline(&mut self.preset_path).desired_width(120.0));
         });
         ui.horizontal(|ui| {
-            if ui.button("导入预设").clicked() {
+            if ui.button(t!(Text::PanelImportPreset)).clicked() {
                 self.import_preset();
             }
-            if ui.button("导出预设").clicked() {
+            if ui.button(t!(Text::PanelExportPreset)).clicked() {
                 self.export_preset();
             }
         });
 
         ui.separator();
-        ui.heading("公式库");
+        ui.heading(t!(Text::PanelFormulaLibrary));
         ui.horizontal(|ui| {
-            ui.label("名称");
+            ui.label(t!(Text::LabelName));
             ui.add(egui::TextEdit::singleline(&mut self.library_name).desired_width(120.0));
-            if ui.button("保存当前公式").clicked() {
+            if ui.button(t!(Text::PanelSaveEquation)).clicked() {
                 self.save_to_library();
             }
         });
         ui.horizontal(|ui| {
-            ui.label("检索");
+            ui.label(t!(Text::PanelSearchLibrary));
             ui.add(
                 egui::TextEdit::singleline(&mut self.library_query)
                     .desired_width(120.0)
-                    .hint_text("名称或内容"),
+                    .hint_text(t!(Text::PanelSearchHint)),
             );
         });
         let hits = self.library.search(&self.library_query);
@@ -2596,7 +2608,7 @@ impl App {
                     if response.dragged() {
                         egui::DragAndDrop::set_payload(ui.ctx(), entry.clone());
                     }
-                    if ui.small_button("删").clicked() {
+                    if ui.small_button(t!(Text::ButtonDelete)).clicked() {
                         self.library.remove(*index);
                         let _ = self.library.save();
                     }
@@ -2605,14 +2617,14 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            ui.label("库文件");
+            ui.label(t!(Text::PanelLibraryFile));
             ui.add(egui::TextEdit::singleline(&mut self.library_path).desired_width(120.0));
         });
         ui.horizontal(|ui| {
-            if ui.button("导入库").clicked() {
+            if ui.button(t!(Text::PanelImportLibrary)).clicked() {
                 self.import_library();
             }
-            if ui.button("另存库").clicked() {
+            if ui.button(t!(Text::PanelSaveLibrary)).clicked() {
                 self.export_library();
             }
         });
@@ -2658,9 +2670,9 @@ impl App {
         let whole = selection.is_none();
         let math = selection.unwrap_or_else(|| self.editor.math().clone());
         match copy(&math) {
-            Ok(()) if whole => self.report("已复制整个公式到剪贴板".to_owned()),
-            Ok(()) => self.report("已复制选中的内容到剪贴板".to_owned()),
-            Err(message) => self.fail(format!("复制失败：{message}")),
+            Ok(()) if whole => self.report(t!(Text::StatusCopiedAll).to_owned()),
+            Ok(()) => self.report(t!(Text::StatusCopiedSelection).to_owned()),
+            Err(message) => self.fail(t!(Text::StatusCopyFailed, message = message)),
         }
     }
 
@@ -2679,9 +2691,9 @@ impl App {
         match copy(&math) {
             Ok(()) => {
                 self.dirty |= self.editor.delete_selection();
-                self.report("已剪切选中的内容到剪贴板".to_owned());
+                self.report(t!(Text::StatusCutSelection).to_owned());
             }
-            Err(message) => self.fail(format!("剪切失败：{message}")),
+            Err(message) => self.fail(t!(Text::StatusCutFailed, message = message)),
         }
     }
 
@@ -2699,15 +2711,15 @@ impl App {
             Ok(clipboard::Paste::Equation(math)) => {
                 if self.editor.insert_math(&math) {
                     self.dirty = true;
-                    self.report("已从剪贴板粘贴公式".to_owned());
+                    self.report(t!(Text::StatusPasted).to_owned());
                 }
             }
             Ok(clipboard::Paste::Table(rows)) => {
                 self.editor.insert_matrix(rows);
                 self.dirty = true;
-                self.report("已把表格文本粘贴成矩阵".to_owned());
+                self.report(t!(Text::StatusPastedMatrix).to_owned());
             }
-            Err(message) => self.fail(format!("粘贴失败：{message}")),
+            Err(message) => self.fail(t!(Text::StatusPasteFailed, message = message)),
         }
     }
 
@@ -2715,7 +2727,7 @@ impl App {
     fn clear(&mut self) {
         if self.editor.delete_selection() {
             self.dirty = true;
-            self.report("已删除选中的内容".to_owned());
+            self.report(t!(Text::StatusDeletedSelection).to_owned());
         }
     }
 
@@ -2730,9 +2742,9 @@ impl App {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes).into_owned();
                 ctx.copy_text(text.clone());
-                self.report(format!("已复制 {} 源码到剪贴板", format.label()));
+                self.report(t!(Text::StatusCopiedSource, format = format.label()));
             }
-            Err(message) => self.fail(format!("复制失败：{message}")),
+            Err(message) => self.fail(t!(Text::StatusCopyFailed, message = message)),
         }
     }
 
@@ -2742,11 +2754,19 @@ impl App {
             Ok(bytes) => {
                 let path = format!("equation.{}", format.name());
                 match std::fs::write(&path, &bytes) {
-                    Ok(()) => self.report(format!("已导出 {} 到 {path}", format.label())),
-                    Err(error) => self.fail(format!("写出 {path} 失败：{error}")),
+                    Ok(()) => self.report(t!(
+                        Text::StatusExported,
+                        format = format.label(),
+                        path = path
+                    )),
+                    Err(error) => self.fail(t!(
+                        Text::StatusExportWriteFailed,
+                        path = path,
+                        error = error
+                    )),
                 }
             }
-            Err(message) => self.fail(format!("导出失败：{message}")),
+            Err(message) => self.fail(t!(Text::StatusExportFailed, message = message)),
         }
     }
 
@@ -2965,8 +2985,11 @@ impl App {
     fn set_zoom(&mut self, zoom: f32) {
         let clamped = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         if (clamped - zoom).abs() > f32::EPSILON {
-            self.report(format!(
-                "倍率超出 {ZOOM_MIN:.2} 到 {ZOOM_MAX:.2}，取 {clamped:.2}"
+            self.report(t!(
+                Text::ZoomClamped,
+                ZOOM_MIN = format!("{value:.2}", value = ZOOM_MIN),
+                ZOOM_MAX = format!("{value:.2}", value = ZOOM_MAX),
+                clamped = format!("{value:.2}", value = clamped)
             ));
         }
         self.zoom = clamped;
@@ -2986,7 +3009,7 @@ impl App {
         if self.editor.set_align(side) {
             self.dirty = true;
         } else {
-            self.report("光标不在行栈或矩阵里".to_owned());
+            self.report(t!(Text::StatusNotInTable).to_owned());
         }
     }
 
@@ -3009,11 +3032,11 @@ impl App {
     fn format_choices(&mut self, ui: &mut egui::Ui) {
         let current = self.editor.table_alignment();
         for (side, label, command, hint) in COLUMN_ALIGNMENTS {
-            let text = self.settings.shortcuts.labelled(label, command);
+            let text = self.settings.shortcuts.labelled(t!(label), command);
             let active = current.is_some_and(|(align, _)| align == side);
             if ui
                 .selectable_label(active, text)
-                .on_hover_text(hint)
+                .on_hover_text(t!(hint))
                 .clicked()
             {
                 self.align_matrix(side);
@@ -3022,9 +3045,21 @@ impl App {
         }
         ui.separator();
         for (label, hint, vertical) in [
-            ("顶部对齐", "顶线落在所在行的基线上", VerticalAlign::Top),
-            ("中部对齐", "中线落在所在行的基线上", VerticalAlign::Center),
-            ("底部对齐", "底线落在所在行的基线上", VerticalAlign::Bottom),
+            (
+                t!(Text::StackAlignTop),
+                t!(Text::StackAlignTopHint),
+                VerticalAlign::Top,
+            ),
+            (
+                t!(Text::StackAlignMiddle),
+                t!(Text::StackAlignMiddleHint),
+                VerticalAlign::Center,
+            ),
+            (
+                t!(Text::StackAlignBottom),
+                t!(Text::StackAlignBottomHint),
+                VerticalAlign::Bottom,
+            ),
         ] {
             let active = current.is_some_and(|(_, align)| align == vertical);
             if ui
@@ -3039,16 +3074,16 @@ impl App {
         ui.separator();
         let in_table = self.editor.table().is_some();
         ui.add_enabled_ui(in_table, |ui| {
-            ui.menu_button("矩阵", |ui| {
+            ui.menu_button(t!(Text::CategoryMatrices), |ui| {
                 for (label, hint, above) in [
                     (
-                        "在上方插入行",
-                        "在光标所在行的上方插入一行，光标进入新行",
+                        t!(Text::MatrixInsertRowAbove),
+                        t!(Text::MatrixInsertRowAboveHint),
                         true,
                     ),
                     (
-                        "在下方插入行",
-                        "在光标所在行的下方插入一行，光标进入新行",
+                        t!(Text::MatrixInsertRowBelow),
+                        t!(Text::MatrixInsertRowBelowHint),
                         false,
                     ),
                 ] {
@@ -3059,13 +3094,13 @@ impl App {
                 }
                 for (label, hint, left) in [
                     (
-                        "在左侧插入列",
-                        "在光标所在列的左侧插入一列，光标进入新列",
+                        t!(Text::MatrixInsertColumnLeft),
+                        t!(Text::MatrixInsertColumnLeftHint),
                         true,
                     ),
                     (
-                        "在右侧插入列",
-                        "在光标所在列的右侧插入一列，光标进入新列",
+                        t!(Text::MatrixInsertColumnRight),
+                        t!(Text::MatrixInsertColumnRightHint),
                         false,
                     ),
                 ] {
@@ -3076,16 +3111,16 @@ impl App {
                 }
                 ui.separator();
                 if ui
-                    .button("删除行")
-                    .on_hover_text("删除光标所在的行，矩阵至少留一行")
+                    .button(t!(Text::MatrixDeleteRow))
+                    .on_hover_text(t!(Text::MatrixDeleteRowHint))
                     .clicked()
                 {
                     self.delete_matrix_row();
                     ui.close();
                 }
                 if ui
-                    .button("删除列")
-                    .on_hover_text("删除光标所在的列，矩阵至少留一列")
+                    .button(t!(Text::MatrixDeleteColumn))
+                    .on_hover_text(t!(Text::MatrixDeleteColumnHint))
                     .clicked()
                 {
                     self.delete_matrix_column();
@@ -3093,8 +3128,8 @@ impl App {
                 }
                 ui.separator();
                 if ui
-                    .button("修改矩阵…")
-                    .on_hover_text("列对齐、行列数与分隔线")
+                    .button(t!(Text::MatrixModify))
+                    .on_hover_text(t!(Text::MatrixModifyHint))
                     .clicked()
                 {
                     self.open_matrix_dialog();
@@ -3104,24 +3139,24 @@ impl App {
         });
         ui.separator();
         if ui
-            .button("行距...")
-            .on_hover_text("改光标所在行的行距，不影响整条公式的默认值")
+            .button(t!(Text::MenuLineSpacing))
+            .on_hover_text(t!(Text::MenuLineSpacingHint))
             .clicked()
         {
             self.open_line_dialog();
             ui.close();
         }
         if ui
-            .button("定义间距...")
-            .on_hover_text("改整条公式的间距定义：行距、分数、根号、上下标、括号的间距")
+            .button(t!(Text::MenuDefineSpacing))
+            .on_hover_text(t!(Text::MenuDefineSpacingHint))
             .clicked()
         {
             self.open_define_spacing();
             ui.close();
         }
         if ui
-            .button("括号对齐...")
-            .on_hover_text("改光标所在的或选中的定界符与所在行的垂直关系")
+            .button(t!(Text::MenuFenceAlignment))
+            .on_hover_text(t!(Text::MenuFenceAlignmentHint))
             .clicked()
         {
             self.open_fence_dialog();
@@ -3130,8 +3165,8 @@ impl App {
         ui.separator();
         let mut inline = self.editor.inline();
         if ui
-            .checkbox(&mut inline, "行内公式")
-            .on_hover_text("勾选表示公式嵌在正文里，取消表示独立成行")
+            .checkbox(&mut inline, t!(Text::FormatInline))
+            .on_hover_text(t!(Text::FormatInlineHint))
             .changed()
         {
             self.set_inline(inline);
@@ -3143,9 +3178,9 @@ impl App {
                 .button(
                     self.settings
                         .shortcuts
-                        .labelled("重置微调", shortcuts::Command::ResetNudge),
+                        .labelled(t!(Text::MenuResetNudge), shortcuts::Command::ResetNudge),
                 )
-                .on_hover_text("清除选中项的位置微调，不影响其他项")
+                .on_hover_text(t!(Text::MenuResetNudgeHint))
                 .clicked()
             {
                 self.reset_nudge_selection();
@@ -3159,7 +3194,7 @@ impl App {
         if self.editor.set_stack_align(vertical) {
             self.dirty = true;
         } else {
-            self.report("光标不在行栈或矩阵里".to_owned());
+            self.report(t!(Text::StatusNotInTable).to_owned());
         }
     }
 
@@ -3168,7 +3203,7 @@ impl App {
         if self.editor.insert_row(above) {
             self.dirty = true;
         } else {
-            self.report("光标不在矩阵里".to_owned());
+            self.report(t!(Text::StatusNotInMatrix).to_owned());
         }
     }
 
@@ -3177,7 +3212,7 @@ impl App {
         if self.editor.insert_column(left) {
             self.dirty = true;
         } else {
-            self.report("光标不在矩阵里".to_owned());
+            self.report(t!(Text::StatusNotInMatrix).to_owned());
         }
     }
 
@@ -3186,9 +3221,9 @@ impl App {
         if self.editor.delete_row() {
             self.dirty = true;
         } else if self.editor.table().is_none() {
-            self.report("光标不在矩阵里".to_owned());
+            self.report(t!(Text::StatusNotInMatrix).to_owned());
         } else {
-            self.report("矩阵至少要留一行".to_owned());
+            self.report(t!(Text::StatusMatrixOneRow).to_owned());
         }
     }
 
@@ -3197,16 +3232,16 @@ impl App {
         if self.editor.delete_column() {
             self.dirty = true;
         } else if self.editor.table().is_none() {
-            self.report("光标不在矩阵里".to_owned());
+            self.report(t!(Text::StatusNotInMatrix).to_owned());
         } else {
-            self.report("矩阵至少要留一列".to_owned());
+            self.report(t!(Text::StatusMatrixOneColumn).to_owned());
         }
     }
 
     /// Bring up the change-matrix dialog for the table around the caret.
     fn open_matrix_dialog(&mut self) {
         let Some(matrix) = self.editor.table() else {
-            self.report("光标不在矩阵里".to_owned());
+            self.report(t!(Text::StatusNotInMatrix).to_owned());
             return;
         };
         let rows = matrix.row_count();
@@ -3229,13 +3264,13 @@ impl App {
                 self.dirty = true;
             }
         } else {
-            self.report("矩阵至少要留一行一列".to_owned());
+            self.report(t!(Text::StatusMatrixOneEach).to_owned());
         }
     }
 
     /// The field categories of the records the MTEF reader could not keep, for status messages.
     fn object_lost_fields(&self) -> String {
-        Loss::fields(&self.object_lost).join("、")
+        Loss::fields(&self.object_lost).join(t!(Text::SepList))
     }
 
     /// Record a success for the status bar's message area.
@@ -3286,17 +3321,17 @@ impl App {
         let shown = current_style(&self.editor);
         for (item, name) in STYLE_ITEMS {
             let hover = match item {
-                StyleItem::Math => "按字符自动分派变量、函数、数字与符号",
-                StyleItem::Text => "把选区或下一次键入排成正文",
-                StyleItem::Function => "函数名：正体，按函数的间距排",
-                StyleItem::Variable => "变量：斜体字母",
-                StyleItem::GreekSymbol => "希腊符号：斜体希腊字母",
-                StyleItem::VectorMatrix => "向量与矩阵：粗体",
-                StyleItem::User1 => "User 1 样式，字体取预置里的 User 1 槽",
-                StyleItem::User2 => "User 2 样式，字体取预置里的 User 2 槽",
+                StyleItem::Math => t!(Text::StyleMathHint),
+                StyleItem::Text => t!(Text::StyleTextHint),
+                StyleItem::Function => t!(Text::StyleFunctionHint),
+                StyleItem::Variable => t!(Text::StyleVariableHint),
+                StyleItem::GreekSymbol => t!(Text::StyleGreekSymbolHint),
+                StyleItem::VectorMatrix => t!(Text::StyleVectorMatrixHint),
+                StyleItem::User1 => t!(Text::StyleUser1Hint),
+                StyleItem::User2 => t!(Text::StyleUser2Hint),
                 StyleItem::Other => "",
             };
-            let response = ui.selectable_label(shown == Some(item), name);
+            let response = ui.selectable_label(shown == Some(item), t!(name));
             let response = if hover.is_empty() {
                 response
             } else {
@@ -3309,16 +3344,16 @@ impl App {
         }
         ui.separator();
         if ui
-            .button("其他…")
-            .on_hover_text("给选区或下一次键入换任意字面")
+            .button(t!(Text::StyleOther))
+            .on_hover_text(t!(Text::StyleOtherHint))
             .clicked()
         {
             self.define = Some(DefineTab::OtherStyle);
             ui.close();
         }
         if ui
-            .button("定义…")
-            .on_hover_text("改每个样式使用哪个字体")
+            .button(t!(Text::StyleDefine))
+            .on_hover_text(t!(Text::StyleDefineHint))
             .clicked()
         {
             self.define = Some(DefineTab::Styles);
@@ -3326,7 +3361,7 @@ impl App {
         }
         ui.separator();
         let mut changed = false;
-        let colour = ui.menu_button("颜色…", |ui| {
+        let colour = ui.menu_button(t!(Text::MenuColor), |ui| {
             changed = egui::color_picker::color_picker_color32(
                 ui,
                 &mut self.ink,
@@ -3335,16 +3370,14 @@ impl App {
         });
         if changed {
             let ink = self.ink;
-            self.report(format!(
-                "公式颜色改为 #{:02X}{:02X}{:02X}",
-                ink.r(),
-                ink.g(),
-                ink.b()
+            self.report(t!(
+                Text::StatusColorChanged,
+                r = format!("{value:02X}", value = ink.r()),
+                g = format!("{value:02X}", value = ink.g()),
+                b = format!("{value:02X}", value = ink.b())
             ));
         }
-        colour
-            .response
-            .on_hover_text("公式的颜色，画布与 SVG、PNG、EMF、EPS 导出跟着变");
+        colour.response.on_hover_text(t!(Text::MenuColorHint));
     }
 
     /// The size classes and the entries around them that the Size menu offers.
@@ -3352,8 +3385,8 @@ impl App {
         let shown = self.editor.typing_style();
         for (style, name) in STYLE_CHOICES {
             if ui
-                .selectable_label(shown == Some(style), name)
-                .on_hover_text("给选区或下一次键入指定字号档")
+                .selectable_label(shown == Some(style), t!(name))
+                .on_hover_text(t!(Text::SizeMenuHint))
                 .clicked()
             {
                 self.dirty |= apply_style_choice(&mut self.editor, style);
@@ -3362,8 +3395,8 @@ impl App {
         }
         ui.separator();
         if ui
-            .button("其他…")
-            .on_hover_text("给选区或下一次键入一个具体磅值")
+            .button(t!(Text::StyleOther))
+            .on_hover_text(t!(Text::SizeOtherHint))
             .clicked()
         {
             self.define = Some(DefineTab::OtherSize);
@@ -3371,8 +3404,8 @@ impl App {
         }
         let step = self.current.sizes.step;
         if ui
-            .button("更小")
-            .on_hover_text(format!("把选中字符缩小 {step} 磅"))
+            .button(t!(Text::SizeSmaller))
+            .on_hover_text(t!(Text::SizeSmallerHint, step = step))
             .clicked()
         {
             self.editor.adjust_size(-step);
@@ -3380,8 +3413,8 @@ impl App {
             ui.close();
         }
         if ui
-            .button("更大")
-            .on_hover_text(format!("把选中字符放大 {step} 磅"))
+            .button(t!(Text::SizeLarger))
+            .on_hover_text(t!(Text::SizeLargerHint, step = step))
             .clicked()
         {
             self.editor.adjust_size(step);
@@ -3389,8 +3422,8 @@ impl App {
             ui.close();
         }
         if ui
-            .button("恢复原大小")
-            .on_hover_text("把选中字符恢复到所属的字号档")
+            .button(t!(Text::SizeRestore))
+            .on_hover_text(t!(Text::SizeRestoreHint))
             .clicked()
         {
             self.editor.reset_size();
@@ -3398,8 +3431,8 @@ impl App {
             ui.close();
         }
         if ui
-            .button("定义…")
-            .on_hover_text("改七档字号、User 两档的百分比与更小更大步长")
+            .button(t!(Text::StyleDefine))
+            .on_hover_text(t!(Text::SizeDefineHint))
             .clicked()
         {
             self.define = Some(DefineTab::Sizes);
@@ -3410,10 +3443,10 @@ impl App {
         if ui
             .add(
                 egui::Slider::new(&mut full, 8.0..=48.0)
-                    .text("公式字号")
+                    .text(t!(Text::SizeEquation))
                     .fixed_decimals(0),
             )
-            .on_hover_text("公式按多少磅排版，导出时也是这个字号")
+            .on_hover_text(t!(Text::SizeEquationHint))
             .changed()
         {
             self.set_size_field(SizeField::Full, full);
@@ -3552,15 +3585,15 @@ impl App {
         if let Some(math) = report.dropped {
             self.small_bar.add(&math);
             match self.small_bar.save() {
-                Ok(()) => self.report("已把选区加入小条".to_owned()),
-                Err(message) => self.fail(format!("小条保存失败：{message}")),
+                Ok(()) => self.report(t!(Text::StatusAddedToSmallBar).to_owned()),
+                Err(message) => self.fail(t!(Text::StatusSmallBarSaveFailed, message = message)),
             }
         }
         if let Some(index) = report.clicked {
             if let Some(entry) = self.small_bar.entries.get(index) {
                 small_bar::insert_entry(&mut self.editor, entry);
                 self.dirty = true;
-                self.report("已插入小条条目".to_owned());
+                self.report(t!(Text::StatusInsertedSmallBar).to_owned());
             }
         }
         targets
@@ -3665,7 +3698,7 @@ impl App {
             return;
         };
         let mut open = true;
-        egui::Window::new("定义")
+        egui::Window::new(t!(Text::DefineTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -3673,10 +3706,10 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     for (value, label) in [
-                        (DefineTab::Sizes, "字号"),
-                        (DefineTab::Styles, "样式"),
-                        (DefineTab::OtherSize, "其他字号"),
-                        (DefineTab::OtherStyle, "其他样式"),
+                        (DefineTab::Sizes, t!(Text::DefineSizes)),
+                        (DefineTab::Styles, t!(Text::MenuStyle)),
+                        (DefineTab::OtherSize, t!(Text::DefineOtherSize)),
+                        (DefineTab::OtherStyle, t!(Text::DefineOtherStyle)),
                     ] {
                         if ui.selectable_label(tab == value, label).clicked() {
                             tab = value;
@@ -3696,11 +3729,11 @@ impl App {
 
     /// The size classes page: the seven typesizes, the user percentages and the step.
     fn define_sizes_page(&mut self, ui: &mut egui::Ui) {
-        ui.label("改七档字号与更小更大的步长，整套公式与导出都用这张表。");
+        ui.label(t!(Text::DefineSizesIntro));
         for (field, label) in SIZE_FIELDS {
             let mut value = self.size_field(field);
             ui.horizontal(|ui| {
-                ui.label(label);
+                ui.label(t!(label));
                 let percent = matches!(field, SizeField::User1 | SizeField::User2);
                 let speed = if field == SizeField::Step { 0.1 } else { 0.5 };
                 let mut drag = egui::DragValue::new(&mut value)
@@ -3719,8 +3752,8 @@ impl App {
         }
         ui.separator();
         if ui
-            .button("工厂设置")
-            .on_hover_text("把七档字号与步长恢复到 MathType 的默认值")
+            .button(t!(Text::ButtonFactory))
+            .on_hover_text(t!(Text::DefineFactoryHint))
             .clicked()
         {
             self.factory_sizes();
@@ -3729,11 +3762,11 @@ impl App {
 
     /// The style slots page: the face each functional style is drawn in.
     fn define_styles_page(&mut self, ui: &mut egui::Ui) {
-        ui.label("每个样式使用哪个字体，改完整篇公式跟着变。");
+        ui.label(t!(Text::DefineStylesIntro));
         for (label, slot) in SLOT_FIELDS {
             let current = self.slot_font(slot);
             ui.horizontal(|ui| {
-                ui.label(label);
+                ui.label(t!(label));
                 egui::ComboBox::from_id_salt(format!("style-slot-{slot}"))
                     .selected_text(face_name(current))
                     .show_ui(ui, |ui| {
@@ -3741,7 +3774,7 @@ impl App {
                             if !slot_face(font) {
                                 continue;
                             }
-                            if ui.selectable_label(current == font, name).clicked() {
+                            if ui.selectable_label(current == font, t!(name)).clicked() {
                                 self.set_slot_font(slot, font);
                             }
                         }
@@ -3752,7 +3785,7 @@ impl App {
 
     /// The explicit size page.
     fn define_other_size_page(&mut self, ui: &mut egui::Ui) {
-        ui.label("给选区或下一次键入一个具体磅值，不走字号档。");
+        ui.label(t!(Text::DefineOtherSizeIntro));
         ui.horizontal(|ui| {
             ui.add(
                 egui::DragValue::new(&mut self.other_size_pt)
@@ -3761,14 +3794,14 @@ impl App {
                     .fixed_decimals(1)
                     .suffix(" pt"),
             );
-            if ui.button("应用").clicked() {
+            if ui.button(t!(Text::ButtonApply)).clicked() {
                 let selected = self.editor.selection().is_some();
                 self.editor.apply_size(self.other_size_pt);
                 self.dirty |= selected;
             }
             if ui
-                .button("恢复原大小")
-                .on_hover_text("清掉磅值，回到所属的字号档")
+                .button(t!(Text::SizeRestore))
+                .on_hover_text(t!(Text::DefineRestoreSizeHint))
                 .clicked()
             {
                 self.editor.reset_size();
@@ -3779,7 +3812,7 @@ impl App {
 
     /// The explicit face page.
     fn define_other_style_page(&mut self, ui: &mut egui::Ui) {
-        ui.label("给选区或下一次键入换字体，不经过样式槽。");
+        ui.label(t!(Text::DefineOtherStyleIntro));
         let shown = current_font(&self.editor);
         let columns = 3;
         egui::Grid::new("other-style-faces")
@@ -3787,7 +3820,7 @@ impl App {
             .spacing([12.0, 3.0])
             .show(ui, |ui| {
                 for (index, (font, name)) in FACE_CHOICES.into_iter().enumerate() {
-                    if ui.selectable_label(shown == font, name).clicked() {
+                    if ui.selectable_label(shown == font, t!(name)).clicked() {
                         self.dirty |= apply_font_choice(&mut self.editor, font);
                     }
                     if index % columns == columns - 1 {
@@ -3804,7 +3837,7 @@ impl App {
             return;
         };
         let mut open = true;
-        egui::Window::new("设置")
+        egui::Window::new(t!(Text::SettingsTitle))
             .collapsible(false)
             .resizable(true)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -3812,10 +3845,10 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     for (value, label) in [
-                        (SettingsPage::Functions, "函数识别"),
-                        (SettingsPage::Workspace, "工作区外观"),
-                        (SettingsPage::Clipboard, "剪切与复制"),
-                        (SettingsPage::Shortcuts, "自定义快捷键"),
+                        (SettingsPage::Functions, t!(Text::SettingsFunctions)),
+                        (SettingsPage::Workspace, t!(Text::SettingsWorkspace)),
+                        (SettingsPage::Clipboard, t!(Text::SettingsClipboard)),
+                        (SettingsPage::Shortcuts, t!(Text::SettingsShortcuts)),
                     ] {
                         if ui.selectable_label(page == value, label).clicked() {
                             page = value;
@@ -3835,7 +3868,7 @@ impl App {
 
     /// The Functions Recognized page: the list, adding and removing names, and the factory list.
     fn settings_functions_page(&mut self, ui: &mut egui::Ui) {
-        ui.label("数学样式下键入的字母串命中列表时，命中部分按函数样式排版，其余仍是变量。");
+        ui.label(t!(Text::SettingsFunctionsIntro));
         let mut remove = None;
         egui::ScrollArea::vertical()
             .max_height(180.0)
@@ -3843,7 +3876,7 @@ impl App {
                 for (index, name) in self.settings.functions.iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(name);
-                        if ui.small_button("删除").clicked() {
+                        if ui.small_button(t!(Text::CmdDelete)).clicked() {
                             remove = Some(index);
                         }
                     });
@@ -3856,18 +3889,19 @@ impl App {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label("新函数名");
+            ui.label(t!(Text::SettingsNewFunction));
             ui.add(
                 egui::TextEdit::singleline(&mut self.function_input)
                     .desired_width(140.0)
-                    .hint_text("如 sin"),
+                    .hint_text(t!(Text::SettingsFunctionHint)),
             );
-            if ui.button("添加").clicked() {
+            if ui.button(t!(Text::ButtonAdd)).clicked() {
                 match settings::validate_function_name(&self.function_input) {
                     Ok(()) => {
                         let name = self.function_input.trim().to_owned();
                         if self.settings.functions.contains(&name) {
-                            self.function_message = Some(format!("列表里已有“{name}”"));
+                            self.function_message =
+                                Some(t!(Text::SettingsFunctionPresent, name = name));
                         } else {
                             self.settings.functions.push(name);
                             self.function_input.clear();
@@ -3879,8 +3913,8 @@ impl App {
                 }
             }
             if ui
-                .button("恢复工厂列表")
-                .on_hover_text("恢复 MathType 默认识别的函数名")
+                .button(t!(Text::SettingsRestoreFunctions))
+                .on_hover_text(t!(Text::SettingsRestoreFunctionsHint))
                 .clicked()
             {
                 self.settings.functions = settings::factory_functions();
@@ -3891,20 +3925,23 @@ impl App {
         if let Some(message) = &self.function_message {
             ui.colored_label(MT_FAILURE, message);
         }
-        ui.weak(format!("共 {} 个函数名", self.settings.functions.len()));
+        ui.weak(t!(
+            Text::SettingsFunctionCount,
+            count = self.settings.functions.len()
+        ));
     }
 
     /// The workspace colours and the empty-slot outline.
     fn settings_workspace_page(&mut self, ui: &mut egui::Ui) {
-        ui.label("画布的四种颜色与空槽轮廓。颜色只影响画布，导出的图片与打印不变。");
+        ui.label(t!(Text::SettingsWorkspaceIntro));
         let changed = {
             let workspace = &mut self.settings.workspace;
             let mut changed = false;
             for (label, color) in [
-                ("背景", &mut workspace.background),
-                ("显式空格", &mut workspace.spaces),
-                ("对齐标记", &mut workspace.alignment),
-                ("空槽", &mut workspace.empty_slot),
+                (t!(Text::WorkspaceBackground), &mut workspace.background),
+                (t!(Text::WorkspaceSpaces), &mut workspace.spaces),
+                (t!(Text::WorkspaceAlignment), &mut workspace.alignment),
+                (t!(Text::WorkspaceEmptySlot), &mut workspace.empty_slot),
             ] {
                 ui.horizontal(|ui| {
                     ui.label(label);
@@ -3912,7 +3949,7 @@ impl App {
                 });
             }
             ui.horizontal(|ui| {
-                ui.label("空槽线宽");
+                ui.label(t!(Text::WorkspaceEmptySlotWidth));
                 changed |= ui
                     .add(
                         egui::DragValue::new(&mut workspace.empty_slot_width)
@@ -3921,7 +3958,7 @@ impl App {
                             .fixed_decimals(1)
                             .suffix(" pt"),
                     )
-                    .on_hover_text("空参数槽虚线轮廓的线宽")
+                    .on_hover_text(t!(Text::WorkspaceEmptySlotWidthHint))
                     .changed();
             });
             changed
@@ -3933,14 +3970,14 @@ impl App {
 
     /// The clipboard format Cut and Copy write.
     fn settings_clipboard_page(&mut self, ui: &mut egui::Ui) {
-        ui.label("复制与剪切写进剪贴板的格式。");
+        ui.label(t!(Text::SettingsClipboardIntro));
         let previous = self.settings.clipboard;
         let mut chosen = previous;
         for (format, label) in [
-            (settings::ClipboardFormat::Mtef, "MathType 数据（MTEF）"),
-            (settings::ClipboardFormat::Html, "HTML（MathML 与 OMML）"),
-            (settings::ClipboardFormat::Latex, "LaTeX 纯文本"),
-            (settings::ClipboardFormat::Png, "PNG 位图"),
+            (settings::ClipboardFormat::Mtef, t!(Text::ClipboardMtef)),
+            (settings::ClipboardFormat::Html, t!(Text::ClipboardHtml)),
+            (settings::ClipboardFormat::Latex, t!(Text::ClipboardLatex)),
+            (settings::ClipboardFormat::Png, t!(Text::ClipboardPng)),
         ] {
             ui.radio_value(&mut chosen, format, label);
         }
@@ -3960,7 +3997,7 @@ impl App {
     /// Save the settings, reporting a file that cannot be written.
     fn store_settings(&mut self) {
         if let Err(message) = self.settings.save(&self.settings_path) {
-            self.fail(format!("设置保存失败：{message}"));
+            self.fail(t!(Text::StatusSettingsSaveFailed, message = message));
         }
     }
 
@@ -3969,27 +4006,27 @@ impl App {
     fn show_preset_load_dialog(&mut self, ctx: &egui::Context) {
         let mut open = true;
         let mut close = false;
-        egui::Window::new("从文件加载公式偏好")
+        egui::Window::new(t!(Text::PrefsLoadTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("文件");
+                    ui.label(t!(Text::LabelFile));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.preset_load_path).desired_width(260.0),
                     );
                 });
-                ui.checkbox(&mut self.preset_load_use_for_new, "用于新公式");
+                ui.checkbox(&mut self.preset_load_use_for_new, t!(Text::PrefsUseForNew));
                 ui.horizontal(|ui| {
-                    if ui.button("加载").clicked() {
+                    if ui.button(t!(Text::ButtonLoad)).clicked() {
                         let path = self.preset_load_path.clone();
                         let use_for_new = self.preset_load_use_for_new;
                         self.load_preset_from_file(&path, use_for_new);
                         close = true;
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(t!(Text::ButtonCancel)).clicked() {
                         close = true;
                     }
                 });
@@ -4001,25 +4038,25 @@ impl App {
     fn show_preset_save_dialog(&mut self, ctx: &egui::Context) {
         let mut open = true;
         let mut close = false;
-        egui::Window::new("保存公式偏好到文件")
+        egui::Window::new(t!(Text::PrefsSaveTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("文件");
+                    ui.label(t!(Text::LabelFile));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.preset_save_path).desired_width(260.0),
                     );
                 });
                 ui.horizontal(|ui| {
-                    if ui.button("保存").clicked() {
+                    if ui.button(t!(Text::ButtonSave)).clicked() {
                         let path = self.preset_save_path.clone();
                         self.save_preset_to_file(&path);
                         close = true;
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(t!(Text::ButtonCancel)).clicked() {
                         close = true;
                     }
                 });
@@ -4040,7 +4077,7 @@ impl App {
     /// Open the line spacing dialog on the row holding the caret.
     fn open_line_dialog(&mut self) {
         let Some(current) = self.editor.line_spacing() else {
-            self.report("光标不在行栈或矩阵里".to_owned());
+            self.report(t!(Text::StatusNotInTable).to_owned());
             return;
         };
         self.line_spacing_pt = current.unwrap_or(self.line_spacing_default_pt());
@@ -4050,13 +4087,13 @@ impl App {
     /// The line spacing dialog: one value for the line holding the caret, applied as it changes.
     fn show_line_dialog(&mut self, ctx: &egui::Context) {
         let mut open = true;
-        egui::Window::new("行距")
+        egui::Window::new(t!(Text::LineSpacingTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .show(ctx, |ui| {
-                ui.label("从本行基线到下一行基线的距离，只改光标所在行，不改整条公式的默认值。");
+                ui.label(t!(Text::LineSpacingIntro));
                 ui.horizontal(|ui| {
                     let changed = ui
                         .add(
@@ -4066,23 +4103,26 @@ impl App {
                                 .fixed_decimals(2)
                                 .suffix(" pt"),
                         )
-                        .on_hover_text("本行基线到下一行基线的距离")
+                        .on_hover_text(t!(Text::LineSpacingHint))
                         .changed();
                     if changed {
                         self.dirty |= self.editor.set_line_spacing(Some(self.line_spacing_pt));
                     }
                 });
                 if ui
-                    .button("工厂设置")
-                    .on_hover_text("清掉本行的值，沿用样式预设的默认行距")
+                    .button(t!(Text::ButtonFactory))
+                    .on_hover_text(t!(Text::LineSpacingFactoryHint))
                     .clicked()
                 {
                     self.restore_line_spacing_default();
                 }
                 ui.separator();
                 ui.label(match self.editor.line_spacing().flatten() {
-                    Some(points) => format!("本行当前 {points:.2} pt"),
-                    None => "本行沿用默认值".to_owned(),
+                    Some(points) => t!(
+                        Text::LineSpacingCurrent,
+                        points = format!("{value:.2}", value = points)
+                    ),
+                    None => t!(Text::LineSpacingDefault).to_owned(),
                 });
             });
         self.line_dialog = open;
@@ -4097,7 +4137,7 @@ impl App {
     /// Open the fence alignment dialog on the fence at the caret or in the selection.
     fn open_fence_dialog(&mut self) {
         if self.editor.fence_align().is_none() {
-            self.report("光标不在定界符里，也没有选中定界符".to_owned());
+            self.report(t!(Text::StatusNotInFence).to_owned());
             return;
         }
         self.fence_dialog = true;
@@ -4106,29 +4146,29 @@ impl App {
     /// The fence alignment dialog: three ways to place the delimiters against the line.
     fn show_fence_dialog(&mut self, ctx: &egui::Context) {
         let mut open = true;
-        egui::Window::new("括号对齐")
+        egui::Window::new(t!(Text::FenceAlignTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .show(ctx, |ui| {
-                ui.label("定界符与所在行的垂直关系，改光标所在的或选中的定界符。");
+                ui.label(t!(Text::FenceAlignIntro));
                 let current = self.editor.fence_align();
                 for (align, label, hint) in [
                     (
                         mt_core::FenceAlign::Axis,
-                        "括号居中到数学轴，内容数学轴对齐所在行",
-                        "括号在数学轴上居中，并对称撑大以覆盖内容",
+                        t!(Text::FenceAlignAxisHint),
+                        t!(Text::FenceAlignAxisTip),
                     ),
                     (
                         mt_core::FenceAlign::Contents,
-                        "括号居中到内容，内容数学轴对齐所在行",
-                        "括号紧贴内容居中",
+                        t!(Text::FenceAlignContentHint),
+                        t!(Text::FenceAlignContentTip),
                     ),
                     (
                         mt_core::FenceAlign::Centered,
-                        "括号与内容都居中",
-                        "内容居中到数学轴，括号跟着内容",
+                        t!(Text::FenceAlignBothHint),
+                        t!(Text::FenceAlignBothTip),
                     ),
                 ] {
                     if ui
@@ -4145,25 +4185,25 @@ impl App {
     }
 
     fn show_web_dialog(&mut self, ctx: &egui::Context) {
-        egui::Window::new("导出网页")
+        egui::Window::new(t!(Text::ExportWebTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("把整个 Word 文档导出为网页：公式转为 MathML，图片写入 media/ 目录。");
+                ui.label(t!(Text::ExportWebIntro));
                 ui.horizontal(|ui| {
-                    ui.label("文档");
+                    ui.label(t!(Text::LabelDocument));
                     ui.text_edit_singleline(&mut self.web_docx);
                 });
                 ui.horizontal(|ui| {
-                    ui.label("输出目录");
+                    ui.label(t!(Text::ExportWebOutDir));
                     ui.text_edit_singleline(&mut self.web_out);
                 });
                 ui.horizontal(|ui| {
-                    if ui.button("导出").clicked() {
+                    if ui.button(t!(Text::ButtonExport)).clicked() {
                         self.run_web_export();
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(t!(Text::ButtonCancel)).clicked() {
                         self.web_dialog = false;
                     }
                 });
@@ -4176,7 +4216,7 @@ impl App {
         let outdir = self.web_out.trim().to_owned();
         let result = (|| -> Result<(std::path::PathBuf, Vec<Loss>), String> {
             if input.as_os_str().is_empty() {
-                return Err("请先填写文档路径".to_owned());
+                return Err(t!(Text::ExportWebNeedDocument).to_owned());
             }
             let outdir = if outdir.is_empty() {
                 input.with_extension("").to_string_lossy().into_owned() + "-web"
@@ -4184,27 +4224,37 @@ impl App {
                 outdir
             };
             let outdir = std::path::PathBuf::from(outdir);
-            let bytes = std::fs::read(&input)
-                .map_err(|error| format!("无法读取 {}: {error}", input.display()))?;
-            let document = mt_docx::Document::open(&bytes)
-                .map_err(|error| format!("无法打开 {}: {error}", input.display()))?;
+            let bytes = std::fs::read(&input).map_err(|error| {
+                t!(
+                    Text::ExportWebCannotRead,
+                    path = input.display(),
+                    error = error
+                )
+            })?;
+            let document = mt_docx::Document::open(&bytes).map_err(|error| {
+                t!(
+                    Text::ExportWebCannotOpen,
+                    path = input.display(),
+                    error = error
+                )
+            })?;
             mt_html::export_files(&document, &mt_html::Options::default(), &outdir)
         })();
         match result {
             Ok((page, losses)) => {
                 self.web_dialog = false;
                 if losses.is_empty() {
-                    self.report(format!("已导出网页到 {}", page.display()));
+                    self.report(t!(Text::StatusExportedWeb, path = page.display()));
                 } else {
-                    self.report(format!(
-                        "已导出网页到 {}；页面未携带 {} 条信息，涉及字段 {}",
-                        page.display(),
-                        losses.len(),
-                        Loss::fields(&losses).join("、")
+                    self.report(t!(
+                        Text::StatusExportedWebLoss,
+                        path = page.display(),
+                        count = losses.len(),
+                        fields = Loss::fields(&losses).join(t!(Text::SepList))
                     ));
                 }
             }
-            Err(message) => self.fail(format!("导出网页失败：{message}")),
+            Err(message) => self.fail(t!(Text::StatusExportWebFailed, message = message)),
         }
     }
 
@@ -4215,27 +4265,27 @@ impl App {
         let hand_off = self.path.is_some();
         let mut save = false;
         let mut discard = false;
-        egui::Window::new("未保存的修改")
+        egui::Window::new(t!(Text::UnsavedTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("公式有未保存的修改，直接退出将丢失这些修改。");
+                ui.label(t!(Text::UnsavedExitPrompt));
                 ui.horizontal(|ui| {
-                    if hand_off && ui.button("保存并退出").clicked() {
+                    if hand_off && ui.button(t!(Text::UnsavedSaveAndExit)).clicked() {
                         save = true;
                     }
                     if ui
                         .button(if hand_off {
-                            "不保存并退出"
+                            t!(Text::UnsavedQuitWithoutSaving)
                         } else {
-                            "放弃修改并退出"
+                            t!(Text::UnsavedDiscard)
                         })
                         .clicked()
                     {
                         discard = true;
                     }
-                    if ui.button("继续编辑").clicked() {
+                    if ui.button(t!(Text::UnsavedKeepEditing)).clicked() {
                         self.exit_prompt = false;
                     }
                 });
@@ -4305,7 +4355,10 @@ impl App {
         self.editor.insert_symbol(ch, class, self.symbol_face);
         self.dirty = true;
         self.symbol_selected = Some(ch);
-        self.report(format!("已插入 U+{:04X}", u32::from(ch)));
+        self.report(t!(
+            Text::StatusInsertedSymbol,
+            code = format!("{value:04X}", value = u32::from(ch))
+        ));
     }
 
     /// Draw one grid cell with the face the character will be inserted in, the same way the
@@ -4353,13 +4406,13 @@ impl App {
         let mut clicked: Option<char> = None;
         let mut turned: Option<usize> = None;
         let mut close = false;
-        egui::Window::new("插入符号")
+        egui::Window::new(t!(Text::SymbolTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("字体");
+                    ui.label(t!(Text::SymbolFace));
                     egui::ComboBox::from_id_salt("symbol-face")
                         .selected_text(face_name(self.symbol_face))
                         .show_ui(ui, |ui| {
@@ -4370,7 +4423,7 @@ impl App {
                 });
                 ui.separator();
                 if shown.is_empty() {
-                    ui.label("这个字面在本机没有可取的字形。");
+                    ui.label(t!(Text::SymbolNoGlyph));
                 } else {
                     for row in shown.chunks(SYMBOL_COLUMNS) {
                         ui.horizontal(|ui| {
@@ -4398,38 +4451,41 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(page > 0, egui::Button::new("上一页"))
+                        .add_enabled(page > 0, egui::Button::new(t!(Text::ButtonPreviousPage)))
                         .clicked()
                     {
                         turned = Some(page - 1);
                     }
                     if ui
-                        .add_enabled(page + 1 < pages, egui::Button::new("下一页"))
+                        .add_enabled(
+                            page + 1 < pages,
+                            egui::Button::new(t!(Text::ButtonNextPage)),
+                        )
                         .clicked()
                     {
                         turned = Some(page + 1);
                     }
-                    ui.label(format!(
-                        "第 {} / {} 页，共 {} 个字符",
-                        page + 1,
-                        pages,
-                        self.symbol_chars.len()
+                    ui.label(t!(
+                        Text::SymbolPage,
+                        page = page + 1,
+                        pages = pages,
+                        total = self.symbol_chars.len()
                     ));
                 });
                 match self.symbol_selected {
                     Some(ch) => {
-                        ui.label(format!(
-                            "所选字符：U+{:04X}，字面：{}",
-                            u32::from(ch),
-                            face_name(self.symbol_face)
+                        ui.label(t!(
+                            Text::SymbolSelected,
+                            code = format!("{value:04X}", value = u32::from(ch)),
+                            face = face_name(self.symbol_face)
                         ));
                     }
                     None => {
-                        ui.label("点一个字符就插入到光标处。");
+                        ui.label(t!(Text::SymbolHint));
                     }
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("关闭").clicked() {
+                    if ui.button(t!(Text::ButtonClose)).clicked() {
                         close = true;
                     }
                 });
@@ -4455,13 +4511,13 @@ impl App {
     fn show_matrix_dialog(&mut self, ctx: &egui::Context) {
         let Some(matrix) = self.editor.table() else {
             let mut close = false;
-            egui::Window::new("修改矩阵")
+            egui::Window::new(t!(Text::MatrixTitle))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.label("光标不在矩阵里。");
-                    if ui.button("关闭").clicked() {
+                    ui.label(t!(Text::MatrixNoCursor));
+                    if ui.button(t!(Text::ButtonClose)).clicked() {
                         close = true;
                     }
                 });
@@ -4501,15 +4557,18 @@ impl App {
         let mut chosen_cell_align = cell_align;
         let mut commit_size = false;
         let mut close = false;
-        egui::Window::new("修改矩阵")
+        egui::Window::new(t!(Text::MatrixTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("列对齐");
+                    ui.label(t!(Text::MatrixColumnAlignment));
                     for (side, label, _, _) in COLUMN_ALIGNMENTS {
-                        if ui.selectable_label(chosen_align == side, label).clicked() {
+                        if ui
+                            .selectable_label(chosen_align == side, t!(label))
+                            .clicked()
+                        {
                             chosen_align = side;
                             align_clicked = true;
                         }
@@ -4517,27 +4576,27 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.add_enabled_ui(!single_line_stack, |ui| {
-                        ui.label("单元格对齐");
+                        ui.label(t!(Text::MatrixCellAlignment));
                         for (label, vertical) in [
-                            ("顶", VerticalAlign::Top),
-                            ("基线", VerticalAlign::Center),
-                            ("底", VerticalAlign::Bottom),
+                            (t!(Text::CellTop), VerticalAlign::Top),
+                            (t!(Text::CellBaseline), VerticalAlign::Center),
+                            (t!(Text::CellBottom), VerticalAlign::Bottom),
                         ] {
                             ui.selectable_value(&mut chosen_cell_align, vertical, label);
                         }
                     });
                     if single_line_stack {
-                        ui.label("行栈每行只有一个单元格，单元格对齐不适用");
+                        ui.label(t!(Text::MatrixCellAlignmentNotForPiles));
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.label("行数");
+                    ui.label(t!(Text::MatrixRows));
                     let rows_field = ui.add(
                         egui::DragValue::new(&mut self.matrix_rows_input)
                             .range(1..=255)
                             .clamp_existing_to_range(false),
                     );
-                    ui.label("列数");
+                    ui.label(t!(Text::MatrixColumns));
                     let columns_field = ui.add(
                         egui::DragValue::new(&mut self.matrix_columns_input)
                             .range(1..=255)
@@ -4556,7 +4615,7 @@ impl App {
                     }
                 });
                 ui.separator();
-                ui.label("行分隔线");
+                ui.label(t!(Text::MatrixRowLines));
                 ui.horizontal_wrapped(|ui| {
                     for (boundary, style) in row_lines.iter().copied().enumerate() {
                         if ui
@@ -4568,7 +4627,7 @@ impl App {
                         }
                     }
                 });
-                ui.label("列分隔线");
+                ui.label(t!(Text::MatrixColumnLines));
                 ui.horizontal_wrapped(|ui| {
                     for (boundary, style) in col_lines.iter().copied().enumerate() {
                         if ui
@@ -4582,10 +4641,10 @@ impl App {
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.button("关闭").clicked() {
+                    if ui.button(t!(Text::ButtonClose)).clicked() {
                         close = true;
                     }
-                    ui.label("点分隔线按钮在无、实线、虚线、点线之间切换。");
+                    ui.label(t!(Text::MatrixLinesHint));
                 });
             });
         if align_clicked {
@@ -4625,18 +4684,18 @@ impl App {
         let mut close = false;
         let mut do_save = false;
         let format_before = self.save_as_format;
-        egui::Window::new("另存为")
+        egui::Window::new(t!(Text::SaveAsTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("把当前公式写到新文件。另存之后，保存写回这个文件与格式。");
+                ui.label(t!(Text::SaveAsIntro));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.save_path_input)
                         .desired_width(420.0)
-                        .hint_text("文件路径，如 /tmp/equation.bin"),
+                        .hint_text(t!(Text::SaveAsPathHint)),
                 );
-                egui::ComboBox::from_label("格式")
+                egui::ComboBox::from_label(t!(Text::LabelFormat))
                     .selected_text(self.save_as_format.label())
                     .show_ui(ui, |ui| {
                         for format in SaveFormat::ALL {
@@ -4644,10 +4703,10 @@ impl App {
                         }
                     });
                 ui.horizontal(|ui| {
-                    if ui.button("保存").clicked() {
+                    if ui.button(t!(Text::CmdSave)).clicked() {
                         do_save = true;
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(t!(Text::ButtonCancel)).clicked() {
                         close = true;
                     }
                 });
@@ -4662,7 +4721,7 @@ impl App {
             let path = std::path::PathBuf::from(self.save_path_input.trim());
             self.save_as(path, self.save_as_format);
         } else if do_save {
-            self.fail("请填写保存路径。".to_owned());
+            self.fail(t!(Text::SaveAsNeedPath).to_owned());
         } else if close {
             // 取消另存为就是取消先前那个等着的动作，别让它在下一次保存时突然执行。
             self.pending = None;
@@ -4677,22 +4736,22 @@ impl App {
     fn show_open_dialog(&mut self, ctx: &egui::Context) {
         let mut close = false;
         let mut do_open = false;
-        egui::Window::new("打开")
+        egui::Window::new(t!(Text::CmdOpen))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("打开一个公式文件：.bin、.mtef、.tex、.mml、.omml。");
+                ui.label(t!(Text::OpenIntro));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.open_path_input)
                         .desired_width(420.0)
-                        .hint_text("文件路径，如 /tmp/equation.tex"),
+                        .hint_text(t!(Text::OpenPathHint)),
                 );
                 ui.horizontal(|ui| {
-                    if ui.button("打开").clicked() {
+                    if ui.button(t!(Text::CmdOpen)).clicked() {
                         do_open = true;
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(t!(Text::ButtonCancel)).clicked() {
                         close = true;
                     }
                 });
@@ -4702,7 +4761,7 @@ impl App {
             let path = std::path::PathBuf::from(self.open_path_input.trim());
             self.open(path);
         } else if do_open {
-            self.fail("请填写要打开的路径。".to_owned());
+            self.fail(t!(Text::OpenNeedPath).to_owned());
         }
         if close {
             self.open_dialog = false;
@@ -4714,20 +4773,20 @@ impl App {
         let mut save = false;
         let mut discard = false;
         let mut cancel = false;
-        egui::Window::new("未保存的修改")
+        egui::Window::new(t!(Text::UnsavedTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("当前公式有未保存的修改，继续将丢失这些修改。");
+                ui.label(t!(Text::UnsavedContinuePrompt));
                 ui.horizontal(|ui| {
-                    if ui.button("保存").clicked() {
+                    if ui.button(t!(Text::CmdSave)).clicked() {
                         save = true;
                     }
-                    if ui.button("不保存").clicked() {
+                    if ui.button(t!(Text::UnsavedDontSave)).clicked() {
                         discard = true;
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(t!(Text::ButtonCancel)).clicked() {
                         cancel = true;
                     }
                 });
@@ -4818,18 +4877,26 @@ impl eframe::App for App {
             // does: the toolbar keeps only the few that are reached for constantly, each with
             // its explanation on hover.
             ui.horizontal_wrapped(|ui| {
-                ui.menu_button("文件", |ui| {
+                ui.menu_button(t!(Text::MenuFile), |ui| {
                     if ui
-                        .button(self.settings.shortcuts.labelled("新建", shortcuts::Command::New))
-                        .on_hover_text("打开一个新的公式窗口，当前公式留在原窗口")
+                        .button(
+                            self.settings
+                                .shortcuts
+                                .labelled(t!(Text::CmdNew), shortcuts::Command::New),
+                        )
+                        .on_hover_text(t!(Text::MenuNewHint))
                         .clicked()
                     {
                         self.new_window();
                         ui.close();
                     }
                     if ui
-                        .button(self.settings.shortcuts.labelled("打开…", shortcuts::Command::Open))
-                        .on_hover_text("打开已有的公式文件")
+                        .button(
+                            self.settings
+                                .shortcuts
+                                .labelled(t!(Text::MenuOpen), shortcuts::Command::Open),
+                        )
+                        .on_hover_text(t!(Text::MenuOpenHint))
                         .clicked()
                     {
                         self.guard(Pending::OpenDialog);
@@ -4840,12 +4907,12 @@ impl eframe::App for App {
                         .button(
                             self.settings
                                 .shortcuts
-                                .labelled("保存", shortcuts::Command::Save),
+                                .labelled(t!(Text::CmdSave), shortcuts::Command::Save),
                         )
                         .on_hover_text(
                             self.settings
                                 .shortcuts
-                                .noted("写入公式文件", shortcuts::Command::Save),
+                                .noted(t!(Text::MenuSaveNoted), shortcuts::Command::Save),
                         )
                         .clicked()
                     {
@@ -4856,17 +4923,21 @@ impl eframe::App for App {
                         .button(
                             self.settings
                                 .shortcuts
-                                .labelled("另存为…", shortcuts::Command::SaveAs),
+                                .labelled(t!(Text::MenuSaveAs), shortcuts::Command::SaveAs),
                         )
-                        .on_hover_text("换个路径或格式写一份，之后保存写回新文件")
+                        .on_hover_text(t!(Text::MenuSaveAsHint))
                         .clicked()
                     {
                         self.ask_for_save_path();
                         ui.close();
                     }
                     if ui
-                        .button(self.settings.shortcuts.labelled("打印", shortcuts::Command::Print))
-                        .on_hover_text("排成 PostScript 交给系统打印命令 lp")
+                        .button(
+                            self.settings
+                                .shortcuts
+                                .labelled(t!(Text::CmdPrint), shortcuts::Command::Print),
+                        )
+                        .on_hover_text(t!(Text::MenuPrintHint))
                         .clicked()
                     {
                         self.print();
@@ -4875,8 +4946,8 @@ impl eframe::App for App {
                     ui.separator();
                     for format in [Format::Svg, Format::Png, Format::Emf, Format::Eps] {
                         if ui
-                            .button(format!("导出 {}", format.label()))
-                            .on_hover_text("按当前样式预设渲染成图片文件")
+                            .button(t!(Text::MenuExport, format = format.label()))
+                            .on_hover_text(t!(Text::MenuExportHint))
                             .clicked()
                         {
                             self.export(format);
@@ -4884,8 +4955,8 @@ impl eframe::App for App {
                         }
                     }
                     if ui
-                        .button("导出网页…")
-                        .on_hover_text("把公式排成网页（MathML 或图片）")
+                        .button(t!(Text::MenuExportWeb))
+                        .on_hover_text(t!(Text::MenuExportWebHint))
                         .clicked()
                     {
                         self.web_dialog = true;
@@ -4906,10 +4977,7 @@ impl eframe::App for App {
                             );
                             if ui
                                 .button(name)
-                                .on_hover_text(format!(
-                                    "{}\n按住 Alt 点击从列表移除",
-                                    path.display()
-                                ))
+                                .on_hover_text(t!(Text::RecentRemoveHint, path = path.display()))
                                 .clicked()
                             {
                                 if forget_with_alt {
@@ -4928,12 +4996,12 @@ impl eframe::App for App {
                         }
                     }
                 });
-                ui.menu_button("编辑", |ui| {
+                ui.menu_button(t!(Text::MenuEdit), |ui| {
                     if ui
                         .button(
                             self.settings
                                 .shortcuts
-                                .labelled("撤销", shortcuts::Command::Undo),
+                                .labelled(t!(Text::CmdUndo), shortcuts::Command::Undo),
                         )
                         .clicked()
                     {
@@ -4944,7 +5012,7 @@ impl eframe::App for App {
                         .button(
                             self.settings
                                 .shortcuts
-                                .labelled("重做", shortcuts::Command::Redo),
+                                .labelled(t!(Text::CmdRedo), shortcuts::Command::Redo),
                         )
                         .clicked()
                     {
@@ -4959,28 +5027,34 @@ impl eframe::App for App {
                             egui::Button::new(
                                 self.settings
                                     .shortcuts
-                                    .labelled("剪切", shortcuts::Command::Cut),
+                                    .labelled(t!(Text::CmdCut), shortcuts::Command::Cut),
                             ),
                         )
-                        .on_hover_text("选中的内容进剪贴板并从公式删除")
+                        .on_hover_text(t!(Text::MenuCutHint))
                         .clicked()
                     {
                         self.cut();
                         ui.close();
                     }
                     if ui
-                        .button(self.settings.shortcuts.labelled("复制", shortcuts::Command::Copy))
-                        .on_hover_text("选中的内容，没有选区时是整个公式。按“剪切与复制”设置写一种格式")
+                        .button(
+                            self.settings
+                                .shortcuts
+                                .labelled(t!(Text::CmdCopy), shortcuts::Command::Copy),
+                        )
+                        .on_hover_text(t!(Text::MenuCopyHint))
                         .clicked()
                     {
                         self.copy();
                         ui.close();
                     }
                     if ui
-                        .button(self.settings.shortcuts.labelled("粘贴", shortcuts::Command::Paste))
-                        .on_hover_text(
-                            "从剪贴板按 MTEF / MathML / 文本顺序识别并在光标处插入，表格文本插入成矩阵",
+                        .button(
+                            self.settings
+                                .shortcuts
+                                .labelled(t!(Text::CmdPaste), shortcuts::Command::Paste),
                         )
+                        .on_hover_text(t!(Text::MenuPasteHint))
                         .clicked()
                     {
                         self.paste();
@@ -4992,10 +5066,10 @@ impl eframe::App for App {
                             egui::Button::new(
                                 self.settings
                                     .shortcuts
-                                    .labelled("清空", shortcuts::Command::Clear),
+                                    .labelled(t!(Text::CmdClear), shortcuts::Command::Clear),
                             ),
                         )
-                        .on_hover_text("删除选中的内容，不进剪贴板")
+                        .on_hover_text(t!(Text::MenuClearHint))
                         .clicked()
                     {
                         self.clear();
@@ -5003,12 +5077,11 @@ impl eframe::App for App {
                     }
                     ui.separator();
                     if ui
-                        .button(
-                            self.settings
-                                .shortcuts
-                                .labelled("插入符号…", shortcuts::Command::InsertSymbols),
-                        )
-                        .on_hover_text("按字面浏览并插入字符")
+                        .button(self.settings.shortcuts.labelled(
+                            t!(Text::MenuInsertSymbols),
+                            shortcuts::Command::InsertSymbols,
+                        ))
+                        .on_hover_text(t!(Text::MenuInsertSymbolsHint))
                         .clicked()
                     {
                         self.open_symbol_dialog();
@@ -5018,9 +5091,9 @@ impl eframe::App for App {
                         .button(
                             self.settings
                                 .shortcuts
-                                .labelled("全选", shortcuts::Command::SelectAll),
+                                .labelled(t!(Text::CmdSelectAll), shortcuts::Command::SelectAll),
                         )
-                        .on_hover_text("选中整个公式")
+                        .on_hover_text(t!(Text::MenuSelectAllHint))
                         .clicked()
                     {
                         self.select_all();
@@ -5029,8 +5102,8 @@ impl eframe::App for App {
                     ui.separator();
                     for format in [Format::Latex, Format::MathMl, Format::Omml] {
                         if ui
-                            .button(format!("复制为 {}", format.label()))
-                            .on_hover_text("只把这一种源码格式放进剪贴板")
+                            .button(t!(Text::MenuCopyAs, format = format.label()))
+                            .on_hover_text(t!(Text::MenuCopyAsHint))
                             .clicked()
                         {
                             self.copy_as(ui.ctx(), format);
@@ -5038,14 +5111,14 @@ impl eframe::App for App {
                         }
                     }
                 });
-                ui.menu_button("视图", |ui| {
-                    ui.menu_button("缩放", |ui| {
+                ui.menu_button(t!(Text::MenuView), |ui| {
+                    ui.menu_button(t!(Text::MenuZoom), |ui| {
                         for (zoom, name, command) in ZOOM_PRESETS {
                             let active = (self.zoom - zoom).abs() < 1e-4;
                             let text = self.settings.shortcuts.labelled(name, command);
                             if ui
                                 .selectable_label(active, text)
-                                .on_hover_text("只放大画布显示，导出仍按公式字号")
+                                .on_hover_text(t!(Text::MenuZoomHint))
                                 .clicked()
                             {
                                 self.set_zoom(zoom);
@@ -5053,7 +5126,7 @@ impl eframe::App for App {
                             }
                         }
                         ui.separator();
-                        ui.label("自定倍率");
+                        ui.label(t!(Text::ZoomCustom));
                         // The field takes any number: `set_zoom` puts it back in range and
                         // says so, which a widget-clamped value never gets to do.
                         let custom = ui.add(
@@ -5064,8 +5137,10 @@ impl eframe::App for App {
                         if custom.changed() {
                             self.set_zoom(self.zoom_custom);
                         }
-                        ui.label(format!(
-                            "{ZOOM_MIN:.2} 到 {ZOOM_MAX:.2}，只影响画布"
+                        ui.label(t!(
+                            Text::ZoomRange,
+                            ZOOM_MIN = format!("{value:.2}", value = ZOOM_MIN),
+                            ZOOM_MAX = format!("{value:.2}", value = ZOOM_MAX)
                         ));
                     });
                     ui.separator();
@@ -5074,9 +5149,9 @@ impl eframe::App for App {
                             &mut self.show_all,
                             self.settings
                                 .shortcuts
-                                .labelled("显示全部", shortcuts::Command::ToggleShowAll),
+                                .labelled(t!(Text::CmdShowAll), shortcuts::Command::ToggleShowAll),
                         )
-                        .on_hover_text("把显式空格画成灰标记，对齐点画成红标记")
+                        .on_hover_text(t!(Text::MenuShowAllHint))
                         .clicked()
                     {
                         ui.close();
@@ -5084,11 +5159,12 @@ impl eframe::App for App {
                     if ui
                         .checkbox(
                             &mut self.show_nesting,
-                            self.settings
-                                .shortcuts
-                                .labelled("嵌套视图", shortcuts::Command::ToggleNesting),
+                            self.settings.shortcuts.labelled(
+                                t!(Text::CmdShowNesting),
+                                shortcuts::Command::ToggleNesting,
+                            ),
                         )
-                        .on_hover_text("给每个槽位画灰色凹陷背景，便于看清光标所在位置")
+                        .on_hover_text(t!(Text::MenuShowNestingHint))
                         .clicked()
                     {
                         ui.close();
@@ -5099,14 +5175,14 @@ impl eframe::App for App {
                             &mut self.show_ruler,
                             self.settings
                                 .shortcuts
-                                .labelled("标尺", shortcuts::Command::ToggleRuler),
+                                .labelled(t!(Text::CmdRuler), shortcuts::Command::ToggleRuler),
                         )
-                        .on_hover_text("画布顶部的标尺")
+                        .on_hover_text(t!(Text::MenuRulerHint))
                         .clicked()
                     {
                         ui.close();
                     }
-                    ui.menu_button("标尺单位", |ui| {
+                    ui.menu_button(t!(Text::MenuRulerUnit), |ui| {
                         for unit in [
                             RulerUnit::Point,
                             RulerUnit::Inch,
@@ -5124,8 +5200,8 @@ impl eframe::App for App {
                     });
                     ui.separator();
                     if ui
-                        .checkbox(&mut self.show_side_panel, "样式与库")
-                        .on_hover_text("右侧的样式预设与公式库面板")
+                        .checkbox(&mut self.show_side_panel, t!(Text::MenuStylePanel))
+                        .on_hover_text(t!(Text::MenuStylePanelHint))
                         .clicked()
                     {
                         ui.close();
@@ -5134,23 +5210,23 @@ impl eframe::App for App {
                     for (shown, label, hint) in [
                         (
                             &mut self.show_symbol_row,
-                            "符号面板行",
-                            "工具栏第一行：符号面板按钮",
+                            t!(Text::ViewSymbolRow),
+                            t!(Text::ViewSymbolRowHint),
                         ),
                         (
                             &mut self.show_template_row,
-                            "模板面板行",
-                            "工具栏第二行：模板面板按钮",
+                            t!(Text::ViewTemplateRow),
+                            t!(Text::ViewTemplateRowHint),
                         ),
                         (
                             &mut self.show_category_tabs,
-                            "分类标签",
-                            "代数、导数等七个分类的标签条",
+                            t!(Text::ViewCategoryTabs),
+                            t!(Text::ViewCategoryTabsHint),
                         ),
                         (
                             &mut self.show_category_bar,
-                            "分类条",
-                            "当前分类的条目条",
+                            t!(Text::ViewCategoryBar),
+                            t!(Text::ViewCategoryBarHint),
                         ),
                     ] {
                         if ui.checkbox(shown, label).on_hover_text(hint).clicked() {
@@ -5158,11 +5234,11 @@ impl eframe::App for App {
                         }
                     }
                     ui.separator();
-                    ui.menu_button("显示尺寸", |ui| {
+                    ui.menu_button(t!(Text::MenuDisplaySize), |ui| {
                         for size in DisplaySize::ALL {
                             if ui
                                 .selectable_label(self.display_size == size, size.label())
-                                .on_hover_text("工具栏面板格子与面板按钮的大小")
+                                .on_hover_text(t!(Text::MenuDisplaySizeHint))
                                 .clicked()
                             {
                                 self.display_size = size;
@@ -5171,12 +5247,12 @@ impl eframe::App for App {
                         }
                     });
                 });
-                ui.menu_button("格式", |ui| {
+                ui.menu_button(t!(Text::LabelFormat), |ui| {
                     self.format_choices(ui);
                 });
                 // The ink picker is a submenu. Clicks inside it must not close the style menu,
                 // so the menu closes only on clicks outside; entries close it themselves.
-                egui::containers::menu::MenuButton::new("样式")
+                egui::containers::menu::MenuButton::new(t!(Text::MenuStyle))
                     .config(
                         egui::containers::menu::MenuConfig::new()
                             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
@@ -5184,29 +5260,29 @@ impl eframe::App for App {
                     .ui(ui, |ui| {
                         self.style_choices(ui);
                     });
-                ui.menu_button("大小", |ui| {
+                ui.menu_button(t!(Text::MenuSize), |ui| {
                     self.size_choices(ui);
                     ui.separator();
-                    ui.label("公式放大");
+                    ui.label(t!(Text::ZoomEquation));
                     let slider = ui.add(
                         egui::Slider::new(&mut self.zoom, ZOOM_MIN..=ZOOM_MAX)
-                            .text("画布倍率")
+                            .text(t!(Text::ZoomCanvasFactor))
                             .fixed_decimals(2),
                     );
                     if slider.changed() {
                         self.zoom_custom = self.zoom;
                     }
-                    slider.on_hover_text("只放大画布上的显示，不改公式字号与导出结果；1.00 为原大");
+                    slider.on_hover_text(t!(Text::ZoomCanvasFactorHint));
                     if ui
-                        .button("恢复 1.00")
-                        .on_hover_text("画布倍率回到原大")
+                        .button(t!(Text::ZoomRestore))
+                        .on_hover_text(t!(Text::ZoomRestoreHint))
                         .clicked()
                     {
                         self.set_zoom(1.0);
                     }
                 });
-                ui.menu_button("设置", |ui| {
-                    ui.menu_button("公式偏好", |ui| {
+                ui.menu_button(t!(Text::MenuSettings), |ui| {
+                    ui.menu_button(t!(Text::MenuPreferences), |ui| {
                         let shown = self.current.name.clone();
                         let names: Vec<String> = self
                             .presets
@@ -5217,7 +5293,7 @@ impl eframe::App for App {
                         for (index, name) in names.into_iter().enumerate() {
                             if ui
                                 .selectable_label(shown == name, name)
-                                .on_hover_text("整套排版参数：字号、间距、字体槽与对齐")
+                                .on_hover_text(t!(Text::MenuPreferencesHint))
                                 .clicked()
                             {
                                 chosen = Some(index);
@@ -5229,24 +5305,24 @@ impl eframe::App for App {
                         }
                         ui.separator();
                         if ui
-                            .button("恢复工厂设置")
-                            .on_hover_text("当前公式恢复 MathType 的工厂值，新公式偏好不变")
+                            .button(t!(Text::MenuRestoreFactory))
+                            .on_hover_text(t!(Text::MenuRestoreFactoryHint))
                             .clicked()
                         {
                             self.factory_preferences();
                             ui.close();
                         }
                         if ui
-                            .button("从新公式偏好加载")
-                            .on_hover_text("把保存的新公式偏好用于当前公式")
+                            .button(t!(Text::MenuLoadNewPrefs))
+                            .on_hover_text(t!(Text::MenuLoadNewPrefsHint))
                             .clicked()
                         {
                             self.load_new_equation_preferences();
                             ui.close();
                         }
                         if ui
-                            .button("从文件加载…")
-                            .on_hover_text("读取样式预设文件，可同时用于新公式")
+                            .button(t!(Text::MenuLoadFromFile))
+                            .on_hover_text(t!(Text::MenuLoadFromFileHint))
                             .clicked()
                         {
                             self.preset_load_path = self.preset_path.clone();
@@ -5254,16 +5330,16 @@ impl eframe::App for App {
                             ui.close();
                         }
                         if ui
-                            .button("保存为新公式偏好")
-                            .on_hover_text("把当前公式的偏好存成新公式的默认值")
+                            .button(t!(Text::MenuSaveAsNewPrefs))
+                            .on_hover_text(t!(Text::MenuSaveAsNewPrefsHint))
                             .clicked()
                         {
                             self.save_new_equation_preferences();
                             ui.close();
                         }
                         if ui
-                            .button("保存到文件…")
-                            .on_hover_text("把当前公式的偏好写成样式预设文件")
+                            .button(t!(Text::MenuSaveToFile))
+                            .on_hover_text(t!(Text::MenuSaveToFileHint))
                             .clicked()
                         {
                             self.preset_save_path = self.preset_path.clone();
@@ -5273,91 +5349,82 @@ impl eframe::App for App {
                     });
                     ui.separator();
                     if ui
-                        .button("函数识别…")
-                        .on_hover_text("维护键入时自动识别为函数名的列表")
+                        .button(t!(Text::MenuFunctions))
+                        .on_hover_text(t!(Text::MenuFunctionsHint))
                         .clicked()
                     {
                         self.settings_page = Some(SettingsPage::Functions);
                         ui.close();
                     }
                     if ui
-                        .button("工作区外观…")
-                        .on_hover_text("空格、对齐标记、空槽与背景的颜色，以及空槽线宽")
+                        .button(t!(Text::MenuWorkspace))
+                        .on_hover_text(t!(Text::MenuWorkspaceHint))
                         .clicked()
                     {
                         self.settings_page = Some(SettingsPage::Workspace);
                         ui.close();
                     }
                     if ui
-                        .button("剪切与复制…")
-                        .on_hover_text("复制与剪切写进剪贴板的格式")
+                        .button(t!(Text::MenuClipboard))
+                        .on_hover_text(t!(Text::MenuClipboardHint))
                         .clicked()
                     {
                         self.settings_page = Some(SettingsPage::Clipboard);
                         ui.close();
                     }
                     if ui
-                        .button("自定义快捷键…")
-                        .on_hover_text("给命令、符号和模板分配键盘快捷键")
+                        .button(t!(Text::MenuShortcuts))
+                        .on_hover_text(t!(Text::MenuShortcutsHint))
                         .clicked()
                     {
                         self.settings_page = Some(SettingsPage::Shortcuts);
                         ui.close();
                     }
                 });
-                ui.menu_button("帮助", |ui| {
+                ui.menu_button(t!(Text::MenuHelp), |ui| {
                     if ui
-                        .button("怎么输入")
-                        .on_hover_text("直接敲字符即入公式。符号与模板从面板或快捷键插入")
+                        .button(t!(Text::HelpHowToType))
+                        .on_hover_text(t!(Text::HelpHowToTypeHint))
                         .clicked()
                     {
-                        self.report(
-                            "在画布上直接敲字符即入公式。符号与模板从工具栏面板或快捷键插入，LaTeX 源码从文件或剪贴板导入。"
-                                .to_owned(),
-                        );
+                        self.report(t!(Text::HelpTyping).to_owned());
                         ui.close();
                     }
                     if ui
-                        .button("方向键怎么走")
-                        .on_hover_text("在槽位（分母、指数、括号内…）之间移动")
+                        .button(t!(Text::HelpArrowKeys))
+                        .on_hover_text(t!(Text::HelpArrowKeysHint))
                         .clicked()
                     {
-                        self.report(
-                            "左右键在项间移动并进出槽位，上下键在同一构造的上下槽之间移动，Tab 跳到下一个槽位。"
-                                .to_owned(),
-                        );
+                        self.report(t!(Text::HelpArrowKeysBody).to_owned());
                         ui.close();
                     }
                     if ui
-                        .button("面板怎么用")
-                        .on_hover_text("点面板按钮展开同类条目")
+                        .button(t!(Text::HelpPalettes))
+                        .on_hover_text(t!(Text::HelpPalettesHint))
                         .clicked()
                     {
-                        self.report(
-                            "工具栏每个按钮是一个面板，点开就是该类的全部符号与模板，点条目即插到光标处。"
-                                .to_owned(),
-                        );
+                        self.report(t!(Text::HelpPalettesBody).to_owned());
                         ui.close();
                     }
                 });
                 ui.separator();
                 if ui
-                    .button("撤销")
+                    .button(t!(Text::CmdUndo))
                     .on_hover_text(
                         self.settings
                             .shortcuts
-                            .noted("撤销上一步", shortcuts::Command::Undo),
+                            .noted(t!(Text::MenuUndoNoted), shortcuts::Command::Undo),
                     )
                     .clicked()
                 {
                     self.editor.undo();
                 }
                 if ui
-                    .button("重做")
+                    .button(t!(Text::CmdRedo))
                     .on_hover_text(
                         self.settings
                             .shortcuts
-                            .noted("重做被撤销的一步", shortcuts::Command::Redo),
+                            .noted(t!(Text::MenuRedoNoted), shortcuts::Command::Redo),
                     )
                     .clicked()
                 {
@@ -5686,10 +5753,10 @@ impl RulerUnit {
     /// The label the View menu shows for this unit.
     fn name(self) -> &'static str {
         match self {
-            Self::Point => "磅",
-            Self::Inch => "英寸",
-            Self::Centimetre => "厘米",
-            Self::Pica => "派卡",
+            Self::Point => t!(Text::UnitPoint),
+            Self::Inch => t!(Text::UnitInch),
+            Self::Centimetre => t!(Text::UnitCentimetre),
+            Self::Pica => t!(Text::UnitPica),
         }
     }
 
@@ -6200,7 +6267,7 @@ fn draw_small_bar_contents(
         .show(ui, |ui| {
             ui.set_min_size(egui::vec2(ui.available_width(), cell.y));
             if entries.is_empty() {
-                ui.weak("把选区拖到这里添加条目");
+                ui.weak(t!(Text::SmallBarDropHint));
                 return;
             }
             ui.horizontal_wrapped(|ui| {
@@ -7342,25 +7409,25 @@ fn slot_face(font: Font) -> bool {
 /// One-line preset summary for the side panel.
 fn preset_status(preset: &StylePreset) -> String {
     let alignment = match preset.alignment {
-        Side::Left => "左对齐",
-        Side::Center => "居中",
-        Side::Right => "右对齐",
-        Side::AtRelation => "在等号处对齐",
-        Side::AtDecimal => "在小数点处对齐",
+        Side::Left => t!(Text::AlignLeft),
+        Side::Center => t!(Text::AlignCenter),
+        Side::Right => t!(Text::AlignRight),
+        Side::AtRelation => t!(Text::AlignAtRelation),
+        Side::AtDecimal => t!(Text::AlignAtDecimal),
         // A preset names a column alignment; an alignment from a later version has no column
         // placement this version can describe.
-        _ => "未知对齐",
+        _ => t!(Text::AlignUnknown),
     };
-    format!(
-        "全号 {}pt · 脚本 {}pt / {}pt · 符号 {}pt · User {}% / {}% · 变量 {} · {}",
-        preset.sizes.full,
-        preset.sizes.script,
-        preset.sizes.script_script,
-        preset.sizes.symbol,
-        preset.sizes.user1,
-        preset.sizes.user2,
-        face_name(preset.styles.variable),
-        alignment
+    t!(
+        Text::PresetStatus,
+        full = preset.sizes.full,
+        script = preset.sizes.script,
+        scriptscript = preset.sizes.script_script,
+        symbol = preset.sizes.symbol,
+        user1 = preset.sizes.user1,
+        user2 = preset.sizes.user2,
+        variable = face_name(preset.styles.variable),
+        alignment = alignment
     )
 }
 
@@ -10614,7 +10681,7 @@ mod toolbar_tests {
 
     #[test]
     fn the_size_menu_offers_math_types_seven_classes() {
-        let labels: Vec<&str> = STYLE_CHOICES.iter().map(|(_, name)| *name).collect();
+        let labels: Vec<&str> = STYLE_CHOICES.iter().map(|(_, name)| t!(*name)).collect();
         assert_eq!(
             labels,
             [
@@ -10627,7 +10694,7 @@ mod toolbar_tests {
                 "User 2"
             ]
         );
-        let items: Vec<&str> = STYLE_ITEMS.iter().map(|(_, name)| *name).collect();
+        let items: Vec<&str> = STYLE_ITEMS.iter().map(|(_, name)| t!(*name)).collect();
         assert_eq!(
             items,
             [
@@ -12378,7 +12445,7 @@ mod toolbar_tests {
     #[test]
     fn the_face_table_names_every_face() {
         for (font, name) in FACE_CHOICES {
-            assert_eq!(face_name(font), name, "{font:?} 的名称");
+            assert_eq!(face_name(font), t!(name), "{font:?} 的名称");
         }
         assert_eq!(face_name(Font::DoubleStruck), "双线体");
         assert_eq!(face_name(Font::Fraktur), "哥特体");
@@ -12437,6 +12504,7 @@ mod toolbar_tests {
         dialog_frame(&ctx, &mut app);
         let shapes = dialog_frame(&ctx, &mut app);
         for (_, name) in FACE_CHOICES {
+            let name = t!(name);
             let center = label_center(&shapes, name).unwrap_or_else(|| panic!("{name} 没有画出来"));
             assert!(
                 center.x >= 0.0 && center.x <= 900.0 && center.y >= 0.0 && center.y <= 600.0,

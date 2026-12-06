@@ -10,6 +10,7 @@ use eframe::egui;
 use mt_layout::Spacing;
 
 use crate::App;
+use crate::i18n::{Text, t};
 
 /// The unit a spacing is shown and typed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,11 +47,11 @@ impl SpacingUnit {
     /// The name shown in the unit picker.
     fn label(self) -> &'static str {
         match self {
-            SpacingUnit::Percent => "百分比 (%)",
-            SpacingUnit::Point => "磅 (pt)",
-            SpacingUnit::Centimeter => "厘米 (cm)",
-            SpacingUnit::Inch => "英寸 (in)",
-            SpacingUnit::Pica => "派卡 (pi)",
+            SpacingUnit::Percent => t!(Text::SpacingUnitPercent),
+            SpacingUnit::Point => t!(Text::SpacingUnitPoint),
+            SpacingUnit::Centimeter => t!(Text::SpacingUnitCentimetre),
+            SpacingUnit::Inch => t!(Text::SpacingUnitInch),
+            SpacingUnit::Pica => t!(Text::SpacingUnitPica),
         }
     }
 
@@ -118,12 +119,12 @@ impl Default for DefineSpacing {
 /// and whether the value is a percentage of a normal value rather than a distance.
 pub(crate) struct SpacingItem {
     pub(crate) key: &'static str,
-    label: &'static str,
-    hint: &'static str,
+    label: Text,
+    hint: Text,
     relative: bool,
 }
 
-const fn item(key: &'static str, label: &'static str, hint: &'static str) -> SpacingItem {
+const fn item(key: &'static str, label: Text, hint: Text) -> SpacingItem {
     SpacingItem {
         key,
         label,
@@ -132,7 +133,7 @@ const fn item(key: &'static str, label: &'static str, hint: &'static str) -> Spa
     }
 }
 
-const fn relative_item(key: &'static str, label: &'static str, hint: &'static str) -> SpacingItem {
+const fn relative_item(key: &'static str, label: Text, hint: Text) -> SpacingItem {
     SpacingItem {
         key,
         label,
@@ -143,151 +144,195 @@ const fn relative_item(key: &'static str, label: &'static str, hint: &'static st
 
 /// The 30 stream spacings grouped by what they set, in dialog order. Every key of
 /// [`Spacing::mtef_keys`] is in exactly one group, and no preset-only key appears.
-pub(crate) const SPACING_GROUPS: [(&str, &[SpacingItem]); 8] = [
+pub(crate) const SPACING_GROUPS: [(Text, &[SpacingItem]); 8] = [
     (
-        "行与矩阵",
+        Text::SpacingGroupRows,
         &[
             item(
                 "line-spacing",
-                "行距",
-                "行栈相邻两行基线之间的最小距离，逐行另设的行距优先",
+                Text::SpacingLineSpacing,
+                Text::SpacingLineSpacingHint,
             ),
             item(
                 "matrix-row-spacing",
-                "矩阵行间距",
-                "矩阵与表格相邻两行基线之间的最小距离",
+                Text::SpacingMatrixRows,
+                Text::SpacingMatrixRowsHint,
             ),
             item(
                 "matrix-col-spacing",
-                "矩阵列距",
-                "矩阵相邻两列之间的最小间隔",
+                Text::SpacingMatrixColumns,
+                Text::SpacingMatrixColumnsHint,
             ),
         ],
     ),
     (
-        "上下标",
+        Text::PaletteScripts,
         &[
             item(
                 "superscript-height",
-                "上标高度",
-                "上标墨迹底部相对基线的抬升",
+                Text::SpacingSuperscriptHeight,
+                Text::SpacingSuperscriptHeightHint,
             ),
-            item("subscript-depth", "下标深度", "下标墨迹底部相对基线的下降"),
-            item("subsup-gap", "上下标间距", "上标与下标之间的最小间隙"),
+            item(
+                "subscript-depth",
+                Text::SpacingSubscriptDepth,
+                Text::SpacingSubscriptDepthHint,
+            ),
+            item(
+                "subsup-gap",
+                Text::SpacingScriptGap,
+                Text::SpacingScriptGapHint,
+            ),
         ],
     ),
     (
-        "上下限",
+        Text::SpacingGroupLimits,
         &[
-            item("limit-height", "上限高度", "上限墨迹底部相对基底顶边的抬升"),
-            item("limit-depth", "下限深度", "下限墨迹底部相对基底基线的下降"),
+            item(
+                "limit-height",
+                Text::SpacingLimitHeight,
+                Text::SpacingLimitHeightHint,
+            ),
+            item(
+                "limit-depth",
+                Text::SpacingLimitDepth,
+                Text::SpacingLimitDepthHint,
+            ),
             item(
                 "limit-line-spacing",
-                "上下限行距",
-                "上限或下限有多行时的行距",
+                Text::SpacingLimitLineSpacing,
+                Text::SpacingLimitLineSpacingHint,
             ),
         ],
     ),
     (
-        "分数",
+        Text::SpacingGroupFractions,
         &[
             item(
                 "numerator-height",
-                "分子高度",
-                "分子墨迹底部相对分数线上沿的高度",
+                Text::SpacingNumeratorHeight,
+                Text::SpacingNumeratorHeightHint,
             ),
             item(
                 "denominator-depth",
-                "分母深度",
-                "分母墨迹底部相对分数线下沿的深度",
+                Text::SpacingDenominatorDepth,
+                Text::SpacingDenominatorDepthHint,
             ),
             item(
                 "fraction-bar-overhang",
-                "分数线超出",
-                "分数线超出分子、分母的横向长度",
+                Text::SpacingBarOverhang,
+                Text::SpacingBarOverhangHint,
             ),
-            item("fraction-bar-thickness", "分数线粗细", "分数线的线宽"),
+            item(
+                "fraction-bar-thickness",
+                Text::SpacingBarThickness,
+                Text::SpacingBarThicknessHint,
+            ),
             item(
                 "sub-fraction-bar-thickness",
-                "脚本分数线粗细",
-                "脚本档分数的分数线线宽",
+                Text::SpacingScriptBarThickness,
+                Text::SpacingScriptBarThicknessHint,
             ),
             item(
                 "fraction-gap",
-                "斜线与无线分数间隙",
-                "斜线分数与无线分数里各项之间的间隙",
+                Text::SpacingFractionGap,
+                Text::SpacingFractionGapHint,
             ),
         ],
     ),
     (
-        "括号",
+        Text::PaletteFences,
         &[
-            item("fence-overhang", "定界符超出", "定界符上下超出内容的长度"),
+            item(
+                "fence-overhang",
+                Text::SpacingFenceOverhang,
+                Text::SpacingFenceOverhangHint,
+            ),
             item(
                 "horizontal-fence-gap",
-                "括号内侧间距",
-                "以字符形式输入的括号与括号内材料之间的间距",
+                Text::SpacingDelimiterSpace,
+                Text::SpacingDelimiterSpaceHint,
             ),
         ],
     ),
     (
-        "间距调整",
+        Text::SpacingGroupAdjustments,
         &[
             relative_item(
                 "operator-spacing",
-                "运算符间距",
-                "运算符两侧原子间距的缩放，正常值为 4/18 em 与 5/18 em",
+                Text::SpacingOperator,
+                Text::SpacingOperatorHint,
             ),
             relative_item(
                 "non-operator-spacing",
-                "非运算符间距",
-                "非运算符原子间距的缩放，正常值为 3/18 em",
+                Text::SpacingNonOperator,
+                Text::SpacingNonOperatorHint,
             ),
-            item("character-width", "字符宽度调整", "每个字符额外增加的宽度"),
-            item("minimum-gap", "最小间隙", "相邻墨迹之间的最小间隙"),
+            item(
+                "character-width",
+                Text::SpacingCharacterWidth,
+                Text::SpacingCharacterWidthHint,
+            ),
+            item(
+                "minimum-gap",
+                Text::SpacingMinimumGap,
+                Text::SpacingMinimumGapHint,
+            ),
         ],
     ),
     (
-        "根号与重音",
+        Text::SpacingGroupRadicals,
         &[
             item(
                 "radical-gap-vertical",
-                "根号纵向间隙",
-                "被开方式顶部与根号横线之间的间隙",
+                Text::SpacingRadicalGapVertical,
+                Text::SpacingRadicalGapVerticalHint,
             ),
             item(
                 "radical-gap-horizontal",
-                "根号横向间隙",
-                "根号与被开方式之间的横向间隙",
+                Text::SpacingRadicalGapHorizontal,
+                Text::SpacingRadicalGapHorizontalHint,
             ),
             relative_item(
                 "radical-width",
-                "根号宽度",
-                "根号字形宽度的缩放，正常值为字面宽度",
+                Text::SpacingRadicalWidth,
+                Text::SpacingRadicalWidthHint,
             ),
             item(
                 "embellishment-gap",
-                "重音间隙",
-                "重音符号与它所标注的基底之间的间隙",
+                Text::SpacingAccentGap,
+                Text::SpacingAccentGapHint,
             ),
-            item("prime-height", "撇号高度", "撇号墨迹底部相对基线的抬升"),
+            item(
+                "prime-height",
+                Text::SpacingPrimeHeight,
+                Text::SpacingPrimeHeightHint,
+            ),
         ],
     ),
     (
-        "框线与删除线",
+        Text::SpacingGroupBoxes,
         &[
-            item("box-stroke-thickness", "框线粗细", "框线的线宽"),
+            item(
+                "box-stroke-thickness",
+                Text::SpacingBoxThickness,
+                Text::SpacingBoxThicknessHint,
+            ),
             item(
                 "strike-through-thickness",
-                "删除线粗细",
-                "删除线与用线画出的重音的线宽",
+                Text::SpacingStrikeThickness,
+                Text::SpacingStrikeThicknessHint,
             ),
             item(
                 "matrix-line-thickness",
-                "矩阵分隔线粗细",
-                "矩阵行列分隔线的线宽",
+                Text::SpacingMatrixLineThickness,
+                Text::SpacingMatrixLineThicknessHint,
             ),
-            item("radical-stroke-thickness", "根号线粗细", "根号横线的线宽"),
+            item(
+                "radical-stroke-thickness",
+                Text::SpacingRadicalStrokeThickness,
+                Text::SpacingRadicalStrokeThicknessHint,
+            ),
         ],
     ),
 ];
@@ -346,7 +391,7 @@ impl App {
         if let Err(message) = self.store_new_equation() {
             self.new_equation.spaces = previous;
             self.spacing_use_for_new = false;
-            self.fail(format!("新公式偏好保存失败：{message}"));
+            self.fail(t!(Text::StatusNewPrefsSaveFailed, message = message));
         }
     }
 
@@ -356,15 +401,15 @@ impl App {
             return;
         };
         let mut open = true;
-        egui::Window::new("定义间距")
+        egui::Window::new(t!(Text::DefineSpacingTitle))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .show(ctx, |ui| {
-                ui.label("整条公式的间距定义，画布与导出都按这张表排版，30 项都写入 MTEF 流。第 16、17、22 项只按相对正常值的百分比显示。");
+                ui.label(t!(Text::DefineSpacingIntro));
                 ui.horizontal(|ui| {
-                    ui.label("单位");
+                    ui.label(t!(Text::LabelUnit));
                     egui::ComboBox::from_id_salt("define-spacing-unit")
                         .selected_text(dialog.unit.label())
                         .show_ui(ui, |ui| {
@@ -378,8 +423,8 @@ impl App {
                     .max_height(380.0)
                     .show(ui, |ui| {
                         for (group, items) in SPACING_GROUPS.iter() {
-                            ui.heading(*group);
-                            egui::Grid::new(format!("define-spacing-{group}"))
+                            ui.heading(t!(*group));
+                            egui::Grid::new(format!("define-spacing-{}", t!(*group)))
                                 .num_columns(3)
                                 .show(ui, |ui| {
                                     for item in *items {
@@ -392,15 +437,15 @@ impl App {
                 ui.separator();
                 let mut for_new = self.spacing_use_for_new;
                 if ui
-                    .checkbox(&mut for_new, "用于新公式")
-                    .on_hover_text("把这张间距表存为新公式的默认间距，下次新建公式时生效")
+                    .checkbox(&mut for_new, t!(Text::PrefsUseForNew))
+                    .on_hover_text(t!(Text::DefineSpacingForNewHint))
                     .changed()
                 {
                     self.set_spacing_for_new(for_new);
                 }
                 if ui
-                    .button("工厂设置")
-                    .on_hover_text("把整张间距表恢复到 MathType 的默认值")
+                    .button(t!(Text::ButtonFactory))
+                    .on_hover_text(t!(Text::DefineSpacingFactoryHint))
                     .clicked()
                 {
                     self.factory_spacing();
@@ -420,12 +465,12 @@ impl App {
             unit
         };
         let hint = if item.relative {
-            format!("{}，相对正常值的百分比", item.hint)
+            t!(Text::SpacingRelativeHint, hint = t!(item.hint))
         } else {
-            item.hint.to_owned()
+            t!(item.hint).to_owned()
         };
         let mut value = self.spacing_in(item.key, unit);
-        ui.label(item.label);
+        ui.label(t!(item.label));
         let full = self.current.sizes.full;
         let drag = egui::DragValue::new(&mut value)
             // One percent of the full typesize, or the same distance in an absolute unit.

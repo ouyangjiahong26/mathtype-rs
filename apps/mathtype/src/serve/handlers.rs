@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use super::http::{Json, Reply, Request};
 use super::paths::PathError;
 use super::sessions;
+use crate::i18n::{Text, t};
 
 /// The first bytes of an OLE2 compound document, [MS-CFB] section 2.2. Word 97-2003 `.doc`
 /// and WPS's binary `.wps` start with it, and so does an encrypted OOXML package. None is the
@@ -20,9 +21,7 @@ const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 fn open_document(bytes: &[u8]) -> Result<mt_docx::Document, String> {
     mt_docx::Document::open(bytes).map_err(|error| {
         if bytes.starts_with(&OLE2_MAGIC) {
-            "文档是 Word 97-2003 或 WPS 的二进制格式（.doc、.wps），也可能是加密的 .docx。\
-             转换服务只能改写未加密的 .docx，请另存为 Word 文档（.docx）后再试。"
-                .to_owned()
+            t!(Text::BridgeBinaryDocument).to_owned()
         } else {
             format!("the document does not open: {error}")
         }
@@ -1594,9 +1593,10 @@ fn selected_equation_parts(
     let equations = matching_equations(&document, filters);
     if let Some(expected) = expected {
         if equations.len() != expected {
-            return Err(format!(
-                "选区与转换桥看到的公式对象数不一致（请求方 {expected} 个，文档 {} 个），请改用全文档格式化",
-                equations.len()
+            return Err(t!(
+                Text::BridgeCountMismatch,
+                expected = expected,
+                found = equations.len()
             ));
         }
     }
@@ -1787,9 +1787,9 @@ pub(crate) fn compose(request: Request) -> Reply {
     };
     if edited.trim().is_empty() {
         if let Some(session) = &session {
-            sessions::finish_session(session, false, Some("编辑器没有产出公式".to_owned()));
+            sessions::finish_session(session, false, Some(t!(Text::BridgeNoEquation).to_owned()));
         }
-        return Reply::text(400, "编辑器没有产出公式");
+        return Reply::text(400, t!(Text::BridgeNoEquation));
     }
     let latex = match mt_tex::parse(&edited) {
         Ok(math) => mt_tex::to_latex(&math).value,
