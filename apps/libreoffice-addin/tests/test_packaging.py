@@ -13,8 +13,16 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from mathtyper import i18n
+
 ADDIN_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ADDIN_ROOT.parents[1]
+
+
+def setUpModule():
+    # The titles the package must carry are asserted in Chinese; pin the
+    # language so the results do not follow the machine's locale.
+    i18n.select("zh-CN")
 
 OOR_NAME = "{http://openoffice.org/2001/registry}name"
 XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
@@ -170,8 +178,8 @@ class OxtPackageTests(unittest.TestCase):
         module = self.files[PACKAGE_ENTRY].decode("utf-8")
         flows = self.files["python/pythonpath/mathtyper/commands.py"].decode("utf-8")
 
-        shared = [command.label for command in COMMANDS]
-        host_only = [command.label for command in HOST_COMMANDS]
+        shared = [i18n.text(command.label) for command in COMMANDS]
+        host_only = [i18n.text(command.label) for command in HOST_COMMANDS]
         menu = item_nodes(root, "OfficeMenuBar", "Submenu")
         toolbar = item_nodes(root, "OfficeToolBar")
         self.assertEqual(

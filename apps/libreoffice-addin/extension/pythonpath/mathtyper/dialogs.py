@@ -5,7 +5,7 @@ confirmed dialog stands for is decided here, so the rules are tested without
 LibreOffice.
 """
 
-from mathtyper import numbering
+from mathtyper import i18n, numbering
 
 _OK, _CANCEL, _DELETE = 1, 0, 2
 
@@ -85,4 +85,5 @@ def picked_entry(position, entries):
 
 def entry_text(entry):
     """One list line: the number, a separator, and the LaTeX preview."""
-    return "(" + entry.number + ")  " + (entry.latex or "（保存文档后显示预览）")
+    return "(" + entry.number + ")  " + (
+        entry.latex or i18n.text("dialog.reference.unsaved_preview"))

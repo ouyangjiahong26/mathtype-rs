@@ -22,7 +22,7 @@ import uno
 import unohelper
 from com.sun.star.awt import XActionListener, XWindowListener
 
-from mathtyper import dialogs, numbering
+from mathtyper import dialogs, i18n, numbering
 
 _OK, _CANCEL, _DELETE = dialogs._OK, dialogs._CANCEL, dialogs._DELETE
 
@@ -31,17 +31,17 @@ def ask_numbering_settings(ctx, document, style, start):
     """Ask for the document's numbering style and start value (the shared
     “公式编号设置” command). Returns `(style, start)`, or None on cancel; the
     dialog opens with the document's stored settings."""
-    dialog = _Dialog(ctx, document, "公式编号设置", 300, 110)
+    dialog = _Dialog(ctx, document, i18n.text("cmd.numbering_settings"), 300, 110)
     try:
-        dialog.label("编号样式", 10, 14)
+        dialog.label(i18n.text("dialog.numbering.style"), 10, 14)
         styles = dialog.control("listbox", 80, 10, 200, 64)
-        for name in numbering.STYLES:
-            styles.addItem(name, styles.getItemCount())
+        for _style, label in numbering.STYLE_LABELS:
+            styles.addItem(i18n.text(label), styles.getItemCount())
         styles.selectItemPos(numbering.STYLES.index(style), True)
-        dialog.label("起始值", 10, 82)
+        dialog.label(i18n.text("dialog.numbering.start"), 10, 82)
         start_edit = dialog.control("edit", 80, 78, 60, 24, text=str(start))
-        ok = dialog.control("pushbutton", 150, 78, 70, 24, label="确定")
-        cancel = dialog.control("pushbutton", 230, 78, 60, 24, label="取消")
+        ok = dialog.control("pushbutton", 150, 78, 70, 24, label=i18n.text("dialog.ok"))
+        cancel = dialog.control("pushbutton", 230, 78, 60, 24, label=i18n.text("dialog.cancel"))
         dialog.on_command(ok, _OK)
         dialog.on_command(cancel, _CANCEL)
         if dialog.execute() != _OK:
@@ -57,28 +57,29 @@ def ask_format_equations(ctx, document, presets):
     `presets` are `(id, label)` pairs; the preset list shows the labels. Returns
     `(scope_position, source_position, preset_position)`, or None on cancel;
     `dialogs.format_result` turns the positions into a choice."""
-    dialog = _Dialog(ctx, document, "格式化公式", 340, 260)
+    dialog = _Dialog(ctx, document, i18n.text("cmd.format_equations"), 340, 260)
     try:
-        dialog.label("范围", 10, 14)
+        dialog.label(i18n.text("dialog.format.scope"), 10, 14)
         scopes = dialog.control("listbox", 90, 10, 220, 48)
-        for label in ("选中的公式", "全文档"):
-            scopes.addItem(label, scopes.getItemCount())
+        for label in ("dialog.format.selection", "dialog.format.document"):
+            scopes.addItem(i18n.text(label), scopes.getItemCount())
         scopes.selectItemPos(1, True)
 
-        dialog.label("基准", 10, 70)
+        dialog.label(i18n.text("dialog.format.baseline"), 10, 70)
         sources = dialog.control("listbox", 90, 66, 220, 64)
-        for label in ("样式预设", "剪贴板里的公式", "新公式偏好"):
-            sources.addItem(label, sources.getItemCount())
+        for label in ("dialog.format.preset", "dialog.format.clipboard",
+                      "dialog.format.new_equation"):
+            sources.addItem(i18n.text(label), sources.getItemCount())
         sources.selectItemPos(0, True)
 
-        dialog.label("样式预设", 10, 134)
+        dialog.label(i18n.text("dialog.format.preset"), 10, 134)
         presets_box = dialog.control("listbox", 90, 130, 220, 76)
         for _, label in presets:
-            presets_box.addItem(label, presets_box.getItemCount())
+            presets_box.addItem(i18n.text(label), presets_box.getItemCount())
         presets_box.selectItemPos(0, True)
 
-        ok = dialog.control("pushbutton", 160, 216, 70, 24, label="确定")
-        cancel = dialog.control("pushbutton", 240, 216, 70, 24, label="取消")
+        ok = dialog.control("pushbutton", 160, 216, 70, 24, label=i18n.text("dialog.ok"))
+        cancel = dialog.control("pushbutton", 240, 216, 70, 24, label=i18n.text("dialog.cancel"))
         dialog.on_command(ok, _OK)
         dialog.on_command(cancel, _CANCEL)
         if dialog.execute() != _OK:
@@ -94,19 +95,19 @@ def ask_break_edit(ctx, document, chapter, section, allow_section):
     deletion. Returns `(chapter, section, delete)`, or None on cancel; the
     dialog opens with the current values and hides the section field when the
     document's numbering style has no section level."""
-    dialog = _Dialog(ctx, document, "修改章节断点", 360, 150)
+    dialog = _Dialog(ctx, document, i18n.text("dialog.break.title"), 360, 150)
     try:
-        dialog.label("章号", 10, 14)
+        dialog.label(i18n.text("dialog.break.chapter"), 10, 14)
         chapter_edit = dialog.control("edit", 80, 10, 60, 24, text=str(chapter))
         section_edit = None
         if allow_section:
-            dialog.label("节号", 10, 48)
+            dialog.label(i18n.text("dialog.break.section"), 10, 48)
             section_edit = dialog.control(
                 "edit", 80, 44, 60, 24,
                 text="" if section is None else str(section))
-        ok = dialog.control("pushbutton", 150, 100, 60, 24, label="确定")
-        delete = dialog.control("pushbutton", 220, 100, 60, 24, label="删除")
-        cancel = dialog.control("pushbutton", 290, 100, 60, 24, label="取消")
+        ok = dialog.control("pushbutton", 150, 100, 60, 24, label=i18n.text("dialog.ok"))
+        delete = dialog.control("pushbutton", 220, 100, 60, 24, label=i18n.text("dialog.delete"))
+        cancel = dialog.control("pushbutton", 290, 100, 60, 24, label=i18n.text("dialog.cancel"))
         dialog.on_command(ok, _OK)
         dialog.on_command(delete, _DELETE)
         dialog.on_command(cancel, _CANCEL)
@@ -132,15 +133,15 @@ def choose_equation(ctx, document, entries):
     Returns the picked entry or None on cancel. The list shows the number and
     the LaTeX preview on one line, in the order the caller sorted them.
     """
-    dialog = _Dialog(ctx, document, "插入引用", 420, 260)
+    dialog = _Dialog(ctx, document, i18n.text("cmd.insert_reference"), 420, 260)
     try:
         list_box = dialog.control("listbox", 10, 10, 400, 180)
         for entry in entries:
             list_box.addItem(dialogs.entry_text(entry), list_box.getItemCount())
         if entries:
             list_box.selectItemPos(0, True)
-        ok = dialog.control("pushbutton", 260, 220, 70, 24, label="插入")
-        cancel = dialog.control("pushbutton", 340, 220, 70, 24, label="取消")
+        ok = dialog.control("pushbutton", 260, 220, 70, 24, label=i18n.text("dialog.insert"))
+        cancel = dialog.control("pushbutton", 340, 220, 70, 24, label=i18n.text("dialog.cancel"))
         dialog.on_command(ok, _OK)
         dialog.on_command(cancel, _CANCEL)
         if dialog.execute() != _OK:

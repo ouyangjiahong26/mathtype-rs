@@ -22,6 +22,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from mathtyper import i18n
+
 # The discovery file and the protocol version this client speaks.
 DISCOVERY_FILE = "bridge.json"
 BRIDGE_PROTOCOL = 2
@@ -160,16 +162,10 @@ def configured_editor(platform=None, environ=None):
 def unreachable_message(detail, base_url=BRIDGE_BASE):
     config = install_config_path()
     if config:
-        hint = "请确认 mathtype-rs 已安装，安装包会把可执行文件路径写进 " + config + "。"
+        hint = i18n.text("error.bridge_install_path", path=config)
     else:
-        hint = "请确认 mathtype-rs 已安装。"
-    return (
-        "本地转换服务（" + base_url + "）未能启动。\n"
-        + hint + "\n"
-        "也可以设置环境变量 MATHTYPE_RS_BRIDGE 指向可执行文件，或手动运行 "
-        + BRIDGE_COMMAND + "。\n\n"
-        "详细信息：" + detail
-    )
+        hint = i18n.text("error.bridge_install_plain")
+    return i18n.text("error.bridge_unreachable", url=base_url, hint=hint, detail=detail)
 
 
 def launch_bridge(port):
@@ -181,13 +177,13 @@ def launch_bridge(port):
     command = os.environ.get("MATHTYPE_RS_BRIDGE") or configured_editor()
     if not command:
         config = install_config_path()
-        detail = "没有找到安装路径配置"
+        detail = i18n.text("error.bridge_no_install_config")
         if config:
             detail += " " + config
         raise BridgeUnreachable(unreachable_message(detail))
     if not os.path.isfile(command):
         raise BridgeUnreachable(unreachable_message(
-            "配置的可执行文件不存在：" + command))
+            i18n.text("error.bridge_missing_executable", command=command)))
     try:
         subprocess.Popen(
             [command, "--serve", str(port), "--idle", str(BRIDGE_IDLE_SECONDS)],
@@ -197,7 +193,7 @@ def launch_bridge(port):
         )
     except OSError as error:
         raise BridgeUnreachable(unreachable_message(
-            "无法运行 " + command + "：" + str(error))) from None
+            i18n.text("error.bridge_cannot_run", command=command, detail=str(error)))) from None
 
 
 class Bridge:
@@ -429,7 +425,7 @@ class Bridge:
                 return
             time.sleep(BRIDGE_POLL_INTERVAL)
         raise BridgeUnreachable(unreachable_message(
-            "启动后 " + str(self._start_timeout) + " 秒内没有等到健康应答",
+            i18n.text("error.bridge_no_health", seconds=self._start_timeout),
             base,
         ))
 

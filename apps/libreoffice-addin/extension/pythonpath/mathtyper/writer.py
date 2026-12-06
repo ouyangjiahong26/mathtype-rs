@@ -19,7 +19,7 @@ from pathlib import Path
 
 import uno
 
-from mathtyper import dialogs, numbering
+from mathtyper import dialogs, i18n, numbering
 from mathtyper.bridge import BridgeFailure
 from mathtyper.commands import NumberedEquation
 
@@ -118,15 +118,14 @@ class WriterGlue:
                 # Without its entry there is nothing to match this object by.
                 # Passed over, a selection holding nothing else would be reported
                 # as holding no equation, while the user did select an object.
-                raise ValueError("选区里的对象 %s 读不到，未写出文档。" % name) from None
+                raise ValueError(i18n.text("error.object_unreadable", name=name)) from None
             if compound is None or not mt_mtef_like_has_equation(compound):
                 continue
             matches = [part for part, data in parts if data == compound]
             if len(matches) != 1:
                 # Two copies of the same formula export identical bytes; bytes cannot
                 # tell them apart, so refuse rather than format the wrong one.
-                raise ValueError(
-                    "公式对象 %s 在导出的 DOCX 里没有唯一对应部件。" % name)
+                raise ValueError(i18n.text("error.object_not_unique", name=name))
             out.append(matches[0])
         return out
 
@@ -189,7 +188,7 @@ class WriterGlue:
         # where "the last one" would be wrong.
         obj = self._object_with_new_entry(doc, entries_before)
         if obj is None:
-            raise InsertError("导入没有产生公式对象，插入失败")
+            raise InsertError(i18n.text("error.insert_no_object"))
         self._tidy_imported_paragraph(text, obj)
         if form == "inline":
             self._put_baseline_on_the_text_baseline(obj, baseline_emu)
