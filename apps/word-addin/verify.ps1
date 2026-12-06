@@ -68,7 +68,7 @@ $ribbonResource = Join-Path $here ('ribbon.' + $ribbonLanguage + '.xml')
 $ribbonGroup = ''
 if (Test-Path -LiteralPath $ribbonResource) {
     try {
-        $ribbonXml = [xml](Get-Content -Raw -LiteralPath $ribbonResource)
+        $ribbonXml = [xml](Get-Content -Raw -Encoding UTF8 -LiteralPath $ribbonResource)
         $groupNode = $ribbonXml.SelectSingleNode("//*[local-name()='group']")
         if ($null -ne $groupNode) { $ribbonGroup = [string]$groupNode.label }
     } catch {
