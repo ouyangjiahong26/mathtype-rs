@@ -26,7 +26,7 @@ assert_eq!(equation.body.slot_count(), 2);
 
 ## Structure
 
-- `Math` holds the equation body, size and style.
+- `Math` holds the equation body, its size style and whether it is inline.
 - `Node` and `Row` describe rows, characters, fractions, radicals, scripts and matrices.
 - `Path` names a position in the tree, which editing commands use to locate their target.
 - `faces` classifies characters into atom classes and font faces under each format convention. MTEF, MathML, OMML and the preview read the same rules here.

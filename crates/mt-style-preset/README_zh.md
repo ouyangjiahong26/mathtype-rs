@@ -22,9 +22,9 @@ assert_eq!(parse(&text).unwrap(), preset);
 
 ## 格式
 
-预设是 INI 风格的文本，分为 `[meta]`、`[sizes]`、`[spaces]`、`[styles]` 与 `[layout]` 几节。字号写点值，用户字号写全字号的百分比，间距写正常值的百分比。每节与每个键都可省略，省略的项取引擎默认值，解析错误带行号。
+预设是 INI 风格的文本，分为 `[meta]`、`[sizes]`、`[spaces]`、`[styles]` 与 `[layout]` 几节。字号写点值，用户字号写全字号的百分比。间距表里多数距离是全字号的百分比，`operator-spacing`、`non-operator-spacing` 与 `radical-width` 是正常值的百分比。每节与每个键都可省略，省略的项取引擎默认值，解析错误带行号。
 
-`StylePreset::layout_style` 把预设转成 `mt-layout` 的 `LayoutStyle`，`to_mtef` 方向由调用方把预设里的字号与间距写进 `mt-mtef::Preferences`。
+`StylePreset::layout_style` 把预设转成 `mt-layout` 的 `LayoutStyle`。`to_preferences` 与 `from_preferences` 在预设与 `mt-mtef::Preferences` 之间转换，`merge_preferences` 把记录下来的偏好与预设合并。
 
 ## 内置预设
 

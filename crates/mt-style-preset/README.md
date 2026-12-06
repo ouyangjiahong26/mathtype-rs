@@ -26,7 +26,7 @@ assert_eq!(parse(&text).unwrap(), preset);
 
 ## Format
 
-A preset is INI-style text with `[meta]`, `[sizes]`, `[spaces]`, `[styles]` and `[layout]` sections. Sizes are points, user sizes are percentages of the full size, and spacing values are percentages of the normal value. Every section and key is optional. Omitted values keep the engine defaults, and parse errors name the line they came from.
+A preset is INI-style text with `[meta]`, `[sizes]`, `[spaces]`, `[styles]` and `[layout]` sections. Sizes are points and user sizes are percentages of the full size. Most distances in `[spaces]` are percentages of the full typesize, while `operator-spacing`, `non-operator-spacing` and `radical-width` are percentages of their normal value. Every section and key is optional. Omitted values keep the engine defaults, and parse errors name the line they came from.
 
 `StylePreset::layout_style` returns an `mt-layout` `LayoutStyle`. `to_preferences` and `from_preferences` convert between a preset and `mt-mtef::Preferences`, and `merge_preferences` combines recorded preferences with a preset.
 

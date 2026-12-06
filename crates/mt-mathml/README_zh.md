@@ -17,7 +17,7 @@ use mt_mathml::{parse, write};
 
 let math = parse("<math><mi>x</mi><mo>+</mo><mn>1</mn></math>").unwrap();
 let out = write(&math);
-assert!(out.value.contains("<mi>x</mi>"));
+assert!(out.value.contains("<m:mi>x</m:mi>"));
 ```
 
 ## 范围

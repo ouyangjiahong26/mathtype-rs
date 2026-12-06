@@ -22,7 +22,7 @@ assert_eq!(equation.body.slot_count(), 2);
 
 ## 结构
 
-- `Math` 保存公式主体、尺寸与样式。
+- `Math` 保存公式主体、字号样式与是否行内。
 - `Node` 与 `Row` 表示行、字符、分式、根式、上下标、矩阵等结构。
 - `Path` 指向树中的位置，编辑命令靠它定位。
 - `faces` 按格式约定判定字符的原子类与字体面，MTEF、MathML、OMML 与预览从这里取同一套规则。
