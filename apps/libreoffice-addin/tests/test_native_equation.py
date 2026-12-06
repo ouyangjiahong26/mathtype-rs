@@ -10,7 +10,7 @@ and a built bridge; elsewhere they skip with a reason.
 
 import unittest
 
-from uno_harness import SofficeCase, skip_unless_uno, start_bridge
+from uno_harness import Soffice, SofficeCase, skip_unless_uno, start_bridge
 
 AS_CHARACTER = "AS_CHARACTER"  # com.sun.star.text.TextContentAnchorType
 
@@ -165,6 +165,8 @@ class NativeInsertTests(SofficeCase):
 class SelectionTests(SofficeCase):
     """The edit command's target: the object under the selection or caret."""
 
+    MATH_CLSID = "078B7ABA-54FC-457F-8551-6147E776A997"
+
     def setUp(self):
         super().setUp()
         skip_unless_uno(self)
@@ -303,6 +305,105 @@ class SelectionTests(SofficeCase):
         self.doc.getText().removeTextContent(self.obj)
         replacement = self.writer.insert_native_equation(self.doc, self.bridge, "z^2")
         self._assert_part_mapping([replacement])
+
+    @staticmethod
+    def _hidden():
+        from com.sun.star.beans import PropertyValue
+
+        value = PropertyValue()
+        value.Name = "Hidden"
+        value.Value = True
+        return (value,)
+
+    def _insert_math(self, starmath):
+        """A LibreOffice Math object holding `starmath`, anchored as a character."""
+        import uno
+
+        obj = self.doc.createInstance("com.sun.star.text.TextEmbeddedObject")
+        obj.CLSID = self.MATH_CLSID
+        obj.AnchorType = uno.Enum("com.sun.star.text.TextContentAnchorType", AS_CHARACTER)
+        self.doc.getText().insertTextContent(self.doc.getText().getEnd(), obj, False)
+        obj.getEmbeddedObject().Formula = starmath
+        return obj
+
+    def test_an_equation_stored_under_the_hosts_own_entry_name_is_found(self):
+        # #193. The docx importer numbers the objects it brings in, `Obj100` first in a
+        # soffice process. This document holds `Obj100` already, so the same import into
+        # it reopened in a second process finds the name taken, and the host stores the
+        # equation under a name of its own. A click selects it like any other equation.
+        url = self.file_url("reopened.odt")
+        self.doc.storeAsURL(url, self._filter("writer8"))
+        self.quiet_close(self.doc)
+        second = Soffice()
+        ctx, _, desktop = second.start()
+        self.addCleanup(second.stop)
+        doc = desktop.loadComponentFromURL(url, "_blank", 0, self._hidden())
+        self.addCleanup(self.quiet_close, doc)
+        from mathtyper.writer import WriterGlue
+        writer = WriterGlue(ctx)
+        doc.getText().insertString(doc.getText().getEnd(), " next", False)
+        inserted = writer.insert_native_equation(doc, self.bridge, "y^2")
+        self.assertEqual(inserted.getPropertyValue("StreamName"), "Object 1")
+
+        doc.CurrentController.select(inserted)
+        selected = writer.selected_equations(doc)
+
+        # The one part selected is the one holding this object's own compound file.
+        doc.store()
+        compound = writer.native_equation_bytes(doc, inserted)
+        matches = [part for part, data in self._docx_parts(writer.docx_bytes(doc)).items()
+                   if data == compound]
+        self.assertEqual(selected, matches)
+        self.assertEqual(len(matches), 1)
+
+    def test_an_object_absent_from_the_export_is_refused_by_its_name(self):
+        import io
+        import zipfile
+        from mathtyper.writer import WriterGlue
+
+        class ExportWithoutEntries(WriterGlue):
+            """The ODT export with the objects' own entries left out of it."""
+
+            def odt_bytes(self, doc):
+                objects = doc.getEmbeddedObjects()
+                named = {objects.getByIndex(i).getPropertyValue("StreamName")
+                         for i in range(objects.Count)}
+                source = io.BytesIO(super().odt_bytes(doc))
+                target = io.BytesIO()
+                with zipfile.ZipFile(source) as archive, zipfile.ZipFile(target, "w") as out:
+                    for name in archive.namelist():
+                        if name not in named:
+                            out.writestr(name, archive.read(name))
+                return target.getvalue()
+
+        # An export without the entry an object names leaves nothing to match the object
+        # by. It is refused by name: passed over, a selection holding nothing else is
+        # reported as holding no equation, while the user did select one.
+        self.doc.CurrentController.select(self.obj)
+
+        with self.assertRaises(ValueError) as raised:
+            ExportWithoutEntries(self.ctx).selected_equations(self.doc)
+
+        name = self.obj.getPropertyValue("StreamName")
+        self.assertEqual(str(raised.exception), "选区里的对象 %s 读不到，未写出文档。" % name)
+
+    def test_a_math_object_in_the_selection_is_passed_over_as_no_equation(self):
+        # A LibreOffice Math formula is stored as a sub-package of the document, not as
+        # a compound file. It holds no equation stream, so it counts for nothing:
+        # neither as an equation nor as an object that could not be read.
+        math = self._insert_math("a over b")
+        controller = self.doc.CurrentController
+        cursor = controller.ViewCursor
+        cursor.gotoStart(False)
+        cursor.gotoEnd(True)
+        covering_both = self.writer.selected_equations(self.doc)
+        self.assertEqual(len(covering_both), 1)
+
+        controller.select(math)
+        self.assertEqual(self.writer.selected_equations(self.doc), [])
+
+        controller.select(self.obj)
+        self.assertEqual(self.writer.selected_equations(self.doc), covering_both)
 
 
 class FidelityTests(SofficeCase):

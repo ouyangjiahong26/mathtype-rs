@@ -89,27 +89,36 @@ class WriterGlue:
 
         The bridge selects targets by part. Each object's compound bytes are
         read from an ODT export, which includes objects inserted since the last
-        save, and matched against the `word/embeddings/*` parts of the DOCX
-        copy. The part number never depends on the `Obj` import order or the
-        document order: the bytes decide. A selected object is the object
-        itself, or an object whose anchor lies inside a text selection.
-        `docx_bytes`, when the caller already exported the document, is reused
-        instead of exporting it again."""
+        save, under the entry name the host reports for it
+        (`oleio.object_bytes`), and matched against the `word/embeddings/*`
+        parts of the DOCX copy. The part number never depends on the `Obj`
+        import order or the document order: the bytes decide. A selected object
+        is the object itself, or an object whose anchor lies inside a text
+        selection. An object that names an entry the export does not hold is
+        refused by name. `docx_bytes`, when the caller already exported the
+        document, is reused instead of exporting it again."""
         from mathtyper import oleio
 
         selected = _selected_objects(doc, _each(doc.getEmbeddedObjects()))
         if not selected:
             return []
-        entries = oleio.object_bytes_by_name(self.odt_bytes(doc))
+        odt_bytes = self.odt_bytes(doc)
         if docx_bytes is None:
             docx_bytes = self.docx_bytes(doc)
         parts = oleio.docx_object_parts(docx_bytes)
         out = []
         for obj in selected:
             name = _object_name(obj)
-            if name is None:
+            if not name:
+                # No entry name means no package entry to read.
                 continue
-            compound = entries.get(name)
+            try:
+                compound = oleio.object_bytes(odt_bytes, name)
+            except KeyError:
+                # Without its entry there is nothing to match this object by.
+                # Passed over, a selection holding nothing else would be reported
+                # as holding no equation, while the user did select an object.
+                raise ValueError("选区里的对象 %s 读不到，未写出文档。" % name) from None
             if compound is None or not mt_mtef_like_has_equation(compound):
                 continue
             matches = [part for part, data in parts if data == compound]
@@ -791,8 +800,8 @@ class WriterGlue:
         location = doc.getLocation()
         if not location:
             return None
-        # The object names its own package entry (`StreamName` is `Obj100` for the first
-        # one), so no frame-name mapping is needed.
+        # The object names its own package entry (`StreamName` is `Obj100` or
+        # `Object 1`), so no frame-name mapping is needed.
         entry = obj.getPropertyValue("StreamName")
         if not entry:
             return None
