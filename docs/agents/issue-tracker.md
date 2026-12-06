@@ -8,7 +8,7 @@
 
 仓库提供两个 issue 表单，网页端新建 issue 时选 Bug 报告或功能请求即可，字段对应现状、期望、环境与排查。命令行创建时自己按表单的字段顺序写正文，不要用别的结构。空白 issue 已关闭，缺项无法提交。
 
-AI 贡献标记：AI 提交的 issue 与 PR 标题以 `[AI Generated][<类型>]` 开头（类型是大写标签，如 `[FIX]`、`[DOCS]`、`[FEAT]`）。提交标题不加这个标记，写法见 `docs/templates/commit.md`。AI 写的评论在最后一行加标记，语言跟正文一致，写明 harness 与模型：中文用 `> 本评论由 <Harness> 的 <模型> 完成。` 或 `> 本评论由 <Harness> 的 <模型> 辅助完成。`，英文用 `> Written by <Harness> using <model>.` 或 `> Drafted by <Harness> using <model>, edited by a human.`
+AI 贡献标记：AI 提交的 issue 与 PR 标题以 `[AI Generated][<类型>]` 开头（类型是大写标签，如 `[FIX]`、`[DOCS]`、`[FEAT]`）。提交标题不加这个标记，写法见 `docs/templates/commit.md`。
 
 读取 issue：`gh issue view <编号> --comments`。需要原始数据时用 `gh api "repos/ouyangjiahong26/mathtype-rs/issues/<编号>"`，评论用 `gh api "repos/ouyangjiahong26/mathtype-rs/issues/<编号>/comments?per_page=100"`。
 
