@@ -28,6 +28,8 @@ fn main() -> ExitCode {
 }
 
 #[cfg(windows)]
+mod clipboard;
+#[cfg(windows)]
 mod clsid;
 #[cfg(windows)]
 mod console;

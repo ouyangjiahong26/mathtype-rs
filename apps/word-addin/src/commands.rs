@@ -434,24 +434,36 @@ pub fn insert_inline_equation(application: &Object) -> Outcome {
     match selected_latex(&selection) {
         Ok(latex) => insert_object_with(&selection, &latex, size)
             .map(|_| format!("equation object inserted: {latex}")),
-        Err(_) => {
+        Err(error) if error == NOTHING_SELECTED => {
             let shape = insert_object_with(&selection, "", size)?;
             activate(&shape)?;
             Ok("empty equation object inserted and opened in its editor".to_string())
         }
+        Err(error) => Err(error),
     }
 }
 
 /// Inserts the selected LaTeX as a display equation object (ADR 0007's 行间公式): the object
 /// alone in its paragraph, the paragraph centred, the text that shared the paragraph moved into
-/// paragraphs of its own above and below.
+/// paragraphs of its own above and below. With nothing selected, an empty object is inserted and
+/// opened in its editor, the same as the inline command.
 pub fn insert_display_equation(application: &Object) -> Outcome {
     let selection =
         word::selection(application).map_err(failed("the selection could not be read"))?;
-    let latex = selected_latex(&selection)?;
-    let shape = insert_object_with(&selection, &latex, None)?;
-    isolate_paragraph(&shape)?;
-    Ok(format!("display equation object inserted: {latex}"))
+    match selected_latex(&selection) {
+        Ok(latex) => {
+            let shape = insert_object_with(&selection, &latex, None)?;
+            isolate_paragraph(&shape)?;
+            Ok(format!("display equation object inserted: {latex}"))
+        }
+        Err(error) if error == NOTHING_SELECTED => {
+            let shape = insert_object_with(&selection, "", None)?;
+            isolate_paragraph(&shape)?;
+            activate(&shape)?;
+            Ok("empty display equation object inserted and opened in its editor".to_string())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Inserts `latex` as an embedded equation object at the selection, returning the shape.
@@ -473,7 +485,8 @@ fn insert_object_with(
     // clipboard for its server to pick up as it starts; it is given the source properly below. It
     // is also what puts the source back when a step below fails, so it is filled before the source
     // can be cleared.
-    clipboard::put_latex(latex).map_err(failed("the clipboard could not be filled"))?;
+    clipboard::put_latex(latex, size_points)
+        .map_err(failed("the clipboard could not be filled"))?;
     // The object takes the place of the source text.
     selection
         .call("Delete", Vec::new())
@@ -780,7 +793,9 @@ pub fn insert_numbered_left_equation(application: &Object) -> Outcome {
 }
 
 /// Inserts the selected LaTeX as a numbered equation: the equation, a tab, and the number as a
-/// Word field, wrapped in the bookmark a cross-reference points at (#11).
+/// Word field, wrapped in the bookmark a cross-reference points at (#11). With nothing selected,
+/// an empty Word equation takes the place the pasted markup would, and the number is written the
+/// same way.
 ///
 /// The style comes from the document's numbering settings (the hidden `MTNumberSettings` marker),
 /// so a document numbered in one shape keeps that shape; the side is `side` when given, the
@@ -791,11 +806,22 @@ pub fn insert_numbered_left_equation(application: &Object) -> Outcome {
 fn insert_numbered_equation_on(application: &Object, side: Option<mt_numbering::Side>) -> Outcome {
     let selection =
         word::selection(application).map_err(failed("the selection could not be read"))?;
-    let latex = selected_latex(&selection)?;
-    let math = mt_tex::parse(&latex).map_err(|error| format!("not LaTeX: {error}"))?;
-    let markup = mt_omml::write(&math);
-    let warning = loss_warning(&markup.report);
-    let markup = markup.value;
+    // No selection is an empty numbered equation, the same way the inline and display commands
+    // insert an empty object. A selection that cannot be read stays an error.
+    let latex = match selected_latex(&selection) {
+        Ok(latex) => Some(latex),
+        Err(error) if error == NOTHING_SELECTED => None,
+        Err(error) => return Err(error),
+    };
+    let (markup, warning) = match &latex {
+        Some(latex) => {
+            let math = mt_tex::parse(latex).map_err(|error| format!("not LaTeX: {error}"))?;
+            let markup = mt_omml::write(&math);
+            let warning = loss_warning(&markup.report);
+            (markup.value, warning)
+        }
+        None => (String::new(), String::new()),
+    };
     let xml = document_xml(application)?;
     let (style, document_side) = mt_numbering::parse_settings(&xml);
     let side = side.unwrap_or(document_side);
@@ -804,7 +830,13 @@ fn insert_numbered_equation_on(application: &Object, side: Option<mt_numbering::
     let document =
         word::active_document(application).map_err(failed("the document could not be read"))?;
 
-    let paste = || paste_equation(application, &selection, &markup, &latex);
+    let insert_equation = || -> Result<(), String> {
+        match &latex {
+            Some(latex) => paste_equation(application, &selection, &markup, latex)
+                .map_err(failed("the equation could not be pasted")),
+            None => insert_empty_math(&document, &selection),
+        }
+    };
 
     match side {
         mt_numbering::Side::Left => {
@@ -812,10 +844,10 @@ fn insert_numbered_equation_on(application: &Object, side: Option<mt_numbering::
             selection
                 .call("TypeText", vec![Variant::bstr("\t")])
                 .map_err(failed("the number could not be inserted"))?;
-            paste().map_err(failed("the equation could not be pasted"))?;
+            insert_equation()?;
         }
         mt_numbering::Side::Right => {
-            paste().map_err(failed("the equation could not be pasted"))?;
+            insert_equation()?;
             // One step right leaves the equation: typing that follows an equation otherwise
             // joins its math zone (the label would become part of the formula), and the fields
             // inside a math zone are math runs, not the `w:instrText` a host's XML shows.
@@ -865,9 +897,31 @@ fn insert_numbered_equation_on(application: &Object, side: Option<mt_numbering::
         )
         .map_err(failed("the number could not be placed"))?;
 
+    let inserted = match &latex {
+        Some(latex) => format!("{latex}{warning}"),
+        None => "an empty equation".to_owned(),
+    };
     Ok(format!(
-        "numbered equation inserted as {bookmark}: {latex}{warning}"
+        "numbered equation inserted as {bookmark}: {inserted}"
     ))
+}
+
+/// Inserts an empty Word equation at the selection.
+///
+/// A numbered equation without selected LaTeX has no markup to paste, and Word cannot paste an
+/// empty OMML fragment. Its own equation collection can still open an empty math zone at the
+/// selection, which is what Insert > Equation does and what the number then labels.
+fn insert_empty_math(document: &Object, selection: &Object) -> Result<(), String> {
+    let range = selection
+        .get_object("Range")
+        .map_err(failed("the selection could not be read"))?;
+    document
+        .get_object("OMaths")
+        .and_then(|equations| {
+            equations.call_object("Add", vec![Variant::dispatch(range.as_dispatch())])
+        })
+        .map(|_| ())
+        .map_err(failed("the empty equation could not be inserted"))
 }
 
 /// Inserts the paragraph of reset fields that starts a new numbering chapter (#11).
@@ -1777,11 +1831,14 @@ fn object_latex(shape: &Object) -> Result<String, String> {
 pub enum Command {
     /// `InsertInlineEquation`: the selected LaTeX (or nothing) becomes an inline equation object.
     InsertInlineEquation,
-    /// `InsertDisplayEquation`: the selected LaTeX becomes an equation object alone in a centred paragraph.
+    /// `InsertDisplayEquation`: the selected LaTeX (or nothing) becomes an equation object alone in
+    /// a centred paragraph.
     InsertDisplayEquation,
-    /// `InsertNumberedRightEquation`: the selected LaTeX becomes an equation with a number on the right.
+    /// `InsertNumberedRightEquation`: the selected LaTeX (or nothing) becomes an equation with a
+    /// number on the right.
     InsertNumberedRightEquation,
-    /// `InsertNumberedLeftEquation`: the selected LaTeX becomes an equation with a number on the left.
+    /// `InsertNumberedLeftEquation`: the selected LaTeX (or nothing) becomes an equation with a
+    /// number on the left.
     InsertNumberedLeftEquation,
     /// `InsertChapterBreak`: the reset fields that start a new numbering chapter.
     InsertChapterBreak,
@@ -1963,12 +2020,16 @@ fn equations_in(scope: &Object) -> Result<i32, String> {
     word::count(&equations).map_err(failed("the selection could not be read"))
 }
 
+/// The reason `selected_latex` gives when there is no text to take. The insertion commands open
+/// an empty equation on this, and only on this: a selection that could not be read is an error.
+const NOTHING_SELECTED: &str = "nothing is selected";
+
 /// The text of the selection, without the paragraph marks `Range.Text` adds at its end.
 fn selected_latex(selection: &Object) -> Result<String, String> {
     let text = word::text(selection).map_err(failed("the selection could not be read"))?;
     let latex = text.trim();
     if latex.is_empty() {
-        return Err("nothing is selected".to_string());
+        return Err(NOTHING_SELECTED.to_string());
     }
     Ok(latex.to_owned())
 }

@@ -49,11 +49,22 @@ pub fn lay_out(math: &Math, size_points: f64) -> Option<(LayoutBox, LayoutStyle,
 }
 
 /// The equation's natural size at `points` points, in points.
+///
+/// This is the extent the picture covers, not just the layout box: a superscript or an italic
+/// overhang sticks out of the box, and a box sized to the layout alone clips it when the host
+/// draws the picture into it.
 pub fn natural_size(math: &Math, points: f64) -> (f64, f64) {
     match lay_out(math, points) {
-        Some((boxes, _, _)) => (boxes.width(), boxes.height() + boxes.depth()),
+        Some((boxes, style, metrics)) => ink_size(&boxes, &style, &metrics),
         None => (0.0, 0.0),
     }
+}
+
+/// The size of the picture `render` and `render_emf` produce for this layout.
+fn ink_size(boxes: &LayoutBox, style: &LayoutStyle, metrics: &FaceMetrics) -> (f64, f64) {
+    let options = RenderOptions::default().with_padding_em(0.0);
+    let (x0, y0, x1, y1) = mt_render::image_bounds(boxes, style, metrics.faces(), &options);
+    (x1 - x0, y1 - y0)
 }
 
 /// The equation's size in `HIMETRIC` units, which is what `GetExtent` reports.
@@ -91,8 +102,7 @@ pub fn presentation(
         .with_foreground([0, 0, 0, 255])
         .with_background(Some([255, 255, 255, 255]));
     let image = render(&boxes, &style, metrics.faces(), &options);
-    let width_pt = boxes.width();
-    let height_pt = boxes.height() + boxes.depth();
+    let (width_pt, height_pt) = ink_size(&boxes, &style, &metrics);
     // Same layout, same size, vector shapes instead of pixels: the two presentations agree
     // on the extent, so hosts see no jump when they pick either.
     let emf = render_emf(

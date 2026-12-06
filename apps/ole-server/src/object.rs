@@ -64,9 +64,6 @@ use crate::storage;
 use crate::trace;
 use crate::variant;
 
-/// The equation a new object starts with.
-const DEFAULT_LATEX: &str = "y = x^2";
-
 /// What the object says about itself to a host that asks.
 ///
 /// It is recomposed when its size changes, and its bitmap is the same on every device, which is
@@ -1301,9 +1298,25 @@ impl IPersistStorage_Impl for EquationObject_Impl {
 
     fn InitNew(&self, pstg: Ref<IStorage>) -> WinResult<()> {
         self.state.note_busy();
+        // The add-in left the insertion's source on the clipboard because the host creates and
+        // activates the object before the add-in can hand anything over through a member.
+        let source = crate::clipboard::take_source();
         {
             let mut inner = self.inner.borrow_mut();
             inner.storage = pstg.cloned();
+            if let Some(source) = &source {
+                // The size has to be in place before the host asks for the first picture, or the
+                // picture it caches is laid out at the server default and the shape crops it.
+                if let Some(size) = source.size {
+                    inner.size_points = size;
+                }
+                let parsed = inner.replace_equation(&source.latex);
+                trace::log(&format!(
+                    "InitNew took {} bytes of source from the clipboard, size={:?}, parsed={parsed}",
+                    source.latex.len(),
+                    source.size
+                ));
+            }
             inner.dirty = false;
             inner.note("the host created the object");
         }
@@ -1514,21 +1527,18 @@ fn task_memory_string(text: &str) -> PWSTR {
 }
 
 /// The equation a new object holds, and the text that spells it.
+///
+/// A new object starts empty: the source an insertion carries arrives on the clipboard and is
+/// taken by `InitNew`, and an object the host creates on its own has nothing to show yet.
 fn default_equation() -> (Math, String) {
-    let latex = DEFAULT_LATEX.to_owned();
-    match mt_tex::parse(&latex) {
-        Ok(math) => (math, latex),
-        // The default text is checked by the tests below; falling back keeps the object usable
-        // even if it is ever changed into something the parser rejects.
-        Err(_) => (Math::default(), String::new()),
-    }
+    (Math::default(), String::new())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_LATEX, DISPID_GET_LATEX, DISPID_GET_MTEF, DISPID_SET_SIZE_POINTS, DISPID_UNKNOWN,
-        Inner, OLECLOSE_SAVEIFDIRTY, default_equation, dispid_of, hex, opens_editor, save_on_close,
+        DISPID_GET_LATEX, DISPID_GET_MTEF, DISPID_SET_SIZE_POINTS, DISPID_UNKNOWN, Inner,
+        OLECLOSE_SAVEIFDIRTY, default_equation, dispid_of, hex, opens_editor, save_on_close,
     };
     use windows::Win32::System::Ole::{
         OLECLOSE_NOSAVE, OLECLOSE_PROMPTSAVE, OLEIVERB_HIDE, OLEIVERB_OPEN, OLEIVERB_PRIMARY,
@@ -1536,11 +1546,15 @@ mod tests {
     };
 
     #[test]
-    fn the_default_equation_is_something_the_parser_accepts() {
+    fn a_new_object_starts_empty() {
         let (math, latex) = default_equation();
-        assert_eq!(latex, DEFAULT_LATEX);
-        // The canonical spelling drops the spaces the default text carries.
-        assert_eq!(mt_tex::to_latex(&math).value, "y=x^2");
+        assert_eq!(latex, "");
+        assert_eq!(mt_tex::to_latex(&math).value, "");
+    }
+
+    /// An equation the stream tests can write and read back.
+    fn sample_equation() -> mt_core::Math {
+        mt_tex::parse("x^2").expect("the fixture equation parses")
     }
 
     #[test]
@@ -1592,7 +1606,7 @@ mod tests {
 
     #[test]
     fn restoring_takes_the_full_size_the_stream_declares() {
-        let (math, _) = default_equation();
+        let math = sample_equation();
         // A bridge writes its objects at 12 points; a document may hold any size at all.
         let stream =
             mt_mtef::write_with_preferences(&math, &mt_mtef::default_preferences_at(10.5)).value;
@@ -1609,7 +1623,7 @@ mod tests {
     fn restoring_a_stream_without_a_usable_size_keeps_the_default() {
         let mut preferences = mt_mtef::default_preferences();
         preferences.sizes.clear();
-        let (math, _) = default_equation();
+        let math = sample_equation();
         let stream = mt_mtef::write_with_preferences(&math, &preferences).value;
         let mut inner = Inner::new();
         inner.restore(None, Some(stream));
@@ -1640,7 +1654,7 @@ mod tests {
 
     #[test]
     fn restoring_keeps_the_preferences_the_stream_carried() {
-        let (math, _) = default_equation();
+        let math = sample_equation();
         let stream = mt_mtef::write(&math).value;
         let expected_bytes = stream.clone();
         let expected = mt_mtef::read(&stream)
