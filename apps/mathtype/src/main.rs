@@ -1809,8 +1809,8 @@ impl App {
             library_path,
             // Trig first: a middle tab leaves its neighbours visible.
             category: DEFAULT_CATEGORY,
-            zoom: 1.0,
-            zoom_custom: 1.0,
+            zoom: DEFAULT_ZOOM,
+            zoom_custom: DEFAULT_ZOOM,
             show_all: false,
             show_nesting: false,
             show_ruler: true,
@@ -5739,6 +5739,9 @@ const ZOOM_PRESETS: [(f32, &str, shortcuts::Command); 4] = [
 const ZOOM_MIN: f32 = 0.25;
 /// Largest zoom the custom level accepts.
 const ZOOM_MAX: f32 = 8.0;
+/// The zoom a new editor opens with, in percent of the printed size: at 100% a 12-point
+/// equation's thin strokes and scripts are hard to read on screen.
+const DEFAULT_ZOOM: f32 = 2.0;
 
 /// The units the ruler's graduations are labelled in (manual 8.4.23). 磅 are points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10228,8 +10231,8 @@ mod test_support {
             preset_path: "preset.ini".to_owned(),
             library_path: library::default_path().display().to_string(),
             category: DEFAULT_CATEGORY,
-            zoom: 1.0,
-            zoom_custom: 1.0,
+            zoom: DEFAULT_ZOOM,
+            zoom_custom: DEFAULT_ZOOM,
             show_all: false,
             show_nesting: false,
             show_ruler: true,
@@ -14331,6 +14334,51 @@ mod view_tests {
         );
     }
 
+    /// The colour showing at `point`: the last fill painted over it, which is the row's own
+    /// frame and not the menu or panel behind it.
+    fn fill_showing_at(shapes: &[egui::epaint::ClippedShape], point: Pos2) -> Option<Color32> {
+        fn collect(shape: &egui::epaint::Shape, point: Pos2, showing: &mut Option<Color32>) {
+            match shape {
+                egui::epaint::Shape::Rect(rect) if rect.rect.contains(point) => {
+                    *showing = Some(rect.fill);
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes
+                        .iter()
+                        .for_each(|shape| collect(shape, point, showing));
+                }
+                _ => {}
+            }
+        }
+        let mut showing = None;
+        for clipped in shapes {
+            collect(&clipped.shape, point, &mut showing);
+        }
+        showing
+    }
+
+    /// The colour showing behind row `label` of the View > Zoom submenu once its popup has
+    /// faded in. egui fades a popup in over the style's animation time, so its fills are
+    /// translucent for the first frames.
+    fn zoom_row_fill(ctx: &egui::Context, app: &mut App, label: &str) -> Option<Color32> {
+        let shapes = opened_menu(ctx, app, "视图");
+        let zoom = label_center(&shapes, "缩放").expect("缩放子菜单");
+        click(ctx, app, zoom);
+        let mut shapes = app_frame(ctx, app, vec![]);
+        // The caption above the custom level is never highlighted, so it shows the popup's own
+        // background: the panel grey once the fade is over. Sixty frames is a cap well past
+        // that, not a count tuned to the fade.
+        for _ in 0..60 {
+            let caption = label_center(&shapes, "自定倍率").expect("自定倍率一行");
+            if fill_showing_at(&shapes, caption) == Some(MT_FACE) {
+                break;
+            }
+            shapes = app_frame(ctx, app, vec![]);
+        }
+        let row = label_center(&shapes, label).unwrap_or_else(|| panic!("缩放子菜单缺少“{label}”"));
+        fill_showing_at(&shapes, row)
+    }
+
     /// Every rectangle filled with `color`, wherever it was painted.
     fn rects_filled(shapes: &[egui::epaint::ClippedShape], color: Color32) -> Vec<Rect> {
         fn collect(shape: &egui::epaint::Shape, color: Color32, found: &mut Vec<Rect>) {
@@ -14407,6 +14455,14 @@ mod view_tests {
     }
 
     #[test]
+    fn a_new_editor_opens_at_two_hundred_percent() {
+        let app = headless_app();
+        assert_eq!(app.zoom, 2.0);
+        assert_eq!(app.zoom_custom, 2.0);
+        assert!((app.canvas_style().size - app.style.size * 2.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn a_zoom_preset_sets_the_canvas_scale() {
         let mut app = headless_app();
         let size = app.style.size;
@@ -14461,6 +14517,19 @@ mod view_tests {
     }
 
     #[test]
+    fn restoring_the_printed_size_returns_to_one_hundred_percent() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let shapes = opened_menu(&ctx, &mut app, "大小");
+        let restore = label_center(&shapes, "恢复 1.00").expect("恢复 1.00 菜单项");
+        click(&ctx, &mut app, restore);
+        assert_eq!(
+            app.zoom, 1.0,
+            "“恢复 1.00”按印刷尺寸回到 100%，不是默认的 200%"
+        );
+    }
+
+    #[test]
     fn a_focused_widget_keeps_the_view_shortcuts() {
         let ctx = headless_context();
         let mut app = headless_app();
@@ -14470,7 +14539,7 @@ mod view_tests {
             &mut app,
             vec![key_event(egui::Key::Num4, egui::Modifiers::COMMAND)],
         );
-        assert_eq!(app.zoom, 1.0, "焦点在输入控件上时快捷键不生效");
+        assert_eq!(app.zoom, DEFAULT_ZOOM, "焦点在输入控件上时快捷键不生效");
         ctx.memory_mut(|memory| memory.surrender_focus(egui::Id::new("probe")));
         app_frame(
             &ctx,
@@ -15023,6 +15092,33 @@ mod view_tests {
             "改键位后缩放菜单跟着变"
         );
         assert!(label_center(&shapes, "200% (Ctrl+2)").is_none());
+    }
+
+    #[test]
+    fn the_zoom_menu_starts_on_two_hundred_percent() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        let selection = ctx.global_style().visuals.selection.bg_fill;
+        assert_eq!(
+            zoom_row_fill(&ctx, &mut app, "200% (Ctrl+2)"),
+            Some(selection),
+            "启动时 200% 带选中底色"
+        );
+        assert_ne!(
+            zoom_row_fill(&ctx, &mut app, "100% (Ctrl+1)"),
+            Some(selection),
+            "启动时 100% 不带选中底色"
+        );
+        app.run_window_command(shortcuts::Command::Zoom100);
+        assert_eq!(
+            zoom_row_fill(&ctx, &mut app, "100% (Ctrl+1)"),
+            Some(selection),
+            "切到 100% 后选中底色跟到 100%"
+        );
+        assert_ne!(
+            zoom_row_fill(&ctx, &mut app, "200% (Ctrl+2)"),
+            Some(selection)
+        );
     }
 
     #[test]
