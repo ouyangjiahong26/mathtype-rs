@@ -17,7 +17,7 @@
 | `build-linux-arm64` | ubuntu-24.04-arm 加 Debian 12 容器 | 同一流程在 ARM64 容器里生成 Linux arm64 的 tar.gz 与 deb |
 | `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，配置密钥时做 Authenticode 签名并上传签名报告，标签与派发运行上传构件，最后对已发布的最新 Release 跑一遍一行命令安装脚本 |
 | `build-windows-arm64` | windows-11-arm | 生成 Windows arm64 的 zip 与安装包，编辑器原生 ARM64，Word 加载项与 OLE 对象服务器交叉编译为 x64，同样签名并冒烟，最后对已发布的最新 Release 跑一遍一行命令安装脚本 |
-| `build-macos` | macos-14 | 准备内嵌字体，装 Homebrew cask 的 LibreOffice 后运行全工作区测试，生成 macOS arm64 的 tar.gz，标签与派发运行上传构件 |
+| `build-macos` | macos-15 | 准备内嵌字体，装 Homebrew cask 的 LibreOffice 后运行全工作区测试，生成 macOS arm64 的 tar.gz，标签与派发运行上传构件 |
 | `report-checks` | ubuntu-24.04 | 派发运行结束后按十一个作业的结果写同名提交状态（仅派发） |
 | `release` | ubuntu-24.04，`release` 环境 | 汇总三个平台共九个产物，在人工核对冒烟证据并批准 `release` 环境后创建或幂等更新 GitHub Release（仅标签） |
 
@@ -47,7 +47,7 @@ cargo semver-checks --baseline-version 0.9.0 \
 
 ## 运行环境
 
-Linux 检查作业用 GitHub 托管的 `ubuntu-24.04`，ARM64 打包作业用 `ubuntu-24.04-arm`，macOS 作业用 `macos-14`（Apple Silicon）。Rust 1.99.1 由 `dtolnay/rust-toolchain` 安装，`clippy`、`rustfmt` 组件按作业需要勾选。`test` 与 `test-addin-python` 共用本地复合动作 `.github/actions/install-libreoffice` 安装 LibreOffice 24.2 组件：动作读取 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`、`python3-uno`、`libreoffice-script-provider-python` 五个包的 APT 候选版本生成哈希键，将离线 `.deb` 包缓存在 `~/.cache/apt-libreoffice` 供两个作业复用。`test` 安装前三个包，`test-addin-python` 传入 `uno: "true"` 安装全部五个包并核验 `soffice`、`uno` 模块、Python 脚本提供器注册库。
+Linux 检查作业用 GitHub 托管的 `ubuntu-24.04`，ARM64 打包作业用 `ubuntu-24.04-arm`，macOS 作业用 `macos-15`（Apple Silicon，macos-14 镜像已于 2026 年 11 月退役）。Rust 1.99.1 由 `dtolnay/rust-toolchain` 安装，`clippy`、`rustfmt` 组件按作业需要勾选。`test` 与 `test-addin-python` 共用本地复合动作 `.github/actions/install-libreoffice` 安装 LibreOffice 24.2 组件：动作读取 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`、`python3-uno`、`libreoffice-script-provider-python` 五个包的 APT 候选版本生成哈希键，将离线 `.deb` 包缓存在 `~/.cache/apt-libreoffice` 供两个作业复用。`test` 安装前三个包，`test-addin-python` 传入 `uno: "true"` 安装全部五个包并核验 `soffice`、`uno` 模块、Python 脚本提供器注册库。
 
 `build-linux` 与 `build-linux-arm64` 不用宿主的工具链。两者都在 `rust:1.99.1-bookworm` 容器里编译，容器镜像按运行器架构选择 amd64 或 arm64 变体，产物的 glibc 下限为 2.35，Ubuntu 22.04、Debian 12、更新的发行版都能启动。`package-linux.sh` 按 `uname -m` 决定产物名与 deb 的 `Architecture`，并核对可执行文件的 ELF 机器类型。容器挂载工作区目录、宿主 `~/.cargo/registry` 目录、宿主 `~/.cargo/git` 目录，按需安装 `binutils`、`dpkg-dev` 与 `python3`，分别供脚本读取 GLIBC 符号版本与 ELF 机器类型、计算 deb 依赖与打包 LibreOffice 扩展，退出时通过 `EXIT` 钩子把 `/work`、`/usr/local/cargo/registry`、`/usr/local/cargo/git` 属主归还宿主用户。
 

@@ -1,7 +1,7 @@
 # GitHub Actions：格式检查、代码静态分析、测试、跨平台打包、标签发布。
 #
 # Linux 检查作业运行在 ubuntu-24.04，Windows 作业运行在 windows-latest，macOS 作业
-# 运行在 macos-14（Apple Silicon）。发布打包另在 ubuntu-24.04-arm 与 windows-11-arm
+# 运行在 macos-15（Apple Silicon）。macos-14 镜像已于 2026 年 11 月退役。发布打包另在 ubuntu-24.04-arm 与 windows-11-arm
 # 上原生生成 arm64 产物。
 # 测试所需的 LibreOffice 组件通过本地复合动作安装并复用共享 APT 包缓存，macOS 作业
 # 用 Homebrew cask 安装。
@@ -532,7 +532,7 @@ jobs:
     if: >-
       !cancelled() &&
       (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped')
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -548,10 +548,10 @@ jobs:
       - id: cargo-cache
         uses: ./.github/actions/cargo-cache
         with:
-          target-key: macos-14-${{ env.RUST_TOOLCHAIN }}-release
+          target-key: macos-15-${{ env.RUST_TOOLCHAIN }}-release
           restore-prefixes: |
-            cargo-target-macos-14-${{ env.RUST_TOOLCHAIN }}-release-
-            cargo-target-macos-14-${{ env.RUST_TOOLCHAIN }}-dev-
+            cargo-target-macos-15-${{ env.RUST_TOOLCHAIN }}-release-
+            cargo-target-macos-15-${{ env.RUST_TOOLCHAIN }}-dev-
       # 五个 Euclid 字母面保存在私有仓库，用只读部署密钥检出。拉取请求没有密钥时
       # 按无内嵌字体构建，标签发布缺少密钥或字体直接失败。
       - name: 准备内嵌字体
