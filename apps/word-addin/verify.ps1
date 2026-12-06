@@ -46,6 +46,18 @@ $here = $PSScriptRoot
 $latex = '\frac{a}{b}'
 $addinKey = "HKCU:\Software\Microsoft\Office\Word\Addins\$progId"
 
+# The add-in chooses its ribbon by the system UI language, so the check reads the same
+# language. Get-UICulture answers the interface language, whose zh prefix covers every
+# Chinese variant, like the WPS acceptance script.
+function Get-RibbonLanguage {
+    $name = ''
+    try { $name = (Get-UICulture).Name } catch { $name = '' }
+    if ($name -and $name.ToLower().StartsWith('zh')) { return 'zh-CN' }
+    return 'en-US'
+}
+$ribbonLanguage = Get-RibbonLanguage
+$ribbonGroup = if ($ribbonLanguage -eq 'zh-CN') { '插入公式' } else { 'Insert Equation' }
+
 if ($Installed) {
     if (-not $InstallDir) { throw '-Installed needs -InstallDir' }
     if (-not (Test-Path -LiteralPath $InstallDir)) { throw "the installation directory does not exist: $InstallDir" }
@@ -138,7 +150,7 @@ try {
 
     $addinObject = $addin.Object
     Test-It 'COMAddIn.Object hands back the add-in' ($null -ne $addinObject) ("type=" + $(if ($null -ne $addinObject) { $addinObject.GetType().Name } else { 'nothing' }))
-    Test-It 'the ribbon markup is readable' ($null -ne $addinObject -and $addinObject.GetCustomUI('Microsoft.Word.Document').Contains('公式')) ''
+    Test-It 'the ribbon markup is readable' ($null -ne $addinObject -and $addinObject.GetCustomUI('Microsoft.Word.Document').Contains($ribbonGroup)) "language=$ribbonLanguage group=$ribbonGroup"
 
     Write-Host '--- 4. selection -> equation ---'
     $message = $addinObject.ConvertSelectionToEquation()
