@@ -30,7 +30,7 @@ usage() {
   --yank                    按逆向拓扑顺序对目标版本执行 cargo yank
   --crates <列表>           仅在 --yank 下使用，逗号分隔的库 crate 名单，留空表示全部 14 个
   --verify-tag-head         强制校验工作树干净且当前 HEAD 精确等于标签指向的提交
-  --check-github-release    校验对应标签的 GitHub Release 已公开且八个附件齐全
+  --check-github-release    校验对应标签的 GitHub Release 已公开且九个附件齐全
   --allow-dirty             仅在本地 --dry-run 且未开启 --verify-tag-head 时允许未提交改动
   -h, --help                显示本帮助说明
 EOF
@@ -189,7 +189,7 @@ elif [ "$ALLOW_DIRTY" -ne 1 ]; then
     fi
 fi
 
-# 5. 按需核对 GitHub Release 已公开且八个发布附件齐全。
+# 5. 按需核对 GitHub Release 已公开且九个发布附件齐全。
 if [ "$CHECK_GH_RELEASE" -eq 1 ]; then
     command -v "$GH_BIN" >/dev/null 2>&1 || fail "未找到 gh 命令：$GH_BIN"
     RELEASE_ASSETS=(
@@ -201,6 +201,7 @@ if [ "$CHECK_GH_RELEASE" -eq 1 ]; then
         "mathtype-rs-$VERSION-windows-x64-setup.exe"
         "mathtype-rs-$VERSION-windows-arm64.zip"
         "mathtype-rs-$VERSION-windows-arm64-setup.exe"
+        "mathtype-rs-$VERSION-macos-arm64.tar.gz"
     )
     set +e
     REL_JSON="$("$GH_BIN" release view "$TAG" --repo "$REPO" --json isDraft,assets 2>&1)"
@@ -223,7 +224,7 @@ empty = [k for k in sorted(wanted) if assets.get(k, 0) <= 0]
 if empty:
     sys.exit(f"GitHub Release 存在空附件：{empty}")
 ' "$REL_JSON" "SHA256SUMS" "${RELEASE_ASSETS[@]}"
-    echo "GitHub Release $TAG 校验通过：已公开且八个发布附件齐全"
+    echo "GitHub Release $TAG 校验通过：已公开且九个发布附件齐全"
 fi
 
 # 计算 crate 在稀疏索引中的相对路径（遵循 Cargo 稀疏索引目录标准）。

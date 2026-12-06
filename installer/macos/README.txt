@@ -15,11 +15,12 @@ mathtype-rs for macOS（Apple Silicon）
         apps/libreoffice-addin/mathtype-rs-libreoffice-addin.oxt
 
 扩展按需启动本地转换桥。桥不查 PATH，按用户数据目录的 install.json 找编辑器，
-装完可执行文件后写一次：
+装完可执行文件后写一次（XDG_DATA_HOME 设为绝对路径时用它替换
+~/.local/share）：
 
-    mkdir -p ~/.local/share/mathtype-rs
+    mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/mathtype-rs"
     printf '{"editor":"/usr/local/bin/mathtype-rs"}\n' \
-        > ~/.local/share/mathtype-rs/install.json
+        > "${XDG_DATA_HOME:-$HOME/.local/share}/mathtype-rs/install.json"
 
 产物未做代码签名与公证。首次运行被 Gatekeeper 拦下时，右键图标选“打开”，或执行：
 

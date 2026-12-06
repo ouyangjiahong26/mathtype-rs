@@ -117,7 +117,7 @@ mathtype-rs-install-addons   # 为当前用户注册 WPS 加载项与 LibreOffic
 
 转换桥由 `/usr/lib/systemd/user/mathtype-rs-bridge.service` 在登录后启动。移除前先运行 `mathtype-rs-remove-addons` 清掉用户级注册，再卸载包。
 
-macOS 解压后按包内 `README.txt` 安装：可执行文件放进 `/usr/local/bin`，LibreOffice 扩展用 `unopkg add` 注册，转换桥路径写进 `~/.local/share/mathtype-rs/install.json`。产物未做代码签名，Gatekeeper 拦下时右键图标选“打开”。
+macOS 解压后按包内 `README.txt` 安装：可执行文件放进 `/usr/local/bin`，LibreOffice 扩展用 `unopkg add` 注册，转换桥路径写进用户数据目录的 `install.json`（`XDG_DATA_HOME/mathtype-rs` 或 `~/.local/share/mathtype-rs`）。产物未做代码签名，Gatekeeper 拦下时右键图标选“打开”。
 
 加载项的平台差异与卸载步骤见 [docs/wps-addin-install.md](docs/wps-addin-install.md)、[docs/wps-addin-linux-install.md](docs/wps-addin-linux-install.md) 与 [docs/word-addin-install.md](docs/word-addin-install.md)。
 

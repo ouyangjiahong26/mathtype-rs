@@ -17,10 +17,11 @@
 | `build-linux-arm64` | ubuntu-24.04-arm 加 Debian 12 容器 | 同一流程在 ARM64 容器里生成 Linux arm64 的 tar.gz 与 deb |
 | `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，配置密钥时做 Authenticode 签名并上传签名报告，标签与派发运行上传构件，最后对已发布的最新 Release 跑一遍一行命令安装脚本 |
 | `build-windows-arm64` | windows-11-arm | 生成 Windows arm64 的 zip 与安装包，编辑器原生 ARM64，Word 加载项与 OLE 对象服务器交叉编译为 x64，同样签名并冒烟，最后对已发布的最新 Release 跑一遍一行命令安装脚本 |
-| `report-checks` | ubuntu-24.04 | 派发运行结束后按十个作业的结果写同名提交状态（仅派发） |
-| `release` | ubuntu-24.04，`release` 环境 | 汇总两个平台各两种架构的八个产物，在人工核对冒烟证据并批准 `release` 环境后创建或幂等更新 GitHub Release（仅标签） |
+| `build-macos` | macos-14 | 准备内嵌字体，装 Homebrew cask 的 LibreOffice 后运行全工作区测试，生成 macOS arm64 的 tar.gz，标签与派发运行上传构件 |
+| `report-checks` | ubuntu-24.04 | 派发运行结束后按十一个作业的结果写同名提交状态（仅派发） |
+| `release` | ubuntu-24.04，`release` 环境 | 汇总三个平台共九个产物，在人工核对冒烟证据并批准 `release` 环境后创建或幂等更新 GitHub Release（仅标签） |
 
-推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余十个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在十个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`semver`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。`semver` 的状态暂不列入规则集，规则集文件要求其余九个检查，线上规则集在改动合入后同步。推送 `v*` 标签时，四个 `build-*` 作业等待 `validate-release` 通过后再打包，`release` 等待 `validate-release` 与九个必需检查作业全部通过并在 `release` 环境批准后执行，`semver` 不阻塞发布。
+推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余十一个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在十一个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`semver`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64`、`build-macos` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。`semver` 的状态暂不列入规则集，规则集文件要求其余十个检查，线上规则集在改动合入后同步。推送 `v*` 标签时，五个 `build-*` 作业等待 `validate-release` 通过后再打包，`release` 等待 `validate-release` 与十个必需检查作业全部通过并在 `release` 环境批准后执行，`semver` 不阻塞发布。
 
 `.github/workflows/review-gate.yml` 在 `pull_request_review` 事件中运行，只接受 `cislunarspace-bot` 对当前 head 的 `APPROVED`。它确认评审仍是对该 head 的最新状态且 head 未移动后，用 `gh workflow run` 在 PR head 分支上派发 `ci.yml`。`ci.yml` 的 `workflow_dispatch` 接收 `pr_number` 与 `head_sha`，每个必需作业在 checkout 之后用 `.github/actions/require-bot-approval` 核对派发 head 与当前 head 一致，且 bot 对 `head_sha` 的最近一次评审为 `APPROVED`。不一致或未批准时该作业失败，`report-checks` 随之为对应检查写 `failure` 提交状态，规则集挡住合并。核对放在每个必需作业内，作业在 checkout 之后即失败，不进入耗时步骤。
 
@@ -46,7 +47,7 @@ cargo semver-checks --baseline-version 0.9.0 \
 
 ## 运行环境
 
-Linux 检查作业用 GitHub 托管的 `ubuntu-24.04`，ARM64 打包作业用 `ubuntu-24.04-arm`。Rust 1.99.1 由 `dtolnay/rust-toolchain` 安装，`clippy`、`rustfmt` 组件按作业需要勾选。`test` 与 `test-addin-python` 共用本地复合动作 `.github/actions/install-libreoffice` 安装 LibreOffice 24.2 组件：动作读取 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`、`python3-uno`、`libreoffice-script-provider-python` 五个包的 APT 候选版本生成哈希键，将离线 `.deb` 包缓存在 `~/.cache/apt-libreoffice` 供两个作业复用。`test` 安装前三个包，`test-addin-python` 传入 `uno: "true"` 安装全部五个包并核验 `soffice`、`uno` 模块、Python 脚本提供器注册库。
+Linux 检查作业用 GitHub 托管的 `ubuntu-24.04`，ARM64 打包作业用 `ubuntu-24.04-arm`，macOS 作业用 `macos-14`（Apple Silicon）。Rust 1.99.1 由 `dtolnay/rust-toolchain` 安装，`clippy`、`rustfmt` 组件按作业需要勾选。`test` 与 `test-addin-python` 共用本地复合动作 `.github/actions/install-libreoffice` 安装 LibreOffice 24.2 组件：动作读取 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`、`python3-uno`、`libreoffice-script-provider-python` 五个包的 APT 候选版本生成哈希键，将离线 `.deb` 包缓存在 `~/.cache/apt-libreoffice` 供两个作业复用。`test` 安装前三个包，`test-addin-python` 传入 `uno: "true"` 安装全部五个包并核验 `soffice`、`uno` 模块、Python 脚本提供器注册库。
 
 `build-linux` 与 `build-linux-arm64` 不用宿主的工具链。两者都在 `rust:1.99.1-bookworm` 容器里编译，容器镜像按运行器架构选择 amd64 或 arm64 变体，产物的 glibc 下限为 2.35，Ubuntu 22.04、Debian 12、更新的发行版都能启动。`package-linux.sh` 按 `uname -m` 决定产物名与 deb 的 `Architecture`，并核对可执行文件的 ELF 机器类型。容器挂载工作区目录、宿主 `~/.cargo/registry` 目录、宿主 `~/.cargo/git` 目录，按需安装 `binutils`、`dpkg-dev` 与 `python3`，分别供脚本读取 GLIBC 符号版本与 ELF 机器类型、计算 deb 依赖与打包 LibreOffice 扩展，退出时通过 `EXIT` 钩子把 `/work`、`/usr/local/cargo/registry`、`/usr/local/cargo/git` 属主归还宿主用户。
 
@@ -132,7 +133,7 @@ docker build --platform linux/amd64 -f ci/Dockerfile -t mathtype-ci:libreoffice-
 
 五个 `.ttf` 保存在私有仓库 `ouyangjiahong26/mathtype-rs-euclid-fonts`。仓库只存字体、`SHA256SUMS`、`NOTICE` 与 MathType EULA 原文，保持私有，不挂 Release 附件。公共仓库用只读 SSH 部署密钥检出该仓库，密钥存为仓库密钥 `MATHTYPE_FONTS_DEPLOY_KEY`。
 
-四个 `build-*` 作业与 `test` 调用本地复合动作 `.github/actions/prepare-fonts`。动作把私有仓库检出到 `.mathtype-fonts`，再由 `ci/prepare-fonts.sh` 核验并复制字体：
+五个 `build-*` 作业与 `test` 调用本地复合动作 `.github/actions/prepare-fonts`。动作把私有仓库检出到 `.mathtype-fonts`，再由 `ci/prepare-fonts.sh` 核验并复制字体：
 
 - 每次运行先删掉目标目录（默认 `crates/mt-render/assets/fonts/mathtype/`）里的五个 `.ttf`，保留 `NOTICE` 等已入库文件，防止残留字体触发不完整的特性构建。
 - 字体源目录为空（例如外部复刻仓库发起的拉取请求没有部署密钥）时，打印提示并以退出码 0 放行，打包脚本按无内嵌字体方式构建，拉取请求检查正常通过。标签发布给动作传 `required: true`，缺少部署密钥或字体直接失败，不会产出无内嵌字体的发布包。
@@ -153,17 +154,17 @@ gh secret set MATHTYPE_FONTS_DEPLOY_KEY --repo ouyangjiahong26/mathtype-rs < /tm
 rm -f /tmp/mathtype-fonts /tmp/mathtype-fonts.pub
 ```
 
-`ci/release/package-linux.sh` 与 `ci/release/package-windows.ps1` 在目标目录下检测到任意 Euclid 字体文件时，再次核对全部五个文件齐全且非空，随后传入 `--features euclid-fonts` 构建，并用 `mathtype-rs --font-report` 逐个断言五个字母面既来自可执行文件内嵌（`source: embedded in the executable`），又是 MathType 使用的字面（`status: the face MathType draws this slot with`），任一面不符时打包失败。
+`ci/release/package-linux.sh`、`ci/release/package-windows.ps1` 与 `ci/release/package-macos.sh` 在目标目录下检测到任意 Euclid 字体文件时，再次核对全部五个文件齐全且非空，随后传入 `--features euclid-fonts` 构建，并用 `mathtype-rs --font-report` 逐个断言五个字母面既来自可执行文件内嵌（`source: embedded in the executable`），又是 MathType 使用的字面（`status: the face MathType draws this slot with`），任一面不符时打包失败。
 
 ## 发布
 
-推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 运行 `ci/release/validate.sh`，核对标签格式、根 `Cargo.toml` 的工作区版本、`[workspace.dependencies]` 内全部 `mt-*` 版本、`CHANGELOG.md` 对应版本的非空小节，以及 `docs/releases/<标签>.md` 存在且非空。四个打包作业异常退出时自动清理临时目录与未完成自检的压缩包，构件上传均开启 `overwrite: true`。两个 Windows 作业另把签名报告作为 `windows-x64-signatures` 与 `windows-arm64-signatures` 构件上传，报告不进入 `release-out`。`release` 作业清空 `release-out/` 后按名称下载 `linux-amd64`、`linux-arm64`、`windows-x64`、`windows-arm64` 四个构件，运行 `ci/release/publish.sh`：
+推送 `vMAJOR.MINOR.PATCH` 标签触发发布。`validate-release` 运行 `ci/release/validate.sh`，核对标签格式、根 `Cargo.toml` 的工作区版本、`[workspace.dependencies]` 内全部 `mt-*` 版本、`CHANGELOG.md` 对应版本的非空小节，以及 `docs/releases/<标签>.md` 存在且非空。五个打包作业异常退出时自动清理临时目录与未完成自检的压缩包，构件上传均开启 `overwrite: true`。两个 Windows 作业另把签名报告作为 `windows-x64-signatures` 与 `windows-arm64-signatures` 构件上传，报告不进入 `release-out`。`release` 作业清空 `release-out/` 后按名称下载 `linux-amd64`、`linux-arm64`、`windows-x64`、`windows-arm64`、`macos-arm64` 五个构件，运行 `ci/release/publish.sh`：
 
-- 清理 `release-out/` 下的旧衍生文件与打包临时目录，核对目录内只有与标签版本一致且非空的八个产物，即 Linux amd64 与 arm64 的 `.tar.gz` 与 `.deb`、Windows x64 与 arm64 的 `.zip` 与安装包，生成覆盖八者的 `SHA256SUMS` 并自检。
+- 清理 `release-out/` 下的旧衍生文件与打包临时目录，核对目录内只有与标签版本一致且非空的九个产物，即 Linux amd64 与 arm64 的 `.tar.gz` 与 `.deb`、Windows x64 与 arm64 的 `.zip` 与安装包、macOS Apple Silicon 的 `.tar.gz`，生成覆盖九者的 `SHA256SUMS` 并自检。
 - 要求 `docs/releases/<标签>.md` 存在且非空，并按 `docs/releases/README.md` 编写。`publish.sh` 只把它复制成 `release-notes.md`，缺少文件时直接失败。
-- Release 尚不存在时，用单条 `gh release create --verify-tag` 原子化创建 Release 并一并上传 `SHA256SUMS` 与八个产物。
-- 重跑同一标签且 Release 已存在（含草稿状态）时，用 `gh release upload --clobber` 覆盖同名附件，删除不属于上述九项的多余旧附件，再用 `gh release edit --draft=false` 更新标题与说明正文。
-- 末尾读回核验 Release 已处于非草稿公开状态，且线上附件集合精确等于上述九项、大小均大于 0。
+- Release 尚不存在时，用单条 `gh release create --verify-tag` 原子化创建 Release 并一并上传 `SHA256SUMS` 与九个产物。
+- 重跑同一标签且 Release 已存在（含草稿状态）时，用 `gh release upload --clobber` 覆盖同名附件，删除不属于上述十项的多余旧附件，再用 `gh release edit --draft=false` 更新标题与说明正文。
+- 末尾读回核验 Release 已处于非草稿公开状态，且线上附件集合精确等于上述十项、大小均大于 0。
 
 设 `RELEASE_DRY_RUN=1`（或传入 `--dry-run`）时只生成本地文件，不调用 `gh`。本地试跑示例：
 
@@ -228,7 +229,7 @@ LibreOffice 的 `.oxt` 不在脚本化阶段里安装。脚本设置 `MATHTYPE_R
 每轮发布在标签工作流全部通过且 GitHub Release 就绪后，通过 `.github/workflows/publish-crates.yml`（`Publish Crates` 工作流）手动触发，底层调用 `ci/release/publish-crates.sh`：
 
 1. 在 GitHub Actions 页面选择 `Publish Crates`，填入目标标签 `tag`（如 `v0.8.0`），`action` 保持默认的 `publish`。仅需验证打包时可勾选 `dry_run`。
-2. 第一阶段 `preflight` 作业检出精确标签提交 `refs/tags/<tag>`，运行 `ci/release/validate.sh` 与 `publish-crates.sh --dry-run --verify-tag-head --check-github-release --tag <tag>`。脚本核对 14 个库 crate 清单与拓扑依赖无逆序、工作树干净且 `HEAD` 精确指向该标签提交、`crates/mt-render/assets/fonts/mathtype/` 不含私有字体、对应 GitHub Release 已公开且八个附件齐全，随后查询 `https://index.crates.io` 稀疏索引筛出未发布包，单条命令联合传入全部待发 `-p <crate>` 执行 `cargo publish --dry-run --locked` 完成打包与编译预检。
+2. 第一阶段 `preflight` 作业检出精确标签提交 `refs/tags/<tag>`，运行 `ci/release/validate.sh` 与 `publish-crates.sh --dry-run --verify-tag-head --check-github-release --tag <tag>`。脚本核对 14 个库 crate 清单与拓扑依赖无逆序、工作树干净且 `HEAD` 精确指向该标签提交、`crates/mt-render/assets/fonts/mathtype/` 不含私有字体、对应 GitHub Release 已公开且九个附件齐全，随后查询 `https://index.crates.io` 稀疏索引筛出未发布包，单条命令联合传入全部待发 `-p <crate>` 执行 `cargo publish --dry-run --locked` 完成打包与编译预检。
 3. 当 `dry_run` 为 `false` 时进入第二阶段 `publish` 作业。该作业绑定 `crates-io` 环境，管理员在该环境配置审批人后，人工环节收敛为预检通过后的单次点击确认。确认后作业使用 `CARGO_REGISTRY_TOKEN` 密钥执行正式发布。
 
 重跑幂等与断点续发：`publish-crates.sh` 在发布每个包前查询 `https://index.crates.io` 稀疏索引，已存在且未撤回的版本直接跳过并记录日志，仅对未发布的包执行 `cargo publish --locked -p <crate>`，随后轮询稀疏索引（默认间隔 5 s，最多 12 次）确认新版本生效再继续下一个包。中途因网络波动在第 N 个包中断时，重跑同一工作流即可跳过前序已发布包从断点续发。全部发布完成后脚本逐一读回核对 14 个库 crate 的线上状态均为 `published`。
@@ -257,6 +258,6 @@ yank 只影响新的依赖解析，已有 `Cargo.lock` 锁定的版本不变。c
 
 ## 仓库设置
 
-`main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、九个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64`）。规则文件已列出九个检查，线上规则集在包含两个 ARM64 作业的改动合入 `main` 后再按 `docs/agents/issue-tracker.md` 的命令同步。`semver` 作业写同名提交状态，但尚未加入规则集的必需检查。
+`main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、十个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64`、`build-macos`）。规则文件已列出十个检查，线上规则集在包含 `build-macos` 作业的改动合入 `main` 后再按 `docs/agents/issue-tracker.md` 的命令同步。`semver` 作业写同名提交状态，但尚未加入规则集的必需检查。
 
 管理员另在仓库设置发布配置。仓库密钥 `MATHTYPE_FONTS_DEPLOY_KEY` 存放私有字体仓库的只读 SSH 部署密钥，供发布包内嵌字体。仓库密钥 `MATHTYPE_RS_SIGN_PFX_B64` 与 `MATHTYPE_RS_SIGN_PFX_PASSWORD` 存放 Windows 代码签名证书与密码。仓库密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用。`crates-io` 环境当前没有配置必需审批人。`release` 环境已配置仓库所有者作为必需审批人，标签 CI 的 `release` 作业在批准后执行。`Publish Crates` 的 `publish` 作业在 `crates-io` 环境配置审批人后同样在批准后执行。

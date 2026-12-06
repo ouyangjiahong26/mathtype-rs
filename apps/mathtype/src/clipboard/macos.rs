@@ -8,11 +8,26 @@ use objc2_foundation::{NSData, NSString};
 
 use super::{Paste, Payload, mtef_preferences, negotiate};
 
+/// The pasteboard types each editor format name covers, best first. Pasteboard types match by
+/// exact name only, with no equivalence between the modern UTIs and the legacy names: `targets`
+/// reports a format when the pasteboard offers any type on its list, and `read` tries them in
+/// order. Office for Mac still writes the legacy `HTML` type, older writers plain text as
+/// `public.plain-text`, and many macOS applications put TIFF next to PNG.
+const FORMAT_TYPES: &[(&str, &[&str])] = &[
+    ("text/html", &[HTML_TYPE, LEGACY_HTML_TYPE]),
+    ("text/plain", &[TEXT_TYPE, LEGACY_TEXT_TYPE]),
+    ("image/png", &[PNG_TYPE, TIFF_TYPE]),
+    (mt_mtef::CLIPBOARD_FORMAT, &[MTEF_TYPE]),
+];
+
 /// The names the editor's own formats take on the pasteboard.
 const MTEF_TYPE: &str = mt_mtef::CLIPBOARD_FORMAT;
 const HTML_TYPE: &str = "public.html";
 const TEXT_TYPE: &str = "public.utf8-plain-text";
 const PNG_TYPE: &str = "public.png";
+const LEGACY_HTML_TYPE: &str = "HTML";
+const LEGACY_TEXT_TYPE: &str = "public.plain-text";
+const TIFF_TYPE: &str = "public.tiff";
 
 /// Put every selected format on the pasteboard. The system owns the memory afterwards.
 pub fn copy(payload: &Payload) -> Result<(), String> {
@@ -73,30 +88,67 @@ pub(super) fn targets() -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// Read one format's bytes from the pasteboard.
+/// Read one format's bytes from the pasteboard, trying each type its format covers.
 pub(super) fn read(target: &str) -> Result<Vec<u8>, String> {
-    let uti = match target {
-        "text/html" => HTML_TYPE,
-        "text/plain" => TEXT_TYPE,
-        "image/png" => PNG_TYPE,
-        // MTEF keeps its registered name as the pasteboard type.
-        _ => MTEF_TYPE,
+    let board = NSPasteboard::generalPasteboard();
+    let Some((_, candidates)) = FORMAT_TYPES.iter().find(|(name, _)| *name == target) else {
+        // Negotiate and the preferences reader only ask for names the table covers.
+        return Err(format!("剪贴板 {target} 没有内容"));
     };
-    NSPasteboard::generalPasteboard()
-        .dataForType(&NSString::from_str(uti))
-        .map(|data| data.to_vec())
-        .ok_or_else(|| format!("剪贴板 {target} 没有内容"))
+    for uti in candidates.iter() {
+        if let Some(data) = board.dataForType(&NSString::from_str(uti)) {
+            return Ok(data.to_vec());
+        }
+    }
+    Err(format!("剪贴板 {target} 没有内容"))
 }
 
 /// The editor's format name a pasteboard UTI stands for, `None` for types we do not read.
 fn internal_name(uti: &str) -> Option<&'static str> {
-    match uti {
-        MTEF_TYPE => Some(mt_mtef::CLIPBOARD_FORMAT),
-        // Office for Mac still writes the legacy "HTML" type alongside the UTI.
-        "public.html" | "HTML" => Some("text/html"),
-        "public.utf8-plain-text" | "public.plain-text" => Some("text/plain"),
-        // TIFF is what many macOS applications put on the pasteboard next to PNG.
-        "public.png" | "public.tiff" => Some("image/png"),
-        _ => None,
+    FORMAT_TYPES
+        .iter()
+        .find(|(_name, types)| types.contains(&uti))
+        .map(|(name, _types)| *name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_type_table_covers_every_format_without_overlap() {
+        // Every format names at least one pasteboard type and no type maps to two formats, so
+        // `targets` cannot claim a format `read` would refuse to fetch.
+        let mut seen: Vec<&str> = Vec::new();
+        for (name, types) in FORMAT_TYPES {
+            assert!(!types.is_empty(), "{name} covers no pasteboard types");
+            for uti in types.iter() {
+                assert!(!seen.contains(uti), "{uti} is claimed by two formats");
+                seen.push(uti);
+            }
+        }
+    }
+
+    #[test]
+    fn the_mtef_entry_stays_tied_to_the_registered_name() {
+        let types: Vec<&str> = FORMAT_TYPES
+            .iter()
+            .find(|(name, _)| *name == mt_mtef::CLIPBOARD_FORMAT)
+            .map(|(_, types)| types.to_vec())
+            .expect("the MTEF format is in the table");
+        assert_eq!(types, [MTEF_TYPE]);
+    }
+
+    #[test]
+    fn legacy_names_report_their_format_and_read_their_list() {
+        assert_eq!(internal_name(LEGACY_HTML_TYPE), Some("text/html"));
+        assert_eq!(internal_name(LEGACY_TEXT_TYPE), Some("text/plain"));
+        let candidates = FORMAT_TYPES
+            .iter()
+            .find(|(name, _)| *name == "text/html")
+            .map(|(_, types)| *types)
+            .expect("text/html is in the table");
+        assert!(candidates.contains(&HTML_TYPE));
+        assert!(candidates.contains(&LEGACY_HTML_TYPE));
     }
 }
