@@ -18,7 +18,9 @@
       9. the numbered-equation commands write their SEQ and REF fields
      10. copying an embedded equation and pasting it must produce a native Word equation
      11. the document must save, close and reopen with the equation still in it
-     12. Word closes, uninstall.ps1 runs
+     12. the four insert commands work with only a caret: empty inline and display equations open
+         an empty editor, and empty numbered equations are written
+     13. Word closes, uninstall.ps1 runs
 
     The script always cleans up: Word is closed and the add-in unregistered even when a check
     fails.
@@ -306,12 +308,8 @@ try {
         Test-It 'the document was saved' $false $_.Exception.Message
     }
     if ($saved) {
-        if ($null -ne $word) {
-            try { $word.Quit() } catch { Write-Host ("quitting Word failed: " + $_.Exception.Message) }
-            $word = $null
-            [GC]::Collect()
-            [GC]::WaitForPendingFinalizers()
-        }
+        # The first Word stays up for the no-selection checks below; the document it saved is
+        # closed, so the second instance can open the file.
         $word2 = $null
         try {
             $word2 = New-Object -ComObject Word.Application
@@ -334,13 +332,77 @@ try {
             if ($null -ne $word2) { try { $word2.Quit() } catch { } }
         }
     }
+
+    Write-Host '--- 12. insert without a selection ---'
+    # The four insert commands have to work with only a caret, the way MathType's toolbar does.
+    # The inline and display commands open an empty editor; the object server has to be given the
+    # empty source, not its own default. The numbered commands write an empty Word equation.
+    $emptyDoc = $null
+    try {
+        # The first Word is still running with the add-in loaded; a second host would have to
+        # wait for its add-in manager, and a Word that is still shutting down answers an empty
+        # COMAddIns collection. The document saved above is closed, so a new one is free.
+        $emptyDoc = $word.Documents.Add()
+        $pointer = Join-Path $env:TEMP 'mathtype-ole-server\current-handoff.txt'
+
+        $message = $addinObject.InsertInlineEquation()
+        Test-It 'an empty inline equation is inserted' `
+            ($emptyDoc.InlineShapes.Count -eq 1 -and $message -like 'empty equation object*') `
+            ("InlineShapes=" + $emptyDoc.InlineShapes.Count)
+        if ($emptyDoc.InlineShapes.Count -eq 1) {
+            $emptyInline = $emptyDoc.InlineShapes.Item(1).OLEFormat.Object
+            Test-It 'the empty inline object holds no equation' ([string]::IsNullOrEmpty($emptyInline.GetLatex())) `
+                ("latex=[" + $emptyInline.GetLatex() + "]")
+            $handoffPath = if (Test-Path -LiteralPath $pointer) { (Get-Content -LiteralPath $pointer -Raw).Trim() } else { '' }
+            $handoffText = if ($handoffPath -and (Test-Path -LiteralPath $handoffPath)) { Get-Content -LiteralPath $handoffPath -Raw } else { '<missing>' }
+            Test-It 'the empty inline editor opens empty' ([string]::IsNullOrEmpty($handoffText)) ("handoff=[" + $handoffText + "]")
+        }
+        Get-Process mathtype-rs -ErrorAction SilentlyContinue | Stop-Process -Force
+        $emptyDoc.Close(0)
+        $emptyDoc = $null
+
+        $emptyDoc = $word.Documents.Add()
+        $message = $addinObject.InsertDisplayEquation()
+        Test-It 'an empty display equation is inserted alone and centred' `
+            ($emptyDoc.InlineShapes.Count -eq 1 -and $emptyDoc.Paragraphs.Item(1).Format.Alignment -eq 1) `
+            ("InlineShapes=" + $emptyDoc.InlineShapes.Count)
+        if ($emptyDoc.InlineShapes.Count -eq 1) {
+            $emptyDisplay = $emptyDoc.InlineShapes.Item(1).OLEFormat.Object
+            Test-It 'the empty display object holds no equation' ([string]::IsNullOrEmpty($emptyDisplay.GetLatex())) `
+                ("latex=[" + $emptyDisplay.GetLatex() + "]")
+        }
+        Get-Process mathtype-rs -ErrorAction SilentlyContinue | Stop-Process -Force
+        $emptyDoc.Close(0)
+        $emptyDoc = $null
+
+        $emptyDoc = $word.Documents.Add()
+        $message = $addinObject.InsertNumberedRightEquation()
+        Test-It 'an empty right-numbered equation is inserted' `
+            ($emptyDoc.OMaths.Count -eq 1 -and $emptyDoc.Fields.Count -ge 1) `
+            ("OMaths=" + $emptyDoc.OMaths.Count + " Fields=" + $emptyDoc.Fields.Count)
+        $emptyDoc.Close(0)
+        $emptyDoc = $null
+
+        $emptyDoc = $word.Documents.Add()
+        $message = $addinObject.InsertNumberedLeftEquation()
+        Test-It 'an empty left-numbered equation is inserted' `
+            ($emptyDoc.OMaths.Count -eq 1 -and $emptyDoc.Fields.Count -ge 1) `
+            ("OMaths=" + $emptyDoc.OMaths.Count + " Fields=" + $emptyDoc.Fields.Count)
+        $emptyDoc.Close(0)
+        $emptyDoc = $null
+    } catch {
+        Test-It 'the no-selection insertion ran to completion' $false $_.Exception.Message
+    } finally {
+        Get-Process mathtype-rs -ErrorAction SilentlyContinue | Stop-Process -Force
+        if ($null -ne $emptyDoc) { try { $emptyDoc.Close(0) } catch { } }
+    }
 }
 catch {
     Write-Host ("the run stopped early: " + $_.Exception.Message)
     Test-It 'the test ran to completion' $false $_.Exception.Message
 }
 finally {
-    Write-Host '--- 12. clean up ---'
+    Write-Host '--- 13. clean up ---'
     # Every equation object opens its editor when it is inserted; the ones this run started
     # must not be left open behind the script.
     Get-Process mathtype-rs, mathtype-ole-server -ErrorAction SilentlyContinue | Stop-Process -Force
