@@ -109,7 +109,8 @@ bash ci/release/check-smoke-evidence.sh --arch <架构> \
 ## Authenticode 签名与 SmartScreen
 
 - 签名状态：`<未签名>` 或 `<证书主题、颁发者、指纹>`。
-- 未签名时记录打开安装包时的 SmartScreen 提示，以及选择“更多信息”和“仍要运行”的过程。2.0.0 的退出条件包含 Windows 产物签名（#134），未签名时本项记未完成，不记通过。
+- 未签名时记录打开安装包时的 SmartScreen 提示，以及选择“更多信息”和“仍要运行”的过程。签名不列入版本的退出条件（#134），未签名时只记录状态。
+- 用一行命令安装再装一次：`irm https://ouyangjiahong26.github.io/mathtype-rs/install-mathtype-rs.ps1.txt | iex`。记录运行安装包时是否出现 SmartScreen 提示。出现时按缺陷处理，并改掉站点上“可以避开”的说法。
 - 已签名时用 `Get-AuthenticodeSignature` 读回 `Status=Valid` 与签名者。
 - 用 `SHA256SUMS` 校验该架构下载的两个 Windows 产物，另一架构的两个文件由另一份检查单记录。
 

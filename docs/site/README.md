@@ -12,6 +12,7 @@
 | `assets/site.js` | 截图大图对话框、命令复制与小幅增强，关闭脚本后内容仍完整 |
 | `sitemap.xml` | 主页与教程两个绝对 URL |
 | `assets/images/` | 提交到仓库的派生图片，组装时原样复制 |
+| `install-mathtype-rs.ps1.txt` | 一行命令安装脚本，组装时从 `installer/windows/install-mathtype-rs.ps1` 复制并改名。GitHub Pages 对未知扩展名返回二进制类型，`irm` 只把纯文本解码成字符串，所以文件名带 `.txt`。脚本只含 ASCII，Windows PowerShell 5.1 按文件读取、`irm` 按文本读取，两条路径才得到同样内容 |
 
 ## 版式取值
 
@@ -94,4 +95,4 @@ small.save("editor-final-900.webp", quality=82, method=6)
 
 ## CI
 
-`.github/workflows/pages.yml` 在推送 `main` 后运行 `bash ci/pages/build.sh`，上传并部署 `public/`。`.github/workflows/ci.yml` 的 `test` 作业在测试后运行 `build.sh` 与 `check.sh`，站点检查是必需检查的一部分。
+`.github/workflows/pages.yml` 在推送 `main` 后运行 `bash ci/pages/build.sh`，上传并部署 `public/`。`.github/workflows/ci.yml` 的 `test` 作业在测试后运行 `build.sh` 与 `check.sh`，站点检查是必需检查的一部分。`check.sh` 要求 `install-mathtype-rs.ps1.txt` 存在且为不带 BOM 的纯 ASCII，安装脚本的 Windows 冒烟在两个打包作业里，见 `docs/testing.md`。
