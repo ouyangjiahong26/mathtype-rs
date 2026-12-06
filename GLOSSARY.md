@@ -52,7 +52,8 @@
 | 显式间距 (explicit space) | 作者插入的横向空格。宽度按 em 记，两个例外：零宽空格宽度为零，1 磅空格按全尺寸字号解析成一磅。MTEF 用 spacing 面的私有码位记宽度，U+EF01 为零宽，1 磅空格没有确认过的码位，与负数空格同一处理写出，读回成 thin | `mt_core::Space` |
 | 显示全部 (Show All) | 画布上把显式空格与对齐点画成标记的开关，空格用灰色、对齐点用红色，取手册工作区偏好的默认色。标记只在画布上出现，导出、保存与打印都不带 | `apps/mathtype/src/main.rs` 的 `display_marks`、`draw_show_all` |
 | 嵌套视图 (Show Nesting) | 画布上给每个槽位行画灰色凹陷背景的开关，用来确认光标落在哪一层嵌套。布局只报告行的几何，槽位里只有一个节点时没有行，不画背景。背景只在画布上出现，导出不带 | `apps/mathtype/src/main.rs` 的 `draw_nesting` |
-| 标尺 (ruler) | 画布顶部按磅、英寸、厘米、派卡标注刻度，零刻度在公式左缘，刻度随画布倍率缩放，内部一律以磅计 | `apps/mathtype/src/main.rs` 的 `RulerUnit`、`ruler_ticks` |
+| 画布滚动 (canvas scroll) | 画布查看高过或宽过画布的公式时移过的距离，以屏幕点计，纵向由滚轮驱动，横向由 Alt+滚轮驱动。偏移每帧夹在内容超出绘图区的范围内，内容放得下的方向上为零，不留越界空白。缩放后按新内容重新夹取，打开文件时归零。绘制、命中测试与光标共用减去偏移后的绘制原点。偏移只在画布上有效，导出、保存与打印都不带 | `apps/mathtype/src/main.rs` 的 `App::canvas_scroll`、`canvas_content`、`clamp_scroll` |
+| 标尺 (ruler) | 画布顶部按磅、英寸、厘米、派卡标注刻度，零刻度在公式左缘，刻度随画布倍率缩放，横向滚动时随公式一起平移，内部一律以磅计 | `apps/mathtype/src/main.rs` 的 `RulerUnit`、`ruler_ticks` |
 | 单位 (units) | 公式各层记长度用的单位并不统一。公式树的字号与微调用 1/32 磅的整数，布局结果以磅计，间距表以满尺寸的百分比计。MTEF 的尺寸字段带单位半字节（英寸、厘米、磅、派卡、百分比），界面标尺可选磅、英寸、厘米、派卡，样张版式可写厘米、磅、twips。跨层换算在各自的边界上做，不在公式树里混存 | `mt_core::Size`、`mt_core::Nudge`、`mt_layout::Box`、`mt_layout::Spacing`、`mt_mtef::Unit`、`mt_docx_layout::preset::Unit`、`apps/mathtype/src/main.rs` 的 `RulerUnit` |
 | 转换器 (translator) | 公式树与某外部格式之间的双向映射 | `mt-tex` / `mt-mathml` / `mt-omml` / `mt-mtef` |
 | 嵌入对象 (embedded object) | Word/WPS/LibreOffice 文档中以对象形式存的公式，带可重新编辑的数据流。Linux 宿主上落成 MathType 对象（`Equation.DSMT4`，数据为 OLE 复合文件），双击由加载项接管 | `mt-mtef` |

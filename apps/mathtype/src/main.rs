@@ -37,8 +37,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Sense,
-    Stroke, Vec2, ViewportCommand,
+    self, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Vec2,
+    ViewportCommand,
 };
 use i18n::{Text, t};
 use mt_core::{Class, Font, LineStyle, Loss, MathStyle, Side, Space, StyleRef, VerticalAlign};
@@ -1216,6 +1216,14 @@ struct App {
     zoom: f32,
     /// The level the custom zoom field edits before it is applied to the canvas.
     zoom_custom: f32,
+    /// How far the canvas is scrolled, in screen points: the equation's top-left corner sits this
+    /// far above and left of its resting place. It is kept to what the equation's overflow allows,
+    /// so it is zero wherever the equation fits the canvas.
+    canvas_scroll: Vec2,
+    /// True while the wheel's travel goes sideways. It is set from the modifiers a wheel notch
+    /// arrives with and kept for the frames egui spreads that notch over: Alt may be let go before
+    /// the last of them, and the rest of the notch belongs on the axis it started.
+    scroll_sideways: bool,
     /// Whether spaces and alignment points are marked on the canvas (View > Show All).
     show_all: bool,
     /// Whether every slot wears a recessed background (View > Show Nesting).
@@ -1811,6 +1819,8 @@ impl App {
             category: DEFAULT_CATEGORY,
             zoom: DEFAULT_ZOOM,
             zoom_custom: DEFAULT_ZOOM,
+            canvas_scroll: Vec2::ZERO,
+            scroll_sideways: false,
             show_all: false,
             show_nesting: false,
             show_ruler: true,
@@ -1958,6 +1968,9 @@ impl App {
         }
         self.path = Some(path.clone());
         self.dirty = false;
+        // A scroll offset is a place in the equation that was open, not a view setting like the
+        // zoom, so the file that replaces it starts from its top-left corner.
+        self.canvas_scroll = Vec2::ZERO;
         self.recent.record(&path);
         if !self.object_lost.is_empty() {
             self.report(t!(
@@ -5475,18 +5488,52 @@ impl App {
             // The ruler takes the top edge of the canvas; the equation is drawn in what is
             // left, so the two never sit on top of one another.
             let plot = canvas_plot(rect, self.show_ruler);
+            let (boxes, anchors) = self.geometry();
+            // The wheel is read ahead of the clamp and the origin, so the frame that receives a
+            // notch is the frame that draws the equation moved by it.
+            if response.hovered() {
+                let (delta, notch) = ui.input(|input| {
+                    let notch = input.events.iter().rev().find_map(|event| match event {
+                        egui::Event::MouseWheel { modifiers, .. } => Some(modifiers.alt),
+                        _ => None,
+                    });
+                    (input.smooth_scroll_delta(), notch)
+                });
+                // A wheel has no axis of its own: with Alt held its travel goes sideways. The
+                // notch's own modifiers name the axis, not the ones held as its delta comes out.
+                if let Some(alt) = notch {
+                    self.scroll_sideways = alt;
+                }
+                let travel = if self.scroll_sideways {
+                    egui::vec2(delta.x + delta.y, 0.0)
+                } else {
+                    delta
+                };
+                self.canvas_scroll -= travel;
+            }
+            self.canvas_scroll =
+                clamp_scroll(self.canvas_scroll, canvas_content(&boxes), plot.size());
             if self.show_ruler {
-                draw_ruler(&painter, rect, ui.visuals(), self.ruler_unit, self.zoom);
+                draw_ruler(
+                    &painter,
+                    rect,
+                    ui.visuals(),
+                    self.ruler_unit,
+                    self.zoom,
+                    self.canvas_scroll.x,
+                );
             }
             let color = self.ink;
-            let (boxes, anchors) = self.geometry();
-            let origin = canvas_origin(plot, boxes.height() as f32);
+            // Everything that belongs to the equation is clipped to the plot, so a scrolled
+            // equation passes under the ruler instead of over it.
+            let sheet = ui.painter_at(plot);
+            let origin = canvas_origin(plot, boxes.height() as f32) - self.canvas_scroll;
             if self.show_nesting {
-                draw_nesting(&painter, &anchors, origin);
+                draw_nesting(&sheet, &anchors, origin);
             }
-            self.draw_selection(&painter, origin, &anchors, ui.visuals().selection.bg_fill);
+            self.draw_selection(&sheet, origin, &anchors, ui.visuals().selection.bg_fill);
             draw_boxes(
-                &painter,
+                &sheet,
                 &boxes,
                 origin,
                 &self.metrics,
@@ -5499,7 +5546,7 @@ impl App {
             );
             if self.show_all {
                 draw_show_all(
-                    &painter,
+                    &sheet,
                     self.editor.math(),
                     &anchors,
                     origin,
@@ -5508,7 +5555,7 @@ impl App {
                     workspace_color(self.settings.workspace.alignment),
                 );
             }
-            self.draw_caret(&painter, origin, &anchors, color);
+            self.draw_caret(&sheet, origin, &anchors, color);
 
             let phase = if response.drag_started() {
                 Some(PointerPhase::Press)
@@ -5720,11 +5767,33 @@ const CANVAS_MARGIN: f32 = 12.0;
 /// middle. `ascent` is the laid-out height above the baseline, which puts the equation's
 /// top edge (not its baseline) at the margin: a tall formula keeps its top in place rather
 /// than pushing the baseline down. The preset's `alignment` is only shown in the side
-/// panel's summary (no export reads it today) and plays no part here.
+/// panel's summary (no export reads it today) and plays no part here. This is the resting
+/// place of an unscrolled equation; the canvas subtracts its scroll offset from it.
 fn canvas_origin(plot: Rect, ascent: f32) -> Pos2 {
     Pos2::new(
         plot.left() + CANVAS_MARGIN,
         plot.top() + CANVAS_MARGIN + ascent,
+    )
+}
+
+/// The room the laid-out equation takes on the canvas, in screen points at the current zoom:
+/// its box with the canvas margin on every side.
+fn canvas_content(boxes: &LayoutBox) -> Vec2 {
+    Vec2::new(
+        boxes.width() as f32 + 2.0 * CANVAS_MARGIN,
+        (boxes.height() + boxes.depth()) as f32 + 2.0 * CANVAS_MARGIN,
+    )
+}
+
+/// `scroll` kept to what an equation of `content` size can travel inside a viewport of
+/// `viewport` size. Each axis is on its own: where the equation fits, there is nothing to
+/// travel, and the equation stays where it rests.
+fn clamp_scroll(scroll: Vec2, content: Vec2, viewport: Vec2) -> Vec2 {
+    let keep =
+        |offset: f32, content: f32, viewport: f32| offset.clamp(0.0, (content - viewport).max(0.0));
+    Vec2::new(
+        keep(scroll.x, content.x, viewport.x),
+        keep(scroll.y, content.y, viewport.y),
     )
 }
 /// The zoom levels the View menu jumps to, in percent of the printed size (manual 8.3.4), with the
@@ -5817,17 +5886,21 @@ fn canvas_plot(rect: Rect, show_ruler: bool) -> Rect {
     Rect::from_min_max(Pos2::new(rect.left(), top), rect.max)
 }
 
-/// Graduations across a ruler `width` screen points wide, in `unit`, at canvas `zoom`.
+/// Graduations from `from` to `to` screen points past the ruler's zero, in `unit`, at canvas
+/// `zoom`.
 ///
 /// The canvas draws at `zoom` times the layout size, so a tick marking ten points of the equation
 /// sits ten times the zoom apart on screen. The labels count layout points, not screen ones.
-fn ruler_ticks(unit: RulerUnit, zoom: f32, width: f32) -> Vec<RulerTick> {
+/// The range starts at the zero even when asked to start before it: the ruler begins where the
+/// equation does.
+fn ruler_ticks(unit: RulerUnit, zoom: f32, from: f32, to: f32) -> Vec<RulerTick> {
     let (minor, major) = unit.steps();
     let zoom = zoom.max(f32::EPSILON);
     let step = minor * zoom;
-    let count = (width / step).floor().max(0.0) as usize;
+    let first = (from.max(0.0) / step).ceil() as usize;
+    let last = (to / step).floor().max(0.0) as usize;
     let labelled_every = ((major / minor).round() as usize).max(1);
-    (0..=count)
+    (first..=last)
         .map(|index| RulerTick {
             x: index as f32 * step,
             // The label counts whole major steps, so a centimetre reads 1 rather than 0.9999999.
@@ -5847,12 +5920,16 @@ fn ink_rgba(color: Color32) -> [u8; 4] {
 }
 
 /// Draw the horizontal ruler along the top of the canvas, marked in `unit` and following `zoom`.
+///
+/// The ruler travels `scroll_x` points with the equation, the distance the canvas is scrolled
+/// sideways, so a tick keeps naming the same place in the formula.
 fn draw_ruler(
     painter: &egui::Painter,
     rect: Rect,
     visuals: &egui::Visuals,
     unit: RulerUnit,
     zoom: f32,
+    scroll_x: f32,
 ) {
     let band = Rect::from_min_size(rect.min, egui::vec2(rect.width(), RULER_HEIGHT));
     painter.rect_filled(band, 0.0, visuals.faint_bg_color);
@@ -5860,8 +5937,12 @@ fn draw_ruler(
     let stroke = Stroke::new(1.0, ink);
     // The ruler's zero sits where the equation starts (CANVAS_MARGIN), so a tick reads as
     // the distance from the formula's left edge.
-    let origin_x = rect.left() + CANVAS_MARGIN;
-    for tick in ruler_ticks(unit, zoom, rect.width() - CANVAS_MARGIN - 4.0) {
+    let origin_x = rect.left() + CANVAS_MARGIN - scroll_x;
+    // Where the canvas's left edge falls on the ruler: the zero rests CANVAS_MARGIN inside the
+    // unscrolled canvas and the scroll carries it left from there.
+    let visible_from = scroll_x - CANVAS_MARGIN;
+    let visible_to = visible_from + rect.width() - 4.0;
+    for tick in ruler_ticks(unit, zoom, visible_from, visible_to) {
         let x = origin_x + tick.x;
         let length = if tick.label.is_some() { 8.0 } else { 4.0 };
         painter.line_segment(
@@ -5872,13 +5953,13 @@ fn draw_ruler(
             stroke,
         );
         if let Some(label) = tick.label {
-            painter.text(
-                Pos2::new(x + 2.0, band.top() + 1.0),
-                Align2::LEFT_TOP,
-                label,
-                FontId::new(9.0, FontFamily::Proportional),
-                ink,
-            );
+            let pos = Pos2::new(x + 2.0, band.top() + 1.0);
+            let font = FontId::new(9.0, FontFamily::Proportional);
+            let galley = painter.layout_no_wrap(label, font, ink);
+            // A label cut off by the canvas's edge reads as a shorter number, so it is left out.
+            if pos.x + galley.size().x <= rect.right() {
+                painter.galley(pos, galley, ink);
+            }
         }
     }
 }
@@ -9617,7 +9698,7 @@ mod tests {
 
     #[test]
     fn ruler_ticks_step_in_points_and_label_every_fifth() {
-        let ticks = ruler_ticks(RulerUnit::Point, 1.0, 100.0);
+        let ticks = ruler_ticks(RulerUnit::Point, 1.0, 0.0, 100.0);
         assert_eq!(ticks.len(), 11);
         assert_eq!(
             ticks[0],
@@ -9647,8 +9728,12 @@ mod tests {
                 label: Some("100".to_owned())
             }
         );
-        assert_eq!(ruler_ticks(RulerUnit::Point, 1.0, 0.0).len(), 1);
-        assert_eq!(ruler_ticks(RulerUnit::Point, 1.0, -4.0).len(), 1);
+        assert_eq!(ruler_ticks(RulerUnit::Point, 1.0, 0.0, 0.0).len(), 1);
+        assert_eq!(ruler_ticks(RulerUnit::Point, 1.0, -4.0, 6.0).len(), 1);
+        // A range past the zero starts at its first whole step, wherever the canvas has scrolled.
+        let past = ruler_ticks(RulerUnit::Point, 1.0, 23.0, 99.0);
+        assert_eq!(past.first().map(|tick| tick.x), Some(30.0));
+        assert_eq!(past.last().map(|tick| tick.x), Some(90.0));
     }
 
     #[test]
@@ -10233,6 +10318,8 @@ mod test_support {
             category: DEFAULT_CATEGORY,
             zoom: DEFAULT_ZOOM,
             zoom_custom: DEFAULT_ZOOM,
+            canvas_scroll: Vec2::ZERO,
+            scroll_sideways: false,
             show_all: false,
             show_nesting: false,
             show_ruler: true,
@@ -10409,7 +10496,7 @@ mod test_support {
 #[cfg(test)]
 mod toolbar_tests {
     use super::test_support::{
-        headless_app, headless_context, label_center, rect_with_fill, widget_rect,
+        headless_app, headless_context, label_center, rect_with_fill, refused, widget_rect,
     };
     use super::*;
 
@@ -11124,8 +11211,20 @@ mod toolbar_tests {
         app: &mut App,
         events: Vec<egui::Event>,
     ) -> (Vec<egui::epaint::ClippedShape>, Rect) {
+        window_frame_at(ctx, app, events, None)
+    }
+
+    /// [`window_frame`] at the wall-clock `time`, which a double click is recognised by. `None`
+    /// leaves the time for egui to predict from the frames so far.
+    fn window_frame_at(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+        time: Option<f64>,
+    ) -> (Vec<egui::epaint::ClippedShape>, Rect) {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            time,
             events,
             ..Default::default()
         };
@@ -12622,52 +12721,839 @@ mod toolbar_tests {
             origin.y + root.origin.1 as f32,
         );
 
-        // Two clicks at the same place, close in time, make a double click.
-        fn frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>, time: f64) {
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
-                time: Some(time),
-                events,
-                ..Default::default()
-            };
-            let output = ctx.run_ui(input, |ui| {
-                egui::Panel::top("toolbar").show(ui, |ui| app.draw_toolbar(ui));
-                egui::CentralPanel::default().show(ui, |ui| app.draw_canvas(ui));
-            });
-            output.drop_without_applying_deltas();
-        }
-
-        let press = || {
-            vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: Default::default(),
-                },
-            ]
-        };
-        let release = || {
-            vec![egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: Default::default(),
-            }]
-        };
-        frame(&ctx, &mut app, press(), 0.0);
-        frame(&ctx, &mut app, release(), 0.05);
-        frame(&ctx, &mut app, press(), 0.1);
-        frame(&ctx, &mut app, release(), 0.15);
+        double_click(&ctx, &mut app, pos);
         assert_eq!(
             app.editor.selection(),
             Some((0, 2)),
             "the double click selects the whole slot"
         );
     }
-}
 
+    /// A wheel notch of `delta` screen points, arriving while `modifiers` are held.
+    fn wheel(delta: egui::Vec2, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            phase: egui::TouchPhase::Move,
+            modifiers,
+        }
+    }
+
+    /// Run one canvas frame with the pointer resting on `canvas` and `notches` wheel notches of
+    /// `delta` arriving while `modifiers` are held. Answers the shapes it painted.
+    fn wheel_over(
+        ctx: &egui::Context,
+        app: &mut App,
+        canvas: Rect,
+        delta: egui::Vec2,
+        modifiers: egui::Modifiers,
+        notches: usize,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let mut events = vec![
+            egui::Event::ModifiersChanged(modifiers),
+            egui::Event::PointerMoved(canvas.center()),
+        ];
+        events.extend(std::iter::repeat_n(wheel(delta, modifiers), notches));
+        window_frame(ctx, app, events).0
+    }
+
+    /// Turn `notches` notches of the wheel down over `canvas`, five points each. With `alt` the
+    /// travel goes sideways. Answers the shapes the frame painted.
+    fn wheel_down(
+        ctx: &egui::Context,
+        app: &mut App,
+        canvas: Rect,
+        alt: bool,
+        notches: usize,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let modifiers = if alt {
+            egui::Modifiers::ALT
+        } else {
+            egui::Modifiers::NONE
+        };
+        wheel_over(ctx, app, canvas, egui::vec2(0.0, -5.0), modifiers, notches)
+    }
+
+    /// The primary button pressed or released at `pos`.
+    fn button(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }
+    }
+
+    /// Two clicks at `pos`, close enough in time for egui to read as one double click.
+    fn double_click(ctx: &egui::Context, app: &mut App, pos: Pos2) {
+        // The clock starts well past any earlier frame, whose time egui predicted, so that it
+        // never runs backwards.
+        for (time, pressed) in [
+            (100.0, true),
+            (100.05, false),
+            (100.1, true),
+            (100.15, false),
+        ] {
+            let mut events = Vec::new();
+            if pressed {
+                events.push(egui::Event::PointerMoved(pos));
+            }
+            events.push(button(pos, pressed));
+            window_frame_at(ctx, app, events, Some(time));
+        }
+    }
+
+    /// The glyphs of a scrolled [`tall_equation`] that lie whole inside `plot`, top row first.
+    /// That equation has one glyph to a row.
+    fn visible_rows(shapes: &[egui::epaint::ClippedShape], plot: Rect) -> Vec<Rect> {
+        let mut rows: Vec<Rect> = glyph_images(shapes, plot)
+            .into_iter()
+            .map(|(rect, _)| rect)
+            .filter(|rect| plot.contains_rect(*rect))
+            .collect();
+        rows.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        rows
+    }
+
+    /// The cell of a scrolled [`tall_equation`] drawn with its baseline just under `glyph`. The
+    /// anchors say where each cell sits from `origin`, the corner the equation was drawn at.
+    fn cell_under(glyph: Rect, anchors: &[RowAnchor], origin: Pos2, cells: usize) -> mt_core::Path {
+        (0..cells)
+            .map(|cell| mt_core::Path::root().child(0).child(cell))
+            .find(|path| {
+                anchors.iter().any(|anchor| {
+                    anchor.path == *path
+                        && ((origin.y + anchor.origin.1 as f32) - glyph.bottom()).abs() < 4.0
+                })
+            })
+            .unwrap_or_else(|| panic!("no cell is drawn with its baseline under {glyph:?}"))
+    }
+
+    /// A matrix of `rows` single-variable rows. Sixty of them stand more than twice the test
+    /// canvas's height.
+    fn tall_equation(rows: usize) -> mt_core::Math {
+        mt_tex::parse(&tall_latex(rows)).expect("parses")
+    }
+
+    /// The LaTeX of [`tall_equation`].
+    fn tall_latex(rows: usize) -> String {
+        let rows = std::iter::repeat_n("x".to_owned(), rows)
+            .collect::<Vec<_>>()
+            .join(" \\\\ ");
+        format!("\\begin{{matrix}} {rows} \\end{{matrix}}")
+    }
+
+    /// A sum of `terms` variables. Ninety of them run past the test canvas's width.
+    fn wide_equation(terms: usize) -> mt_core::Math {
+        let mut latex = "+x".repeat(terms);
+        latex.remove(0);
+        mt_tex::parse(&latex).expect("parses")
+    }
+
+    /// Sixty rows that each trail forty double quads past the canvas's width: taller and wider
+    /// than the canvas, with a glyph and spaces to a row.
+    fn big_equation() -> mt_core::Math {
+        let row = format!("x{}", "\\qquad".repeat(40));
+        let rows = std::iter::repeat_n(row, 60)
+            .collect::<Vec<_>>()
+            .join(" \\\\ ");
+        mt_tex::parse(&format!("\\begin{{matrix}} {rows} \\end{{matrix}}")).expect("parses")
+    }
+
+    /// Every numbered label in the ruler band along the top of `canvas`: the layout points it
+    /// names and the rect it was painted in.
+    fn ruler_labels(shapes: &[egui::epaint::ClippedShape], canvas: Rect) -> Vec<(f32, Rect)> {
+        let bottom = canvas.top() + RULER_HEIGHT;
+        text_rects(shapes, |text| text.parse::<f32>().is_ok())
+            .into_iter()
+            .map(|(text, rect)| (text.parse::<f32>().expect("a number"), rect))
+            .filter(|(_, rect)| (canvas.top()..bottom).contains(&rect.top()))
+            .collect()
+    }
+
+    /// Every glyph image the frame painted inside `canvas`, each with the top of the clip rect
+    /// around it. The canvas draws formula glyphs as textured meshes, not as text.
+    fn glyph_images(shapes: &[egui::epaint::ClippedShape], canvas: Rect) -> Vec<(Rect, f32)> {
+        fn collect(
+            shape: &egui::epaint::Shape,
+            clip_top: f32,
+            canvas: Rect,
+            out: &mut Vec<(Rect, f32)>,
+        ) {
+            match shape {
+                egui::epaint::Shape::Mesh(mesh) => {
+                    let rect = mesh.calc_bounds();
+                    if canvas.intersects(rect) {
+                        out.push((rect, clip_top));
+                    }
+                }
+                egui::epaint::Shape::Vec(shapes) => shapes
+                    .iter()
+                    .for_each(|shape| collect(shape, clip_top, canvas, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in shapes {
+            collect(&clipped.shape, clipped.clip_rect.top(), canvas, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn canvas_content_adds_the_margin_on_every_side() {
+        let sheet = LayoutBox::hbox(Vec::new(), 100.0, 30.0, 10.0);
+        assert_eq!(
+            canvas_content(&sheet),
+            egui::vec2(124.0, 64.0),
+            "宽 100 加两侧边距 24 得 124，高 30 加深 10 加边距 24 得 64"
+        );
+        let empty = LayoutBox::hbox(Vec::new(), 0.0, 0.0, 0.0);
+        assert_eq!(
+            canvas_content(&empty),
+            egui::vec2(24.0, 24.0),
+            "空盒子也占一圈边距"
+        );
+    }
+
+    #[test]
+    fn clamp_scroll_keeps_each_axis_to_what_the_content_overflows() {
+        let content = egui::vec2(300.0, 100.0);
+        let viewport = egui::vec2(120.0, 30.0);
+        // Part way along: the offset is kept as it is.
+        assert_eq!(
+            clamp_scroll(egui::vec2(40.0, 20.0), content, viewport),
+            egui::vec2(40.0, 20.0),
+            "没到头的偏移原样保留"
+        );
+        // Past the end: each axis stops where the content's far edge meets the viewport's.
+        assert_eq!(
+            clamp_scroll(egui::vec2(1000.0, 90.0), content, viewport),
+            egui::vec2(180.0, 70.0),
+            "两个方向各自停在内容边缘"
+        );
+        // Before the start: no blank sheet above or left of the equation.
+        assert_eq!(
+            clamp_scroll(egui::vec2(-4.0, -30.0), content, viewport),
+            egui::vec2(0.0, 0.0),
+            "起点之前不留空白"
+        );
+        // A viewport the content fits on one axis only: that axis has nothing to travel.
+        assert_eq!(
+            clamp_scroll(egui::vec2(50.0, 50.0), content, egui::vec2(300.0, 30.0)),
+            egui::vec2(0.0, 50.0),
+            "放得下的方向上为零，另一个方向照旧"
+        );
+    }
+
+    #[test]
+    fn the_wheel_scrolls_a_tall_equation_down_and_stops_at_its_bottom() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(tall_equation(60));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let plot = canvas_plot(canvas, app.show_ruler);
+        let (boxes, _) = app.geometry();
+        let content = canvas_content(&boxes).y;
+        assert!(
+            content > 2.0 * plot.height(),
+            "公式高 {content}，应超过绘图区两倍 {}",
+            plot.height()
+        );
+        let travel = content - plot.height();
+
+        // Eight notches take the sheet forty points down, four back up bring it twenty home.
+        wheel_down(&ctx, &mut app, canvas, false, 8);
+        assert_eq!(app.canvas_scroll.y, 40.0, "向下滚八格，每格五点");
+        wheel_over(
+            &ctx,
+            &mut app,
+            canvas,
+            egui::vec2(0.0, 5.0),
+            Default::default(),
+            4,
+        );
+        assert_eq!(app.canvas_scroll.y, 20.0, "向上滚四格回到二十点处");
+
+        wheel_down(&ctx, &mut app, canvas, false, 2000);
+        assert!(
+            (app.canvas_scroll.y - travel).abs() < 1e-3,
+            "滚到底后偏移 {} 应停在 {travel}",
+            app.canvas_scroll.y
+        );
+        assert_eq!(app.canvas_scroll.x, 0.0, "纵向滚动不带动横向偏移");
+    }
+
+    #[test]
+    fn the_wheel_does_not_scroll_past_the_top_of_a_tall_equation() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(tall_equation(60));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        wheel_over(
+            &ctx,
+            &mut app,
+            canvas,
+            egui::vec2(0.0, 5.0),
+            Default::default(),
+            8,
+        );
+        assert_eq!(
+            app.canvas_scroll,
+            egui::Vec2::ZERO,
+            "公式顶边已在画布顶上，向上滚不留空白"
+        );
+    }
+
+    #[test]
+    fn the_wheel_leaves_an_equation_that_fits_alone() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(mt_tex::parse("ab+cd").expect("parses"));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let (boxes, _) = app.geometry();
+        let content = canvas_content(&boxes);
+        let plot = canvas_plot(canvas, app.show_ruler);
+        assert!(
+            content.x < plot.width() && content.y < plot.height(),
+            "公式 {content:?} 应在两个方向上都放得进绘图区 {:?}",
+            plot.size()
+        );
+
+        for (delta, modifiers) in [
+            (egui::vec2(0.0, -5.0), egui::Modifiers::NONE),
+            (egui::vec2(0.0, 5.0), egui::Modifiers::NONE),
+            (egui::vec2(0.0, -5.0), egui::Modifiers::ALT),
+        ] {
+            wheel_over(&ctx, &mut app, canvas, delta, modifiers, 8);
+            assert_eq!(
+                app.canvas_scroll,
+                egui::Vec2::ZERO,
+                "内容放得下时 {delta:?} 与 {modifiers:?} 不改变偏移"
+            );
+        }
+    }
+
+    #[test]
+    fn alt_wheel_scrolls_a_wide_equation_to_its_right_edge() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(wide_equation(90));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let plot = canvas_plot(canvas, app.show_ruler);
+        let (boxes, _) = app.geometry();
+        let content = canvas_content(&boxes).x;
+        assert!(
+            content > plot.width(),
+            "公式宽 {content} 应超过绘图区 {}",
+            plot.width()
+        );
+        let travel = content - plot.width();
+
+        // The equation is not tall, so the plain wheel has nowhere to take it.
+        wheel_down(&ctx, &mut app, canvas, false, 8);
+        assert_eq!(
+            app.canvas_scroll,
+            egui::Vec2::ZERO,
+            "公式不高，普通滚轮不滚动"
+        );
+
+        wheel_down(&ctx, &mut app, canvas, true, 6);
+        assert_eq!(
+            app.canvas_scroll.x, 30.0,
+            "Alt+滚轮向下六格，横向偏移三十点"
+        );
+        assert_eq!(app.canvas_scroll.y, 0.0, "Alt+滚轮把滚轮整个转到横向");
+        wheel_over(
+            &ctx,
+            &mut app,
+            canvas,
+            egui::vec2(0.0, 5.0),
+            egui::Modifiers::ALT,
+            2,
+        );
+        assert_eq!(
+            app.canvas_scroll.x, 20.0,
+            "Alt+滚轮向上两格，回到左侧二十点处"
+        );
+
+        wheel_down(&ctx, &mut app, canvas, true, 2000);
+        assert!(
+            (app.canvas_scroll.x - travel).abs() < 1e-3,
+            "滚到右缘后偏移 {} 应停在 {travel}",
+            app.canvas_scroll.x
+        );
+    }
+
+    #[test]
+    fn a_notch_keeps_going_sideways_after_alt_is_let_go() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(big_equation());
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        // One notch of a notched wheel, taken sideways because Alt is held as it arrives.
+        // egui lets a notch like this out over several frames.
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::ModifiersChanged(egui::Modifiers::ALT),
+                egui::Event::PointerMoved(canvas.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, -1.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::ALT,
+                },
+            ],
+        );
+        let partway = app.canvas_scroll.x;
+        assert!(
+            partway > 0.0,
+            "Alt+滚轮的一格先滚出一部分：{:?}",
+            app.canvas_scroll
+        );
+
+        // Alt is let go while most of the notch is still to come out.
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)],
+        );
+        for _ in 0..30 {
+            window_frame(&ctx, &mut app, Vec::new());
+        }
+        assert!(
+            app.canvas_scroll.x > partway,
+            "其余增量在后面的帧里继续到达：{:?}",
+            app.canvas_scroll
+        );
+        assert_eq!(
+            app.canvas_scroll.y, 0.0,
+            "松开 Alt 后这一格的余下增量仍走横向"
+        );
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_canvas_only_while_the_pointer_rests_on_it() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(tall_equation(60));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let toolbar = Pos2::new(canvas.left() + 4.0, 4.0);
+        let mut events = vec![egui::Event::PointerMoved(toolbar)];
+        events.extend(std::iter::repeat_n(
+            wheel(egui::vec2(0.0, -5.0), Default::default()),
+            8,
+        ));
+        window_frame(&ctx, &mut app, events);
+        assert_eq!(
+            app.canvas_scroll,
+            egui::Vec2::ZERO,
+            "指针在工具栏上时画布不滚动"
+        );
+    }
+
+    #[test]
+    fn the_ruler_travels_with_a_sideways_scrolled_equation() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(wide_equation(90));
+        let (plain, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        // The ruler counts layout points from the formula's left edge, the zoom's screen points
+        // to one. A label sits two points right of its tick.
+        let left = canvas.left() + CANVAS_MARGIN;
+        let zoom = app.zoom;
+        let plain_labels = ruler_labels(&plain, canvas);
+        assert!(plain_labels.len() > 3, "标尺标出刻度：{plain_labels:?}");
+        for (value, rect) in &plain_labels {
+            assert!(
+                (rect.left() - (left + value * zoom + 2.0)).abs() < 0.5,
+                "未滚动时标签 {value} 应在公式左缘起 {value} 点处，实际 {}",
+                rect.left()
+            );
+        }
+
+        let scrolled = wheel_down(&ctx, &mut app, canvas, true, 3);
+        let scroll = app.canvas_scroll.x;
+        assert_eq!(scroll, 15.0, "Alt+滚轮向下三格，滚过 15 点");
+        let scrolled_labels = ruler_labels(&scrolled, canvas);
+        assert!(!scrolled_labels.is_empty(), "滚动后标尺仍有刻度");
+        for (value, rect) in &scrolled_labels {
+            assert!(
+                (rect.left() - (left + value * zoom - scroll + 2.0)).abs() < 0.5,
+                "滚动 {scroll} 点后标签 {value} 仍应指向公式左缘起 {value} 点处，实际 {}",
+                rect.left()
+            );
+        }
+    }
+
+    #[test]
+    fn the_ruler_leaves_out_a_label_that_would_run_off_the_canvas() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(wide_equation(90));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        // Scroll until the label naming 500 layout points starts about ten points short of the
+        // canvas's right edge, in whole notches.
+        let wanted = canvas.left() + CANVAS_MARGIN + 500.0 * app.zoom - (canvas.right() - 10.0);
+        let notches = (wanted / 5.0).round() as usize;
+        let scrolled = wheel_down(&ctx, &mut app, canvas, true, notches);
+        assert_eq!(app.canvas_scroll.x, 5.0 * notches as f32, "滚到预定位置");
+        let labels = ruler_labels(&scrolled, canvas);
+        // What is left of the canvas is narrower than a label, so the rule, not a glyph's width,
+        // decides that this one does not fit.
+        let start = canvas.left() + CANVAS_MARGIN + 500.0 * app.zoom - app.canvas_scroll.x + 2.0;
+        let room = canvas.right() - start;
+        assert!(
+            room > 0.0 && room < 15.0,
+            "标签 500 的文字应在画布右缘前约 10 点处开始，实际余 {room} 点"
+        );
+        let neighbour = labels
+            .iter()
+            .find(|(value, _)| *value == 450.0)
+            .expect("450 处的标签完整画出");
+        assert!(
+            neighbour.1.width() > room,
+            "标签比余下的 {room} 点宽，放不下：{}",
+            neighbour.1.width()
+        );
+        assert!(
+            labels
+                .iter()
+                .all(|(_, rect)| rect.right() <= canvas.right()),
+            "标签不出画布右缘 {}：{labels:?}",
+            canvas.right()
+        );
+        assert!(
+            !labels.iter().any(|(value, _)| *value == 500.0),
+            "放不下的 500 不画，免得截成更短的数：{labels:?}"
+        );
+    }
+
+    #[test]
+    fn an_opened_equation_starts_from_its_top_left_corner() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(tall_equation(60));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        wheel_down(&ctx, &mut app, canvas, false, 2000);
+        assert!(app.canvas_scroll.y > 0.0, "先滚到底");
+
+        let path = std::env::temp_dir().join(format!(
+            "mathtype-rs-open-scroll-{}.tex",
+            std::process::id()
+        ));
+        std::fs::write(&path, tall_latex(60)).expect("write the equation");
+        app.open(path.clone());
+        assert!(!refused(&app), "打开成功：{:?}", app.message);
+        std::fs::remove_file(&path).ok();
+        assert_eq!(app.canvas_scroll, Vec2::ZERO, "打开的公式从左上角看起");
+
+        // The equation is still tall enough to scroll, so the zero is where opening put it,
+        // not where a shorter equation would have forced it.
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let (boxes, _) = app.geometry();
+        assert!(
+            canvas_content(&boxes).y > canvas_plot(canvas, app.show_ruler).height(),
+            "打开的公式仍然高过绘图区"
+        );
+        assert_eq!(app.canvas_scroll, Vec2::ZERO, "下一帧仍停在左上角");
+    }
+
+    #[test]
+    fn zooming_out_keeps_the_scroll_inside_the_smaller_equation() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(tall_equation(60));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let plot = canvas_plot(canvas, app.show_ruler);
+        let (boxes, _) = app.geometry();
+        let travel = canvas_content(&boxes).y - plot.height();
+        wheel_down(&ctx, &mut app, canvas, false, 2000);
+        assert!((app.canvas_scroll.y - travel).abs() < 1e-3, "先滚到底");
+
+        app.set_zoom(0.25);
+        window_frame(&ctx, &mut app, Vec::new());
+        let (boxes, _) = app.geometry();
+        let remaining = (canvas_content(&boxes).y - plot.height()).max(0.0);
+        assert!(
+            remaining < travel,
+            "缩小后可滚距离 {remaining} 应小于原来的 {travel}"
+        );
+        assert!(
+            (app.canvas_scroll.y - remaining).abs() < 1e-3,
+            "缩放后偏移 {} 应按新内容夹到 {remaining}",
+            app.canvas_scroll.y
+        );
+    }
+
+    #[test]
+    fn a_click_after_scrolling_lands_the_caret_on_the_glyph_under_the_pointer() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(tall_equation(60));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let plot = canvas_plot(canvas, app.show_ruler);
+        let shapes = wheel_down(&ctx, &mut app, canvas, false, 2000);
+        assert!(app.canvas_scroll.y > 0.0, "公式已滚离原位");
+
+        let ink = glyph_images(&shapes, canvas)
+            .into_iter()
+            .map(|(rect, _)| rect)
+            .find(|rect| plot.contains(rect.center()))
+            .expect("绘图区里画着公式的字形");
+        for pressed in [true, false] {
+            window_frame(
+                &ctx,
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(ink.center()),
+                    egui::Event::PointerButton {
+                        pos: ink.center(),
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        let (boxes, anchors) = app.geometry();
+        let origin = canvas_origin(plot, boxes.height() as f32) - app.canvas_scroll;
+        let row = anchors
+            .iter()
+            .find(|anchor| anchor.path == app.editor.cursor().path)
+            .expect("光标落在排版过的行上");
+        let baseline = origin.y + row.origin.1 as f32;
+        assert!(
+            (baseline - ink.bottom()).abs() < 4.0,
+            "光标所在行的基线 {baseline} 应落在点中的字形 {} 下面",
+            ink.bottom()
+        );
+    }
+
+    #[test]
+    fn scrolled_ink_is_clipped_to_the_area_under_the_ruler() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(tall_equation(60));
+        let (plain, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let plot = canvas_plot(canvas, app.show_ruler);
+        // Carry the top row half under the ruler: scroll by the margin it starts at and half its
+        // height, in whole notches.
+        let first = glyph_images(&plain, canvas)
+            .into_iter()
+            .map(|(rect, _)| rect)
+            .min_by(|a, b| a.top().total_cmp(&b.top()))
+            .expect("画布上画着公式的字形");
+        let under = first.top() - plot.top() + first.height() / 2.0;
+        let shapes = wheel_down(
+            &ctx,
+            &mut app,
+            canvas,
+            false,
+            (under / 5.0).round() as usize,
+        );
+        let glyphs = glyph_images(&shapes, canvas);
+        assert!(
+            glyphs
+                .iter()
+                .any(|(rect, _)| rect.top() < plot.top() && rect.bottom() > plot.top()),
+            "顶上一行有一半滚到标尺下面：{glyphs:?}"
+        );
+        assert!(
+            glyphs.iter().all(|(_, top)| *top >= plot.top() - 1e-3),
+            "滚动后字形的裁剪上沿 {glyphs:?} 不应高过绘图区顶边 {}",
+            plot.top()
+        );
+    }
+
+    #[test]
+    fn a_drag_after_scrolling_selects_from_the_row_pressed_to_the_row_reached() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(tall_equation(60));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let plot = canvas_plot(canvas, app.show_ruler);
+        let shapes = wheel_down(&ctx, &mut app, canvas, false, 20);
+        assert!(app.canvas_scroll.y > 0.0, "公式已滚离原位");
+        let rows = visible_rows(&shapes, plot);
+        assert!(rows.len() > 4, "绘图区里应有五行以上完整可见：{rows:?}");
+        let (pressed, reached) = (rows[1], rows[4]);
+        // Press just inside the glyph's left edge, where the caret ahead of the glyph is the
+        // nearest one.
+        let press = Pos2::new(pressed.left() + 1.0, pressed.center().y);
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(press), button(press, true)],
+        );
+        // egui calls it a drag once the pointer is more than six points from the press, so eight
+        // points down starts it while the nearest caret is still in the pressed row: the press
+        // lands there, not where the pointer arrives later.
+        let held = Pos2::new(press.x, press.y + 8.0);
+        window_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(held)]);
+        assert_eq!(app.editor.selection(), None, "按下只放下光标");
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(reached.center())],
+        );
+        let (boxes, anchors) = app.geometry();
+        let origin = canvas_origin(plot, boxes.height() as f32) - app.canvas_scroll;
+        let pressed_cell = cell_under(pressed, &anchors, origin, 60);
+        let reached_cell = cell_under(reached, &anchors, origin, 60);
+        assert_ne!(pressed_cell, reached_cell, "按下与到达隔着几行");
+        assert_eq!(
+            app.editor.cursor().path,
+            reached_cell,
+            "光标跟到指针到达的行"
+        );
+        assert_eq!(
+            app.editor.selection_target(),
+            Some((mt_core::Path::root(), 0, 1)),
+            "跨单元格的选区归约成整个矩阵"
+        );
+        // Back over the row the press started on, at its right edge: what stays selected is
+        // that row's glyph, so the anchor stayed where the press landed.
+        let back = Pos2::new(pressed.right() - 1.0, press.y);
+        window_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(back)]);
+        assert_eq!(
+            app.editor.selection_target(),
+            Some((pressed_cell.clone(), 0, 1)),
+            "拖回按下的行，选中的是那一格的字形"
+        );
+        window_frame(&ctx, &mut app, vec![button(back, false)]);
+        assert_eq!(
+            app.editor.selection_target(),
+            Some((pressed_cell, 0, 1)),
+            "松开后选区保留"
+        );
+    }
+
+    #[test]
+    fn a_press_on_the_selection_after_scrolling_carries_it() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(tall_equation(60));
+        let cell = |index: usize| mt_core::Path::root().child(0).child(index);
+        app.editor.set_cursor(Cursor {
+            path: cell(31),
+            index: 0,
+        });
+        app.editor.select_to(Cursor {
+            path: cell(31),
+            index: 1,
+        });
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let plot = canvas_plot(canvas, app.show_ruler);
+        let (boxes, anchors) = app.geometry();
+        // Bring the selected row to the middle of the plot, where the rows on either side of
+        // it are whole on screen too.
+        let selected = anchors
+            .iter()
+            .find(|anchor| anchor.path == cell(31))
+            .expect("选中的单元格已排版");
+        let wanted = canvas_origin(plot, boxes.height() as f32).y + selected.origin.1 as f32
+            - plot.center().y;
+        assert!(wanted > 0.0, "选中的行起初在绘图区下面：{wanted}");
+        let shapes = wheel_down(
+            &ctx,
+            &mut app,
+            canvas,
+            false,
+            (wanted / 5.0).round() as usize,
+        );
+        assert!(app.canvas_scroll.y > 0.0, "公式已滚离原位");
+        let origin = canvas_origin(plot, boxes.height() as f32) - app.canvas_scroll;
+        let glyphs = glyph_images(&shapes, plot);
+        let on_row = |index: usize| {
+            let baseline = origin.y
+                + anchors
+                    .iter()
+                    .find(|anchor| anchor.path == cell(index))
+                    .expect("单元格已排版")
+                    .origin
+                    .1 as f32;
+            glyphs
+                .iter()
+                .map(|(rect, _)| *rect)
+                .find(|rect| (rect.bottom() - baseline).abs() < 4.0)
+                .unwrap_or_else(|| panic!("基线 {baseline} 上没有画出字形"))
+        };
+        let inside = on_row(31).center();
+        // Past the six points egui lets a click wander, so the press turns into a drag, and
+        // sideways, so it stays on the row it started on.
+        let drag = egui::vec2(12.0, 0.0);
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(inside), button(inside, true)],
+        );
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(inside + drag)],
+        );
+        assert!(
+            egui::DragAndDrop::has_payload_of_type::<DraggedSelection>(&ctx),
+            "按在选区上拖动，带走选区"
+        );
+        assert_eq!(
+            app.editor.selection_target(),
+            Some((cell(31), 0, 1)),
+            "带走期间选区不动"
+        );
+        window_frame(&ctx, &mut app, vec![button(inside + drag, false)]);
+        assert!(
+            !egui::DragAndDrop::has_payload_of_type::<DraggedSelection>(&ctx),
+            "松开后不再带着选区"
+        );
+
+        let outside = on_row(29).center();
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(outside), button(outside, true)],
+        );
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(outside + drag)],
+        );
+        assert!(
+            !egui::DragAndDrop::has_payload_of_type::<DraggedSelection>(&ctx),
+            "按在选区之外，不带走选区"
+        );
+        assert_eq!(
+            app.editor.cursor().path,
+            cell(29),
+            "按在选区之外，光标落到按下的行"
+        );
+    }
+
+    #[test]
+    fn a_double_click_after_scrolling_selects_the_slot_under_the_pointer() {
+        let ctx = headless_context();
+        let mut app = headless_app();
+        app.editor = Editor::from_math(tall_equation(60));
+        let (_, canvas) = window_frame(&ctx, &mut app, Vec::new());
+        let plot = canvas_plot(canvas, app.show_ruler);
+        let shapes = wheel_down(&ctx, &mut app, canvas, false, 20);
+        assert!(app.canvas_scroll.y > 0.0, "公式已滚离原位");
+        let row = visible_rows(&shapes, plot)[2];
+        double_click(&ctx, &mut app, row.center());
+        let (boxes, anchors) = app.geometry();
+        let origin = canvas_origin(plot, boxes.height() as f32) - app.canvas_scroll;
+        let slot = cell_under(row, &anchors, origin, 60);
+        assert_eq!(app.editor.cursor().path, slot, "光标落到双击的行");
+        assert_eq!(
+            app.editor.selection_target(),
+            Some((slot, 0, 1)),
+            "双击选中指针所在单元格里的字形"
+        );
+    }
+}
 /// The preference surface: the equation preferences' two scopes, the saved settings, and how
 /// the editor's input and the canvas read them.
 #[cfg(test)]
@@ -14881,23 +15767,23 @@ mod view_tests {
         .collect();
         assert_eq!(names, ["磅", "英寸", "厘米", "派卡"]);
 
-        let points = ruler_ticks(RulerUnit::Point, 1.0, 100.0);
+        let points = ruler_ticks(RulerUnit::Point, 1.0, 0.0, 100.0);
         assert_eq!(points[5].label.as_deref(), Some("50"));
 
-        let inches = ruler_ticks(RulerUnit::Inch, 1.0, 200.0);
+        let inches = ruler_ticks(RulerUnit::Inch, 1.0, 0.0, 200.0);
         assert!((inches[5].x - 36.0).abs() < 1e-3);
         assert_eq!(inches[5].label.as_deref(), Some("0.5"));
         assert!((inches[10].x - 72.0).abs() < 1e-3);
         assert_eq!(inches[10].label.as_deref(), Some("1"));
 
-        let centimetres = ruler_ticks(RulerUnit::Centimetre, 1.0, 100.0);
+        let centimetres = ruler_ticks(RulerUnit::Centimetre, 1.0, 0.0, 100.0);
         let one = centimetres
             .iter()
             .find(|tick| tick.label.as_deref() == Some("1"))
             .expect("1 厘米处有标签");
         assert!((one.x - 72.0 / 2.54).abs() < 1e-3);
 
-        let picas = ruler_ticks(RulerUnit::Pica, 1.0, 100.0);
+        let picas = ruler_ticks(RulerUnit::Pica, 1.0, 0.0, 100.0);
         let one = picas
             .iter()
             .find(|tick| tick.label.as_deref() == Some("1"))
@@ -14907,8 +15793,8 @@ mod view_tests {
 
     #[test]
     fn the_ruler_follows_the_canvas_zoom() {
-        let plain = ruler_ticks(RulerUnit::Point, 1.0, 200.0);
-        let doubled = ruler_ticks(RulerUnit::Point, 2.0, 200.0);
+        let plain = ruler_ticks(RulerUnit::Point, 1.0, 0.0, 200.0);
+        let doubled = ruler_ticks(RulerUnit::Point, 2.0, 0.0, 200.0);
         assert!((doubled[1].x - plain[1].x * 2.0).abs() < 1e-3);
         assert_eq!(doubled[1].x, 20.0);
         // The labels count layout points, so doubling the zoom leaves them alone.
