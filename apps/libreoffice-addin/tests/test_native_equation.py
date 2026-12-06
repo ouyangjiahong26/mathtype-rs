@@ -343,7 +343,10 @@ class SelectionTests(SofficeCase):
         writer = WriterGlue(ctx)
         doc.getText().insertString(doc.getText().getEnd(), " next", False)
         inserted = writer.insert_native_equation(doc, self.bridge, "y^2")
-        self.assertEqual(inserted.getPropertyValue("StreamName"), "Object 1")
+        # Which name the host picks is its own affair. The reproduction needs one
+        # outside the importer's numbering (`Obj100`), the only form #193's lookup
+        # found.
+        self.assertNotRegex(inserted.getPropertyValue("StreamName"), r"Obj\d+")
 
         doc.CurrentController.select(inserted)
         selected = writer.selected_equations(doc)
