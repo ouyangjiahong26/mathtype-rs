@@ -2514,6 +2514,9 @@ mod tests {
             .shortcuts
             .set(zoom, Some(Chord::ctrl(egui::Key::K)), false)
             .expect("free");
+        // The editor opens at 200%, the level the new chord jumps to, so start from another
+        // level or neither press could show a change.
+        app.set_zoom(1.0);
         press(&ctx, &mut app, egui::Key::Num2, ctrl());
         assert_eq!(app.zoom, 1.0, "旧键位不再缩放");
         press(&ctx, &mut app, egui::Key::K, ctrl());
