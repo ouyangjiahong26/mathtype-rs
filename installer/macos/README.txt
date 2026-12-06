@@ -25,5 +25,5 @@ mathtype-rs for macOS（Apple Silicon）
 
     xattr -d com.apple.quarantine mathtype-rs
 
-范围说明：WPS for Mac 的 JS 加载项入口尚未验证，包里不带 WPS 加载项；
+范围说明：WPS for Mac 的 JS 加载项入口尚未验证，包里不带 WPS 加载项。
 Word for Mac 不支持 COM 加载项，Word 加载项与 OLE 对象服务器不在 macOS 范围内。

@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use super::{Paste, Payload, mtef_preferences};
 
-/// 取剪贴板属主脚本（随二进制部署）并写到临时目录，返回其路径。
+/// Stage the clipboard owner script (deployed with the binary) into the temporary directory.
 fn stage_owner_script() -> Result<PathBuf, String> {
     let path = std::env::temp_dir().join(format!(
         "mathtype-clipboard-owner-{}.py",
@@ -18,7 +18,7 @@ fn stage_owner_script() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// 把负载交给属主进程接管剪贴板，格式按 payload 里选中的写出。
+/// Hand the selected formats to the owner process, which takes over the clipboard.
 pub fn copy(payload: &Payload) -> Result<(), String> {
     let script = stage_owner_script()?;
     let mut files = Vec::new();
@@ -100,7 +100,7 @@ fn run_owner(program: &str, arguments: &[std::ffi::OsString]) -> Result<(), Stri
     }
 }
 
-/// 读取系统剪贴板并解析，按 MTEF、纯文本表格、HTML、纯文本的顺序降级。
+/// Read the clipboard and parse, preferring MTEF, then tab-separated text, then HTML, then plain text.
 pub fn paste() -> Result<Paste, String> {
     super::negotiate(&targets()?, read)
 }
@@ -110,7 +110,7 @@ pub fn preferences() -> Result<mt_mtef::Preferences, String> {
     mtef_preferences(&targets()?, read)
 }
 
-/// 列出剪贴板当前提供的 target。
+/// List the targets the clipboard currently offers.
 pub(super) fn targets() -> Result<Vec<String>, String> {
     let output = Command::new("xclip")
         .args(["-selection", "clipboard", "-t", "TARGETS", "-o"])
@@ -127,7 +127,7 @@ pub(super) fn targets() -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// 读取剪贴板中一个 target 的字节。
+/// Read one target's bytes from the clipboard.
 pub(super) fn read(target: &str) -> Result<Vec<u8>, String> {
     let output = Command::new("xclip")
         .args(["-selection", "clipboard", "-t", target, "-o"])

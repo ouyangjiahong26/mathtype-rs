@@ -4,7 +4,7 @@
 # The review is matched by commit_id, not by time: the GitHub API returns UTC
 # while local `date` uses the local zone, so comparing the two misses fresh
 # reviews. The checks mode follows the workflow_dispatch ci.yml run that
-# review-gate creates after approval, then reads the nine commit statuses that
+# review-gate creates after approval, then reads the ten commit statuses that
 # report-checks writes when the run finishes.
 #
 # Usage: pr-status.sh <PR number> [review|checks|all] [interval seconds] [timeout seconds]

@@ -131,7 +131,7 @@ macOS 解压后按包内 `README.txt` 安装：可执行文件放进 `/usr/local
 | 图形编辑器 | 需要桌面环境与 OpenGL，Linux 上走 Wayland 或 X11 |
 | Windows ARM64 图形驱动 | 编辑器用 OpenGL 3.3 及以上。设备驱动不提供时，安装微软的 OpenGL/OpenCL/Vulkan 兼容包。模拟运行的 x64 包同样受此限制 |
 | Windows ARM64 加载项 | ARM64 Office 与 WPS 以 ARM64EC 进程加载 x64 或 ARM64EC 的进程内组件。ARM64 包提供 x64 加载项与对象服务器，编辑器与转换桥为原生 ARM64 |
-| macOS 加载项 | LibreOffice for Mac 可用。WPS for Mac 的 JS 加载项入口未验证，包不带 WPS 加载项；Word for Mac 不支持 COM 加载项，Word 加载项与 OLE 对象服务器不在 macOS 范围内 |
+| macOS 加载项 | LibreOffice for Mac 可用。WPS for Mac 的 JS 加载项入口未验证，包不带 WPS 加载项。Word for Mac 不支持 COM 加载项，Word 加载项与 OLE 对象服务器不在 macOS 范围内 |
 | macOS 代码签名 | 产物未做签名与公证，首次运行按 Gatekeeper 提示处理，见包内 `README.txt` |
 
 ## 从源码编译

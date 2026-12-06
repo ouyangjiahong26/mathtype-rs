@@ -208,7 +208,7 @@ else
     ACTION_WORD="已创建"
 fi
 
-# 读回核验 Release 已处于正式公开状态，且附件集合精确等于预期九项且均非空。
+# 读回核验 Release 已处于正式公开状态，且附件集合精确等于预期十项且均非空。
 VERIFY_JSON="$("$GH_BIN" release view "$TAG" --repo "$REPO" --json isDraft,assets)"
 python3 -c '
 import json, sys

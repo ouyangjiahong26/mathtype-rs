@@ -70,7 +70,9 @@ else
     echo "未放入 $FONT_DIR/，按无内嵌字体构建"
 fi
 
-cargo build --release --locked -p mathtype-rs --bin mathtype-rs "${EMBED[@]}"
+# macOS 自带的 bash 3.2 在 set -u 下把空数组展开报成 unbound variable，
+# 无内嵌字体的回退路径要用这个守卫写法。
+cargo build --release --locked -p mathtype-rs --bin mathtype-rs ${EMBED[@]+"${EMBED[@]}"}
 
 BIN="target/release/mathtype-rs"
 EXPECTED="mathtype-rs $VERSION"
@@ -113,7 +115,7 @@ if [ "${#EMBED[@]}" -gt 0 ]; then
         fi
     done
     if [ "${#UNVERIFIED[@]}" -gt 0 ]; then
-        unverified_list="$(printf '%s、' "${UNVERIFIED[@]}")"
+        unverified_list="$(printf '%s、' "${UNVERIFIED[@]+${UNVERIFIED[@]}}")"
         echo "错误：发布构建内嵌的字母面缺少或不是 MathType 的字面：${unverified_list%、}" >&2
         exit 1
     fi
