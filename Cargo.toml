@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "apps/*"]
-# Plain add-in asset trees (ribbon.xml + JS, or the LibreOffice extension),
+# Plain add-in asset trees (a ribbon per language and JS, or the LibreOffice extension),
 # not Rust packages.
 exclude = ["apps/wps-addin", "apps/libreoffice-addin"]
 

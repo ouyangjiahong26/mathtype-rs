@@ -69,6 +69,17 @@ $TargetDir   = Join-Path $JsAddonsDir $RealName
 $LinkDir     = Join-Path $JsAddonsDir $LinkName
 if (-not $ScreenshotPath) { $ScreenshotPath = Join-Path $env:TEMP 'mathtype-wps-verify.png' }
 
+# The same language rule install.ps1 applies: the system UI language decides between
+# the zh-CN and en-US resources. Get-UICulture answers the user interface language,
+# whose zh prefix covers every Chinese variant.
+function Get-AddinLanguage {
+    $name = ''
+    try { $name = (Get-UICulture).Name } catch { $name = '' }
+    if ($name -and $name.ToLower().StartsWith('zh')) { return 'zh-CN' }
+    return 'en-US'
+}
+$AddinLanguage = Get-AddinLanguage
+
 $script:Failures = New-Object System.Collections.Generic.List[string]
 function Fail([string]$m) { $script:Failures.Add($m) | Out-Null; Write-Host "[FAIL] $m" -ForegroundColor Red }
 function Ok([string]$m)   { Write-Host "[ok]   $m" -ForegroundColor Green }
@@ -109,6 +120,19 @@ foreach ($x in @($ribbon, (Join-Path $JsAddonsDir 'jsplugins.xml'))) {
     }
 }
 
+# The installer copies one language resource under the fixed name ribbon.xml, so the
+# installed copy must be that file, byte for byte apart from the encoding marker.
+$ribbonResource = Join-Path $SourceDir ('ribbon.' + $AddinLanguage + '.xml')
+if (-not (Test-Path -LiteralPath $ribbonResource)) {
+    Fail "missing ribbon resource: $ribbonResource"
+} elseif (-not (Test-Path -LiteralPath $ribbon)) {
+    Fail "missing installed ribbon: $ribbon"
+} elseif ([IO.File]::ReadAllText($ribbon) -eq [IO.File]::ReadAllText($ribbonResource)) {
+    Ok "ribbon.xml matches the $AddinLanguage resource"
+} else {
+    Fail "ribbon.xml does not match the $AddinLanguage resource: $ribbonResource"
+}
+
 # The installed ribbon is the user-visible contract: five task groups in order, and every
 # button carries the tooltips and getImage hook that fill in its text and icon.
 try {
@@ -117,9 +141,13 @@ try {
     $actual = @($groups | ForEach-Object {
         [string]$_.label + ':' + @($_.SelectNodes("./*[local-name()='button']")).Count
     })
-    $expected = @('插入公式:4', '编号:5', '编辑与转换:6', '文档:3', '服务:1')
+    $expected = if ($AddinLanguage -eq 'zh-CN') {
+        @('插入公式:4', '编号:5', '编辑与转换:6', '文档:3', '服务:1')
+    } else {
+        @('Insert Equation:4', 'Numbering:5', 'Edit and Convert:6', 'Document:3', 'Service:1')
+    }
     if (($actual -join '|') -eq ($expected -join '|')) {
-        Ok "ribbon groups: $($actual -join '，')"
+        Ok "ribbon groups ($AddinLanguage): $($actual -join '，')"
     } else {
         Fail "ribbon groups differ: got '$($actual -join '，')', want '$($expected -join '，')'"
     }
@@ -168,9 +196,10 @@ if (Test-Path -LiteralPath $pub) {
     Fail "missing manifest: $pub"
 }
 
-# The installed code must report the same version the manifests declare and choose
-# the Windows start-up steps; both travel in the code because the browser host gives
-# the add-in no way to ask for either.
+# The installed code must report the same version the manifests declare, choose
+# the Windows start-up steps, and read the texts of the language installed; all
+# three travel in the code because the browser host gives the add-in no way to
+# ask for any of them.
 foreach ($stamped in @($mainjs, $jsmain)) {
     if (-not (Test-Path -LiteralPath $stamped)) { continue }
     $code = Get-Content -Raw -Encoding UTF8 -LiteralPath $stamped
@@ -181,6 +210,8 @@ foreach ($stamped in @($mainjs, $jsmain)) {
     else { Fail "Windows bridge hint not stamped into $stamped" }
     if ($code.Contains('var BRIDGE_DATA_DIR = "')) { Ok "bridge data directory stamped into $stamped" }
     else { Fail "bridge data directory not stamped into $stamped" }
+    if ($code.Contains("var ADDIN_LANGUAGE = '$AddinLanguage';")) { Ok "language $AddinLanguage stamped into $stamped" }
+    else { Fail "language $AddinLanguage not stamped into $stamped" }
 }
 
 # The logon entry is what makes the bridge reachable after the next sign-in. Compare

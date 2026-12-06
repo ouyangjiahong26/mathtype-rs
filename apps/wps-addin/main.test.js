@@ -9,7 +9,14 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
-const ribbon = fs.readFileSync(path.join(__dirname, 'ribbon.xml'), 'utf8');
+const ribbon = fs.readFileSync(path.join(__dirname, 'ribbon.zh-CN.xml'), 'utf8');
+const ribbonEn = fs.readFileSync(path.join(__dirname, 'ribbon.en-US.xml'), 'utf8');
+
+// The language dictionaries main.js carries; the ribbon labels must match them.
+const languageContext = {};
+vm.runInNewContext(source, languageContext);
+const zhMessages = languageContext.MESSAGES['zh-CN'];
+const enMessages = languageContext.MESSAGES['en-US'];
 
 function xmlAttributes(markup) {
   const attrs = {};
@@ -19,11 +26,11 @@ function xmlAttributes(markup) {
   return attrs;
 }
 
-function ribbonGroups() {
+function ribbonGroups(markup) {
   const groups = [];
   const groupPattern = /<group\b([^>]*)>([\s\S]*?)<\/group>/g;
   let group;
-  while ((group = groupPattern.exec(ribbon))) {
+  while ((group = groupPattern.exec(markup))) {
     const buttons = [];
     const buttonPattern = /<button\b([^>]*?)\/>/g;
     let button;
@@ -274,6 +281,9 @@ function load(host, respond, sourceOverride) {
     window: { Application: host.app },
     wps: host.wps,
     Application: host.app,
+    // The source copy reads the host's UI language; zh keeps the Chinese texts the
+    // assertions below match against. Language tests override this field.
+    navigator: { language: 'zh-CN' },
     console: { log() {}, error() {} },
     alert(message) {
       host.state.alerts.push(message);
@@ -2521,7 +2531,7 @@ test('reopens and reports a failed cross-reference write-back', async () => {
 // dispatches each button by the callback name written here.
 
 test('the ribbon lays out five task groups in MathType order', () => {
-  const layout = ribbonGroups().map((group) => [group.attrs.label, group.buttons.length]);
+  const layout = ribbonGroups(ribbon).map((group) => [group.attrs.label, group.buttons.length]);
   assert.deepStrictEqual(layout, [
     ['插入公式', 4],
     ['编号', 5],
@@ -2532,14 +2542,14 @@ test('the ribbon lays out five task groups in MathType order', () => {
 });
 
 test('numbering commands live in the numbering group', () => {
-  const groups = ribbonGroups();
+  const groups = ribbonGroups(ribbon);
   const labels = (label) => groups.find((group) => group.attrs.label === label).buttons.map((b) => b.label);
   assert.deepStrictEqual(labels('编号'), ['下一章', '下一节', '修改章节断点…', '交叉引用', '公式编号设置']);
   assert.deepStrictEqual(labels('文档'), ['格式化公式…', '批量转换…', '导出网页']);
 });
 
 test('every ribbon button names its action, icon and tooltips', () => {
-  const buttons = ribbonGroups().flatMap((group) => group.buttons);
+  const buttons = ribbonGroups(ribbon).flatMap((group) => group.buttons);
   const ids = buttons.map((button) => button.id);
   assert.strictEqual(new Set(ids).size, ids.length, 'button ids are unique');
   for (const button of buttons) {
@@ -2552,7 +2562,7 @@ test('every ribbon button names its action, icon and tooltips', () => {
 test('every ribbon button action names a function in the add-in', () => {
   const context = {};
   vm.runInNewContext(source, context);
-  for (const button of ribbonGroups().flatMap((group) => group.buttons)) {
+  for (const button of ribbonGroups(ribbon).flatMap((group) => group.buttons)) {
     assert.strictEqual(
       typeof context[button.onAction],
       'function',
@@ -2562,13 +2572,13 @@ test('every ribbon button action names a function in the add-in', () => {
 });
 
 test('the ribbon uses both ribbon button sizes', () => {
-  const buttons = ribbonGroups().flatMap((group) => group.buttons);
+  const buttons = ribbonGroups(ribbon).flatMap((group) => group.buttons);
   assert.ok(buttons.some((button) => button.size === 'large'), 'no large button');
   assert.ok(buttons.some((button) => !button.size), 'no normal-size button');
 });
 
 test('the chapter and section buttons reserve their #131 callbacks', () => {
-  const buttons = ribbonGroups().flatMap((group) => group.buttons);
+  const buttons = ribbonGroups(ribbon).flatMap((group) => group.buttons);
   const action = (label) => buttons.find((button) => button.label === label).onAction;
   assert.strictEqual(action('下一章'), 'OnInsertChapterBreak');
   assert.strictEqual(action('下一节'), 'OnInsertSectionBreak');
@@ -2600,7 +2610,7 @@ test('every ribbon button resolves to a 32x32 icon file', () => {
   const context = {};
   vm.runInNewContext(source, context);
   const used = [];
-  for (const button of ribbonGroups().flatMap((group) => group.buttons)) {
+  for (const button of ribbonGroups(ribbon).flatMap((group) => group.buttons)) {
     assert.strictEqual(button.getImage, 'GetImage', `${button.id} does not use GetImage`);
     const icon = context.GetImage({ Id: button.id });
     assert.strictEqual(context.GetImage({ id: button.id }), icon, `${button.id} resolves a lower-case control id`);
@@ -2734,3 +2744,171 @@ test('a 401 rereads the discovery file and retries with the new token', async ()
   assert.strictEqual(answer.body, 'ok');
 });
 
+
+// --- the language resources (issue #198) ---
+//
+// MESSAGES and the two ribbon files are the halves of the add-in's user-visible
+// text; these checks keep them in step in both languages.
+
+test('the two language dictionaries carry the same keys', () => {
+  assert.deepStrictEqual(Object.keys(zhMessages).sort(), Object.keys(enMessages).sort());
+});
+
+test('every entry fills the same {name} placeholders in both languages', () => {
+  const placeholders = (text) =>
+    [...text.matchAll(/\{([a-z_]+)\}/g)].map((match) => match[1]).sort();
+  for (const key of Object.keys(zhMessages)) {
+    assert.deepStrictEqual(
+      placeholders(zhMessages[key]),
+      placeholders(enMessages[key]),
+      `placeholder mismatch for ${key}`
+    );
+  }
+});
+
+test('every message key named in main.js exists in both dictionaries', () => {
+  const prefixes = new Set(Object.keys(zhMessages).map((key) => key.split('.')[0]));
+  const used = new Set();
+  const pattern = /'([a-z][a-z0-9]*(?:\.[a-z0-9_]+)+)'/g;
+  let match;
+  while ((match = pattern.exec(source))) {
+    if (prefixes.has(match[1].split('.')[0])) used.add(match[1]);
+  }
+  assert.ok(used.size > 30, 'the scan found the message keys in main.js');
+  for (const key of used) {
+    assert.ok(zhMessages[key] !== undefined, `no zh-CN entry for ${key}`);
+    assert.ok(enMessages[key] !== undefined, `no en-US entry for ${key}`);
+  }
+});
+
+// The two ribbon resources are one layout in two languages: stripping the three
+// text attributes leaves them identical.
+
+function ribbonMarkupWithoutText(markup) {
+  return markup.replace(/(label|screentip|supertip)="[^"]*"/g, '$1=""');
+}
+
+const groupLabelKeys = {
+  MathTypeRsInsertGroup: 'group.insert',
+  MathTypeRsNumberingGroup: 'group.numbering',
+  MathTypeRsEditGroup: 'group.edit',
+  MathTypeRsDocumentGroup: 'group.document',
+  MathTypeRsServiceGroup: 'group.service',
+};
+
+const buttonLabelKeys = {
+  btnInsertInline: 'cmd.insert_inline',
+  btnInsertDisplay: 'cmd.insert_display',
+  btnInsertNumberedRight: 'cmd.insert_numbered_right',
+  btnInsertNumberedLeft: 'cmd.insert_numbered_left',
+  btnInsertChapterBreak: 'cmd.insert_chapter_break',
+  btnInsertSectionBreak: 'cmd.insert_section_break',
+  btnModifyBreak: 'cmd.modify_break',
+  btnCrossReference: 'cmd.cross_reference',
+  btnNumberEquations: 'cmd.number_equations',
+  btnEditEquation: 'cmd.edit_equation',
+  btnCopyEquation: 'cmd.copy_equation',
+  btnLatexToEquation: 'cmd.latex_to_equation',
+  btnEquationToLatex: 'cmd.equation_to_latex',
+  btnToggleTex: 'cmd.toggle_tex',
+  btnExportPng: 'cmd.export_png',
+  btnFormatEquations: 'cmd.format_equations',
+  btnBatchConvert: 'cmd.batch_convert',
+  btnExportHtml: 'cmd.export_html',
+  btnCheckBridge: 'cmd.check_bridge',
+};
+
+test('the two ribbon resources share one structure and differ only in text', () => {
+  assert.notStrictEqual(ribbon, ribbonEn, 'the resources are not the same text');
+  assert.strictEqual(
+    ribbonMarkupWithoutText(ribbon),
+    ribbonMarkupWithoutText(ribbonEn),
+    'the resources differ beyond label, screentip and supertip'
+  );
+});
+
+test('ribbon labels are the message entries of their own language', () => {
+  const check = (markup, dictionary) => {
+    for (const group of ribbonGroups(markup)) {
+      const key = groupLabelKeys[group.attrs.id];
+      assert.ok(key, `no message key mapped for group ${group.attrs.id}`);
+      assert.strictEqual(group.attrs.label, dictionary[key]);
+      for (const button of group.buttons) {
+        const buttonKey = buttonLabelKeys[button.id];
+        assert.ok(buttonKey, `no message key mapped for button ${button.id}`);
+        assert.strictEqual(button.label, dictionary[buttonKey]);
+      }
+    }
+  };
+  check(ribbon, zhMessages);
+  check(ribbonEn, enMessages);
+  for (const group of ribbonGroups(ribbonEn)) {
+    for (const button of group.buttons) {
+      for (const attr of ['label', 'screentip', 'supertip']) {
+        assert.ok(!/[\u4e00-\u9fff]/.test(button[attr]), `${button.id} keeps Chinese in its ${attr}`);
+      }
+    }
+  }
+});
+
+test('addinLanguage follows the browser language when the placeholder is left', () => {
+  const cases = {
+    'zh-CN': 'zh-CN',
+    'zh-TW': 'zh-CN',
+    zh: 'zh-CN',
+    'en-US': 'en-US',
+    'ja-JP': 'en-US',
+  };
+  for (const [given, expected] of Object.entries(cases)) {
+    const context = load(makeHost(), () => ({ status: 200, body: 'ok' }));
+    context.navigator = { language: given };
+    assert.strictEqual(context.addinLanguage(), expected, `navigator.language ${given}`);
+  }
+});
+
+test('addinLanguage trusts the stamped placeholder over the browser language', () => {
+  const stamped = source.replace("'__MATHTYPE_RS_LANGUAGE__'", "'en-US'");
+  const context = load(makeHost(), () => ({ status: 200, body: 'ok' }), stamped);
+  assert.strictEqual(context.addinLanguage(), 'en-US');
+});
+
+test('a context without a navigator answers English', () => {
+  const context = {};
+  vm.runInNewContext(source, context);
+  assert.strictEqual(context.addinLanguage(), 'en-US');
+  assert.strictEqual(context.t('cmd.insert_inline'), 'Inline Equation');
+});
+
+test('t() answers the English texts under an English browser language', () => {
+  const context = load(makeHost(), () => ({ status: 200, body: 'ok' }));
+  context.navigator = { language: 'en-US' };
+  assert.strictEqual(context.t('cmd.modify_break'), 'Modify Chapter/Section Break…');
+  assert.strictEqual(
+    context.t('msg.save_before_crossref'),
+    'Save the document before running Cross-reference.'
+  );
+  assert.strictEqual(
+    context.t('error.bridge_unreachable', { base: 'http://127.0.0.1:8760' }),
+    'Cannot reach the local conversion service at http://127.0.0.1:8760.'
+  );
+  assert.strictEqual(
+    context.t('msg.save_before_action', { action: context.t('act.insert_break') }),
+    'The document has unsaved changes (a document opened in compatibility mode is marked this way too).\n' +
+      'Save the document (Ctrl+S) before inserting a numbering reset paragraph.\n' +
+      'If it is still marked unsaved after saving, save a copy as a Word document (.docx) and try again.'
+  );
+});
+
+test('t() answers the Chinese texts under the default test navigator', () => {
+  const context = load(makeHost(), () => ({ status: 200, body: 'ok' }));
+  assert.strictEqual(context.t('cmd.insert_inline'), '内联公式');
+  assert.strictEqual(
+    context.t('error.bridge_unreachable', { base: 'http://127.0.0.1:8760' }),
+    '无法连接本地转换服务 http://127.0.0.1:8760。'
+  );
+});
+
+test('a missing key answers the key itself instead of empty text', () => {
+  const context = load(makeHost(), () => ({ status: 200, body: 'ok' }));
+  assert.strictEqual(context.t('msg.no_such_key'), 'msg.no_such_key');
+});

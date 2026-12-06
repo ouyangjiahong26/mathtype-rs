@@ -6,6 +6,7 @@
 //! through the Win32 dialog manager, whose templates are written here by hand.
 
 use crate::format_choice::{FormatChoice, format_choice};
+use crate::i18n::{Text, t};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
@@ -33,7 +34,6 @@ pub struct BreakChoice {
 const CHAPTER_ID: i32 = 1001;
 const SECTION_ID: i32 = 1002;
 const DELETE_ID: i32 = 1003;
-const TITLE: &str = "修改章节断点";
 
 /// Asks for a break's new chapter and section values, or its deletion.
 ///
@@ -101,7 +101,7 @@ unsafe extern "system" fn dialog_proc(
                     Some(_) => match read_value(dialog, CHAPTER_ID) {
                         Some(value) => Some(value),
                         None => {
-                            warn(dialog, "章号必须是 1 起的整数。");
+                            warn(dialog, t!(Text::ChapterNumberInvalid));
                             return 1;
                         }
                     },
@@ -111,7 +111,7 @@ unsafe extern "system" fn dialog_proc(
                     Some(_) => match read_value(dialog, SECTION_ID) {
                         Some(value) => Some(value),
                         None => {
-                            warn(dialog, "节号必须是 1 起的整数。");
+                            warn(dialog, t!(Text::SectionNumberInvalid));
                             return 1;
                         }
                     },
@@ -175,7 +175,10 @@ fn set_text(dialog: HWND, id: i32, text: &str) {
 
 fn warn(dialog: HWND, text: &str) {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let title: Vec<u16> = TITLE.encode_utf16().chain(std::iter::once(0)).collect();
+    let title: Vec<u16> = t!(Text::DialogModifyBreak)
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     unsafe {
         MessageBoxW(
             Some(dialog),
@@ -195,7 +198,6 @@ const SCOPE_SELECTION_ID: i32 = 1101;
 const SCOPE_DOCUMENT_ID: i32 = 1102;
 const SOURCE_ID: i32 = 1103;
 const PRESET_ID: i32 = 1104;
-const FORMAT_TITLE: &str = "格式化公式";
 
 /// Asks for the scope, baseline source and preset of a format run.
 pub fn ask_format_equations(parent: Option<HWND>) -> Option<FormatChoice> {
@@ -224,13 +226,22 @@ unsafe extern "system" fn format_proc(
         WM_INITDIALOG => {
             let state = lparam.0 as *mut FormatState;
             unsafe { SetWindowLongPtrW(dialog, GWLP_USERDATA, state as isize) };
-            for text in ["样式预设", "剪贴板里的公式", "新公式偏好"] {
+            for text in [
+                t!(Text::SourcePreset),
+                t!(Text::SourceClipboard),
+                t!(Text::SourceNewEquation),
+            ] {
                 add_combo_string(dialog, SOURCE_ID, text);
             }
             unsafe {
                 SendDlgItemMessageW(dialog, SOURCE_ID, CB_SETCURSEL, WPARAM(0), LPARAM(0));
             }
-            for text in ["默认", "经典 MathType", "紧凑", "大字号"] {
+            for text in [
+                t!(Text::PresetDefault),
+                t!(Text::PresetClassic),
+                t!(Text::PresetCompact),
+                t!(Text::PresetLargePrint),
+            ] {
                 add_combo_string(dialog, PRESET_ID, text);
             }
             unsafe {
@@ -337,7 +348,7 @@ fn format_template() -> Vec<u8> {
     push_i16(&mut out, 170);
     push_u16(&mut out, 0);
     push_u16(&mut out, 0);
-    push_utf16(&mut out, FORMAT_TITLE);
+    push_utf16(&mut out, t!(Text::DialogFormatTitle));
     push_u16(&mut out, 9);
     push_utf16(&mut out, "Microsoft YaHei UI");
     align(&mut out);
@@ -351,7 +362,7 @@ fn format_template() -> Vec<u8> {
         12,
         0,
         Class::Static,
-        "范围",
+        t!(Text::LabelScope),
     );
     item(
         &mut out,
@@ -362,7 +373,7 @@ fn format_template() -> Vec<u8> {
         14,
         SCOPE_SELECTION_ID as u16,
         Class::Button,
-        "选中的公式",
+        t!(Text::ScopeSelection),
     );
     item(
         &mut out,
@@ -373,7 +384,7 @@ fn format_template() -> Vec<u8> {
         14,
         SCOPE_DOCUMENT_ID as u16,
         Class::Button,
-        "全文档",
+        t!(Text::ScopeDocument),
     );
     item(
         &mut out,
@@ -384,7 +395,7 @@ fn format_template() -> Vec<u8> {
         12,
         0,
         Class::Static,
-        "基准",
+        t!(Text::LabelBaseline),
     );
     item(
         &mut out,
@@ -406,7 +417,7 @@ fn format_template() -> Vec<u8> {
         12,
         0,
         Class::Static,
-        "预设（内置名称或文件路径）",
+        t!(Text::PresetHint),
     );
     item(
         &mut out,
@@ -428,7 +439,7 @@ fn format_template() -> Vec<u8> {
         16,
         IDOK.0 as u16,
         Class::Button,
-        "确定",
+        t!(Text::ButtonOK),
     );
     item(
         &mut out,
@@ -439,7 +450,7 @@ fn format_template() -> Vec<u8> {
         16,
         IDCANCEL.0 as u16,
         Class::Button,
-        "取消",
+        t!(Text::ButtonCancel),
     );
     out
 }
@@ -460,7 +471,7 @@ fn template(state: &State) -> Vec<u8> {
     // No menu, the default dialog class, the title, then the DS_SETFONT entry.
     push_u16(&mut out, 0);
     push_u16(&mut out, 0);
-    push_utf16(&mut out, TITLE);
+    push_utf16(&mut out, t!(Text::DialogModifyBreak));
     push_u16(&mut out, 9);
     push_utf16(&mut out, "Microsoft YaHei UI");
     align(&mut out);
@@ -475,7 +486,7 @@ fn template(state: &State) -> Vec<u8> {
             12,
             0,
             Class::Static,
-            "章号",
+            t!(Text::LabelChapter),
         );
         item(
             &mut out,
@@ -499,7 +510,7 @@ fn template(state: &State) -> Vec<u8> {
             12,
             0,
             Class::Static,
-            "节号",
+            t!(Text::LabelSection),
         );
         item(
             &mut out,
@@ -522,7 +533,7 @@ fn template(state: &State) -> Vec<u8> {
         16,
         IDOK.0 as u16,
         Class::Button,
-        "确定",
+        t!(Text::ButtonOK),
     );
     item(
         &mut out,
@@ -533,7 +544,7 @@ fn template(state: &State) -> Vec<u8> {
         16,
         DELETE_ID as u16,
         Class::Button,
-        "删除",
+        t!(Text::ButtonDelete),
     );
     item(
         &mut out,
@@ -544,7 +555,7 @@ fn template(state: &State) -> Vec<u8> {
         16,
         IDCANCEL.0 as u16,
         Class::Button,
-        "取消",
+        t!(Text::ButtonCancel),
     );
     out
 }

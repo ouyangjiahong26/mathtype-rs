@@ -15,6 +15,7 @@
 //! `$XDG_DATA_HOME/mathtype-rs/small-bar.txt`, falling back to
 //! `~/.local/share/mathtype-rs/small-bar.txt`.
 
+use crate::i18n::{Text, t};
 use std::path::PathBuf;
 
 /// One expression on the bar: the LaTeX it round-trips through and the tree it draws and
@@ -47,16 +48,16 @@ impl LoadReport {
     /// The line the status bar shows, or nothing when the file was read cleanly.
     pub fn message(&self) -> Option<String> {
         if let Some(error) = &self.error {
-            return Some(format!("小条无法读取：{error}"));
+            return Some(t!(Text::SmallBarUnreadable, error = error));
         }
         if self.skipped.is_empty() {
             return None;
         }
         let lines: Vec<String> = self.skipped.iter().map(usize::to_string).collect();
-        Some(format!(
-            "小条有 {} 条无法还原，已跳过（第 {} 行）",
-            self.skipped.len(),
-            lines.join("、")
+        Some(t!(
+            Text::SmallBarSkipped,
+            count = self.skipped.len(),
+            lines = lines.join(t!(Text::SepList))
         ))
     }
 }

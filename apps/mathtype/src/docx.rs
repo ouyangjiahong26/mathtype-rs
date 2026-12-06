@@ -18,6 +18,7 @@ use mt_docx_layout::DocumentPreset;
 use mt_docx_layout::preset::EquationNumbering;
 
 use crate::equation_source;
+use crate::i18n::{Text, t};
 
 /// Preview resolution of the embedded objects.
 const PREVIEW_DPI: f64 = 600.0;
@@ -27,14 +28,9 @@ const EQUATION_SIZE: f64 = 12.0;
 /// How deep `\input` nesting may go before it is reported as a cycle.
 const MAX_INPUT_DEPTH: usize = 64;
 
-const USAGE: &str = "mathtype-rs docx <主 tex> -o <输出 docx> [--preset NAME|FILE] [--bibliography refs.bib] [--csl style.csl] [--pandoc PATH]\n\
-     \n\
-     --preset       样张版式，内置 school-thesis，也可给 INI 文件\n\
-     --equation-numbering  公式编号样式 plain、chapter、section，覆盖预设\n\
-     --equation-start      每段编号序列的起始值，覆盖预设\n\
-     --bibliography 交给 pandoc 的参考文献库（--citeproc）\n\
-     --csl          交给 pandoc 的引用样式\n\
-     --pandoc       pandoc 可执行文件（覆盖预设里的 binary）";
+fn usage() -> &'static str {
+    t!(Text::DocxUsage)
+}
 
 /// Runs the subcommand; `Ok` carries the process exit code.
 pub fn run(args: &[String]) -> Result<i32, String> {
@@ -55,13 +51,13 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             let value = args
                 .get(index)
                 .cloned()
-                .ok_or_else(|| format!("{name} 缺少值\n{USAGE}"))?;
+                .ok_or_else(|| t!(Text::DocxMissingValue, name = name, USAGE = usage()))?;
             index += 1;
             Ok(value)
         };
         match argument {
             "--help" | "-h" => {
-                println!("{USAGE}");
+                println!("{}", usage());
                 return Ok(0);
             }
             "-o" | "--output" => output = Some(PathBuf::from(value("--output")?)),
@@ -70,17 +66,18 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             "--preset" => preset_name = Some(value("--preset")?),
             "--equation-numbering" => {
                 let name = value("--equation-numbering")?;
-                equation_numbering = Some(EquationNumbering::parse(&name).ok_or_else(|| {
-                    format!("--equation-numbering 取 plain、chapter 或 section，不是 {name}")
-                })?);
+                equation_numbering = Some(
+                    EquationNumbering::parse(&name)
+                        .ok_or_else(|| t!(Text::DocxBadNumbering, name = name))?,
+                );
             }
             "--equation-start" => {
                 let text = value("--equation-start")?;
                 let start: usize = text
                     .parse()
-                    .map_err(|_| format!("--equation-start 需要正整数，不是 {text}"))?;
+                    .map_err(|_| t!(Text::DocxBadStart, text = text))?;
                 if start == 0 {
-                    return Err("--equation-start 需要正整数，不能是 0".to_owned());
+                    return Err(t!(Text::DocxZeroStart).to_owned());
                 }
                 equation_start = Some(start);
             }
@@ -89,23 +86,20 @@ pub fn run(args: &[String]) -> Result<i32, String> {
                 pandoc_given = true;
             }
             other if other.starts_with('-') => {
-                return Err(format!("未知选项 {other}\n{USAGE}"));
+                return Err(t!(Text::DocxUnknownOption, other = other, USAGE = usage()));
             }
             name => {
                 if input.is_some() {
-                    return Err(format!("只能给一个主 tex 文件，多出了 {name}\n{USAGE}"));
+                    return Err(t!(Text::DocxTooManyInputs, name = name, USAGE = usage()));
                 }
                 input = Some(PathBuf::from(name));
             }
         }
     }
-    let input = input.ok_or_else(|| format!("缺少主 tex 文件\n{USAGE}"))?;
-    let output = output.ok_or_else(|| format!("缺少输出文件（-o）\n{USAGE}"))?;
+    let input = input.ok_or_else(|| t!(Text::DocxNoInput, USAGE = usage()))?;
+    let output = output.ok_or_else(|| t!(Text::DocxNoOutput, USAGE = usage()))?;
     if (equation_numbering.is_some() || equation_start.is_some()) && preset_name.is_none() {
-        return Err(
-            "公式编号属于版式阶段，--equation-numbering 与 --equation-start 需要 --preset"
-                .to_owned(),
-        );
+        return Err(t!(Text::DocxNumberingNeedsPreset).to_owned());
     }
     let mut preset = preset_name.as_deref().map(load_preset).transpose()?;
     if let Some(preset) = &mut preset {
@@ -121,7 +115,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     }
 
     let source = std::fs::read_to_string(&input)
-        .map_err(|error| format!("读不到 {}：{error}", input.display()))?;
+        .map_err(|error| t!(Text::DocxCannotRead, path = input.display(), error = error))?;
     let root = input.parent().filter(|path| !path.as_os_str().is_empty());
     let flattened = flatten(&source, root.unwrap_or(Path::new(".")), preset.as_ref())?;
     let equations = if preset.is_some() {
@@ -144,9 +138,9 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     )?;
     if let Some(preset) = &preset {
         let mut opened = mt_docx::Document::open(&document)
-            .map_err(|error| format!("pandoc 产物不是可读的 docx：{error}"))?;
+            .map_err(|error| t!(Text::DocxNotADocx, error = error))?;
         mt_docx_layout::apply_with_equations(&mut opened, preset, &equations)
-            .map_err(|error| format!("应用样张版式失败：{error}"))?;
+            .map_err(|error| t!(Text::DocxLayoutFailed, error = error))?;
         // The numbering style lives in the document, so a host that numbers equations later
         // keeps the preset's shape instead of falling back to plain numbering.
         mt_numbering::write_settings(
@@ -154,10 +148,10 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             mt_docx_layout::number_style(preset.equation.numbering),
             mt_numbering::Side::Right,
         )
-        .map_err(|error| format!("写入编号设置失败：{error}"))?;
+        .map_err(|error| t!(Text::DocxNumberingWriteFailed, error = error))?;
         document = opened
             .into_bytes()
-            .map_err(|error| format!("写出应用版式后的 docx 失败：{error}"))?;
+            .map_err(|error| t!(Text::DocxWriteFailed, error = error))?;
     }
 
     let options = Options {
@@ -174,26 +168,40 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         let failures = report
             .failures
             .iter()
-            .map(|failure| format!("#{} {}：{}", failure.index, failure.location, failure.error))
+            .map(|failure| {
+                t!(
+                    Text::DocxFailureLine,
+                    index = failure.index,
+                    location = failure.location,
+                    error = failure.error
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n");
-        return Err(format!(
-            "公式转换未全部成功：共 {} 条，成功 {} 条\n{failures}",
-            report.total, report.succeeded
+        return Err(t!(
+            Text::DocxNotAllConverted,
+            total = report.total,
+            succeeded = report.succeeded,
+            failures = failures
         ));
     }
     let bytes = outcome.docx.unwrap_or(document);
-    std::fs::write(&output, bytes)
-        .map_err(|error| format!("写不出 {}：{error}", output.display()))?;
+    std::fs::write(&output, bytes).map_err(|error| {
+        t!(
+            Text::DocxCannotWrite,
+            path = output.display(),
+            error = error
+        )
+    })?;
     if let Some(preset) = &preset {
-        println!("已应用样张版式“{}”", preset.name);
+        println!("{}", t!(Text::DocxAppliedLayout, name = preset.name));
     }
     if report.total == 0 {
-        println!("文档里没有公式，跳过公式阶段");
+        println!("{}", t!(Text::DocxNoEquations));
     } else {
-        println!("{} 条公式已转换为 MathType 嵌入对象", report.succeeded);
+        println!("{}", t!(Text::DocxConverted, count = report.succeeded));
     }
-    println!("写出 {}", output.display());
+    println!("{}", t!(Text::DocxWrote, path = output.display()));
     Ok(0)
 }
 
@@ -235,17 +243,16 @@ fn load_preset(value: &str) -> Result<DocumentPreset, String> {
     if let Some(preset) = mt_docx_layout::preset::builtin(value) {
         return Ok(preset.clone());
     }
-    let text =
-        std::fs::read_to_string(value).map_err(|error| format!("读不到预设 {value}：{error}"))?;
-    DocumentPreset::parse(&text).map_err(|error| format!("{value}：{error}"))
+    let text = std::fs::read_to_string(value)
+        .map_err(|error| t!(Text::DocxPresetUnreadable, value = value, error = error))?;
+    DocumentPreset::parse(&text)
+        .map_err(|error| t!(Text::DocxPresetError, value = value, error = error))
 }
 
 /// Expands every `\input{...}` with the file it names, relative to the main file's directory.
 fn expand_inputs(text: &str, root: &Path, depth: usize) -> Result<String, String> {
     if depth > MAX_INPUT_DEPTH {
-        return Err(format!(
-            "\\input 展开超过 {MAX_INPUT_DEPTH} 层，检查是否循环引用"
-        ));
+        return Err(t!(Text::DocxInputCycle, MAX_INPUT_DEPTH = MAX_INPUT_DEPTH));
     }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -273,8 +280,14 @@ fn expand_inputs(text: &str, root: &Path, depth: usize) -> Result<String, String
             PathBuf::from(format!("{name}.tex"))
         };
         let path = root.join(&relative);
-        let contents = std::fs::read_to_string(&path)
-            .map_err(|error| format!("读不到 \\input{{{name}}} 的 {}：{error}", path.display()))?;
+        let contents = std::fs::read_to_string(&path).map_err(|error| {
+            t!(
+                Text::DocxInputUnreadable,
+                name = name,
+                path = path.display(),
+                error = error
+            )
+        })?;
         out.push_str(&expand_inputs(&contents, root, depth + 1)?);
         consumed = absolute + "\\input{".len() + end + 1;
         rest = &text[consumed..];
@@ -369,9 +382,9 @@ fn pandoc_docx(
     }
     let mut child = command.spawn().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
-            format!("找不到 pandoc（{pandoc}）。安装 pandoc 后用 --pandoc 指定路径。")
+            t!(Text::DocxPandocMissing, pandoc = pandoc)
         } else {
-            format!("无法运行 pandoc（{pandoc}）：{error}")
+            t!(Text::DocxPandocCannotRun, pandoc = pandoc, error = error)
         }
     })?;
     let written = {
@@ -380,18 +393,22 @@ fn pandoc_docx(
     };
     let output = child
         .wait_with_output()
-        .map_err(|error| format!("等待 pandoc 失败：{error}"))?;
+        .map_err(|error| t!(Text::DocxPandocWaitFailed, error = error))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let prefix = match &written {
-            Ok(()) => "pandoc 执行失败".to_owned(),
-            Err(error) => format!("把 LaTeX 交给 pandoc 失败：{error}"),
+            Ok(()) => t!(Text::DocxPandocFailed).to_owned(),
+            Err(error) => t!(Text::DocxHandoffFailed, error = error),
         };
-        return Err(format!("{prefix}：\n{}", stderr.trim()));
+        return Err(t!(
+            Text::DocxPandocStderr,
+            prefix = prefix,
+            stderr = stderr.trim()
+        ));
     }
-    written.map_err(|error| format!("把 LaTeX 交给 pandoc 失败：{error}"))?;
+    written.map_err(|error| t!(Text::DocxHandoffFailed, error = error))?;
     if output.stdout.is_empty() {
-        return Err("pandoc 没有输出 docx".to_owned());
+        return Err(t!(Text::DocxPandocNoOutput).to_owned());
     }
     Ok(output.stdout)
 }

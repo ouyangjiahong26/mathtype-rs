@@ -4,17 +4,18 @@ The UNO document is replaced by a recording fake, so these pin the flow
 logic: cancellation must not touch the document, a non-equation selection
 must fail with a usable message, an unsaved document is saved before its
 object can be read, and the formula must flow bridge -> document in both
-directions. Real UNO behaviour is covered in test_native_equation.py and
-test_command_surface_uno.py.
+directions. The user-facing text is asserted in Chinese, so the language is
+pinned here and the results do not follow the machine's locale. Real UNO
+behaviour is covered in test_native_equation.py and test_command_surface_uno.py.
 """
 
 import base64
 import unittest
 
+from mathtyper import i18n
 from mathtyper.bridge import BridgeFailure, BridgeUnreachable
 from mathtyper.commands import (
     COMMANDS,
-    ENGLISH,
     GROUPED_COMMANDS,
     HOST_COMMANDS,
     CommandError,
@@ -41,6 +42,10 @@ from mathtyper.commands import (
     selection_latex,
     toggle_tex_flow,
 )
+
+
+def setUpModule():
+    i18n.select("zh-CN")
 
 
 class FakeBridge:
@@ -518,7 +523,8 @@ class CommandSurfaceTests(unittest.TestCase):
     """The 19 commands of ADR 0007, in order, each wired to a flow."""
 
     def test_the_surface_is_the_nineteen_commands_in_five_groups(self):
-        layout = [(group, [label for _, label, _ in items]) for group, items in GROUPED_COMMANDS]
+        layout = [(i18n.text(group), [i18n.text(c.label) for c in items])
+                  for group, items in GROUPED_COMMANDS]
         self.assertEqual(layout, [
             ("插入公式", ["内联公式", "行间公式", "右编号公式", "左编号公式"]),
             ("编号", ["下一章", "下一节", "修改章节断点…", "交叉引用", "公式编号设置"]),
@@ -527,10 +533,11 @@ class CommandSurfaceTests(unittest.TestCase):
             ("服务", ["检查转换服务"]),
         ])
 
-    def test_every_command_names_a_flow_and_an_english_label(self):
+    def test_every_command_names_a_flow_and_a_message_key(self):
         for entry, label, flow in COMMANDS + HOST_COMMANDS:
             self.assertTrue(callable(flow), entry)
-            self.assertIn(label, ENGLISH, label)
+            self.assertIn(label, i18n.MESSAGES["zh-CN"], label)
+            self.assertIn(label, i18n.MESSAGES["en-US"], label)
         for entry, label, flow in COMMANDS:
             self.assertEqual(entry, flow.__name__.removesuffix("_flow"), label)
 
@@ -729,7 +736,7 @@ class SelectionLatexTests(unittest.TestCase):
         writer = FakeWriter(selected=None, text="  ")
 
         with self.assertRaises(CommandError) as caught:
-            selection_latex(DOC, FakeBridge(), writer, purpose="复制公式")
+            selection_latex(DOC, FakeBridge(), writer, purpose="cmd.copy_equation")
 
         self.assertIn("复制公式", caught.exception.message)
 

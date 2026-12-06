@@ -41,7 +41,7 @@ gh auth status
 
 ## bot 评审
 
-本仓库的 PR 由 `cislunarspace-bot` 评审。bot 在 robomp 的 GitHub 栈上运行，只读 diff 与周边代码，不运行测试、构建或脚本，测试与检查仍以 CI 的十个作业为准。
+本仓库的 PR 由 `cislunarspace-bot` 评审。bot 在 robomp 的 GitHub 栈上运行，只读 diff 与周边代码，不运行测试、构建或脚本，测试与检查仍以 CI 的十一个作业为准。
 
 触发条件：PR 的 `opened`、`reopened`、`ready_for_review`、`synchronize` 事件。草稿 PR 不评审，标为可评审或再推一次提交即可。PR 作者或维护者在评论里提到 `@cislunarspace-bot` 并写明“重新评审”或“复审”，也会排入一轮评审。
 
@@ -53,29 +53,29 @@ gh auth status
 
 评审结论跟着最后一轮 diff 走。push 后旧的批准会因 ruleset 的 `dismiss_stale_reviews_on_push` 失效，需要重新评审。
 
-bot 批准当前 head 后，`review-gate` 工作流在 PR head 分支上派发 `ci.yml`。派发运行的作业检查不进入 PR 的检查列表，运行结束由 `report-checks` 为九个必需检查写提交状态，规则集按提交状态判定。push 后不启动 CI，等下一轮批准。
+bot 批准当前 head 后，`review-gate` 工作流在 PR head 分支上派发 `ci.yml`。派发运行的作业检查不进入 PR 的检查列表，运行结束由 `report-checks` 为十一个作业写同名提交状态（semver 不在必需检查之列），规则集按其中十个必需提交状态判定。push 后不启动 CI，等下一轮批准。
 
 ### 等待评审与检查
 
 等待时不按时间戳判断。GitHub API 返回 UTC 时间，本地 `date` 用本地时区，两边直接比较会漏掉刚到的事件。评审按 `commit_id` 对齐 PR 当前的 `headRefOid`，检查按 `headSha` 对齐当前 head。
 
-批准后 `review-gate` 派发的 `ci.yml` 是 `workflow_dispatch` 运行，运行结束由 `report-checks` 写九个提交状态。`gh pr checks --watch` 在提交状态写入前只看得到 `dispatch CI` 作业，会提前返回，不能用它判断检查是否齐备。
+批准后 `review-gate` 派发的 `ci.yml` 是 `workflow_dispatch` 运行，运行结束由 `report-checks` 写十一个提交状态。`gh pr checks --watch` 在提交状态写入前只看得到 `dispatch CI` 作业，会提前返回，不能用它判断检查是否齐备。
 
 用 `docs/agents/pr-status.sh` 等待：
 
 ```bash
 bash docs/agents/pr-status.sh <编号> review   # 等当前 head 的 bot 评审
-bash docs/agents/pr-status.sh <编号> checks   # 等派发的 ci.yml 与九个提交状态
+bash docs/agents/pr-status.sh <编号> checks   # 等派发的 ci.yml 与十个必需提交状态
 bash docs/agents/pr-status.sh <编号> all      # 先评审后检查，默认
 ```
 
 退出码 0 表示齐备，1 表示阻塞或失败，124 表示超时。bot 提交 `CHANGES_REQUESTED` 时输出评审正文，提交 `COMMENT`（需要维护者决定）时同样返回 1。脚本默认每 20 秒轮询一次，总超时 30 分钟，可用后面的位置参数改。等待期间 head 变化时，脚本自动改等新 head，不按旧 head 报成功。
 
-评审读 `repos/<repo>/pulls/<编号>/reviews`，过滤 bot 用户名与 `commit_id`，取最后一条的状态。检查先按 `event=workflow_dispatch` 与 `headSha` 找到 `ci.yml` 运行，等运行结束后读 `repos/<repo>/commits/<sha>/status`，逐个核对九个必需检查。`review` 通过时输出 head，阻塞时附上评审正文。超时只说明还在等，不说明失败。
+评审读 `repos/<repo>/pulls/<编号>/reviews`，过滤 bot 用户名与 `commit_id`，取最后一条的状态。检查先按 `event=workflow_dispatch` 与 `headSha` 找到 `ci.yml` 运行，等运行结束后读 `repos/<repo>/commits/<sha>/status`，逐个核对十个必需检查。`review` 通过时输出 head，阻塞时附上评审正文。超时只说明还在等，不说明失败。
 
 ## 分支规则
 
-`main` 的规则定义在 `.github/rulesets/main.json`，包括禁止删除与强制推送、要求线性历史、要求拉取请求、要求一个批准、要求会话解决、要求九个状态检查：`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64`。线上规则集此前已应用七个检查。新增的 `build-linux-arm64` 与 `build-windows-arm64` 两个检查写在文件里，等包含这两个作业的改动合入 `main` 后再用 `PUT` 同步线上规则集，先读出 id：
+`main` 的规则定义在 `.github/rulesets/main.json`，包括禁止删除与强制推送、要求线性历史、要求拉取请求、要求一个批准、要求会话解决、要求十个状态检查：`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64`、`build-macos`。线上规则集已应用九个检查。新增的 `build-macos` 检查写在文件里，等包含这个作业的改动合入 `main` 后再用 `PUT` 同步线上规则集，先读出 id：
 
 ```sh
 id=$(gh api repos/ouyangjiahong26/mathtype-rs/rulesets --jq '.[] | select(.name=="main") | .id')
@@ -123,7 +123,7 @@ bash docs/agents/pr-status.sh <编号> all
 
 squash 默认用 PR 标题当提交标题，合并时必须用 `--subject` 指定按提交模板写的标题，并带 `--body` 或 `--body-file` 写正文，格式见 `docs/templates/commit.md` 的合并一节。
 
-`main` 的规则要求：至少一个拉取请求、一个批准、线性历史、所有会话解决、九个状态检查通过、分支与 `main` 同步。PR 作者不能自我批准，AI 写的 PR 由 `cislunarspace-bot` 或另一位协作者批准。规则应用后，检查未通过或存在未解决会话时平台拒绝合并。
+`main` 的规则要求：至少一个拉取请求、一个批准、线性历史、所有会话解决、十个状态检查通过、分支与 `main` 同步。PR 作者不能自我批准，AI 写的 PR 由 `cislunarspace-bot` 或另一位协作者批准。规则应用后，检查未通过或存在未解决会话时平台拒绝合并。
 
 管理员不绕过规则。需要紧急修复时先改代码让检查通过，不用管理员权限强推 `main`。
 

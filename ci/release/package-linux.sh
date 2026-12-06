@@ -175,7 +175,8 @@ for required in \
     apps/wps-addin/version.ps1 \
     apps/wps-addin/VERSION \
     apps/wps-addin/main.js \
-    apps/wps-addin/ribbon.xml \
+    apps/wps-addin/ribbon.zh-CN.xml \
+    apps/wps-addin/ribbon.en-US.xml \
     apps/wps-addin/images/check_bridge.png \
     apps/libreoffice-addin/mathtype-rs-libreoffice-addin.oxt
 do

@@ -67,7 +67,7 @@ check_workspace_dep_versions() {
         }
     ' Cargo.toml)"
     if [ -n "$mismatch" ]; then
-        echo "错误：Cargo.toml 的 [workspace.dependencies] 存在版本不一致的条目（预期 $expected）：" >&2
+        echo "错误：Cargo.toml 的 [workspace.dependencies] 存在版本不一致的条目（预期 ${expected}）：" >&2
         printf '%s\n' "$mismatch" >&2
         return 1
     fi

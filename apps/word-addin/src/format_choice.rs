@@ -38,7 +38,7 @@ pub struct FormatChoice {
 ///
 /// Scope position 0 is the selection, anything else the document. Source position 1 is the
 /// clipboard, 2 the new-equation preferences, anything else a style preset. A preset that is
-/// blank after trimming falls back to the first built-in ("默认"). The preset is ignored for the
+/// blank after trimming falls back to the first built-in, `default`. The preset is ignored for the
 /// other sources, so the caller never passes a preset and a source to the batch operation
 /// together.
 pub fn format_choice(scope_index: i32, source_index: i32, preset: &str) -> FormatChoice {
@@ -55,7 +55,7 @@ pub fn format_choice(scope_index: i32, source_index: i32, preset: &str) -> Forma
     let preset = if source == FormatSource::Preset {
         let trimmed = preset.trim().trim_matches('"').trim();
         Some(if trimmed.is_empty() {
-            "默认".to_owned()
+            "default".to_owned()
         } else {
             trimmed.to_owned()
         })
@@ -76,11 +76,11 @@ mod tests {
     #[test]
     fn the_default_dialog_positions_are_the_document_and_the_default_preset() {
         assert_eq!(
-            format_choice(1, 0, "默认"),
+            format_choice(1, 0, "default"),
             FormatChoice {
                 scope: FormatScope::Document,
                 source: FormatSource::Preset,
-                preset: Some("默认".to_owned()),
+                preset: Some("default".to_owned()),
             }
         );
         assert_eq!(
@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn a_blank_preset_falls_back_to_the_first_builtin() {
         let choice = format_choice(1, 0, "   ");
-        assert_eq!(choice.preset.as_deref(), Some("默认"));
+        assert_eq!(choice.preset.as_deref(), Some("default"));
         let choice = format_choice(1, 0, "  \"Default.ini\"  ");
         assert_eq!(choice.preset.as_deref(), Some("Default.ini"));
     }

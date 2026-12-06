@@ -6,6 +6,8 @@
 
 use mt_numbering::FieldKind;
 
+use crate::i18n::{Text, t};
+
 /// The generated menu item's `onAction` when it jumps to an entry.
 pub const JUMP_CALLBACK: &str = "BrowseJump";
 /// The generated menu item's `onAction` when it steps to the previous or next entry.
@@ -54,29 +56,29 @@ impl Category {
     }
 
     /// The label of the step that goes to the previous entry.
-    pub const fn previous_label(self) -> &'static str {
+    pub fn previous_label(self) -> &'static str {
         match self {
-            Self::Equations => "上一个公式",
-            Self::Numbers => "上一个编号",
-            Self::Breaks => "上一个断点",
+            Self::Equations => t!(Text::BrowsePreviousEquation),
+            Self::Numbers => t!(Text::BrowsePreviousNumber),
+            Self::Breaks => t!(Text::BrowsePreviousBreak),
         }
     }
 
     /// The label of the step that goes to the next entry.
-    pub const fn next_label(self) -> &'static str {
+    pub fn next_label(self) -> &'static str {
         match self {
-            Self::Equations => "下一个公式",
-            Self::Numbers => "下一个编号",
-            Self::Breaks => "下一个断点",
+            Self::Equations => t!(Text::BrowseNextEquation),
+            Self::Numbers => t!(Text::BrowseNextNumber),
+            Self::Breaks => t!(Text::BrowseNextBreak),
         }
     }
 
     /// The disabled line an empty menu shows.
-    pub const fn empty_label(self) -> &'static str {
+    pub fn empty_label(self) -> &'static str {
         match self {
-            Self::Equations => "（文档里没有公式）",
-            Self::Numbers => "（文档里没有编号）",
-            Self::Breaks => "（文档里没有断点）",
+            Self::Equations => t!(Text::BrowseNoEquations),
+            Self::Numbers => t!(Text::BrowseNoNumbers),
+            Self::Breaks => t!(Text::BrowseNoBreaks),
         }
     }
 
@@ -152,16 +154,16 @@ pub fn parse_tag(tag: &str) -> Option<(Category, Action)> {
 
 /// The label of the `index`-th formula, one-based.
 pub fn equation_label(index: usize) -> String {
-    format!("公式 {}", index + 1)
+    t!(Text::BrowseEquation, number = index + 1)
 }
 
 /// The label of the `index`-th number: the text of its bookmark, or the order when that is empty.
 pub fn number_label(display: &str, index: usize) -> String {
     let display = display.trim();
     if display.is_empty() {
-        format!("编号 {}", index + 1)
+        t!(Text::BrowseNumber, number = index + 1)
     } else {
-        format!("编号 {display}")
+        t!(Text::BrowseNumberText, display = display)
     }
 }
 
@@ -200,10 +202,14 @@ impl BreakMark {
 /// The label of the `index`-th break paragraph.
 pub fn break_label(mark: BreakMark, index: usize) -> String {
     match (mark.chapter, mark.section) {
-        (Some(chapter), Some(section)) => format!("章断点 {chapter}（第 {section} 节）"),
-        (Some(chapter), None) => format!("章断点 {chapter}"),
-        (None, Some(section)) => format!("节断点 {section}"),
-        (None, None) => format!("章节断点 {}", index + 1),
+        (Some(chapter), Some(section)) => t!(
+            Text::BrowseChapterSectionBreak,
+            chapter = chapter,
+            section = section
+        ),
+        (Some(chapter), None) => t!(Text::BrowseChapterBreak, chapter = chapter),
+        (None, Some(section)) => t!(Text::BrowseSectionBreak, section = section),
+        (None, None) => t!(Text::BrowseBreak, number = index + 1),
     }
 }
 
@@ -290,7 +296,8 @@ pub fn unavailable_menu_xml(category: Category) -> String {
     let prefix = category.id_prefix();
     format!(
         "<menu xmlns=\"{CUSTOM_UI_NAMESPACE}\"><button id=\"{prefix}Unavailable\" \
-         label=\"（无法读取文档）\" enabled=\"false\"/></menu>"
+         label=\"{}\" enabled=\"false\"/></menu>",
+        escape(t!(Text::BrowseUnavailable))
     )
 }
 

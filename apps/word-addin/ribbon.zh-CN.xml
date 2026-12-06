@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui">
+  <ribbon>
+    <tabs>
+      <tab id="MathTypeRsTab" label="MathType-rs">
+        <group id="MathTypeRsInsertGroup" label="插入公式">
+          <button id="btnInsertInline" label="内联公式" size="large"
+                  onAction="InsertInlineEquation" getImage="GetImage"
+                  screentip="在光标处插入内联公式"
+                  supertip="选区里有 LaTeX 时以它为内容插入公式对象；没有选区时插入空对象并打开编辑器。双击对象可再次编辑。"/>
+          <button id="btnInsertDisplay" label="行间公式" size="large"
+                  onAction="InsertDisplayEquation" getImage="GetImage"
+                  screentip="插入独立成段的公式"
+                  supertip="以选区里的 LaTeX 插入公式对象，公式独占一段并居中。"/>
+          <button id="btnInsertNumberedRight" label="右编号公式" size="large"
+                  onAction="InsertNumberedRightEquation" getImage="GetImage"
+                  screentip="插入右侧带编号的公式"
+                  supertip="以选区里的 LaTeX 插入公式对象，右侧编号由 SEQ 域生成，按本文档的编号样式显示。"/>
+          <button id="btnInsertNumberedLeft" label="左编号公式" size="large"
+                  onAction="InsertNumberedLeftEquation" getImage="GetImage"
+                  screentip="插入左侧带编号的公式"
+                  supertip="以选区里的 LaTeX 插入公式对象，左侧编号由 SEQ 域生成，按本文档的编号样式显示。"/>
+        </group>
+        <group id="MathTypeRsNumberingGroup" label="编号">
+          <button id="btnInsertChapterBreak" label="下一章"
+                  onAction="InsertChapterBreak" getImage="GetImage"
+                  screentip="插入章复位域"
+                  supertip="在光标处插入复位域：章计数加一，公式计数清零，之后更新域时编号按新章重排。"/>
+          <button id="btnInsertSectionBreak" label="下一节"
+                  onAction="InsertSectionBreak" getImage="GetImage"
+                  screentip="插入节复位域"
+                  supertip="在光标处插入复位域：节计数加一，公式计数清零，之后更新域时编号按新节重排。"/>
+          <button id="btnModifyBreak" label="修改章节断点…"
+                  onAction="ModifyBreak" getImage="GetImage"
+                  screentip="修改或删除光标前的章节断点"
+                  supertip="取光标所在段之前最近的章节断点，在对话框里改它的章号或节号，或删除它。更新域后编号重排。"/>
+          <button id="btnCrossReference" label="交叉引用"
+                  onAction="InsertCrossReference" getImage="GetImage"
+                  screentip="引用最近一个编号"
+                  supertip="在光标处插入指向最近一个公式编号的 REF 域（超链接）。编号变化后更新域即同步。"/>
+          <menu id="btnNumberEquations" label="公式编号设置"
+                  getImage="GetImage"
+                  screentip="为整篇文档的公式编号"
+                  supertip="选择编号格式为纯序号、章.序号、章.节.序号或按标题重排，结果另存为 &lt;名&gt;-numbered.docx，原文档不变。">
+            <button id="btnNumberPlain" label="纯序号（plain）"
+                    onAction="NumberingSettingsPlain"/>
+            <button id="btnNumberChapter" label="章.序号（chapter）"
+                    onAction="NumberingSettingsChapter"/>
+            <button id="btnNumberSection" label="章.节.序号（section）"
+                    onAction="NumberingSettingsSection"/>
+            <button id="btnNumberParagraph" label="按标题重排（paragraph）"
+                    onAction="NumberingSettingsParagraph"/>
+          </menu>
+        </group>
+        <group id="MathTypeRsBrowseGroup" label="浏览">
+          <dynamicMenu id="btnBrowseEquations" label="公式"
+                  getContent="BrowseContent"
+                  screentip="在文档的公式之间浏览"
+                  supertip="列出正文里的公式，选择条目即跳转并选中，或用上一个、下一个按文档顺序前后移动。"/>
+          <dynamicMenu id="btnBrowseNumbers" label="公式编号"
+                  getContent="BrowseContent"
+                  screentip="在文档的公式编号之间浏览"
+                  supertip="列出正文里的公式编号，编号按文档中显示的样子列出，选择条目即跳转并选中。"/>
+          <dynamicMenu id="btnBrowseBreaks" label="章节断点"
+                  getContent="BrowseContent"
+                  screentip="在文档的章节断点之间浏览"
+                  supertip="列出正文里的章断点与节断点，选择条目即跳转并选中，隐藏的断点随之显示。"/>
+        </group>
+        <group id="MathTypeRsEditGroup" label="编辑与转换">
+          <button id="btnEditEquation" label="编辑公式"
+                  onAction="EditEquation" getImage="GetImage"
+                  screentip="编辑选中的公式对象"
+                  supertip="把选中的公式对象交给公式编辑器，保存后写回文档。双击对象效果相同。"/>
+          <button id="btnCopyEquation" label="复制公式"
+                  onAction="CopyEquation" getImage="GetImage"
+                  screentip="复制选中的公式对象"
+                  supertip="把选中的公式写入系统剪贴板，可直接粘贴到其它程序。"/>
+          <button id="btnLatexToEquation" label="转为公式"
+                  onAction="ConvertSelectionToEquation" getImage="GetImage"
+                  screentip="把选中的 LaTeX 转换为公式"
+                  supertip="读取选区中的 LaTeX 源码，用公式核心排版后作为 Word 原生公式插入。"/>
+          <button id="btnEquationToLatex" label="转为 LaTeX"
+                  onAction="ConvertSelectionToLatex" getImage="GetImage"
+                  screentip="把选中的公式转换为 LaTeX"
+                  supertip="读取选区中的 Word 公式，写出等价的 LaTeX 源码替换选区。"/>
+          <button id="btnToggleTex" label="智能切换"
+                  onAction="TeXToggle" getImage="GetImage"
+                  screentip="按选区内容双向转换"
+                  supertip="选区里是公式就转成 LaTeX，是 LaTeX 就转成公式。"/>
+          <button id="btnExportPng" label="导出 PNG"
+                  onAction="ExportSelectionPng" getImage="GetImage"
+                  screentip="把选中的 LaTeX 渲染成图片"
+                  supertip="把选区中的 LaTeX 排版渲染为 PNG，写到文档所在目录。"/>
+        </group>
+        <group id="MathTypeRsDocumentGroup" label="文档">
+          <button id="btnFormatEquations" label="格式化公式…"
+                  onAction="FormatEquations" getImage="GetImage"
+                  screentip="按选区或全文档重设公式首选项"
+                  supertip="选择范围（选中的公式或全文档）与基准（样式预设、剪贴板里的公式或新公式偏好），把公式对象的字号、样式与间距换成该基准，结果另存为 &lt;名&gt;-formatted.docx，原文档不变。选区定位会先保存文档。"/>
+          <button id="btnBatchConvert" label="批量转换…" size="large"
+                  onAction="BatchConvertDocument" getImage="GetImage"
+                  screentip="整篇文档的公式批量转换"
+                  supertip="读取整篇文档，把每个公式转换为 Office 原生公式（读取失败的公式对象跳过并记录），结果另存为 &lt;名&gt;-converted.docx；有选区时只转换选区内的公式（在选区两侧加书签定位）。"/>
+          <button id="btnExportHtml" label="导出网页"
+                  onAction="ExportDocumentHtml" getImage="GetImage"
+                  screentip="把文档导出为网页"
+                  supertip="把整个文档导出为网页目录：公式转为 MathML，图片写入 media/ 子目录，浏览器直接打开。"/>
+        </group>
+        <group id="MathTypeRsServiceGroup" label="服务">
+          <button id="btnCheckBridge" label="检查转换服务"
+                  onAction="CheckService" getImage="GetImage"
+                  screentip="检查公式服务"
+                  supertip="报告公式对象服务器是否已注册，以及本地转换服务（mathtype-rs --serve）是否在响应。"/>
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+</customUI>

@@ -48,14 +48,25 @@ def read_object_bytes(document_path, entry):
         return archive.read(entry)
 
 
-def object_bytes_by_name(odt_bytes):
-    """Map each `Obj100`-style entry of an ODT package to its bytes."""
+def object_bytes(odt_bytes, entry):
+    """The bytes of the compound file stored under `entry` of an ODT package.
+
+    None when the package holds the entry as a sub-package instead, the way
+    LibreOffice stores its own objects (a Math formula, a chart): there is no
+    compound file to read then. KeyError when the package holds nothing under
+    `entry`.
+
+    Entry names take two forms, so the caller passes the one the host reports
+    for its object: the docx importer numbers the objects it brings in
+    (`Obj100`, `Obj101`), and when the document holds that entry already, the
+    host stores the object under a name of its own (`Object 1`, `Object 2`)."""
     with zipfile.ZipFile(io.BytesIO(odt_bytes)) as archive:
-        return {
-            name: archive.read(name)
-            for name in archive.namelist()
-            if re.fullmatch(r"Obj\d+", name)
-        }
+        names = archive.namelist()
+        if entry in names:
+            return archive.read(entry)
+        if any(name.startswith(entry + "/") for name in names):
+            return None
+    raise KeyError(entry)
 
 
 def docx_object_parts(docx_bytes):

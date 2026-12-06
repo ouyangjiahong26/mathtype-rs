@@ -6,13 +6,25 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 
 ## [Unreleased]
 
-### 加载项
+### 编辑器
+
+- 界面文字改为语言资源，提供中文与英文两套，由测试核对两套逐条对应。语言跟随系统显示语言，主语言是中文就用中文，否则用英文，不提供手动切换。编辑器的菜单、对话框、状态栏、命令行帮助与报错都走资源表（#198）
+
+### 加载项与安装
 
 - Word 的“内联公式”“行间公式”“右编号公式”“左编号公式”在无选区时插入空公式，前两条打开空编辑器，编号公式插入空的原生公式并照常编号。对象服务器在创建对象时从剪贴板取插入源与字号，编辑器不再先以默认公式 `y = x^2` 打开，选中 LaTeX 插入时编辑器内容与对象一致（#194、#195）
 - Word 插入的公式对象按公式实际墨迹设框，上标与斜体伸出部分不再被对象框裁掉。字号随 LaTeX 源一起交给对象服务器，插入后的框与 GetSize 一致
+- LibreOffice 加载项的“格式化公式…”按选区格式化时，条目名为 `Object 1` 一类的公式对象不再被漏掉，原先对这些公式提示“选区里没有公式对象”。重新打开的文档里新插入的公式、复制粘贴出的副本、撤销编辑后恢复的公式都属于这一类。LibreOffice 给嵌入对象的条目名有 `Obj100` 与 `Object 1` 两种形式，加载项原先只按前一种查找。选中的对象读不到时，提示写明是哪个对象（#193）
+- Word 加载项的功能区、对话框与提示按系统显示语言显示中文或英文，功能区标记分成 `ribbon.zh-CN.xml` 与 `ribbon.en-US.xml` 两个文件。格式化对话框里选中的内置样式预设按 id 传给编辑器，两种语言下都能解析（#198）
+- WPS 加载项的文字与功能区提供中英两套。WPS 不保证运行时的功能区标签回调，功能区在安装时按系统语言选一份并装成 `ribbon.xml`，语言同时写进 `main.js`。系统显示语言改变后要重新运行安装脚本（#198）
+- LibreOffice 加载项的提示、对话框与菜单文字提供中英两套，按系统显示语言取用。功能区标题原本就按语言标记各存一份，没有改动（#198）
+- 三个加载项在同一语言下的分组与命令名由同一条测试核对（#198）
+- Windows 安装向导按 Windows 显示语言显示中文或英文，简体中文语言文件随仓库分发，Inno Setup License 原文收进 `third-party-licenses/`。繁体中文 Windows 上向导显示英文（#198）
 
 ### 发布与 CI
 
+- 发布产物增加 macOS Apple Silicon 包 `mathtype-rs-<版本>-macos-arm64.tar.gz`，含编辑器与 LibreOffice 扩展。编辑器剪贴板在 macOS 走 NSPasteboard，多格式读写与 Windows、Linux 一致。新增 `build-macos` 作业，在 macos-15（Apple Silicon，macos-14 镜像已退役）上运行全工作区测试并打包，必需检查从九个增到十个。WPS for Mac 的加载项入口未验证，包不带 WPS 加载项，产物未做代码签名（#188）
+- WPS 加载项的 `ribbon.xml` 拆成 `ribbon.zh-CN.xml` 与 `ribbon.en-US.xml`，两个打包脚本按新文件名核对（#198）
 - 发布产物增加 Windows 与 Linux 的 ARM64 包，共八个文件。Windows ARM64 包的编辑器与转换桥为原生 ARM64，Word 加载项与 OLE 对象服务器保持 x64，以适配 ARM64EC 的 Office 与 WPS。新增 `build-linux-arm64` 与 `build-windows-arm64` 作业，发布门禁按架构核对冒烟证据（#187）
 - Windows 新增一行命令安装。`installer/windows/install-mathtype-rs.ps1` 从 Release 下载安装包，按 `SHA256SUMS` 核对后安装，文件由脚本直接下载，不经过浏览器。脚本随项目站点发布为 `install-mathtype-rs.ps1.txt`，两个 Windows 打包作业对已发布的最新 Release 冒烟这条路径（#196）
 - 仓库收进 1.1.0 的 winget 清单，目录结构与 `microsoft/winget-pkgs` 一致，提交步骤见 `docs/winget.md`（#196）

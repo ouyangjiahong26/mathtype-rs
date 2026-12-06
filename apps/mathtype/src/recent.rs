@@ -4,6 +4,7 @@
 //! first. It is a convenience rather than a document: a list that cannot be read starts empty and
 //! a list that cannot be written loses only itself.
 
+use crate::i18n::{Text, t};
 use std::path::{Path, PathBuf};
 
 /// How many files the menu lists, the same count MathType shows (manual 6.9, 8.3.1).
@@ -63,7 +64,7 @@ impl Recent {
         }
         if let Some(parent) = self.path.parent() {
             if let Err(error) = std::fs::create_dir_all(parent) {
-                eprintln!("最近文件列表无法写入：{error}");
+                eprintln!("{}", t!(Text::RecentWriteFailed, error = error));
                 return;
             }
         }
@@ -73,7 +74,7 @@ impl Recent {
             text.push('\n');
         }
         if let Err(error) = std::fs::write(&self.path, text) {
-            eprintln!("最近文件列表无法写入：{error}");
+            eprintln!("{}", t!(Text::RecentWriteFailed, error = error));
         }
     }
 }

@@ -1,138 +1,33 @@
 //! The ribbon the add-in contributes to Word.
 
-/// The ribbon markup returned from `GetCustomUI`.
+use mathtype_i18n::Language;
+
+/// The ribbon markup returned from `GetCustomUI`, one file per language next to `Cargo.toml`.
+/// The files differ only in the `label`, `screentip` and `supertip` of their controls, which a
+/// test keeps true.
 ///
 /// The `onAction` values are member names of the add-in object, which Office looks up with
 /// `GetIDsOfNames` and calls through `Invoke`; `getImage` names the one callback that answers
 /// every button's icon (see [`crate::icons`]). The command surface is the one every add-in shares
-/// (ADR 0007): five groups, nineteen commands, in this order. The 公式编号设置 command is a menu
-/// here, with the four numbering styles as its entries: Word's object model has no input box to
-/// ask with. The modify-break and format commands draw their own dialogs instead, because their
-/// values are free text or a combination of choices.
+/// (ADR 0007): five groups, nineteen commands, in this order. The Equation Numbering Settings
+/// command is a menu here, with the four numbering styles as its entries: Word's object model has
+/// no input box to ask with. The modify-break and format commands draw their own dialogs instead,
+/// because their values are free text or a combination of choices.
 ///
-/// The 浏览 group is document navigation, not a command: it lists the document's own objects and
-/// selects them, so it is not part of the shared surface and only this host has it. Its three
+/// The Browse group is document navigation, not a command: it lists the document's own objects
+/// and selects them, so it is not part of the shared surface and only this host has it. Its three
 /// `dynamicMenu` controls ask `getContent="BrowseContent"` for their entries when opened; the
 /// generated entries call [`crate::browse::JUMP_CALLBACK`] and [`crate::browse::STEP_CALLBACK`].
-pub const CUSTOM_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui">
-  <ribbon>
-    <tabs>
-      <tab id="MathTypeRsTab" label="MathType-rs">
-        <group id="MathTypeRsInsertGroup" label="插入公式">
-          <button id="btnInsertInline" label="内联公式" size="large"
-                  onAction="InsertInlineEquation" getImage="GetImage"
-                  screentip="在光标处插入内联公式"
-                  supertip="选区里有 LaTeX 时以它为内容插入公式对象；没有选区时插入空对象并打开编辑器。双击对象可再次编辑。"/>
-          <button id="btnInsertDisplay" label="行间公式" size="large"
-                  onAction="InsertDisplayEquation" getImage="GetImage"
-                  screentip="插入独立成段的公式"
-                  supertip="以选区里的 LaTeX 插入公式对象，公式独占一段并居中。"/>
-          <button id="btnInsertNumberedRight" label="右编号公式" size="large"
-                  onAction="InsertNumberedRightEquation" getImage="GetImage"
-                  screentip="插入右侧带编号的公式"
-                  supertip="以选区里的 LaTeX 插入公式对象，右侧编号由 SEQ 域生成，按本文档的编号样式显示。"/>
-          <button id="btnInsertNumberedLeft" label="左编号公式" size="large"
-                  onAction="InsertNumberedLeftEquation" getImage="GetImage"
-                  screentip="插入左侧带编号的公式"
-                  supertip="以选区里的 LaTeX 插入公式对象，左侧编号由 SEQ 域生成，按本文档的编号样式显示。"/>
-        </group>
-        <group id="MathTypeRsNumberingGroup" label="编号">
-          <button id="btnInsertChapterBreak" label="下一章"
-                  onAction="InsertChapterBreak" getImage="GetImage"
-                  screentip="插入章复位域"
-                  supertip="在光标处插入复位域：章计数加一，公式计数清零，之后更新域时编号按新章重排。"/>
-          <button id="btnInsertSectionBreak" label="下一节"
-                  onAction="InsertSectionBreak" getImage="GetImage"
-                  screentip="插入节复位域"
-                  supertip="在光标处插入复位域：节计数加一，公式计数清零，之后更新域时编号按新节重排。"/>
-          <button id="btnModifyBreak" label="修改章节断点…"
-                  onAction="ModifyBreak" getImage="GetImage"
-                  screentip="修改或删除光标前的章节断点"
-                  supertip="取光标所在段之前最近的章节断点，在对话框里改它的章号或节号，或删除它。更新域后编号重排。"/>
-          <button id="btnCrossReference" label="交叉引用"
-                  onAction="InsertCrossReference" getImage="GetImage"
-                  screentip="引用最近一个编号"
-                  supertip="在光标处插入指向最近一个公式编号的 REF 域（超链接）。编号变化后更新域即同步。"/>
-          <menu id="btnNumberEquations" label="公式编号设置"
-                  getImage="GetImage"
-                  screentip="为整篇文档的公式编号"
-                  supertip="选择编号格式为纯序号、章.序号、章.节.序号或按标题重排，结果另存为 &lt;名&gt;-numbered.docx，原文档不变。">
-            <button id="btnNumberPlain" label="纯序号（plain）"
-                    onAction="NumberingSettingsPlain"/>
-            <button id="btnNumberChapter" label="章.序号（chapter）"
-                    onAction="NumberingSettingsChapter"/>
-            <button id="btnNumberSection" label="章.节.序号（section）"
-                    onAction="NumberingSettingsSection"/>
-            <button id="btnNumberParagraph" label="按标题重排（paragraph）"
-                    onAction="NumberingSettingsParagraph"/>
-          </menu>
-        </group>
-        <group id="MathTypeRsBrowseGroup" label="浏览">
-          <dynamicMenu id="btnBrowseEquations" label="公式"
-                  getContent="BrowseContent"
-                  screentip="在文档的公式之间浏览"
-                  supertip="列出正文里的公式，选择条目即跳转并选中，或用上一个、下一个按文档顺序前后移动。"/>
-          <dynamicMenu id="btnBrowseNumbers" label="公式编号"
-                  getContent="BrowseContent"
-                  screentip="在文档的公式编号之间浏览"
-                  supertip="列出正文里的公式编号，编号按文档中显示的样子列出，选择条目即跳转并选中。"/>
-          <dynamicMenu id="btnBrowseBreaks" label="章节断点"
-                  getContent="BrowseContent"
-                  screentip="在文档的章节断点之间浏览"
-                  supertip="列出正文里的章断点与节断点，选择条目即跳转并选中，隐藏的断点随之显示。"/>
-        </group>
-        <group id="MathTypeRsEditGroup" label="编辑与转换">
-          <button id="btnEditEquation" label="编辑公式"
-                  onAction="EditEquation" getImage="GetImage"
-                  screentip="编辑选中的公式对象"
-                  supertip="把选中的公式对象交给公式编辑器，保存后写回文档。双击对象效果相同。"/>
-          <button id="btnCopyEquation" label="复制公式"
-                  onAction="CopyEquation" getImage="GetImage"
-                  screentip="复制选中的公式对象"
-                  supertip="把选中的公式写入系统剪贴板，可直接粘贴到其它程序。"/>
-          <button id="btnLatexToEquation" label="转为公式"
-                  onAction="ConvertSelectionToEquation" getImage="GetImage"
-                  screentip="把选中的 LaTeX 转换为公式"
-                  supertip="读取选区中的 LaTeX 源码，用公式核心排版后作为 Word 原生公式插入。"/>
-          <button id="btnEquationToLatex" label="转为 LaTeX"
-                  onAction="ConvertSelectionToLatex" getImage="GetImage"
-                  screentip="把选中的公式转换为 LaTeX"
-                  supertip="读取选区中的 Word 公式，写出等价的 LaTeX 源码替换选区。"/>
-          <button id="btnToggleTex" label="智能切换"
-                  onAction="TeXToggle" getImage="GetImage"
-                  screentip="按选区内容双向转换"
-                  supertip="选区里是公式就转成 LaTeX，是 LaTeX 就转成公式。"/>
-          <button id="btnExportPng" label="导出 PNG"
-                  onAction="ExportSelectionPng" getImage="GetImage"
-                  screentip="把选中的 LaTeX 渲染成图片"
-                  supertip="把选区中的 LaTeX 排版渲染为 PNG，写到文档所在目录。"/>
-        </group>
-        <group id="MathTypeRsDocumentGroup" label="文档">
-          <button id="btnFormatEquations" label="格式化公式…"
-                  onAction="FormatEquations" getImage="GetImage"
-                  screentip="按选区或全文档重设公式首选项"
-                  supertip="选择范围（选中的公式或全文档）与基准（样式预设、剪贴板里的公式或新公式偏好），把公式对象的字号、样式与间距换成该基准，结果另存为 &lt;名&gt;-formatted.docx，原文档不变。选区定位会先保存文档。"/>
-          <button id="btnBatchConvert" label="批量转换…" size="large"
-                  onAction="BatchConvertDocument" getImage="GetImage"
-                  screentip="整篇文档的公式批量转换"
-                  supertip="读取整篇文档，把每个公式转换为 Office 原生公式（读取失败的公式对象跳过并记录），结果另存为 &lt;名&gt;-converted.docx；有选区时只转换选区内的公式（在选区两侧加书签定位）。"/>
-          <button id="btnExportHtml" label="导出网页"
-                  onAction="ExportDocumentHtml" getImage="GetImage"
-                  screentip="把文档导出为网页"
-                  supertip="把整个文档导出为网页目录：公式转为 MathML，图片写入 media/ 子目录，浏览器直接打开。"/>
-        </group>
-        <group id="MathTypeRsServiceGroup" label="服务">
-          <button id="btnCheckBridge" label="检查转换服务"
-                  onAction="CheckService" getImage="GetImage"
-                  screentip="检查公式服务"
-                  supertip="报告公式对象服务器是否已注册，以及本地转换服务（mathtype-rs --serve）是否在响应。"/>
-        </group>
-      </tab>
-    </tabs>
-  </ribbon>
-</customUI>
-"#;
+const CUSTOM_UI_ZH: &str = include_str!("../ribbon.zh-CN.xml");
+const CUSTOM_UI_EN: &str = include_str!("../ribbon.en-US.xml");
+
+/// The ribbon markup in `language`.
+pub fn custom_ui_in(language: Language) -> &'static str {
+    match language {
+        Language::Chinese => CUSTOM_UI_ZH,
+        Language::English => CUSTOM_UI_EN,
+    }
+}
 
 /// Member ids of the object's fixed members, as the host spells them.
 ///
@@ -192,25 +87,62 @@ pub mod dispid {
 
 #[cfg(test)]
 mod tests {
-    use super::CUSTOM_UI;
+    use super::{CUSTOM_UI_EN, CUSTOM_UI_ZH, custom_ui_in};
+    use mathtype_i18n::Language;
+
+    /// Both markups, with the language each is selected in.
+    const BOTH: [(Language, &str); 2] = [
+        (Language::Chinese, CUSTOM_UI_ZH),
+        (Language::English, CUSTOM_UI_EN),
+    ];
+
+    /// The attributes whose value is text a user reads.
+    const TEXT_ATTRIBUTES: [&str; 3] = ["label", "screentip", "supertip"];
+
+    /// The markup with the values of its text attributes removed, and how many it had.
+    fn without_texts(markup: &str) -> (String, usize) {
+        let mut out = String::with_capacity(markup.len());
+        let mut rest = markup;
+        let mut texts = 0;
+        loop {
+            let next = TEXT_ATTRIBUTES
+                .iter()
+                .filter_map(|name| rest.find(&format!("{name}=\"")))
+                .min();
+            let Some(at) = next else {
+                out.push_str(rest);
+                return (out, texts);
+            };
+            let open = at + rest[at..].find('"').expect("the value opens");
+            let close = open + 1 + rest[open + 1..].find('"').expect("the value closes");
+            texts += 1;
+            out.push_str(&rest[..=open]);
+            out.push_str(&rest[close..close + 1]);
+            rest = &rest[close + 1..];
+        }
+    }
 
     /// The callbacks the ribbon names, read out of the markup itself.
-    fn actions() -> Vec<&'static str> {
-        CUSTOM_UI
+    fn actions(markup: &str) -> Vec<&str> {
+        markup
             .split("onAction=\"")
             .skip(1)
             .filter_map(|rest| rest.split('"').next())
             .collect()
     }
 
+    /// The value of attribute `name` in an element's open tag.
+    fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+        tag.split(&format!("{name}=\""))
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+    }
+
     /// The label of one element's own open tag (`<menu ... >` or `<button ... /`), the part
     /// before its first `>`, so a menu's children do not leak into the lookup.
     fn label_of(element: &str) -> &str {
         let open = element.split('>').next().expect("an element tag opens");
-        open.split("label=\"")
-            .nth(1)
-            .and_then(|rest| rest.split('"').next())
-            .expect("the element is labelled")
+        attribute(open, "label").expect("the element is labelled")
     }
 
     /// The labels of one group's commands, in markup order. A `<menu>` is one command: its
@@ -231,23 +163,19 @@ mod tests {
         out
     }
 
-    /// The labels of each group's commands, in markup order. The 浏览 group is document
-    /// navigation, not a command, so it is left out of the shared surface.
-    fn groups() -> Vec<(&'static str, Vec<&'static str>)> {
+    /// The labels of each group's commands, in markup order, leaving out the group named
+    /// `navigation`, which is document navigation rather than a command.
+    fn groups<'a>(markup: &'a str, navigation: &str) -> Vec<(&'a str, Vec<&'a str>)> {
         let mut out = Vec::new();
-        let mut rest = CUSTOM_UI;
+        let mut rest = markup;
         while let Some(at) = rest.find("<group") {
             rest = &rest[at..];
             let open_end = rest.find('>').expect("a group tag ends");
             let attributes = &rest[..open_end];
-            let group = attributes
-                .split("label=\"")
-                .nth(1)
-                .and_then(|rest| rest.split('"').next())
-                .expect("a group is labelled");
+            let group = attribute(attributes, "label").expect("a group is labelled");
             let close = rest.find("</group>").expect("a group closes");
             let body = &rest[open_end..close];
-            if group != "浏览" {
+            if group != navigation {
                 out.push((group, commands(body)));
             }
             rest = &rest[close..];
@@ -256,78 +184,143 @@ mod tests {
     }
 
     #[test]
-    fn the_ribbon_lists_the_command_surface_in_order() {
-        // ADR 0007: the surface every add-in shares.
-        assert_eq!(
-            groups(),
-            [
-                (
-                    "插入公式",
-                    vec!["内联公式", "行间公式", "右编号公式", "左编号公式"]
-                ),
-                (
-                    "编号",
-                    vec![
-                        "下一章",
-                        "下一节",
-                        "修改章节断点…",
-                        "交叉引用",
-                        "公式编号设置"
-                    ]
-                ),
-                (
-                    "编辑与转换",
-                    vec![
-                        "编辑公式",
-                        "复制公式",
-                        "转为公式",
-                        "转为 LaTeX",
-                        "智能切换",
-                        "导出 PNG"
-                    ]
-                ),
-                ("文档", vec!["格式化公式…", "批量转换…", "导出网页"]),
-                ("服务", vec!["检查转换服务"]),
-            ]
+    fn the_markup_of_each_language_is_its_own_file() {
+        for (language, markup) in BOTH {
+            assert_eq!(custom_ui_in(language), markup, "{language:?}");
+        }
+    }
+
+    #[test]
+    fn both_languages_carry_the_same_ribbon() {
+        // Everything but the wording of a control is the same in both files: the elements, their
+        // ids, the callbacks they name and their order. The count of texts is compared too, so a
+        // translation that dropped or added a text fails here.
+        let (chinese, chinese_texts) = without_texts(CUSTOM_UI_ZH);
+        let (english, english_texts) = without_texts(CUSTOM_UI_EN);
+        assert_eq!(chinese, english);
+        assert_eq!(chinese_texts, english_texts);
+        assert_eq!(chinese_texts, 77);
+        // A Chinese text copied into the English file is a control that was never translated.
+        assert!(
+            !CUSTOM_UI_EN
+                .chars()
+                .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
         );
     }
 
     #[test]
+    fn the_ribbon_lists_the_command_surface_in_order() {
+        // ADR 0007: the surface every add-in shares.
+        for (language, markup) in BOTH {
+            let navigation = match language {
+                Language::Chinese => "浏览",
+                Language::English => "Browse",
+            };
+            let expected: Vec<(&str, Vec<&str>)> = match language {
+                Language::Chinese => vec![
+                    (
+                        "插入公式",
+                        vec!["内联公式", "行间公式", "右编号公式", "左编号公式"],
+                    ),
+                    (
+                        "编号",
+                        vec![
+                            "下一章",
+                            "下一节",
+                            "修改章节断点…",
+                            "交叉引用",
+                            "公式编号设置",
+                        ],
+                    ),
+                    (
+                        "编辑与转换",
+                        vec![
+                            "编辑公式",
+                            "复制公式",
+                            "转为公式",
+                            "转为 LaTeX",
+                            "智能切换",
+                            "导出 PNG",
+                        ],
+                    ),
+                    ("文档", vec!["格式化公式…", "批量转换…", "导出网页"]),
+                    ("服务", vec!["检查转换服务"]),
+                ],
+                Language::English => vec![
+                    (
+                        "Insert Equation",
+                        vec![
+                            "Inline Equation",
+                            "Display Equation",
+                            "Right-numbered Equation",
+                            "Left-numbered Equation",
+                        ],
+                    ),
+                    (
+                        "Numbering",
+                        vec![
+                            "Next Chapter",
+                            "Next Section",
+                            "Modify Chapter/Section Break…",
+                            "Cross-reference",
+                            "Equation Numbering Settings",
+                        ],
+                    ),
+                    (
+                        "Edit and Convert",
+                        vec![
+                            "Edit Equation",
+                            "Copy Equation",
+                            "Convert to Equation",
+                            "Convert to LaTeX",
+                            "Toggle TeX",
+                            "Export PNG",
+                        ],
+                    ),
+                    (
+                        "Document",
+                        vec!["Format Equations…", "Batch Convert…", "Export Web Page"],
+                    ),
+                    ("Service", vec!["Check Conversion Service"]),
+                ],
+            };
+            assert_eq!(groups(markup, navigation), expected, "{language:?}");
+        }
+    }
+
+    #[test]
     fn the_browse_group_lists_the_three_navigable_objects() {
-        // Navigation, not a command: the group sits between 编号 and 编辑与转换 and holds no
-        // buttons of its own, only the three menus whose content the host asks for.
-        let start = CUSTOM_UI
-            .find("<group id=\"MathTypeRsBrowseGroup\"")
-            .expect("the browse group");
-        let numbering = CUSTOM_UI
-            .find("<group id=\"MathTypeRsNumberingGroup\"")
-            .expect("the numbering group");
-        let editing = CUSTOM_UI
-            .find("<group id=\"MathTypeRsEditGroup\"")
-            .expect("the edit group");
-        assert!(numbering < start && start < editing);
-        let end = start
-            + CUSTOM_UI[start..]
-                .find("</group>")
-                .expect("the group closes");
-        let body = &CUSTOM_UI[start..end];
-        let tags: Vec<&str> = body
-            .split("<dynamicMenu")
-            .skip(1)
-            .map(|rest| rest.split('>').next().expect("a menu tag ends"))
-            .collect();
-        let labels: Vec<&str> = tags
-            .iter()
-            .map(|tag| {
-                tag.split("label=\"")
-                    .nth(1)
-                    .and_then(|rest| rest.split('"').next())
-                    .expect("a menu is labelled")
-            })
-            .collect();
-        assert_eq!(labels, ["公式", "公式编号", "章节断点"]);
-        for tag in tags {
-            assert!(tag.contains("getContent=\"BrowseContent\""), "{tag}");
+        // Navigation, not a command: the group sits between Numbering and Edit and Convert and
+        // holds no buttons of its own, only the three menus whose content the host asks for.
+        for (language, markup) in BOTH {
+            let start = markup
+                .find("<group id=\"MathTypeRsBrowseGroup\"")
+                .expect("the browse group");
+            let numbering = markup
+                .find("<group id=\"MathTypeRsNumberingGroup\"")
+                .expect("the numbering group");
+            let editing = markup
+                .find("<group id=\"MathTypeRsEditGroup\"")
+                .expect("the edit group");
+            assert!(numbering < start && start < editing, "{language:?}");
+            let end = start + markup[start..].find("</group>").expect("the group closes");
+            let tags: Vec<&str> = markup[start..end]
+                .split("<dynamicMenu")
+                .skip(1)
+                .map(|rest| rest.split('>').next().expect("a menu tag ends"))
+                .collect();
+            let labels: Vec<&str> = tags
+                .iter()
+                .map(|tag| attribute(tag, "label").expect("a menu is labelled"))
+                .collect();
+            let expected = match language {
+                Language::Chinese => ["公式", "公式编号", "章节断点"],
+                Language::English => ["Equations", "Equation Numbers", "Chapter/Section Breaks"],
+            };
+            assert_eq!(labels, expected, "{language:?}");
+            for tag in tags {
+                assert!(tag.contains("getContent=\"BrowseContent\""), "{tag}");
+            }
         }
         for callback in ["BrowseContent", "BrowseJump", "BrowseStep"] {
             assert!(
@@ -339,38 +332,40 @@ mod tests {
 
     #[test]
     fn every_button_names_a_callback_the_object_answers() {
-        assert_eq!(
-            actions(),
-            [
-                "InsertInlineEquation",
-                "InsertDisplayEquation",
-                "InsertNumberedRightEquation",
-                "InsertNumberedLeftEquation",
-                "InsertChapterBreak",
-                "InsertSectionBreak",
-                "ModifyBreak",
-                "InsertCrossReference",
-                "NumberingSettingsPlain",
-                "NumberingSettingsChapter",
-                "NumberingSettingsSection",
-                "NumberingSettingsParagraph",
-                "EditEquation",
-                "CopyEquation",
-                "ConvertSelectionToEquation",
-                "ConvertSelectionToLatex",
-                "TeXToggle",
-                "ExportSelectionPng",
-                "FormatEquations",
-                "BatchConvertDocument",
-                "ExportDocumentHtml",
-                "CheckService",
-            ]
-        );
-        for action in actions() {
-            assert!(
-                crate::commands::Command::from_name(action).is_some(),
-                "{action} is not a command"
+        for (_, markup) in BOTH {
+            assert_eq!(
+                actions(markup),
+                [
+                    "InsertInlineEquation",
+                    "InsertDisplayEquation",
+                    "InsertNumberedRightEquation",
+                    "InsertNumberedLeftEquation",
+                    "InsertChapterBreak",
+                    "InsertSectionBreak",
+                    "ModifyBreak",
+                    "InsertCrossReference",
+                    "NumberingSettingsPlain",
+                    "NumberingSettingsChapter",
+                    "NumberingSettingsSection",
+                    "NumberingSettingsParagraph",
+                    "EditEquation",
+                    "CopyEquation",
+                    "ConvertSelectionToEquation",
+                    "ConvertSelectionToLatex",
+                    "TeXToggle",
+                    "ExportSelectionPng",
+                    "FormatEquations",
+                    "BatchConvertDocument",
+                    "ExportDocumentHtml",
+                    "CheckService",
+                ]
             );
+            for action in actions(markup) {
+                assert!(
+                    crate::commands::Command::from_name(action).is_some(),
+                    "{action} is not a command"
+                );
+            }
         }
     }
 
@@ -378,58 +373,83 @@ mod tests {
     fn the_numbering_styles_are_the_menu_of_the_settings_command() {
         // Word's object model has no input box to ask the style with, so the four styles are
         // the menu's entries, each naming its own command.
-        let menu = CUSTOM_UI
-            .split("<menu id=\"btnNumberEquations\"")
-            .nth(1)
-            .expect("the settings menu");
-        let menu = &menu[..menu.find("</menu>").expect("the settings menu closes")];
-        let entries: Vec<(&str, &str)> = menu
-            .split("<button")
-            .skip(1)
-            .map(|entry| {
-                let label = label_of(entry);
-                let action = entry
-                    .split("onAction=\"")
-                    .nth(1)
-                    .and_then(|rest| rest.split('"').next())
-                    .expect("a menu entry names a command");
-                (label, action)
-            })
-            .collect();
-        assert_eq!(
-            entries.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
-            [
-                "纯序号（plain）",
-                "章.序号（chapter）",
-                "章.节.序号（section）",
-                "按标题重排（paragraph）"
-            ]
-        );
-        for (_, action) in &entries {
-            assert!(
-                crate::commands::Command::from_name(action).is_some(),
-                "{action} is not a command"
+        let styles = [
+            (
+                Language::Chinese,
+                [
+                    "纯序号（plain）",
+                    "章.序号（chapter）",
+                    "章.节.序号（section）",
+                    "按标题重排（paragraph）",
+                ],
+            ),
+            (
+                Language::English,
+                [
+                    "Sequence number only (plain)",
+                    "Chapter.number (chapter)",
+                    "Chapter.section.number (section)",
+                    "Renumber by heading (paragraph)",
+                ],
+            ),
+        ];
+        for (language, labels) in styles {
+            let markup = custom_ui_in(language);
+            let menu = markup
+                .split("<menu id=\"btnNumberEquations\"")
+                .nth(1)
+                .expect("the settings menu");
+            let menu = &menu[..menu.find("</menu>").expect("the settings menu closes")];
+            let entries: Vec<(&str, &str)> = menu
+                .split("<button")
+                .skip(1)
+                .map(|entry| {
+                    let label = label_of(entry);
+                    let action = entry
+                        .split("onAction=\"")
+                        .nth(1)
+                        .and_then(|rest| rest.split('"').next())
+                        .expect("a menu entry names a command");
+                    (label, action)
+                })
+                .collect();
+            assert_eq!(
+                entries.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
+                labels,
+                "{language:?}"
             );
+            for (_, action) in &entries {
+                assert!(
+                    crate::commands::Command::from_name(action).is_some(),
+                    "{action} is not a command"
+                );
+            }
         }
     }
 
     #[test]
     fn the_format_command_is_a_single_button() {
         // The scope, source and preset are asked in a dialog; the ribbon only needs one button.
-        assert!(!CUSTOM_UI.contains("<menu id=\"btnFormatEquations\""));
-        let start = CUSTOM_UI
-            .find("<button id=\"btnFormatEquations\"")
-            .expect("the format button");
-        let tag = CUSTOM_UI[start..]
-            .split('>')
-            .next()
-            .expect("the button tag ends");
-        assert!(tag.contains("label=\"格式化公式…\""), "{tag}");
-        assert!(tag.contains("onAction=\"FormatEquations\""), "{tag}");
-        assert!(
-            crate::commands::Command::from_name("FormatEquations").is_some(),
-            "the button names a command"
-        );
+        for (language, label) in [
+            (Language::Chinese, "格式化公式…"),
+            (Language::English, "Format Equations…"),
+        ] {
+            let markup = custom_ui_in(language);
+            assert!(!markup.contains("<menu id=\"btnFormatEquations\""));
+            let start = markup
+                .find("<button id=\"btnFormatEquations\"")
+                .expect("the format button");
+            let tag = markup[start..]
+                .split('>')
+                .next()
+                .expect("the button tag ends");
+            assert!(tag.contains(&format!("label=\"{label}\"")), "{tag}");
+            assert!(tag.contains("onAction=\"FormatEquations\""), "{tag}");
+            assert!(
+                crate::commands::Command::from_name("FormatEquations").is_some(),
+                "the button names a command"
+            );
+        }
     }
 
     #[test]
@@ -437,77 +457,76 @@ mod tests {
         // The buttons outside menus and the settings menu itself share the one callback; the
         // menu's entries are plain text lines and draw no icon, so the menu bodies are cut
         // away before the buttons are counted.
-        let mut outside_menus = String::new();
-        let mut rest = CUSTOM_UI;
-        while let Some(at) = rest.find("<menu") {
-            outside_menus.push_str(&rest[..at]);
-            let end = rest[at..]
-                .find("</menu>")
-                .map(|at| at + "</menu>".len())
-                .expect("a menu closes");
-            rest = &rest[at + end..];
-        }
-        outside_menus.push_str(rest);
-        let buttons: Vec<&str> = outside_menus.split("<button").skip(1).collect();
-        assert_eq!(buttons.len(), 18);
-        for button in buttons {
-            assert!(button.contains("getImage=\"GetImage\""), "{button}");
-            let id = button
-                .split("id=\"")
-                .nth(1)
-                .and_then(|rest| rest.split('"').next())
-                .expect("a button has an id");
-            assert!(
-                crate::icons::ICONS.iter().any(|(name, _)| *name == id),
-                "{id} has no icon"
-            );
-        }
-        // The numbering styles menu draws one icon of its own.
-        for menu in CUSTOM_UI.split("<menu").skip(1) {
-            let open_tag = menu.split('>').next().expect("the menu tag opens");
-            assert!(open_tag.contains("getImage=\"GetImage\""), "{open_tag}");
-            let id = open_tag
-                .split("id=\"")
-                .nth(1)
-                .and_then(|rest| rest.split('"').next())
-                .expect("the menu has an id");
-            assert!(
-                crate::icons::ICONS.iter().any(|(name, _)| *name == id),
-                "{id} has no icon"
-            );
+        for (_, markup) in BOTH {
+            let mut outside_menus = String::new();
+            let mut rest = markup;
+            while let Some(at) = rest.find("<menu") {
+                outside_menus.push_str(&rest[..at]);
+                let end = rest[at..]
+                    .find("</menu>")
+                    .map(|at| at + "</menu>".len())
+                    .expect("a menu closes");
+                rest = &rest[at + end..];
+            }
+            outside_menus.push_str(rest);
+            let buttons: Vec<&str> = outside_menus.split("<button").skip(1).collect();
+            assert_eq!(buttons.len(), 18);
+            for button in buttons {
+                let open_tag = button.split('>').next().expect("a button tag ends");
+                assert!(open_tag.contains("getImage=\"GetImage\""), "{open_tag}");
+                let id = attribute(open_tag, "id").expect("a button has an id");
+                assert!(
+                    crate::icons::ICONS.iter().any(|(name, _)| *name == id),
+                    "{id} has no icon"
+                );
+            }
+            // The numbering styles menu draws one icon of its own.
+            for menu in markup.split("<menu").skip(1) {
+                let open_tag = menu.split('>').next().expect("the menu tag opens");
+                assert!(open_tag.contains("getImage=\"GetImage\""), "{open_tag}");
+                let id = attribute(open_tag, "id").expect("the menu has an id");
+                assert!(
+                    crate::icons::ICONS.iter().any(|(name, _)| *name == id),
+                    "{id} has no icon"
+                );
+            }
         }
     }
 
     #[test]
     fn the_tab_is_labelled_like_the_other_add_ins() {
-        assert!(CUSTOM_UI.contains("label=\"MathType-rs\""));
-        assert!(
-            CUSTOM_UI.contains(r#"xmlns="http://schemas.microsoft.com/office/2006/01/customui""#)
-        );
+        for (_, markup) in BOTH {
+            assert!(markup.contains("label=\"MathType-rs\""));
+            assert!(
+                markup.contains(r#"xmlns="http://schemas.microsoft.com/office/2006/01/customui""#)
+            );
+        }
     }
 
     #[test]
     fn the_markup_is_balanced() {
-        let mut stack: Vec<&str> = Vec::new();
-        let mut rest = CUSTOM_UI;
-        while let Some(at) = rest.find('<') {
-            rest = &rest[at..];
-            let end = rest.find('>').expect("every tag ends");
-            let tag = &rest[1..end];
-            rest = &rest[end + 1..];
-            if tag.starts_with('?') || tag.starts_with('!') {
-                continue;
+        for (_, markup) in BOTH {
+            let mut stack: Vec<&str> = Vec::new();
+            let mut rest = markup;
+            while let Some(at) = rest.find('<') {
+                rest = &rest[at..];
+                let end = rest.find('>').expect("every tag ends");
+                let tag = &rest[1..end];
+                rest = &rest[end + 1..];
+                if tag.starts_with('?') || tag.starts_with('!') {
+                    continue;
+                }
+                if let Some(name) = tag.strip_prefix('/') {
+                    assert_eq!(
+                        stack.pop(),
+                        Some(name),
+                        "a closing tag matches the last opening one"
+                    );
+                } else if !tag.ends_with('/') {
+                    stack.push(tag.split_whitespace().next().expect("a tag has a name"));
+                }
             }
-            if let Some(name) = tag.strip_prefix('/') {
-                assert_eq!(
-                    stack.pop(),
-                    Some(name),
-                    "a closing tag matches the last opening one"
-                );
-            } else if !tag.ends_with('/') {
-                stack.push(tag.split_whitespace().next().expect("a tag has a name"));
-            }
+            assert!(stack.is_empty(), "every element is closed: {stack:?}");
         }
-        assert!(stack.is_empty(), "every element is closed: {stack:?}");
     }
 }

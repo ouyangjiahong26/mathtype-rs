@@ -14,7 +14,7 @@ import tempfile
 
 from mathtyper.oleio import (
     docx_object_parts,
-    object_bytes_by_name,
+    object_bytes,
     object_entries,
     object_entry_for_name,
     read_object_bytes,
@@ -87,15 +87,34 @@ class ExportPartsTests(unittest.TestCase):
         self.assertEqual(parts[0][1][:8], CFB_MAGIC)
         self.assertEqual(parts[1][1][8:], b"\x01" * 50)
 
-    def test_object_bytes_by_name_lists_obj_entries(self):
+    def test_object_bytes_reads_an_entry_by_its_name_whatever_the_name(self):
+        # The host stores an equation under `Obj100` when the docx importer names it, and
+        # under `Object 1` when that name is taken and the host names it itself (#193).
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("content.xml", "<office/>")
             archive.writestr("Obj100", CFB_MAGIC + b"\x00" * 10)
-            archive.writestr("Obj101", CFB_MAGIC + b"\x01" * 10)
-        entries = object_bytes_by_name(buffer.getvalue())
-        self.assertEqual(sorted(entries), ["Obj100", "Obj101"])
-        self.assertEqual(entries["Obj101"][8:], b"\x01" * 10)
+            archive.writestr("Object 1", CFB_MAGIC + b"\x01" * 10)
+
+        self.assertEqual(object_bytes(buffer.getvalue(), "Obj100")[8:], b"\x00" * 10)
+        self.assertEqual(object_bytes(buffer.getvalue(), "Object 1")[8:], b"\x01" * 10)
+
+    def test_object_bytes_is_none_for_an_object_stored_as_a_sub_package(self):
+        # LibreOffice stores its own objects (a Math formula, a chart) as a sub-package
+        # of the document rather than as a compound file: there are no bytes to read.
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("Object 1/content.xml", "<math/>")
+
+        self.assertIsNone(object_bytes(buffer.getvalue(), "Object 1"))
+
+    def test_object_bytes_raises_for_a_name_the_package_holds_nothing_under(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("content.xml", "<office/>")
+
+        with self.assertRaises(KeyError):
+            object_bytes(buffer.getvalue(), "Obj999")
 
 
 if __name__ == "__main__":

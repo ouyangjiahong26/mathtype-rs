@@ -4,7 +4,7 @@
 # The review is matched by commit_id, not by time: the GitHub API returns UTC
 # while local `date` uses the local zone, so comparing the two misses fresh
 # reviews. The checks mode follows the workflow_dispatch ci.yml run that
-# review-gate creates after approval, then reads the nine commit statuses that
+# review-gate creates after approval, then reads the ten commit statuses that
 # report-checks writes when the run finishes.
 #
 # Usage: pr-status.sh <PR number> [review|checks|all] [interval seconds] [timeout seconds]
@@ -16,7 +16,7 @@ interval=${3:-20}
 timeout_s=${4:-1800}
 bot=${BOT_LOGIN:-cislunarspace-bot}
 repo=${GH_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
-required=(fmt clippy test test-addin-python check-windows build-linux build-linux-arm64 build-windows build-windows-arm64)
+required=(fmt clippy test test-addin-python check-windows build-linux build-linux-arm64 build-windows build-windows-arm64 build-macos)
 
 if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
   echo "Usage: $0 <PR number> [review|checks|all] [interval seconds] [timeout seconds]" >&2

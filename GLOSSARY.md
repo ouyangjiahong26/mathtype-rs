@@ -96,6 +96,7 @@
 | 章节断点 (break) | 复位计数器的隐藏域段落：段内写 MTChap 或 MTSec 的绝对复位值，并把 MTEqn 清零。插入时取插入点之前最近一个同类断点的值加一。改值或删除只作用于该段，后面的断点保留原值。版式阶段把复位写进 MathType 公式节，加载项写纯复位域段落。LibreOffice 没有这种段落，章节断点落在标题上，章号与节号由标题的编号起始值重设 | `mt-numbering`、`apps/libreoffice-addin` |
 | 浏览 (browse) | Word 功能区上的文档导航界面，按公式、公式编号与章节断点三类对象列出正文条目并前后定位。条目按文档位置排序，选择即跳转并选中，断点浏览时打开隐藏文字显示。它是界面而不是命令，不进三个加载项共用的命令面，页眉页脚与文本框不在遍历范围 | `apps/word-addin/src/browse.rs`、`apps/word-addin/src/browse_word.rs`、`mt_numbering::field_kind` |
 | 交叉引用 (cross-reference) | 指向编号书签的引用，编号变化后更新字段同步。书签名是 `ZEqnNum` 加六位数字，两个宿主同名。Word 里是 REF 域（`\h` 超链接），书签位于 `MACROBUTTON MTPlaceRef` 域显示内、包住可见编号与圆括号，MathType 更新公式编号时只在这个范围内恢复书签。Writer 里是 `GetReference` 引用字段，书签包住编号范围字段（ADR 0006） | `mt-numbering`、`apps/libreoffice-addin` |
+| 语言资源 (language resources) | 用户读到的每一段文字按语言各存一份，中文与英文逐条对应，由测试核对。语言跟随系统显示语言，主语言是中文就用中文，否则用英文，不提供手动切换（ADR 0020）。Rust 侧由 `mathtype-i18n` 选语言、查表与填占位符，编辑器与 Word 加载项各带表。WPS 加载项的功能区在安装时按系统语言选定一份，LibreOffice 扩展用 `Addons.xcu` 的语言标记与 `i18n.py`。文件格式的头与样式预设的名称是数据，不属于语言资源 | `apps/i18n`、`apps/mathtype/src/i18n`、`apps/word-addin/src/i18n`、`apps/wps-addin/main.js`、`apps/libreoffice-addin/extension/pythonpath/mathtyper/i18n.py` |
 
 ## 相关文档
 

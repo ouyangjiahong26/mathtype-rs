@@ -36,6 +36,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::i18n::{Text, t};
 use crate::shortcuts::Keymap;
 
 /// Longest function name the dialog accepts, as the manual sets for the Functions Recognized
@@ -203,16 +204,18 @@ pub fn new_equation_path() -> PathBuf {
 /// Check a name the Functions Recognized page is asked to add.
 pub fn validate_function_name(name: &str) -> Result<(), String> {
     if name.is_empty() {
-        return Err("函数名不能为空".to_owned());
+        return Err(t!(Text::SettingsNameEmpty).to_owned());
     }
     let length = name.chars().count();
     if length > MAX_FUNCTION_LEN {
-        return Err(format!(
-            "函数名最多 {MAX_FUNCTION_LEN} 个字符，当前 {length} 个"
+        return Err(t!(
+            Text::SettingsNameTooLong,
+            MAX_FUNCTION_LEN = MAX_FUNCTION_LEN,
+            length = length
         ));
     }
     if !name.chars().all(char::is_alphabetic) {
-        return Err("函数名只能由字母组成".to_owned());
+        return Err(t!(Text::SettingsNameLettersOnly).to_owned());
     }
     Ok(())
 }

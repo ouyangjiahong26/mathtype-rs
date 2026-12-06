@@ -10,6 +10,7 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
+![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## 简介
 
@@ -78,6 +79,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | Linux amd64 | `mathtype-rs-<版本>-linux-amd64.tar.gz` | 免安装，解压后运行 `apps/wps-addin/install-linux.sh` |
 | Linux arm64 | `mathtype-rs_<版本>_arm64.deb` | 同上，编辑器与转换桥为原生 ARM64 |
 | Linux arm64 | `mathtype-rs-<版本>-linux-arm64.tar.gz` | 同上，免安装 |
+| macOS Apple Silicon | `mathtype-rs-<版本>-macos-arm64.tar.gz` | 免安装，解压后把 `mathtype-rs` 放进 PATH，步骤与 LibreOffice 扩展安装见包内 `README.txt` |
 
 <https://github.com/ouyangjiahong26/mathtype-rs/releases>
 
@@ -115,6 +117,8 @@ mathtype-rs-install-addons   # 为当前用户注册 WPS 加载项与 LibreOffic
 
 转换桥由 `/usr/lib/systemd/user/mathtype-rs-bridge.service` 在登录后启动。移除前先运行 `mathtype-rs-remove-addons` 清掉用户级注册，再卸载包。
 
+macOS 解压后按包内 `README.txt` 安装：可执行文件放进 `/usr/local/bin`，LibreOffice 扩展用 `unopkg add` 注册，转换桥路径写进用户数据目录的 `install.json`（`XDG_DATA_HOME/mathtype-rs` 或 `~/.local/share/mathtype-rs`）。产物未做代码签名，Gatekeeper 拦下时右键图标选“打开”。
+
 加载项的平台差异与卸载步骤见 [docs/wps-addin-install.md](docs/wps-addin-install.md)、[docs/wps-addin-linux-install.md](docs/wps-addin-linux-install.md) 与 [docs/word-addin-install.md](docs/word-addin-install.md)。
 
 ### 平台边界
@@ -127,6 +131,8 @@ mathtype-rs-install-addons   # 为当前用户注册 WPS 加载项与 LibreOffic
 | 图形编辑器 | 需要桌面环境与 OpenGL，Linux 上走 Wayland 或 X11 |
 | Windows ARM64 图形驱动 | 编辑器用 OpenGL 3.3 及以上。设备驱动不提供时，安装微软的 OpenGL/OpenCL/Vulkan 兼容包。模拟运行的 x64 包同样受此限制 |
 | Windows ARM64 加载项 | ARM64 Office 与 WPS 以 ARM64EC 进程加载 x64 或 ARM64EC 的进程内组件。ARM64 包提供 x64 加载项与对象服务器，编辑器与转换桥为原生 ARM64 |
+| macOS 加载项 | LibreOffice for Mac 可用。WPS for Mac 的 JS 加载项入口未验证，包不带 WPS 加载项。Word for Mac 不支持 COM 加载项，Word 加载项与 OLE 对象服务器不在 macOS 范围内 |
+| macOS 代码签名 | 产物未做签名与公证，首次运行按 Gatekeeper 提示处理，见包内 `README.txt` |
 
 ## 从源码编译
 
@@ -139,7 +145,7 @@ target/release/mathtype-rs --version
 
 也可以用 `cargo install --git https://github.com/ouyangjiahong26/mathtype-rs mathtype-rs` 装到 PATH。
 
-三个加载项分开构建。Word 加载项与对象服务器要在 Windows 上编译，WPS 加载项是 `apps/wps-addin` 的脚本与功能区文件，LibreOffice 扩展用 `python3 apps/libreoffice-addin/build_oxt.py` 打包。安装包与 deb 由 `ci/release/package-windows.ps1` 与 `ci/release/package-linux.sh` 构建。
+三个加载项分开构建。Word 加载项与对象服务器要在 Windows 上编译，WPS 加载项是 `apps/wps-addin` 的脚本与功能区文件，LibreOffice 扩展用 `python3 apps/libreoffice-addin/build_oxt.py` 打包。安装包与 deb 由 `ci/release/package-windows.ps1`、`ci/release/package-linux.sh` 与 `ci/release/package-macos.sh` 构建。
 
 默认构建不带 MathType 的 Euclid 字母面，预览会回退到 Latin Modern Math。需要与 MathType 一致的预览时，先从本机 MathType 安装取字体，再以 `euclid-fonts` 特性构建：
 

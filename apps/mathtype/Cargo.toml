@@ -11,6 +11,7 @@ name = "mathtype-rs"
 path = "src/main.rs"
 
 [dependencies]
+mathtype-i18n = { path = "../i18n" }
 mt-core.workspace = true
 mt-edit.workspace = true
 mt-html.workspace = true
@@ -45,6 +46,16 @@ windows = { version = "0.62", features = [
     "Win32_Globalization",
     "Win32_System_Memory",
     "Win32_System_Threading",
+] }
+
+# 剪贴板的 NSPasteboard 后端。eframe 经 winit 已把这组 crate 带进 macOS 依赖树，
+# 这里只声明直接用到的子特性。
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "NSArray",
+    "NSData",
+    "NSString",
 ] }
 
 [features]
