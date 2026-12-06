@@ -8,6 +8,7 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 
 ### 发布与 CI
 
+- 发布产物增加 macOS Apple Silicon 包 `mathtype-rs-<版本>-macos-arm64.tar.gz`，含编辑器与 LibreOffice 扩展。编辑器剪贴板在 macOS 走 NSPasteboard，多格式读写与 Windows、Linux 一致。新增 `build-macos` 作业，在 macos-14 上运行全工作区测试并打包，必需检查从九个增到十个。WPS for Mac 的加载项入口未验证，包不带 WPS 加载项，产物未做代码签名（#188）
 - 发布产物增加 Windows 与 Linux 的 ARM64 包，共八个文件。Windows ARM64 包的编辑器与转换桥为原生 ARM64，Word 加载项与 OLE 对象服务器保持 x64，以适配 ARM64EC 的 Office 与 WPS。新增 `build-linux-arm64` 与 `build-windows-arm64` 作业，发布门禁按架构核对冒烟证据（#187）
 - Windows 新增一行命令安装。`installer/windows/install-mathtype-rs.ps1` 从 Release 下载安装包，按 `SHA256SUMS` 核对后安装，文件由脚本直接下载，不经过浏览器。脚本随项目站点发布为 `install-mathtype-rs.ps1.txt`，两个 Windows 打包作业对已发布的最新 Release 冒烟这条路径（#196）
 - 仓库收进 1.1.0 的 winget 清单，目录结构与 `microsoft/winget-pkgs` 一致，提交步骤见 `docs/winget.md`（#196）

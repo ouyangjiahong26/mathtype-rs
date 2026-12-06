@@ -16,7 +16,7 @@ interval=${3:-20}
 timeout_s=${4:-1800}
 bot=${BOT_LOGIN:-cislunarspace-bot}
 repo=${GH_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
-required=(fmt clippy test test-addin-python check-windows build-linux build-linux-arm64 build-windows build-windows-arm64)
+required=(fmt clippy test test-addin-python check-windows build-linux build-linux-arm64 build-windows build-windows-arm64 build-macos)
 
 if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
   echo "Usage: $0 <PR number> [review|checks|all] [interval seconds] [timeout seconds]" >&2

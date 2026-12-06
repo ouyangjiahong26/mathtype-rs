@@ -29,7 +29,8 @@
           { "context": "build-linux" },
           { "context": "build-linux-arm64" },
           { "context": "build-windows" },
-          { "context": "build-windows-arm64" }
+          { "context": "build-windows-arm64" },
+          { "context": "build-macos" }
         ]
     } }
   ]

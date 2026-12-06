@@ -6,18 +6,19 @@
 //! MTEF、纯文本表格、HTML、纯文本，位图不进入公式树。纯文本是制表符分隔的多行表格时，
 //! 粘贴成矩阵而不是一条公式。
 //!
-//! X11 的剪贴板需要一个存活的属主进程来服务多个 target，`clipboard_owner.py` 就是这个
-//! 属主（公式负载只有几 KB，不需要 INCR）。Wayland 应用经合成器桥接读取 X 属主的内容。
-
-#[cfg(not(windows))]
-use std::path::PathBuf;
-#[cfg(not(windows))]
-use std::process::{Command, Stdio};
+//! 读写按平台各有一个后端。Windows 的系统剪贴板自己持有写进去的数据；macOS 走
+//! NSPasteboard，写入后同样由系统持有；X11 的剪贴板需要一个存活的属主进程来服务多个
+//! target，`clipboard_owner.py` 就是这个属主（公式负载只有几 KB，不需要 INCR）。
+//! Wayland 应用经合成器桥接读取 X 属主的内容。
 
 use mt_core::{Math, Matrix, MatrixKind, Node, Side};
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod x11;
 
 /// 一条公式的剪贴板负载，只构造选中的格式。
 #[derive(Default)]
@@ -77,18 +78,6 @@ fn html_fragment(mathml: &str, omml: &str) -> String {
     format!("<html><body><!--StartFragment-->{mathml}{omml}<!--EndFragment--></body></html>")
 }
 
-/// 取剪贴板属主脚本（随二进制部署）并写到临时目录，返回其路径。
-#[cfg(not(windows))]
-fn stage_owner_script() -> Result<PathBuf, String> {
-    let path = std::env::temp_dir().join(format!(
-        "mathtype-clipboard-owner-{}.py",
-        std::process::id()
-    ));
-    std::fs::write(&path, include_str!("clipboard_owner.py"))
-        .map_err(|error| format!("写入剪贴板属主脚本失败：{error}"))?;
-    Ok(path)
-}
-
 /// 把一条公式按选中的格式写入系统剪贴板。
 #[cfg(windows)]
 pub fn copy(
@@ -100,93 +89,26 @@ pub fn copy(
     windows::copy(&payload)
 }
 
-/// 把一条公式按选中的格式写入系统剪贴板。属主进程接管剪贴板直到有程序替换它。
-#[cfg(not(windows))]
+/// 把一条公式按选中的格式写入系统剪贴板。写入后 NSPasteboard 持有数据。
+#[cfg(target_os = "macos")]
 pub fn copy(
     math: &mt_core::Math,
     preferences: &mt_mtef::Preferences,
     formats: super::settings::ClipboardTargets,
 ) -> Result<(), String> {
     let payload = payload(math, preferences, formats)?;
-    let script = stage_owner_script()?;
-    let mut files = Vec::new();
-    for (name, bytes) in [
-        (mt_mtef::CLIPBOARD_FORMAT, payload.mtef.as_deref()),
-        ("text/html", payload.html.as_deref().map(str::as_bytes)),
-        ("text/plain", payload.latex.as_deref().map(str::as_bytes)),
-        ("image/png", payload.png.as_deref()),
-    ] {
-        let Some(bytes) = bytes else {
-            continue;
-        };
-        let safe_name = name.replace('/', "_");
-        let path = std::env::temp_dir().join(format!(
-            "mathtype-clip-{safe_name}-{}.bin",
-            std::process::id()
-        ));
-        std::fs::write(&path, bytes).map_err(|error| format!("写入负载失败：{error}"))?;
-        files.push((name.to_owned(), path));
-    }
-    if files.is_empty() {
-        return Err("没有选中的剪贴板格式".to_owned());
-    }
-    let mut arguments = vec![script.into_os_string()];
-    for (name, path) in &files {
-        arguments.push("--target".into());
-        arguments.push(name.into());
-        arguments.push("--file".into());
-        arguments.push(path.into());
-    }
-    run_owner("python3", &arguments)
+    macos::copy(&payload)
 }
 
-/// Start the clipboard owner and report a run that died before it could serve anything.
-///
-/// The owner has to stay alive serving the formats until another program takes the clipboard, so
-/// a process that has already exited never put the payload anywhere. Saying the copy succeeded
-/// would leave the caller pasting an empty clipboard, and a cut would delete the selection with
-/// nothing to put back.
-#[cfg(not(windows))]
-fn run_owner(program: &str, arguments: &[std::ffi::OsString]) -> Result<(), String> {
-    let mut command = Command::new(program);
-    command
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    if let Some(display) = std::env::var_os("DISPLAY") {
-        command.env("DISPLAY", display);
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("启动剪贴板属主失败：{error}"))?;
-    // Watch the interpreter for a moment after it starts. One that exits here never carried the
-    // payload anywhere, and the caller has to hear that rather than be told the copy succeeded.
-    // The wait is short because copying happens on the interface thread.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
-    loop {
-        match child.try_wait() {
-            Ok(None) if std::time::Instant::now() >= deadline => return Ok(()),
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
-            Ok(Some(status)) => {
-                let mut detail = String::new();
-                if let Some(mut stderr) = child.stderr.take() {
-                    let _ = std::io::Read::read_to_string(&mut stderr, &mut detail);
-                }
-                let detail = detail.trim();
-                let mut message = if detail.is_empty() {
-                    format!("剪贴板属主启动后退出（{status}）")
-                } else {
-                    format!("剪贴板属主启动后退出（{status}）：{detail}")
-                };
-                if detail.contains("No module named") {
-                    message.push_str("\n复制与粘贴要用到 python3 的 xlib 模块与 xclip 命令");
-                }
-                return Err(message);
-            }
-            Err(error) => return Err(format!("读取剪贴板属主状态失败：{error}")),
-        }
-    }
+/// 把一条公式按选中的格式写入系统剪贴板。属主进程接管剪贴板直到有程序替换它。
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn copy(
+    math: &mt_core::Math,
+    preferences: &mt_mtef::Preferences,
+    formats: super::settings::ClipboardTargets,
+) -> Result<(), String> {
+    let payload = payload(math, preferences, formats)?;
+    x11::copy(&payload)
 }
 
 /// 粘贴得到的内容：整条公式，或要在光标处插入的表格。
@@ -221,20 +143,34 @@ impl Paste {
 }
 
 /// 读取系统剪贴板并解析，按 MTEF、纯文本表格、HTML、纯文本的顺序降级。
+#[cfg(target_os = "macos")]
+pub fn paste() -> Result<Paste, String> {
+    macos::paste()
+}
+
+/// 读取系统剪贴板并解析，按 MTEF、纯文本表格、HTML、纯文本的顺序降级。
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn paste() -> Result<Paste, String> {
+    x11::paste()
+}
+
+/// 在剪贴板提供的 target 里按 MTEF、纯文本表格、HTML、纯文本的顺序降级取内容。
 /// `image/png` 等位图格式无法还原成树，返回带说明的错误。
 #[cfg(not(windows))]
-pub fn paste() -> Result<Paste, String> {
-    let targets = clipboard_targets()?;
+fn negotiate(
+    targets: &[String],
+    read: impl Fn(&str) -> Result<Vec<u8>, String>,
+) -> Result<Paste, String> {
     let offers = |name: &str| targets.iter().any(|offered| offered == name);
     if offers(mt_mtef::CLIPBOARD_FORMAT) {
-        let data = clipboard_read(mt_mtef::CLIPBOARD_FORMAT)?;
+        let data = read(mt_mtef::CLIPBOARD_FORMAT)?;
         if let Some(paste) = parse_clipboard(mt_mtef::CLIPBOARD_FORMAT, &data) {
             return Ok(paste);
         }
     }
     // 表格文本先于 HTML 尝试：Word 与 Excel 的 HTML 剪贴板把单元格拼成一串文本，丢掉行列。
     let plain = offers("text/plain")
-        .then(|| clipboard_read("text/plain").ok())
+        .then(|| read("text/plain").ok())
         .flatten();
     if let Some(data) = &plain {
         if let Some(rows) = parse_table(&String::from_utf8_lossy(data)) {
@@ -242,7 +178,7 @@ pub fn paste() -> Result<Paste, String> {
         }
     }
     if offers("text/html") {
-        let data = clipboard_read("text/html")?;
+        let data = read("text/html")?;
         if let Some(paste) = parse_clipboard("text/html", &data) {
             return Ok(paste);
         }
@@ -350,9 +286,13 @@ pub fn preferences() -> Result<mt_mtef::Preferences, String> {
     {
         windows::preferences()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        x11_preferences()
+        macos::preferences()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        x11::preferences()
     }
 }
 
@@ -363,17 +303,19 @@ fn declared_preferences(data: &[u8]) -> Result<mt_mtef::Preferences, String> {
         .ok_or_else(|| "剪贴板公式没有声明字号、样式、间距".to_owned())
 }
 
-/// The preferences from the MTEF target on the X11 clipboard.
+/// The preferences from the MTEF target on the system clipboard.
 #[cfg(not(windows))]
-fn x11_preferences() -> Result<mt_mtef::Preferences, String> {
-    let targets = clipboard_targets()?;
+fn mtef_preferences(
+    targets: &[String],
+    read: impl Fn(&str) -> Result<Vec<u8>, String>,
+) -> Result<mt_mtef::Preferences, String> {
     if !targets
         .iter()
         .any(|target| target == mt_mtef::CLIPBOARD_FORMAT)
     {
         return Err("剪贴板里没有带公式偏好的 MTEF 公式".to_owned());
     }
-    let data = clipboard_read(mt_mtef::CLIPBOARD_FORMAT)?;
+    let data = read(mt_mtef::CLIPBOARD_FORMAT)?;
     declared_preferences(&data)
 }
 
@@ -402,37 +344,6 @@ fn strip_html(html: &str) -> String {
         }
     }
     text
-}
-
-/// 列出剪贴板当前提供的 target。
-#[cfg(not(windows))]
-fn clipboard_targets() -> Result<Vec<String>, String> {
-    let output = Command::new("xclip")
-        .args(["-selection", "clipboard", "-t", "TARGETS", "-o"])
-        .output()
-        .map_err(|error| format!("读取剪贴板清单失败：{error}"))?;
-    if !output.status.success() {
-        return Err("剪贴板不可用（xclip 读取失败）".to_owned());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && *line != "TARGETS")
-        .map(str::to_owned)
-        .collect())
-}
-
-/// 读取剪贴板中一个 target 的字节。
-#[cfg(not(windows))]
-fn clipboard_read(target: &str) -> Result<Vec<u8>, String> {
-    let output = Command::new("xclip")
-        .args(["-selection", "clipboard", "-t", target, "-o"])
-        .output()
-        .map_err(|error| format!("读取剪贴板 {target} 失败：{error}"))?;
-    if !output.status.success() || output.stdout.is_empty() {
-        return Err(format!("剪贴板 {target} 没有内容"));
-    }
-    Ok(output.stdout)
 }
 
 /// Wrap an HTML fragment in the `HTML Format` header Windows applications expect.
@@ -524,19 +435,6 @@ mod tests {
 
     fn cell_latex(cell: &mt_core::Node) -> String {
         mt_tex::to_latex(&mt_core::Math::new(cell.clone())).into_value()
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn an_owner_that_exits_reports_the_copy_as_failed() {
-        // `false` starts and exits at once, the way the owner does when the interpreter is
-        // missing a module.
-        let error = run_owner("false", &[]).expect_err("an owner that exited carried nothing");
-        assert!(error.contains("启动后退出"), "{error}");
-        assert!(
-            error.contains("退出码") || error.contains("exit status"),
-            "{error}"
-        );
     }
 
     #[test]
