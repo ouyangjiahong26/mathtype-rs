@@ -17,6 +17,7 @@ use crate::clipboard;
 use crate::com::{Object, Variant};
 use crate::format_choice::{FormatChoice, FormatScope, FormatSource};
 use crate::format_selection::{SelectionKind, classify_selection, shared_part};
+use crate::i18n::{Text, t};
 use crate::word;
 
 /// The size used when the host reports no usable font size for the selection.
@@ -347,7 +348,7 @@ pub fn batch_convert(application: &Object) -> Outcome {
         scope,
     };
     let outcome = mt_batch::run(&bytes, &options, &mut |_| true)
-        .map_err(|error| format!("批量转换失败: {error}"))?;
+        .map_err(|error| t!(Text::BatchFailed, error = error))?;
     let report = &outcome.report;
 
     let stem = Path::new(&name).file_stem().map_or_else(
@@ -364,18 +365,18 @@ pub fn batch_convert(application: &Object) -> Outcome {
         .map_err(|error| format!("{} could not be written: {error}", report_path.display()))?;
 
     let scope_note = if scoped {
-        "（仅选区内的公式）"
+        t!(Text::BatchScopeSelection)
     } else {
-        "（整篇文档）"
+        t!(Text::BatchScopeDocument)
     };
-    Ok(format!(
-        "批量转换{}：共 {} 个，成功 {}，失败 {}；另存为 {}，报告 {}",
-        scope_note,
-        report.total,
-        report.succeeded,
-        report.failures.len(),
-        target.display(),
-        report_path.display()
+    Ok(t!(
+        Text::BatchSummary,
+        scope = scope_note,
+        total = report.total,
+        succeeded = report.succeeded,
+        failed = report.failures.len(),
+        docx = target.display(),
+        report = report_path.display()
     ))
 }
 
@@ -934,24 +935,24 @@ pub fn modify_break(application: &Object) -> Outcome {
     let document =
         word::active_document(application).map_err(failed("the document could not be read"))?;
     let Some(found) = nearest_break(&document, selection_start)? else {
-        return Err("没有可修改的章节断点：请先把光标放在断点之后。".to_string());
+        return Err(t!(Text::BreakNoneToModify).to_string());
     };
     let (range, chapter, section) = (found.range, found.chapter, found.section);
     let Some(choice) = crate::dialog::ask_break_edit(parent_window(application), chapter, section)
     else {
-        return Ok("章节断点未改动".to_string());
+        return Ok(t!(Text::BreakUnchanged).to_string());
     };
     if choice.delete {
         range
             .call("Delete", Vec::new())
             .map_err(failed("the break could not be deleted"))?;
-        return Ok("章节断点已删除，更新域后编号重排".to_string());
+        return Ok(t!(Text::BreakDeleted).to_string());
     }
     if (choice.chapter, choice.section) == (chapter, section) {
-        return Ok("章节断点未改动".to_string());
+        return Ok(t!(Text::BreakUnchanged).to_string());
     }
     if !rewrite_break_fields(&range, choice.chapter, choice.section)? {
-        return Err("章节断点里没有可改写的复位域".to_string());
+        return Err(t!(Text::BreakNoResetField).to_string());
     }
     // The values are read back from the paragraph, so a host that did not take them reports an
     // error instead of success.
@@ -959,9 +960,9 @@ pub fn modify_break(application: &Object) -> Outcome {
         .get_string("WordOpenXML")
         .map_err(failed("the break could not be read back"))?;
     if mt_numbering::break_values_in_xml(&written) != Some((choice.chapter, choice.section)) {
-        return Err("章节断点的域没有改成新值，请更新域后重试".to_string());
+        return Err(t!(Text::BreakFieldNotSet).to_string());
     }
-    Ok("章节断点已修改，更新域后编号重排".to_string())
+    Ok(t!(Text::BreakModified).to_string())
 }
 
 /// A break paragraph the add-in reached, with the counters its fields carry.
@@ -1241,16 +1242,16 @@ pub fn numbering_settings(application: &Object, style: mt_numbering::NumberStyle
 /// fallback. The operation itself is the shared `mt-batch` reset, so the Word entry adds only the
 /// dialog, the selection mapping and the baseline resolution.
 pub fn format_equations(application: &Object) -> Outcome {
-    let document =
-        word::active_document(application).map_err(|error| format!("读取当前文档失败：{error}"))?;
+    let document = word::active_document(application)
+        .map_err(|error| t!(Text::ReadDocumentFailed, error = error))?;
     let path = document
         .get_string("FullName")
-        .map_err(|error| format!("读取文档路径失败：{error}"))?;
+        .map_err(|error| t!(Text::ReadPathFailed, error = error))?;
     if !path.contains(['/', '\\']) {
-        return Err("请先保存文档，再执行“格式化公式”。".to_string());
+        return Err(t!(Text::SaveBeforeFormat).to_string());
     }
     let Some(choice) = crate::dialog::ask_format_equations(parent_window(application)) else {
-        return Ok("已取消格式化公式。".to_string());
+        return Ok(t!(Text::FormatCancelled).to_string());
     };
     let input = PathBuf::from(&path);
     let (preferences, preset_name) = format_preferences(&document, &choice)?;
@@ -1264,8 +1265,8 @@ pub fn format_equations(application: &Object) -> Outcome {
     let (bytes, indices) = match choice.scope {
         FormatScope::Document => {
             save_document(&document, false)?;
-            let bytes =
-                std::fs::read(&input).map_err(|error| format!("读取 {path} 失败：{error}"))?;
+            let bytes = std::fs::read(&input)
+                .map_err(|error| t!(Text::ReadFileFailed, path = path, error = error))?;
             (bytes, None)
         }
         FormatScope::Selection => {
@@ -1273,7 +1274,7 @@ pub fn format_equations(application: &Object) -> Outcome {
             let name = unique_bookmark_name(&document)?;
             let (bytes, indices) = map_selection(&document, &input, &selection, &name)?;
             if indices.is_empty() {
-                return Ok("选中的内容里没有公式对象，未写出文件。".to_string());
+                return Ok(t!(Text::FormatSelectionEmpty).to_string());
             }
             (bytes, Some(indices))
         }
@@ -1289,44 +1290,52 @@ pub fn format_equations(application: &Object) -> Outcome {
         scope,
         &mut |_| true,
     )
-    .map_err(|error| format!("格式化公式失败：{error}"))?;
+    .map_err(|error| t!(Text::FormatFailed, error = error))?;
     let report = &outcome.report;
     let scope_note = match &indices {
-        None => "整篇文档".to_owned(),
-        Some(indices) => format!("选中的 {} 个公式", indices.len()),
+        None => t!(Text::FormatScopeDocument).to_owned(),
+        Some(indices) => t!(Text::FormatScopeSelection, count = indices.len()),
     };
-    std::fs::write(&report_path, report.to_text())
-        .map_err(|error| format!("写不出 {}：{error}", report_path.display()))?;
+    std::fs::write(&report_path, report.to_text()).map_err(|error| {
+        t!(
+            Text::WriteFailed,
+            path = report_path.display(),
+            error = error
+        )
+    })?;
     let Some(docx) = &outcome.docx else {
         if report.total == 0 {
-            return Ok(format!(
-                "{scope_note}里没有公式对象，未写出 {}，报告 {}",
-                out.display(),
-                report_path.display()
+            return Ok(t!(
+                Text::FormatNothingToWrite,
+                scope_note = scope_note,
+                docx = out.display(),
+                report = report_path.display()
             ));
         }
-        let mut message = format!(
-            "没有可写出的公式对象，全部 {} 个失败，报告 {}",
-            report.total,
-            report_path.display()
+        let mut message = t!(
+            Text::FormatAllFailed,
+            total = report.total,
+            report = report_path.display()
         );
         message.push_str(&failure_lines(&report.failures));
         return Ok(message);
     };
-    std::fs::write(&out, docx).map_err(|error| format!("写不出 {}：{error}", out.display()))?;
+    std::fs::write(&out, docx)
+        .map_err(|error| t!(Text::WriteFailed, path = out.display(), error = error))?;
     application
         .get_object("Documents")
         .and_then(|documents| {
             documents.call_object("Open", vec![Variant::bstr(&out.to_string_lossy())])
         })
-        .map_err(|error| format!("打开重设后的副本失败：{error}"))?;
-    let mut message = format!(
-        "格式化公式完成（{scope_note}）：共 {} 个，成功 {}，失败 {}，另存为 {}，报告 {}",
-        report.total,
-        report.succeeded,
-        report.failures.len(),
-        out.display(),
-        report_path.display()
+        .map_err(|error| t!(Text::FormatOpenCopyFailed, error = error))?;
+    let mut message = t!(
+        Text::FormatDone,
+        scope_note = scope_note,
+        total = report.total,
+        succeeded = report.succeeded,
+        failed = report.failures.len(),
+        docx = out.display(),
+        report = report_path.display()
     );
     message.push_str(&failure_lines(&report.failures));
     Ok(message)
@@ -1339,19 +1348,37 @@ fn format_preferences(
 ) -> Result<(mt_mtef::Preferences, String), String> {
     match choice.source {
         FormatSource::Preset => {
-            let spec = choice.preset.as_deref().unwrap_or("默认");
-            let spec = preset_spec(document, spec)?;
+            let spec = builtin_id(choice.preset.as_deref().unwrap_or("default"));
+            let spec = preset_spec(document, &spec)?;
             let preset = mt_style_preset::resolve(&spec)
-                .map_err(|error| format!("读取样式预设失败：{error}"))?;
+                .map_err(|error| t!(Text::PresetReadFailed, error = error))?;
             Ok((mt_style_preset::to_preferences(&preset), preset.name))
         }
         FormatSource::Clipboard => {
-            let preferences =
-                clipboard::preferences().map_err(|error| format!("读取剪贴板公式失败：{error}"))?;
-            Ok((preferences, "剪贴板公式".to_owned()))
+            let preferences = clipboard::preferences()
+                .map_err(|error| t!(Text::ClipboardReadFailed, error = error))?;
+            Ok((preferences, t!(Text::BaselineClipboard).to_owned()))
         }
-        FormatSource::NewEquation => Ok((new_equation_preferences()?, "新公式偏好".to_owned())),
+        FormatSource::NewEquation => Ok((
+            new_equation_preferences()?,
+            t!(Text::BaselineNewEquation).to_owned(),
+        )),
     }
+}
+
+/// The built-in a preset box names by its label, as the id the editor resolves in every
+/// language. Anything else is given back as it is: a file path, or a name typed by the user.
+fn builtin_id(spec: &str) -> String {
+    const BUILTINS: [(&str, Text); 4] = [
+        ("default", Text::PresetDefault),
+        ("classic", Text::PresetClassic),
+        ("compact", Text::PresetCompact),
+        ("large-print", Text::PresetLargePrint),
+    ];
+    BUILTINS
+        .iter()
+        .find(|(_, label)| t!(*label) == spec)
+        .map_or_else(|| spec.to_owned(), |(id, _)| (*id).to_owned())
 }
 
 /// A preset spec relative to the document's directory, so a typed file name finds the file the
@@ -1366,10 +1393,10 @@ fn preset_spec(document: &Object, spec: &str) -> Result<String, String> {
     }
     let full = document
         .get_string("FullName")
-        .map_err(|error| format!("读取文档路径失败：{error}"))?;
+        .map_err(|error| t!(Text::ReadPathFailed, error = error))?;
     let directory = Path::new(&full)
         .parent()
-        .ok_or_else(|| "文档没有所在目录。".to_string())?;
+        .ok_or_else(|| t!(Text::DocumentNoDirectory).to_string())?;
     Ok(directory.join(path).to_string_lossy().into_owned())
 }
 
@@ -1377,66 +1404,63 @@ fn preset_spec(document: &Object, spec: &str) -> Result<String, String> {
 fn new_equation_preferences() -> Result<mt_mtef::Preferences, String> {
     let path = std::env::var_os("APPDATA")
         .map(PathBuf::from)
-        .ok_or_else(|| "找不到 APPDATA，无法读取新公式偏好。".to_string())?
+        .ok_or_else(|| t!(Text::NoAppData).to_string())?
         .join("mathtype-rs")
         .join("new-equation.ini");
     let preset = mt_style_preset::new_equation_preset(&path)
-        .map_err(|error| format!("新公式偏好无法读取：{error}"))?;
+        .map_err(|error| t!(Text::NewEquationUnreadable, error = error))?;
     Ok(mt_style_preset::to_preferences(&preset))
 }
 
 /// The range whose objects a selection-scoped run covers.
 fn format_selection_range(application: &Object) -> Result<Object, String> {
-    let selection =
-        word::selection(application).map_err(|error| format!("读取选区失败：{error}"))?;
+    let selection = word::selection(application)
+        .map_err(|error| t!(Text::ReadSelectionFailed, error = error))?;
     let story = selection
         .get_i32("StoryType")
-        .map_err(|error| format!("读取选区范围失败：{error}"))?;
+        .map_err(|error| t!(Text::ReadRangeFailed, error = error))?;
     let kind = selection
         .get_i32("Type")
-        .map_err(|error| format!("读取选区类型失败：{error}"))?;
+        .map_err(|error| t!(Text::ReadSelectionTypeFailed, error = error))?;
     let start = selection
         .get_i32("Start")
-        .map_err(|error| format!("读取选区范围失败：{error}"))?;
+        .map_err(|error| t!(Text::ReadRangeFailed, error = error))?;
     let end = selection
         .get_i32("End")
-        .map_err(|error| format!("读取选区范围失败：{error}"))?;
+        .map_err(|error| t!(Text::ReadRangeFailed, error = error))?;
     let ranges = selection
         .get_object("Ranges")
-        .map_err(|error| format!("读取选区范围失败：{error}"))?;
-    let range_count = word::count(&ranges).map_err(|error| format!("读取选区范围失败：{error}"))?;
+        .map_err(|error| t!(Text::ReadRangeFailed, error = error))?;
+    let range_count =
+        word::count(&ranges).map_err(|error| t!(Text::ReadRangeFailed, error = error))?;
     let shapes = if kind == 3 {
         Some(
             selection
                 .get_object("InlineShapes")
-                .map_err(|error| format!("读取选区对象失败：{error}"))?,
+                .map_err(|error| t!(Text::ReadSelectedObjectFailed, error = error))?,
         )
     } else {
         None
     };
     let shape_count = match &shapes {
-        Some(shapes) => {
-            word::count(shapes).map_err(|error| format!("读取选区对象失败：{error}"))?
-        }
+        Some(shapes) => word::count(shapes)
+            .map_err(|error| t!(Text::ReadSelectedObjectFailed, error = error))?,
         None => 0,
     };
     match classify_selection(story, kind, start, end, range_count, shape_count) {
         SelectionKind::Normal => selection
             .get_object("Range")
-            .map_err(|error| format!("读取选区范围失败：{error}")),
+            .map_err(|error| t!(Text::ReadRangeFailed, error = error)),
         SelectionKind::InlineShape => {
             let shapes = shapes.expect("counted above");
-            let shape =
-                word::item(&shapes, 1).map_err(|error| format!("读取选区对象失败：{error}"))?;
+            let shape = word::item(&shapes, 1)
+                .map_err(|error| t!(Text::ReadSelectedObjectFailed, error = error))?;
             shape
                 .get_object("Range")
-                .map_err(|error| format!("读取选区范围失败：{error}"))
+                .map_err(|error| t!(Text::ReadRangeFailed, error = error))
         }
-        SelectionKind::Empty => Err("请先选中公式，或改选全文档。".to_string()),
-        SelectionKind::Unsupported => Err(
-            "只支持正文中的单选区。页眉、页脚、脚注、文本框、表格列与多区域选区暂不支持。"
-                .to_string(),
-        ),
+        SelectionKind::Empty => Err(t!(Text::SelectEquationsFirst).to_string()),
+        SelectionKind::Unsupported => Err(t!(Text::SelectionUnsupported).to_string()),
     }
 }
 
@@ -1450,7 +1474,7 @@ fn save_document(document: &Object, force: bool) -> Result<(), String> {
     if force || !saved {
         document
             .call("Save", Vec::new())
-            .map_err(|error| format!("保存文档失败：{error}"))?;
+            .map_err(|error| t!(Text::SaveFailed, error = error))?;
     }
     Ok(())
 }
@@ -1459,10 +1483,10 @@ fn save_document(document: &Object, force: bool) -> Result<(), String> {
 fn bookmark_exists(document: &Object, name: &str) -> Result<bool, String> {
     let bookmarks = document
         .get_object("Bookmarks")
-        .map_err(|error| format!("读取书签失败：{error}"))?;
+        .map_err(|error| t!(Text::ReadBookmarkFailed, error = error))?;
     let value = bookmarks
         .call("Exists", vec![Variant::bstr(name)])
-        .map_err(|error| format!("读取书签失败：{error}"))?;
+        .map_err(|error| t!(Text::ReadBookmarkFailed, error = error))?;
     Ok(value.number().map(|number| number != 0.0).unwrap_or(false))
 }
 
@@ -1476,7 +1500,7 @@ fn unique_bookmark_name(document: &Object) -> Result<String, String> {
             return Ok(name);
         }
     }
-    Err("无法生成唯一的临时书签名。".to_string())
+    Err(t!(Text::NoUniqueBookmarkName).to_string())
 }
 
 /// Marks the selection, maps the bookmark to `mt-batch` ordinals, and removes the bookmark
@@ -1490,13 +1514,13 @@ fn map_selection(
     range
         .get_object("Bookmarks")
         .and_then(|bookmarks| bookmarks.call_object("Add", vec![Variant::bstr(name)]))
-        .map_err(|error| format!("添加临时书签失败：{error}"))?;
+        .map_err(|error| t!(Text::AddBookmarkFailed, error = error))?;
     let mapped = (|| -> Result<(Vec<u8>, Vec<usize>), String> {
         save_document(document, true)?;
         let bookmarked = std::fs::read(input)
-            .map_err(|error| format!("读取 {} 失败：{error}", input.display()))?;
+            .map_err(|error| t!(Text::ReadNamedFailed, name = input.display(), error = error))?;
         let document = mt_docx::Document::open(&bookmarked)
-            .map_err(|error| format!("读取文档 XML 失败：{error}"))?;
+            .map_err(|error| t!(Text::ReadDocumentXmlFailed, error = error))?;
         let content = crate::bookmarks::content_range(document.document_xml(), name)?;
         let indices = mt_batch::format_target_indices_in_range(&bookmarked, content)?;
         Ok((bookmarked, indices))
@@ -1506,19 +1530,24 @@ fn map_selection(
             .get_object("Bookmarks")
             .and_then(|bookmarks| bookmarks.call_object("Item", vec![Variant::bstr(name)]))
             .and_then(|bookmark| bookmark.call("Delete", Vec::new()))
-            .map_err(|error| format!("删除临时书签失败：{error}"))?;
+            .map_err(|error| t!(Text::RemoveBookmarkFailed, error = error))?;
         if bookmark_exists(document, name)? {
-            return Err(format!("临时书签“{name}”没有删除，请手动删除后再试。"));
+            return Err(t!(Text::BookmarkLeftBehind, name = name));
         }
         save_document(document, true)
     })();
     match (mapped, cleaned) {
-        (Err(mapping), Err(cleanup)) => Err(format!("{mapping}。删除临时书签也失败：{cleanup}")),
+        (Err(mapping), Err(cleanup)) => Err(t!(
+            Text::MappingAndCleanupFailed,
+            mapping = mapping,
+            cleanup = cleanup
+        )),
         (Err(error), Ok(())) => Err(error),
         (Ok(_), Err(error)) => Err(error),
         (Ok((bookmarked, indices)), Ok(())) => {
-            let clean = std::fs::read(input)
-                .map_err(|error| format!("读取 {} 失败：{error}", input.display()))?;
+            let clean = std::fs::read(input).map_err(|error| {
+                t!(Text::ReadNamedFailed, name = input.display(), error = error)
+            })?;
             let before: Vec<Option<String>> = mt_batch::format_targets(&bookmarked)?
                 .into_iter()
                 .map(|target| target.part)
@@ -1528,14 +1557,10 @@ fn map_selection(
                 .map(|target| target.part)
                 .collect();
             if before != after {
-                return Err(
-                    "删除临时书签后文档的公式对象顺序发生了变化，已停止格式化。".to_string()
-                );
+                return Err(t!(Text::OrderChanged).to_string());
             }
             if let Some(part) = shared_part(&after, &indices) {
-                return Err(format!(
-                    "选中的公式与未选中的公式共用嵌入部件 {part}，无法只改其中一个。请改选全文档。"
-                ));
+                return Err(t!(Text::SharedPart, part = part));
             }
             Ok((clean, indices))
         }

@@ -11,6 +11,7 @@ use mt_numbering::FieldKind;
 use crate::browse::{self, Action, BreakMark, Category, Entry};
 use crate::com::{Object, Variant};
 use crate::commands::{Outcome, failed};
+use crate::i18n::{Text, t};
 use crate::word;
 
 /// One listed object and the range that selects it.
@@ -42,7 +43,7 @@ pub fn content(application: &Object, control: &Object) -> String {
                 .collect::<Vec<_>>(),
         ),
         Err(reason) => {
-            let _ = application.put_string("StatusBar", &format!("公式: {reason}"));
+            let _ = application.put_string("StatusBar", &t!(Text::StatusReason, reason = reason));
             browse::unavailable_menu_xml(category)
         }
     }
@@ -80,7 +81,7 @@ pub fn act(application: &Object, control: &Object) -> Outcome {
         .range
         .call("Select", Vec::new())
         .map_err(failed("the entry could not be selected"))?;
-    Ok(format!("已定位到{}", chosen.entry.label))
+    Ok(t!(Text::BrowseMovedTo, label = chosen.entry.label))
 }
 
 /// Shows the hidden break paragraphs; the user turns them off with the host's show/hide toggle.

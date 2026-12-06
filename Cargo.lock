@@ -1198,6 +1198,7 @@ dependencies = [
 name = "mathtype-word-addin"
 version = "1.2.0"
 dependencies = [
+ "mathtype-i18n",
  "mt-batch",
  "mt-core",
  "mt-docx",
