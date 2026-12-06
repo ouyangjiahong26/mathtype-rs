@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 标签发布收尾与受控回滚：收集两个平台各两种架构的八个产物，生成 SHA256SUMS，
-# 取 docs/releases/<标签>.md 作为 Release 说明，用 gh 创建或幂等更新 GitHub Release 并同步九个附件。
+# 标签发布收尾与受控回滚：收集三个平台共九个产物，生成 SHA256SUMS，
+# 取 docs/releases/<标签>.md 作为 Release 说明，用 gh 创建或幂等更新 GitHub Release 并同步十个附件。
 #
 # 首次创建时单条命令原子化上传全部附件，避免先创建空 Release 再补传。
 # Release 已存在时覆盖同名附件、清理多余旧附件、更新发布标题及说明正文。
@@ -107,7 +107,7 @@ OUT="${RELEASE_OUT_DIR:-release-out}"
 rm -f "$OUT/SHA256SUMS" "$OUT/release-notes.md"
 rm -rf "$OUT/linux-stage" "$OUT/windows-stage"
 
-# 两个平台各两种架构，共八个产物。文件名是打包脚本与 Release 之间的约定，
+# 三个平台，共九个产物。文件名是打包脚本与 Release 之间的约定，
 # 逐个列出而不是按通配收集，少一个或混入旧架构都会在这里失败。
 RELEASE_ASSETS=(
     "mathtype-rs-$VERSION-linux-amd64.tar.gz"
@@ -118,6 +118,7 @@ RELEASE_ASSETS=(
     "mathtype-rs-$VERSION-windows-x64-setup.exe"
     "mathtype-rs-$VERSION-windows-arm64.zip"
     "mathtype-rs-$VERSION-windows-arm64-setup.exe"
+    "mathtype-rs-$VERSION-macos-arm64.tar.gz"
 )
 
 for asset in "${RELEASE_ASSETS[@]}"; do
@@ -207,7 +208,7 @@ else
     ACTION_WORD="已创建"
 fi
 
-# 读回核验 Release 已处于正式公开状态，且附件集合精确等于预期九项且均非空。
+# 读回核验 Release 已处于正式公开状态，且附件集合精确等于预期十项且均非空。
 VERIFY_JSON="$("$GH_BIN" release view "$TAG" --repo "$REPO" --json isDraft,assets)"
 python3 -c '
 import json, sys

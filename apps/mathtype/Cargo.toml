@@ -47,6 +47,16 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
 ] }
 
+# 剪贴板的 NSPasteboard 后端。eframe 经 winit 已把这组 crate 带进 macOS 依赖树，
+# 这里只声明直接用到的子特性。
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "NSArray",
+    "NSData",
+    "NSString",
+] }
+
 [features]
 # 传递给 mt-render，发布构建在放入字体的机器上开启。
 euclid-fonts = ["mt-render/euclid-fonts"]
