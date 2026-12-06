@@ -6,6 +6,10 @@ v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `G
 
 ## [Unreleased]
 
+### 加载项
+
+- LibreOffice 加载项的“格式化公式…”按选区格式化时，条目名为 `Object 1` 一类的公式对象不再被漏掉，原先对这些公式提示“选区里没有公式对象”。重新打开的文档里新插入的公式、复制粘贴出的副本、撤销编辑后恢复的公式都属于这一类。LibreOffice 给嵌入对象的条目名有 `Obj100` 与 `Object 1` 两种形式，加载项原先只按前一种查找。选中的对象读不到时，提示写明是哪个对象（#193）
+
 ### 发布与 CI
 
 - 发布产物增加 macOS Apple Silicon 包 `mathtype-rs-<版本>-macos-arm64.tar.gz`，含编辑器与 LibreOffice 扩展。编辑器剪贴板在 macOS 走 NSPasteboard，多格式读写与 Windows、Linux 一致。新增 `build-macos` 作业，在 macos-15（Apple Silicon，macos-14 镜像已退役）上运行全工作区测试并打包，必需检查从九个增到十个。WPS for Mac 的加载项入口未验证，包不带 WPS 加载项，产物未做代码签名（#188）
