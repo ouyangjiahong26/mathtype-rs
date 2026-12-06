@@ -130,7 +130,7 @@ for idx in "${!required_fonts[@]}"; do
     expected_hash="${expected_for_font[$idx]}"
     candidate="$src_dir/$font"
     if [ -L "$candidate" ] || [ ! -f "$candidate" ]; then
-        echo "错误：字体源目录缺少普通文件 $font：$src_dir" >&2
+        echo "错误：字体源目录缺少普通文件 ${font}：$src_dir" >&2
         exit 1
     fi
     size="$(wc -c < "$candidate" | tr -d '[:space:]')"
@@ -143,7 +143,7 @@ for idx in "${!required_fonts[@]}"; do
         00010000|4f54544f|74727565|74797031)
             ;;
         *)
-            echo "错误：字体文件 $font 头魔数无效（0x$sfnt_magic），不是有效的 TrueType 或 OpenType 字体" >&2
+            echo "错误：字体文件 $font 头魔数无效（0x${sfnt_magic}），不是有效的 TrueType 或 OpenType 字体" >&2
             exit 1
             ;;
     esac
@@ -163,7 +163,7 @@ for font in "${required_fonts[@]}"; do
     cp "$src_dir/$font" "$dest_dir/$font"
     size="$(wc -c < "$dest_dir/$font" | tr -d '[:space:]')"
     digest="$(hash_file "$dest_dir/$font" | cut -c1-12)"
-    echo "已核验 $font（$size B，SHA256 前缀 $digest）"
+    echo "已核验 ${font}（$size B，SHA256 前缀 ${digest}）"
 done
 
 echo "内嵌 Euclid 字体准备完成，共 ${#required_fonts[@]} 个文件已写入 $dest_dir"

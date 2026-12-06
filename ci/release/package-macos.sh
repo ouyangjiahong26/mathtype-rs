@@ -78,7 +78,7 @@ BIN="target/release/mathtype-rs"
 EXPECTED="mathtype-rs $VERSION"
 ACTUAL="$("$BIN" --version)"
 if [ "$ACTUAL" != "$EXPECTED" ]; then
-    echo "错误：$BIN --version 输出为“$ACTUAL”，预期“$EXPECTED”" >&2
+    echo "错误：$BIN --version 输出为“${ACTUAL}”，预期“${EXPECTED}”" >&2
     exit 1
 fi
 
@@ -90,7 +90,7 @@ case "$MAC_ARCH" in
     arm64) EXPECTED_ARCH='arm64' ;;
 esac
 if ! printf '%s' "$MACHO" | grep -q "Mach-O.*executable $EXPECTED_ARCH"; then
-    echo "错误：$BIN 的类型为“$MACHO”，预期 Mach-O 可执行文件 $EXPECTED_ARCH" >&2
+    echo "错误：$BIN 的类型为“${MACHO}”，预期 Mach-O 可执行文件 $EXPECTED_ARCH" >&2
     exit 1
 fi
 echo "可执行文件类型：$MACHO"
@@ -161,7 +161,7 @@ TMP="$(mktemp -d)"
 tar -xzf "$ARCHIVE" -C "$TMP"
 ACTUAL="$("$TMP/mathtype-rs" --version)"
 if [ "$ACTUAL" != "$EXPECTED" ]; then
-    echo "错误：压缩包内的可执行文件 --version 输出为“$ACTUAL”，预期“$EXPECTED”" >&2
+    echo "错误：压缩包内的可执行文件 --version 输出为“${ACTUAL}”，预期“${EXPECTED}”" >&2
     exit 1
 fi
 
