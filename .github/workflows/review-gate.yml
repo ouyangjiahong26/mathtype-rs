@@ -32,7 +32,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          # Branches opened before ci/bot-review.sh landed do not carry it, so
+          # the file comes from the default branch for them.
+          if [ ! -f ci/bot-review.sh ]; then
+            git fetch --depth=1 origin "$DEFAULT_BRANCH"
+            git show "FETCH_HEAD:ci/bot-review.sh" > ci/bot-review.sh
+          fi
           state=$(bash ci/bot-review.sh --pr "$PR" --head "$HEAD_SHA")
           if [ "$state" != "APPROVED" ]; then
             echo "latest review that counts is ${state:-none}, not APPROVED"
