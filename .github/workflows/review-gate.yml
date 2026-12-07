@@ -37,8 +37,12 @@ jobs:
           # Branches opened before ci/bot-review.sh landed do not carry it, so
           # the file comes from the default branch for them.
           if [ ! -f ci/bot-review.sh ]; then
-            git fetch --depth=1 origin "$DEFAULT_BRANCH"
-            git show "FETCH_HEAD:ci/bot-review.sh" > ci/bot-review.sh
+            mkdir -p ci
+            if ! { git fetch --depth=1 origin "$DEFAULT_BRANCH" \
+              && git show "FETCH_HEAD:ci/bot-review.sh" > ci/bot-review.sh; }; then
+              echo "ci/bot-review.sh is not on the PR head and could not be taken from $DEFAULT_BRANCH. Rebase the PR onto $DEFAULT_BRANCH, then request a new review."
+              exit 1
+            fi
           fi
           state=$(bash ci/bot-review.sh --pr "$PR" --head "$HEAD_SHA")
           if [ "$state" != "APPROVED" ]; then
