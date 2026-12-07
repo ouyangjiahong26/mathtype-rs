@@ -8,10 +8,11 @@
 # port the system assigns, and the static server on 3890) are installed as
 # systemd user units so they come back after a reboot.
 #
-# The static server carries Cache-Control: no-store. WPS's embedded browser
-# caches responses that have no cache headers, and a cached copy keeps running
-# after the add-in is upgraded, so the address stays the same while the files
-# behind it change.
+# The static server carries Cache-Control: no-store and serves the add-in both at
+# the root and under the versioned path the manifest points at. WPS's embedded
+# browser caches responses that have no cache headers, and a cached copy keeps
+# running after an upgrade. The version in the URL makes the upgrade ask for a
+# different address, so WPS cannot reuse the previous version's cached copy.
 #
 # The user-facing language is chosen at install time from the locale (LC_ALL,
 # LC_MESSAGES, then LANG): a zh prefix installs the Chinese ribbon and messages,
@@ -202,15 +203,15 @@ chmod +x "$BRIDGE_DATA_DIR/serve_addin.py"
 echo "[install] copied static server into $BRIDGE_DATA_DIR/serve_addin.py"
 
 # --- 2. register in publish.xml, preserving other add-ins ---
-python3 - "$JSADDONS_DIR/publish.xml" "$ADDIN_NAME" "$ADDIN_TYPE" "$VERSION" "$ADDIN_PORT" <<'PY'
+python3 - "$JSADDONS_DIR/publish.xml" "$ADDIN_NAME" "$ADDIN_TYPE" "$ADDIN_PORT" "$REAL_NAME" <<'PY'
 import sys, os, xml.etree.ElementTree as ET
 
-path, name, addin_type, version, port = sys.argv[1:6]
-# The version in the path is the cache key. WPS keeps the add-in files in its
+path, name, addin_type, port, dir_name = sys.argv[1:6]
+# The versioned directory is the cache key. WPS keeps the add-in files in its
 # embedded browser cache, keyed by URL, and an upgrade must not be answered from
-# the previous version's entry. The static server maps this prefix to the
-# versioned directory and also serves the root for the documented health checks.
-url = f"http://127.0.0.1:{port}/{name}_{version}/"
+# the previous version's entry. The static server maps this prefix to the same
+# directory and also serves the root for the documented health checks.
+url = f"http://127.0.0.1:{port}/{dir_name}/"
 
 if os.path.exists(path):
     try:
