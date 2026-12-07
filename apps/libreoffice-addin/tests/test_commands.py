@@ -14,6 +14,7 @@ import unittest
 
 from mathtyper import i18n
 from mathtyper.bridge import BridgeFailure, BridgeUnreachable
+from mathtyper.sessions import OpenEdits
 from mathtyper.commands import (
     COMMANDS,
     GROUPED_COMMANDS,
@@ -49,14 +50,17 @@ def setUpModule():
 
 
 class FakeBridge:
-    """Scripted bridge: answers in order, plus a call log."""
+    """Scripted bridge: answers in order, plus a call log.
+
+    An editing session stays open until the test ends it: `compose` records
+    the session's completion, and `editor_closes` runs the oldest one.
+    """
 
     # The check-service flow names the address the bridge answered on.
     base_url = "http://127.0.0.1:8760"
 
-    def __init__(self, compose_answers=None, equation_answers=None, snippets=None,
+    def __init__(self, equation_answers=None, snippets=None,
                  equation_errors=None, mathml_answers=None, mathml_errors=None, **overrides):
-        self.compose_answers = list(compose_answers or [])
         self.equation_answers = list(equation_answers or [])
         self.equation_errors = list(equation_errors or [])
         self.mathml_answers = list(mathml_answers or [])
@@ -66,6 +70,8 @@ class FakeBridge:
         self.equation_calls = []
         self.mathml_calls = []
         self.snippet_calls = []
+        self.sessions = []
+        self.compose_error = None
         self.png_calls = []
         self.png_answers = []
         self.conversions = []
@@ -127,9 +133,18 @@ class FakeBridge:
         self.health_checks += 1
         return self.health_answers.pop(0) if self.health_answers else True
 
-    def compose(self, seed):
+    def compose(self, seed, on_done):
         self.compose_calls.append(seed)
-        return self.compose_answers.pop(0)
+        if self.compose_error is not None:
+            # A session that could not start is reported at once, as the real client does.
+            on_done(self.compose_error, None)
+            return
+        self.sessions.append(on_done)
+
+    def editor_closes(self, error, latex):
+        """The editor of the oldest open session closes: with `error` None and
+        `latex` the edited equation, or with neither when it was cancelled."""
+        self.sessions.pop(0)(error, latex)
 
     def equation_of(self, compound_file):
         self.equation_calls.append(compound_file)
@@ -182,6 +197,8 @@ class FakeWriter:
         self.selected_parts = []
         self.selected_error = None
         self.stored = None
+        self.open = True
+        self.removed = None
         self.break_values = (1, None)
         self.break_edit = (2, None, False)
         self.break_asked = []
@@ -196,6 +213,12 @@ class FakeWriter:
 
     def insertion_point(self, doc):
         return self.point
+
+    def is_closed(self, doc):
+        return not self.open
+
+    def still_in(self, doc, obj):
+        return obj is not self.removed
 
     def native_equation_bytes(self, doc, obj):
         self.reads.append(obj)
@@ -342,13 +365,13 @@ class ReferenceFlowTests(unittest.TestCase):
 
 class EditFlowTests(unittest.TestCase):
     def test_a_saved_session_replaces_the_object_with_the_edited_equation(self):
-        bridge = FakeBridge(
-            compose_answers=["x_1"],
-            equation_answers=["<mml-old/>"],
-        )
+        bridge = FakeBridge(equation_answers=["<mml-old/>"])
         writer = FakeWriter(selected=OBJ, compound=COMPOUND)
 
         edit_equation_flow(DOC, bridge, writer)
+        self.assertEqual(writer.replaced, [], "the editor is still open")
+
+        bridge.editor_closes(None, "x_1")
 
         self.assertEqual(writer.reads, [OBJ])
         self.assertEqual(bridge.equation_calls, [COMPOUND])
@@ -357,15 +380,91 @@ class EditFlowTests(unittest.TestCase):
         self.assertEqual(writer.inserted, [])
 
     def test_a_cancelled_session_leaves_the_object_untouched(self):
-        bridge = FakeBridge(compose_answers=[None], equation_answers=["<mml-old/>"])
+        bridge = FakeBridge(equation_answers=["<mml-old/>"])
         writer = FakeWriter(selected=OBJ, compound=COMPOUND)
 
         edit_equation_flow(DOC, bridge, writer)
+        bridge.editor_closes(None, None)
 
         self.assertEqual(writer.replaced, [])
 
+    def test_a_failed_session_raises_the_failure_and_leaves_the_object_untouched(self):
+        # The failure is raised where the session's completion runs, so the entry
+        # shows it the way it shows a command's own failure.
+        bridge = FakeBridge(equation_answers=["<mml-old/>"])
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND)
+
+        edit_equation_flow(DOC, bridge, writer)
+        with self.assertRaises(BridgeUnreachable):
+            bridge.editor_closes(BridgeUnreachable("本地转换服务没有应答"), None)
+
+        self.assertEqual(writer.replaced, [])
+
+    def test_an_object_with_an_open_editor_does_not_open_a_second_one(self):
+        bridge = FakeBridge(equation_answers=["<mml-old/>", "<mml-old/>"])
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND)
+        open_edits = OpenEdits()
+
+        edit_equation_flow(DOC, bridge, writer, open_edits)
+        edit_equation_flow(DOC, bridge, writer, open_edits)
+        self.assertEqual(bridge.compose_calls, ["<mml-old/>"])
+
+        # The editor closed: the object can be edited again.
+        bridge.editor_closes(None, "x_1")
+        edit_equation_flow(DOC, bridge, writer, open_edits)
+        self.assertEqual(bridge.compose_calls, ["<mml-old/>", "<mml-old/>"])
+
+    def test_an_object_can_be_edited_again_after_its_session_was_cancelled(self):
+        bridge = FakeBridge(equation_answers=["<mml-old/>", "<mml-old/>"])
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND)
+        open_edits = OpenEdits()
+
+        edit_equation_flow(DOC, bridge, writer, open_edits)
+        bridge.editor_closes(None, None)
+        edit_equation_flow(DOC, bridge, writer, open_edits)
+
+        self.assertEqual(bridge.compose_calls, ["<mml-old/>", "<mml-old/>"])
+
+    def test_an_object_can_be_edited_again_after_its_session_failed_to_start(self):
+        bridge = FakeBridge(equation_answers=["<mml-old/>", "<mml-old/>"],
+                            compose_error=BridgeUnreachable("本地转换服务没有应答"))
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND)
+        open_edits = OpenEdits()
+
+        with self.assertRaises(BridgeUnreachable):
+            edit_equation_flow(DOC, bridge, writer, open_edits)
+
+        bridge.compose_error = None
+        edit_equation_flow(DOC, bridge, writer, open_edits)
+
+        self.assertEqual(bridge.compose_calls, ["<mml-old/>", "<mml-old/>"])
+
+    def test_nothing_is_written_when_the_object_was_deleted_while_the_editor_was_open(self):
+        bridge = FakeBridge(equation_answers=["<mml-old/>"])
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND)
+
+        edit_equation_flow(DOC, bridge, writer)
+        writer.removed = OBJ
+        with self.assertRaises(CommandError) as caught:
+            bridge.editor_closes(None, "x_1")
+
+        self.assertIn("删除", caught.exception.message)
+        self.assertEqual(writer.replaced, [])
+
+    def test_nothing_is_written_when_the_document_was_closed_while_the_editor_was_open(self):
+        bridge = FakeBridge(equation_answers=["<mml-old/>"])
+        writer = FakeWriter(selected=OBJ, compound=COMPOUND)
+
+        edit_equation_flow(DOC, bridge, writer)
+        writer.open = False
+        with self.assertRaises(CommandError) as caught:
+            bridge.editor_closes(None, "x_1")
+
+        self.assertIn("关闭", caught.exception.message)
+        self.assertEqual(writer.replaced, [])
+
     def test_an_unsaved_document_is_saved_before_its_object_is_read(self):
-        bridge = FakeBridge(compose_answers=[None], equation_answers=["old"])
+        bridge = FakeBridge(equation_answers=["old"])
         writer = FakeWriter(selected=OBJ, compound=COMPOUND, location=None)
 
         with self.assertRaises(CommandError) as caught:
@@ -547,19 +646,65 @@ class CommandSurfaceTests(unittest.TestCase):
             self.assertNotIn(command.entry, shared)
 
 
-class DisplayInsertFlowTests(unittest.TestCase):
+class InsertFlowTests(unittest.TestCase):
+    def test_an_inline_equation_is_inserted_at_the_caret(self):
+        bridge = FakeBridge()
+        writer = FakeWriter(point="cursor")
+
+        insert_inline_equation_flow(DOC, bridge, writer)
+        self.assertEqual(writer.inserted, [], "the editor is still open")
+        bridge.editor_closes(None, "x^2")
+
+        self.assertEqual(bridge.compose_calls, [""])
+        self.assertEqual(writer.inserted, [("x^2", "cursor", "inline")])
+
+    def test_an_insertion_goes_where_the_caret_was_when_the_command_ran(self):
+        # Writer stays usable while the editor is open, so the caret may move
+        # meanwhile. The equation goes where the user was typing when they asked for it.
+        # Each flow with its insertion log and the position of the insertion point in a record.
+        flows = (
+            (insert_inline_equation_flow, lambda writer: writer.inserted, 1),
+            (insert_display_equation_flow, lambda writer: writer.inserted, 2),
+            (insert_numbered_flow, lambda writer: writer.numbered, 1),
+        )
+        for flow, inserted, point in flows:
+            with self.subTest(flow=flow.__name__):
+                bridge = FakeBridge()
+                writer = FakeWriter(point="caret-range")
+
+                flow(DOC, bridge, writer)
+                writer.point = "moved elsewhere"
+                bridge.editor_closes(None, "x^2")
+
+                self.assertEqual([record[point] for record in inserted(writer)], ["caret-range"])
+
+    def test_nothing_is_inserted_when_the_document_was_closed_while_the_editor_was_open(self):
+        bridge = FakeBridge()
+        writer = FakeWriter()
+
+        insert_inline_equation_flow(DOC, bridge, writer)
+        writer.open = False
+        with self.assertRaises(CommandError) as caught:
+            bridge.editor_closes(None, "x^2")
+
+        self.assertIn("关闭", caught.exception.message)
+        self.assertEqual(writer.inserted, [])
+
     def test_a_display_equation_owns_a_paragraph_at_the_caret(self):
-        bridge = FakeBridge(compose_answers=["x^2"])
+        bridge = FakeBridge()
         writer = FakeWriter(point="caret-range")
 
         insert_display_equation_flow(DOC, bridge, writer)
+        bridge.editor_closes(None, "x^2")
 
         self.assertEqual(writer.inserted, [("display", "x^2", "caret-range")])
 
     def test_a_cancelled_session_inserts_no_display_equation(self):
         writer = FakeWriter()
+        bridge = FakeBridge()
 
-        insert_display_equation_flow(DOC, FakeBridge(compose_answers=[None]), writer)
+        insert_display_equation_flow(DOC, bridge, writer)
+        bridge.editor_closes(None, None)
 
         self.assertEqual(writer.inserted, [])
 
@@ -567,16 +712,20 @@ class DisplayInsertFlowTests(unittest.TestCase):
         for side in ("right", "left"):
             with self.subTest(side=side):
                 writer = FakeWriter(point="caret-range")
+                bridge = FakeBridge()
 
-                insert_numbered_flow(DOC, FakeBridge(compose_answers=["a+b"]), writer, side=side)
+                insert_numbered_flow(DOC, bridge, writer, side=side)
+                bridge.editor_closes(None, "a+b")
 
                 self.assertEqual(writer.numbered, [("a+b", "caret-range")])
                 self.assertEqual(writer.numbered_sides, [side])
 
     def test_numbering_defaults_to_the_right_side(self):
         writer = FakeWriter()
+        bridge = FakeBridge()
 
-        insert_numbered_flow(DOC, FakeBridge(compose_answers=["a+b"]), writer)
+        insert_numbered_flow(DOC, bridge, writer)
+        bridge.editor_closes(None, "a+b")
 
         self.assertEqual(writer.numbered, [("a+b", "cursor")])
         self.assertEqual(writer.numbered_sides, ["right"])

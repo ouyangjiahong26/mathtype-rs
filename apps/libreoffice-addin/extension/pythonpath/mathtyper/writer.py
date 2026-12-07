@@ -151,6 +151,21 @@ class WriterGlue:
         view_cursor = controller.getViewCursor()
         return view_cursor.getStart() if view_cursor is not None else None
 
+    def is_closed(self, doc):
+        """Whether `doc` has been closed since the add-in got it. A closed
+        document answers every call with DisposedException, and that is the
+        only sign there is."""
+        try:
+            doc.getCurrentController()
+            return False
+        except Exception:  # noqa: BLE001 (DisposedException: the document is gone)
+            return True
+
+    def still_in(self, doc, obj):
+        """Whether `obj` is still an object of `doc`: false once the user
+        removed or replaced it."""
+        return any(candidate == obj for candidate in _each(doc.getEmbeddedObjects()))
+
     def insert_native_equation(self, doc, bridge, latex, at=None, form="inline"):
         """Insert `latex` as a MathType OLE object at `at`, returning the new object.
 
