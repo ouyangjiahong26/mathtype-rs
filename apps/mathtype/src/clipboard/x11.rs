@@ -51,16 +51,21 @@ pub fn copy(payload: &Payload) -> Result<(), String> {
         arguments.push("--file".into());
         arguments.push(path.into());
     }
-    run_owner("python3", &arguments)
+    // The watch is short because copying happens on the interface thread.
+    run_owner("python3", &arguments, std::time::Duration::from_millis(100))
 }
 
-/// Start the clipboard owner and report a run that died before it could serve anything.
+/// Start the clipboard owner and report a run that exits within `watch` of starting.
 ///
 /// The owner has to stay alive serving the formats until another program takes the clipboard, so
 /// a process that has already exited never put the payload anywhere. Saying the copy succeeded
 /// would leave the caller pasting an empty clipboard, and a cut would delete the selection with
 /// nothing to put back.
-fn run_owner(program: &str, arguments: &[std::ffi::OsString]) -> Result<(), String> {
+fn run_owner(
+    program: &str,
+    arguments: &[std::ffi::OsString],
+    watch: std::time::Duration,
+) -> Result<(), String> {
     let mut command = Command::new(program);
     command
         .args(arguments)
@@ -73,10 +78,7 @@ fn run_owner(program: &str, arguments: &[std::ffi::OsString]) -> Result<(), Stri
     let mut child = command
         .spawn()
         .map_err(|error| t!(Text::ClipOwnerStartFailed, error = error))?;
-    // Watch the interpreter for a moment after it starts. One that exits here never carried the
-    // payload anywhere, and the caller has to hear that rather than be told the copy succeeded.
-    // The wait is short because copying happens on the interface thread.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
+    let deadline = std::time::Instant::now() + watch;
     loop {
         match child.try_wait() {
             Ok(None) if std::time::Instant::now() >= deadline => return Ok(()),
@@ -148,8 +150,11 @@ mod tests {
     #[test]
     fn an_owner_that_exits_reports_the_copy_as_failed() {
         // `false` starts and exits at once, the way the owner does when the interpreter is
-        // missing a module.
-        let error = run_owner("false", &[]).expect_err("an owner that exited carried nothing");
+        // missing a module. It still needs a turn on the processor, and a loaded machine can
+        // withhold that turn for longer than the production watch. The watch here is long enough
+        // to see the exit whenever it comes.
+        let error = run_owner("false", &[], std::time::Duration::from_secs(60))
+            .expect_err("`false` was still running when its watch ended");
         assert!(error.contains("启动后退出"), "{error}");
         assert!(
             error.contains("退出码") || error.contains("exit status"),
