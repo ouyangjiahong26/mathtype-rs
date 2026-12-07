@@ -157,6 +157,8 @@ jobs:
       - run: |
           PYTHONPATH=apps/libreoffice-addin/extension/pythonpath \
             python3 -m unittest discover -s apps/libreoffice-addin/tests -p "test_*.py"
+      - name: WPS 加载项静态服务测试
+        run: python3 -m unittest discover -s apps/wps-addin -p "test_*.py"
       - name: 保存缓存前清理工作区包产物
         if: steps.cargo-cache.outputs.target-cache-hit != 'true'
         run: bash ci/clean-workspace-target.sh

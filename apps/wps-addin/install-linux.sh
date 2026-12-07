@@ -8,6 +8,11 @@
 # port the system assigns, and the static server on 3890) are installed as
 # systemd user units so they come back after a reboot.
 #
+# The static server carries Cache-Control: no-store. WPS's embedded browser
+# caches responses that have no cache headers, and a cached copy keeps running
+# after the add-in is upgraded, so the address stays the same while the files
+# behind it change.
+#
 # The user-facing language is chosen at install time from the locale (LC_ALL,
 # LC_MESSAGES, then LANG): a zh prefix installs the Chinese ribbon and messages,
 # everything else the English ones.
@@ -188,6 +193,14 @@ for dir_name in "$REAL_NAME" "$LINK_NAME"; do
   echo "[install] copied add-in into $dir"
 done
 
+# The static server runs from the user data directory, not from the add-in
+# directories, so an upgrade replaces it together with the unit and uninstall
+# removes it in one place.
+mkdir -p "$BRIDGE_DATA_DIR"
+cp "$SCRIPT_DIR/serve_addin.py" "$BRIDGE_DATA_DIR/serve_addin.py"
+chmod +x "$BRIDGE_DATA_DIR/serve_addin.py"
+echo "[install] copied static server into $BRIDGE_DATA_DIR/serve_addin.py"
+
 # --- 2. register in publish.xml, preserving other add-ins ---
 python3 - "$JSADDONS_DIR/publish.xml" "$ADDIN_NAME" "$ADDIN_TYPE" "$VERSION" "$ADDIN_PORT" <<'PY'
 import sys, os, xml.etree.ElementTree as ET
@@ -248,7 +261,11 @@ cat > "$UNIT_DIR/mathtype-rs-wps-addin.service" <<UNIT
 Description=MathType-rs WPS add-in static server (127.0.0.1:$ADDIN_PORT)
 
 [Service]
-ExecStart="$(command -v python3)" -m http.server $ADDIN_PORT --bind 127.0.0.1 --directory "$JSADDONS_DIR/$REAL_NAME"
+# The add-in script itself instead of `python3 -m http.server`: the built-in
+# server sends no Cache-Control, and WPS's embedded browser then keeps running
+# the cached copy of an older version after an upgrade. The script adds
+# no-store and serves this one directory only.
+ExecStart="$(command -v python3)" "$BRIDGE_DATA_DIR/serve_addin.py" --port $ADDIN_PORT --directory "$JSADDONS_DIR/$REAL_NAME"
 Restart=on-failure
 
 [Install]
@@ -263,5 +280,6 @@ systemctl --user restart mathtype-rs-bridge.service mathtype-rs-wps-addin.servic
 
 echo
 echo "[install] done. Version $VERSION."
-echo "[install] Start or restart WPS 文字, open a document, and approve the add-in"
-echo "[install] once in the WPS UI. Then the MathType-rs tab becomes active."
+echo "[install] Fully exit WPS 文字 first, including its preload background processes,"
+echo "[install] then start it again and open a document. The MathType-rs tab loads the"
+echo "[install] files this version installed; approve the add-in once in the WPS UI."

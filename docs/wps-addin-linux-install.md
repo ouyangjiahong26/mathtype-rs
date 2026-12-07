@@ -32,14 +32,15 @@ Linux 版 WPS 的加载项部署方式和 Windows 有两处硬性差异，脚本
 apps/wps-addin/install-linux.sh
 ```
 
-脚本完成四件事：
+脚本完成五件事：
 
 1. 把 `ribbon.xml`、`main.js`、`images/`、`index.html` 写入 `~/.local/share/Kingsoft/wps/jsaddons/` 下的两个目录：`MathTypeRs_<版本>/` 与 `MathTypeRs_/`。前者是带版本号的目录，后者是 WPS 按加载项名解析的目录。`<版本>` 取仓库根 `Cargo.toml` 的 `[workspace.package] version`。`ribbon.xml` 是按系统语言从 `ribbon.zh-CN.xml` 与 `ribbon.en-US.xml` 里选定的一份：`LC_ALL`、`LC_MESSAGES`、`LANG` 中第一个设了非空值的，主语言是中文就选中文，否则选英文。
-2. 把版本号、发现文件目录与选定的语言写进两份 `main.js`，让加载项的“检查转换服务”弹窗能报出版本，并读到 `$XDG_DATA_HOME/mathtype-rs/bridge.json`（未设置 `XDG_DATA_HOME` 时为 `~/.local/share/mathtype-rs/bridge.json`）。
-3. 在 `publish.xml` 里增加本加载项的 `jspluginonline` 条目，指向 `http://127.0.0.1:3890/`。其它加载项的条目原样保留。清单已存在但无法解析时脚本停止，不覆盖。
-4. 写入并启用两个 systemd 用户单元，开机登录后自动运行，见下面“转换桥怎么起来”：
+2. 把 `serve_addin.py` 复制到 `$XDG_DATA_HOME/mathtype-rs/serve_addin.py`（未设置 `XDG_DATA_HOME` 时为 `~/.local/share/mathtype-rs/serve_addin.py`）。静态服务运行这个脚本，响应一律带 `Cache-Control: no-store`，WPS 每次启动都从服务取当前文件，升级后不会继续执行缓存里的旧脚本。
+3. 把版本号、发现文件目录与选定的语言写进两份 `main.js`，让加载项的“检查转换服务”弹窗能报出版本，并读到 `$XDG_DATA_HOME/mathtype-rs/bridge.json`（未设置 `XDG_DATA_HOME` 时为 `~/.local/share/mathtype-rs/bridge.json`）。
+4. 在 `publish.xml` 里增加本加载项的 `jspluginonline` 条目，指向 `http://127.0.0.1:3890/`。其它加载项的条目原样保留。清单已存在但无法解析时脚本停止，不覆盖。
+5. 写入并启用两个 systemd 用户单元，开机登录后自动运行，见下面“转换桥怎么起来”：
    - `mathtype-rs-bridge.service`：转换桥，用 `--serve 0` 让系统分配临时端口，再把实际端口与令牌写进发现文件。
-   - `mathtype-rs-wps-addin.service`：提供加载项文件的静态服务，监听 `127.0.0.1:3890`。
+   - `mathtype-rs-wps-addin.service`：运行上一步复制的脚本，监听 `127.0.0.1:3890`，只提供当前版本的加载项目录。
 
 插入公式在打开的文档里进行，不要求保存，也不关闭文档。编号复位段、交叉引用与修改断点仍按磁盘文件改写，要求文档已保存；文档有未保存修改时，这些命令会提示先保存，不会关闭文档或丢弃修改。改写类命令在 WPS 里继续编辑同样会中止并保留 LaTeX 到临时文件。
 
@@ -120,10 +121,11 @@ apps/wps-addin/uninstall-linux.sh
 1. 静态服务可达：
 
    ```bash
+   curl -sI http://127.0.0.1:3890/index.html
    curl -s http://127.0.0.1:3890/index.html
    ```
 
-   应返回含 `<script type='text/javascript' src='js/main.js'></script>` 的 HTML。若 `src` 缺失或写成别的属性，功能区的纯 XML 仍会渲染，但脚本不会被加载，所有按钮点击无反应。重新运行安装脚本即可修正。
+   第一条应返回 200 与 `Cache-Control: no-store`。第二条应返回含 `<script type='text/javascript' src='js/main.js'></script>` 的 HTML。若 `src` 缺失或写成别的属性，功能区的纯 XML 仍会渲染，但脚本不会被加载，所有按钮点击无反应。重新运行安装脚本即可修正。
 
 2. 加载项脚本执行过。
 
@@ -131,7 +133,7 @@ apps/wps-addin/uninstall-linux.sh
    journalctl --user -u mathtype-rs-bridge | grep 'src=wps-addin'
    ```
 
-   有 `GET /health?src=wps-addin -> 200` 说明脚本已执行并注册了函数，没有记录说明脚本未执行。此时确认 `authaddin.json` 里本加载项条目的 `isload` 为 `true`，并注意彻底退出 WPS 再启动：前台窗口关闭后 WPS 可能仍有预启动后台进程，它会让旧的脚本和缓存继续生效。实测中功能区和按钮能正常工作的条件只有 `index.html` 带 `src` 这一条，不需要修改 `Office.conf` 里的任何信任设置。
+   有 `GET /health?src=wps-addin -> 200` 说明脚本已执行并注册了函数，没有记录说明脚本未执行。此时确认 `authaddin.json` 里本加载项条目的 `isload` 为 `true`，并注意彻底退出 WPS 再启动：前台窗口关闭后 WPS 可能仍有预启动后台进程。实测中功能区和按钮能正常工作的条件只有 `index.html` 带 `src` 这一条，不需要修改 `Office.conf` 里的任何信任设置。
 
 ### 保存为 .wps、.doc 后插入公式提示文档无法打开
 
@@ -149,4 +151,6 @@ Linux 上的编辑入口是“编辑与转换”组的“编辑公式”按钮�
 
 ### 版本升级后选项卡消失或按钮仍指向旧版本
 
-重新运行安装脚本。脚本按当前工作区版本新建目录、重写 `publish.xml` 条目，并把静态服务的目录指到新版本目录。旧版本目录需要手工删除，或用旧版本号运行一次卸载脚本。
+重新运行安装脚本，然后完全退出 WPS 再启动。脚本按当前工作区版本新建目录、重写 `publish.xml` 条目、复制新的静态服务脚本，并把静态服务的目录指到新版本目录。旧版本目录需要手工删除，或用旧版本号运行一次卸载脚本。
+
+1.3.2 及更早的 Linux 安装脚本用 `python3 -m http.server` 提供加载项文件，响应没有 `Cache-Control`。WPS 内嵌浏览器会长期复用缓存里的旧 `main.js`，升级后即使重启 WPS 仍执行旧版本，按钮报“无法连接本地转换服务 http://127.0.0.1:8760”。新版脚本换成带 `no-store` 的静态服务，已经装过旧版的机器重新运行一次新版脚本即可，不需要手工清理缓存。仍然看到旧版本时，先用 `systemctl --user cat mathtype-rs-wps-addin.service` 确认 `ExecStart` 指向 `serve_addin.py`，再彻底退出 WPS 与预启动后台进程。
