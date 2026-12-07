@@ -23,7 +23,25 @@
 
 推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余十一个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在十一个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`semver`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64`、`build-macos` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。`semver` 的状态暂不列入规则集，规则集文件要求其余十个检查，线上规则集在改动合入后同步。推送 `v*` 标签时，五个 `build-*` 作业等待 `validate-release` 通过后再打包，`release` 等待 `validate-release` 与十个必需检查作业全部通过并在 `release` 环境批准后执行，`semver` 不阻塞发布。
 
-`.github/workflows/review-gate.yml` 在 `pull_request_review` 事件中运行，只接受 `cislunarspace-bot` 对当前 head 的 `APPROVED`。它确认评审仍是对该 head 的最新状态且 head 未移动后，用 `gh workflow run` 在 PR head 分支上派发 `ci.yml`。`ci.yml` 的 `workflow_dispatch` 接收 `pr_number` 与 `head_sha`，每个必需作业在 checkout 之后用 `.github/actions/require-bot-approval` 核对派发 head 与当前 head 一致，且 bot 对 `head_sha` 的最近一次评审为 `APPROVED`。不一致或未批准时该作业失败，`report-checks` 随之为对应检查写 `failure` 提交状态，规则集挡住合并。核对放在每个必需作业内，作业在 checkout 之后即失败，不进入耗时步骤。
+`.github/workflows/review-gate.yml` 在 `pull_request_review` 事件中运行，只接受 `cislunarspace-bot` 对当前 head 的 `APPROVED`。它检出被批准的提交，确认 bot 对该 head 的最后一条算数的评审仍是 `APPROVED` 且 head 未移动后，用 `gh workflow run` 在 PR head 分支上派发 `ci.yml`。`ci.yml` 的 `workflow_dispatch` 接收 `pr_number` 与 `head_sha`，每个必需作业在 checkout 之后用 `.github/actions/require-bot-approval` 核对派发 head 与当前 head 一致，且 bot 对 `head_sha` 的最后一条算数的评审为 `APPROVED`。不一致或未批准时该作业失败，`report-checks` 随之为对应检查写 `failure` 提交状态，规则集挡住合并。核对放在每个必需作业内，作业在 checkout 之后即失败，不进入耗时步骤。
+
+算数的评审由 `ci/bot-review.sh` 判定，上面两处与 `docs/agents/pr-status.sh` 的评审模式都调用它。bot 在评审线程里的回复是一条正文为空的 `COMMENTED` 评审，不带结论，判定时略去。其余评审不论正文都算数，按提交顺序取最后一条，状态为 `APPROVED` 才算批准。
+
+```bash
+bash ci/bot-review.sh --pr <PR 编号> --head <head SHA> [--body]
+bash ci/bot-review.sh --self-test
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--pr` | 无 | PR 编号，必填 |
+| `--head` | 无 | PR head 的 40 位提交 SHA，必填 |
+| `--body` | 关闭 | 输出最后一条算数的评审的正文，关闭时输出它的状态 |
+| `--repo` | `GH_REPO` | 仓库，写成 `所有者/仓库`。`GH_REPO` 未设时取 `GITHUB_REPOSITORY`，两者都没有时要用 `--repo` 给出 |
+| `--bot` | `BOT_LOGIN` | bot 的 GitHub 用户名，`BOT_LOGIN` 未设时为 `cislunarspace-bot` |
+| `--self-test` | 关闭 | 用替身 `gh` 与固定的评审列表跑正反样例，不访问 GitHub。需要系统里的 `jq` |
+
+没有算数的评审时输出为空。`--self-test` 由 `test` 作业运行。
 
 `.github/workflows/publish-crates.yml` 通过手动触发（`workflow_dispatch`）运行，分 `preflight`、`publish` 两阶段将 14 个库 crate 按拓扑顺序发布到 crates.io，或按逆向拓扑顺序执行版本撤回（yank）。
 

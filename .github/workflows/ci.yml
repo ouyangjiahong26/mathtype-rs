@@ -121,6 +121,8 @@ jobs:
           bash ci/pages/check.sh
       - name: 校验冒烟证据检查器
         run: bash ci/release/check-smoke-evidence.sh --self-test
+      - name: 校验评审判定
+        run: bash ci/bot-review.sh --self-test
       - name: 保存缓存前清理工作区包产物
         if: steps.cargo-cache.outputs.target-cache-hit != 'true'
         run: bash ci/clean-workspace-target.sh

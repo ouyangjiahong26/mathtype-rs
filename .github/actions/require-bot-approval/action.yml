@@ -1,7 +1,8 @@
-# 复合动作：workflow_dispatch 派发的 CI 必须对应当前 head，且 bot 对 head_sha 的最近一次评审为 APPROVED。
+# 复合动作：workflow_dispatch 派发的 CI 必须对应当前 head，且 bot 对 head_sha 的最后一条算数的评审为 APPROVED。
+# 评审的取法在 ci/bot-review.sh，动作需要在仓库检出之后使用。
 
 name: 核对 bot 对派发 head 的批准
-description: 派发的 head 与当前 head 不一致或 bot 未批准时让必需作业失败
+description: 派发的 head 与当前 head 不一致或 bot 未批准时让必需作业失败，需要在 checkout 之后使用
 
 inputs:
   pr_number:
@@ -26,9 +27,8 @@ runs:
           echo "派发的 head $HEAD_SHA 与当前 head $CURRENT_SHA 不一致"
           exit 1
         fi
-        filter=".[] | select(.user.login == \"cislunarspace-bot\" and .commit_id == \"$HEAD_SHA\") | .state"
-        approved=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews?per_page=100" --jq "$filter" | tail -1)
-        if [ "$approved" != "APPROVED" ]; then
-          echo "bot 没有批准 $HEAD_SHA（最近状态：${approved:-无}）"
+        state=$(bash ci/bot-review.sh --pr "$PR" --head "$HEAD_SHA")
+        if [ "$state" != "APPROVED" ]; then
+          echo "bot 没有批准 ${HEAD_SHA}（最后一条算数的评审：${state:-无}）"
           exit 1
         fi

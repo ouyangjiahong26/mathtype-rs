@@ -23,16 +23,19 @@ jobs:
       github.event.review.commit_id == github.event.pull_request.head.sha
     runs-on: ubuntu-24.04
     steps:
+      # 检出 bot 批准的那个提交，下面调用的 ci/bot-review.sh 在仓库里。
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
       - name: 确认批准仍对应当前 head
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          filter=".[] | select(.user.login == \"cislunarspace-bot\" and .commit_id == \"$HEAD_SHA\") | .state"
-          state=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews?per_page=100" --jq "$filter" | tail -1)
+          state=$(bash ci/bot-review.sh --pr "$PR" --head "$HEAD_SHA")
           if [ "$state" != "APPROVED" ]; then
-            echo "latest bot review is $state, not APPROVED"
+            echo "latest review that counts is ${state:-none}, not APPROVED"
             exit 1
           fi
           head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)

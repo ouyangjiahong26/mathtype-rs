@@ -16,6 +16,7 @@ interval=${3:-20}
 timeout_s=${4:-1800}
 bot=${BOT_LOGIN:-cislunarspace-bot}
 repo=${GH_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
+bot_review="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/ci/bot-review.sh"
 required=(fmt clippy test test-addin-python check-windows build-linux build-linux-arm64 build-windows build-windows-arm64 build-macos)
 
 if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
@@ -33,20 +34,10 @@ head_sha() {
   gh pr view "$pr" --json headRefOid --jq .headRefOid
 }
 
-review_state() {
-  local raw
-  raw=$(gh api "repos/$repo/pulls/$pr/reviews" --paginate --slurp) || return 1
-  jq -r --arg bot "$bot" --arg head "$head" \
-    '[.[] | .[] | select(.user.login == $bot and .commit_id == $head)] | last | .state // empty' \
-    <<<"$raw"
-}
-
-review_body() {
-  local raw
-  raw=$(gh api "repos/$repo/pulls/$pr/reviews" --paginate --slurp) || return 1
-  jq -r --arg bot "$bot" --arg head "$head" \
-    '[.[] | .[] | select(.user.login == $bot and .commit_id == $head)] | last | .body // empty' \
-    <<<"$raw"
+# Which bot review counts is decided by ci/bot-review.sh, the same script the
+# CI gates read.
+review_field() {
+  bash "$bot_review" --repo "$repo" --bot "$bot" --pr "$pr" --head "$head" "$@"
 }
 
 wait_review() {
@@ -58,7 +49,7 @@ wait_review() {
       head=$new_head
       echo "head changed to $head, waiting for a review on the new head" >&2
     fi
-    state=$(review_state) || { echo "Failed to read reviews" >&2; exit 1; }
+    state=$(review_field) || { echo "Failed to read reviews" >&2; exit 1; }
     case "$state" in
       APPROVED)
         if [ "$(head_sha)" != "$head" ]; then
@@ -69,11 +60,11 @@ wait_review() {
         return 0 ;;
       CHANGES_REQUESTED)
         echo "head=$head review=CHANGES_REQUESTED"
-        review_body
+        review_field --body
         return 1 ;;
       COMMENTED)
         echo "head=$head review=COMMENTED"
-        review_body
+        review_field --body
         return 1 ;;
     esac
     if [ "$(date +%s)" -ge "$deadline" ]; then
