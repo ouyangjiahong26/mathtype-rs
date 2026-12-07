@@ -276,6 +276,7 @@ for required in \
     usr/bin/mathtype-rs-remove-addons \
     usr/lib/systemd/user/mathtype-rs-bridge.service \
     usr/share/mathtype-rs/apps/wps-addin/install-linux.sh \
+    usr/share/mathtype-rs/apps/wps-addin/serve_addin.py \
     usr/share/mathtype-rs/apps/libreoffice-addin/mathtype-rs-libreoffice-addin.oxt \
     usr/share/doc/mathtype-rs/copyright \
     usr/share/doc/mathtype-rs/LICENSE-MIT \

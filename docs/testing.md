@@ -42,6 +42,14 @@ cargo semver-checks --baseline-version 0.9.0 \
 PYTHONPATH=apps/libreoffice-addin/extension/pythonpath python3 -m unittest discover -s apps/libreoffice-addin/tests -p "test_*.py"
 ```
 
+`apps/wps-addin` 的静态服务测试用同一套发现器：
+
+```bash
+python3 -m unittest discover -s apps/wps-addin -p "test_*.py"
+```
+
+它起一个回环服务，断言加载项资源在根路径与版本前缀下都带 `Cache-Control: no-store`，并检查脚本的 `Content-Type`、缺失文件与目录外文件的响应。不需要 WPS 或图形界面。
+
 纯逻辑测试（桥客户端、命令编排、MathML 归一化、打包）只要 python3 就能跑。UNO 测试（胶水、保真度、入口脚本）另需 `soffice`、`python3-uno`、`libreoffice-script-provider-python`，缺哪个就显式跳过哪一类。保真度测试还需要 `mathtype-rs` 二进制，测试会先用 cargo 构建它。CI 的 `test-addin-python` 作业通过共享 APT 缓存安装上述五个包并构建 `mathtype-rs` 后运行全部测试。在本地 CI 镜像等容器里以 root 运行时，两项 unopkg 注册测试借 `nobody` 执行，因为 `unopkg` 拒绝以 root 装进用户配置目录。
 
 界面文字的语言资源各有一条测试核对中文与英文两套逐条对应：编辑器与 Word 加载项在 `cargo test -p mathtype-rs` 与 `cargo test -p mathtype-word-addin` 的 `both_languages_carry_the_same_entries`，Word 加载项另用 `both_languages_carry_the_same_ribbon` 比较两份功能区文件，WPS 在 `node --test apps/wps-addin/main.test.js`，LibreOffice 在 `test_i18n.py`。`test_command_surface_parity.py` 按语言核对三个加载项的分组与命令名一致。
