@@ -15,6 +15,7 @@ import tempfile
 import unittest
 
 SERVE_SCRIPT = os.path.join(os.path.dirname(__file__), 'serve_addin.py')
+ADDIN_PREFIX = '/MathTypeRs_1.3.2'
 
 
 class ServeAddinTests(unittest.TestCase):
@@ -29,13 +30,21 @@ class ServeAddinTests(unittest.TestCase):
             f.write('var ADDIN_VERSION = "1.3.2";\n')
         with open(os.path.join(self.addin, 'index.html'), 'w', encoding='utf-8') as f:
             f.write("<script src='js/main.js'></script>\n")
-        # A sibling of the add-in directory, the way authaddin.json and publish.xml
-        # sit next to it. The server must never reach it.
+        with open(os.path.join(self.addin, 'ribbon.xml'), 'w', encoding='utf-8') as f:
+            f.write('<ribbon></ribbon>\n')
+        os.mkdir(os.path.join(self.addin, 'images'))
+        with open(os.path.join(self.addin, 'images', 'check_bridge.png'), 'wb') as f:
+            f.write(b'\x89PNG\r\n\x1a\n')
+        # Siblings of the add-in directory, the way authaddin.json and publish.xml
+        # sit next to it. The server must never reach them.
         with open(os.path.join(self.root.name, 'authaddin.json'), 'w', encoding='utf-8') as f:
             f.write('{"wps": {}}\n')
+        with open(os.path.join(self.root.name, 'publish.xml'), 'w', encoding='utf-8') as f:
+            f.write('<jsplugins></jsplugins>\n')
 
         self.proc = subprocess.Popen(
-            [sys.executable, SERVE_SCRIPT, '--port', '0', '--directory', self.addin],
+            [sys.executable, SERVE_SCRIPT, '--port', '0', '--directory', self.addin,
+             '--prefix', ADDIN_PREFIX],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -68,8 +77,13 @@ class ServeAddinTests(unittest.TestCase):
         self.assertIn('no-store', response.getheader('Cache-Control', ''))
         self.assertIn(b'ADDIN_VERSION', body)
 
-    def test_the_page_and_the_ribbon_are_served_without_client_side_caching(self):
-        for path in ('/', '/index.html'):
+    def test_every_add_in_resource_is_served_without_client_side_caching(self):
+        for path in ('/', '/index.html', '/main.js', '/js/main.js',
+                     '/ribbon.xml', '/images/check_bridge.png',
+                     f'{ADDIN_PREFIX}/', f'{ADDIN_PREFIX}/index.html',
+                     f'{ADDIN_PREFIX}/main.js', f'{ADDIN_PREFIX}/js/main.js',
+                     f'{ADDIN_PREFIX}/ribbon.xml',
+                     f'{ADDIN_PREFIX}/images/check_bridge.png'):
             with self.subTest(path=path):
                 response, _ = self.get(path)
                 self.assertEqual(200, response.status)
@@ -86,11 +100,15 @@ class ServeAddinTests(unittest.TestCase):
         self.assertEqual(404, response.status)
 
     def test_a_sibling_of_the_add_in_directory_is_not_served(self):
-        for path in ('/../authaddin.json', '/%2e%2e/authaddin.json', '/..%2fauthaddin.json'):
-            with self.subTest(path=path):
-                response, body = self.get(path)
-                self.assertEqual(404, response.status)
-                self.assertNotIn(b'wps', body)
+        for name in ('authaddin.json', 'publish.xml'):
+            for path in (f'/{name}', f'/../{name}', f'/%2e%2e/{name}', f'/..%2f{name}',
+                         f'{ADDIN_PREFIX}/../{name}', f'{ADDIN_PREFIX}/%2e%2e/{name}',
+                         f'{ADDIN_PREFIX}/..%2f{name}'):
+                with self.subTest(path=path):
+                    response, body = self.get(path)
+                    self.assertEqual(404, response.status)
+                    self.assertNotIn(b'jsplugins', body)
+                    self.assertNotIn(b'wps', body)
 
 
 if __name__ == '__main__':

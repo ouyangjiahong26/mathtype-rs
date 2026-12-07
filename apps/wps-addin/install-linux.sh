@@ -206,7 +206,11 @@ python3 - "$JSADDONS_DIR/publish.xml" "$ADDIN_NAME" "$ADDIN_TYPE" "$VERSION" "$A
 import sys, os, xml.etree.ElementTree as ET
 
 path, name, addin_type, version, port = sys.argv[1:6]
-url = f"http://127.0.0.1:{port}/"
+# The version in the path is the cache key. WPS keeps the add-in files in its
+# embedded browser cache, keyed by URL, and an upgrade must not be answered from
+# the previous version's entry. The static server maps this prefix to the
+# versioned directory and also serves the root for the documented health checks.
+url = f"http://127.0.0.1:{port}/{name}_{version}/"
 
 if os.path.exists(path):
     try:
@@ -261,11 +265,11 @@ cat > "$UNIT_DIR/mathtype-rs-wps-addin.service" <<UNIT
 Description=MathType-rs WPS add-in static server (127.0.0.1:$ADDIN_PORT)
 
 [Service]
-# The add-in script itself instead of `python3 -m http.server`: the built-in
+# The add-in script itself instead of the built-in python3 -m http.server: that
 # server sends no Cache-Control, and WPS's embedded browser then keeps running
 # the cached copy of an older version after an upgrade. The script adds
 # no-store and serves this one directory only.
-ExecStart="$(command -v python3)" "$BRIDGE_DATA_DIR/serve_addin.py" --port $ADDIN_PORT --directory "$JSADDONS_DIR/$REAL_NAME"
+ExecStart="$(command -v python3)" "$BRIDGE_DATA_DIR/serve_addin.py" --port $ADDIN_PORT --prefix "/$REAL_NAME" --directory "$JSADDONS_DIR/$REAL_NAME"
 Restart=on-failure
 
 [Install]
@@ -281,5 +285,6 @@ systemctl --user restart mathtype-rs-bridge.service mathtype-rs-wps-addin.servic
 echo
 echo "[install] done. Version $VERSION."
 echo "[install] Fully exit WPS 文字 first, including its preload background processes,"
-echo "[install] then start it again and open a document. The MathType-rs tab loads the"
-echo "[install] files this version installed; approve the add-in once in the WPS UI."
+echo "[install] then start it again and open a document. WPS asks once to trust the"
+echo "[install] add-in URL for this version; approve it. The MathType-rs tab then"
+echo "[install] loads the files this version installed."
