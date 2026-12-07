@@ -35,6 +35,11 @@ static SESSION_IDS: AtomicU64 = AtomicU64::new(1);
 static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<Mutex<SessionState>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Numbers the equation files of editing sessions. A session's file is its own for as long as
+/// the bridge runs, so sessions that are open at once never share one: a shared file is removed
+/// by whichever session ends first, and the other one then reads a file that is gone.
+static SESSION_FILES: AtomicU64 = AtomicU64::new(0);
+
 /// Lock a mutex, taking the data even if another thread panicked while holding it.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -111,12 +116,8 @@ pub(crate) fn finish_session(
 /// removed. `Ok(None)` means the session changed nothing or discarded its changes: the caller must
 /// answer with a cancellation instead of inserting or rewriting anything. Failures come back as
 /// the reply to answer with.
-pub(crate) fn edit_equation_session(
-    kind: &str,
-    serial: usize,
-    seed: &str,
-) -> Result<Option<String>, Reply> {
-    edit_equation_session_watched(kind, serial, seed, None)
+pub(crate) fn edit_equation_session(kind: &str, seed: &str) -> Result<Option<String>, Reply> {
+    edit_equation_session_watched(kind, seed, None)
 }
 
 /// Receives each save an editing session makes while the editor is still open.
@@ -130,13 +131,13 @@ type SaveObserver<'a> = Option<&'a mut dyn FnMut(&str) -> Result<(), String>>;
 /// session.
 pub(crate) fn edit_equation_session_watched(
     kind: &str,
-    serial: usize,
     seed: &str,
     on_save: SaveObserver<'_>,
 ) -> Result<Option<String>, Reply> {
     let equation_file = std::env::temp_dir().join(format!(
-        "mathtype-rs-{kind}-{}-{serial}.tex",
-        std::process::id()
+        "mathtype-rs-{kind}-{}-{}.tex",
+        std::process::id(),
+        SESSION_FILES.fetch_add(1, Ordering::Relaxed)
     ));
     if let Err(error) = std::fs::write(&equation_file, seed) {
         return Err(Reply::text(

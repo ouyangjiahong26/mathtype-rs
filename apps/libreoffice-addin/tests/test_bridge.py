@@ -546,40 +546,68 @@ class EnsureRunningTests(unittest.TestCase):
 
 
 class BridgeComposeTests(unittest.TestCase):
-    def test_compose_returns_the_edited_latex(self):
-        seen = {}
+    """`compose` opens an editing session, a request that stays open for as long as the
+    editor does. The caller is not kept waiting with it: the request waits on a thread
+    of its own, and the outcome reaches the caller through `on_done(error, latex)`
+    once the editor closes."""
+
+    @staticmethod
+    def _answer(handler, payload, status=200):
+        handler.send_response(status)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(payload)))
+        handler.end_headers()
+        handler.wfile.write(payload)
+
+    def _wait_for(self, condition, what):
+        """Block until `condition()` holds, and fail naming `what` when it never does."""
+        deadline = time.monotonic() + 5.0
+        while not condition() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(condition(), "%s was not reported within 5 s" % what)
+
+    def test_compose_returns_while_the_editor_is_open_and_then_reports_the_latex(self):
+        seen, done, delivered = {}, [], []
+        released = threading.Event()
 
         def case(handler):
             seen["path"] = urlparse(handler.path)
-            payload = json.dumps({"latex": "x^2"}).encode()
-            handler.send_response(200)
-            handler.send_header("Content-Type", "application/json")
-            handler.send_header("Content-Length", str(len(payload)))
-            handler.end_headers()
-            handler.wfile.write(payload)
+            if seen["path"].path == "/health":
+                self._answer(handler, b"ok")
+                return
+            released.wait(10)
+            self._answer(handler, json.dumps({"latex": "x^2"}).encode())
 
         with BridgeServer(case) as server:
-            bridge = Bridge(f"http://127.0.0.1:{server.port}")
-            out = bridge.compose("\\frac{a}{b}")
+            bridge = Bridge(f"http://127.0.0.1:{server.port}", deliver=delivered.append)
+            bridge.compose("\\frac{a}{b}", lambda error, latex: done.append((error, latex)))
+            self._wait_for(lambda: "path" in seen, "the request")
+            self.assertEqual(delivered, [], "the editor is still open")
+            released.set()
+            self._wait_for(lambda: len(delivered) == 1, "the completion")
+            delivered[0]()
 
-        self.assertEqual(out, "x^2")
+        self.assertEqual(done, [(None, "x^2")])
         self.assertEqual(seen["path"].path, "/compose")
         self.assertIn("seed=%5Cfrac%7Ba%7D%7Bb%7D", seen["path"].query)
 
-    def test_compose_reports_a_cancelled_session_as_none(self):
+    def test_compose_reports_a_cancelled_session_as_no_equation(self):
+        done, delivered = [], []
+
         def case(handler):
-            payload = json.dumps({"latex": "", "cancelled": True}).encode()
-            handler.send_response(200)
-            handler.send_header("Content-Type", "application/json")
-            handler.send_header("Content-Length", str(len(payload)))
-            handler.end_headers()
-            handler.wfile.write(payload)
+            self._answer(handler, json.dumps({"latex": "", "cancelled": True}).encode())
 
         with BridgeServer(case) as server:
-            bridge = Bridge(f"http://127.0.0.1:{server.port}")
-            self.assertIsNone(bridge.compose("seed"))
+            Bridge(f"http://127.0.0.1:{server.port}", deliver=delivered.append).compose(
+                "seed", lambda error, latex: done.append((error, latex)))
+            self._wait_for(lambda: len(delivered) == 1, "the completion")
+            delivered[0]()
 
-    def test_compose_failure_bubbles_as_bridge_failure(self):
+        self.assertEqual(done, [(None, None)])
+
+    def test_a_failed_session_reaches_the_caller_as_a_bridge_failure(self):
+        done, delivered = [], []
+
         def case(handler):
             payload = "编辑器没有产出公式".encode("utf-8")
             handler.send_response(400)
@@ -589,9 +617,51 @@ class BridgeComposeTests(unittest.TestCase):
             handler.wfile.write(payload)
 
         with BridgeServer(case) as server:
-            bridge = Bridge(f"http://127.0.0.1:{server.port}")
-            with self.assertRaises(BridgeFailure):
-                bridge.compose("")
+            Bridge(f"http://127.0.0.1:{server.port}", deliver=delivered.append).compose(
+                "", lambda error, latex: done.append((error, latex)))
+            self._wait_for(lambda: len(delivered) == 1, "the completion")
+            delivered[0]()
+
+        [(error, latex)] = done
+        self.assertIsInstance(error, BridgeFailure)
+        self.assertEqual(error.status, 400)
+        self.assertIsNone(latex)
+
+    def test_a_bridge_that_cannot_be_started_fails_the_session(self):
+        # The caller is promised one report per session, and holds state until it
+        # comes: a session that never got started is reported like a failed one.
+        done, delivered = [], []
+        bridge = Bridge("http://127.0.0.1:1", launcher=lambda port: None,
+                        start_timeout=0.4, deliver=delivered.append)
+
+        bridge.compose("", lambda error, latex: done.append((error, latex)))
+        self._wait_for(lambda: len(delivered) == 1, "the completion")
+        delivered[0]()
+
+        self.assertIsInstance(done[0][0], BridgeUnreachable)
+        self.assertIsNone(done[0][1])
+
+    def test_a_bridge_that_stops_answering_mid_session_is_reported_once(self):
+        done = []
+        calls = []
+
+        def case(handler):
+            # Headers promise ten bytes, then the connection closes after three.
+            handler.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc")
+            handler.close_connection = True
+
+        with BridgeServer(case) as server:
+            # Without a `deliver` the completion runs on the waiting thread.
+            def on_done(error, latex):
+                calls.append(threading.current_thread().name)
+                done.append((error, latex))
+
+            Bridge(f"http://127.0.0.1:{server.port}").compose("", on_done)
+            self._wait_for(lambda: done, "the completion")
+
+        self.assertEqual(len(done), 1, "the completion runs exactly once")
+        self.assertIsInstance(done[0][0], Exception)
+        self.assertEqual(calls, ["mathtype-rs-compose"])
 
 
 if __name__ == "__main__":

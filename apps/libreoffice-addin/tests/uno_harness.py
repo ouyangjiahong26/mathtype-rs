@@ -251,10 +251,14 @@ class BridgeProcess:
     never opens a window on the desktop. The Rust tests use the same mechanism.
     """
 
-    def __init__(self, binary, port, data_dir=None):
+    def __init__(self, binary, port, data_dir=None, editor=None, editor_env=None):
         self.binary = str(binary)
         self.port = port
         self.process = None
+        # `editor` replaces the stand-in below; `editor_env` is extra environment
+        # for the bridge process, which the editors it starts inherit.
+        self.editor = editor
+        self.editor_env = dict(editor_env or {})
         # A private data directory keeps this bridge's discovery file and token away
         # from the user's real bridge and from other test cases.
         self.data_dir = Path(data_dir or tempfile.mkdtemp(prefix="mt-addin-bridge-data-"))
@@ -262,11 +266,13 @@ class BridgeProcess:
 
     def __enter__(self):
         env = dict(os.environ)
-        fake = Path(tempfile.mkdtemp(prefix="mt-addin-fake-editor-")) / "editor.sh"
-        # Writes the seed back unchanged and exits 0: a "saved without changes" session.
-        fake.write_text('#!/bin/sh\ncat "$1" > "$1.tmp" && mv "$1.tmp" "$1"\n')
-        fake.chmod(0o755)
-        env["MATHTYPE_RS_EDITOR"] = str(fake)
+        if self.editor is None:
+            # Writes the seed back unchanged and exits 0: a "saved without changes" session.
+            self.editor = Path(tempfile.mkdtemp(prefix="mt-addin-fake-editor-")) / "editor.sh"
+            self.editor.write_text('#!/bin/sh\ncat "$1" > "$1.tmp" && mv "$1.tmp" "$1"\n')
+            self.editor.chmod(0o755)
+        env["MATHTYPE_RS_EDITOR"] = str(self.editor)
+        env.update(self.editor_env)
         env["XDG_DATA_HOME"] = str(self.data_dir)
         env["APPDATA"] = str(self.data_dir)
         self.process = subprocess.Popen(
@@ -319,10 +325,17 @@ class BridgeProcess:
         return False
 
 
-def start_bridge():
+def start_bridge(editor=None, editor_env=None, data_dir=None):
     """Start a real bridge on a fresh port; returns a Bridge, or skips.
 
-    The caller registers `process.stop()` in its own cleanup.
+    `editor` replaces the stand-in editor and `editor_env` adds to the
+    environment the bridge hands it. `data_dir` names the data directory the
+    bridge publishes its discovery file in; by default a private one. The
+    add-in running inside soffice reads that file from the directory named in
+    soffice's own environment, so a test whose add-in must reach the test's
+    bridge names the same directory here and in `XDG_DATA_HOME` (and
+    `APPDATA`) before soffice starts. The caller registers `process.stop()` in
+    its own cleanup.
     """
     from mathtyper.bridge import Bridge
 
@@ -334,7 +347,7 @@ def start_bridge():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    process = BridgeProcess(binary, port)
+    process = BridgeProcess(binary, port, data_dir=data_dir, editor=editor, editor_env=editor_env)
     process.__enter__()
     # The client follows the same discovery file the add-in reads, so the token and the
     # private data directory are exercised together.

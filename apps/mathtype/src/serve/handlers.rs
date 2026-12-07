@@ -570,9 +570,9 @@ pub(crate) fn activate(request: Request) -> Reply {
                     }
                 }
             };
-            sessions::edit_equation_session_watched("activate", index, &seed, Some(&mut on_save))
+            sessions::edit_equation_session_watched("activate", &seed, Some(&mut on_save))
         }
-        None => sessions::edit_equation_session("activate", index, &seed),
+        None => sessions::edit_equation_session("activate", &seed),
     };
 
     let edited = match outcome {
@@ -1758,9 +1758,9 @@ pub(crate) fn compose(request: Request) -> Reply {
                 println!("compose -> saved revision {revision}");
                 Ok(())
             };
-            sessions::edit_equation_session_watched("compose", 0, &seed, Some(&mut on_save))
+            sessions::edit_equation_session_watched("compose", &seed, Some(&mut on_save))
         }
-        None => sessions::edit_equation_session("compose", 0, &seed),
+        None => sessions::edit_equation_session("compose", &seed),
     };
     let edited = match outcome {
         Ok(Some(edited)) => edited,
@@ -2941,6 +2941,23 @@ exit 0
         path
     }
 
+    /// An editor for sessions that are open at once: records the file it was handed,
+    /// waits until two sessions have started, then writes that file's name into it and
+    /// exits. Ten seconds without a second session end in exit code 1, so a session
+    /// that never gets its twin fails its request instead of hanging the test.
+    #[cfg(unix)]
+    fn fake_editor_twin_sessions(log: &std::path::Path) -> std::path::PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("mathtype-rs-twin-editor-{}", std::process::id()));
+        let script = format!(
+            "#!/bin/sh\necho \"$1\" >> '{log}'\nn=0\nwhile [ $(wc -l < '{log}') -lt 2 ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done\n[ $(wc -l < '{log}') -ge 2 ] || exit 1\nbasename \"$1\" > \"$1\"\nexit 0\n",
+            log = log.display()
+        );
+        std::fs::write(&path, script).expect("write the fake editor");
+        make_executable(&path);
+        path
+    }
+
     /// The session status JSON for one token, through the endpoint itself.
     #[cfg(unix)]
     fn poll_session(token: &str) -> String {
@@ -3158,6 +3175,54 @@ exit 0
             "{}",
             text(&reply)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn two_sessions_open_at_once_get_their_own_equation_files() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let directory =
+            std::env::temp_dir().join(format!("mathtype-rs-twin-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("create the log directory");
+        let log = directory.join("handed.log");
+        unsafe {
+            std::env::set_var("MATHTYPE_RS_EDITOR", fake_editor_twin_sessions(&log));
+        }
+        let first = std::thread::spawn(|| call("POST", "/compose", b""));
+        let second = std::thread::spawn(|| call("POST", "/compose", b""));
+        let replies = [
+            first.join().expect("the first request finished"),
+            second.join().expect("the second request finished"),
+        ];
+        unsafe { std::env::remove_var("MATHTYPE_RS_EDITOR") };
+        let handed: Vec<String> = std::fs::read_to_string(&log)
+            .expect("read the log")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let _ = std::fs::remove_dir_all(&directory);
+
+        for reply in &replies {
+            assert_eq!(reply.status, 200, "{} — {}", reply.status, text(reply));
+        }
+        assert_eq!(handed.len(), 2, "both sessions started: {handed:?}");
+        assert_ne!(
+            handed[0], handed[1],
+            "two sessions shared one equation file"
+        );
+        for file in &handed {
+            let name = std::path::Path::new(file)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("a file name");
+            let answering = replies
+                .iter()
+                .filter(|reply| text(reply).contains(&format!("\"latex\":\"{name}\"")))
+                .count();
+            assert_eq!(answering, 1, "exactly one session answers the file {file}");
+        }
     }
 
     #[cfg(unix)]

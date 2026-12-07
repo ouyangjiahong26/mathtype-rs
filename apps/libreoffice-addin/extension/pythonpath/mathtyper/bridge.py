@@ -17,6 +17,7 @@ import json
 import ntpath
 import os
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -48,9 +49,9 @@ CONVERT_TIMEOUT = 30
 # a thesis with hundreds of equations may take longer.
 CLIPBOARD_TIMEOUT = 60
 DOCUMENT_TIMEOUT = 10 * 60
-# A compose request blocks for the whole editing session, which lasts as long
-# as the user keeps the editor open. Only a dead bridge process should fail it,
-# not a timeout.
+# A compose request stays open for the whole editing session, which lasts as
+# long as the user keeps the editor open. Only a dead bridge process should
+# fail it, not a timeout.
 COMPOSE_TIMEOUT = 12 * 60 * 60
 
 
@@ -205,17 +206,21 @@ class Bridge:
     one the client follows the discovery file, so a restarted bridge on a new
     port is picked up, and falls back to the legacy 8760 address when no
     discovery file exists.
+
+    `deliver` is where an editing session's completion goes (see `compose`):
+    the client hands it the callable to run, so the owner picks the thread.
     """
 
     def __init__(self, base_url=None, launcher=launch_bridge,
                  start_timeout=BRIDGE_START_TIMEOUT, token=None,
-                 discovery=read_discovery):
+                 discovery=read_discovery, deliver=None):
         self._fixed = base_url is not None
         self.base_url = base_url if base_url is not None else BRIDGE_BASE
         self.token = token
         self._launcher = launcher
         self._start_timeout = start_timeout
         self._discovery = discovery
+        self._deliver = deliver
         self._running = False
 
     def _endpoint(self):
@@ -254,15 +259,46 @@ class Bridge:
         )
         return data
 
-    def compose(self, seed):
-        """Open one editing session, returning the edited LaTeX or None on cancel."""
-        self.ensure_running()
+    def compose(self, seed, on_done):
+        """Open one editing session and report its end to `on_done(error, latex)`.
+
+        The request stays open for as long as the editor does, so it waits on
+        a thread of its own and this call returns at once: the calling thread
+        stays free to keep serving its caller. In the add-in that is the thread
+        LibreOffice handles input on, which must not sit in this request for the
+        whole session.
+
+        `on_done` runs exactly once per session, with `error` None and `latex`
+        the edited equation, or None when the session was cancelled. A bridge
+        that fails is `error` and nothing is edited, a session that could not
+        even be started included. Without a `deliver` it runs on the waiting
+        thread, with one on the thread `deliver` chooses.
+        """
+        try:
+            self.ensure_running()
+        except Exception as error:  # noqa: BLE001 (a session that could not start)
+            self._complete(on_done, error, None)
+            return
         query = urllib.parse.urlencode({"seed": seed})
-        data, _headers = self._send("/compose?" + query, b"", COMPOSE_TIMEOUT)
-        answer = json.loads(data.decode("utf-8"))
-        if answer.get("cancelled"):
-            return None
-        return answer.get("latex", "")
+        path = "/compose?" + query
+
+        def session():
+            try:
+                data, _headers = self._send(path, b"", COMPOSE_TIMEOUT)
+                answer = json.loads(data.decode("utf-8"))
+                outcome = (None, None if answer.get("cancelled") else answer.get("latex", ""))
+            except Exception as error:  # noqa: BLE001 (handed to the caller's thread)
+                outcome = (error, None)
+            self._complete(on_done, *outcome)
+
+        threading.Thread(target=session, name="mathtype-rs-compose", daemon=True).start()
+
+    def _complete(self, on_done, error, latex):
+        """Hand a session's end to `on_done`, on the thread `deliver` picks."""
+        if self._deliver is None:
+            on_done(error, latex)
+        else:
+            self._deliver(lambda: on_done(error, latex))
 
     def object(self, latex):
         """Build a MathType object for `latex`: `{ole, png, width, height}` with the

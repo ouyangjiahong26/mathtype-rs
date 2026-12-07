@@ -10,6 +10,12 @@ through the bridge, opens the editor on its LaTeX, and replaces the object
 with the edited one. The compound file is read from the saved document, so an
 edit on a document that has never been saved asks for a save first.
 
+An editing session outlives the command that opens it. The command returns as
+soon as the editor is up, so the host stays usable for as long as the editor
+is open, and what the session leaves to do runs when the editor closes: the
+insert or the write-back, or a message when the document has changed
+meanwhile.
+
 Numbering (ADR 0006) rides on Writer's own field mechanism: a numbered insert
 places a display equation whose number is a number range field of the `MTEqn`
 sequence, wrapped in a `ZEqnNum` bookmark; a reference is a reference field to
@@ -23,6 +29,7 @@ writes docx, and LibreOffice's own save keeps MathType objects intact
 (ADR 0005), unlike WPS (ADR 0003).
 """
 
+import functools
 import typing
 from collections import namedtuple
 
@@ -73,36 +80,62 @@ class ConvertReport:
         return "\n".join(lines)
 
 
-def _compose(bridge):
-    """One editing session's result, or None when it was cancelled."""
-    return bridge.compose("")
+def _session(bridge, seed, write):
+    """Open one editing session and hand its result to `write`.
+
+    The session outlives this call: the host stays usable while the editor is
+    open, and `write` runs once the editor closes with an equation. A cancelled
+    session writes nothing. A session that fails raises the failure where the
+    completion runs, as a command raises its own, so the entry shows it alike.
+    """
+    bridge.compose(seed, lambda error, latex: _settled(error, latex, write))
+
+
+def _settled(error, latex, write):
+    """What a finished session leaves to do: raise its failure, write its
+    equation, or nothing when it was cancelled."""
+    if error is not None:
+        raise error
+    if latex is not None:
+        write(latex)
+
+
+def _write_later(doc, writer, change):
+    """Run `change`, which closes an editing session. The document may have been
+    closed while the editor was open: the result is then dropped with a message
+    rather than written into a document that is gone."""
+    if writer.is_closed(doc):
+        raise CommandError(i18n.text("msg.document_closed"))
+    change()
 
 
 def insert_inline_equation_flow(doc, bridge, writer):
     """Open one editing session and insert the result as a MathType object at
-    the caret. A cancelled session leaves the document untouched."""
-    latex = _compose(bridge)
-    if latex is None:
-        return
-    writer.insert_native_equation(doc, bridge, latex, at=writer.insertion_point(doc))
+    the caret, the one the user was at when the command ran: the host stays
+    usable while the editor is open, so the caret may move meanwhile. A
+    cancelled session leaves the document untouched."""
+    at = writer.insertion_point(doc)
+    _session(bridge, "", lambda latex: _write_later(
+        doc, writer, functools.partial(writer.insert_native_equation, doc, bridge, latex, at=at)))
 
 
 def insert_display_equation_flow(doc, bridge, writer):
     """Insert the session's result as a display equation: a paragraph of its own,
-    the equation centred. A cancelled session leaves the document untouched."""
-    latex = _compose(bridge)
-    if latex is None:
-        return
-    writer.insert_display_equation(doc, bridge, latex, at=writer.insertion_point(doc))
+    the equation centred, at the caret the command ran at. A cancelled session
+    leaves the document untouched."""
+    at = writer.insertion_point(doc)
+    _session(bridge, "", lambda latex: _write_later(
+        doc, writer, functools.partial(writer.insert_display_equation, doc, bridge, latex, at=at)))
 
 
 def insert_numbered_flow(doc, bridge, writer, side="right"):
     """Insert the session's result as a display equation with a number, on the
-    given side. A cancelled session leaves the document untouched."""
-    latex = _compose(bridge)
-    if latex is None:
-        return
-    writer.insert_numbered_equation(doc, bridge, latex, at=writer.insertion_point(doc), side=side)
+    given side, at the caret the command ran at. A cancelled session leaves the
+    document untouched."""
+    at = writer.insertion_point(doc)
+    _session(bridge, "", lambda latex: _write_later(
+        doc, writer,
+        functools.partial(writer.insert_numbered_equation, doc, bridge, latex, at=at, side=side)))
 
 
 def insert_numbered_right_flow(doc, bridge, writer):
@@ -195,17 +228,27 @@ def numbering_settings_flow(doc, bridge, writer):
     writer.write_numbering_settings(doc, *chosen)
 
 
-def edit_equation_flow(doc, bridge, writer):
+def edit_equation_flow(doc, bridge, writer, open_edits=None):
     """Read the selected equation object, reopen the editor, write the result back.
 
     A cancelled session leaves the object untouched. The object's bytes live in
     the saved file, so a document without a location is refused with a hint to
     save first rather than silently editing nothing.
+
+    The host stays usable while the editor is open. `open_edits` notes the
+    objects with an editor open, and one that already has a session is left to
+    it instead of getting a second editor. Whatever the user did to the
+    document meanwhile is faced when the editor closes: a deleted object or a
+    closed document gets the result dropped with a message, not written into.
+
+    Without `open_edits` every call opens a session.
     """
     obj = writer.selected_equation(doc)
     if obj is None:
         raise CommandError(i18n.text(
             "error.select_equation_command", command=i18n.text("cmd.edit_equation")))
+    if open_edits is not None and open_edits.is_open(doc, obj):
+        return
     compound = writer.native_equation_bytes(doc, obj)
     if compound is None:
         raise CommandError(i18n.text("msg.save_before_edit"))
@@ -213,10 +256,20 @@ def edit_equation_flow(doc, bridge, writer):
         latex = bridge.equation_of(compound)
     except BridgeFailure:
         raise CommandError(i18n.text("error.not_equation_edit")) from None
-    edited = bridge.compose(latex)
-    if edited is None:
-        return
-    writer.replace_native_equation(doc, obj, bridge, edited)
+    if open_edits is not None:
+        open_edits.open(doc, obj)
+
+    def done(error, edited):
+        def replace():
+            if not writer.still_in(doc, obj):
+                raise CommandError(i18n.text("msg.edit_object_removed"))
+            writer.replace_native_equation(doc, obj, bridge, edited)
+
+        if open_edits is not None:
+            open_edits.release(doc, obj)
+        _settled(error, edited, lambda _edited: _write_later(doc, writer, replace))
+
+    bridge.compose(latex, done)
 
 
 def convert_document_flow(doc, bridge, writer, ask, tell=lambda message: None):

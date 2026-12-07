@@ -20,6 +20,13 @@ MathType object after a confirmation that names the count, and reports the
 outcome (#155); insert reference picks a numbered equation and inserts a
 reference field to it.
 
+Editing sessions: a command that opens the editor returns as soon as the
+editor is up, and Writer keeps answering for as long as it stays open. The
+session is waited for on a thread of its own, and what it leaves to do (the
+write-back, or a message) is posted back to the main loop thread, where the
+document is touched. The objects with an editor open are noted, so one object
+never has two.
+
 Double-click takeover (ADR 0005): a double-click on an embedded object does
 not go through the frame's dispatch chain, and LibreOffice answers the
 activation of an unknown CLSID with a "cannot activate" dialog. The controller's
@@ -29,27 +36,54 @@ runs the edit command. Everything else passes through. Handlers are installed
 when a document gains focus or finishes loading (OnFocus, OnLoadFinished).
 """
 
+import threading
 
-def _run_command(name, *args):
+
+def _run_command(name, *extra):
     """Run the flow named `name` in mathtyper.commands (`<name>_flow`) on the
-    script context's document. Every entry point below goes through here, so
-    each is a one-liner and the list stays the same length as the command
-    surface (ADR 0007)."""
+    script context's document, `extra` after the document port. Every entry
+    point below goes through here, so each is a one-liner and the list stays the
+    same length as the command surface (ADR 0007)."""
     from mathtyper import commands
 
-    _run(getattr(commands, name + "_flow"))
+    _run(getattr(commands, name + "_flow"), *extra)
 
 
-def _run(flow):
-    from mathtyper.bridge import Bridge
+def _run(flow, *extra):
     from mathtyper.writer import WriterGlue
 
     context = XSCRIPTCONTEXT.getComponentContext()
     document = XSCRIPTCONTEXT.getDocument()
     try:
-        flow(document, Bridge(), WriterGlue(context))
+        flow(document, _bridge(context, document), WriterGlue(context), *extra)
     except Exception as error:  # noqa: BLE001 (surfaced to the user)
         _show_error(context, document, _message_of(error))
+
+
+def _bridge(context, document):
+    """A bridge whose editing sessions report back on the main loop thread.
+
+    A command runs on the thread LibreOffice handles input on, which must not
+    sit waiting for an editor the user may keep open for hours. The session's
+    completion is posted to that thread (see mathtyper.mainloop), where the
+    document is written and a failure is shown as a command's own is.
+    """
+    from mathtyper.bridge import Bridge
+    from mathtyper.mainloop import main_loop_deliver
+
+    post = main_loop_deliver(context)
+
+    def deliver(action):
+        def complete():
+            global _last_completion_thread
+            _last_completion_thread = threading.get_ident()
+            try:
+                action()
+            except Exception as error:  # noqa: BLE001 (surfaced to the user)
+                _show_error(context, document, _message_of(error))
+        post(complete)
+
+    return Bridge(deliver=deliver)
 
 
 def insert_inline_equation(*args):
@@ -89,7 +123,7 @@ def numbering_settings(*args):
 
 
 def edit_equation(*args):
-    _run_command("edit_equation")
+    _run_command("edit_equation", _edits_in_progress())
 
 
 def copy_equation(*args):
@@ -220,10 +254,12 @@ def _run_edit_for(document):
         _edit_runs += 1
         try:
             from mathtyper import commands
-            from mathtyper.bridge import Bridge
             from mathtyper.writer import WriterGlue
 
-            commands.edit_equation_flow(document, Bridge(), WriterGlue(XSCRIPTCONTEXT.getComponentContext()))
+            context = XSCRIPTCONTEXT.getComponentContext()
+            commands.edit_equation_flow(
+                document, _bridge(context, document), WriterGlue(context),
+                _edits_in_progress())
         except Exception as error:  # noqa: BLE001 (surfaced to the user)
             _show_error(XSCRIPTCONTEXT.getComponentContext(), document, _message_of(error))
     return run
@@ -231,6 +267,17 @@ def _run_edit_for(document):
 
 _takeovers = []
 _edit_runs = 0
+_open_edits = None
+_last_completion_thread = None
+
+
+def _edits_in_progress():
+    """The one registry of the objects that have an editor open, made on first use."""
+    global _open_edits
+    if _open_edits is None:
+        from mathtyper.sessions import OpenEdits
+        _open_edits = OpenEdits()
+    return _open_edits
 
 
 def edit_runs(*args):
@@ -242,6 +289,12 @@ def edit_runs(*args):
 def probe_takeover(*args):
     """The last installed handler, for tests that drive it with a real MouseEvent."""
     return _takeovers[-1] if _takeovers else None
+
+
+def completion_thread(*args):
+    """The thread the last editing session's completion ran on. The module lives
+    inside LibreOffice, so tests read this through the script provider."""
+    return _last_completion_thread
 
 
 def _message_of(error):
@@ -274,7 +327,7 @@ def _message_box(context, document, kind, message, buttons="BUTTONS_OK"):
     try:
         import uno
 
-        window = document.getCurrentController().getFrame().getContainerWindow()
+        window = _message_parent(context, document)
         toolkit = context.ServiceManager.createInstanceWithContext(
             "com.sun.star.awt.Toolkit", context)
         flags = 0
@@ -294,6 +347,22 @@ def _message_box(context, document, kind, message, buttons="BUTTONS_OK"):
         return "NO" if "YES_NO" in buttons else "OK"
 
 
+def _message_parent(context, document):
+    """The window a message box goes over: the document's own, or the active
+    frame's once the document has been closed. A message that arrives at the
+    end of an editing session has to find a window after the user closed the
+    document meanwhile; with no frame at all it raises, and the caller prints."""
+    try:
+        return document.getCurrentController().getFrame().getContainerWindow()
+    except Exception:  # noqa: BLE001 (no document window: closed, or none at all)
+        desktop = context.ServiceManager.createInstanceWithContext(
+            "com.sun.star.frame.Desktop", context)
+        frame = desktop.getActiveFrame()
+        if frame is None:
+            raise
+        return frame.getContainerWindow()
+
+
 # Script provider convention: the tuple of functions callable from documents. The
 # command entries come first, in the order of the toolbar and menu (ADR 0007),
 # then the host-only commands and the takeover helpers.
@@ -306,5 +375,5 @@ COMMAND_ENTRIES = (
 
 g_exportedScripts = COMMAND_ENTRIES + (
     convert_document_equations, insert_reference,
-    install_double_click_takeover, edit_runs, probe_takeover,
+    install_double_click_takeover, edit_runs, probe_takeover, completion_thread,
 )
