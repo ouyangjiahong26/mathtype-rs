@@ -5,7 +5,7 @@
 
 use mt_core::Math;
 
-use crate::content_types::escape_into;
+use crate::escape::escape_into;
 use crate::model::{RunStyle, VertAlign};
 
 /// The WordprocessingML namespace.

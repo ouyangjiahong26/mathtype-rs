@@ -3,8 +3,8 @@
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
-use crate::content_types::escape_into;
 use crate::error::{DocxError, xml_error};
+use crate::escape::escape_into;
 
 /// The namespace of a relationship part.
 const NAMESPACE: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -162,6 +162,7 @@ impl Relationships {
 ///
 /// `word/_rels/document.xml.rels` targets are relative to `word/`, so `../media/x.png` resolves
 /// to `word/media/x.png`. External targets come back unchanged.
+#[cfg(feature = "editor")]
 pub fn resolve(base_dir: &str, target: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     let mut source = base_dir
@@ -204,6 +205,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "editor")]
     fn targets_resolve_against_the_owning_part() {
         assert_eq!(resolve("word", "../media/x.png"), "media/x.png");
         assert_eq!(resolve("word", "media/x.png"), "word/media/x.png");

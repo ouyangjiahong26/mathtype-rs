@@ -142,7 +142,7 @@ WPS 打开并保存文档后会把对象再包一层：外层复合文件只剩 
 | `mt-mathml` | Presentation MathML 与公式树的双向转换 |
 | `mt-omml` | Office 原生公式与公式树的双向转换 |
 | `mt-mtef` | 嵌入对象数据流与偏好预设的读写 |
-| `mt-docx` | .docx 容器读写与轻索引：定位段落、公式、嵌入对象、图片，替换与插入，未触碰部件原样写回 |
+| `mt-docx` | .docx 容器读写与轻索引：定位段落、公式、嵌入对象、图片，替换与插入，未触碰部件原样写回。关闭默认特性时只剩轻索引，不编译 `zip` 与 `cfb` |
 | `mt-docx-layout` | 样张版式的 INI 预设与文档级重排：章节表格、标题与正文版式、页面与页码、公式编号、题注、参考文献 |
 | `mt-html` | .docx 导出为网页：结构映射为 HTML，公式为行内 MathML 或 PNG，图片入 `media/` 目录或 data URI 内嵌 |
 | `mt-style-preset` | 样式预设的文本格式、内置预设，与 `LayoutStyle`、MTEF 偏好的互转 |

@@ -14,16 +14,21 @@ use quick_xml::events::{BytesStart, BytesText, Event};
 use crate::error::{DocxError, xml_error};
 use crate::model::{Block, Item, Paragraph, RunStyle, Table, VertAlign};
 
-/// What a scan produces: the block list and the offset an editor splices at.
-pub(crate) struct Scanned {
+/// The light index of a main part: its body-level blocks and where the body ends.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Scan {
     /// Body-level blocks in document order, paragraphs inside tables included.
     pub blocks: Vec<Block>,
-    /// The offset `</w:body>` starts at, the insertion point for a new block at the end.
+    /// The offset `</w:body>` starts at, where a new block at the end goes: the end of the text
+    /// when the part carries no body.
     pub body_close: usize,
 }
 
-/// Scans `word/document.xml`.
-pub(crate) fn scan(xml: &str) -> Result<Scanned, DocxError> {
+/// Scans `word/document.xml` — or any text carrying a `w:body` — into the light index.
+///
+/// Namespaces are matched by local name, so a part is accepted whatever prefixes it binds.
+pub fn scan(xml: &str) -> Result<Scan, DocxError> {
     Scanner::new(xml).run()
 }
 
@@ -80,7 +85,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// Runs the whole scan: find the body, index its children, note where the body ends.
-    fn run(mut self) -> Result<Scanned, DocxError> {
+    fn run(mut self) -> Result<Scan, DocxError> {
         let mut blocks = Vec::new();
         let mut body_close = self.length;
         while let Some((event, _)) = self.next()? {
@@ -97,7 +102,7 @@ impl<'a> Scanner<'a> {
                 }
             }
         }
-        Ok(Scanned { blocks, body_close })
+        Ok(Scan { blocks, body_close })
     }
 
     /// Indexes the children of `w:body` until its end tag; returns the offset that tag starts at.

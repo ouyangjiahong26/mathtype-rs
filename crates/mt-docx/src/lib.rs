@@ -44,39 +44,65 @@
 //! hyperlink bodies, `mc:AlternateContent` fallbacks, and paragraphs inside text boxes. Body and
 //! table-cell paragraphs — where formulas live in practice — are all indexed.
 
+//! # Features
+//!
+//! `editor`, on by default, is the container half: opening a `.docx`, editing it, and writing it
+//! back, which brings in `zip`, `mt-mtef` and `mt-omml`. With default features off the crate is
+//! the light index alone: [`scan`] takes the text of `word/document.xml`, and a host reads
+//! object preview geometry, relationship ids and size attributes out of [`Item::Object`],
+//! compiling neither `zip` nor `cfb`.
+
+// Half of the crate is gated behind `editor`, so links to that half cannot resolve when the
+// feature is off while the text that mentions it is always compiled.
+#![cfg_attr(not(feature = "editor"), allow(rustdoc::broken_intra_doc_links))]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "editor")]
 mod container;
+#[cfg(feature = "editor")]
 mod content_types;
 mod error;
+mod escape;
+#[cfg(feature = "editor")]
 mod fragment;
 mod model;
 mod parse;
 mod rels;
 
+#[cfg(feature = "editor")]
 pub use container::Package;
 pub use error::DocxError;
 pub use model::{Block, Equation, EquationKind, Item, Paragraph, RunStyle, Table, VertAlign};
+pub use parse::{Scan, scan};
 pub use rels::{Relationship, Relationships, kinds};
 
+#[cfg(feature = "editor")]
 use std::ops::Range;
 
+#[cfg(feature = "editor")]
 use mt_core::Math;
 
+#[cfg(feature = "editor")]
 use crate::content_types::ContentTypes;
 
 /// The main document part, the one this crate indexes and edits.
+#[cfg(feature = "editor")]
 const DOCUMENT_PART: &str = "word/document.xml";
 /// The relationships of the main document part, the ones its `r:id` references hang from.
+#[cfg(feature = "editor")]
 const DOCUMENT_RELS_PART: &str = "word/_rels/document.xml.rels";
 /// The container's content type table.
+#[cfg(feature = "editor")]
 const CONTENT_TYPES_PART: &str = "[Content_Types].xml";
 /// The ProgID written for a freshly embedded equation object.
+#[cfg(feature = "editor")]
 const DEFAULT_PROG_ID: &str = "Equation.3";
 /// The content type of an OLE object part.
+#[cfg(feature = "editor")]
 const OLE_CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocument.oleObject";
 
 /// A picture to place in the document.
+#[cfg(feature = "editor")]
 pub struct ImageData {
     /// The picture bytes.
     pub bytes: Vec<u8>,
@@ -97,6 +123,7 @@ pub struct ImageData {
 }
 
 /// What an item is replaced with, in [`Document::replace`].
+#[cfg(feature = "editor")]
 pub enum Replacement {
     /// An Office Math formula generated from a tree.
     OMath {
@@ -143,6 +170,7 @@ pub enum Replacement {
 }
 
 /// Where an insertion goes, in [`Document::insert_omath`] and friends.
+#[cfg(feature = "editor")]
 #[derive(Clone, Copy, Debug)]
 pub enum Position {
     /// At the end of the body, as a new paragraph.
@@ -168,6 +196,7 @@ pub enum Position {
 /// relationship and content-type tables. Edits rescan the index, so block and item numbers —
 /// the coordinates everything is addressed by — stay valid from one edit to the next and are
 /// invalidated by it: enumerate, edit, re-enumerate.
+#[cfg(feature = "editor")]
 pub struct Document {
     package: Package,
     xml: String,
@@ -187,6 +216,7 @@ pub struct Document {
     losses: Vec<mt_core::Loss>,
 }
 
+#[cfg(feature = "editor")]
 impl Document {
     /// Opens a container and scans its main part.
     pub fn open(bytes: &[u8]) -> Result<Self, DocxError> {
@@ -824,12 +854,14 @@ impl Document {
 }
 
 /// The relationship target of a part: its name relative to the main part's directory.
+#[cfg(feature = "editor")]
 fn relationship_target(part: &str) -> String {
     part.strip_prefix("word/").unwrap_or(part).to_owned()
 }
 
 /// The equation preferences an existing object's stream declares, when the compound file and the
 /// stream both read.
+#[cfg(feature = "editor")]
 fn object_preferences(compound: &[u8]) -> Option<mt_mtef::Preferences> {
     let stream = mt_mtef::read_from_ole(compound).ok().flatten()?;
     mt_mtef::read(&stream)
@@ -838,6 +870,7 @@ fn object_preferences(compound: &[u8]) -> Option<mt_mtef::Preferences> {
 }
 
 /// The object facts a replacement may reuse, copied out of the index before an edit begins.
+#[cfg(feature = "editor")]
 #[derive(Default)]
 struct ObjectTarget {
     rel_id: Option<String>,
@@ -853,6 +886,7 @@ struct ObjectTarget {
 /// What goes into a new or rewritten object run: its data part, its ProgID, the preview markup
 /// to put back, the shape facts the preview and `o:OLEObject` must agree on, and how far the run
 /// is placed vertically.
+#[cfg(feature = "editor")]
 struct ObjectMarkup {
     data_rel_id: String,
     prog_id: String,
@@ -867,12 +901,14 @@ struct ObjectMarkup {
 }
 
 /// Twips (20 to the point) from English Metric Units (914400 to the inch).
+#[cfg(feature = "editor")]
 fn emu_to_twips((width, height): (u32, u32)) -> (u32, u32) {
     let twips = |emu: u32| ((f64::from(emu) / 635.0).round()) as u32;
     (twips(width), twips(height))
 }
 
 /// The `w:position` value a run already carries, in half-points; negative means lowered.
+#[cfg(feature = "editor")]
 fn run_position(run: &str) -> Option<i32> {
     let after = run.split_once("w:position")?.1;
     let value = after.split_once("w:val=\"")?.1;
@@ -881,6 +917,7 @@ fn run_position(run: &str) -> Option<i32> {
 
 /// The preview markup of a new object, with the document's shape type definition in front of
 /// it when this is the first preview that needs one.
+#[cfg(feature = "editor")]
 fn preview_markup(preview: Option<&str>, shape_type: bool) -> Option<String> {
     preview.map(|markup| {
         if shape_type {
@@ -892,11 +929,13 @@ fn preview_markup(preview: Option<&str>, shape_type: bool) -> Option<String> {
 }
 
 /// Whether the main part already defines the shape type object previews point at.
+#[cfg(feature = "editor")]
 fn xml_has_shape_type(xml: &str) -> bool {
     xml.contains("id=\"_x0000_t75\"")
 }
 
 /// Rewrites a `v:shape`'s `style` width/height (points) to the given natural size.
+#[cfg(feature = "editor")]
 fn rewrite_shape_extent(shape: &str, width_pt: f64, height_pt: f64) -> Result<String, DocxError> {
     let replacement = format!("width:{width_pt:.1}pt;height:{height_pt:.1}pt");
     let mut out = String::with_capacity(shape.len());
@@ -920,6 +959,7 @@ fn rewrite_shape_extent(shape: &str, width_pt: f64, height_pt: f64) -> Result<St
 }
 
 /// Rewrites a `w:object`'s `dxaOrig`/`dyaOrig` (twips) to the given natural size.
+#[cfg(feature = "editor")]
 fn rewrite_object_extent(object: &str, width_pt: f64, height_pt: f64) -> String {
     let dxa = (width_pt * 20.0).round() as u32;
     let dya = (height_pt * 20.0).round() as u32;
@@ -928,6 +968,7 @@ fn rewrite_object_extent(object: &str, width_pt: f64, height_pt: f64) -> String 
 }
 
 /// Replaces the number inside `name="<digits>"` (first occurrence) with `value`.
+#[cfg(feature = "editor")]
 fn replace_attribute_number(text: &str, name: &str, value: &str) -> String {
     let opener = format!("{name}=\"");
     let Some(at) = text.find(&opener) else {

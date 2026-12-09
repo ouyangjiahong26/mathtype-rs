@@ -22,6 +22,32 @@ let edited = document.into_bytes()?;
 std::fs::write("paper-edited.docx", edited)?;
 ```
 
+## 特性
+
+`editor` 默认开启，是容器那一半：打开、编辑与写回 `.docx`，连带给 `zip`、`mt-mtef` 与 `mt-omml`。已经有容器读取实现的宿主关掉它，把主部件文本交给 `scan`：
+
+```bash
+cargo add mt-docx --no-default-features
+```
+
+```rust
+use mt_docx::{Block, Item, scan};
+
+let xml = std::fs::read_to_string("word/document.xml")?;
+for block in scan(&xml)?.blocks {
+    let Block::Paragraph(paragraph) = block else { continue };
+    for item in &paragraph.items {
+        let Item::Object { range, preview_range, preview_rel_id, extent_twips, .. } = item else {
+            continue;
+        };
+        // range 与 preview_range 是 xml 里的字节区间，preview_rel_id 指向预览图片，
+        // extent_twips 是对象的自然尺寸。
+    }
+}
+```
+
+关闭默认特性后，crate 的依赖只剩 `mt-core` 与 `quick-xml`，不编译 `zip`、`cfb`、`mt-mtef` 与 `mt-omml`。
+
 ## 设计
 
 - 不建立完整文档模型。标题、列表、表格、字段等结构按原始字节范围保留，编辑不触碰的部分逐字节写回。

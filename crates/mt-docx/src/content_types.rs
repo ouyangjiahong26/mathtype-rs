@@ -6,6 +6,7 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use crate::error::{DocxError, xml_error};
+use crate::escape::escape_into;
 
 /// The namespace of the content types part.
 const NAMESPACE: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
@@ -132,11 +133,6 @@ fn attribute(element: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<
                 .ok()
                 .map(|value| value.into_owned())
         })
-}
-
-/// Appends an attribute value with the characters XML forbids escaped.
-pub(crate) fn escape_into(out: &mut String, text: &str) {
-    out.push_str(&quick_xml::escape::escape(text));
 }
 
 #[cfg(test)]

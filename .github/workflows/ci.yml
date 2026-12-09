@@ -78,6 +78,16 @@ jobs:
             cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-clippy-
             cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-dev-
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # mt-docx 关掉默认特性后只剩轻索引，宿主用它读对象预览几何，不该带上 zip 与 cfb。
+      # 编译通过只说明能构建，依赖有没有被带回来要直接查依赖树。
+      - name: 检查 mt-docx 的只读索引
+        run: |
+          cargo check -p mt-docx --no-default-features
+          tree="$(cargo tree -p mt-docx --no-default-features -e normal)"
+          if printf '%s\n' "$tree" | grep -E '(zip|cfb|mt-mtef|mt-omml) v[0-9]'; then
+            echo "只读索引不该依赖上面的包" >&2
+            exit 1
+          fi
       - name: 保存缓存前清理工作区包产物
         if: steps.cargo-cache.outputs.target-cache-hit != 'true'
         run: bash ci/clean-workspace-target.sh
