@@ -1015,6 +1015,40 @@ test('leaves the original untouched and open when the editing session is cancell
   assert.deepStrictEqual(host.state.alerts, [], 'a cancellation is not an error');
 });
 
+
+test('explains a document without the equation object instead of repeating the bridge status', async () => {
+  const host = makeHost();
+  const context = load(
+    host,
+    activateResponder(host, {
+      status: 400,
+      body: 'no equation object 1 with a MathTypeRs or Equation.DSMT4 ProgID',
+    })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /没有可编辑的公式对象/);
+  assert.match(host.state.alerts[0], /Save|保存/);
+  assert.doesNotMatch(host.state.alerts[0], /HTTP/);
+  assert.doesNotMatch(host.state.alerts[0], /ProgID/);
+});
+
+test('keeps the bridge status for a rejection that is not about a missing object', async () => {
+  const host = makeHost();
+  const context = load(
+    host,
+    activateResponder(host, { status: 400, body: '?index= must give the 1-based number of the object' })
+  );
+  context.activateEquationObject(host.app, 1);
+  await flush();
+
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /HTTP 400/);
+  assert.match(host.state.alerts[0], /1-based/);
+});
+
 test('asks before replacing edits typed into the document during the session', async () => {
   const host = makeHost();
   host.app.ActiveDocument.Saved = true;
@@ -2428,7 +2462,7 @@ test('does not read the selected object when the unsaved confirmation is decline
   assert.deepStrictEqual(host.state.alerts, []);
 });
 
-test('reports the bridge reason when the selected object cannot be read', async () => {
+test('explains a selection without an equation object instead of repeating the bridge status', async () => {
   const host = makeHost();
   host.app.ActiveDocument.Saved = true;
   const context = load(host, () => ({
@@ -2439,8 +2473,9 @@ test('reports the bridge reason when the selected object cannot be read', async 
   await flush();
 
   assert.strictEqual(host.state.alerts.length, 1);
-  assert.match(host.state.alerts[0], /拒绝了请求/);
-  assert.match(host.state.alerts[0], /no equation object 1/);
+  assert.match(host.state.alerts[0], /没有可编辑的公式对象/);
+  assert.doesNotMatch(host.state.alerts[0], /HTTP/);
+  assert.doesNotMatch(host.state.alerts[0], /no equation object/);
 });
 
 test('does not read the document while an insert is running', async () => {
