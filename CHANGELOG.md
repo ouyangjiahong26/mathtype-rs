@@ -4,6 +4,36 @@
 
 v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `GitLab !NNN` 都是极狐 GitLab 的 issue 与合并请求编号。
 
+## v1.4.0
+
+1.4.0 修了 Word 文档读取的一个问题：只写 `o:relid` 的 `v:imagedata` 取不到预览关系 ID。`mt-docx` 新增默认开启的 `editor` 特性，宿主只读对象几何时不再被迫编译容器与转换器，并公开了取对象区间的 `scan`。仓库新增 wasm32 体积门禁，并记录主部件单一写者规则。Windows 与 macOS 产物仍未做代码签名。
+
+### Word 文档读取
+
+- 只写 `o:relid` 的 `v:imagedata` 能取到关系 ID，公式对象的预览图片与 `w:pict` 图片不再读成空。Office 2007 之后写 `r:id`，更早的文档与部分转换工具写 `o:relid`，取属性的辅助函数只按 local name 比较，`relid` 匹配不到 `id`。两处读预览与图片关系 ID 的调用改为先按 `id` 取，取不到再按 `relid` 取，封装成 `vml_relationship`，两种写法同时出现时取 `r:id`，写入侧仍写 `r:id`。测试覆盖两种写法、并存与都不写四种情况（#229、#231）
+
+### 公开 API
+
+- `mt-docx` 新增默认开启的 `editor` 特性，宿主只读对象的预览几何与预览关系 ID 时不再被迫编译 `zip`、`cfb`、`mt-mtef` 与 `mt-omml`。关闭特性后 `Document`、`Package`、`ImageData`、`Replacement`、`Position` 不出现，crate 只剩 `mt-core` 与 `quick-xml`。新增公开的 `scan` 与 `Scan`，宿主持主部件文本即可取到对象的 XML 区间、预览区间、预览关系 ID 与 twips 尺寸。默认特性下读取、编辑与写回行为不变，`clippy` 作业同时核对关闭特性后的依赖树（#228、#232）
+
+### 发布与 CI
+
+- 新增 `tools/wasm-size` 与 `ci/wasm-size.sh`，按 crate 量出 wasm32 目标下的体积并卡上限。五个 crate 各建一条 cdylib 探针，空 cdylib 作基线，脚本打印体积表与 `mt-docx` 相对仅 `mt-core` 的增量，按 `ci/wasm-size-budget.txt` 的上限判定。CI 新增 `wasm-size` 作业并由 `report-checks` 写同名提交状态，该状态不列入规则集的必需检查，实测数字写进 `docs/testing.md`（#230、#234）
+
+### 文档
+
+- 记录一次编辑会话里只有一个组件写主部件的规则，新增 ADR 0021。`docs/architecture.md` 的宿主集成一节、`mt-docx` 的 crate 文档与中英 README、`GLOSSARY.md` 的术语同步说明：已有编辑器的宿主经 `mt-mtef` 与 `mt-omml` 进出公式对象，主部件由宿主自己改。`mt-omml` 新增宿主往返集成测试，`clippy` 作业核对它的依赖树里不出现 `mt-docx` 与 `zip`（#233、#235）
+
+### 加载项与安装
+
+- winget 清单补上 1.3.3 的四份文件，安装包地址、SHA256 与发布日期对准 1.3.3 的 Release。此前 1.3.3 发布时没有更新清单（#236）
+
+### 升级须知
+
+- 工作区 19 个包升到 1.4.0。1.3.x 的发布说明写 18 个包，第 19 个是 #234 新增的工作区成员 `tools/wasm-size`，它不进 crates.io 发布清单。本版默认特性下的公开 API 只增不减，依赖声明写 `mt-* = "1.3"` 且开着默认特性的代码不必改。
+- `mt-docx` 的 `default-features = false` 从此只给轻索引。此前这个配置没有实际作用，关闭默认特性仍编译容器与四个转换器，现在 `Document`、`Package`、`ImageData`、`Replacement`、`Position` 不再出现。依赖 `mt-docx` 读写文档的代码要保留默认特性，只用 `scan` 与 `Scan` 的宿主可以关掉它。
+- winget 清单在仓库里补到 1.3.3，1.4.0 的清单在该版本 Release 后按 `docs/winget.md` 补。
+
 ## v1.3.3
 
 1.3.3 修了 Linux 上 WPS 加载项的一个问题：WPS 内嵌浏览器对无缓存头的响应长期复用，升级后仍执行缓存里的旧 main.js，按钮报连不上 8760 的转换服务。加载项静态服务现在把资源同时映射到带版本号前缀的地址，升级后 URL 变化，不再命中旧缓存。仓库里的 winget 清单补上 1.3.2 的四个文件。Windows 与 macOS 产物仍未做代码签名。
