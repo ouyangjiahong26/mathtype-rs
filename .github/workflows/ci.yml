@@ -123,6 +123,8 @@ jobs:
         run: bash ci/release/check-smoke-evidence.sh --self-test
       - name: 校验评审判定
         run: bash ci/bot-review.sh --self-test
+      - name: 校验体积门禁脚本
+        run: bash ci/wasm-size.sh --self-test
       - name: 保存缓存前清理工作区包产物
         if: steps.cargo-cache.outputs.target-cache-hit != 'true'
         run: bash ci/clean-workspace-target.sh
@@ -211,6 +213,35 @@ jobs:
           # 基线从 crates.io 下载后没有这些文件。该特性只切换内部加载路径，不改公开
           # API，因此按默认特性检查。其余 crate 没有定义特性。
           feature-group: default-features
+
+  wasm-size:
+    name: wasm-size
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/require-bot-approval
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          pr_number: ${{ github.event.inputs.pr_number }}
+          head_sha: ${{ github.event.inputs.head_sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
+      - id: cargo-cache
+        uses: ./.github/actions/cargo-cache
+        with:
+          target-key: ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-wasm
+          restore-prefixes: |
+            cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-wasm-
+            cargo-target-ubuntu-24.04-${{ env.RUST_TOOLCHAIN }}-dev-
+      # 探针从不运行，只比链接产物的字节数，上限见 ci/wasm-size-budget.txt。
+      - run: bash ci/wasm-size.sh
+      - name: 保存缓存前清理工作区包产物
+        if: steps.cargo-cache.outputs.target-cache-hit != 'true'
+        run: bash ci/clean-workspace-target.sh
 
   validate-release:
     name: validate-release
@@ -588,8 +619,8 @@ jobs:
           overwrite: true
 
   # workflow_dispatch 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查。
-  # 该作业按十一个作业的结果写同名提交状态，规则集按提交状态判定。
-  # semver 的提交状态暂不列入规则集，规则集要求其余十个检查，线上规则集在改动合入后同步。
+  # 该作业按十二个作业的结果写同名提交状态，规则集按提交状态判定。
+  # semver 与 wasm-size 的提交状态暂不列入规则集，规则集要求其余十个检查，线上规则集在改动合入后同步。
   report-checks:
     name: report-checks
     if: always() && github.event_name == 'workflow_dispatch'
@@ -600,6 +631,7 @@ jobs:
       - test-addin-python
       - check-windows
       - semver
+      - wasm-size
       - build-linux
       - build-linux-arm64
       - build-windows
@@ -609,7 +641,7 @@ jobs:
     permissions:
       statuses: write
     steps:
-      - name: 写十一个作业的提交状态
+      - name: 写十二个作业的提交状态
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.sha }}
@@ -628,6 +660,7 @@ jobs:
           post test-addin-python "${{ needs['test-addin-python'].result }}"
           post check-windows "${{ needs['check-windows'].result }}"
           post semver "${{ needs.semver.result }}"
+          post wasm-size "${{ needs['wasm-size'].result }}"
           post build-linux "${{ needs['build-linux'].result }}"
           post build-linux-arm64 "${{ needs['build-linux-arm64'].result }}"
           post build-windows "${{ needs['build-windows'].result }}"

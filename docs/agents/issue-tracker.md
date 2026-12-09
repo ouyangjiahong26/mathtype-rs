@@ -41,7 +41,7 @@ gh auth status
 
 ## bot 评审
 
-本仓库的 PR 由 `cislunarspace-bot` 评审。bot 在 robomp 的 GitHub 栈上运行，只读 diff 与周边代码，不运行测试、构建或脚本，测试与检查仍以 CI 的十一个作业为准。
+本仓库的 PR 由 `cislunarspace-bot` 评审。bot 在 robomp 的 GitHub 栈上运行，只读 diff 与周边代码，不运行测试、构建或脚本，测试与检查仍以 CI 的十二个作业为准。
 
 触发条件：PR 的 `opened`、`reopened`、`ready_for_review`、`synchronize` 事件。草稿 PR 不评审，标为可评审或再推一次提交即可。PR 作者或维护者在评论里提到 `@cislunarspace-bot` 并写明“重新评审”或“复审”，也会排入一轮评审。
 
@@ -55,13 +55,13 @@ gh auth status
 
 bot 在评审线程里的回复是一条正文为空的 `COMMENTED` 评审，不带结论。门禁判定是否批准时只看算数的评审：略去正文为空的 `COMMENTED`，在其余评审里取最后一条，状态为 `APPROVED` 才算批准。`APPROVED`、`CHANGES_REQUESTED`、`DISMISSED` 不看正文，一律算数。取法写在 `ci/bot-review.sh`，复合动作 `require-bot-approval`、`review-gate`、`pr-status.sh` 都调用它。
 
-bot 批准当前 head 后，`review-gate` 工作流在 PR head 分支上派发 `ci.yml`。派发运行的作业检查不进入 PR 的检查列表，运行结束由 `report-checks` 为十一个作业写同名提交状态（semver 不在必需检查之列），规则集按其中十个必需提交状态判定。push 后不启动 CI，等下一轮批准。
+bot 批准当前 head 后，`review-gate` 工作流在 PR head 分支上派发 `ci.yml`。派发运行的作业检查不进入 PR 的检查列表，运行结束由 `report-checks` 为十二个作业写同名提交状态（semver 与 wasm-size 不在必需检查之列），规则集按其中十个必需提交状态判定。push 后不启动 CI，等下一轮批准。
 
 ### 等待评审与检查
 
 等待时不按时间戳判断。GitHub API 返回 UTC 时间，本地 `date` 用本地时区，两边直接比较会漏掉刚到的事件。评审按 `commit_id` 对齐 PR 当前的 `headRefOid`，检查按 `headSha` 对齐当前 head。
 
-批准后 `review-gate` 派发的 `ci.yml` 是 `workflow_dispatch` 运行，运行结束由 `report-checks` 写十一个提交状态。`gh pr checks --watch` 在提交状态写入前只看得到 `dispatch CI` 作业，会提前返回，不能用它判断检查是否齐备。
+批准后 `review-gate` 派发的 `ci.yml` 是 `workflow_dispatch` 运行，运行结束由 `report-checks` 写十二个提交状态。`gh pr checks --watch` 在提交状态写入前只看得到 `dispatch CI` 作业，会提前返回，不能用它判断检查是否齐备。
 
 用 `docs/agents/pr-status.sh` 等待：
 

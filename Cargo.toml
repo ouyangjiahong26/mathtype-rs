@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "apps/*"]
+members = ["crates/*", "apps/*", "tools/wasm-size"]
 # Plain add-in asset trees (a ribbon per language and JS, or the LibreOffice extension),
 # not Rust packages.
 exclude = ["apps/wps-addin", "apps/libreoffice-addin"]
@@ -31,3 +31,12 @@ mt-numbering = { path = "crates/mt-numbering", version = "1.3.3" }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# cdylib 探针的构建配置，ci/wasm-size.sh 用它测量各 crate 对 wasm32 构建的体积贡献。
+# 按体积取向设定，与宿主给的浏览器构建口径一致（issue #230）；普通 release 构建不受影响。
+[profile.wasm-size]
+inherits = "release"
+opt-level = "s"
+lto = true
+strip = "symbols"
+panic = "abort"

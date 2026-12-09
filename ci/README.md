@@ -12,16 +12,17 @@
 | `test-addin-python` | ubuntu-24.04 | 安装 LibreOffice 及 UNO 组件，构建 `mathtype-rs` 后跑加载项的 unittest 与 UNO 测试 |
 | `check-windows` | windows-latest | 恢复缓存并清理工作区产物后运行 `ci/check-windows.ps1`，检查并测试 `mathtype-word-addin` |
 | `semver` | ubuntu-24.04 | 用 `cargo-semver-checks` 按各 crate 在 crates.io 上的最近发布版本检查 14 个库 crate 的公开 API，1.1.0 发布前为 0.9.0 |
+| `wasm-size` | ubuntu-24.04 | 按 crate 建 cdylib 探针构建到 wasm32，打印体积表格并按 `ci/wasm-size-budget.txt` 的上限判定 |
 | `validate-release` | ubuntu-24.04 | 核对标签、工作区版本、内部依赖版本、`CHANGELOG.md` 小节与 `docs/releases/<标签>.md`（仅标签） |
 | `build-linux` | ubuntu-24.04 加 Debian 12 容器 | 准备内嵌字体并在容器内生成 Linux amd64 的 tar.gz 与 deb，标签与派发运行上传构件 |
 | `build-linux-arm64` | ubuntu-24.04-arm 加 Debian 12 容器 | 同一流程在 ARM64 容器里生成 Linux arm64 的 tar.gz 与 deb |
 | `build-windows` | windows-latest | 准备内嵌字体并生成 Windows x64 的 zip 与安装包，配置密钥时做 Authenticode 签名并上传签名报告，标签与派发运行上传构件，最后对已发布的最新 Release 跑一遍一行命令安装脚本 |
 | `build-windows-arm64` | windows-11-arm | 生成 Windows arm64 的 zip 与安装包，编辑器原生 ARM64，Word 加载项与 OLE 对象服务器交叉编译为 x64，同样签名并冒烟，最后对已发布的最新 Release 跑一遍一行命令安装脚本 |
 | `build-macos` | macos-15 | 准备内嵌字体，装 Homebrew cask 的 LibreOffice 后运行全工作区测试，生成 macOS arm64 的 tar.gz，标签与派发运行上传构件 |
-| `report-checks` | ubuntu-24.04 | 派发运行结束后按十一个作业的结果写同名提交状态（仅派发） |
+| `report-checks` | ubuntu-24.04 | 派发运行结束后按十二个作业的结果写同名提交状态（仅派发） |
 | `release` | ubuntu-24.04，`release` 环境 | 汇总三个平台共九个产物，在人工核对冒烟证据并批准 `release` 环境后创建或幂等更新 GitHub Release（仅标签） |
 
-推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余十一个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在十一个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`semver`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64`、`build-macos` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。`semver` 的状态暂不列入规则集，规则集文件要求其余十个检查，线上规则集在改动合入后同步。推送 `v*` 标签时，五个 `build-*` 作业等待 `validate-release` 通过后再打包，`release` 等待 `validate-release` 与十个必需检查作业全部通过并在 `release` 环境批准后执行，`semver` 不阻塞发布。
+推送 `main`、review-gate 派发与手动触发时，`validate-release` 与 `release` 跳过，其余十二个作业并行运行，其中 `main` 分支运行负责写入默认分支缓存且不上传发布包构件。`workflow_dispatch` 的作业检查不进入 PR 的检查列表，也不满足规则集的必需检查，所以 `report-checks` 在十二个作业结束后为 `fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`semver`、`wasm-size`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64`、`build-macos` 写提交状态，对应作业通过时写 `success`，否则写 `failure`。`semver` 与 `wasm-size` 的状态暂不列入规则集，规则集文件要求其余十个检查，线上规则集在改动合入后同步。推送 `v*` 标签时，五个 `build-*` 作业等待 `validate-release` 通过后再打包，`release` 等待 `validate-release` 与十个必需检查作业全部通过并在 `release` 环境批准后执行，`semver` 不阻塞发布。
 
 `.github/workflows/review-gate.yml` 在 `pull_request_review` 事件中运行，只接受 `cislunarspace-bot` 对当前 head 的 `APPROVED`。它检出被批准的提交，确认 bot 对该 head 的最后一条算数的评审仍是 `APPROVED` 且 head 未移动后，用 `gh workflow run` 在 PR head 分支上派发 `ci.yml`。PR head 上没有 `ci/bot-review.sh` 时，这一步从默认分支取这个文件，早于它合入开出的分支属于这种情况。`ci.yml` 的 `workflow_dispatch` 接收 `pr_number` 与 `head_sha`，每个必需作业在 checkout 之后用 `.github/actions/require-bot-approval` 核对派发 head 与当前 head 一致，且 bot 对 `head_sha` 的最后一条算数的评审为 `APPROVED`。不一致或未批准时该作业失败，`report-checks` 随之为对应检查写 `failure` 提交状态，规则集挡住合并。核对放在每个必需作业内，作业在 checkout 之后即失败，不进入耗时步骤。
 
@@ -63,9 +64,23 @@ cargo semver-checks --baseline-version 0.9.0 \
 
 从 1.1.0 起公开 API 冻结，后续版本只允许可加性变化。会改变已有接口的改动要进 2.0.0，并把门禁基线改到当时 crates.io 上的最近版本。
 
+## wasm32 体积门禁
+
+浏览器构建只用到部分库 crate。`wasm-size` 作业为 `mt-core`、`mt-omml`、`mt-mtef`、`mt-docx`、`mt-render` 各建一个 cdylib 探针，用工作区 `Cargo.toml` 的 `wasm-size` 构建配置构建到 `wasm32-unknown-unknown`，读产物字节数，再按 `ci/wasm-size-budget.txt` 的上限判定。不带特性构建的空 cdylib 是基线。探针放在 `tools/wasm-size`，它是工作区成员，不进 crates.io 发布清单，也不改 14 个库 crate 的公开 API。
+
+本地运行同一条命令，输出就是 `docs/testing.md` 里那张表的格式：
+
+```sh
+bash ci/wasm-size.sh
+```
+
+上限取初测值加 5%，向上取整到 1 KiB，写在 `ci/wasm-size-budget.txt`。超限时作业失败，`report-checks` 为该作业写 `failure` 提交状态。该状态不列入规则集的必需检查，与 `semver` 相同。确认体积变化来自依赖或代码后，连同 `docs/testing.md` 的数字与这份上限一起更新。
+
+`--self-test` 用固定字节数验证表格、增量与四种判定（全部在限内、超限、缺产物、预算缺条目），`test` 作业运行它。
+
 ## 运行环境
 
-Linux 检查作业用 GitHub 托管的 `ubuntu-24.04`，ARM64 打包作业用 `ubuntu-24.04-arm`，macOS 作业用 `macos-15`（Apple Silicon，macos-14 镜像已于 2026 年 11 月退役）。Rust 1.99.1 由 `dtolnay/rust-toolchain` 安装，`clippy`、`rustfmt` 组件按作业需要勾选。`test` 与 `test-addin-python` 共用本地复合动作 `.github/actions/install-libreoffice` 安装 LibreOffice 24.2 组件：动作读取 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`、`python3-uno`、`libreoffice-script-provider-python` 五个包的 APT 候选版本生成哈希键，将离线 `.deb` 包缓存在 `~/.cache/apt-libreoffice` 供两个作业复用。`test` 安装前三个包，`test-addin-python` 传入 `uno: "true"` 安装全部五个包并核验 `soffice`、`uno` 模块、Python 脚本提供器注册库。
+Linux 检查作业用 GitHub 托管的 `ubuntu-24.04`，ARM64 打包作业用 `ubuntu-24.04-arm`，macOS 作业用 `macos-15`（Apple Silicon，macos-14 镜像已于 2026 年 11 月退役）。Rust 1.99.1 由 `dtolnay/rust-toolchain` 安装，`clippy`、`rustfmt` 组件按作业需要勾选，`wasm-size` 另装 `wasm32-unknown-unknown` 目标。`test` 与 `test-addin-python` 共用本地复合动作 `.github/actions/install-libreoffice` 安装 LibreOffice 24.2 组件：动作读取 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`、`python3-uno`、`libreoffice-script-provider-python` 五个包的 APT 候选版本生成哈希键，将离线 `.deb` 包缓存在 `~/.cache/apt-libreoffice` 供两个作业复用。`test` 安装前三个包，`test-addin-python` 传入 `uno: "true"` 安装全部五个包并核验 `soffice`、`uno` 模块、Python 脚本提供器注册库。
 
 `build-linux` 与 `build-linux-arm64` 不用宿主的工具链。两者都在 `rust:1.99.1-bookworm` 容器里编译，容器镜像按运行器架构选择 amd64 或 arm64 变体，产物的 glibc 下限为 2.35，Ubuntu 22.04、Debian 12、更新的发行版都能启动。`package-linux.sh` 按 `uname -m` 决定产物名与 deb 的 `Architecture`，并核对可执行文件的 ELF 机器类型。容器挂载工作区目录、宿主 `~/.cargo/registry` 目录、宿主 `~/.cargo/git` 目录，按需安装 `binutils`、`dpkg-dev` 与 `python3`，分别供脚本读取 GLIBC 符号版本与 ELF 机器类型、计算 deb 依赖与打包 LibreOffice 扩展，退出时通过 `EXIT` 钩子把 `/work`、`/usr/local/cargo/registry`、`/usr/local/cargo/git` 属主归还宿主用户。
 
@@ -122,9 +137,9 @@ signtool verify /pa /all /v .\mathtype-rs-<版本>-windows-<架构>-setup.exe
 本地复合动作 `.github/actions/cargo-cache` 统一管理 Cargo 注册表缓存与第三方依赖编译缓存：
 
 - 注册表缓存：按操作系统以 `cargo-registry-<os>-<Cargo.lock哈希>` 缓存 `~/.cargo/registry/index`、`~/.cargo/registry/cache`、`~/.cargo/git/db`，同平台的编译作业及 `Publish Crates` 工作流共享。
-- 编译产物缓存：按运行环境、工具链版本、构建配置隔离 `target` 缓存键（`cargo-target-<标识>-<Cargo.lock哈希>`）。Linux 宿主的 `test`、`test-addin-python` 共享 `ubuntu-24.04-1.99.1-dev` 缓存，`clippy` 使用 `ubuntu-24.04-1.99.1-clippy` 缓存，两者互设回退匹配前缀以复用过程宏与构建脚本产物。`build-linux` 使用 `debian-12-bookworm-1.99.1-release` 缓存，`build-linux-arm64` 使用 `debian-12-bookworm-arm64-1.99.1-release` 缓存，两者不与宿主混用二进制产物。Windows 的 `check-windows` 使用 `windows-1.99.1-check` 缓存，`build-windows` 使用 `windows-1.99.1-release-crt-static` 缓存，`build-windows-arm64` 使用 `windows-arm-1.99.1-release-crt-static` 缓存。
+- 编译产物缓存：按运行环境、工具链版本、构建配置隔离 `target` 缓存键（`cargo-target-<标识>-<Cargo.lock哈希>`）。Linux 宿主的 `test`、`test-addin-python` 共享 `ubuntu-24.04-1.99.1-dev` 缓存，`clippy` 使用 `ubuntu-24.04-1.99.1-clippy` 缓存，两者互设回退匹配前缀以复用过程宏与构建脚本产物。`wasm-size` 使用 `ubuntu-24.04-1.99.1-wasm` 缓存，回退到 `dev` 缓存复用过程宏产物。`build-linux` 使用 `debian-12-bookworm-1.99.1-release` 缓存，`build-linux-arm64` 使用 `debian-12-bookworm-arm64-1.99.1-release` 缓存，两者不与宿主混用二进制产物。Windows 的 `check-windows` 使用 `windows-1.99.1-check` 缓存，`build-windows` 使用 `windows-1.99.1-release-crt-static` 缓存，`build-windows-arm64` 使用 `windows-arm-1.99.1-release-crt-static` 缓存。
 
-`target` 缓存会让 cargo 按文件修改时间把内容已变的工作区包误判为未过期，下游链接旧 `rlib` 时报缺字段或缺方法（#197、#204）。因此每次恢复缓存后，Linux 运行 `ci/clean-workspace-target.sh`（两个 Linux 打包作业都在容器内运行），Windows 运行 `ci/clean-workspace-target.ps1`，按 `cargo tree --workspace --depth 0 --prefix none` 列出的全部 17 个工作区包执行 `cargo clean` 与 `cargo clean --release`，删掉工作区自身产物，只保留第三方依赖。`build-windows-arm64` 在同一个 `target` 目录里构建 ARM64 与 x64，作业变量 `MATHTYPE_RS_CLEAN_TARGETS` 列出两个三元组，清理脚本对每个三元组分别执行。当主缓存键未精确命中需要保存新缓存时，构建结束后再执行一次清理，避免工作区产物写入缓存归档。
+`target` 缓存会让 cargo 按文件修改时间把内容已变的工作区包误判为未过期，下游链接旧 `rlib` 时报缺字段或缺方法（#197、#204）。因此每次恢复缓存后，Linux 运行 `ci/clean-workspace-target.sh`（两个 Linux 打包作业都在容器内运行），Windows 运行 `ci/clean-workspace-target.ps1`，按 `cargo tree --workspace --depth 0 --prefix none` 列出的全部工作区包执行 `cargo clean` 与 `cargo clean --release`，删掉工作区自身产物，只保留第三方依赖。`build-windows-arm64` 在同一个 `target` 目录里构建 ARM64 与 x64，作业变量 `MATHTYPE_RS_CLEAN_TARGETS` 列出两个三元组，清理脚本对每个三元组分别执行。当主缓存键未精确命中需要保存新缓存时，构建结束后再执行一次清理，避免工作区产物写入缓存归档。
 
 ## 视觉验证
 
@@ -276,6 +291,6 @@ yank 只影响新的依赖解析，已有 `Cargo.lock` 锁定的版本不变。c
 
 ## 仓库设置
 
-`main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、十个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64`、`build-macos`）。规则文件已列出十个检查，线上规则集在包含 `build-macos` 作业的改动合入 `main` 后再按 `docs/agents/issue-tracker.md` 的命令同步。`semver` 作业写同名提交状态，但尚未加入规则集的必需检查。
+`main` 只允许 squash 合并，合并后删除源分支，拉取请求分支落后时提示更新。分支规则定义在 `.github/rulesets/main.json`，要求拉取请求、一个批准、线性历史、会话解决、十个必需检查（`fmt`、`clippy`、`test`、`test-addin-python`、`check-windows`、`build-linux`、`build-linux-arm64`、`build-windows`、`build-windows-arm64`、`build-macos`）。规则文件已列出十个检查，线上规则集在包含 `build-macos` 作业的改动合入 `main` 后再按 `docs/agents/issue-tracker.md` 的命令同步。`semver` 与 `wasm-size` 作业写同名提交状态，但尚未加入规则集的必需检查。
 
 管理员另在仓库设置发布配置。仓库密钥 `MATHTYPE_FONTS_DEPLOY_KEY` 存放私有字体仓库的只读 SSH 部署密钥，供发布包内嵌字体。仓库密钥 `MATHTYPE_RS_SIGN_PFX_B64` 与 `MATHTYPE_RS_SIGN_PFX_PASSWORD` 存放 Windows 代码签名证书与密码。仓库密钥 `CARGO_REGISTRY_TOKEN` 供 `Publish Crates` 工作流使用。`crates-io` 环境当前没有配置必需审批人。`release` 环境已配置仓库所有者作为必需审批人，标签 CI 的 `release` 作业在批准后执行。`Publish Crates` 的 `publish` 作业在 `crates-io` 环境配置审批人后同样在批准后执行。

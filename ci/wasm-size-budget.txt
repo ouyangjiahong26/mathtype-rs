@@ -1,0 +1,10 @@
+# wasm32 体积门禁的上限，单位字节，ci/wasm-size.sh 读取本文件。
+#
+# 上限取初测值加 5%，向上取整到 1 KiB。超限说明依赖或代码体积有了实质变化，先确认来源，
+# 再连同 docs/testing.md 的数字与这份上限一起更新。实测数字记录在 docs/testing.md。
+baseline	1024
+mt-core	17408
+mt-omml	61440
+mt-mtef	434176
+mt-docx	607232
+mt-render	1146880

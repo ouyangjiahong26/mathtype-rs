@@ -28,6 +28,39 @@ cargo semver-checks --baseline-version 0.9.0 \
 
 从 1.1.0 起公开 API 冻结，后续版本只允许可加性变化。接口的破坏性改动进 2.0.0，同时把基线改到当时 crates.io 上的最近版本。规则与迁移说明见 `docs/adr/0014-public-api-freeze-at-1.1.md` 与 `docs/migrations/v0.9-to-1.1.md`。
 
+## wasm32 目标与体积
+
+浏览器构建只用得到部分库 crate。下面测的 `mt-core`、`mt-omml`、`mt-mtef`、`mt-docx`、`mt-render` 都能构建到 `wasm32-unknown-unknown`，不需要系统库：
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo build -p mt-docx --release --target wasm32-unknown-unknown
+cargo build -p mt-render --release --target wasm32-unknown-unknown
+```
+
+需要具体数字时运行体积测量。脚本按 crate 各建一个 cdylib 探针，用工作区 `Cargo.toml` 的 `wasm-size` 构建配置（`opt-level = "s"`、`lto = true`、`panic = "abort"`、`codegen-units = 1`、`strip = "symbols"`）分别构建到 wasm32，再读产物字节数。探针从不运行，数字只是链接体积，不含 wasm-opt、gzip 与 brotli：
+
+```bash
+bash ci/wasm-size.sh
+```
+
+不带特性构建的空 cdylib 是基线，每行的增量相对它计算。下表在 `fcd0e02` 的 crate 代码上测得（Rust 1.99.1），改动库 crate 后重新运行即可刷新：
+
+| 探针 | 字节 | 相对空探针 |
+| --- | --- | --- |
+| 空 cdylib | 68 | - |
+| `mt-core` | 15 645 | 15 577 |
+| `mt-omml` | 58 341 | 58 273 |
+| `mt-mtef` | 413 302 | 413 234 |
+| `mt-docx` | 577 732 | 577 664 |
+| `mt-render` | 1 091 468 | 1 091 400 |
+
+`mt-docx` 相对仅 `mt-core` 的增量是 562 087 字节。除 `mt-docx` 外的探针都带上各自的依赖：`mt-omml` 与 `mt-mtef` 含 `mt-core`，`mt-mtef` 的大头是 `cfb` 与 `uuid`，`mt-render` 含 `mt-layout`、`ttf-parser` 与 `png`。宿主组合使用几个 crate 时把对应几行相加，再扣掉重复计入的 `mt-core`。
+
+rlib 字节数不能代替这些数字。release 配置开了 thin LTO，rlib 里存的是 LLVM bitcode，同一提交上 `libmt_docx.rlib` 是 1 346 348 字节，而链接产物只有 577 732 字节。
+
+`mt-render` 在 wasm32 下有一条 `matches_face` 未使用的警告，不影响测量与产物。CI 的 `wasm-size` 作业跑同一条命令，按 `ci/wasm-size-budget.txt` 的上限判定，超出时作业失败并在提交状态上可见。上限取初测值加 5%，向上取整到 1 KiB。该状态不在规则集的十个必需检查里，与 `semver` 相同。
+
 ## 外部依赖
 
 测试包含与 LibreOffice 的交叉验证：`mt-docx`、`mt-html` 把生成的文档交给 `soffice` 打开并回读，`mt-render` 的 EMF 输出同样用它校验。跑完整测试需要 `soffice`，Debian 与 Ubuntu 上装 `libreoffice-writer`、`libreoffice-draw`、`libreoffice-math`。
