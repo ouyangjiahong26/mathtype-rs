@@ -44,7 +44,7 @@ cargo build -p mt-render --release --target wasm32-unknown-unknown
 bash ci/wasm-size.sh
 ```
 
-不带特性构建的空 cdylib 是基线，每行的增量相对它计算。下表在 `fcd0e02` 的 crate 代码上测得（Rust 1.99.1），改动库 crate 后重新运行即可刷新：
+不带特性构建的空 cdylib 是基线，每行的增量相对它计算。下表在 `cc46c29` 的 crate 代码上测得（Rust 1.99.1），改动库 crate 后重新运行即可刷新：
 
 | 探针 | 字节 | 相对空探针 |
 | --- | --- | --- |
@@ -52,12 +52,12 @@ bash ci/wasm-size.sh
 | `mt-core` | 15 645 | 15 577 |
 | `mt-omml` | 58 341 | 58 273 |
 | `mt-mtef` | 413 302 | 413 234 |
-| `mt-docx` | 577 732 | 577 664 |
+| `mt-docx` | 577 835 | 577 767 |
 | `mt-render` | 1 091 468 | 1 091 400 |
 
-`mt-docx` 相对仅 `mt-core` 的增量是 562 087 字节。除 `mt-docx` 外的探针都带上各自的依赖：`mt-omml` 与 `mt-mtef` 含 `mt-core`，`mt-mtef` 的大头是 `cfb` 与 `uuid`，`mt-render` 含 `mt-layout`、`ttf-parser` 与 `png`。宿主组合使用几个 crate 时把对应几行相加，再扣掉重复计入的 `mt-core`。
+`mt-docx` 相对仅 `mt-core` 的增量是 562 190 字节。除 `mt-docx` 外的探针都带上各自的依赖：`mt-omml` 与 `mt-mtef` 含 `mt-core`，`mt-mtef` 的大头是 `cfb` 与 `uuid`，`mt-render` 含 `mt-layout`、`ttf-parser` 与 `png`。宿主组合使用几个 crate 时把对应几行相加，再扣掉重复计入的 `mt-core`。
 
-rlib 字节数不能代替这些数字。release 配置开了 thin LTO，rlib 里存的是 LLVM bitcode，同一提交上 `libmt_docx.rlib` 是 1 346 348 字节，而链接产物只有 577 732 字节。
+rlib 字节数不能代替这些数字。release 配置开了 thin LTO，rlib 里存的是 LLVM bitcode，同一提交上 `libmt_docx.rlib` 是 1 347 788 字节，而链接产物只有 577 835 字节。
 
 `mt-render` 在 wasm32 下有一条 `matches_face` 未使用的警告，不影响测量与产物。CI 的 `wasm-size` 作业跑同一条命令，按 `ci/wasm-size-budget.txt` 的上限判定，超出时作业失败并在提交状态上可见。上限取初测值加 5%，向上取整到 1 KiB。该状态不在规则集的十个必需检查里，与 `semver` 相同。
 
