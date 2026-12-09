@@ -128,6 +128,7 @@ var MESSAGES = {
     'error.bridge_rejected': '转换服务拒绝了请求',
     'error.http_detail': '（HTTP {status}）。',
     'error.bridge_message': '转换服务返回错误：{message}',
+    'error.equation_object_missing': '文档里没有可编辑的公式对象。\n刚插入的公式要先在 WPS 里保存文档（Ctrl+S），保存后再试一次。',
     'error.editor_unparseable': '编辑器返回了无法解析的结果：{message}',
     'error.document_switched_insert': '文档已切换，公式未插入。请回到原文档后重试。',
     'error.locate_previous_equation': '无法定位上一次插入的公式：{message}',
@@ -211,7 +212,7 @@ var MESSAGES = {
 
     // Confirmations.
     'confirm.replace_edits': '文档里有编辑公式期间产生的修改，或会话开始前就没保存的修改。\n写回编辑结果会丢弃它们并重新打开，继续吗？',
-    'confirm.unsaved_edit_start': 'WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n编辑公式会在写回时改用磁盘上的版本并重新打开，未保存的修改会丢弃。继续吗？',
+    'confirm.unsaved_edit_start': 'WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n编辑公式会在写回时改用磁盘上的版本并重新打开，未保存的修改会丢弃。\n如果公式是刚插入的，请先选“取消”并保存文档（Ctrl+S），再双击编辑它。\n继续吗？',
     'confirm.disk_version': 'WPS 显示文档有未保存的修改（兼容模式打开也会这样标记）。\n{action}将以磁盘上的版本为准，未保存的修改不会出现在结果里。继续吗？'
   },
   'en-US': {
@@ -304,6 +305,7 @@ var MESSAGES = {
     'error.bridge_rejected': 'The conversion service rejected the request',
     'error.http_detail': ' (HTTP {status}).',
     'error.bridge_message': 'The conversion service returned an error: {message}',
+    'error.equation_object_missing': 'The document holds no editable equation object.\nAn equation inserted just now reaches the file only after you save the document (Ctrl+S) in WPS; save it, then try again.',
     'error.editor_unparseable': 'The editor returned a result that cannot be parsed: {message}',
     'error.document_switched_insert': 'The document has switched; the equation was not inserted. Return to the original document and try again.',
     'error.locate_previous_equation': 'Cannot locate the equation inserted last: {message}',
@@ -387,7 +389,7 @@ var MESSAGES = {
 
     // Confirmations.
     'confirm.replace_edits': 'The document holds changes made while the equation was being edited, or changes that were already unsaved when the session started.\nWriting the edited result back discards them and reopens the document. Continue?',
-    'confirm.unsaved_edit_start': 'WPS reports unsaved changes in the document (a document opened in compatibility mode is marked this way too).\nEditing the equation uses the version on disk at the write-back and reopens the document; unsaved changes are discarded. Continue?',
+    'confirm.unsaved_edit_start': 'WPS reports unsaved changes in the document (a document opened in compatibility mode is marked this way too).\nEditing the equation uses the version on disk at the write-back and reopens the document; unsaved changes are discarded.\nIf the equation was just inserted, choose Cancel, save the document (Ctrl+S), then double-click it again.\nContinue?',
     'confirm.disk_version': 'WPS reports unsaved changes in the document (a document opened in compatibility mode is marked this way too).\n{action} works on the version on disk; unsaved changes will not appear in the result. Continue?'
   }
 };
@@ -558,6 +560,11 @@ function bridgeFailureMessage(error) {
   if (!error) return t('error.bridge_failure');
   if (error.unreachable) return bridgeUnreachableMessage(error.message);
   if (typeof error.status === 'number') {
+    // A document the bridge cannot find the object in is the user's next step, not a
+    // rejected request: the equation reaches the file only once the host saves it.
+    if (error.status === 400 && /no equation object/i.test(error.body || '')) {
+      return t('error.equation_object_missing');
+    }
     var title = error.status >= 500 ? t('error.bridge_server') : t('error.bridge_rejected');
     var detail = t('error.http_detail', { status: error.status });
     if (error.body) return title + detail + '\n\n' + error.body;
