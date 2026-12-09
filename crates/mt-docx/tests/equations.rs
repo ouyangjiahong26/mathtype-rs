@@ -88,6 +88,89 @@ fn the_index_reads_the_document() {
     }
 }
 
+/// An object preview whose relationship is spelled `o:relid`: older producers and some
+/// converters write it that way instead of `r:id`, and both name the same kind of relationship.
+#[test]
+fn an_object_preview_is_read_from_its_o_relid() {
+    let body = "<w:p><w:r><w:object w:dxaOrig=\"240\" w:dyaOrig=\"120\">\
+        <v:shape id=\"preview-shape\" type=\"#_x0000_t75\" style=\"width:12.0pt;height:6.0pt\">\
+        <v:imagedata o:relid=\"rIdPreview\" o:title=\"\"/></v:shape>\
+        <o:OLEObject Type=\"Embed\" ProgID=\"Equation.3\" ShapeID=\"preview-shape\" \
+        DrawAspect=\"Content\" ObjectID=\"_fixture\" r:id=\"rIdData\"/></w:object></w:r></w:p>";
+    let document = open(&minimal_docx(body));
+    let Block::Paragraph(paragraph) = &document.blocks()[0] else {
+        panic!("the body holds one paragraph");
+    };
+    let Item::Object { preview_rel_id, .. } = &paragraph.items[0] else {
+        panic!("the run holds an object");
+    };
+    assert_eq!(preview_rel_id.as_deref(), Some("rIdPreview"));
+}
+
+/// The same spelling on a VML picture: `w:pict` carries its image relationship on `v:imagedata`
+/// too, so both carriers have to read `o:relid`.
+#[test]
+fn a_vml_picture_is_read_from_its_o_relid() {
+    let body = "<w:p><w:r><w:pict><v:shape id=\"vml-picture\" style=\"width:12.0pt;height:6.0pt\">\
+        <v:imagedata o:relid=\"rIdPicture\" o:title=\"\"/></v:shape></w:pict></w:r></w:p>";
+    let document = open(&minimal_docx(body));
+    let Block::Paragraph(paragraph) = &document.blocks()[0] else {
+        panic!("the body holds one paragraph");
+    };
+    let Item::Image { rel_id, .. } = &paragraph.items[0] else {
+        panic!("the run holds a picture");
+    };
+    assert_eq!(rel_id.as_deref(), Some("rIdPicture"));
+}
+
+/// Both spellings at once: they name the same relationship, so the one Word writes wins.
+#[test]
+fn a_preview_with_both_spellings_takes_its_r_id() {
+    let body = "<w:p><w:r><w:pict><v:shape id=\"both\" style=\"width:12.0pt;height:6.0pt\">\
+        <v:imagedata r:id=\"rIdFresh\" o:relid=\"rIdStale\" o:title=\"\"/></v:shape></w:pict></w:r></w:p>";
+    let document = open(&minimal_docx(body));
+    let Block::Paragraph(paragraph) = &document.blocks()[0] else {
+        panic!("the body holds one paragraph");
+    };
+    let Item::Image { rel_id, .. } = &paragraph.items[0] else {
+        panic!("the run holds a picture");
+    };
+    assert_eq!(rel_id.as_deref(), Some("rIdFresh"));
+}
+
+/// Neither spelling at all: both carriers are still recognised, their relationships are simply
+/// unknown, and nothing fails.
+#[test]
+fn a_preview_naming_no_relationship_keeps_an_empty_id() {
+    let body = "<w:p><w:r><w:object w:dxaOrig=\"240\" w:dyaOrig=\"120\">\
+        <v:shape id=\"bare-shape\" type=\"#_x0000_t75\" style=\"width:12.0pt;height:6.0pt\">\
+        <v:imagedata o:title=\"\"/></v:shape>\
+        <o:OLEObject Type=\"Embed\" ProgID=\"Equation.3\" ShapeID=\"bare-shape\" \
+        DrawAspect=\"Content\" ObjectID=\"_fixture\" r:id=\"rIdData\"/></w:object></w:r></w:p>\
+        <w:p><w:r><w:pict><v:shape id=\"bare-picture\" style=\"width:12.0pt;height:6.0pt\">\
+        <v:imagedata o:title=\"\"/></v:shape></w:pict></w:r></w:p>";
+    let document = open(&minimal_docx(body));
+    let Block::Paragraph(object) = &document.blocks()[0] else {
+        panic!("block 0 is not a paragraph");
+    };
+    let Item::Object { preview_rel_id, .. } = &object.items[0] else {
+        panic!("the run holds an object");
+    };
+    assert_eq!(preview_rel_id.as_deref(), None);
+    let Block::Paragraph(picture) = &document.blocks()[1] else {
+        panic!("block 1 is not a paragraph");
+    };
+    let Item::Image { rel_id, .. } = &picture.items[0] else {
+        panic!("the run holds a picture");
+    };
+    assert_eq!(rel_id.as_deref(), None);
+    assert_eq!(
+        document.equations().len(),
+        1,
+        "the object is still found, with no readable tree"
+    );
+}
+
 /// Every formula is found — inline, display, in a table cell, as an object — with its tree.
 #[test]
 fn every_formula_is_located_with_its_tree() {

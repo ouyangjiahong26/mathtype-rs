@@ -69,7 +69,7 @@ pub enum Item {
         prog_id: Option<String>,
         /// The relationship id of the data part, `r:id` on `o:OLEObject`.
         data_rel_id: Option<String>,
-        /// The relationship id of the preview image, `r:id` on `v:imagedata`.
+        /// The relationship id of the preview image, `r:id` or `o:relid` on `v:imagedata`.
         preview_rel_id: Option<String>,
         /// `o:OLEObject/@ShapeID` names the shape the object is bound to. When the object does
         /// not name one, the preview `v:shape/@id` does.
@@ -83,7 +83,8 @@ pub enum Item {
         run_range: Range<usize>,
         /// The `w:drawing` or `w:pict` element inside the run.
         range: Range<usize>,
-        /// The relationship id the picture's bytes hang from, `r:embed` or `r:id`.
+        /// The relationship id the picture's bytes hang from, `r:embed` or `r:id` and `o:relid` on
+        /// `v:imagedata`.
         rel_id: Option<String>,
         /// The picture's name, `wp:docPr@name` when there is one.
         name: Option<String>,
