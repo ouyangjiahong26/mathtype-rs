@@ -489,7 +489,7 @@ impl<'a> Scanner<'a> {
                 }
                 findings.preview_range = Some(open_end..range.start);
             }
-            "imagedata" => findings.preview_rel_id = attribute(element, "id"),
+            "imagedata" => findings.preview_rel_id = vml_relationship(element),
             _ => {}
         }
     }
@@ -582,7 +582,7 @@ fn close_pending(pending: &mut Option<usize>, items: &mut Vec<Item>, end: usize)
 fn note_picture(element: &quick_xml::events::BytesStart<'_>, findings: &mut PictureFindings) {
     match element.local_name().as_ref() {
         "blip" => findings.rel_id = attribute(element, "embed"),
-        "imagedata" => findings.rel_id = attribute(element, "id"),
+        "imagedata" => findings.rel_id = vml_relationship(element),
         "docPr" => findings.name = attribute(element, "name"),
         _ => {}
     }
@@ -633,6 +633,12 @@ fn attribute(element: &BytesStart<'_>, name: &str) -> Option<String> {
                 .ok()
                 .map(|value| value.into_owned())
         })
+}
+
+/// A relationship reference on VML markup: `r:id` in what Word writes today, `o:relid` in older
+/// and converted documents. Both name the same relationship, so the first spelling wins.
+fn vml_relationship(element: &BytesStart<'_>) -> Option<String> {
+    attribute(element, "id").or_else(|| attribute(element, "relid"))
 }
 
 /// An on/off property: on unless the value spells off.

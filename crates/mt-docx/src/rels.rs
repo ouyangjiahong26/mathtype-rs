@@ -11,7 +11,8 @@ const NAMESPACE: &str = "http://schemas.openxmlformats.org/package/2006/relation
 
 /// A relationship type: what a document part points at. The three this crate creates itself.
 pub mod kinds {
-    /// An image part, pointed at by `r:embed` on a `a:blip` or `r:id` on `v:imagedata`.
+    /// An image part, pointed at by `r:embed` on a `a:blip`, or `r:id` and `o:relid` on
+    /// `v:imagedata`.
     pub const IMAGE: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
     /// An embedded OLE object part, pointed at by `r:id` on `o:OLEObject`.
