@@ -1,0 +1,28 @@
+[package]
+name = "wasm-size"
+description = "cdylib probes that measure each crate's contribution to a wasm32 build."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# 只用于体积测量：每个特性打开一个探针，不带特性构建得到空 cdylib，作为测量的基线。
+[features]
+mt-core = ["dep:mt-core"]
+mt-omml = ["dep:mt-core", "dep:mt-omml"]
+mt-mtef = ["dep:mt-core", "dep:mt-mtef"]
+mt-docx = ["dep:mt-docx"]
+mt-render = ["dep:mt-core", "dep:mt-layout", "dep:mt-render"]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mt-core = { workspace = true, optional = true }
+mt-layout = { workspace = true, optional = true }
+mt-mtef = { workspace = true, optional = true }
+mt-omml = { workspace = true, optional = true }
+mt-docx = { workspace = true, optional = true }
+mt-render = { workspace = true, optional = true }
