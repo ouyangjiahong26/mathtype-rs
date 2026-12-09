@@ -7,7 +7,7 @@
 | 作业 | 运行环境 | 内容 |
 | --- | --- | --- |
 | `fmt` | ubuntu-24.04 | `cargo fmt --all -- --check` |
-| `clippy` | ubuntu-24.04 | 恢复缓存并清理工作区产物后运行 `cargo clippy --workspace --all-targets -- -D warnings`，再运行 `cargo check -p mt-docx --no-default-features` 并查它的依赖树，确认只读索引不带回 `zip`、`cfb`、`mt-mtef` 或 `mt-omml` |
+| `clippy` | ubuntu-24.04 | 恢复缓存并清理工作区产物后运行 `cargo clippy --workspace --all-targets -- -D warnings`，再运行 `cargo check -p mt-docx --no-default-features` 并查它的依赖树，确认只读索引不带回 `zip`、`cfb`、`mt-mtef` 或 `mt-omml`，再查 `mt-omml` 含开发依赖的依赖树，确认宿主往返测试不带回 `mt-docx` 与 `zip` |
 | `test` | ubuntu-24.04 | 安装 LibreOffice，恢复缓存并清理工作区产物后运行 `cargo test --workspace --no-fail-fast`，再运行 `ci/pages/build.sh` 与 `ci/pages/check.sh` |
 | `test-addin-python` | ubuntu-24.04 | 安装 LibreOffice 及 UNO 组件，构建 `mathtype-rs` 后跑加载项的 unittest 与 UNO 测试 |
 | `check-windows` | windows-latest | 恢复缓存并清理工作区产物后运行 `ci/check-windows.ps1`，检查并测试 `mathtype-word-addin` |

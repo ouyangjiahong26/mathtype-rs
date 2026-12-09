@@ -21,6 +21,13 @@ cargo check -p mt-docx --no-default-features
 cargo tree -p mt-docx --no-default-features -e normal
 ```
 
+`mt-omml` 的 `tests/host_roundtrip.rs` 是持有编辑器的宿主替换并回写公式对象的往返测试，对应 ADR 0021。它只用 `mt-mtef` 与 `mt-omml`，文档表示为部件名到字节的映射，不打开容器，断言未触及的部件逐字节不变、对象结构与预览关系正确。`clippy` 作业查 `mt-omml` 含开发依赖的依赖树，出现 `mt-docx` 或 `zip` 即失败：
+
+```bash
+cargo test -p mt-omml --test host_roundtrip
+cargo tree -p mt-omml -e normal,dev
+```
+
 ## 公开 API 检查
 
 `semver` 作业用 `cargo-semver-checks` 检查 14 个库 crate 的公开 API，按各 crate 在 crates.io 上的最近发布版本比对。1.1.0 发布前这个版本是 0.9.0；1.0.0 只发布过 GitHub Release 与标签，从未进入 crates.io，不能作为注册表基线。本地运行同一项检查：
