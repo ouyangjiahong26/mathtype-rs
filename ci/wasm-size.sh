@@ -56,60 +56,76 @@ build_probe() {
     cp "$artifact" "$out/$name.wasm"
 }
 
+limit_of() {
+    # $1 名，$2 预算文件。打印该名的上限，没有条目时不输出。
+    awk -F'\t' -v key="$1" '$1 == key { print $2; exit }' "$2"
+}
+
+is_probe() {
+    # $1 名。基线或五个被测量的 crate 之一时返回 0。
+    local name
+    if [ "$1" = "baseline" ]; then
+        return 0
+    fi
+    for name in "${crates[@]}"; do
+        if [ "$1" = "$name" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 report() {
     # $1 产物目录，$2 预算文件。打印表格与增量，全部在限内时返回 0。
     local dir="$1" file="$2"
-    local name size delta over=0 key value
-    local -A sizes=() limits=()
+    local baseline name size delta over=0 key value
 
     if [ ! -f "$file" ]; then
         echo "缺少预算文件：$file" >&2
         return 1
     fi
-    if [ ! -f "$dir/baseline.wasm" ]; then
-        echo "缺少探针产物：$dir/baseline.wasm" >&2
-        return 1
-    fi
-
-    sizes[baseline]="$(bytes_of "$dir/baseline.wasm")"
-    printf '| 探针 | 字节 | 相对空探针 |\n'
-    printf '| --- | --- | --- |\n'
-    printf '| 空 cdylib | %s | - |\n' "${sizes[baseline]}"
-    for name in "${crates[@]}"; do
+    for name in baseline "${crates[@]}"; do
         if [ ! -f "$dir/$name.wasm" ]; then
             echo "缺少探针产物：$dir/$name.wasm" >&2
             return 1
         fi
+    done
+
+    baseline="$(bytes_of "$dir/baseline.wasm")"
+    printf '| 探针 | 字节 | 相对空探针 |\n'
+    printf '| --- | --- | --- |\n'
+    printf '| 空 cdylib | %s | - |\n' "$baseline"
+    for name in "${crates[@]}"; do
         size="$(bytes_of "$dir/$name.wasm")"
-        sizes[$name]="$size"
-        delta=$((size - sizes[baseline]))
+        delta=$((size - baseline))
         printf '| %s | %s | %s |\n' "$name" "$size" "$delta"
     done
-    printf '\nmt-docx 相对仅 mt-core 的增量：%s 字节\n' "$(( sizes[mt-docx] - sizes[mt-core] ))"
+    printf '\nmt-docx 相对仅 mt-core 的增量：%s 字节\n' \
+        "$(( $(bytes_of "$dir/mt-docx.wasm") - $(bytes_of "$dir/mt-core.wasm") ))"
+
+    for name in baseline "${crates[@]}"; do
+        value="$(limit_of "$name" "$file")"
+        if [ -z "$value" ]; then
+            echo "预算文件缺少条目：$name" >&2
+            return 1
+        fi
+        size="$(bytes_of "$dir/$name.wasm")"
+        if [ "$size" -gt "$value" ]; then
+            echo "超出上限：$name 实测 $size 字节，上限 $value 字节" >&2
+            over=1
+        fi
+    done
 
     while IFS=$'\t' read -r key value || [ -n "$key" ]; do
         case "$key" in
             ''|'#'*) continue ;;
         esac
-        limits[$key]="$value"
-    done < "$file"
-
-    for key in "${!sizes[@]}"; do
-        if [ -z "${limits[$key]:-}" ]; then
-            echo "预算文件缺少条目：$key" >&2
-            return 1
-        fi
-        if [ "${sizes[$key]}" -gt "${limits[$key]}" ]; then
-            echo "超出上限：$key 实测 ${sizes[$key]} 字节，上限 ${limits[$key]} 字节" >&2
-            over=1
-        fi
-    done
-    for key in "${!limits[@]}"; do
-        if [ -z "${sizes[$key]:-}" ]; then
+        if ! is_probe "$key"; then
             echo "预算文件里的条目没有对应探针：$key" >&2
             return 1
         fi
-    done
+    done < "$file"
+
     return "$over"
 }
 

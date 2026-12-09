@@ -76,7 +76,7 @@ bash ci/wasm-size.sh
 
 上限取初测值加 5%，向上取整到 1 KiB，写在 `ci/wasm-size-budget.txt`。超限时作业失败，`report-checks` 为该作业写 `failure` 提交状态。该状态不列入规则集的必需检查，与 `semver` 相同。确认体积变化来自依赖或代码后，连同 `docs/testing.md` 的数字与这份上限一起更新。
 
-`--self-test` 用固定字节数验证表格、增量与四种判定（全部在限内、超限、缺产物、预算缺条目），`test` 作业运行它。
+`--self-test` 用固定字节数验证表格、增量与五种判定（全部在限内、超限、缺产物、预算缺条目、预算多条目），`test` 作业运行它。
 
 ## 运行环境
 
@@ -139,7 +139,7 @@ signtool verify /pa /all /v .\mathtype-rs-<版本>-windows-<架构>-setup.exe
 - 注册表缓存：按操作系统以 `cargo-registry-<os>-<Cargo.lock哈希>` 缓存 `~/.cargo/registry/index`、`~/.cargo/registry/cache`、`~/.cargo/git/db`，同平台的编译作业及 `Publish Crates` 工作流共享。
 - 编译产物缓存：按运行环境、工具链版本、构建配置隔离 `target` 缓存键（`cargo-target-<标识>-<Cargo.lock哈希>`）。Linux 宿主的 `test`、`test-addin-python` 共享 `ubuntu-24.04-1.99.1-dev` 缓存，`clippy` 使用 `ubuntu-24.04-1.99.1-clippy` 缓存，两者互设回退匹配前缀以复用过程宏与构建脚本产物。`wasm-size` 使用 `ubuntu-24.04-1.99.1-wasm` 缓存，回退到 `dev` 缓存复用过程宏产物。`build-linux` 使用 `debian-12-bookworm-1.99.1-release` 缓存，`build-linux-arm64` 使用 `debian-12-bookworm-arm64-1.99.1-release` 缓存，两者不与宿主混用二进制产物。Windows 的 `check-windows` 使用 `windows-1.99.1-check` 缓存，`build-windows` 使用 `windows-1.99.1-release-crt-static` 缓存，`build-windows-arm64` 使用 `windows-arm-1.99.1-release-crt-static` 缓存。
 
-`target` 缓存会让 cargo 按文件修改时间把内容已变的工作区包误判为未过期，下游链接旧 `rlib` 时报缺字段或缺方法（#197、#204）。因此每次恢复缓存后，Linux 运行 `ci/clean-workspace-target.sh`（两个 Linux 打包作业都在容器内运行），Windows 运行 `ci/clean-workspace-target.ps1`，按 `cargo tree --workspace --depth 0 --prefix none` 列出的全部工作区包执行 `cargo clean` 与 `cargo clean --release`，删掉工作区自身产物，只保留第三方依赖。`build-windows-arm64` 在同一个 `target` 目录里构建 ARM64 与 x64，作业变量 `MATHTYPE_RS_CLEAN_TARGETS` 列出两个三元组，清理脚本对每个三元组分别执行。当主缓存键未精确命中需要保存新缓存时，构建结束后再执行一次清理，避免工作区产物写入缓存归档。
+`target` 缓存会让 cargo 按文件修改时间把内容已变的工作区包误判为未过期，下游链接旧 `rlib` 时报缺字段或缺方法（#197、#204）。因此每次恢复缓存后，Linux 运行 `ci/clean-workspace-target.sh`（两个 Linux 打包作业都在容器内运行），Windows 运行 `ci/clean-workspace-target.ps1`，按 `cargo tree --workspace --depth 0 --prefix none` 列出的全部工作区包执行 `cargo clean`、`cargo clean --release` 与 `cargo clean --target wasm32-unknown-unknown --profile wasm-size`，删掉工作区自身产物，只保留第三方依赖。`build-windows-arm64` 在同一个 `target` 目录里构建 ARM64 与 x64，作业变量 `MATHTYPE_RS_CLEAN_TARGETS` 列出两个三元组，清理脚本对每个三元组分别执行。当主缓存键未精确命中需要保存新缓存时，构建结束后再执行一次清理，避免工作区产物写入缓存归档。
 
 ## 视觉验证
 

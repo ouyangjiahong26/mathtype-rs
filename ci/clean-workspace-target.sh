@@ -5,7 +5,8 @@
 # 检出源文件的修改时间来自当前工作区写入时刻，两者先后顺序不确定。内容已变更的工作区包
 # 可能被误判为无需重编，导致下游链接旧 rlib 并报缺字段或缺方法。
 #
-# 合并全部工作区包参数后分别清理默认配置、release 配置的产物，第三方依赖仍从缓存复用。
+# 合并全部工作区包参数后清理默认配置、release 配置与 wasm32 目标下 wasm-size 配置的产物，
+# 第三方依赖仍从缓存复用。
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,3 +26,5 @@ fi
 
 cargo clean "${pkg_args[@]}"
 cargo clean --release "${pkg_args[@]}"
+# wasm32 目标的体积探针用 wasm-size 配置，产物同样留在 target 里，跨目标与跨配置各清一次。
+cargo clean --target wasm32-unknown-unknown --profile wasm-size "${pkg_args[@]}"
