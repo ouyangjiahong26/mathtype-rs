@@ -26,6 +26,32 @@ let edited = document.into_bytes()?;
 std::fs::write("paper-edited.docx", edited)?;
 ```
 
+## Features
+
+`editor` is on by default and is the container half: opening a `.docx`, editing it and writing it back, with `zip`, `mt-mtef` and `mt-omml`. A host that already has a container reader turns it off and hands the main part's text to `scan`:
+
+```bash
+cargo add mt-docx --no-default-features
+```
+
+```rust
+use mt_docx::{Block, Item, scan};
+
+let xml = std::fs::read_to_string("word/document.xml")?;
+for block in scan(&xml)?.blocks {
+    let Block::Paragraph(paragraph) = block else { continue };
+    for item in &paragraph.items {
+        let Item::Object { range, preview_range, preview_rel_id, extent_twips, .. } = item else {
+            continue;
+        };
+        // `range` and `preview_range` are byte ranges into `xml`, `preview_rel_id` names the
+        // preview picture, and `extent_twips` is the object's natural size.
+    }
+}
+```
+
+Without the feature the crate's dependencies are `mt-core` and `quick-xml`: `zip`, `cfb`, `mt-mtef` and `mt-omml` are not compiled.
+
 ## Design
 
 - The crate does not build a complete document model. Headings, lists, tables and fields stay in their original byte ranges, and every untouched part of the container is written back byte for byte.

@@ -7,11 +7,18 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["editor"]
+# Opening, editing and writing a container, with the embedded-object and formula converters the
+# edits need. Without it the crate is the light index over `word/document.xml`: `mt-core`,
+# `quick-xml` and nothing else.
+editor = ["dep:mt-mtef", "dep:mt-omml", "dep:zip"]
+
 [dependencies]
 mt-core.workspace = true
-mt-omml.workspace = true
-mt-mtef.workspace = true
-zip = { version = "9.0", default-features = false, features = ["deflate"] }
+mt-omml = { workspace = true, optional = true }
+mt-mtef = { workspace = true, optional = true }
+zip = { version = "9.0", default-features = false, features = ["deflate"], optional = true }
 quick-xml = "0.42"
 
 [dev-dependencies]
