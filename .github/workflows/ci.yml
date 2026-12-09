@@ -88,6 +88,15 @@ jobs:
             echo "只读索引不该依赖上面的包" >&2
             exit 1
           fi
+      # 持有编辑器的宿主自己写主部件，只靠 mt-mtef 与 mt-omml 替换公式对象，mt-omml 的
+      # tests/host_roundtrip.rs 走通这条路径。测试一旦链接 mt-docx 或 zip 就不再是这条路径。
+      - name: 检查宿主往返测试的依赖树
+        run: |
+          tree="$(cargo tree -p mt-omml -e normal,dev)"
+          if printf '%s\n' "$tree" | grep -E '(mt-docx|zip) v[0-9]'; then
+            echo "宿主往返测试不该依赖上面的包" >&2
+            exit 1
+          fi
       - name: 保存缓存前清理工作区包产物
         if: steps.cargo-cache.outputs.target-cache-hit != 'true'
         run: bash ci/clean-workspace-target.sh

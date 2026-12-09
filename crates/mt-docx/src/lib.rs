@@ -21,6 +21,30 @@
 //!   `instrText` run, given as raw XML) in next to a formula; [`Document::insert_omath`] adds a
 //!   new formula.
 //!
+//! # One writer of the main part
+//!
+//! In one editing session only one component writes `word/document.xml`, and that component is
+//! the part's writer. This crate's write-back is for batch processing and command-line tools:
+//! [`Document::open`], the edits, [`Document::into_bytes`], then the result goes to whoever opens
+//! it next. From the open to the write-back the caller is the writer, and nothing else writes the
+//! main part meanwhile. The entry points this covers are the edits ([`Document::replace`],
+//! [`Document::insert_omath`], [`Document::insert_field`], [`Document::insert_fragment`],
+//! [`Document::splice_range`], [`Document::resize_object_preview`]), the parts
+//! ([`Document::set_part`], [`Document::add_part`]) and the write-back ([`Document::into_bytes`]).
+//!
+//! A host that already has an editor is the writer itself and does not call them. The index is a
+//! byte range into the copy this crate scanned at [`Document::open`]: once the host has saved the
+//! main part, the ranges address markup that is no longer there, and a later
+//! [`Document::into_bytes`] overwrites what the host saved with the copy this crate holds. Such a
+//! host locates a formula in its own tree and moves the equation through the converters alone,
+//! taking it out of the object with `mt-mtef` ([`mt_mtef::read_from_ole`], [`mt_mtef::parse`])
+//! and putting it back the same way ([`mt_mtef::write`], [`mt_mtef::write_into_ole`]), with
+//! `mt-omml` ([`mt_omml::write`], [`mt_omml::parse`]) between the tree and the Office Math
+//! fragment the host keeps. It writes the main part itself. `tests/host_roundtrip.rs` of
+//! `mt-omml` walks that path without this crate. The index this crate is without the `editor`
+//! feature never writes a part, so a host may still use it to read positions. The rule, with the
+//! alternatives it rejects, is ADR 0021 in the repository's `docs/adr/`.
+//!
 //! # Formulas
 //!
 //! Office Math items carry their markup in `word/document.xml` and are converted with `mt-omml`.

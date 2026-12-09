@@ -16,6 +16,12 @@ cargo add mt-docx
 
 ## Usage
 
+One editing session has one writer of `word/document.xml`. Which entry point fits depends on who the writer is.
+
+### Batch processing and command-line tools
+
+When nothing else edits the document while this crate holds it, open it, edit it, write it back and pass the result on:
+
 ```rust
 use mt_docx::Document;
 
@@ -26,9 +32,27 @@ let edited = document.into_bytes()?;
 std::fs::write("paper-edited.docx", edited)?;
 ```
 
-## Features
+### A host that already has an editor
 
-`editor` is on by default and is the container half: opening a `.docx`, editing it and writing it back, with `zip`, `mt-mtef` and `mt-omml`. A host that already has a container reader turns it off and hands the main part's text to `scan`:
+The host is the writer of the main part, so it does not use the write-back above. The index is a byte range into the copy this crate scanned, and a write-back would overwrite whatever the host saved since. The host locates the object in its own document tree and moves the equation through the converters alone:
+
+```rust
+use mt_mtef::{parse, read_from_ole, write, write_into_ole};
+
+// `object` is the bytes of the part the object's `o:OLEObject` relationship names,
+// `word/embeddings/oleObject1.bin` for instance.
+let stream = read_from_ole(&object)?.expect("an equation");
+let fragment = mt_omml::write(&parse(&stream)?).value;
+// The host puts the fragment into its own document.xml and edits it there, then:
+let math = mt_omml::parse(&fragment)?;
+let object = write_into_ole(&object, &write(&math).value)?;
+```
+
+`tests/host_roundtrip.rs` of `mt-omml` walks this path end to end: untouched parts keep their bytes, the object keeps its preview relationship, and the test links neither this crate nor `zip`. The rule and the alternatives it rejects are in ADR 0021, `docs/adr/0021-single-writer-of-the-main-part.md` in the repository.
+
+### The read-only index
+
+`editor` is on by default and is the container half: opening a `.docx`, editing it and writing it back, with `zip`, `mt-mtef` and `mt-omml`. A host that wants positions without parsing the markup itself turns the feature off and hands the main part's text to `scan`. Without the feature this crate is the light index alone and never writes a part:
 
 ```bash
 cargo add mt-docx --no-default-features
@@ -58,6 +82,7 @@ Without the feature the crate's dependencies are `mt-core` and `quick-xml`: `zip
 - Office Math markup comes straight from the document and is parsed with `mt-omml`.
 - Embedded objects are OLE compound files under `word/embeddings/`. Their equation stream is read and written with `mt-mtef`. Replacing an equation edits only the `Equation Native` stream and keeps the other streams in the compound file.
 - `Document::replace` changes one item at a time. `Document::insert_field` and `Document::insert_omath` splice fields and formula markup next to a formula.
+- The write-back is for batch processing. A host that already has an editor is the writer of the main part and does not call it.
 
 ## Scope
 

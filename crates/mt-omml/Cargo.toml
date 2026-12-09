@@ -10,3 +10,7 @@ repository.workspace = true
 [dependencies]
 mt-core.workspace = true
 quick-xml = "0.42"
+
+[dev-dependencies]
+# The host round trip in tests/host_roundtrip.rs puts an equation back into its object.
+mt-mtef.workspace = true

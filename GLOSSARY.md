@@ -62,6 +62,8 @@
 | 调用方令牌 (caller token) | 转换桥启动时生成的 32 字节随机数，以十六进制写进发现文件。除 `OPTIONS` 预检外，每个请求都要带 `Authorization: Bearer <令牌>`，缺失或错误时在读请求体之前返回 401 | `apps/mathtype/src/serve/auth.rs` |
 | 发现文件 (discovery file) | 用户数据目录下的 `bridge.json`，记录协议版本、系统分配的端口、调用方令牌、进程号与桥版本。Unix 权限 0600，原子替换，桥正常退出时只在文件仍属于自己时删除。加载项先读它，读不到才退回 8760 的旧协议 | `apps/mathtype/src/serve/auth.rs`、`apps/mathtype/src/library.rs` |
 | 桥暂存目录 (bridge staging directory) | 用户数据目录下的 `mathtype-rs-bridge`，加载项把要交给桥改写的文档副本放在这里。它与用户主目录、登记文档同为 `path` 与 `out` 的允许根，路径规范化后越界或符号链接逃逸返回 403 | `apps/mathtype/src/serve/paths.rs` |
+| 主部件 (main part) | Word 文档里承载正文的那一份部件，即 `word/document.xml`。段落的标记、Office Math 公式与嵌入对象在正文里的位置都在其中，样式、媒体与嵌入对象的数据各自成部件 | `mt-docx`（轻索引以它为坐标） |
+| 写者 (writer) | 一次编辑会话里唯一写主部件的组件。批处理与命令行工具是写者，经 `mt-docx` 的写回入口落盘。已有编辑器的宿主自己是写者，公式对象的进出走 `mt-mtef` 与 `mt-omml`，不调用 `mt-docx` 的写回入口 | `docs/adr/0021-single-writer-of-the-main-part.md` |
 | 命令面 (command surface) | 加载项暴露给用户的命令全集。三个加载项共用一份，命令数量、标签措辞、分组顺序一致，入口形态随宿主 | `docs/adr/0007-addin-command-surface.md` |
 | 样式预设 (style preset) | 字号、间距、样式槽与对齐默认值的一整套样式，文本格式，可导入导出 | `mt-style-preset` |
 | 间距表 (spacing table) | 整条公式的间距默认值，共 30 项，与 MTEF 的 EQN_PREFS 间距数组按下标一一对应。引擎以满尺寸的百分比记，第 16、17、22 项相对正常值。流里可写磅、厘米、英寸、派卡，读入时折算为百分比，写回统一用百分比。样式预设的 `[spaces]` 段逐键保存，另含六项 MTEF 不表达的残留参数：汉字与西文间距、基底与脚本的水平间距、高等定界符向内容靠拢的负位移、根指数间隙、重音双线间隙、斜线分数的错位。这六项按材料当前字号的百分比记，保留原有 em 值在嵌套里的缩放 | `mt_layout::Spacing`、`mt_mtef::Preferences::spaces`、`docs/adr/0010-spacing-table-from-mtef.md` |

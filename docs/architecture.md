@@ -107,6 +107,21 @@ sequenceDiagram
 
 两条路径的取舍见 [ADR 0002](adr/0002-host-integration.md) 与 [ADR 0003](adr/0003-linux-host-integration.md)。Windows 侧插入、激活、回写与保存重开全链路通过（`apps/ole-server/verify.ps1` 9 步），WPS 侧激活仍需用户手动双击验证，实测结果见 [wps-activation-report.md](wps-activation-report.md)。
 
+### 主部件的写者
+
+主部件指 `word/document.xml`。一次编辑会话里只有一个组件写它，这个组件是它的写者。上面两条路径各只有一个写者。Word 一侧由宿主自己写，加载项与对象服务器经宿主的接口交接。Linux 一侧是转换桥，它改写的是加载项交来的临时副本，宿主在会话期间不写这份副本。
+
+`mt-docx` 的写回入口给批处理与命令行工具用，即 `Document::replace`、`insert_omath`、`insert_field`、`insert_fragment`、`splice_range`、`resize_object_preview`、`set_part`、`add_part` 与 `into_bytes`。命令行的 `mathtype docx`、批量转换、格式化与编号都属于这一类：读入一份文件，写出另一份文件，工具在打开与写回之间是唯一的写者。
+
+已经有自己编辑器的宿主是文档的写者，不调用这些入口。`mt-docx` 的索引是它打开时那份主部件拷贝上的字节区间，宿主保存之后区间不再指向原来的内容，写回时还会用自己的整份拷贝盖掉宿主的改动。这类宿主按下面的顺序走：
+
+1. 在自己的文档树里定位公式对象，经 `o:OLEObject` 的关系找到对象部件。
+2. `mt_mtef::read_from_ole` 与 `parse` 把对象部件里的公式取成公式树，`mt_omml::write` 把公式树写成片段，放进宿主的文档树。
+3. 编辑之后 `mt_omml::parse` 把片段读回公式树，`mt_mtef::write` 与 `write_into_ole` 把它落回对象部件。
+4. 主部件由宿主自己改，预览图片的关系与对象的形状、尺寸沿用原来的。
+
+`mt-docx` 关闭 `editor` 后只剩只读索引，宿主可以拿它读位置，它不写任何部件。规则、被否的做法与代价见 [ADR 0021](adr/0021-single-writer-of-the-main-part.md)，`mt-omml` 的 `tests/host_roundtrip.rs` 是这条路径的可运行参照。
+
 ## 应用
 
 桌面编辑器的工具条是 18 个面板按钮（11 个符号与模板面板、7 个分类面板），每个按钮按下弹出该面板的网格。画布直接编辑并带标尺，画布下方有 LaTeX 输入行与状态栏，另附公式库。桌面编辑器、Word 加载项与 WPS 加载项共用同一份核心。
