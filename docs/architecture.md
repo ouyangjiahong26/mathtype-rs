@@ -111,7 +111,7 @@ sequenceDiagram
 
 主部件指 `word/document.xml`。一次编辑会话里只有一个组件写它，这个组件是它的写者。上面两条路径各只有一个写者。Word 一侧由宿主自己写，加载项与对象服务器经宿主的接口交接。Linux 一侧是转换桥，它改写的是加载项交来的临时副本，宿主在会话期间不写这份副本。
 
-`mt-docx` 的写回入口给批处理与命令行工具用，即 `Document::replace`、`insert_omath`、`insert_field`、`insert_fragment`、`splice_range`、`resize_object_preview`、`set_part`、`add_part` 与 `into_bytes`。命令行的 `mathtype docx`、批量转换、格式化与编号都属于这一类：读入一份文件，写出另一份文件，工具在打开与写回之间是唯一的写者。
+`mt-docx` 的写回入口给批处理与命令行工具用，即 `Document::replace`、`insert_omath`、`insert_field`、`insert_fragment`、`splice_range`、`resize_object_preview`、`new_equation_object_runs`、`set_part`、`add_part` 与 `into_bytes`。命令行的 `mathtype docx`、批量转换、格式化与编号都属于这一类：读入一份文件，写出另一份文件，工具在打开与写回之间是唯一的写者。
 
 已经有自己编辑器的宿主是文档的写者，不调用这些入口。`mt-docx` 的索引是它打开时那份主部件拷贝上的字节区间，宿主保存之后区间不再指向原来的内容，写回时还会用自己的整份拷贝盖掉宿主的改动。这类宿主按下面的顺序走：
 

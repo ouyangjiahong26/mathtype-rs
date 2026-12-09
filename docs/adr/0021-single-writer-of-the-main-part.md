@@ -13,7 +13,7 @@
 ## 决策
 
 1. 一次编辑会话里只有一个组件写 `word/document.xml`，这个组件是该主部件的写者。
-2. `mt-docx` 的写回入口适用于批处理与命令行工具，即 `Document::replace`、`insert_omath`、`insert_field`、`insert_fragment`、`splice_range`、`resize_object_preview`、`set_part`、`add_part` 与 `into_bytes`。调用方从 `Document::open` 到 `into_bytes` 一直是写者，期间没有别的组件写这份主部件，宿主要看到结果就打开写回后的文件。仓库里的用法都属于这一类。命令行的批量转换、格式化与章节断点修改读入一份文件，默认写出 `<名>-converted.docx`、`<名>-formatted.docx`、`<名>-breaks.docx` 这样的另一份文件。Word 加载项的批量转换、编号与格式化命令也把结果写成被宿主打开的文档旁边的另一份文件，编号与格式化随后让 Word 打开它。
+2. `mt-docx` 的写回入口适用于批处理与命令行工具，即 `Document::replace`、`insert_omath`、`insert_field`、`insert_fragment`、`splice_range`、`resize_object_preview`、`new_equation_object_runs`、`set_part`、`add_part` 与 `into_bytes`。调用方从 `Document::open` 到 `into_bytes` 一直是写者，期间没有别的组件写这份主部件，宿主要看到结果就打开写回后的文件。仓库里的用法都属于这一类。命令行的批量转换、格式化与章节断点修改读入一份文件，默认写出 `<名>-converted.docx`、`<名>-formatted.docx`、`<名>-breaks.docx` 这样的另一份文件。Word 加载项的批量转换、编号与格式化命令也把结果写成被宿主打开的文档旁边的另一份文件，编号与格式化随后让 Word 打开它。
 3. 已经持有编辑器的宿主是文档的写者，不调用第 2 条的入口。读位置可以用 `mt-docx` 关闭 `editor` 后的只读索引，也可以用自己的文档树。写不经过 `mt-docx`：`mt_mtef::read_from_ole` 与 `parse` 把对象部件里的公式取成公式树，`mt_omml::write` 与 `parse` 在公式树与宿主文档树里的 OMML 片段之间转换，`mt_mtef::write` 与 `write_into_ole` 把公式树落回对象部件，主部件由宿主自己改。
 4. 仓库自己的宿主路径遵守第 1 条。Linux 的 WPS 加载项与转换桥（ADR 0003）改写的是加载项复制到桥暂存目录的临时副本，会话期间宿主不写这份副本，保存结果由加载项在关闭原文档后写回原路径。Word 加载项读的是宿主保存后的文件，只读。
 5. `mt-omml` 的集成测试 `tests/host_roundtrip.rs` 走通第 3 条的路径，测试目标只依赖 `mt-mtef` 与 `mt-omml`。为此 `mt-omml` 把 `mt-mtef` 列为开发依赖，发布顺序里 `mt-mtef` 排在前面，不违反预检的拓扑检查。CI 的 `clippy` 作业查 `mt-omml` 含开发依赖的依赖树，出现 `mt-docx` 或 `zip` 即失败。

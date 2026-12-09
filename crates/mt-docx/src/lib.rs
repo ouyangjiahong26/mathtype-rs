@@ -31,6 +31,9 @@
 //! [`Document::insert_omath`], [`Document::insert_field`], [`Document::insert_fragment`],
 //! [`Document::splice_range`], [`Document::resize_object_preview`]), the parts
 //! ([`Document::set_part`], [`Document::add_part`]) and the write-back ([`Document::into_bytes`]).
+//! [`Document::new_equation_object_runs`] belongs here too: it adds the object's compound file,
+//! its preview picture and the relationships and content types they need, and returns the run
+//! markup for the caller to splice into the main part.
 //!
 //! A host that already has an editor is the writer itself and does not call them. The index is a
 //! byte range into the copy this crate scanned at [`Document::open`]: once the host has saved the
@@ -41,8 +44,8 @@
 //! and putting it back the same way ([`mt_mtef::write`], [`mt_mtef::write_into_ole`]), with
 //! `mt-omml` ([`mt_omml::write`], [`mt_omml::parse`]) between the tree and the Office Math
 //! fragment the host keeps. It writes the main part itself. `tests/host_roundtrip.rs` of
-//! `mt-omml` walks that path without this crate. The index this crate is without the `editor`
-//! feature never writes a part, so a host may still use it to read positions. The rule, with the
+//! `mt-omml` walks that path without this crate. Without the `editor` feature this crate is the
+//! index alone and never writes a part, so a host may still use it to read positions. The rule, with the
 //! alternatives it rejects, is ADR 0021 in the repository's `docs/adr/`.
 //!
 //! # Formulas
