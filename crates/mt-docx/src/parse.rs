@@ -20,7 +20,8 @@ use crate::model::{Block, Item, Paragraph, RunStyle, Table, VertAlign};
 pub struct Scan {
     /// Body-level blocks in document order, paragraphs inside tables included.
     pub blocks: Vec<Block>,
-    /// The offset `</w:body>` starts at, the insertion point for a new block at the end.
+    /// The offset `</w:body>` starts at, where a new block at the end goes: the end of the text
+    /// when the part carries no body.
     pub body_close: usize,
 }
 
