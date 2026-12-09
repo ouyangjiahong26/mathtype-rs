@@ -205,6 +205,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "editor")]
     fn targets_resolve_against_the_owning_part() {
         assert_eq!(resolve("word", "../media/x.png"), "media/x.png");
         assert_eq!(resolve("word", "media/x.png"), "word/media/x.png");

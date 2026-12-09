@@ -15,6 +15,8 @@ use crate::error::{DocxError, xml_error};
 use crate::model::{Block, Item, Paragraph, RunStyle, Table, VertAlign};
 
 /// The light index of a main part: its body-level blocks and where the body ends.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Scan {
     /// Body-level blocks in document order, paragraphs inside tables included.
     pub blocks: Vec<Block>,

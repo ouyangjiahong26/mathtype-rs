@@ -14,10 +14,11 @@ cargo test --workspace --no-fail-fast
 cargo test -p mt-core
 ```
 
-`mt-docx` 的只读索引可以在关闭默认特性时单独构建，`clippy` 作业会跑这一项。这个配置的依赖只剩 `mt-core` 与 `quick-xml`，不编译 `zip`、`cfb`、`mt-mtef` 与 `mt-omml`：
+`mt-docx` 的只读索引可以在关闭默认特性时单独构建，`clippy` 作业会跑这一项。这个配置的依赖只剩 `mt-core` 与 `quick-xml`，不编译 `zip`、`cfb`、`mt-mtef` 与 `mt-omml`。编译通过只说明能构建，作业另外查依赖树，出现这几个包即失败：
 
 ```bash
 cargo check -p mt-docx --no-default-features
+cargo tree -p mt-docx --no-default-features -e normal
 ```
 
 ## 公开 API 检查
