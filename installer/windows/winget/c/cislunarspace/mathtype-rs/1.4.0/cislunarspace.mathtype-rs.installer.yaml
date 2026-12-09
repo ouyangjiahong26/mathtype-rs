@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: cislunarspace.mathtype-rs
+PackageVersion: 1.4.0
+InstallerLocale: zh-CN
+InstallerType: inno
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+ReleaseDate: 2026-12-09
+Installers:
+- Architecture: x64
+  Scope: user
+  InstallerUrl: https://github.com/ouyangjiahong26/mathtype-rs/releases/download/v1.4.0/mathtype-rs-1.4.0-windows-x64-setup.exe
+  InstallerSha256: 7D3309E40F5B4B4AD50FF3D0614B0106ABEC497C75C625D3C441BBEE3EF8CC0C
+  InstallerSwitches:
+    Silent: /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+    SilentWithProgress: /CURRENTUSER /SILENT /SUPPRESSMSGBOXES /NORESTART
+  ProductCode: '{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
+  AppsAndFeaturesEntries:
+  - ProductCode: '{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
+  InstallationMetadata:
+    DefaultInstallLocation: '%LocalAppData%\Programs\mathtype-rs'
+- Architecture: x64
+  Scope: machine
+  InstallerUrl: https://github.com/ouyangjiahong26/mathtype-rs/releases/download/v1.4.0/mathtype-rs-1.4.0-windows-x64-setup.exe
+  InstallerSha256: 7D3309E40F5B4B4AD50FF3D0614B0106ABEC497C75C625D3C441BBEE3EF8CC0C
+  InstallerSwitches:
+    Silent: /ALLUSERS /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+    SilentWithProgress: /ALLUSERS /SILENT /SUPPRESSMSGBOXES /NORESTART
+  ElevationRequirement: elevatesSelf
+  ProductCode: '{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
+  AppsAndFeaturesEntries:
+  - ProductCode: '{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
+  InstallationMetadata:
+    DefaultInstallLocation: '%ProgramFiles%\mathtype-rs'
+- Architecture: arm64
+  Scope: user
+  MinimumOSVersion: 10.0.22000.0
+  InstallerUrl: https://github.com/ouyangjiahong26/mathtype-rs/releases/download/v1.4.0/mathtype-rs-1.4.0-windows-arm64-setup.exe
+  InstallerSha256: B2EB76638493CE59939A43C87DD15CC2A2B017EA6BE2A03C6FC9B644B50EE839
+  InstallerSwitches:
+    Silent: /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+    SilentWithProgress: /CURRENTUSER /SILENT /SUPPRESSMSGBOXES /NORESTART
+  ProductCode: '{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
+  AppsAndFeaturesEntries:
+  - ProductCode: '{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
+  InstallationMetadata:
+    DefaultInstallLocation: '%LocalAppData%\Programs\mathtype-rs'
+- Architecture: arm64
+  Scope: machine
+  MinimumOSVersion: 10.0.22000.0
+  InstallerUrl: https://github.com/ouyangjiahong26/mathtype-rs/releases/download/v1.4.0/mathtype-rs-1.4.0-windows-arm64-setup.exe
+  InstallerSha256: B2EB76638493CE59939A43C87DD15CC2A2B017EA6BE2A03C6FC9B644B50EE839
+  InstallerSwitches:
+    Silent: /ALLUSERS /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+    SilentWithProgress: /ALLUSERS /SILENT /SUPPRESSMSGBOXES /NORESTART
+  ElevationRequirement: elevatesSelf
+  ProductCode: '{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
+  AppsAndFeaturesEntries:
+  - ProductCode: '{7E2C4B19-8A63-4D52-9C41-3F86B0D5E7A2}_is1'
+  InstallationMetadata:
+    DefaultInstallLocation: '%ProgramFiles%\mathtype-rs'
+ManifestType: installer
+ManifestVersion: 1.28.0
