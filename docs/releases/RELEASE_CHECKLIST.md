@@ -95,7 +95,7 @@ bash ci/release/check-smoke-evidence.sh --arch <架构> \
 
 ## WPS 首次启用与插入编辑
 
-- 首次启用：在 WPS 界面确认 `MathTypeRs` 加载项，确认后功能区出现 MathTypeRs 组。
+- 首次启用：在 WPS 界面确认 `MathTypeRs` 加载项，首次加载时若弹出“MathType 加载项必须在 VBA 环境中运行，请先安装 VBA”提示，按 [WPS 加载项安装文档](../wps-addin-install.md) 的“WPS 首次加载提示需要 VBA 环境”一节处理，确认后功能区出现 MathTypeRs 组。
 - 插入与编辑：用功能区插入内联公式，双击公式打开 mathtype-rs 编辑器，修改后保存并关闭，文档里的公式随之更新。
 - 截图：`screenshots/wps-first-enable.png`，SHA256 `<64 位十六进制>`。
 - 人工确认人：`<姓名>`，确认时间 `<YYYY-MM-DD HH:MM>`。
