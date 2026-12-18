@@ -48,7 +48,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | إعادة ضبط تفضيلات المعادلات | `mathtype-rs format-equations doc.docx --preset compact` |
 | تصدير صفحات ويب | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | التبادل عبر الحافظة | `mathtype-rs clip-copy` و `mathtype-rs clip-paste` |
-| خدمة التحويل المحلية | `mathtype-rs --serve`، بمنفذ مؤقت مع ملف اكتشاف ورمز مميز، وتستدعيها إضافة WPS وامتداد LibreOffice، أما إضافة Word فلا تمر عبرها |
+| خدمة التحويل المحلية | `mathtype-rs --serve`، بمنفذ مؤقت مع ملف اكتشاف ورمز مميز، وتستدعيها إضافة WPS وامتداد LibreOffice، أما إضافة Word فلا تمر عبرها في أوامر المعادلات، وتتحقق منها فقط في "Check Conversion Service" |
 
 جميع معاملات الأوامر وقيمها الافتراضية وإعدادات الخطوط ومفاتيح الإعدادات المسبقة للتحويل من LaTeX إلى docx موضحة في [docs/cli.md](docs/cli.md).
 

@@ -48,7 +48,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | 수식 기본 설정 재설정 | `mathtype-rs format-equations doc.docx --preset compact` |
 | 웹 페이지 내보내기 | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | 클립보드 연동 | `mathtype-rs clip-copy`와 `mathtype-rs clip-paste` |
-| 로컬 변환 서비스 | `mathtype-rs --serve`, 임시 포트, 디스커버리 파일, 토큰을 두어 WPS 추가 기능과 LibreOffice 확장 기능이 이를 거쳐 호출하며 Word 추가 기능은 거치지 않습니다 |
+| 로컬 변환 서비스 | `mathtype-rs --serve`, 임시 포트, 디스커버리 파일, 토큰을 두어 WPS 추가 기능과 LibreOffice 확장 기능이 이를 거쳐 호출하며 Word 추가 기능은 수식 명령에서는 거치지 않고 "Check Conversion Service"에서만 확인합니다 |
 
 명령의 모든 인자, 기본값, 글꼴 설정과 LaTeX에서 docx 문서로 변환할 때 쓰는 프리셋 키는 [docs/cli.md](docs/cli.md)에 있습니다.
 
@@ -60,7 +60,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
     <td><img src="docs/images/wps-addin.png" alt="WPS 추가 기능" width="430"><br>WPS 추가 기능, 리본의 "MathType-rs"</td>
   </tr>
   <tr>
-    <td><img src="docs/images/libreoffice-addin.png" alt="LibreOffice 확장 기능" width="430"><br>LibreOffice 확장 기능, "Tools" 옆의 "MathType-rs" 메뉴</td>
+    <td><img src="docs/images/libreoffice-addin.png" alt="LibreOffice 확장 기능" width="430"><br>LibreOffice 확장 기능, "도구" 옆의 "MathType-rs" 메뉴</td>
     <td><img src="docs/images/word-addin.png" alt="Word 추가 기능" width="430"><br>Word 추가 기능, 리본의 "MathType-rs"</td>
   </tr>
 </table>

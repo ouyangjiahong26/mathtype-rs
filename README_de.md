@@ -48,7 +48,7 @@ Das Layout richtet sich nach der Voreinstellung `school-thesis` oder nach einer 
 | Formeleinstellungen zurücksetzen | `mathtype-rs format-equations doc.docx --preset compact` |
 | Webseite exportieren | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | Austausch über die Zwischenablage | `mathtype-rs clip-copy` und `mathtype-rs clip-paste` |
-| Lokaler Umwandlungsdienst | `mathtype-rs --serve`, mit temporärem Port, Discovery-Datei und Token. Das WPS-Add-in und die LibreOffice-Erweiterung rufen ihn auf, das Word-Add-in nicht |
+| Lokaler Umwandlungsdienst | `mathtype-rs --serve`, mit temporärem Port, Discovery-Datei und Token. Das WPS-Add-in und die LibreOffice-Erweiterung rufen ihn auf, das Word-Add-in nur für „Check Conversion Service“, nicht für seine Formelbefehle |
 
 Alle Parameter der Befehle, Standardwerte, Schrifteinstellungen und die Voreinstellungsschlüssel für den Weg von LaTeX nach docx stehen in [docs/cli.md](docs/cli.md).
 

@@ -48,7 +48,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | Сброс параметров формул | `mathtype-rs format-equations doc.docx --preset compact` |
 | Экспорт веб-страниц | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | Обмен через буфер обмена | `mathtype-rs clip-copy` и `mathtype-rs clip-paste` |
-| Локальная служба преобразования | `mathtype-rs --serve`, временный порт плюс файл обнаружения и токен. Через неё работают надстройка WPS и расширение LibreOffice, а надстройка Word её не использует |
+| Локальная служба преобразования | `mathtype-rs --serve`, временный порт плюс файл обнаружения и токен. Через неё работают надстройка WPS и расширение LibreOffice, а надстройка Word использует её только для проверки в «Check Conversion Service», но не для команд с формулами |
 
 Все параметры команд, значения по умолчанию, настройки шрифтов и ключи предустановок для преобразования LaTeX в docx описаны в [docs/cli.md](docs/cli.md).
 
@@ -60,7 +60,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
     <td><img src="docs/images/wps-addin.png" alt="Надстройка WPS" width="430"><br>Надстройка WPS, вкладка «MathType-rs» на ленте</td>
   </tr>
   <tr>
-    <td><img src="docs/images/libreoffice-addin.png" alt="Расширение LibreOffice" width="430"><br>Расширение LibreOffice, меню «MathType-rs» рядом с «Tools»</td>
+    <td><img src="docs/images/libreoffice-addin.png" alt="Расширение LibreOffice" width="430"><br>Расширение LibreOffice, меню «MathType-rs» рядом с «Сервис»</td>
     <td><img src="docs/images/word-addin.png" alt="Надстройка Word" width="430"><br>Надстройка Word, вкладка «MathType-rs» на ленте</td>
   </tr>
 </table>

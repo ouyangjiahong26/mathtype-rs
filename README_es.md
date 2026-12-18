@@ -48,7 +48,7 @@ La maquetación sigue el preajuste `school-thesis` o un archivo INI que solo ind
 | Restablecer las preferencias de las ecuaciones | `mathtype-rs format-equations doc.docx --preset compact` |
 | Exportar a página web | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | Intercambio por el portapapeles | `mathtype-rs clip-copy` y `mathtype-rs clip-paste` |
-| Servicio de conversión local | `mathtype-rs --serve`, con un puerto temporal, un archivo de descubrimiento y un token. El complemento de WPS y la extensión de LibreOffice pasan por él y el complemento de Word no |
+| Servicio de conversión local | `mathtype-rs --serve`, con un puerto temporal, un archivo de descubrimiento y un token. El complemento de WPS y la extensión de LibreOffice pasan por él y el complemento de Word solo para «Check Conversion Service», no para sus comandos de ecuaciones |
 
 Todos los parámetros de los comandos, sus valores predeterminados, la configuración de fuentes y las claves de preajuste de LaTeX a docx se explican en [docs/cli.md](docs/cli.md).
 

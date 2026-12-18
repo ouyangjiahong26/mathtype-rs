@@ -48,7 +48,7 @@ Layout follows the `school-thesis` preset or an INI file that lists only the dif
 | Reset equation preferences | `mathtype-rs format-equations doc.docx --preset compact` |
 | Export web pages | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | Clipboard interchange | `mathtype-rs clip-copy` and `mathtype-rs clip-paste` |
-| Local conversion service | `mathtype-rs --serve`, a temporary port plus a discovery file and a token. The WPS add-in and the LibreOffice extension call it, the Word add-in does not |
+| Local conversion service | `mathtype-rs --serve`, a temporary port plus a discovery file and a token. The WPS add-in and the LibreOffice extension call it, the Word add-in does not use it for equation commands and only probes it in "Check Conversion Service" |
 
 All command parameters, default values, font settings, and the preset keys for LaTeX to docx are documented in [docs/cli.md](docs/cli.md).
 

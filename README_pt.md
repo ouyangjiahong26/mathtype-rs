@@ -48,7 +48,7 @@ O layout segue o preset `school-thesis` ou um arquivo INI que só lista as difer
 | Redefinição das preferências das fórmulas | `mathtype-rs format-equations doc.docx --preset compact` |
 | Exportação para a web | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | Integração com a área de transferência | `mathtype-rs clip-copy` e `mathtype-rs clip-paste` |
-| Serviço local de conversão | `mathtype-rs --serve`, com porta temporária, arquivo de descoberta e token, chamado pelo suplemento do WPS e pela extensão do LibreOffice, mas não pelo suplemento do Word |
+| Serviço local de conversão | `mathtype-rs --serve`, com porta temporária, arquivo de descoberta e token, chamado pelo suplemento do WPS e pela extensão do LibreOffice, mas pelo suplemento do Word apenas em "Check Conversion Service", não em seus comandos de fórmula |
 
 Todos os parâmetros dos comandos, os valores padrão, as configurações de fonte e as chaves de preset de LaTeX para docx estão em [docs/cli.md](docs/cli.md).
 

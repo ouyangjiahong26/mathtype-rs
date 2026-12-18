@@ -48,7 +48,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | 重設公式偏好設定 | `mathtype-rs format-equations doc.docx --preset compact` |
 | 匯出網頁 | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | 剪貼簿互通 | `mathtype-rs clip-copy` 與 `mathtype-rs clip-paste` |
-| 本機轉換服務 | `mathtype-rs --serve`，臨時連接埠加探索檔案與權杖，WPS 增益集與 LibreOffice 擴充套件經它呼叫，Word 增益集不經它 |
+| 本機轉換服務 | `mathtype-rs --serve`，臨時連接埠加探索檔案與權杖，WPS 增益集與 LibreOffice 擴充套件經它呼叫，Word 增益集的公式指令不經它，只在“检查转换服务”時探活 |
 
 指令的全部參數、預設值、字型設定與 LaTeX 到 docx 的預設鍵見 [docs/cli.md](docs/cli.md)。
 

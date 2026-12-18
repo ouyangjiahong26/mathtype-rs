@@ -48,7 +48,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | 数式の書式設定の再適用 | `mathtype-rs format-equations doc.docx --preset compact` |
 | Web ページのエクスポート | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | クリップボードの連携 | `mathtype-rs clip-copy` と `mathtype-rs clip-paste` |
-| ローカル変換サービス | `mathtype-rs --serve`。一時ポートに加えて検出ファイルとトークンを使います。WPS アドインと LibreOffice 拡張機能はこれを経由して呼び出し、Word アドインは経由しません |
+| ローカル変換サービス | `mathtype-rs --serve`。一時ポートに加えて検出ファイルとトークンを使います。WPS アドインと LibreOffice 拡張機能はこれを経由して呼び出し、Word アドインは数式コマンドでは経由せず、「Check Conversion Service」でのみ確認します |
 
 コマンドの全引数、既定値、フォント設定、LaTeX から docx への変換のプリセットキーは [docs/cli.md](docs/cli.md) を参照してください。
 

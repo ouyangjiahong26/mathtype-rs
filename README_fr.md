@@ -48,7 +48,7 @@ La mise en page suit le préréglage `school-thesis` ou un fichier INI qui ne li
 | Réinitialisation des préférences des équations | `mathtype-rs format-equations doc.docx --preset compact` |
 | Export de pages web | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | Échange par le presse-papiers | `mathtype-rs clip-copy` et `mathtype-rs clip-paste` |
-| Service de conversion local | `mathtype-rs --serve`, un port temporaire, un fichier de découverte et un jeton. Le complément WPS et l’extension LibreOffice l’appellent, le complément Word ne passe pas par lui |
+| Service de conversion local | `mathtype-rs --serve`, un port temporaire, un fichier de découverte et un jeton. Le complément WPS et l’extension LibreOffice l’appellent, le complément Word ne l’utilise pas pour ses commandes d’équation et le sonde seulement dans « Check Conversion Service » |
 
 Tous les paramètres des commandes, les valeurs par défaut, les réglages de polices et les clés de préréglage de LaTeX vers docx sont documentés dans [docs/cli.md](docs/cli.md).
 
@@ -60,7 +60,7 @@ Tous les paramètres des commandes, les valeurs par défaut, les réglages de po
     <td><img src="docs/images/wps-addin.png" alt="Complément WPS" width="430"><br>Complément WPS, onglet « MathType-rs » du ruban</td>
   </tr>
   <tr>
-    <td><img src="docs/images/libreoffice-addin.png" alt="Extension LibreOffice" width="430"><br>Extension LibreOffice, menu « MathType-rs » à côté de « Tools »</td>
+    <td><img src="docs/images/libreoffice-addin.png" alt="Extension LibreOffice" width="430"><br>Extension LibreOffice, menu « MathType-rs » à côté de « Outils »</td>
     <td><img src="docs/images/word-addin.png" alt="Complément Word" width="430"><br>Complément Word, onglet « MathType-rs » du ruban</td>
   </tr>
 </table>

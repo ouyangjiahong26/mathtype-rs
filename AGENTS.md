@@ -24,7 +24,7 @@
 - 不用破折号（“——”、“—”）、分号、箭头（“→”）、markdown 加粗和表情符号。补充说明用括号，并列与分支写成独立句子，顺序与对应关系用文字表达。
 - 单位用国标：带单位的数值用 GB 3100～3102 的法定计量单位。写单位符号时，数值与符号之间留一个空格（`200 ms`、`5 min`、`64 MB`），不写 `200MS`、`64MB` 这类变体。中文行文里用汉字单位名称（30 秒、5 分钟）同样合规。
 - 文档骨架看 `docs/templates/doc.md`，ADR 骨架看 `docs/templates/adr.md`。发布说明按 `docs/releases/README.md` 写，骨架看 `docs/templates/release-notes.md`，源文件放在 `docs/releases/<标签>.md`。按骨架回改已有文档时只统一结构与节名，不补内容。
-- 根目录 `README.md` 是简体中文正文，`README_en.md`、`README_zh-TW.md`、`README_ja.md`、`README_ko.md`、`README_ru.md`、`README_fr.md`、`README_de.md`、`README_es.md`、`README_pt.md`、`README_ar.md` 是同一正文的各语言译文。各文件顶部的语言行逐字节相同，译文与源文行数一致，代码块、链接目标与图片地址不变，命令、路径与商标不译，加载项界面按英文文案引用。改正文或链接时同步全部版本。
+- 根目录 `README.md` 是简体中文正文，`README_en.md`、`README_zh-TW.md`、`README_ja.md`、`README_ko.md`、`README_ru.md`、`README_fr.md`、`README_de.md`、`README_es.md`、`README_pt.md`、`README_ar.md` 是同一正文的各语言译文。各文件顶部的语言行逐字节相同，译文与源文行数一致，链接目标与图片地址不变，命令、路径与商标不译，代码块逐字节不变，只有命令里的 `<版本>`、`<架构>` 占位符与注释随译文翻译。加载项界面只有简体中文与英文两套，译文按读者系统实际显示的那一套引用按钮与菜单名，中文系统显示简体中文界面，其它系统显示英文界面。改正文或链接时同步全部版本。
 
 ## 编码准则
 
