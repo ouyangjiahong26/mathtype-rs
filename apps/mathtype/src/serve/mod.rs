@@ -20,6 +20,9 @@
 //! POST /number?style=&side=&at= body=.docx -> JSON {"docx": base64, "count": n}
 //! POST /crossref?to=N|latest[&at=N] body=.docx -> JSON {"docx": base64, "bookmark": name}
 //! POST /equation?index=N[&progid=...] body=.docx -> JSON {"latex": "..."} for one object
+//! POST /document-health body=.docx -> JSON listing formula objects whose embedded data is
+//!     missing, whose compound file a host wrapped in a package stream, or whose MTEF tree
+//!     carries literal script marker characters
 //! POST /clipboard/write (body=LaTeX, or ?path=&index= for a document's object) -> the
 //!     equation lands on the system clipboard in all four formats
 //! POST /compose?seed= (body ignored) -> JSON {"latex": "..."} from one editor session; a
@@ -111,6 +114,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/object", handlers::object),
     ("POST", "/snippet", handlers::snippet),
     ("POST", "/equation-of", handlers::equation_of),
+    ("POST", "/document-health", handlers::document_health),
     ("POST", "/break", handlers::break_at),
     ("POST", "/modify-break", handlers::modify_break_at),
     ("POST", "/clipboard/write", handlers::clipboard_write),
@@ -859,7 +863,7 @@ mod tests {
     /// The route table as the add-ins read it. `--print-routes` uses the same table.
     #[test]
     fn the_route_table_lists_every_endpoint_and_print_routes_reads_it() {
-        assert_eq!(ROUTES.len(), 21);
+        assert_eq!(ROUTES.len(), 22);
         assert_eq!(
             routes_json(),
             "[{\"method\":\"GET\",\"path\":\"/health\"},\
@@ -880,6 +884,7 @@ mod tests {
              {\"method\":\"POST\",\"path\":\"/object\"},\
              {\"method\":\"POST\",\"path\":\"/snippet\"},\
              {\"method\":\"POST\",\"path\":\"/equation-of\"},\
+             {\"method\":\"POST\",\"path\":\"/document-health\"},\
              {\"method\":\"POST\",\"path\":\"/break\"},\
              {\"method\":\"POST\",\"path\":\"/modify-break\"},\
              {\"method\":\"POST\",\"path\":\"/clipboard/write\"}]"

@@ -4,7 +4,7 @@ use std::io::{Cursor, Read, Write};
 
 use cfb::CompoundFile;
 use mt_core::{Math, Node};
-use mt_mtef::{create_ole, parse, read_from_ole, write_into_ole};
+use mt_mtef::{create_ole, is_package_wrapped, parse, read_from_ole, write_into_ole};
 
 // The writer carries a loss report; these fixtures assert the bytes alone.
 fn write(math: &Math) -> Vec<u8> {
@@ -168,6 +168,26 @@ fn reads_the_equation_inside_a_package_wrapper() {
     assert_eq!(
         mt_tex::to_latex(&math).value,
         "1\\times 10^{\\mathbin {−}9}"
+    );
+}
+
+/// A host-wrapped object reports the wrapper, while a fresh object, a direct equation stream
+/// and bytes that are not a compound file do not.
+#[test]
+fn reports_whether_an_object_is_package_wrapped() {
+    let fresh = create_ole(&write(&equation('a'))).expect("a fresh compound file");
+    assert!(!is_package_wrapped(&fresh), "a fresh object is not wrapped");
+    assert!(
+        is_package_wrapped(&package_wrapped()),
+        "a package stream over the equation is wrapped"
+    );
+    assert!(
+        is_package_wrapped(&wrap_in_package(&fresh)),
+        "a package stream written over a fresh object is wrapped"
+    );
+    assert!(
+        !is_package_wrapped(b"not a compound file"),
+        "plain bytes are not a wrapped object"
     );
 }
 

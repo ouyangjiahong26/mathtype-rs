@@ -93,7 +93,7 @@
           <button id="btnCheckBridge" label="检查转换服务"
                   onAction="OnCheckBridge" getImage="GetImage"
                   screentip="检查本地转换服务"
-                  supertip="访问本地转换服务的 /health，确认公式转换服务已启动并能响应。"/>
+                  supertip="访问本地转换服务的 /health 确认公式转换服务已启动并能响应，同时检查当前已保存 .docx 里的公式对象是否被 WPS 改写或丢失嵌入数据。"/>
         </group>
       </tab>
     </tabs>

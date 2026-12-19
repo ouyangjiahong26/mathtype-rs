@@ -10,7 +10,8 @@
 //!
 //! [`parse`] reads such a stream into the [`mt_core`] equation tree, [`write`] turns a tree back
 //! into a stream, and [`read_from_ole`]/[`write_into_ole`] take the stream in and out of the
-//! compound file around it. [`Report`] counts the records a parse consumed and the ones it could
+//! compound file around it. [`is_package_wrapped`] reports a compound file that keeps its
+//! equation inside a `package` stream instead of at the top level. [`Report`] counts the records a parse consumed and the ones it could
 //! not represent, and [`Parsed::header`] reports what the stream says about itself: the
 //! application that wrote it, the encodings, the font definitions and the equation preferences.
 //!
@@ -213,7 +214,7 @@ mod write;
 
 pub use mt_core::Math;
 pub use mt_core::report::Report;
-pub use ole::{create_ole, read_from_ole, write_into_ole};
+pub use ole::{create_ole, is_package_wrapped, read_from_ole, write_into_ole};
 
 use mt_core::Written;
 use std::fmt;
