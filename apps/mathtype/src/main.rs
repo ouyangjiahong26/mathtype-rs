@@ -20,6 +20,7 @@ mod define_spacing;
 mod docx;
 mod equation_source;
 mod format_equations;
+mod help;
 mod i18n;
 mod library;
 mod numbering;
@@ -1173,6 +1174,8 @@ struct App {
     new_equation_path: std::path::PathBuf,
     /// The open page of the settings dialog, when it is up.
     settings_page: Option<SettingsPage>,
+    /// The help page window and its update check.
+    help: help::Help,
     /// What the shortcuts page shows: the filter, the selected entry and a pending conflict.
     shortcut_page: shortcuts::Page,
     /// The name the Functions Recognized page will add.
@@ -1795,6 +1798,7 @@ impl App {
             settings_path,
             new_equation_path,
             settings_page: None,
+            help: help::Help::default(),
             shortcut_page: shortcuts::Page::default(),
             function_input: String::new(),
             function_message: None,
@@ -4858,6 +4862,9 @@ impl eframe::App for App {
         if self.settings_page.is_some() {
             self.show_settings_dialog(ui.ctx());
         }
+        if self.help.is_open() {
+            self.help.show(ui.ctx());
+        }
         if self.preset_load_dialog {
             self.show_preset_load_dialog(ui.ctx());
         }
@@ -5417,6 +5424,15 @@ impl eframe::App for App {
                         .clicked()
                     {
                         self.report(t!(Text::HelpPalettesBody).to_owned());
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .button(t!(Text::MenuHelpPage))
+                        .on_hover_text(t!(Text::MenuHelpPageHint))
+                        .clicked()
+                    {
+                        self.help.open();
                         ui.close();
                     }
                 });
@@ -10292,6 +10308,7 @@ mod test_support {
             settings_path: std::path::PathBuf::new(),
             new_equation_path: std::path::PathBuf::new(),
             settings_page: None,
+            help: help::Help::default(),
             shortcut_page: shortcuts::Page::default(),
             function_input: String::new(),
             function_message: None,
@@ -14117,6 +14134,22 @@ mod preference_tests {
         let output = ctx.run_ui(input(), |ui| app.show_preset_save_dialog(ui.ctx()));
         output.drop_without_applying_deltas();
         assert!(app.preset_save_dialog, "the save dialog stays open");
+    }
+
+    #[test]
+    fn the_help_page_draws_and_stays_open() {
+        let ctx = headless_context();
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let mut app = headless_app();
+        assert!(!app.help.is_open(), "the help page starts closed");
+        app.help.open();
+        let output = ctx.run_ui(input(), |ui| app.help.show(ui.ctx()));
+        assert!(!output.shapes.is_empty(), "the help page draws");
+        output.drop_without_applying_deltas();
+        assert!(app.help.is_open(), "the help page stays open");
     }
 }
 
