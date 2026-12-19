@@ -1355,7 +1355,8 @@ test('writes a chapter break through the bridge after closing the document', asy
     commandRequests(host)[0],
     /\/break\?kind=chapter&para=1&path=C%3A%5Cdocs%5Clocked\.docx&out=C%3A%5Cdocs%5Clocked\.docx/
   );
-  assert.deepStrictEqual(host.state.alerts, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /下一章复位段已插入（第 6 个）。/);
 });
 
 test('sends the section kind for the section break', async () => {
@@ -1367,6 +1368,8 @@ test('sends the section kind for the section break', async () => {
   assert.strictEqual(commandRequests(host).length, 1);
   assert.match(commandRequests(host)[0], /\/break\?kind=section&/);
   assert.strictEqual(host.state.reopened, 1);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /下一节复位段已插入（第 1 个）。/);
 });
 
 test('reopens the document and reports a server error when the break write fails', async () => {
@@ -1503,7 +1506,8 @@ test('rewrites the break before the caret through the bridge', async () => {
     commandRequests(host)[0],
     /\/modify-break\?para=1&chapter=5&path=C%3A%5Cdocs%5Clocked\.docx&out=C%3A%5Cdocs%5Clocked\.docx/
   );
-  assert.deepStrictEqual(host.state.alerts, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /断点已改为章号 5（第 2 个）/);
 });
 
 test('deletes the break before the caret through the bridge', async () => {
@@ -1519,7 +1523,8 @@ test('deletes the break before the caret through the bridge', async () => {
   assert.strictEqual(commandRequests(host).length, 1);
   assert.match(commandRequests(host)[0], /\/modify-break\?para=1&delete=1&/);
   assert.strictEqual(host.state.reopened, 1);
-  assert.deepStrictEqual(host.state.alerts, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /章节断点已删除（第 1 个）/);
 });
 
 test('accepts the Chinese word for deleting a break', async () => {
@@ -1558,6 +1563,7 @@ test('keeps the document open when the modify prompt is cancelled', async () => 
 
   assert.deepStrictEqual(host.state.requests, [], 'no bridge request was sent');
   assert.strictEqual(host.state.closed, false);
+  assert.deepStrictEqual(host.state.alerts, []);
 });
 
 test('rejects a new value that is not a positive whole number', async () => {
@@ -1893,8 +1899,9 @@ test('refuses to start an edit while an insert command is running', async () => 
   await flush();
 
   assert.ok(!urls.some((url) => url.indexOf('/activate') >= 0), 'no edit request was sent');
-  assert.strictEqual(host.state.alerts.length, 1);
+  assert.strictEqual(host.state.alerts.length, 2);
   assert.match(host.state.alerts[0], /插入公式或编号复位正在进行/);
+  assert.match(host.state.alerts[1], /下一章复位段已插入/);
 });
 
 test('keeps the copy when another document is active at the write-back', async () => {
@@ -3365,7 +3372,8 @@ test('inserts a cross-reference at the caret paragraph and reopens the document'
     { path: 'C:\\docs\\locked.docx', data: 'CROSSREF', closed: true },
   ]);
   assert.strictEqual(host.state.reopened, 1, 'the document is reopened');
-  assert.deepStrictEqual(host.state.alerts, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /交叉引用已插入（ZEqnNum100000）。/);
 });
 
 test('sends the chosen equation number to the cross-reference command', async () => {
@@ -3801,7 +3809,8 @@ test('opens a web dialog for modifying a break and applies the submitted values'
   assert.strictEqual(host.state.dialogStorage.has(shown.resultKey), false);
   assert.match(commandRequests(host)[0], /\/modify-break\?para=1&chapter=5&/);
   assert.strictEqual(host.state.reopened, 1);
-  assert.deepStrictEqual(host.state.alerts, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /断点已改为章号 5（第 2 个）/);
 });
 
 test('the modify dialog can delete a break without asking for a value', async () => {
@@ -3820,7 +3829,8 @@ test('the modify dialog can delete a break without asking for a value', async ()
 
   assert.match(commandRequests(host)[0], /\/modify-break\?para=1&delete=1&/);
   assert.strictEqual(host.state.reopened, 1);
-  assert.deepStrictEqual(host.state.alerts, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /章节断点已删除（第 1 个）/);
 });
 
 test('opens a web dialog for a cross-reference target and uses the answer', async () => {
@@ -3850,7 +3860,8 @@ test('opens a web dialog for a cross-reference target and uses the answer', asyn
   assert.strictEqual(records[0].request.fields[0].ignoreCase, true);
   assert.strictEqual(records[0].deleted, true);
   assert.match(host.state.requests[0], /\/crossref\?to=3&at=1$/);
-  assert.deepStrictEqual(host.state.alerts, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /交叉引用已插入（ZEqnNum100002）。/);
 });
 
 test('a malformed dialog answer is reported instead of sending a request', async () => {
