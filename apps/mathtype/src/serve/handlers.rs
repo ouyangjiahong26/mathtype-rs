@@ -954,12 +954,14 @@ pub(crate) fn object(request: Request) -> Reply {
     )
 }
 
-/// POST /snippet?latex=<latex>[&form=inline|display|numbered-left|numbered-right]
+/// POST /snippet?latex=<latex>[&form=inline|display|numbered-left|numbered-right][&native=1]
 ///
 /// A one-paragraph docx holding the equation as an embedded `Equation.DSMT4` object, used by a
 /// host that can import a whole document at the caret. LibreOffice's importer refuses
 /// unknown-CLSID objects through the UNO creator but places them fine through its docx importer
-/// (ADR 0005), and WPS's `Selection.InsertFile` does the same.
+/// (ADR 0005), and WPS's `Selection.InsertFile` does the same. With `native=1` the paragraph
+/// holds Office Math inline instead, for hosts that convert selected LaTeX text to a native
+/// equation without a clipboard write.
 ///
 /// `form=display` centres the paragraph. The numbered forms carry the center and side tab stops,
 /// a leading tab, the object and a field with `bookmark`, so the host can number the equation
@@ -978,6 +980,12 @@ pub(crate) fn snippet(request: Request) -> Reply {
             400,
             "?form= must be inline, display, numbered-left or numbered-right",
         );
+    }
+    let native = request
+        .param("native")
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    if native && form != "inline" {
+        return Reply::text(400, "?native=1 supports form=inline only");
     }
     let bookmark = request
         .param("bookmark")
@@ -1045,6 +1053,26 @@ pub(crate) fn snippet(request: Request) -> Reply {
             return Reply::text(500, &format!("the blank document does not open: {error}"));
         }
     };
+    if native {
+        let block = document.blocks().len().saturating_sub(1);
+        if let Err(error) =
+            document.insert_omath(mt_docx::Position::ParagraphEnd { block }, &math, false)
+        {
+            return Reply::text(500, &format!("placing the equation failed: {error}"));
+        }
+        let docx = match document.into_bytes() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return Reply::text(500, &format!("writing the snippet failed: {error}"));
+            }
+        };
+        return Reply::bytes(
+            200,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            docx,
+        )
+        .header("X-MathType-Baseline-EMU", 0);
+    }
     let preferences = crate::insert_preferences();
     let style = mt_style_preset::layout_style_from_sizes(&preferences);
     let (picture, baseline_pt) =
@@ -2666,6 +2694,27 @@ mod tests {
             [Some("Equation.DSMT4".to_owned())],
             "exactly one MathType object"
         );
+    }
+
+    #[test]
+    fn snippet_native_answers_a_docx_with_inline_omml() {
+        let reply = call("POST", "/snippet?latex=%5Cfrac%7Ba%7D%7Bb%7D&native=1", b"");
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        let document = mt_docx::Document::open(&reply.body).expect("the snippet opens as docx");
+        let xml = document.document_xml();
+        assert!(xml.contains("<m:oMath "), "{xml}");
+        assert!(!xml.contains("<m:oMathPara"), "{xml}");
+        assert!(!xml.contains("<w:object"), "{xml}");
+        assert!(!xml.contains("Equation.DSMT4"), "{xml}");
+        assert!(xml.contains("<m:f>"), "the fraction is written: {xml}");
+        assert_eq!(reply.find_header("X-MathType-Baseline-EMU"), Some("0"));
+    }
+
+    #[test]
+    fn snippet_native_rejects_a_non_inline_form() {
+        let reply = call("POST", "/snippet?latex=x&form=display&native=1", b"");
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains("form=inline"), "{}", text(&reply));
     }
 
     #[test]
