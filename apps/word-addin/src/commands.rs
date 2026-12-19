@@ -16,7 +16,9 @@ use crate::browse::is_equation_prog_id;
 use crate::clipboard;
 use crate::com::{Object, Variant};
 use crate::format_choice::{FormatChoice, FormatScope, FormatSource};
-use crate::format_selection::{SelectionKind, classify_selection, shared_part};
+use crate::format_selection::{
+    SelectionKind, WD_SELECTION_INLINE_SHAPE, classify_selection, shared_part,
+};
 use crate::i18n::{Text, t};
 use crate::word;
 
@@ -1467,6 +1469,10 @@ fn new_equation_preferences() -> Result<mt_mtef::Preferences, String> {
 }
 
 /// The range whose objects a selection-scoped run covers.
+///
+/// Word's Selection exposes no range count. A discontiguous selection reports
+/// `wdSelectionNormal` and its Range is the most recently selected subrange, so only that
+/// subrange is covered.
 fn format_selection_range(application: &Object) -> Result<Object, String> {
     let selection = word::selection(application)
         .map_err(|error| t!(Text::ReadSelectionFailed, error = error))?;
@@ -1482,12 +1488,7 @@ fn format_selection_range(application: &Object) -> Result<Object, String> {
     let end = selection
         .get_i32("End")
         .map_err(|error| t!(Text::ReadRangeFailed, error = error))?;
-    let ranges = selection
-        .get_object("Ranges")
-        .map_err(|error| t!(Text::ReadRangeFailed, error = error))?;
-    let range_count =
-        word::count(&ranges).map_err(|error| t!(Text::ReadRangeFailed, error = error))?;
-    let shapes = if kind == 3 {
+    let shapes = if kind == WD_SELECTION_INLINE_SHAPE {
         Some(
             selection
                 .get_object("InlineShapes")
@@ -1501,7 +1502,7 @@ fn format_selection_range(application: &Object) -> Result<Object, String> {
             .map_err(|error| t!(Text::ReadSelectedObjectFailed, error = error))?,
         None => 0,
     };
-    match classify_selection(story, kind, start, end, range_count, shape_count) {
+    match classify_selection(story, kind, start, end, shape_count) {
         SelectionKind::Normal => selection
             .get_object("Range")
             .map_err(|error| t!(Text::ReadRangeFailed, error = error)),

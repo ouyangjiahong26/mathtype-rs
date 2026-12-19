@@ -1,8 +1,14 @@
 //! What a format run does with a host selection.
 //!
-//! The host reports a selection as a story, a selection type, two document positions, a range
-//! count and an inline-shape count. Those numbers decide whether the selection is usable and
-//! whether two targets may share an embedding part.
+//! The host reports a selection as a story, a selection type, two document positions and an
+//! inline-shape count. Those numbers decide whether the selection is usable and whether two
+//! targets may share an embedding part.
+//!
+//! Word's Selection exposes one Range and no range collection or count. A discontiguous
+//! selection reports `wdSelectionNormal` and its Range is only the most recently selected
+//! subrange, so a selection-scoped run covers that subrange and not the earlier ones. The only
+//! Selection member for this case, `ShrinkDiscontiguousSelection`, changes the selection and is
+//! not used.
 
 /// What the host's Selection says about the range a bookmark would cover.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,34 +19,37 @@ pub enum SelectionKind {
     InlineShape,
     /// A collapsed caret.
     Empty,
-    /// A story or range shape the format command does not handle.
+    /// A story or selection type the format command does not handle.
     Unsupported,
 }
+
+/// Word's `wdSelectionInlineShape`: one inline shape is selected.
+pub const WD_SELECTION_INLINE_SHAPE: i32 = 7;
 
 /// Classify the selection from the host's own numbers.
 ///
 /// The numbers are Word's: `wdMainTextStory` is 1, and the selection types are `wdSelectionIP`
-/// 1, `wdSelectionNormal` 2 and `wdSelectionInlineShape` 3. Only the main text story and a
-/// single range are accepted. Header, footer, footnote, text box and annotation selections live
-/// in other stories, whose bookmarks would not be in `word/document.xml`; a multi-area selection
-/// would make the bookmark cover the gaps between its areas. A table column selection is refused
-/// later, when the saved bookmark carries `w:colFirst` or `w:colLast`.
+/// 1, `wdSelectionNormal` 2 and `wdSelectionInlineShape` 7. Only the main text story and the
+/// handled selection types are accepted. Header, footer, footnote, text box and annotation
+/// selections live in other stories, whose bookmarks would not be in `word/document.xml`. Word's
+/// `Selection` exposes no range count, so a discontiguous selection is indistinguishable from a
+/// normal one and covers only its last subrange through `Selection.Range`. A table column
+/// selection is refused later, when the saved bookmark carries `w:colFirst` or `w:colLast`.
 pub fn classify_selection(
     story_type: i32,
     selection_type: i32,
     start: i32,
     end: i32,
-    range_count: i32,
     inline_shape_count: i32,
 ) -> SelectionKind {
-    if story_type != 1 || range_count != 1 {
+    if story_type != 1 {
         return SelectionKind::Unsupported;
     }
     match selection_type {
         1 => SelectionKind::Empty,
         2 if start < end => SelectionKind::Normal,
         2 => SelectionKind::Empty,
-        3 if inline_shape_count == 1 => SelectionKind::InlineShape,
+        WD_SELECTION_INLINE_SHAPE if inline_shape_count == 1 => SelectionKind::InlineShape,
         _ => SelectionKind::Unsupported,
     }
 }
@@ -74,27 +83,29 @@ mod tests {
 
     #[test]
     fn only_a_single_main_story_range_is_supported() {
-        assert_eq!(classify_selection(1, 2, 5, 9, 1, 0), SelectionKind::Normal);
+        // Word reports a discontiguous selection as wdSelectionNormal too, with Range on its
+        // last subrange, and Selection exposes no count to tell the two apart.
+        assert_eq!(classify_selection(1, 2, 5, 9, 0), SelectionKind::Normal);
         assert_eq!(
-            classify_selection(1, 3, 5, 9, 1, 1),
+            classify_selection(1, 7, 5, 9, 1),
             SelectionKind::InlineShape
         );
-        assert_eq!(classify_selection(1, 1, 5, 5, 1, 0), SelectionKind::Empty);
-        assert_eq!(classify_selection(1, 2, 5, 5, 1, 0), SelectionKind::Empty);
+        assert_eq!(classify_selection(1, 1, 5, 5, 0), SelectionKind::Empty);
+        assert_eq!(classify_selection(1, 2, 5, 5, 0), SelectionKind::Empty);
         assert_eq!(
-            classify_selection(2, 2, 5, 9, 1, 0),
+            classify_selection(2, 2, 5, 9, 0),
             SelectionKind::Unsupported
         );
         assert_eq!(
-            classify_selection(1, 2, 5, 9, 2, 0),
+            classify_selection(1, 3, 5, 9, 0),
             SelectionKind::Unsupported
         );
         assert_eq!(
-            classify_selection(1, 3, 5, 9, 1, 2),
+            classify_selection(1, 7, 5, 9, 2),
             SelectionKind::Unsupported
         );
         assert_eq!(
-            classify_selection(1, 6, 5, 9, 1, 0),
+            classify_selection(1, 6, 5, 9, 0),
             SelectionKind::Unsupported
         );
     }
