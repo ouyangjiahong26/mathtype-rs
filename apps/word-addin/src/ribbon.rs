@@ -209,6 +209,39 @@ mod tests {
     }
 
     #[test]
+    fn the_equation_insert_buttons_describe_their_equation_kind() {
+        fn supertip<'a>(markup: &'a str, id: &str) -> &'a str {
+            let needle = format!("<button id=\"{id}\"");
+            let start = markup.find(&needle).expect("the button exists");
+            let tag = markup[start..]
+                .split('>')
+                .next()
+                .expect("the button tag ends");
+            attribute(tag, "supertip").expect("the button has a supertip")
+        }
+
+        for id in ["btnInsertInline", "btnInsertDisplay"] {
+            let zh = supertip(CUSTOM_UI_ZH, id);
+            assert!(zh.contains("MathType 嵌入公式对象"), "{id}: {zh}");
+            let en = supertip(CUSTOM_UI_EN, id);
+            assert!(
+                en.contains("MathType embedded equation object"),
+                "{id}: {en}"
+            );
+        }
+        for id in ["btnInsertNumberedRight", "btnInsertNumberedLeft"] {
+            let zh = supertip(CUSTOM_UI_ZH, id);
+            assert!(zh.contains("Word 原生公式"), "{id}: {zh}");
+            assert!(zh.contains("SEQ"), "{id}: {zh}");
+            assert!(!zh.contains("公式对象"), "{id}: {zh}");
+            let en = supertip(CUSTOM_UI_EN, id);
+            assert!(en.contains("Word native equation"), "{id}: {en}");
+            assert!(en.contains("SEQ"), "{id}: {en}");
+            assert!(!en.contains("equation object"), "{id}: {en}");
+        }
+    }
+
+    #[test]
     fn the_ribbon_lists_the_command_surface_in_order() {
         // ADR 0007: the surface every add-in shares.
         for (language, markup) in BOTH {
