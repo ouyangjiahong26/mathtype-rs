@@ -903,9 +903,9 @@ pub(crate) fn equation_of(request: Request) -> Reply {
 /// The WPS add-in calls this after its service health probe. It reports objects whose
 /// embedded data part or relationship is gone (a WPS re-save dropped them), objects a host
 /// wrapped in a `package` stream (WPS rewrites objects this way when it saves the document),
-/// and objects whose MTEF tree carries literal `^` or `_` characters (WPS can flatten a
-/// script template into those characters). Object indices count from one in the same order
-/// as `/equation`.
+/// and objects whose MTEF tree carries a literal `^` or `_` character in an upright face on
+/// a line that also holds math-face material (WPS can flatten a script template into those
+/// characters). Object indices count from one in the same order as `/equation`.
 pub(crate) fn document_health(request: Request) -> Reply {
     let document = match open_document(&request.body) {
         Ok(document) => document,
@@ -952,13 +952,15 @@ pub(crate) fn document_health(request: Request) -> Reply {
     )
 }
 
-/// Whether the tree has a literal `^` or `_` character node outside an all-upright text
-/// line, the shape a WPS rewrite can leave where a script template used to be.
+/// Whether the tree has a literal `^` or `_` character node in an upright face on a line
+/// that also carries non-upright material, the shape a WPS rewrite can leave where a script
+/// template used to be.
 ///
 /// MTEF has no record that separates a literal text run from characters written one by one,
 /// so an upright caret alone cannot tell a flattened script from `\text{2^10}`. A flattened
-/// script sits in a line that carries math-face characters as well, while an all-upright line
-/// such as `\text{a_b}` or a text-style underline is left alone.
+/// script keeps its caret upright on a line with math-face characters, while an all-upright
+/// line such as `\text{a_b}` or a formatted text macro such as `\textbf{a_b}` keeps the
+/// text face on the marker itself and is left alone.
 fn node_has_literal_script(node: &mt_core::Node) -> bool {
     match node {
         mt_core::Node::Row(row) => {
@@ -968,13 +970,13 @@ fn node_has_literal_script(node: &mt_core::Node) -> bool {
             });
             row.iter().any(|child| match child {
                 mt_core::Node::Char(character) if matches!(character.ch, '^' | '_') => {
-                    math_line || character.font != mt_core::Font::Upright
+                    math_line && character.font == mt_core::Font::Upright
                 }
                 other => node_has_literal_script(other),
             })
         }
         mt_core::Node::Char(character) => {
-            matches!(character.ch, '^' | '_') && character.font != mt_core::Font::Upright
+            matches!(character.ch, '^' | '_') && character.font == mt_core::Font::Upright
         }
         other => (0..other.slot_count())
             .any(|index| other.slot(index).is_some_and(node_has_literal_script)),
@@ -3079,7 +3081,15 @@ mod tests {
             "{\"equations\":1,\"missing_embeddings\":[],\"wps_wrapped\":[],\"literal_scripts\":[1],\"ok\":false}"
         );
 
-        for tex in ["E=mc^2", "\\text{a_b}", "\\text{2^10}"] {
+        for tex in [
+            "E=mc^2",
+            "\\text{a_b}",
+            "\\text{2^10}",
+            "\\textbf{a_b}",
+            "\\textit{a_b}",
+            "\\texttt{a_b}",
+            "\\textsf{a_b}",
+        ] {
             let math = mt_tex::parse(tex).expect("the equation parses");
             let stream = mt_mtef::write(&math).value;
             let bin = mt_mtef::ole::create_ole(&stream).expect("the compound file is written");
