@@ -570,6 +570,7 @@ mod tests {
 
     #[test]
     fn get_custom_ui_leaves_the_ribbon_id_with_the_host() {
+        LIVE_OBJECTS.fetch_add(1, Ordering::SeqCst);
         let addin: IRibbonExtensibility = Addin {
             connection: Mutex::new(None),
         }
