@@ -66,6 +66,9 @@ function bridgeRoutePaths() {
 
 // A host whose document records whether it was closed when the bridge request
 // was sent, so the test can tell "close before write" from "write while open".
+// Its text is one string whose paragraphs end in \r the way WPS reports them, so
+// inserting a one-paragraph snippet splits a paragraph and leaves the following
+// text in the next one exactly as the desktop host does.
 function makeHost() {
   const state = {
     closed: false,
@@ -79,7 +82,7 @@ function makeHost() {
     requests: [],
     sent: [],
     bodies: [],
-    paragraphs: [{ Range: { Start: 0 } }],
+    text: '\r',
     files: { 'C:\\docs\\locked.docx': 'ORIGINAL' },
     writes: [],
     removed: [],
@@ -91,8 +94,13 @@ function makeHost() {
     targetedFieldsUpdateFails: false,
     selectionStart: 0,
     selectionEnd: 0,
+    selectionText: 'x',
     bookmarks: new Map(),
     rangeDeletes: [],
+    markDeletes: [],
+    paragraphFormat: { Alignment: 0, LeftIndent: 0 },
+    paragraphFormatRestored: [],
+    beforeParagraphItem: null,
     writeFails: null,
     selected: 0,
   };
@@ -105,6 +113,105 @@ function makeHost() {
       },
     },
   };
+  function paragraphRanges() {
+    const ranges = [];
+    let start = 0;
+    for (let i = 0; i < state.text.length; i++) {
+      if (state.text.charAt(i) === '\r') {
+        ranges.push({ start, end: i + 1 });
+        start = i + 1;
+      }
+    }
+    if (ranges.length === 0) ranges.push({ start: 0, end: state.text.length });
+    return ranges;
+  }
+  function paragraphContaining(position) {
+    const ranges = paragraphRanges();
+    const clamped = Math.max(0, Math.min(position, Math.max(0, state.text.length - 1)));
+    for (const range of ranges) {
+      if (range.start <= clamped && clamped < range.end) return range;
+    }
+    return ranges[ranges.length - 1];
+  }
+  function editText(start, end, replacement) {
+    const from = Math.max(0, Math.min(start, state.text.length));
+    const to = Math.max(from, Math.min(end, state.text.length));
+    const delta = replacement.length - (to - from);
+    state.text = state.text.slice(0, from) + replacement + state.text.slice(to);
+    const map = (position) => {
+      if (position <= from) return position;
+      if (position >= to) return position + delta;
+      return from;
+    };
+    for (const [name, bookmark] of Array.from(state.bookmarks.entries())) {
+      if (bookmark.Start === bookmark.End) continue;
+      const mappedStart = map(bookmark.Start);
+      const mappedEnd = map(bookmark.End);
+      if (mappedEnd <= mappedStart) state.bookmarks.delete(name);
+      else {
+        bookmark.Start = mappedStart;
+        bookmark.End = mappedEnd;
+      }
+    }
+    const clamp = (position) => Math.max(0, Math.min(position, state.text.length));
+    state.selectionStart = clamp(state.selectionStart);
+    state.selectionEnd = clamp(state.selectionEnd);
+  }
+  function makeRange(start, end) {
+    const from = typeof start === 'number' ? start : 0;
+    const to = typeof end === 'number' ? end : from;
+    return {
+      Start: from,
+      End: to,
+      get Text() {
+        return state.text.slice(from, to);
+      },
+      set Text(value) {
+        editText(from, to, String(value));
+      },
+      Select() {
+        state.selectionStart = from;
+        state.selectionEnd = to;
+      },
+      Delete() {
+        if (state.text.slice(from, to).indexOf('\r') >= 0) {
+          state.markDeletes.push({ start: from, end: to });
+        }
+        editText(from, to, '');
+      },
+      InsertAfter(value) {
+        editText(to, to, String(value));
+      },
+      InsertParagraphAfter() {
+        editText(to, to, '\r');
+      },
+      get ParagraphFormat() {
+        const source = state.paragraphFormat;
+        const format = {
+          Alignment: source.Alignment,
+          LeftIndent: source.LeftIndent,
+        };
+        Object.defineProperty(format, 'Duplicate', {
+          get() {
+            return { Alignment: format.Alignment, LeftIndent: format.LeftIndent };
+          },
+        });
+        return format;
+      },
+      set ParagraphFormat(value) {
+        state.paragraphFormatRestored.push({ start: from, end: to, format: value });
+        if (value) {
+          state.paragraphFormat = {
+            Alignment: value.Alignment,
+            LeftIndent: value.LeftIndent,
+          };
+        }
+      },
+    };
+  }
+  function makeParagraph(entry) {
+    return { Range: makeRange(entry.start, entry.end) };
+  }
   const doc = {
     FullName: 'C:\\docs\\locked.docx',
     Name: 'locked.docx',
@@ -112,10 +219,13 @@ function makeHost() {
     Saved: true,
     Paragraphs: {
       get Count() {
-        return state.paragraphs.length;
+        return paragraphRanges().length;
       },
       Item(index) {
-        return state.paragraphs[index - 1];
+        if (typeof state.beforeParagraphItem === 'function') state.beforeParagraphItem(index);
+        const entry = paragraphRanges()[index - 1];
+        if (!entry) throw new Error('no such paragraph');
+        return makeParagraph(entry);
       },
     },
     InlineShapes: {
@@ -131,14 +241,7 @@ function makeHost() {
       },
     },
     Range(start, end) {
-      return {
-        Start: start,
-        End: end,
-        Select() {
-          state.selectionStart = start;
-          state.selectionEnd = start;
-        },
-      };
+      return makeRange(start, end);
     },
     Bookmarks: {
       Add(name, range) {
@@ -165,6 +268,7 @@ function makeHost() {
             Delete() {
               state.rangeDeletes.push({ start: bookmark.Start, end: bookmark.End });
               state.bookmarks.delete(name);
+              editText(bookmark.Start, bookmark.End, '');
               state.selectionStart = bookmark.Start;
               state.selectionEnd = bookmark.Start;
             },
@@ -179,7 +283,6 @@ function makeHost() {
       state.closed = true;
     },
   };
-  const lastParagraph = () => state.paragraphs[state.paragraphs.length - 1];
   const app = {
     DisplayAlerts: 1,
     ActiveDocument: doc,
@@ -211,7 +314,15 @@ function makeHost() {
       },
     },
     Selection: {
-      Text: 'x',
+      get Text() {
+        if (state.selectionEnd > state.selectionStart) {
+          return state.text.slice(state.selectionStart, state.selectionEnd);
+        }
+        return state.selectionText;
+      },
+      set Text(value) {
+        state.selectionText = String(value);
+      },
       Range: { Text: 'x' },
       get Start() {
         return state.selectionStart;
@@ -221,7 +332,7 @@ function makeHost() {
       },
       Paragraphs: {
         Item() {
-          return lastParagraph();
+          return makeParagraph(paragraphContaining(state.selectionStart));
         },
       },
       InlineShapes: {
@@ -234,10 +345,14 @@ function makeHost() {
         if (state.insertFails) throw new Error('import refused');
         const data = state.files[path];
         const start = state.selectionStart;
-        const end = start + String(data || '').length;
-        state.selectionStart = end;
-        state.selectionEnd = end;
-        state.inserted.push({ path, data, closed: state.closed, start, end });
+        const end = state.selectionEnd;
+        // A one-paragraph snippet arrives as its equation object followed by the
+        // snippet's paragraph mark, so the rest of the paragraph moves after it.
+        editText(start, end, '\u0001\r');
+        const after = start + 2;
+        state.selectionStart = after;
+        state.selectionEnd = after;
+        state.inserted.push({ path, data, closed: state.closed, start, end: after });
       },
     },
     Documents: {
@@ -418,6 +533,58 @@ function insertResponder(host, options) {
       if (settings.snippetStatus) return { status: settings.snippetStatus, body: 'refused' };
       return { status: 200, body: settings.snippet || 'SNIPPET' };
     }
+    return { status: 200, body: '{"ok":true}' };
+  };
+}
+
+const OBJECT = String.fromCharCode(1);
+
+// The paragraph texts as WPS reports them: one entry per paragraph mark, with
+// an inserted equation standing in as its object character.
+function paragraphTexts(host) {
+  const parts = host.state.text.split('\r');
+  parts.pop();
+  return parts;
+}
+
+function placeCaret(host, before, after) {
+  host.state.text = before + after + '\r';
+  host.state.selectionStart = before.length;
+  host.state.selectionEnd = before.length;
+  host.state.selectionText = '';
+}
+
+function selectPlainLatex(host, before, latex, after) {
+  host.state.text = before + latex + after + '\r';
+  host.state.selectionStart = before.length;
+  host.state.selectionEnd = before.length + latex.length;
+  host.app.Selection.InlineShapes = {
+    Count: 0,
+    Item() {
+      return null;
+    },
+  };
+}
+
+function selectEquationObject(host) {
+  host.state.text = 'A' + OBJECT + 'B\r';
+  host.state.selectionStart = 1;
+  host.state.selectionEnd = 2;
+  host.state.selectionText = '';
+}
+
+function liveSaveResponder(host, savedText) {
+  return (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) return { defer: true };
+    if (url.indexOf('/session/document') >= 0) return { status: 200, body: savedText };
+    if (url.indexOf('/session?') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({ revision: 1, active: true, cancelled: false }),
+      };
+    }
+    if (url.indexOf('/snippet') >= 0) return { status: 200, body: 'SNIPPET' };
     return { status: 200, body: '{"ok":true}' };
   };
 }
@@ -603,6 +770,491 @@ test('a field update refusal still leaves the imported equation', async () => {
   assert.strictEqual(host.state.inserted.length, 1);
   assert.deepStrictEqual(host.state.alerts, []);
   assert.strictEqual(host.state.closed, false);
+});
+
+test('seeds every insert form with the selected LaTeX text', async () => {
+  for (const form of ['inline', 'display', 'numbered-right', 'numbered-left']) {
+    const host = makeHost();
+    selectPlainLatex(host, 'A', '\\sqrt{x}', 'B');
+    const context = load(host, insertResponder(host, { latex: '\\sqrt{x}' }));
+    context.insertEquationObject(form);
+    await flush();
+
+    const compose = host.state.requests.find((url) => url.indexOf('/compose') >= 0);
+    assert.ok(compose, form + ' opens the editor');
+    assert.ok(
+      compose.indexOf('seed=' + encodeURIComponent('\\sqrt{x}')) >= 0,
+      form + ' passes the selected LaTeX as the seed'
+    );
+    if (form === 'inline') {
+      assert.deepStrictEqual(
+        paragraphTexts(host),
+        ['A' + OBJECT + 'B'],
+        'inline replaces the selection inside its paragraph'
+      );
+    } else {
+      assert.deepStrictEqual(
+        paragraphTexts(host),
+        ['A\\sqrt{x}B', OBJECT],
+        form + ' keeps the original paragraph and adds the equation after it'
+      );
+    }
+  }
+});
+
+test('omits a selection too long to carry in the compose request line', async () => {
+  const host = makeHost();
+  const long = 'a'.repeat(9000);
+  selectPlainLatex(host, 'A', long, 'B');
+  const context = load(host, insertResponder(host, { latex: 'x+1' }));
+  context.insertEquationObject('display');
+  await flush();
+
+  const compose = host.state.requests.find((url) => url.indexOf('/compose') >= 0);
+  assert.ok(compose, 'the editor still opens');
+  assert.ok(compose.indexOf('seed=') < 0, 'the oversized seed is left out');
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('an inline insert replaces a selected equation object without seeding from it', async () => {
+  const host = makeHost();
+  selectEquationObject(host);
+  const context = load(host, insertResponder(host, { latex: 'x+1' }));
+  context.insertEquationObject('inline');
+  await flush();
+
+  const compose = host.state.requests.find((url) => url.indexOf('/compose') >= 0);
+  assert.ok(compose, 'the editor opens');
+  assert.ok(compose.indexOf('seed=') < 0, 'the selected object is not a seed');
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.app.ActiveDocument.Paragraphs.Count, 1);
+  assert.strictEqual(host.state.bookmarks.size, 0, 'the committed insert removes its anchor');
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('a cancelled inline session keeps a selected equation object', async () => {
+  const host = makeHost();
+  selectEquationObject(host);
+  const context = load(host, liveSaveResponder(host, 'x+1'));
+  context.insertEquationObject('inline');
+  await sleep(320);
+  context.__release('/compose', {
+    status: 200,
+    body: '{"latex":"","cancelled":true,"revision":1}',
+  });
+  await sleep(140);
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.state.bookmarks.size, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('an empty result after a live save keeps a selected equation object', async () => {
+  const host = makeHost();
+  selectEquationObject(host);
+  const context = load(host, liveSaveResponder(host, 'x+1'));
+  context.insertEquationObject('inline');
+  await sleep(320);
+  context.__release('/compose', { status: 400, body: '编辑器没有产出公式' });
+  await sleep(140);
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.state.bookmarks.size, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('a blank live save keeps a selected equation object until a later save', async () => {
+  const host = makeHost();
+  selectEquationObject(host);
+  let revision = 0;
+  let active = true;
+  let text = '';
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) return { defer: true };
+    if (url.indexOf('/session/document') >= 0) return { status: 200, body: text };
+    if (url.indexOf('/session?') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({ revision, active, cancelled: false }),
+      };
+    }
+    if (url.indexOf('/snippet') >= 0) return { status: 200, body: 'SNIPPET' };
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  revision = 1;
+  text = 'x+1';
+  await sleep(320);
+  revision = 2;
+  text = '';
+  await sleep(320);
+  assert.deepStrictEqual(
+    paragraphTexts(host),
+    ['A' + OBJECT + 'B'],
+    'the blank save restored the original object'
+  );
+  assert.strictEqual(host.state.bookmarks.size, 0);
+  revision = 3;
+  text = 'x+2';
+  await sleep(320);
+  active = false;
+  context.__release('/compose', { status: 200, body: '{"latex":"x+2","revision":3}' });
+  await sleep(140);
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.state.inserted.length, 2, 'the later save replaced the object again');
+  assert.strictEqual(host.state.bookmarks.size, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('an import failure keeps a selected equation object in place', async () => {
+  const host = makeHost();
+  selectEquationObject(host);
+  host.state.insertFails = true;
+  const context = load(host, insertResponder(host, { latex: '\\sqrt{x}' }));
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.state.bookmarks.size, 0);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /无法插入公式/);
+});
+
+test('a final import failure after a live save replaces the selected equation object', async () => {
+  const host = makeHost();
+  selectEquationObject(host);
+  let revision = 0;
+  let active = true;
+  let text = '';
+  let snippetFails = false;
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) return { defer: true };
+    if (url.indexOf('/session/document') >= 0) return { status: 200, body: text };
+    if (url.indexOf('/session?') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({ revision, active, cancelled: false }),
+      };
+    }
+    if (url.indexOf('/snippet') >= 0) {
+      if (snippetFails) return { status: 500, body: 'refused' };
+      return { status: 200, body: 'SNIPPET' };
+    }
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  revision = 1;
+  text = 'x+1';
+  await sleep(320);
+  assert.deepStrictEqual(
+    paragraphTexts(host),
+    ['A' + OBJECT + OBJECT + 'B'],
+    'the live save keeps the selected object while the editor is open'
+  );
+  snippetFails = true;
+  active = false;
+  context.__release('/compose', { status: 200, body: '{"latex":"x+2","revision":2}' });
+  await sleep(160);
+
+  assert.deepStrictEqual(
+    paragraphTexts(host),
+    ['A' + OBJECT + 'B'],
+    'the live-saved equation stays and the selected object is removed'
+  );
+  assert.strictEqual(host.state.bookmarks.size, 0, 'the anchor bookmark is gone');
+  assert.strictEqual(host.state.inserted.length, 1, 'only the live save imported');
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /公式未插入/);
+});
+
+test('restores the inline paragraph format after the host replaces the paragraph', async () => {
+  const host = makeHost();
+  host.state.paragraphFormat = { Alignment: 2, LeftIndent: 72 };
+  selectPlainLatex(host, 'A', '\\sqrt{x}', 'B');
+  const context = load(host, insertResponder(host, { latex: 'x+1' }));
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.state.paragraphFormatRestored.length, 1);
+  const restored = host.state.paragraphFormatRestored[0];
+  assert.strictEqual(restored.format.Alignment, 2);
+  assert.strictEqual(restored.format.LeftIndent, 72);
+});
+
+test('keeps an inline insert inside its paragraph at the middle and the end', async () => {
+  const middle = makeHost();
+  placeCaret(middle, 'AA', 'BB');
+  const middleContext = load(middle, insertResponder(middle, { latex: 'x+1' }));
+  middleContext.insertEquationObject('inline');
+  await flush();
+  assert.deepStrictEqual(paragraphTexts(middle), ['AA' + OBJECT + 'BB']);
+  assert.strictEqual(middle.app.ActiveDocument.Paragraphs.Count, 1, 'the paragraph is not split');
+
+  const end = makeHost();
+  placeCaret(end, 'CCCC', '');
+  const endContext = load(end, insertResponder(end, { latex: 'x+1' }));
+  endContext.insertEquationObject('inline');
+  await flush();
+  assert.deepStrictEqual(paragraphTexts(end), ['CCCC' + OBJECT]);
+  assert.strictEqual(end.app.ActiveDocument.Paragraphs.Count, 1, 'no empty paragraph follows');
+});
+
+test('places display and numbered equations in their own paragraph after the caret paragraph', async () => {
+  for (const form of ['display', 'numbered-right', 'numbered-left']) {
+    const host = makeHost();
+    host.state.text = 'first\rsecond\rthird\r';
+    host.state.selectionStart = 8;
+    host.state.selectionEnd = 8;
+    host.state.selectionText = '';
+    const context = load(host, insertResponder(host, { latex: 'x+1' }));
+    context.insertEquationObject(form);
+    await flush();
+
+    assert.deepStrictEqual(
+      paragraphTexts(host),
+      ['first', 'second', OBJECT, 'third'],
+      form + ' leaves the original paragraphs untouched'
+    );
+    assert.strictEqual(host.app.ActiveDocument.Paragraphs.Count, 4, form + ' adds one paragraph');
+    const snippet = host.state.requests.find((url) => url.indexOf('/snippet') >= 0);
+    assert.match(snippet, new RegExp('form=' + form));
+    assert.match(snippet, /&para=2/);
+    if (form === 'display') {
+      assert.strictEqual(host.state.targetedFieldUpdates, 0, 'display has no numbering field');
+    } else {
+      assert.match(snippet, /&bookmark=ZEqnNum\d{6}&/);
+      assert.strictEqual(host.state.targetedFieldUpdates, 1, 'the numbered bookmark is updated');
+    }
+  }
+});
+
+test('cancelling a live session restores the selected LaTeX and original paragraphs', async () => {
+  for (const form of ['inline', 'display']) {
+    const host = makeHost();
+    selectPlainLatex(host, 'A', '\\sqrt{x}', 'B');
+    const context = load(host, liveSaveResponder(host, 'x+1'));
+    context.insertEquationObject(form);
+    await sleep(320);
+    const during = form === 'inline' ? ['A' + OBJECT + 'B'] : ['A\\sqrt{x}B', OBJECT];
+    assert.deepStrictEqual(paragraphTexts(host), during, form + ' inserted during the session');
+    context.__release('/compose', {
+      status: 200,
+      body: '{"latex":"","cancelled":true,"revision":1}',
+    });
+    await sleep(140);
+    assert.deepStrictEqual(paragraphTexts(host), ['A\\sqrt{x}B'], form + ' restored the selection');
+    assert.strictEqual(host.app.ActiveDocument.Paragraphs.Count, 1);
+    assert.strictEqual(host.state.bookmarks.size, 0);
+  }
+});
+
+test('editor saves replace a display equation in the same paragraph', async () => {
+  const host = makeHost();
+  host.state.text = 'AB\r';
+  host.state.selectionStart = 1;
+  host.state.selectionEnd = 1;
+  let revision = 0;
+  let active = true;
+  let text = '';
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) return { defer: true };
+    if (url.indexOf('/session/document') >= 0) return { status: 200, body: text };
+    if (url.indexOf('/session?') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({ revision, active, cancelled: false }),
+      };
+    }
+    if (url.indexOf('/snippet') >= 0) return { status: 200, body: 'SNIPPET' };
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('display');
+  revision = 1;
+  text = 'x+1';
+  await sleep(320);
+  assert.deepStrictEqual(paragraphTexts(host), ['AB', OBJECT]);
+  assert.strictEqual(host.state.bookmarks.size, 1, 'the display equation has a live anchor');
+  revision = 2;
+  text = 'x+2';
+  await sleep(320);
+  assert.deepStrictEqual(paragraphTexts(host), ['AB', OBJECT], 'still one equation paragraph');
+  assert.strictEqual(host.state.inserted.length, 2, 'the second save replaced the first');
+  assert.strictEqual(host.state.rangeDeletes.length, 1, 'the old anchor was deleted first');
+  active = false;
+  context.__release('/compose', { status: 200, body: '{"latex":"x+2","revision":2}' });
+  await sleep(140);
+  assert.strictEqual(host.state.inserted.length, 2, 'closing did not insert a third copy');
+  assert.deepStrictEqual(paragraphTexts(host), ['AB', OBJECT]);
+  assert.strictEqual(host.state.bookmarks.size, 0, 'the live anchor is gone');
+});
+
+test('an empty final result leaves the selected LaTeX and paragraphs unchanged', async () => {
+  const host = makeHost();
+  selectPlainLatex(host, 'A', '\\sqrt{x}', 'B');
+  const context = load(host, insertResponder(host, { latex: '' }));
+  context.insertEquationObject('display');
+  await flush();
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A\\sqrt{x}B']);
+  assert.ok(!host.state.requests.some((url) => url.indexOf('/snippet') >= 0));
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('a bridge empty-result rejection after a live save restores the document', async () => {
+  for (const message of ['编辑器没有产出公式', 'The editor produced no equation']) {
+    const host = makeHost();
+    selectPlainLatex(host, 'A', '\\sqrt{x}', 'B');
+    const context = load(host, liveSaveResponder(host, 'x+1'));
+    context.insertEquationObject('display');
+    await sleep(320);
+    assert.deepStrictEqual(paragraphTexts(host), ['A\\sqrt{x}B', OBJECT]);
+    context.__release('/compose', { status: 400, body: message });
+    await sleep(140);
+    assert.deepStrictEqual(paragraphTexts(host), ['A\\sqrt{x}B'], message + ' restores the original');
+    assert.strictEqual(host.app.ActiveDocument.Paragraphs.Count, 1);
+    assert.deepStrictEqual(host.state.alerts, [], 'an empty editor is not reported as a failure');
+    assert.strictEqual(host.state.bookmarks.size, 0);
+  }
+});
+
+test('an empty-result rejection waits for an import that is still in flight', async () => {
+  const host = makeHost();
+  selectPlainLatex(host, 'A', '\\sqrt{x}', 'B');
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) return { defer: true };
+    if (url.indexOf('/session/document') >= 0) return { status: 200, body: 'x+1' };
+    if (url.indexOf('/session?') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({ revision: 1, active: true, cancelled: false }),
+      };
+    }
+    if (url.indexOf('/snippet') >= 0) return { defer: true };
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('display');
+  await sleep(320);
+  assert.ok(
+    host.state.requests.some((url) => url.indexOf('/snippet') >= 0),
+    'the live save is importing its snippet'
+  );
+  context.__release('/compose', { status: 400, body: '编辑器没有产出公式' });
+  await sleep(80);
+  context.__release('/snippet', { status: 200, body: 'SNIPPET' });
+  await sleep(180);
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A\\sqrt{x}B']);
+  assert.strictEqual(host.state.inserted.length, 0, 'the aborted import writes nothing');
+  assert.deepStrictEqual(host.state.alerts, []);
+  assert.strictEqual(host.state.bookmarks.size, 0);
+});
+
+test('cancelling a display session between two paragraphs merges the empty paragraph back', async () => {
+  const host = makeHost();
+  host.state.text = 'first\rsecond\rthird\r';
+  host.state.selectionStart = 8;
+  host.state.selectionEnd = 8;
+  host.state.selectionText = '';
+  const context = load(host, liveSaveResponder(host, 'x+1'));
+  context.insertEquationObject('display');
+  await sleep(320);
+  assert.deepStrictEqual(paragraphTexts(host), ['first', 'second', OBJECT, 'third']);
+  context.__release('/compose', {
+    status: 200,
+    body: '{"latex":"","cancelled":true,"revision":1}',
+  });
+  await sleep(140);
+
+  assert.deepStrictEqual(paragraphTexts(host), ['first', 'second', 'third']);
+  assert.strictEqual(host.app.ActiveDocument.Paragraphs.Count, 3);
+  const removed = host.state.markDeletes[host.state.markDeletes.length - 1];
+  assert.deepStrictEqual(
+    removed,
+    { start: 'first\rsecond'.length, end: 'first\rsecond'.length + 1 },
+    'the empty paragraph merges into the paragraph before it'
+  );
+});
+
+test('rolls back a created display paragraph when reading it fails', async () => {
+  const host = makeHost();
+  host.state.text = 'first\rsecond\rthird\r';
+  host.state.selectionStart = 8;
+  host.state.selectionEnd = 8;
+  host.state.selectionText = '';
+  const original = host.state.text;
+  let threw = false;
+  host.state.beforeParagraphItem = () => {
+    if (!threw && host.state.text !== original) {
+      threw = true;
+      throw new Error('paragraph read refused');
+    }
+  };
+  const context = load(host, insertResponder(host, { latex: 'x+1' }));
+  context.insertEquationObject('display');
+  await flush();
+
+  assert.strictEqual(threw, true, 'the paragraph read failed after creating it');
+  assert.deepStrictEqual(paragraphTexts(host), ['first', 'second', 'third']);
+  assert.strictEqual(host.state.alerts.length, 1);
+});
+
+test('a blank live save removes the equation and a later save inserts it again', async () => {
+  const host = makeHost();
+  selectPlainLatex(host, 'A', '\\sqrt{x}', 'B');
+  let revision = 0;
+  let active = true;
+  let text = '';
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) return { defer: true };
+    if (url.indexOf('/session/document') >= 0) return { status: 200, body: text };
+    if (url.indexOf('/session?') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({ revision, active, cancelled: false }),
+      };
+    }
+    if (url.indexOf('/snippet') >= 0) return { status: 200, body: 'SNIPPET' };
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('display');
+  revision = 1;
+  text = 'x+1';
+  await sleep(320);
+  assert.deepStrictEqual(paragraphTexts(host), ['A\\sqrt{x}B', OBJECT]);
+  revision = 2;
+  text = '';
+  await sleep(320);
+  assert.deepStrictEqual(paragraphTexts(host), ['A\\sqrt{x}B'], 'the blank save restored the original');
+  assert.strictEqual(host.state.bookmarks.size, 0);
+  revision = 3;
+  text = 'x+2';
+  await sleep(320);
+  assert.deepStrictEqual(paragraphTexts(host), ['A\\sqrt{x}B', OBJECT], 'a later save inserts again');
+  active = false;
+  context.__release('/compose', { status: 200, body: '{"latex":"x+2","revision":3}' });
+  await sleep(140);
+  assert.deepStrictEqual(paragraphTexts(host), ['A\\sqrt{x}B', OBJECT]);
+});
+
+test('an import failure after a seeded insert restores the selected LaTeX', async () => {
+  const host = makeHost();
+  selectPlainLatex(host, 'A', '\\sqrt{x}', 'B');
+  host.state.insertFails = true;
+  const context = load(host, insertResponder(host, { latex: '\\sqrt{x}' }));
+  context.insertEquationObject('display');
+  await flush();
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A\\sqrt{x}B']);
+  assert.strictEqual(host.app.ActiveDocument.Paragraphs.Count, 1);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /无法插入公式/);
 });
 
 function sleep(ms) {
