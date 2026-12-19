@@ -18,8 +18,9 @@
 
     Each add-in directory contains ribbon.xml (the ribbon.<language>.xml resource
     picked at install time, copied under the fixed name WPS loads), main.js,
-    images/ and js/main.js, plus an index.html that loads js/main.js (WPS
-    generates the same index.html when it loads an add-in that has none). The
+    dialog.html, images/ and js/main.js, plus an index.html that loads js/main.js
+    (WPS generates the same index.html when it loads an add-in that has none).
+    dialog.html is the form the ribbon commands show in a modal web dialog. The
     images/ directory holds the ribbon button icons that ribbon.xml asks for
     through getImage.
 
@@ -164,7 +165,7 @@ foreach ($dirName in @($RealName, $LinkName)) {
     # WPS only loads the ribbon under the fixed name ribbon.xml, so the language
     # resource chosen above is copied under that name.
     Copy-Item -LiteralPath $RibbonSource -Destination (Join-Path $dir 'ribbon.xml') -Force
-    foreach ($f in @('main.js')) {
+    foreach ($f in @('main.js', 'dialog.html')) {
         $src = Join-Path $SourceDir $f
         if (-not (Test-Path -LiteralPath $src)) { throw "missing add-in file: $src" }
         Copy-Item -LiteralPath $src -Destination (Join-Path $dir $f) -Force

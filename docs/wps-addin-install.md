@@ -32,7 +32,7 @@ powershell -ExecutionPolicy Bypass -File apps\wps-addin\install.ps1
 
 脚本写入 `%APPDATA%\kingsoft\wps\jsaddons` 下的加载项文件与清单，以及当前用户的一条登录自启动项：
 
-- `MathTypeRs_<版本>\`：加载项目录，含 `ribbon.xml`、`main.js`、`images\`、`js\main.js`、`index.html`。`<版本>` 是工作区版本，即仓库根 `Cargo.toml` 中 `[workspace.package] version` 的值。
+- `MathTypeRs_<版本>\`：加载项目录，含 `ribbon.xml`、`main.js`、`dialog.html`、`images\`、`js\main.js`、`index.html`。`<版本>` 是工作区版本，即仓库根 `Cargo.toml` 中 `[workspace.package] version` 的值。
 - `MathTypeRs_\`：WPS 按加载项名解析的目录，内容与上一项相同。
 - `jsplugins.xml`：本地部署清单，脚本为 `MathTypeRs` 增加一条 `jsplugin` 条目，原有的其它加载项条目保留。
 - `publish.xml`：较新 WPS 版本读取的清单，条目与 `jsplugins.xml` 用同一种 `jsplugin` 元素，`enable` 为 `enable_dev`，`version` 与 `jsplugins.xml` 相同。
@@ -87,7 +87,7 @@ Windows 安装包的卸载程序会先停桥再删除自启动项。`apps\wps-ad
 5. 点“服务”组里的“检查转换服务”。弹窗第一行显示 `转换服务正常（http://127.0.0.1:<实际端口>）：ok`，第二行给出加载项版本时，加载项、桥都正常。端口来自 `%APPDATA%\mathtype-rs\bridge.json`，每次启动可能不同。版本由安装脚本写进加载项目录，与清单里的 `version` 一致。
 6. 注销并重新登录，不运行任何命令，第 5 步的检查仍然报告正常，说明自启动项生效。
 
-仓库自带 `apps\wps-addin\verify.ps1`，自动完成安装、文件与图标检查、自启动项检查、启动 WPS 等待健康探针、卸载。它需要 `-BridgeLog <路径>` 或环境变量 `MATHTYPE_BRIDGE_LOG` 指向转换服务的日志，不传 `-Version` 时按安装脚本的同一规则取工作区版本。检查内容包括两个安装目录中的 `images\`、每个按钮引用的图标文件、五个分组的名称与每组按钮数量、两个清单的 `version` 是否等于工作区版本、安装后的 `main.js` 是否写入该版本、Windows 启动说明与发现文件目录、安装后写入且卸载后删除的自启动项，以及加载项是否真的执行了健康探针。输出 `PASS` 即全部通过。运行前先构建 `mathtype-rs`。脚本不启动桥：先按“停止转换桥”一节停掉登录自启动的桥，再带日志启动一个，把路径传给脚本。
+仓库自带 `apps\wps-addin\verify.ps1`，自动完成安装、文件与图标检查、自启动项检查、启动 WPS 等待健康探针、卸载。它需要 `-BridgeLog <路径>` 或环境变量 `MATHTYPE_BRIDGE_LOG` 指向转换服务的日志，不传 `-Version` 时按安装脚本的同一规则取工作区版本。检查内容包括两个安装目录中的 `dialog.html`、`images\`、每个按钮引用的图标文件、五个分组的名称与每组按钮数量、两个清单的 `version` 是否等于工作区版本、安装后的 `main.js` 是否写入该版本、Windows 启动说明与发现文件目录、安装后写入且卸载后删除的自启动项，以及加载项是否真的执行了健康探针。输出 `PASS` 即全部通过。运行前先构建 `mathtype-rs`。脚本不启动桥：先按“停止转换桥”一节停掉登录自启动的桥，再带日志启动一个，把路径传给脚本。
 
   ```powershell
   mathtype-rs --serve 0 2>&1 | Tee-Object -FilePath bridge.log

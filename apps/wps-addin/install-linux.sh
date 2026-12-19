@@ -94,7 +94,7 @@ fi
                        echo "build it first with: cargo build -p mathtype-rs --release" >&2; exit 1; }
 BINARY=$(cd -- "$(dirname -- "$BINARY")" && pwd)/$(basename -- "$BINARY")
 
-for f in "ribbon.$ADDIN_LANGUAGE.xml" main.js; do
+for f in "ribbon.$ADDIN_LANGUAGE.xml" main.js dialog.html; do
   [ -f "$SCRIPT_DIR/$f" ] || { echo "missing add-in file: $SCRIPT_DIR/$f" >&2; exit 1; }
 done
 [ -d "$SCRIPT_DIR/images" ] || { echo "missing add-in directory: $SCRIPT_DIR/images" >&2; exit 1; }
@@ -181,6 +181,7 @@ for dir_name in "$REAL_NAME" "$LINK_NAME"; do
   cp "$SCRIPT_DIR/ribbon.$ADDIN_LANGUAGE.xml" "$dir/ribbon.xml"
   cp "$SCRIPT_DIR/main.js" "$dir/"
   cp "$SCRIPT_DIR/main.js" "$dir/js/main.js"
+  cp "$SCRIPT_DIR/dialog.html" "$dir/"
   cp -r "$SCRIPT_DIR/images" "$dir/images"
   write_index_html "$dir/index.html"
   stamp_version "$dir/main.js" "$VERSION"

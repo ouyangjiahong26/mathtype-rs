@@ -278,7 +278,10 @@ function load(host, respond, sourceOverride) {
     xhr.onreadystatechange();
   }
   const context = {
-    window: { Application: host.app },
+    window: {
+      Application: host.app,
+      location: { href: 'http://127.0.0.1:3890/MathTypeRs_1.4.1/index.html' },
+    },
     wps: host.wps,
     Application: host.app,
     // The source copy reads the host's UI language; zh keeps the Chinese texts the
@@ -329,6 +332,77 @@ function load(host, respond, sourceOverride) {
     }
   };
   return context;
+}
+
+// Adds the WPS web dialog host surface to a stub: PluginStorage plus
+// CreateWebDialog. onShow runs once the command makes the dialog visible, the
+// way the dialog page would answer the request. Each record lets a test answer
+// or close the dialog later.
+function withWebDialog(host, options) {
+  const settings = options || {};
+  const items = new Map();
+  const records = [];
+  host.wps.PluginStorage = {
+    getItem(key) {
+      return items.has(key) ? items.get(key) : null;
+    },
+    setItem(key, value) {
+      items.set(key, String(value));
+    },
+    removeItem(key) {
+      items.delete(key);
+    },
+  };
+  host.wps.CreateWebDialog = function (url, title, width, height) {
+    const match = /[?&]key=([^&]+)/.exec(url);
+    const token = match ? decodeURIComponent(match[1]) : '';
+    const record = {
+      url,
+      title,
+      width,
+      height,
+      visible: false,
+      deleted: false,
+      request: null,
+      requestKey: 'mathTypeRsDialogRequest.' + token,
+      resultKey: 'mathTypeRsDialogResult.' + token,
+      answer(values) {
+        items.set(this.resultKey, JSON.stringify({ values }));
+        this.visible = false;
+      },
+      cancel() {
+        items.set(this.resultKey, JSON.stringify({ cancelled: true }));
+        this.visible = false;
+      },
+      close() {
+        this.visible = false;
+      },
+    };
+    const dialog = {
+      IsModal: false,
+      Delete: () => {
+        record.deleted = true;
+      },
+    };
+    Object.defineProperty(dialog, 'Visible', {
+      get() {
+        return record.visible;
+      },
+      set(value) {
+        record.visible = value;
+        if (value) {
+          record.request = JSON.parse(items.get(record.requestKey) || 'null');
+          if (settings.onShow) settings.onShow(record);
+        }
+      },
+    });
+    record.dialog = dialog;
+    records.push(record);
+    return dialog;
+  };
+  host.state.dialogs = records;
+  host.state.dialogStorage = items;
+  return records;
 }
 
 function insertResponder(host, options) {
@@ -2560,6 +2634,594 @@ test('reopens and reports a failed cross-reference write-back', async () => {
   assert.strictEqual(host.state.reopened, 1);
   assert.strictEqual(host.state.alerts.length, 1);
   assert.match(host.state.alerts[0], /写回文档失败/);
+});
+
+// --- web input dialogs (issue #252) ---
+//
+// WPS Linux 12.1.2 has no window.prompt. The five commands collect their input
+// through a WPS web dialog page that shares PluginStorage with the add-in.
+
+const dialogModifyRequest = () => ({
+  title: '修改章节断点',
+  okLabel: '确定',
+  cancelLabel: '取消',
+  fields: [
+    {
+      name: 'operation',
+      label: '修改什么',
+      type: 'select',
+      value: 'chapter',
+      options: [
+        { value: 'chapter', label: 'chapter（章号）' },
+        { value: 'section', label: 'section（节号）' },
+        { value: 'delete', label: 'delete（删除断点）' },
+      ],
+    },
+    {
+      name: 'value',
+      label: '新的章号或节号（1 起的整数）',
+      type: 'text',
+      value: '1',
+      pattern: '^[1-9]\\d*$',
+      patternMessage: '新值必须是 1 起的整数。',
+      showWhen: { field: 'operation', values: ['chapter', 'section'] },
+    },
+  ],
+});
+
+// A minimal DOM stub runs the inline script of dialog.html so the form layout,
+// validation and PluginStorage answer stay covered without a browser.
+function loadDialogPage(request) {
+  const html = fs.readFileSync(path.join(__dirname, 'dialog.html'), 'utf8');
+  const match = /<script>([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(match, 'dialog.html carries an inline script');
+  const elements = {};
+  function makeElement(tag) {
+    return {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      style: {},
+      className: '',
+      textContent: '',
+      value: '',
+      disabled: false,
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      focus() {},
+    };
+  }
+  for (const id of ['title', 'form', 'fields', 'error', 'ok', 'cancel']) {
+    elements[id] = makeElement(id === 'form' ? 'form' : 'div');
+  }
+  const document = {
+    createElement: makeElement,
+    getElementById(id) {
+      return elements[id];
+    },
+    onkeydown: null,
+  };
+  const items = new Map();
+  const storage = {
+    getItem(key) {
+      return items.has(key) ? items.get(key) : null;
+    },
+    setItem(key, value) {
+      items.set(key, String(value));
+    },
+    removeItem(key) {
+      items.delete(key);
+    },
+  };
+  const win = {
+    location: { search: '?key=token1' },
+    closed: 0,
+    close() {
+      this.closed += 1;
+    },
+    wps: { PluginStorage: storage },
+  };
+  if (request !== undefined) {
+    items.set('mathTypeRsDialogRequest.token1', JSON.stringify(request));
+  }
+  vm.runInNewContext(match[1], {
+    window: win,
+    document,
+    wps: win.wps,
+    JSON,
+    RegExp,
+    String,
+    decodeURIComponent,
+  });
+  return {
+    win,
+    document,
+    items,
+    rows: elements.fields.children,
+    error: elements.error,
+    form: elements.form,
+    ok: elements.ok,
+    cancel: elements.cancel,
+    resultKey: 'mathTypeRsDialogResult.token1',
+  };
+}
+
+test('the dialog page validates the form, hides conditional fields and returns the values', () => {
+  const page = loadDialogPage(dialogModifyRequest());
+
+  assert.strictEqual(page.ok.textContent, '确定');
+  assert.strictEqual(page.cancel.textContent, '取消');
+  assert.strictEqual(page.rows.length, 2);
+  const operation = page.rows[0].children[1];
+  const value = page.rows[1].children[1];
+  assert.strictEqual(operation.value, 'chapter');
+  assert.strictEqual(page.rows[1].className, 'field');
+
+  operation.value = 'delete';
+  operation.onchange();
+  assert.strictEqual(page.rows[1].className, 'field hidden');
+  assert.strictEqual(value.disabled, true);
+
+  page.form.onsubmit({ preventDefault() {} });
+  assert.deepStrictEqual(JSON.parse(page.items.get(page.resultKey)), {
+    values: { operation: 'delete' },
+  });
+  assert.strictEqual(page.win.closed, 1);
+});
+
+test('the dialog page rejects an invalid value without closing', () => {
+  const page = loadDialogPage(dialogModifyRequest());
+  const operation = page.rows[0].children[1];
+  const value = page.rows[1].children[1];
+
+  value.value = '0';
+  page.form.onsubmit({ preventDefault() {} });
+  assert.strictEqual(page.error.textContent, '新值必须是 1 起的整数。');
+  assert.strictEqual(page.items.has(page.resultKey), false);
+  assert.strictEqual(page.win.closed, 0);
+
+  value.value = '5';
+  operation.value = 'section';
+  page.form.onsubmit({ preventDefault() {} });
+  assert.deepStrictEqual(JSON.parse(page.items.get(page.resultKey)), {
+    values: { operation: 'section', value: '5' },
+  });
+  assert.strictEqual(page.win.closed, 1);
+});
+
+test('the dialog page cancels with the cancel button or Escape and reports a missing request', () => {
+  const page = loadDialogPage(dialogModifyRequest());
+  page.cancel.onclick();
+  assert.deepStrictEqual(JSON.parse(page.items.get(page.resultKey)), { cancelled: true });
+  assert.strictEqual(page.win.closed, 1);
+
+  const second = loadDialogPage(dialogModifyRequest());
+  second.document.onkeydown({ keyCode: 27, preventDefault() {} });
+  assert.deepStrictEqual(JSON.parse(second.items.get(second.resultKey)), { cancelled: true });
+  assert.strictEqual(second.win.closed, 1);
+
+  const missing = loadDialogPage();
+  assert.strictEqual(missing.ok.style.display, 'none');
+  assert.match(missing.error.textContent, /无法读取对话框内容/);
+});
+
+test('the dialog page honours an ignore-case pattern and shows its message', () => {
+  const page = loadDialogPage({
+    title: '交叉引用',
+    fields: [
+      {
+        name: 'target',
+        label: '引用第几个编号公式？（数字，或 latest 表示最近一个）',
+        type: 'text',
+        value: 'latest',
+        pattern: '^(?:\\d+|latest)$',
+        ignoreCase: true,
+        patternMessage: '请输入数字，或 latest 表示最近一个编号公式。',
+      },
+    ],
+  });
+  const input = page.rows[0].children[1];
+  input.value = 'nope';
+  page.form.onsubmit({ preventDefault() {} });
+  assert.strictEqual(page.error.textContent, '请输入数字，或 latest 表示最近一个编号公式。');
+  assert.strictEqual(page.items.has(page.resultKey), false);
+
+  input.value = 'LATEST';
+  page.form.onsubmit({ preventDefault() {} });
+  assert.deepStrictEqual(JSON.parse(page.items.get(page.resultKey)), {
+    values: { target: 'LATEST' },
+  });
+});
+
+test('opens a web dialog for modifying a break and applies the submitted values', async () => {
+  const host = makeHost();
+  const records = withWebDialog(host, {
+    onShow(record) {
+      record.answer({ operation: 'chapter', value: '5' });
+    },
+  });
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: '{"ok":true,"at":2,"chapter":5}' };
+  });
+  context.OnModifyBreak({});
+  await flush();
+
+  assert.strictEqual(records.length, 1);
+  const shown = records[0];
+  assert.strictEqual(
+    shown.url.indexOf('http://127.0.0.1:3890/MathTypeRs_1.4.1/dialog.html?key='),
+    0
+  );
+  assert.strictEqual(shown.title, 'MathType-rs');
+  assert.strictEqual(shown.request.title, '修改章节断点');
+  assert.strictEqual(shown.request.okLabel, '确定');
+  assert.strictEqual(shown.request.cancelLabel, '取消');
+  assert.deepStrictEqual(
+    shown.request.fields.map((field) => field.name),
+    ['operation', 'value']
+  );
+  assert.deepStrictEqual(
+    shown.request.fields[0].options.map((option) => option.value),
+    ['chapter', 'section', 'delete']
+  );
+  assert.deepStrictEqual(
+    shown.request.fields[1].showWhen,
+    { field: 'operation', values: ['chapter', 'section'] }
+  );
+  assert.strictEqual(shown.request.fields[1].pattern, '^[1-9]\\d*$');
+  assert.strictEqual(shown.deleted, true, 'the dialog is destroyed afterwards');
+  assert.strictEqual(host.state.dialogStorage.has(shown.requestKey), false);
+  assert.strictEqual(host.state.dialogStorage.has(shown.resultKey), false);
+  assert.match(commandRequests(host)[0], /\/modify-break\?para=1&chapter=5&/);
+  assert.strictEqual(host.state.reopened, 1);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('the modify dialog can delete a break without asking for a value', async () => {
+  const host = makeHost();
+  withWebDialog(host, {
+    onShow(record) {
+      record.answer({ operation: 'delete' });
+    },
+  });
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: '{"ok":true,"at":1}' };
+  });
+  context.OnModifyBreak({});
+  await flush();
+
+  assert.match(commandRequests(host)[0], /\/modify-break\?para=1&delete=1&/);
+  assert.strictEqual(host.state.reopened, 1);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('opens a web dialog for a cross-reference target and uses the answer', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  const records = withWebDialog(host, {
+    onShow(record) {
+      record.answer({ target: '3' });
+    },
+  });
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return {
+      status: 200,
+      body: JSON.stringify({
+        bookmark: 'ZEqnNum100002',
+        docx: Buffer.from('UPDATED').toString('base64'),
+      }),
+    };
+  });
+  context.OnCrossReference({});
+  await flush();
+
+  assert.strictEqual(records.length, 1);
+  assert.strictEqual(records[0].request.title, '交叉引用');
+  assert.strictEqual(records[0].request.fields[0].pattern, '^(?:\\d+|latest)$');
+  assert.strictEqual(records[0].request.fields[0].ignoreCase, true);
+  assert.strictEqual(records[0].deleted, true);
+  assert.match(host.state.requests[0], /\/crossref\?to=3&at=1$/);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('a malformed dialog answer is reported instead of sending a request', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = true;
+  withWebDialog(host, {
+    onShow(record) {
+      record.answer({ target: 'nope' });
+    },
+  });
+  const context = load(host, () => {
+    throw new Error('no request expected');
+  });
+  context.OnCrossReference({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.requests, []);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /latest/);
+});
+
+test('opens a web dialog for the numbering style', async () => {
+  const host = makeHost();
+  const records = withWebDialog(host, {
+    onShow(record) {
+      record.answer({ style: 'chapter' });
+    },
+  });
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: JSON.stringify({ count: 3, docx: Buffer.from('NUMBERED').toString('base64') }) };
+  });
+  context.OnNumberEquations({});
+  await flush();
+
+  assert.strictEqual(records.length, 1);
+  assert.strictEqual(records[0].request.title, '公式编号设置');
+  assert.deepStrictEqual(
+    records[0].request.fields[0].options.map((option) => option.value),
+    ['plain', 'chapter', 'section', 'paragraph']
+  );
+  assert.match(host.state.requests[0], /\/number\?style=chapter&side=right$/);
+  assert.deepStrictEqual(host.state.alerts.length, 1);
+});
+
+test('opens one web dialog for the format scope, baseline and preset', async () => {
+  const host = makeHost();
+  const shapes = [
+    { OLEFormat: { ProgID: 'Equation.DSMT4' }, Range: { Start: 10, End: 11 } },
+    { OLEFormat: { ProgID: 'MathTypeRs.Equation.1' }, Range: { Start: 20, End: 21 } },
+    { OLEFormat: { ProgID: 'Equation.DSMT4' }, Range: { Start: 30, End: 31 } },
+  ];
+  host.app.ActiveDocument.InlineShapes = {
+    Count: shapes.length,
+    Item(index) {
+      return shapes[index - 1];
+    },
+  };
+  host.app.Selection.Range = { Start: 9, End: 22 };
+  const records = withWebDialog(host, {
+    onShow(record) {
+      record.answer({ scope: 'selection', source: 'preset', preset: 'compact' });
+    },
+  });
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return {
+      status: 200,
+      body: JSON.stringify({
+        report: { preset: '紧凑', total: 2, succeeded: 2, failures: [] },
+        docx: Buffer.from('FORMATTED').toString('base64'),
+      }),
+    };
+  });
+  context.OnFormatEquations({});
+  await flush();
+
+  assert.strictEqual(records.length, 1);
+  assert.strictEqual(records[0].request.title, '格式化公式');
+  assert.deepStrictEqual(
+    records[0].request.fields.map((field) => field.name),
+    ['scope', 'source', 'preset']
+  );
+  assert.deepStrictEqual(
+    records[0].request.fields[2].showWhen,
+    { field: 'source', values: ['preset'] }
+  );
+  assert.match(
+    host.state.requests[0],
+    /\/format-equations\?preset=compact&only=1,2&count=3&progid=MathTypeRs%2CEquation\.DSMT4$/
+  );
+  assert.strictEqual(host.state.writes.length, 1);
+});
+
+test('opens a web dialog for the batch conversion format', async () => {
+  const host = makeHost();
+  const records = withWebDialog(host, {
+    onShow(record) {
+      record.answer({ format: 'png' });
+    },
+  });
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return {
+      status: 200,
+      body: JSON.stringify({
+        report: { mode: 'replace', total: 2, succeeded: 2, failures: [] },
+        docx: Buffer.from('CONVERTED').toString('base64'),
+      }),
+    };
+  });
+  context.OnBatchConvert({});
+  await flush();
+
+  assert.strictEqual(records.length, 1);
+  assert.strictEqual(records[0].request.title, '批量转换');
+  assert.deepStrictEqual(
+    records[0].request.fields[0].options.map((option) => option.value),
+    ['latex', 'mathml', 'omath', 'png']
+  );
+  assert.match(host.state.requests[0], /\/batch\?to=png&mode=replace$/);
+});
+
+test('a cancelled web dialog sends no request from any of the five commands', async () => {
+  const commands = [
+    'OnModifyBreak',
+    'OnCrossReference',
+    'OnNumberEquations',
+    'OnFormatEquations',
+    'OnBatchConvert',
+  ];
+  for (const command of commands) {
+    const host = makeHost();
+    host.app.ActiveDocument.Saved = true;
+    const records = withWebDialog(host, {
+      onShow(record) {
+        record.cancel();
+      },
+    });
+    const context = load(host, () => {
+      throw new Error('no request expected for ' + command);
+    });
+    context[command]({});
+    await flush();
+
+    assert.strictEqual(records.length, 1, command + ' opens its dialog');
+    assert.strictEqual(records[0].deleted, true, command + ' destroys its dialog');
+    assert.strictEqual(host.state.dialogStorage.size, 0, command + ' clears its storage keys');
+    assert.deepStrictEqual(host.state.requests, [], command + ' sends no request');
+    assert.deepStrictEqual(host.state.alerts, [], command + ' shows no error');
+  }
+});
+
+test('closing the web dialog without submitting cancels the command', async () => {
+  const host = makeHost();
+  const records = withWebDialog(host, { onShow() {} });
+  const context = load(host, () => {
+    throw new Error('no request expected');
+  });
+  context.OnBatchConvert({});
+  assert.strictEqual(records.length, 1);
+  assert.strictEqual(records[0].visible, true);
+  assert.ok(host.state.dialogStorage.has(records[0].requestKey), 'the request stays while the dialog is open');
+
+  records[0].close();
+  await waitFor(() => records[0].deleted);
+  assert.deepStrictEqual(host.state.requests, []);
+  assert.deepStrictEqual(host.state.alerts, []);
+  assert.strictEqual(host.state.dialogStorage.size, 0);
+});
+
+test('falls back to window.prompt when the host cannot open a web dialog', async () => {
+  const host = makeHost();
+  withWebDialog(host);
+  host.wps.CreateWebDialog = () => {
+    throw new Error('dialog unavailable');
+  };
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return {
+      status: 200,
+      body: JSON.stringify({ count: 2, docx: Buffer.from('NUMBERED').toString('base64') }),
+    };
+  });
+  context.window.prompt = () => 'paragraph';
+  context.OnNumberEquations({});
+  await flush();
+
+  assert.match(host.state.requests[0], /\/number\?style=paragraph&side=right$/);
+  assert.strictEqual(host.state.confirmed, 0);
+  assert.strictEqual(host.state.dialogStorage.size, 0, 'the abandoned request key is removed');
+});
+
+test('a file URL add-in keeps using window.prompt instead of a web dialog', async () => {
+  const host = makeHost();
+  const records = withWebDialog(host, {
+    onShow(record) {
+      throw new Error('no web dialog expected');
+    },
+  });
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return {
+      status: 200,
+      body: JSON.stringify({ count: 1, docx: Buffer.from('NUMBERED').toString('base64') }),
+    };
+  });
+  context.window.location.href = 'file:///C:/Users/me/AppData/Roaming/kingsoft/wps/jsaddons/MathTypeRs_1.4.1/index.html';
+  context.window.prompt = () => 'section';
+  context.OnNumberEquations({});
+  await flush();
+
+  assert.strictEqual(records.length, 0);
+  assert.match(host.state.requests[0], /\/number\?style=section&side=right$/);
+});
+
+test('a host without prompt confirms the default values and continues', async () => {
+  const cases = [
+    { command: 'OnModifyBreak', pattern: /\/modify-break\?para=1&chapter=1&/ },
+    { command: 'OnCrossReference', pattern: /\/crossref\?to=latest&at=1$/ },
+    { command: 'OnNumberEquations', pattern: /\/number\?style=plain&side=right$/ },
+    { command: 'OnFormatEquations', pattern: /\/format-equations\?preset=default$/ },
+    { command: 'OnBatchConvert', pattern: /\/batch\?to=omath&mode=replace$/ },
+  ];
+  for (const entry of cases) {
+    const host = makeHost();
+    host.app.ActiveDocument.Saved = true;
+    const messages = [];
+    host.wps.confirm = (message) => {
+      host.state.confirmed += 1;
+      messages.push(message);
+      return true;
+    };
+    const context = load(host, (url) => {
+      host.state.requests.push(url);
+      if (/\/crossref/.test(url)) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            bookmark: 'ZEqnNum1',
+            docx: Buffer.from('UPDATED').toString('base64'),
+          }),
+        };
+      }
+      if (/\/number/.test(url)) {
+        return {
+          status: 200,
+          body: JSON.stringify({ count: 1, docx: Buffer.from('N').toString('base64') }),
+        };
+      }
+      if (/\/format-equations/.test(url)) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            report: { preset: '默认', total: 1, succeeded: 1, failures: [] },
+            docx: Buffer.from('F').toString('base64'),
+          }),
+        };
+      }
+      if (/\/batch/.test(url)) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            report: { mode: 'replace', total: 1, succeeded: 1, failures: [] },
+            docx: Buffer.from('B').toString('base64'),
+          }),
+        };
+      }
+      return { status: 200, body: '{"ok":true,"at":1}' };
+    });
+    context[entry.command]({});
+    await flush();
+
+    assert.strictEqual(messages.length, 1, entry.command + ' asks before using defaults');
+    assert.match(messages[0], /默认值/, entry.command + ' names the defaults it uses');
+    assert.match(commandRequests(host)[0], entry.pattern, entry.command + ' sends its default request');
+  }
+});
+
+test('declining the default prompt confirmation sends no request', async () => {
+  const host = makeHost();
+  host.wps.confirm = (message) => {
+    host.state.confirmed += 1;
+    host.state.confirmMessage = message;
+    return false;
+  };
+  const context = load(host, () => {
+    throw new Error('no request expected');
+  });
+  context.OnBatchConvert({});
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.match(host.state.confirmMessage, /默认值/);
+  assert.deepStrictEqual(host.state.requests, []);
+  assert.deepStrictEqual(host.state.alerts, []);
 });
 
 // The ribbon is the add-in's UI contract: WPS reads it once per start-up and

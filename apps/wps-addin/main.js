@@ -116,6 +116,54 @@ var MESSAGES = {
     'dialog.format.preset': '样式预设：default / classic / compact / large-print',
     'dialog.batch.format': '目标格式：latex / mathml / omath / png',
 
+    // Web dialogs used by the WPS add-in, and the visible fallback when a host
+    // cannot show window.prompt.
+    'dialog.title': 'MathType-rs',
+    'dialog.ok': '确定',
+    'dialog.cancel': '取消',
+    'dialog.error_request': '无法读取对话框内容，请关闭窗口后重试。',
+    'dialog.unavailable_default': '当前宿主无法显示输入对话框，将按默认值继续：{detail}。是否继续？',
+    'dialog.fallback.modify_break': '章号 1',
+    'dialog.fallback.modify_chapter': '章号 1',
+    'dialog.fallback.modify_section': '节号 1',
+    'dialog.fallback.crossref': 'latest',
+    'dialog.fallback.numbering': 'plain（纯序号）',
+    'dialog.fallback.format': '全文档、preset、default',
+    'dialog.fallback.batch': 'omath',
+    'dialog.modify_break.title': '修改章节断点',
+    'dialog.modify_break.operation_label': '修改什么',
+    'dialog.modify_break.option_chapter': 'chapter（章号）',
+    'dialog.modify_break.option_section': 'section（节号）',
+    'dialog.modify_break.option_delete': 'delete（删除断点）',
+    'dialog.modify_break.value_label': '新的章号或节号（1 起的整数）',
+    'dialog.crossref.title': '交叉引用',
+    'dialog.numbering.title': '公式编号设置',
+    'dialog.numbering.style_label': '编号格式',
+    'dialog.numbering.option_plain': 'plain（纯序号）',
+    'dialog.numbering.option_chapter': 'chapter（章.序号）',
+    'dialog.numbering.option_section': 'section（章.节.序号）',
+    'dialog.numbering.option_paragraph': 'paragraph（按标题重排）',
+    'dialog.format.title': '格式化公式',
+    'dialog.format.scope_label': '范围',
+    'dialog.format.scope_selection': 'selection（选中的公式）',
+    'dialog.format.scope_document': 'document（全文档）',
+    'dialog.format.source_label': '基准',
+    'dialog.format.source_preset': 'preset（样式预设）',
+    'dialog.format.source_clipboard': 'clipboard（剪贴板里的公式）',
+    'dialog.format.source_new_equation': 'new-equation（新公式偏好）',
+    'dialog.format.preset_label': '样式预设',
+    'dialog.format.preset_default': 'default',
+    'dialog.format.preset_classic': 'classic',
+    'dialog.format.preset_compact': 'compact',
+    'dialog.format.preset_large_print': 'large-print',
+    'dialog.batch.title': '批量转换',
+    'dialog.batch.format_label': '目标格式',
+    'dialog.batch.option_latex': 'latex',
+    'dialog.batch.option_mathml': 'mathml',
+    'dialog.batch.option_omath': 'omath',
+    'dialog.batch.option_png': 'png',
+    'error.crossref_target': '请输入数字，或 latest 表示最近一个编号公式。',
+
     // Bridge and command failures.
     'error.bridge_unreachable': '无法连接本地转换服务 {base}。',
     'error.detail': '详细信息：{detail}',
@@ -292,6 +340,54 @@ var MESSAGES = {
     'dialog.format.source': 'Baseline: preset (a style preset) / clipboard (the equation on the clipboard) / new-equation (the new-equation preferences of the editor)',
     'dialog.format.preset': 'Style preset: default / classic / compact / large-print',
     'dialog.batch.format': 'Target format: latex / mathml / omath / png',
+
+    // Web dialogs used by the WPS add-in, and the visible fallback when a host
+    // cannot show window.prompt.
+    'dialog.title': 'MathType-rs',
+    'dialog.ok': 'OK',
+    'dialog.cancel': 'Cancel',
+    'dialog.error_request': 'Could not read the dialog request. Close this window and try again.',
+    'dialog.unavailable_default': 'This host cannot show an input dialog. Continue with the default: {detail}?',
+    'dialog.fallback.modify_break': 'chapter number 1',
+    'dialog.fallback.modify_chapter': 'chapter number 1',
+    'dialog.fallback.modify_section': 'section number 1',
+    'dialog.fallback.crossref': 'latest',
+    'dialog.fallback.numbering': 'plain (sequence only)',
+    'dialog.fallback.format': 'whole document, preset, default',
+    'dialog.fallback.batch': 'omath',
+    'dialog.modify_break.title': 'Modify chapter and section break',
+    'dialog.modify_break.operation_label': 'What to change',
+    'dialog.modify_break.option_chapter': 'chapter (the chapter number)',
+    'dialog.modify_break.option_section': 'section (the section number)',
+    'dialog.modify_break.option_delete': 'delete (remove the break)',
+    'dialog.modify_break.value_label': 'New chapter or section number (an integer from 1 up)',
+    'dialog.crossref.title': 'Cross-reference',
+    'dialog.numbering.title': 'Equation numbering',
+    'dialog.numbering.style_label': 'Numbering format',
+    'dialog.numbering.option_plain': 'plain (sequence only)',
+    'dialog.numbering.option_chapter': 'chapter (chapter.sequence)',
+    'dialog.numbering.option_section': 'section (chapter.section.sequence)',
+    'dialog.numbering.option_paragraph': 'paragraph (renumber by heading)',
+    'dialog.format.title': 'Format equations',
+    'dialog.format.scope_label': 'Scope',
+    'dialog.format.scope_selection': 'selection (the selected equations)',
+    'dialog.format.scope_document': 'document (the whole document)',
+    'dialog.format.source_label': 'Baseline',
+    'dialog.format.source_preset': 'preset (a style preset)',
+    'dialog.format.source_clipboard': 'clipboard (the equation on the clipboard)',
+    'dialog.format.source_new_equation': 'new-equation (the new-equation preferences of the editor)',
+    'dialog.format.preset_label': 'Style preset',
+    'dialog.format.preset_default': 'default',
+    'dialog.format.preset_classic': 'classic',
+    'dialog.format.preset_compact': 'compact',
+    'dialog.format.preset_large_print': 'large-print',
+    'dialog.batch.title': 'Batch convert',
+    'dialog.batch.format_label': 'Target format',
+    'dialog.batch.option_latex': 'latex',
+    'dialog.batch.option_mathml': 'mathml',
+    'dialog.batch.option_omath': 'omath',
+    'dialog.batch.option_png': 'png',
+    'error.crossref_target': 'Enter a number, or latest for the most recent numbered equation.',
 
     // Bridge and command failures.
     'error.bridge_unreachable': 'Cannot reach the local conversion service at {base}.',
@@ -1265,61 +1361,223 @@ function insertBreak(kind) {
 function OnInsertChapterBreak(control) { insertBreak('chapter'); }
 function OnInsertSectionBreak(control) { insertBreak('section'); }
 
-// Rewrite or delete the nearest chapter/section break before the caret. Like the
-// insert commands, the bridge edits the file on disk, so the document is closed
-// for the write and reopened afterwards.
-function modifyBreak() {
-  if (inserting) return;
-  if (activating) { alert(t('busy.modify_break')); return; }
-  var app = hostApp();
-  var doc = app.ActiveDocument;
-  if (!doc || !doc.FullName || !doc.Path) {
-    alert(t('msg.save_before_modify_break'));
-    return;
-  }
-  if (!requireSavedDocument(doc, 'act.modify_break')) return;
-  // An unrecognised answer must not fall back to a chapter change: the user typed
-  // something else, so the command stops and says what it accepts. The Chinese
-  // aliases are accepted in both languages, so an existing habit keeps working.
-  var operation = null;
+// ---------------------------------------------------------------------------
+// Input dialogs
+//
+// The WPS add-in page shares PluginStorage with every web dialog of the same
+// add-in. A command writes its form description under a unique key, opens the
+// dialog page, and waits for the page to write back the submitted values or for
+// the window to close. A host without CreateWebDialog keeps using window.prompt;
+// when window.prompt is missing too, the command asks for confirmation and runs
+// with its default values.
+// ---------------------------------------------------------------------------
+
+var DIALOG_POLL_MS = 100;
+var dialogSequence = 0;
+
+function wpsHost() {
   try {
-    var askedOperation = window.prompt(t('dialog.modify_break.operation'), 'chapter');
-    if (askedOperation === null) return;
-    askedOperation = (askedOperation || '').replace(/\s/g, '').toLowerCase();
-    if (askedOperation === 'chapter' || askedOperation === '章号' || askedOperation === '章') {
-      operation = 'chapter';
-    } else if (askedOperation === 'section' || askedOperation === '节号' || askedOperation === '节') {
-      operation = 'section';
-    } else if (askedOperation === 'delete' || askedOperation === 'del' ||
-               askedOperation === '删除' || askedOperation === '删除断点') {
-      operation = 'delete';
+    if (typeof wps !== 'undefined' && wps) return wps;
+  } catch (e) { /* fall through to the window alias */ }
+  return hostApp();
+}
+
+function webDialogStorage(host) {
+  try {
+    var storage = host.PluginStorage;
+    if (storage &&
+        typeof storage.getItem === 'function' &&
+        typeof storage.setItem === 'function') {
+      return storage;
     }
+  } catch (e) { /* no storage on this host */ }
+  return null;
+}
+
+// The installed add-in is served from its own directory under the versioned URL
+// prefix, so the dialog page sits next to index.html.
+function addinBaseUrl() {
+  try {
+    var location = null;
+    if (typeof window !== 'undefined' && window && window.location) location = window.location;
+    else if (typeof document !== 'undefined' && document && document.location) location = document.location;
+    if (!location || !location.href) return '';
+    var href = String(location.href).split('#')[0].split('?')[0];
+    return href.replace(/[^\/]*$/, '');
   } catch (e) {
-    operation = 'chapter';
+    return '';
   }
-  if (operation === null) {
-    alert(t('dialog.modify_break.invalid'));
-    return;
+}
+
+function forgetDialogItem(storage, key) {
+  try {
+    if (typeof storage.removeItem === 'function') storage.removeItem(key);
+  } catch (e) { /* a stale key is harmless: every request gets its own token */ }
+}
+
+// Open a WPS web dialog for spec. onResult(values) runs with the values the
+// dialog page submitted, or null when the user cancels or closes the window.
+// Answers false when the host cannot open a dialog so the caller can fall back
+// to window.prompt.
+function openWebDialog(spec, onResult) {
+  if (!spec || typeof spec !== 'object') return false;
+  var host = wpsHost();
+  if (!host || typeof host.CreateWebDialog !== 'function') return false;
+  var storage = webDialogStorage(host);
+  var base = addinBaseUrl();
+  if (!storage || !/^https?:\/\//i.test(base)) return false;
+  dialogSequence += 1;
+  var token = String(dialogSequence) + '-' + new Date().getTime();
+  var requestKey = 'mathTypeRsDialogRequest.' + token;
+  var resultKey = 'mathTypeRsDialogResult.' + token;
+  var payload = {
+    title: spec.title || t('dialog.title'),
+    fields: spec.fields || [],
+    okLabel: spec.okLabel || t('dialog.ok'),
+    cancelLabel: spec.cancelLabel || t('dialog.cancel')
+  };
+  try {
+    forgetDialogItem(storage, requestKey);
+    forgetDialogItem(storage, resultKey);
+    storage.setItem(requestKey, JSON.stringify(payload));
+  } catch (e) {
+    return false;
   }
-  var query = '';
-  if (operation === 'delete') {
-    query = 'delete=1';
-  } else {
-    var value = null;
+  var dialog = null;
+  function cleanup() {
+    forgetDialogItem(storage, requestKey);
+    forgetDialogItem(storage, resultKey);
     try {
-      value = window.prompt(
-        operation === 'chapter' ? t('dialog.modify_break.chapter_value') : t('dialog.modify_break.section_value'),
-        '1'
-      );
-    } catch (e) { value = null; }
-    if (value === null) return;
-    value = (value || '').replace(/\s/g, '');
-    if (!/^[1-9]\d*$/.test(value)) {
-      alert(t('error.modify_break_value'));
+      if (dialog && typeof dialog.Delete === 'function') dialog.Delete();
+    } catch (e3) { /* already closed */ }
+  }
+  try {
+    var url = base + 'dialog.html?key=' + encodeURIComponent(token);
+    var width = spec.width || 480;
+    var height = spec.height || (220 + (spec.fields ? spec.fields.length : 0) * 76);
+    dialog = host.CreateWebDialog(url, t('dialog.title'), width, height);
+    if (!dialog) { cleanup(); return false; }
+    try { dialog.IsModal = true; } catch (eModal) { /* host default is modal */ }
+    dialog.Visible = true;
+  } catch (eOpen) {
+    cleanup();
+    return false;
+  }
+  var finished = false;
+  var timerId = null;
+  function finish(values) {
+    if (finished) return;
+    finished = true;
+    if (timerId !== null) {
+      try { clearTimeout(timerId); } catch (eClear) { /* timer already fired */ }
+      timerId = null;
+    }
+    cleanup();
+    onResult(values);
+  }
+  function poll() {
+    if (finished) return;
+    var text = null;
+    try { text = storage.getItem(resultKey); } catch (eRead) { text = null; }
+    if (text) {
+      var answer = null;
+      try { answer = JSON.parse(text); } catch (eParse) { answer = null; }
+      if (answer && answer.values) { finish(answer.values); return; }
+      finish(null);
       return;
     }
-    query = operation + '=' + value;
+    var visible = false;
+    try { visible = dialog.Visible !== false; } catch (eVis) { visible = false; }
+    if (!visible) { finish(null); return; }
+    timerId = setTimeout(poll, DIALOG_POLL_MS);
   }
+  poll();
+  return true;
+}
+
+// Ask with window.prompt and distinguish a user cancel from a host without a
+// usable prompt.
+function promptText(question, fallback) {
+  try {
+    if (typeof window === 'undefined' || !window || typeof window.prompt !== 'function') {
+      return { status: 'unavailable', value: fallback };
+    }
+    var answer = window.prompt(question, fallback);
+    if (answer === null) return { status: 'cancel', value: null };
+    if (typeof answer === 'undefined') return { status: 'unavailable', value: fallback };
+    return { status: 'ok', value: answer };
+  } catch (e) {
+    return { status: 'unavailable', value: fallback };
+  }
+}
+
+// A host with no input dialog at all still has to say what it is about to do
+// before running the command with its defaults.
+function confirmDialogUnavailable(detail) {
+  var message = t('dialog.unavailable_default', { detail: detail });
+  try {
+    if (typeof wps !== 'undefined' && wps && typeof wps.confirm === 'function') {
+      return wps.confirm(message);
+    }
+  } catch (e) { /* try the window fallback */ }
+  try {
+    if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') {
+      return window.confirm(message);
+    }
+  } catch (e2) { /* show the text without a choice */ }
+  try { alert(message); } catch (e3) { /* nothing else to show */ }
+  return true;
+}
+
+function choiceOr(value, choices, fallback) {
+  var asked = String(value === null || value === undefined ? '' : value)
+    .replace(/\s/g, '').toLowerCase();
+  return choices.indexOf(asked) >= 0 ? asked : fallback;
+}
+
+function modifyBreakSpec() {
+  return {
+    title: t('dialog.modify_break.title'),
+    fields: [
+      {
+        name: 'operation',
+        label: t('dialog.modify_break.operation_label'),
+        type: 'select',
+        value: 'chapter',
+        options: [
+          { value: 'chapter', label: t('dialog.modify_break.option_chapter') },
+          { value: 'section', label: t('dialog.modify_break.option_section') },
+          { value: 'delete', label: t('dialog.modify_break.option_delete') }
+        ]
+      },
+      {
+        name: 'value',
+        label: t('dialog.modify_break.value_label'),
+        type: 'text',
+        value: '1',
+        pattern: '^[1-9]\\d*$',
+        patternMessage: t('error.modify_break_value'),
+        showWhen: { field: 'operation', values: ['chapter', 'section'] }
+      }
+    ]
+  };
+}
+
+// An unrecognised answer must not fall back to a chapter change: the user typed
+// something else, so the command stops and says what it accepts. The Chinese
+// aliases are accepted in both languages, so an existing habit keeps working.
+function normalizeModifyOperation(answer) {
+  var asked = String(answer === null || answer === undefined ? '' : answer)
+    .replace(/\s/g, '').toLowerCase();
+  if (asked === 'chapter' || asked === '章号' || asked === '章') return 'chapter';
+  if (asked === 'section' || asked === '节号' || asked === '节') return 'section';
+  if (asked === 'delete' || asked === 'del' ||
+      asked === '删除' || asked === '删除断点') return 'delete';
+  return null;
+}
+
+function modifyBreakWith(app, doc, operation, value) {
+  var query = operation === 'delete' ? 'delete=1' : operation + '=' + value;
   var para = caretParagraphIndex(app);
   if (!para) {
     alert(t('msg.no_caret'));
@@ -1360,7 +1618,7 @@ function modifyBreak() {
         var message = operation === 'delete'
           ? t('msg.break_deleted', { ordinal: ordinal })
           : t(operation === 'chapter' ? 'msg.break_changed_chapter' : 'msg.break_changed_section',
-              { value: query.split('=')[1], ordinal: ordinal });
+              { value: value, ordinal: ordinal });
         if (!reopened) {
           alert(message + '\n' + closedDocumentMessage(fullPath));
           return;
@@ -1368,6 +1626,69 @@ function modifyBreak() {
         console.log('[MathTypeRs] ' + message);
       });
   });
+}
+
+// Rewrite or delete the nearest chapter/section break before the caret. Like the
+// insert commands, the bridge edits the file on disk, so the document is closed
+// for the write and reopened afterwards.
+function modifyBreak() {
+  if (inserting) return;
+  if (activating) { alert(t('busy.modify_break')); return; }
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.FullName || !doc.Path) {
+    alert(t('msg.save_before_modify_break'));
+    return;
+  }
+  if (!requireSavedDocument(doc, 'act.modify_break')) return;
+  if (openWebDialog(modifyBreakSpec(), function (values) {
+        if (!values) return;
+        var operation = normalizeModifyOperation(values.operation);
+        var value = String(values.value === undefined ? '' : values.value).replace(/\s/g, '');
+        if (!operation) {
+          alert(t('dialog.modify_break.invalid'));
+          return;
+        }
+        if (operation !== 'delete' && !/^[1-9]\d*$/.test(value)) {
+          alert(t('error.modify_break_value'));
+          return;
+        }
+        modifyBreakWith(app, doc, operation, value);
+      })) return;
+  var opAnswer = promptText(t('dialog.modify_break.operation'), 'chapter');
+  if (opAnswer.status === 'cancel') return;
+  if (opAnswer.status === 'unavailable') {
+    if (!confirmDialogUnavailable(t('dialog.fallback.modify_break'))) return;
+    modifyBreakWith(app, doc, 'chapter', '1');
+    return;
+  }
+  var operation = normalizeModifyOperation(opAnswer.value);
+  if (!operation) {
+    alert(t('dialog.modify_break.invalid'));
+    return;
+  }
+  var value = '';
+  if (operation !== 'delete') {
+    var valueAnswer = promptText(
+      operation === 'chapter' ? t('dialog.modify_break.chapter_value') : t('dialog.modify_break.section_value'),
+      '1'
+    );
+    if (valueAnswer.status === 'cancel') return;
+    if (valueAnswer.status === 'unavailable') {
+      var detail = operation === 'chapter'
+        ? t('dialog.fallback.modify_chapter')
+        : t('dialog.fallback.modify_section');
+      if (!confirmDialogUnavailable(detail)) return;
+      value = '1';
+    } else {
+      value = String(valueAnswer.value || '').replace(/\s/g, '');
+      if (!/^[1-9]\d*$/.test(value)) {
+        alert(t('error.modify_break_value'));
+        return;
+      }
+    }
+  }
+  modifyBreakWith(app, doc, operation, value);
 }
 
 function OnModifyBreak(control) { modifyBreak(); }
@@ -1379,29 +1700,13 @@ function OnCheckBridge(control) {
   });
 }
 
-// Ribbon entry: put a REF field to a numbered equation at the caret's paragraph.
-// The reference is written into the file, so the document is closed for the
-// bridge write and reopened afterwards, like the chapter and section resets.
-function OnCrossReference(control) {
-  if (inserting) return;
-  if (activating) {
-    alert(t('busy.cross_reference'));
-    return;
-  }
-  var app = hostApp();
-  var doc = app.ActiveDocument;
-  if (!doc || !doc.FullName || !doc.Path) {
-    alert(t('msg.save_before_crossref'));
-    return;
-  }
-  if (!requireSavedDocument(doc, 'act.insert_crossref')) return;
-  var target = 'latest';
-  try {
-    var asked = window.prompt(t('dialog.crossref.target'), 'latest');
-    if (asked === null) return;
-    asked = (asked || '').replace(/\s/g, '');
-    if (/^\d+$/.test(asked) || asked.toLowerCase() === 'latest') target = asked;
-  } catch (e) { /* keep the default */ }
+function normalizeCrossrefTarget(answer) {
+  var asked = String(answer === null || answer === undefined ? '' : answer).replace(/\s/g, '');
+  if (/^\d+$/.test(asked) || asked.toLowerCase() === 'latest') return asked;
+  return null;
+}
+
+function crossReferenceWith(app, doc, target) {
   var para = caretParagraphIndex(app);
   if (!para) {
     alert(t('msg.no_caret'));
@@ -1470,6 +1775,55 @@ function OnCrossReference(control) {
       console.log('[MathTypeRs] ' + message);
     });
 }
+
+// Ribbon entry: put a REF field to a numbered equation at the caret's paragraph.
+// The reference is written into the file, so the document is closed for the
+// bridge write and reopened afterwards, like the chapter and section resets.
+function OnCrossReference(control) {
+  if (inserting) return;
+  if (activating) {
+    alert(t('busy.cross_reference'));
+    return;
+  }
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.FullName || !doc.Path) {
+    alert(t('msg.save_before_crossref'));
+    return;
+  }
+  if (!requireSavedDocument(doc, 'act.insert_crossref')) return;
+  var spec = {
+    title: t('dialog.crossref.title'),
+    fields: [
+      {
+        name: 'target',
+        label: t('dialog.crossref.target'),
+        type: 'text',
+        value: 'latest',
+        pattern: '^(?:\\d+|latest)$',
+        ignoreCase: true,
+        patternMessage: t('error.crossref_target')
+      }
+    ]
+  };
+  if (openWebDialog(spec, function (values) {
+        if (!values) return;
+        var target = normalizeCrossrefTarget(values.target);
+        if (target === null) { alert(t('error.crossref_target')); return; }
+        crossReferenceWith(app, doc, target);
+      })) return;
+  var target = 'latest';
+  var answer = promptText(t('dialog.crossref.target'), 'latest');
+  if (answer.status === 'cancel') return;
+  if (answer.status === 'unavailable') {
+    if (!confirmDialogUnavailable(t('dialog.fallback.crossref'))) return;
+  } else {
+    var asked = normalizeCrossrefTarget(answer.value);
+    if (asked !== null) target = asked;
+  }
+  crossReferenceWith(app, doc, target);
+}
+
 
 // ---------------------------------------------------------------------------
 // Object activation ("double-click to edit") — WPS on Linux has no OLE host, so
@@ -2271,32 +2625,36 @@ function formatFailureLines(failures, limit) {
   return lines;
 }
 
-// Ask for one of `choices`; null means the user cancelled. A host without prompt,
-// or an answer outside the list, keeps the fallback.
+// Ask for one of choices with window.prompt. Returns the chosen value, a user
+// cancel, or the default with a marker that the host has no usable prompt.
 function promptChoice(question, fallback, choices) {
-  try {
-    var asked = window.prompt(question, fallback);
-    if (asked === null) return null;
-    asked = (asked || '').replace(/\s/g, '').toLowerCase();
-    return choices.indexOf(asked) >= 0 ? asked : fallback;
-  } catch (e) {
-    return fallback;
-  }
+  var answer = promptText(question, fallback);
+  if (answer.status !== 'ok') return answer;
+  var asked = (answer.value || '').replace(/\s/g, '').toLowerCase();
+  return { status: 'ok', value: choices.indexOf(asked) >= 0 ? asked : fallback };
 }
 
-// Ribbon entry: number every equation of the document into a separate copy.
-function OnNumberEquations(control) {
-  if (busyWithDocument('busy.number_equations')) return;
-  var app = hostApp();
-  var doc = app.ActiveDocument;
-  if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert(t('msg.save_before_number'));
-    return;
-  }
-  var style = promptChoice(t('dialog.numbering.style'), 'plain',
-    ['plain', 'chapter', 'section', 'paragraph']
-  );
-  if (style === null) return;
+function numberingDialogSpec() {
+  return {
+    title: t('dialog.numbering.title'),
+    fields: [
+      {
+        name: 'style',
+        label: t('dialog.numbering.style_label'),
+        type: 'select',
+        value: 'plain',
+        options: [
+          { value: 'plain', label: t('dialog.numbering.option_plain') },
+          { value: 'chapter', label: t('dialog.numbering.option_chapter') },
+          { value: 'section', label: t('dialog.numbering.option_section') },
+          { value: 'paragraph', label: t('dialog.numbering.option_paragraph') }
+        ]
+      }
+    ]
+  };
+}
+
+function numberEquationsWith(app, doc, style) {
   if (!confirmDiskVersion(doc, 'act.number')) return;
   var data;
   try {
@@ -2331,23 +2689,75 @@ function OnNumberEquations(control) {
   });
 }
 
-// Ribbon entry: set the preferences of the selected equations, or of every
-// equation, from a style preset, the formula on the clipboard, or the editor's
-// new-equation preferences. The result is a separate copy; the original stays
-// as it is. Selection ordinals use the bridge's ProgID-filtered object order,
-// the same order /equation uses.
-function OnFormatEquations(control) {
-  if (busyWithDocument('busy.format_equations')) return;
+// Ribbon entry: number every equation of the document into a separate copy.
+function OnNumberEquations(control) {
+  if (busyWithDocument('busy.number_equations')) return;
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert(t('msg.save_before_format'));
+    alert(t('msg.save_before_number'));
     return;
   }
-  var scope = promptChoice(t('dialog.format.scope'), 'document',
-    ['selection', 'document']
+  if (openWebDialog(numberingDialogSpec(), function (values) {
+        if (!values) return;
+        var style = choiceOr(values.style, ['plain', 'chapter', 'section', 'paragraph'], 'plain');
+        numberEquationsWith(app, doc, style);
+      })) return;
+  var answer = promptChoice(t('dialog.numbering.style'), 'plain',
+    ['plain', 'chapter', 'section', 'paragraph']
   );
-  if (scope === null) return;
+  if (answer.status === 'cancel') return;
+  if (answer.status === 'unavailable') {
+    if (!confirmDialogUnavailable(t('dialog.fallback.numbering'))) return;
+    numberEquationsWith(app, doc, 'plain');
+    return;
+  }
+  numberEquationsWith(app, doc, answer.value);
+}
+
+function formatDialogSpec() {
+  return {
+    title: t('dialog.format.title'),
+    fields: [
+      {
+        name: 'scope',
+        label: t('dialog.format.scope_label'),
+        type: 'select',
+        value: 'document',
+        options: [
+          { value: 'selection', label: t('dialog.format.scope_selection') },
+          { value: 'document', label: t('dialog.format.scope_document') }
+        ]
+      },
+      {
+        name: 'source',
+        label: t('dialog.format.source_label'),
+        type: 'select',
+        value: 'preset',
+        options: [
+          { value: 'preset', label: t('dialog.format.source_preset') },
+          { value: 'clipboard', label: t('dialog.format.source_clipboard') },
+          { value: 'new-equation', label: t('dialog.format.source_new_equation') }
+        ]
+      },
+      {
+        name: 'preset',
+        label: t('dialog.format.preset_label'),
+        type: 'select',
+        value: 'default',
+        showWhen: { field: 'source', values: ['preset'] },
+        options: [
+          { value: 'default', label: t('dialog.format.preset_default') },
+          { value: 'classic', label: t('dialog.format.preset_classic') },
+          { value: 'compact', label: t('dialog.format.preset_compact') },
+          { value: 'large-print', label: t('dialog.format.preset_large_print') }
+        ]
+      }
+    ]
+  };
+}
+
+function formatEquationsWith(app, doc, scope, source, preset) {
   var ordinals = [];
   var inlineCount = 0;
   if (scope === 'selection') {
@@ -2359,16 +2769,8 @@ function OnFormatEquations(control) {
       return;
     }
   }
-  var source = promptChoice(t('dialog.format.source'), 'preset',
-    ['preset', 'clipboard', 'new-equation']
-  );
-  if (source === null) return;
   var query;
   if (source === 'preset') {
-    var preset = promptChoice(t('dialog.format.preset'), 'default',
-      ['default', 'classic', 'compact', 'large-print']
-    );
-    if (preset === null) return;
     query = 'preset=' + preset;
   } else {
     query = 'from=' + source;
@@ -2433,19 +2835,90 @@ function OnFormatEquations(control) {
   });
 }
 
-// Ribbon entry: convert every equation of the document into a separate copy.
-function OnBatchConvert(control) {
-  if (busyWithDocument('busy.batch_convert')) return;
+// Ribbon entry: set the preferences of the selected equations, or of every
+// equation, from a style preset, the formula on the clipboard, or the editor's
+// new-equation preferences. The result is a separate copy; the original stays
+// as it is. Selection ordinals use the bridge's ProgID-filtered object order,
+// the same order /equation uses.
+function OnFormatEquations(control) {
+  if (busyWithDocument('busy.format_equations')) return;
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert(t('msg.save_before_batch'));
+    alert(t('msg.save_before_format'));
     return;
   }
-  var format = promptChoice(t('dialog.batch.format'), 'omath',
-    ['latex', 'mathml', 'omath', 'png']
+  if (openWebDialog(formatDialogSpec(), function (values) {
+        if (!values) return;
+        var scope = choiceOr(values.scope, ['selection', 'document'], 'document');
+        var source = choiceOr(values.source, ['preset', 'clipboard', 'new-equation'], 'preset');
+        var preset = source === 'preset'
+          ? choiceOr(values.preset, ['default', 'classic', 'compact', 'large-print'], 'default')
+          : '';
+        formatEquationsWith(app, doc, scope, source, preset);
+      })) return;
+  var scopeAnswer = promptChoice(t('dialog.format.scope'), 'document',
+    ['selection', 'document']
   );
-  if (format === null) return;
+  if (scopeAnswer.status === 'cancel') return;
+  if (scopeAnswer.status === 'unavailable') {
+    if (!confirmDialogUnavailable(t('dialog.fallback.format'))) return;
+    formatEquationsWith(app, doc, 'document', 'preset', 'default');
+    return;
+  }
+  if (scopeAnswer.value === 'selection') {
+    var selection = selectedEquationOrdinals(app);
+    if (selection.ordinals.length === 0) {
+      alert(t('msg.no_equations_in_selection'));
+      return;
+    }
+  }
+  var sourceAnswer = promptChoice(t('dialog.format.source'), 'preset',
+    ['preset', 'clipboard', 'new-equation']
+  );
+  if (sourceAnswer.status === 'cancel') return;
+  if (sourceAnswer.status === 'unavailable') {
+    if (!confirmDialogUnavailable(t('dialog.fallback.format'))) return;
+    formatEquationsWith(app, doc, 'document', 'preset', 'default');
+    return;
+  }
+  var preset = '';
+  if (sourceAnswer.value === 'preset') {
+    var presetAnswer = promptChoice(t('dialog.format.preset'), 'default',
+      ['default', 'classic', 'compact', 'large-print']
+    );
+    if (presetAnswer.status === 'cancel') return;
+    if (presetAnswer.status === 'unavailable') {
+      if (!confirmDialogUnavailable(t('dialog.fallback.format'))) return;
+      formatEquationsWith(app, doc, 'document', 'preset', 'default');
+      return;
+    }
+    preset = presetAnswer.value;
+  }
+  formatEquationsWith(app, doc, scopeAnswer.value, sourceAnswer.value, preset);
+}
+
+function batchDialogSpec() {
+  return {
+    title: t('dialog.batch.title'),
+    fields: [
+      {
+        name: 'format',
+        label: t('dialog.batch.format_label'),
+        type: 'select',
+        value: 'omath',
+        options: [
+          { value: 'latex', label: t('dialog.batch.option_latex') },
+          { value: 'mathml', label: t('dialog.batch.option_mathml') },
+          { value: 'omath', label: t('dialog.batch.option_omath') },
+          { value: 'png', label: t('dialog.batch.option_png') }
+        ]
+      }
+    ]
+  };
+}
+
+function batchConvertWith(app, doc, format) {
   if (!confirmDiskVersion(doc, 'act.batch_convert')) return;
   var data;
   try {
@@ -2488,6 +2961,33 @@ function OnBatchConvert(control) {
     alert(summary);
   });
 }
+
+// Ribbon entry: convert every equation of the document into a separate copy.
+function OnBatchConvert(control) {
+  if (busyWithDocument('busy.batch_convert')) return;
+  var app = hostApp();
+  var doc = app.ActiveDocument;
+  if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
+    alert(t('msg.save_before_batch'));
+    return;
+  }
+  if (openWebDialog(batchDialogSpec(), function (values) {
+        if (!values) return;
+        var format = choiceOr(values.format, ['latex', 'mathml', 'omath', 'png'], 'omath');
+        batchConvertWith(app, doc, format);
+      })) return;
+  var answer = promptChoice(t('dialog.batch.format'), 'omath',
+    ['latex', 'mathml', 'omath', 'png']
+  );
+  if (answer.status === 'cancel') return;
+  if (answer.status === 'unavailable') {
+    if (!confirmDialogUnavailable(t('dialog.fallback.batch'))) return;
+    batchConvertWith(app, doc, 'omath');
+    return;
+  }
+  batchConvertWith(app, doc, answer.value);
+}
+
 
 // Ribbon entry: export the whole document as one self-contained web page.
 function OnExportHtml(control) {
