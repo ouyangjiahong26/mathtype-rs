@@ -26,12 +26,16 @@ mt-omml.workspace = true
 mt-render.workspace = true
 mt-style-preset.workspace = true
 mt-tex.workspace = true
-eframe = { version = "0.36", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+eframe = { version = "0.36", default-features = false, features = ["glow", "default_fonts", "links", "wayland", "x11"] }
 egui = "0.36"
+semver = "1"
 ttf-parser = "0.25"
 ctrlc = "3"
 getrandom = "0.3"
 png = "0.18"
+# 检查更新：取 GitHub 最新发布标签，TLS 用 rustls 与内置根证书，不依赖系统库。
+# 锁文件把 url 传递依赖的 icu 与 idna_adapter 固定在仍支持 Rust 1.85 的版本。
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
 
 [dev-dependencies]
 zip = { version = "9.0", default-features = false, features = ["deflate"] }
