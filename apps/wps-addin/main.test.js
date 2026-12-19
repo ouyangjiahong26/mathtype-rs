@@ -2652,17 +2652,20 @@ test('asks for an equation or LaTeX text when the selection is empty', async () 
   assert.match(host.state.alerts[0], /选中/);
 });
 
-// A host whose selection is LaTeX text (no equation object in it) and which
-// records pastes: the "转为公式" command lands the equation through the
-// clipboard, so the paste is what the test observes.
+// A host whose selection is LaTeX text in a paragraph, with a paste recorder
+// that must stay untouched: "转为公式" imports a native Office Math snippet over
+// the selection, so the document text, inserted snippet and paragraph format
+// are what the tests observe.
 function textHost() {
   const host = makeHost();
+  host.state.text = 'A a+b B\r';
+  host.state.selectionStart = 2;
+  host.state.selectionEnd = 5;
+  host.state.selectionText = '';
   host.app.Selection.InlineShapes = {
-    Count: 1,
-    Item() { return { Range: { Start: 5 } }; },
+    Count: 0,
+    Item() { return null; },
   };
-  host.app.Selection.Text = 'a+b';
-  host.app.Selection.Range.Text = 'a+b';
   host.state.pastes = 0;
   host.app.Selection.Paste = () => {
     host.state.pastes += 1;
@@ -2670,20 +2673,73 @@ function textHost() {
   return host;
 }
 
-test('turns the selected LaTeX text into an Office equation through the clipboard', async () => {
-  const host = textHost();
-  const context = load(host, (url) => {
+function snippetResponder(host, options) {
+  const settings = options || {};
+  return (url) => {
     host.state.requests.push(url);
+    if (url.indexOf('/snippet') >= 0) {
+      if (settings.snippetStatus) return { status: settings.snippetStatus, body: settings.snippetBody || 'refused' };
+      return { status: 200, body: 'SNIPPET' };
+    }
     return { status: 200, body: '{"latex":"a+b"}' };
-  });
+  };
+}
+
+test('turns the selected LaTeX text into an Office equation through a native snippet', async () => {
+  const host = textHost();
+  const context = load(host, snippetResponder(host));
   context.OnLatexToEquation({});
   await flush();
 
   assert.strictEqual(host.state.requests.length, 1);
-  assert.match(host.state.requests[0], /\/clipboard\/write$/);
-  assert.strictEqual(host.state.bodies[0], 'a+b');
-  assert.strictEqual(host.state.pastes, 1);
+  assert.match(host.state.requests[0], /\/snippet\?latex=a%2Bb&form=inline&native=1/);
+  assert.strictEqual(host.state.bodies[0], '');
+  assert.deepStrictEqual(paragraphTexts(host), ['A ' + OBJECT + ' B']);
+  assert.strictEqual(host.app.ActiveDocument.Paragraphs.Count, 1);
+  assert.strictEqual(host.state.pastes, 0, 'the clipboard paste is not used');
+  assert.strictEqual(host.state.removed.length, 1, 'the snippet is removed');
   assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('conversion keeps the paragraph format of the selected LaTeX', async () => {
+  const host = textHost();
+  host.state.paragraphFormat = { Alignment: 2, LeftIndent: 72 };
+  const context = load(host, snippetResponder(host));
+  context.OnLatexToEquation({});
+  await flush();
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A ' + OBJECT + ' B']);
+  assert.strictEqual(host.state.paragraphFormatRestored.length, 1);
+  const restored = host.state.paragraphFormatRestored[0];
+  assert.strictEqual(restored.format.Alignment, 2);
+  assert.strictEqual(restored.format.LeftIndent, 72);
+});
+
+test('a refused conversion snippet keeps the selected LaTeX text', async () => {
+  const host = textHost();
+  const context = load(host, snippetResponder(host, { snippetStatus: 500 }));
+  context.OnLatexToEquation({});
+  await flush();
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A a+b B']);
+  assert.strictEqual(host.state.inserted.length, 0);
+  assert.strictEqual(host.state.pastes, 0);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /refused/);
+});
+
+test('a failed conversion import restores the selected LaTeX text', async () => {
+  const host = textHost();
+  host.state.insertFails = true;
+  const context = load(host, snippetResponder(host));
+  context.OnLatexToEquation({});
+  await flush();
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A a+b B']);
+  assert.strictEqual(host.state.inserted.length, 0);
+  assert.strictEqual(host.state.removed.length, 1, 'the snippet is removed');
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /无法插入公式/);
 });
 
 test('refuses to turn a selection that already holds an equation', async () => {
@@ -2703,8 +2759,10 @@ test('refuses to turn a selection that already holds an equation', async () => {
 
 test('asks for LaTeX text when the selection is empty', async () => {
   const host = textHost();
-  host.app.Selection.Text = '  ';
-  host.app.Selection.Range.Text = '  ';
+  host.state.text = '\r';
+  host.state.selectionStart = 0;
+  host.state.selectionEnd = 0;
+  host.state.selectionText = '  ';
   let requests = 0;
   const context = load(host, () => {
     requests += 1;
@@ -2733,23 +2791,23 @@ test('the smart toggle turns a selected equation into LaTeX', async () => {
 
 test('the smart toggle turns selected LaTeX text into an equation', async () => {
   const host = textHost();
-  const context = load(host, (url) => {
-    host.state.requests.push(url);
-    return { status: 200, body: '{"latex":"a+b"}' };
-  });
+  const context = load(host, snippetResponder(host));
   context.OnToggleTex({});
   await flush();
 
   assert.strictEqual(host.state.requests.length, 1);
-  assert.match(host.state.requests[0], /\/clipboard\/write$/);
-  assert.strictEqual(host.state.pastes, 1);
+  assert.match(host.state.requests[0], /\/snippet\?latex=a%2Bb&form=inline&native=1/);
+  assert.deepStrictEqual(paragraphTexts(host), ['A ' + OBJECT + ' B']);
+  assert.strictEqual(host.state.pastes, 0);
   assert.deepStrictEqual(host.state.alerts, []);
 });
 
 test('the smart toggle asks for an equation or LaTeX text when the selection is empty', async () => {
   const host = textHost();
-  host.app.Selection.Text = '';
-  host.app.Selection.Range.Text = '';
+  host.state.text = '\r';
+  host.state.selectionStart = 0;
+  host.state.selectionEnd = 0;
+  host.state.selectionText = '';
   let requests = 0;
   const context = load(host, () => {
     requests += 1;

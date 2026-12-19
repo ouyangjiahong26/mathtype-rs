@@ -211,7 +211,6 @@ var MESSAGES = {
     'error.write_png_failed': '写入 PNG 失败：{message}\n路径：{path}',
     'error.write_html_failed': '写入网页失败：{message}\n路径：{path}',
     'error.replace_text_failed': '替换文本失败：{message}',
-    'error.paste_failed': '粘贴公式失败：{message}',
 
     // Results, notes and selection complaints.
     'msg.not_installed': '未安装',
@@ -435,7 +434,6 @@ var MESSAGES = {
     'error.write_png_failed': 'Cannot write the PNG: {message}\nPath: {path}',
     'error.write_html_failed': 'Cannot write the web page: {message}\nPath: {path}',
     'error.replace_text_failed': 'Cannot replace the text: {message}',
-    'error.paste_failed': 'Cannot paste the equation: {message}',
 
     // Results, notes and selection complaints.
     'msg.not_installed': 'not installed',
@@ -1040,10 +1038,12 @@ function freshEquationBookmark(doc) {
 }
 
 // POST /snippet and answer with the one-paragraph docx bytes and the preview's
-// baseline in EMU.
-function bridgeSnippet(form, latex, bookmark, path, para, onDone) {
+// baseline in EMU. `native` asks for an Office Math paragraph instead of the
+// embedded equation object.
+function bridgeSnippet(form, latex, bookmark, path, para, native, onDone) {
   var query = '/snippet?latex=' + encodeURIComponent(latex) +
     '&form=' + encodeURIComponent(form);
+  if (native) query += '&native=1';
   if (bookmark) {
     query += '&bookmark=' + encodeURIComponent(bookmark.name) +
       '&id=' + bookmark.id;
@@ -1076,15 +1076,16 @@ function freshComposeBookmarkName() {
 function fetchSnippet(form, latex, live, onDone) {
   var numbered = form === 'numbered-left' || form === 'numbered-right';
   var bookmark = numbered ? freshEquationBookmark(hostApp().ActiveDocument) : null;
-  bridgeSnippet(form, latex, bookmark, live.path, live.para, function (err, snippet) {
-    if (err) { onDone(err, null); return; }
-    onDone(null, {
-      bytes: snippet.bytes,
-      baseline: snippet.baseline,
-      numbered: numbered,
-      bookmarkName: bookmark ? bookmark.name : null
+  bridgeSnippet(form, latex, bookmark, live.path, live.para, live.native === true,
+    function (err, snippet) {
+      if (err) { onDone(err, null); return; }
+      onDone(null, {
+        bytes: snippet.bytes,
+        baseline: snippet.baseline,
+        numbered: numbered,
+        bookmarkName: bookmark ? bookmark.name : null
+      });
     });
-  });
 }
 
 // The 1-based paragraph holding a character position, with its live range.
@@ -2791,10 +2792,10 @@ function OnEquationToLatex(control) {
   equationToLatex(hostApp(), function () {});
 }
 
-// The selected LaTeX text becomes an Office native equation: the bridge puts
-// the equation on the system clipboard in every format (OMML first), and the
-// host's own paste replaces the selection with it. That is the same route the
-// Word add-in takes, so the two hosts paste the same bytes. A selection that
+// The selected LaTeX text becomes an Office native equation. The bridge answers
+// a one-paragraph docx holding inline Office Math, which the host imports over
+// the selection through the same paragraph merge and format restore as the
+// inline insert, without touching the system clipboard. A selection that
 // already holds an equation is refused, as on the Word side.
 function latexToEquation(app, done) {
   if (selectedEquationForConversion(app) !== 0) {
@@ -2808,18 +2809,54 @@ function latexToEquation(app, done) {
     done(false);
     return;
   }
-  bridgeXhr('POST', '/clipboard/write', latex,
-    { contentType: 'text/plain; charset=utf-8', timeout: 30000 },
-    function (err) {
-      if (err) { alert(bridgeFailureMessage(err)); done(false); return; }
-      try {
-        app.Selection.Paste();
-        done(true);
-      } catch (e) {
-        alert(t('error.paste_failed', { message: (e && e.message ? e.message : e) }));
-        done(false);
-      }
-    });
+  var doc = app.ActiveDocument;
+  if (!doc) {
+    done(false);
+    return;
+  }
+  var selection = selectionSnapshot(app);
+  var para = caretParagraphIndex(app) || 0;
+  if (!para && selection.hasSelection) {
+    var at = paragraphAtPosition(doc, selection.start);
+    if (at) para = at.index;
+  }
+  var fullName = '';
+  try { fullName = String(doc.FullName || ''); } catch (e) { fullName = ''; }
+  var live = {
+    form: 'inline',
+    native: true,
+    fullPath: fullName,
+    path: '',
+    para: para,
+    seed: selection.seed,
+    selectionStart: selection.start,
+    selectionEnd: selection.end,
+    selectionText: selection.text,
+    hasSelection: selection.hasSelection,
+    deferredSelection: false,
+    paragraphFormat: captureParagraphFormat(doc, para, selection.start),
+    selectionConsumed: false,
+    paragraphCreated: false,
+    equationPara: 0,
+    insertStart: null,
+    bookmarkName: freshComposeBookmarkName(),
+    inserted: false,
+    applying: false,
+    done: false,
+    lastLatex: '',
+    appliedRevision: 0,
+    aborted: false,
+    pollTimer: null
+  };
+  applyComposeLatex(live, latex, function (err) {
+    if (err) {
+      alert(bridgeOrLocalMessage(err));
+      done(false);
+      return;
+    }
+    commitComposeInsertion(live);
+    done(true);
+  });
 }
 
 function OnLatexToEquation(control) {
