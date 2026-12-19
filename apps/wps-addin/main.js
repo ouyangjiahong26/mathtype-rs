@@ -1450,6 +1450,7 @@ function finalizeCompose(live, answer) {
   if (!live.inserted || answer.latex !== live.lastLatex) {
     applyComposeLatex(live, answer.latex, function (err) {
       if (err) {
+        if (live.inserted) commitComposeInsertion(live);
         inserting = false;
         alert(abandonedInsertionMessage(t('msg.insertion_failed', { message: err.message }), answer.latex));
         return;

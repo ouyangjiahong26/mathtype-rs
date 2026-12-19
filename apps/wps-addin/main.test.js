@@ -922,6 +922,54 @@ test('an import failure keeps a selected equation object in place', async () => 
   assert.match(host.state.alerts[0], /无法插入公式/);
 });
 
+test('a final import failure after a live save replaces the selected equation object', async () => {
+  const host = makeHost();
+  selectEquationObject(host);
+  let revision = 0;
+  let active = true;
+  let text = '';
+  let snippetFails = false;
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) return { defer: true };
+    if (url.indexOf('/session/document') >= 0) return { status: 200, body: text };
+    if (url.indexOf('/session?') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({ revision, active, cancelled: false }),
+      };
+    }
+    if (url.indexOf('/snippet') >= 0) {
+      if (snippetFails) return { status: 500, body: 'refused' };
+      return { status: 200, body: 'SNIPPET' };
+    }
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  revision = 1;
+  text = 'x+1';
+  await sleep(320);
+  assert.deepStrictEqual(
+    paragraphTexts(host),
+    ['A' + OBJECT + OBJECT + 'B'],
+    'the live save keeps the selected object while the editor is open'
+  );
+  snippetFails = true;
+  active = false;
+  context.__release('/compose', { status: 200, body: '{"latex":"x+2","revision":2}' });
+  await sleep(160);
+
+  assert.deepStrictEqual(
+    paragraphTexts(host),
+    ['A' + OBJECT + 'B'],
+    'the live-saved equation stays and the selected object is removed'
+  );
+  assert.strictEqual(host.state.bookmarks.size, 0, 'the anchor bookmark is gone');
+  assert.strictEqual(host.state.inserted.length, 1, 'only the live save imported');
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /公式未插入/);
+});
+
 test('restores the inline paragraph format after the host replaces the paragraph', async () => {
   const host = makeHost();
   host.state.paragraphFormat = { Alignment: 2, LeftIndent: 72 };
