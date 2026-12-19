@@ -3257,6 +3257,38 @@ test('other disk commands treat an unreadable Saved property as unsaved', async 
   assert.strictEqual(host.state.writes.length, 1);
 });
 
+test('other disk commands send nothing when an unreadable Saved property is declined', async () => {
+  const host = makeHost();
+  Object.defineProperty(host.app.ActiveDocument, 'Saved', {
+    configurable: true,
+    get() {
+      throw new Error('No directory');
+    },
+  });
+  const messages = [];
+  host.wps.confirm = (message) => {
+    host.state.confirmed += 1;
+    messages.push(message);
+    return false;
+  };
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '{}' };
+  });
+  context.window.prompt = () => 'plain';
+  context.OnNumberEquations({});
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.strictEqual(messages.length, 1);
+  assert.match(messages[0], /No directory/);
+  assert.match(messages[0], /公式编号设置/);
+  assert.strictEqual(requests, 0);
+  assert.deepStrictEqual(host.state.writes, []);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
 test('asks to save a document without a path or file name before exporting the HTML', async () => {
   for (const field of ['FullName', 'Path', 'Name']) {
     const host = makeHost();
