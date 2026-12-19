@@ -94,7 +94,12 @@ unsafe trait IDTExtensibility2: IDispatch {
 #[interface("000C0396-0000-0000-C000-000000000046")]
 unsafe trait IRibbonExtensibility: IDispatch {
     /// Writes the ribbon markup for `ribbon_id` into `ribbon_xml`.
-    fn GetCustomUI(&self, ribbon_id: BSTR, ribbon_xml: *mut BSTR) -> HRESULT;
+    ///
+    /// `ribbon_id` is the host's own `BSTR`, taken as the raw pointer it wraps. The `interface`
+    /// macro hands an argument of an owning type to the implementation by value, so a `BSTR`
+    /// here would be released when the method returns, and the host would release it a second
+    /// time after the call and corrupt the heap.
+    fn GetCustomUI(&self, ribbon_id: *const u16, ribbon_xml: *mut BSTR) -> HRESULT;
 }
 
 /// The add-in object the host connects to.
@@ -417,7 +422,7 @@ impl IDTExtensibility2_Impl for Addin_Impl {
 }
 
 impl IRibbonExtensibility_Impl for Addin_Impl {
-    unsafe fn GetCustomUI(&self, _ribbon_id: BSTR, ribbon_xml: *mut BSTR) -> HRESULT {
+    unsafe fn GetCustomUI(&self, _ribbon_id: *const u16, ribbon_xml: *mut BSTR) -> HRESULT {
         if ribbon_xml.is_null() {
             return E_POINTER;
         }
@@ -556,5 +561,30 @@ pub extern "system" fn DllCanUnloadNow() -> HRESULT {
         S_OK
     } else {
         S_FALSE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_custom_ui_leaves_the_ribbon_id_with_the_host() {
+        let addin: IRibbonExtensibility = Addin {
+            connection: Mutex::new(None),
+        }
+        .into();
+        let ribbon_id = BSTR::from("Microsoft.Word.Document");
+        let mut markup = BSTR::new();
+        unsafe { addin.GetCustomUI(ribbon_id.as_ptr(), &mut markup) }
+            .ok()
+            .expect("the markup is handed over");
+        // The host frees both strings afterwards: the markup it asked for, and the id it still
+        // owns because the add-in only read it.
+        assert!(String::from_utf16_lossy(&markup).contains("<customUI"));
+        assert_eq!(
+            String::from_utf16_lossy(&ribbon_id),
+            "Microsoft.Word.Document"
+        );
     }
 }
