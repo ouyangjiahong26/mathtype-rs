@@ -1384,6 +1384,20 @@ fn a_break_paragraph_yields_and_rewrites_its_values() {
 }
 
 #[test]
+fn a_break_split_across_instr_text_runs_keeps_its_values() {
+    let split = "<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:instrText xml:space=\"preserve\"> SEQ MTChap \\r </w:instrText></w:r>\
+                <w:r><w:rPr><w:vanish/></w:rPr><w:instrText>3</w:instrText></w:r>\
+                <w:r><w:rPr><w:vanish/></w:rPr><w:instrText xml:space=\"preserve\"> \\* MERGEFORMAT </w:instrText></w:r>\
+                <w:r><w:instrText> SEQ MTEqn \\r 0 </w:instrText></w:r></w:p>";
+    assert_eq!(break_values_in_xml(split), Some((Some(3), None)));
+
+    let split_marker = "<w:p><w:r><w:instrText xml:space=\"preserve\"> SEQ MTSec </w:instrText></w:r>\
+                        <w:r><w:instrText>\\r </w:instrText></w:r>\
+                        <w:r><w:instrText>4</w:instrText></w:r></w:p>";
+    assert_eq!(break_values_in_xml(split_marker), Some((None, Some(4))));
+}
+
+#[test]
 fn a_reset_field_code_carries_the_new_counter() {
     let chapter = " SEQ MTChap \\r 2 \\h \\* MERGEFORMAT ";
     assert_eq!(

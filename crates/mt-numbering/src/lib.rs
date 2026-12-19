@@ -1039,9 +1039,36 @@ pub fn break_values_in_xml(paragraph: &str) -> Option<(Option<usize>, Option<usi
             .collect();
         digits.parse().ok()
     }
-    let chapter = after(paragraph, "SEQ MTChap \\r ");
-    let section = after(paragraph, "SEQ MTSec \\r ");
+    // Word splits a field instruction across several w:instrText runs once it rewrites the
+    // field, so the marker and its counter must be read from the concatenated instruction text.
+    let instructions = field_instruction_text(paragraph);
+    let search = if instructions.is_empty() {
+        paragraph
+    } else {
+        instructions.as_str()
+    };
+    let chapter = after(search, "SEQ MTChap \\r ");
+    let section = after(search, "SEQ MTSec \\r ");
     (chapter.is_some() || section.is_some()).then_some((chapter, section))
+}
+
+/// The text of every w:instrText run in a paragraph, concatenated in document order.
+fn field_instruction_text(paragraph: &str) -> String {
+    const OPEN: &str = "<w:instrText";
+    const CLOSE: &str = "</w:instrText>";
+    let mut out = String::new();
+    let mut rest = paragraph;
+    while let Some(open) = rest.find(OPEN) {
+        let after = &rest[open + OPEN.len()..];
+        let Some(tag_end) = after.find('>') else {
+            break;
+        };
+        let tail = &after[tag_end + 1..];
+        let Some(close) = tail.find(CLOSE) else { break };
+        out.push_str(&tail[..close]);
+        rest = &tail[close + CLOSE.len()..];
+    }
+    out
 }
 
 /// The same paragraph with the chapter and/or section values replaced, the rest kept.
