@@ -566,6 +566,13 @@ function selectPlainLatex(host, before, latex, after) {
   };
 }
 
+function selectEquationObject(host) {
+  host.state.text = 'A' + OBJECT + 'B\r';
+  host.state.selectionStart = 1;
+  host.state.selectionEnd = 2;
+  host.state.selectionText = '';
+}
+
 function liveSaveResponder(host, savedText) {
   return (url) => {
     host.state.requests.push(url);
@@ -811,10 +818,7 @@ test('omits a selection too long to carry in the compose request line', async ()
 
 test('an inline insert replaces a selected equation object without seeding from it', async () => {
   const host = makeHost();
-  host.state.text = 'A' + OBJECT + 'B\r';
-  host.state.selectionStart = 1;
-  host.state.selectionEnd = 2;
-  host.state.selectionText = '';
+  selectEquationObject(host);
   const context = load(host, insertResponder(host, { latex: 'x+1' }));
   context.insertEquationObject('inline');
   await flush();
@@ -824,7 +828,98 @@ test('an inline insert replaces a selected equation object without seeding from 
   assert.ok(compose.indexOf('seed=') < 0, 'the selected object is not a seed');
   assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
   assert.strictEqual(host.app.ActiveDocument.Paragraphs.Count, 1);
+  assert.strictEqual(host.state.bookmarks.size, 0, 'the committed insert removes its anchor');
   assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('a cancelled inline session keeps a selected equation object', async () => {
+  const host = makeHost();
+  selectEquationObject(host);
+  const context = load(host, liveSaveResponder(host, 'x+1'));
+  context.insertEquationObject('inline');
+  await sleep(320);
+  context.__release('/compose', {
+    status: 200,
+    body: '{"latex":"","cancelled":true,"revision":1}',
+  });
+  await sleep(140);
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.state.bookmarks.size, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('an empty result after a live save keeps a selected equation object', async () => {
+  const host = makeHost();
+  selectEquationObject(host);
+  const context = load(host, liveSaveResponder(host, 'x+1'));
+  context.insertEquationObject('inline');
+  await sleep(320);
+  context.__release('/compose', { status: 400, body: '编辑器没有产出公式' });
+  await sleep(140);
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.state.bookmarks.size, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('a blank live save keeps a selected equation object until a later save', async () => {
+  const host = makeHost();
+  selectEquationObject(host);
+  let revision = 0;
+  let active = true;
+  let text = '';
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) return { defer: true };
+    if (url.indexOf('/session/document') >= 0) return { status: 200, body: text };
+    if (url.indexOf('/session?') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({ revision, active, cancelled: false }),
+      };
+    }
+    if (url.indexOf('/snippet') >= 0) return { status: 200, body: 'SNIPPET' };
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('inline');
+  revision = 1;
+  text = 'x+1';
+  await sleep(320);
+  revision = 2;
+  text = '';
+  await sleep(320);
+  assert.deepStrictEqual(
+    paragraphTexts(host),
+    ['A' + OBJECT + 'B'],
+    'the blank save restored the original object'
+  );
+  assert.strictEqual(host.state.bookmarks.size, 0);
+  revision = 3;
+  text = 'x+2';
+  await sleep(320);
+  active = false;
+  context.__release('/compose', { status: 200, body: '{"latex":"x+2","revision":3}' });
+  await sleep(140);
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.state.inserted.length, 2, 'the later save replaced the object again');
+  assert.strictEqual(host.state.bookmarks.size, 0);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('an import failure keeps a selected equation object in place', async () => {
+  const host = makeHost();
+  selectEquationObject(host);
+  host.state.insertFails = true;
+  const context = load(host, insertResponder(host, { latex: '\\sqrt{x}' }));
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.state.bookmarks.size, 0);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /无法插入公式/);
 });
 
 test('restores the inline paragraph format after the host replaces the paragraph', async () => {

@@ -781,8 +781,9 @@ function selectionLatex() {
 
 // The selection when an insert starts: its range, the selected plain text
 // without a trailing paragraph mark, and whether that text can seed the
-// editor. A selected equation object is not text to seed from, but the inline
-// insert still replaces its range.
+// editor. A selected equation object is not text to seed from: the inline
+// insert keeps its range while the editor stays open and removes it only once
+// the editor commits.
 function selectionSnapshot(app) {
   var sel = app.Selection;
   var start = 0;
@@ -818,7 +819,8 @@ function selectionSnapshot(app) {
     text: plain,
     seed: selectable ? plain : '',
     selectable: selectable,
-    hasSelection: hasSelection
+    hasSelection: hasSelection,
+    hasEquation: hasEquation
   };
 }
 
@@ -1114,6 +1116,27 @@ function dropComposeAnchor(live) {
   } catch (e) { /* nothing to remove */ }
 }
 
+// Drop the live anchor. When the inline insert deferred removing a selected
+// equation object until the editor finished, remove that original range after
+// the inserted equation now; until then cancelling, an empty result, a blank
+// live save or a failed import leaves the selected object in the document.
+function commitComposeInsertion(live) {
+  if (live.deferredSelection) {
+    var doc = hostApp().ActiveDocument;
+    var span = live.selectionEnd - live.selectionStart;
+    var anchorEnd = null;
+    try {
+      if (doc && doc.Bookmarks && doc.Bookmarks.Exists(live.bookmarkName)) {
+        anchorEnd = doc.Bookmarks.Item(live.bookmarkName).Range.End;
+      }
+    } catch (e) { anchorEnd = null; }
+    if (anchorEnd !== null && span > 0) {
+      try { doc.Range(anchorEnd, anchorEnd + span).Delete(); } catch (e1) { /* leave the object */ }
+    }
+  }
+  dropComposeAnchor(live);
+}
+
 // Put the caret at the previous save's equation, deleting it first, so a later save
 // replaces the equation instead of stacking another copy. The first save replaces
 // the selected LaTeX text when there is one, and display or numbered forms create
@@ -1142,7 +1165,8 @@ function selectComposeAnchor(live, onDone) {
     // Only the inline form replaces the selected LaTeX text. A display or
     // numbered equation is a new paragraph after the caret paragraph, which
     // leaves the original text paragraph untouched.
-    if (live.form === 'inline' && live.hasSelection && !live.selectionConsumed) {
+    if (live.form === 'inline' && live.hasSelection && !live.selectionConsumed &&
+      !live.deferredSelection) {
       doc.Range(live.selectionStart, live.selectionEnd).Delete();
       live.selectionConsumed = true;
     }
@@ -1430,12 +1454,12 @@ function finalizeCompose(live, answer) {
         alert(abandonedInsertionMessage(t('msg.insertion_failed', { message: err.message }), answer.latex));
         return;
       }
-      dropComposeAnchor(live);
+      commitComposeInsertion(live);
       inserting = false;
     });
     return;
   }
-  dropComposeAnchor(live);
+  commitComposeInsertion(live);
   inserting = false;
 }
 
@@ -1479,6 +1503,7 @@ function insertEquationObject(form) {
     selectionEnd: selection.end,
     selectionText: selection.text,
     hasSelection: selection.hasSelection,
+    deferredSelection: form === 'inline' && selection.hasSelection && selection.hasEquation,
     paragraphFormat: paragraphFormat,
     selectionConsumed: false,
     paragraphCreated: false,
@@ -1507,7 +1532,7 @@ function insertEquationObject(form) {
           });
           return;
         }
-        if (live.inserted) dropComposeAnchor(live);
+        if (live.inserted) commitComposeInsertion(live);
         inserting = false;
         alert(bridgeFailureMessage(err));
         return;
