@@ -3097,6 +3097,25 @@ test('closing the web dialog without submitting cancels the command', async () =
   assert.strictEqual(host.state.dialogStorage.size, 0);
 });
 
+test('a web dialog left open times out and cancels the command', async () => {
+  const host = makeHost();
+  const records = withWebDialog(host, { onShow() {} });
+  const context = load(host, () => {
+    throw new Error('no request expected');
+  });
+  context.DIALOG_POLL_MS = 1;
+  context.DIALOG_TIMEOUT_MS = 30;
+  context.OnBatchConvert({});
+  assert.strictEqual(records.length, 1);
+  assert.ok(
+    await waitFor(() => records[0].deleted),
+    'the dialog is destroyed after the timeout'
+  );
+  assert.strictEqual(host.state.dialogStorage.size, 0, 'the storage keys are cleared');
+  assert.deepStrictEqual(host.state.requests, []);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
 test('falls back to window.prompt when the host cannot open a web dialog', async () => {
   const host = makeHost();
   withWebDialog(host);

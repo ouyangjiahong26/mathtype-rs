@@ -121,7 +121,6 @@ var MESSAGES = {
     'dialog.title': 'MathType-rs',
     'dialog.ok': '确定',
     'dialog.cancel': '取消',
-    'dialog.error_request': '无法读取对话框内容，请关闭窗口后重试。',
     'dialog.unavailable_default': '当前宿主无法显示输入对话框，将按默认值继续：{detail}。是否继续？',
     'dialog.fallback.modify_break': '章号 1',
     'dialog.fallback.modify_chapter': '章号 1',
@@ -346,7 +345,6 @@ var MESSAGES = {
     'dialog.title': 'MathType-rs',
     'dialog.ok': 'OK',
     'dialog.cancel': 'Cancel',
-    'dialog.error_request': 'Could not read the dialog request. Close this window and try again.',
     'dialog.unavailable_default': 'This host cannot show an input dialog. Continue with the default: {detail}?',
     'dialog.fallback.modify_break': 'chapter number 1',
     'dialog.fallback.modify_chapter': 'chapter number 1',
@@ -1373,6 +1371,9 @@ function OnInsertSectionBreak(control) { insertBreak('section'); }
 // ---------------------------------------------------------------------------
 
 var DIALOG_POLL_MS = 100;
+// A dialog that stays open this long is treated as abandoned so a broken host
+// cannot keep the modal window and its storage keys alive indefinitely.
+var DIALOG_TIMEOUT_MS = 600000;
 var dialogSequence = 0;
 
 function wpsHost() {
@@ -1465,6 +1466,7 @@ function openWebDialog(spec, onResult) {
   }
   var finished = false;
   var timerId = null;
+  var startedAt = new Date().getTime();
   function finish(values) {
     if (finished) return;
     finished = true;
@@ -1477,6 +1479,10 @@ function openWebDialog(spec, onResult) {
   }
   function poll() {
     if (finished) return;
+    if (DIALOG_TIMEOUT_MS > 0 && new Date().getTime() - startedAt >= DIALOG_TIMEOUT_MS) {
+      finish(null);
+      return;
+    }
     var text = null;
     try { text = storage.getItem(resultKey); } catch (eRead) { text = null; }
     if (text) {
