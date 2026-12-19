@@ -1384,6 +1384,46 @@ fn a_break_paragraph_yields_and_rewrites_its_values() {
 }
 
 #[test]
+fn a_break_split_across_instr_text_runs_keeps_its_values() {
+    let split = "<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:instrText xml:space=\"preserve\"> SEQ MTChap \\r </w:instrText></w:r>\
+                <w:r><w:rPr><w:vanish/></w:rPr><w:instrText>3</w:instrText></w:r>\
+                <w:r><w:rPr><w:vanish/></w:rPr><w:instrText xml:space=\"preserve\"> \\* MERGEFORMAT </w:instrText></w:r>\
+                <w:r><w:instrText> SEQ MTEqn \\r 0 </w:instrText></w:r></w:p>";
+    assert_eq!(break_values_in_xml(split), Some((Some(3), None)));
+
+    let split_marker = "<w:p><w:r><w:instrText xml:space=\"preserve\"> SEQ MTSec </w:instrText></w:r>\
+                        <w:r><w:instrText>\\r </w:instrText></w:r>\
+                        <w:r><w:instrText>4</w:instrText></w:r></w:p>";
+    assert_eq!(break_values_in_xml(split_marker), Some((None, Some(4))));
+}
+
+#[test]
+fn a_split_break_paragraph_rewrites_its_values() {
+    let split_digits = "<w:p><w:r><w:instrText xml:space=\"preserve\"> SEQ MTChap \\r </w:instrText></w:r>\
+        <w:r><w:instrText>1</w:instrText></w:r>\
+        <w:r><w:instrText>2</w:instrText></w:r>\
+        <w:r><w:instrText xml:space=\"preserve\"> \\* MERGEFORMAT </w:instrText></w:r>\
+        <w:r><w:instrText xml:space=\"preserve\"> SEQ MTSec \\r 4 \\* MERGEFORMAT </w:instrText></w:r></w:p>";
+    assert_eq!(break_values_in_xml(split_digits), Some((Some(12), Some(4))));
+    let rewritten = rewrite_break_paragraph(split_digits, Some(7), Some(2)).unwrap();
+    assert_eq!(break_values_in_xml(&rewritten), Some((Some(7), Some(2))));
+    assert!(
+        rewritten.contains("<w:instrText>7</w:instrText>"),
+        "{rewritten}"
+    );
+    assert!(
+        !rewritten.contains("<w:instrText>1</w:instrText>"),
+        "{rewritten}"
+    );
+
+    let split_marker = "<w:p><w:r><w:instrText xml:space=\"preserve\"> SEQ MTSec </w:instrText></w:r>\
+        <w:r><w:instrText>\\r </w:instrText></w:r>\
+        <w:r><w:instrText>4</w:instrText></w:r></w:p>";
+    let rewritten = rewrite_break_paragraph(split_marker, None, Some(6)).unwrap();
+    assert_eq!(break_values_in_xml(&rewritten), Some((None, Some(6))));
+}
+
+#[test]
 fn a_reset_field_code_carries_the_new_counter() {
     let chapter = " SEQ MTChap \\r 2 \\h \\* MERGEFORMAT ";
     assert_eq!(
@@ -1454,4 +1494,16 @@ fn the_last_reset_field_before_the_caret_sets_the_next_value() {
         last_break_value_in_xml(&equation_section, BreakKind::Section),
         Some(2)
     );
+}
+
+#[test]
+fn the_last_value_reads_break_fields_split_across_runs() {
+    let xml = "<w:body><w:p><w:r><w:instrText xml:space=\"preserve\"> SEQ MTChap \\r </w:instrText></w:r>\
+        <w:r><w:instrText>4</w:instrText></w:r></w:p>\
+        <w:p><w:r><w:instrText xml:space=\"preserve\"> SEQ MTChap </w:instrText></w:r>\
+        <w:r><w:instrText>\\r </w:instrText></w:r>\
+        <w:r><w:instrText>9</w:instrText></w:r></w:p>\
+        <w:p><w:r><w:instrText xml:space=\"preserve\"> SEQ MTSec \\r 2 </w:instrText></w:r></w:p></w:body>";
+    assert_eq!(last_break_value_in_xml(xml, BreakKind::Chapter), Some(9));
+    assert_eq!(last_break_value_in_xml(xml, BreakKind::Section), Some(2));
 }

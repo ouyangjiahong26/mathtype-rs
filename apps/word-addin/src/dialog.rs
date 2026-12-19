@@ -15,8 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE, CBS_DROPDOWN, CBS_DROPDOWNLIST, DS_MODALFRAME,
     DS_SETFONT, DialogBoxIndirectParamW, ES_AUTOHSCROLL, EndDialog, GWLP_USERDATA, GetDlgItem,
     GetDlgItemTextW, GetWindowLongPtrW, IDCANCEL, IDOK, MB_ICONWARNING, MB_OK, MessageBoxW,
-    SendDlgItemMessageW, SetDlgItemTextW, SetWindowLongPtrW, WM_COMMAND, WM_INITDIALOG, WS_BORDER,
-    WS_CAPTION, WS_CHILD, WS_GROUP, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    SendDlgItemMessageW, SetWindowLongPtrW, WM_COMMAND, WM_INITDIALOG, WS_BORDER, WS_CAPTION,
+    WS_CHILD, WS_GROUP, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::PCWSTR;
 
@@ -80,13 +80,6 @@ unsafe extern "system" fn dialog_proc(
         WM_INITDIALOG => {
             let state = lparam.0 as *mut State;
             unsafe { SetWindowLongPtrW(dialog, GWLP_USERDATA, state as isize) };
-            let state = unsafe { &*state };
-            if let Some(value) = state.chapter {
-                set_text(dialog, CHAPTER_ID, &value.to_string());
-            }
-            if let Some(value) = state.section {
-                set_text(dialog, SECTION_ID, &value.to_string());
-            }
             1
         }
         WM_COMMAND => {
@@ -164,13 +157,6 @@ fn parse_value(text: &str) -> Option<usize> {
         .parse::<usize>()
         .ok()
         .filter(|value| *value >= 1)
-}
-
-fn set_text(dialog: HWND, id: i32, text: &str) {
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    unsafe {
-        let _ = SetDlgItemTextW(dialog, id, PCWSTR(wide.as_ptr()));
-    };
 }
 
 fn warn(dialog: HWND, text: &str) {
@@ -476,7 +462,8 @@ fn template(state: &State) -> Vec<u8> {
     push_utf16(&mut out, "Microsoft YaHei UI");
     align(&mut out);
 
-    if state.chapter.is_some() {
+    if let Some(value) = state.chapter {
+        let text = value.to_string();
         item(
             &mut out,
             static_style(),
@@ -497,10 +484,11 @@ fn template(state: &State) -> Vec<u8> {
             14,
             CHAPTER_ID as u16,
             Class::Edit,
-            "",
+            &text,
         );
     }
-    if state.section.is_some() {
+    if let Some(value) = state.section {
+        let text = value.to_string();
         item(
             &mut out,
             static_style(),
@@ -521,7 +509,7 @@ fn template(state: &State) -> Vec<u8> {
             14,
             SECTION_ID as u16,
             Class::Edit,
-            "",
+            &text,
         );
     }
     item(
@@ -678,6 +666,27 @@ mod tests {
         assert_eq!(out, vec![0xE0, 0x7A, 0xF7, 0x53, 0x00, 0x00]);
         align(&mut out);
         assert_eq!(out.len() % 4, 0);
+    }
+
+    #[test]
+    fn the_template_opens_with_the_breaks_current_values() {
+        fn contains(bytes: &[u8], text: &str) -> bool {
+            let pattern: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            bytes.windows(pattern.len()).any(|window| window == pattern)
+        }
+        let both = template(&State {
+            chapter: Some(14),
+            section: Some(27),
+            result: None,
+        });
+        assert!(contains(&both, "14"), "chapter value missing: {both:?}");
+        assert!(contains(&both, "27"), "section value missing: {both:?}");
+        let chapter_only = template(&State {
+            chapter: Some(31),
+            section: None,
+            result: None,
+        });
+        assert!(contains(&chapter_only, "31"));
     }
 
     #[test]
