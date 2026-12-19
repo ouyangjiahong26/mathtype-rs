@@ -1054,21 +1054,33 @@ pub fn break_values_in_xml(paragraph: &str) -> Option<(Option<usize>, Option<usi
 
 /// The text of every w:instrText run in a paragraph, concatenated in document order.
 fn field_instruction_text(paragraph: &str) -> String {
+    field_instruction_segments(paragraph).0
+}
+
+/// The concatenated instruction text together with, for each run's text, its byte span in the
+/// concatenated string and the byte offset its text starts at in the paragraph.
+fn field_instruction_segments(paragraph: &str) -> (String, Vec<(usize, usize, usize)>) {
     const OPEN: &str = "<w:instrText";
     const CLOSE: &str = "</w:instrText>";
-    let mut out = String::new();
-    let mut rest = paragraph;
-    while let Some(open) = rest.find(OPEN) {
-        let after = &rest[open + OPEN.len()..];
+    let mut text = String::new();
+    let mut segments = Vec::new();
+    let mut rest_at = 0usize;
+    while let Some(open) = paragraph[rest_at..].find(OPEN).map(|at| rest_at + at) {
+        let after = &paragraph[open + OPEN.len()..];
         let Some(tag_end) = after.find('>') else {
             break;
         };
-        let tail = &after[tag_end + 1..];
-        let Some(close) = tail.find(CLOSE) else { break };
-        out.push_str(&tail[..close]);
-        rest = &tail[close + CLOSE.len()..];
+        let content_start = open + OPEN.len() + tag_end + 1;
+        let Some(close) = paragraph[content_start..].find(CLOSE) else {
+            break;
+        };
+        let content_end = content_start + close;
+        let text_start = text.len();
+        text.push_str(&paragraph[content_start..content_end]);
+        segments.push((text_start, text.len(), content_start));
+        rest_at = content_end + CLOSE.len();
     }
-    out
+    (text, segments)
 }
 
 /// The same paragraph with the chapter and/or section values replaced, the rest kept.
@@ -1096,25 +1108,54 @@ pub fn rewrite_break_paragraph(
             "the break carries no section value".to_owned(),
         ));
     }
+    let (instructions, segments) = field_instruction_segments(paragraph);
+    let (text, segments) = if instructions.is_empty() {
+        (paragraph.to_owned(), vec![(0, paragraph.len(), 0)])
+    } else {
+        (instructions, segments)
+    };
+    let edits = break_field_edits(&text, chapter, section);
+    Ok(apply_instruction_edits(paragraph, &segments, &edits))
+}
+
+/// Applies field-code edits read from concatenated instruction text back to the paragraph.
+///
+/// Word splits a field instruction across several w:instrText runs, so an edit's span may cover
+/// more than one run. The replacement text goes into the first run the span touches and the
+/// remaining affected runs lose their part of the span, keeping the run boundaries intact.
+fn apply_instruction_edits(
+    paragraph: &str,
+    segments: &[(usize, usize, usize)],
+    edits: &[FieldEdit],
+) -> String {
+    let mut source_edits: Vec<(usize, usize, String)> = Vec::new();
+    for edit in edits {
+        let mut placed = false;
+        for &(text_start, text_end, xml_start) in segments {
+            let start = edit.start.max(text_start);
+            let end = edit.end.min(text_end);
+            if start >= end {
+                continue;
+            }
+            let replacement = if placed {
+                String::new()
+            } else {
+                placed = true;
+                edit.text.clone()
+            };
+            source_edits.push((
+                xml_start + (start - text_start),
+                xml_start + (end - text_start),
+                replacement,
+            ));
+        }
+    }
+    source_edits.sort_by_key(|(start, _, _)| *start);
     let mut out = paragraph.to_owned();
-    if let (Some(value), Some(old)) = (chapter, old_chapter) {
-        out = out.replace(
-            &format!("SEQ MTChap \\r {old}"),
-            &format!("SEQ MTChap \\r {value}"),
-        );
-        out = out.replace(
-            &format!("Equation Chapter {old} Section"),
-            &format!("Equation Chapter {value} Section"),
-        );
+    for (start, end, replacement) in source_edits.into_iter().rev() {
+        out.replace_range(start..end, &replacement);
     }
-    if let (Some(value), Some(old)) = (section, old_section) {
-        out = out.replace(
-            &format!("SEQ MTSec \\r {old}"),
-            &format!("SEQ MTSec \\r {value}"),
-        );
-        out = out.replace(&format!(" Section {old}"), &format!(" Section {value}"));
-    }
-    Ok(out)
+    out
 }
 
 /// One replacement a break's field code takes: the counter text to swap out.
@@ -1184,11 +1225,18 @@ fn counter_edit(code: &str, marker: &str, value: usize) -> Option<FieldEdit> {
 /// Fields are exported as instruction text, so the markup holds the counters in document order
 /// and the last one belongs to the nearest break.
 pub fn last_break_value_in_xml(xml: &str, kind: BreakKind) -> Option<usize> {
+    let instructions = field_instruction_text(xml);
+    let search = if instructions.is_empty() {
+        xml
+    } else {
+        instructions.as_str()
+    };
     let marker = format!("SEQ {} \\r ", kind.counter());
-    xml.match_indices(marker.as_str())
+    search
+        .match_indices(marker.as_str())
         .filter_map(|(at, _)| {
             let start = at + marker.len();
-            let digits: String = xml[start..]
+            let digits: String = search[start..]
                 .chars()
                 .take_while(char::is_ascii_digit)
                 .collect();
