@@ -1469,6 +1469,10 @@ fn new_equation_preferences() -> Result<mt_mtef::Preferences, String> {
 }
 
 /// The range whose objects a selection-scoped run covers.
+///
+/// Word's Selection exposes no range count. A discontiguous selection reports
+/// `wdSelectionNormal` and its Range is the most recently selected subrange, so only that
+/// subrange is covered.
 fn format_selection_range(application: &Object) -> Result<Object, String> {
     let selection = word::selection(application)
         .map_err(|error| t!(Text::ReadSelectionFailed, error = error))?;
