@@ -34,7 +34,7 @@ apps/wps-addin/install-linux.sh
 
 脚本完成五件事：
 
-1. 把 `ribbon.xml`、`main.js`、`images/`、`index.html` 写入 `~/.local/share/Kingsoft/wps/jsaddons/` 下的两个目录：`MathTypeRs_<版本>/` 与 `MathTypeRs_/`。前者是带版本号的目录，后者是 WPS 按加载项名解析的目录。`<版本>` 取仓库根 `Cargo.toml` 的 `[workspace.package] version`。`ribbon.xml` 是按系统语言从 `ribbon.zh-CN.xml` 与 `ribbon.en-US.xml` 里选定的一份：`LC_ALL`、`LC_MESSAGES`、`LANG` 中第一个设了非空值的，主语言是中文就选中文，否则选英文。
+1. 把 `ribbon.xml`、`main.js`、`dialog.html`、`images/`、`index.html` 写入 `~/.local/share/Kingsoft/wps/jsaddons/` 下的两个目录：`MathTypeRs_<版本>/` 与 `MathTypeRs_/`。前者是带版本号的目录，后者是 WPS 按加载项名解析的目录。`<版本>` 取仓库根 `Cargo.toml` 的 `[workspace.package] version`。`ribbon.xml` 是按系统语言从 `ribbon.zh-CN.xml` 与 `ribbon.en-US.xml` 里选定的一份：`LC_ALL`、`LC_MESSAGES`、`LANG` 中第一个设了非空值的，主语言是中文就选中文，否则选英文。
 2. 把 `serve_addin.py` 复制到 `$XDG_DATA_HOME/mathtype-rs/serve_addin.py`（未设置 `XDG_DATA_HOME` 时为 `~/.local/share/mathtype-rs/serve_addin.py`）。静态服务运行这个脚本，响应一律带 `Cache-Control: no-store`，并把当前版本目录映射到 `MathTypeRs_<版本>/` 前缀。`publish.xml` 的 URL 带这个前缀，升级后 URL 变化，WPS 不会复用旧版本缓存。根路径仍提供同一目录，供下面的健康检查使用。
 3. 把版本号、发现文件目录与选定的语言写进两份 `main.js`，让加载项的“检查转换服务”弹窗能报出版本，并读到 `$XDG_DATA_HOME/mathtype-rs/bridge.json`（未设置 `XDG_DATA_HOME` 时为 `~/.local/share/mathtype-rs/bridge.json`）。
 4. 在 `publish.xml` 里增加本加载项的 `jspluginonline` 条目，指向 `http://127.0.0.1:3890/MathTypeRs_<版本>/`。其它加载项的条目原样保留。清单已存在但无法解析时脚本停止，不覆盖。

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>MathType-rs</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    font-size: 13px; color: #1f2328; background: #ffffff;
+    padding: 16px 18px; box-sizing: border-box;
+  }
+  h1 { margin: 0 0 14px; font-size: 16px; font-weight: 600; }
+  .field { margin: 0 0 12px; }
+  .field label { display: block; margin: 0 0 4px; line-height: 1.4; }
+  select, input[type="text"] {
+    width: 100%; box-sizing: border-box; padding: 6px 8px;
+    font-size: 13px; border: 1px solid #8c959f; border-radius: 3px;
+    background: #ffffff; color: #1f2328;
+  }
+  input[type="text"]:focus, select:focus { outline: 2px solid #0969da; outline-offset: -1px; }
+  #error { min-height: 18px; margin: 4px 0 8px; color: #b42318; line-height: 1.4; }
+  .buttons { text-align: right; }
+  button { min-width: 72px; padding: 6px 14px; font-size: 13px; border-radius: 3px; cursor: pointer; }
+  #ok { border: 1px solid #0969da; background: #0969da; color: #ffffff; margin-right: 8px; }
+  #cancel { border: 1px solid #8c959f; background: #ffffff; color: #1f2328; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<h1 id="title">MathType-rs</h1>
+<form id="form" autocomplete="off">
+  <div id="fields"></div>
+  <div id="error"></div>
+  <div class="buttons">
+    <button type="submit" id="ok">OK</button>
+    <button type="button" id="cancel">Cancel</button>
+  </div>
+</form>
+<script>
+(function () {
+  'use strict';
+  function dialogHost() {
+    try {
+      if (window.wps) return window.wps;
+      if (window.Application) return window.Application;
+    } catch (e) { /* fall through */ }
+    try { if (typeof wps !== 'undefined' && wps) return wps; } catch (e2) { /* absent */ }
+    return null;
+  }
+  function storage() {
+    var host = dialogHost();
+    try { return host && host.PluginStorage ? host.PluginStorage : null; } catch (e) { return null; }
+  }
+  function queryKey() {
+    var match = /[?&]key=([^&#]*)/.exec(String(window.location.search || ''));
+    return match ? decodeURIComponent(match[1]) : '';
+  }
+  var key = queryKey();
+  var requestKey = 'mathTypeRsDialogRequest.' + key;
+  var resultKey = 'mathTypeRsDialogResult.' + key;
+  var entries = [];
+  var spec = null;
+
+  function failRequest() {
+    document.getElementById('title').textContent = 'MathType-rs';
+    document.getElementById('error').textContent =
+      '无法读取对话框内容，请关闭窗口后重试。 / Could not read the dialog request.';
+    document.getElementById('ok').style.display = 'none';
+  }
+  function readSpec() {
+    var store = storage();
+    if (!store || !key) return null;
+    try {
+      var text = store.getItem(requestKey);
+      return text ? JSON.parse(text) : null;
+    } catch (e) { return null; }
+  }
+  function writeResult(result) {
+    var store = storage();
+    if (store) {
+      try { store.setItem(resultKey, JSON.stringify(result)); } catch (e) { /* window stays open */ }
+    }
+    try { window.close(); } catch (e2) { /* host closes on navigation */ }
+  }
+  function cancel() {
+    writeResult({ cancelled: true });
+  }
+  function valueOf(name) {
+    for (var i = 0; i < entries.length; i++) {
+      if (entries[i].field.name === name) return entries[i].control.value;
+    }
+    return '';
+  }
+  function visible(field) {
+    if (!field.showWhen) return true;
+    var allowed = field.showWhen.values || [];
+    return allowed.indexOf(String(valueOf(field.showWhen.field))) >= 0;
+  }
+  function updateVisibility() {
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      var shown = visible(entry.field);
+      entry.row.className = shown ? 'field' : 'field hidden';
+      entry.control.disabled = !shown;
+    }
+  }
+  function addField(container, field) {
+    var row = document.createElement('div');
+    row.className = 'field';
+    var label = document.createElement('label');
+    label.textContent = field.label || field.name;
+    row.appendChild(label);
+    var control;
+    if (field.type === 'select') {
+      control = document.createElement('select');
+      var options = field.options || [];
+      for (var i = 0; i < options.length; i++) {
+        var option = document.createElement('option');
+        option.value = options[i].value;
+        option.textContent = options[i].label || options[i].value;
+        control.appendChild(option);
+      }
+      control.value = field.value !== undefined ? String(field.value) : (options[0] ? options[0].value : '');
+      control.onchange = updateVisibility;
+    } else {
+      control = document.createElement('input');
+      control.type = 'text';
+      control.value = field.value !== undefined ? String(field.value) : '';
+    }
+    control.name = field.name;
+    row.appendChild(control);
+    container.appendChild(row);
+    entries.push({ field: field, control: control, row: row });
+  }
+  function showError(message) {
+    document.getElementById('error').textContent = message || '';
+  }
+  function collectAndValidate() {
+    var values = {};
+    for (var i = 0; i < entries.length; i++) {
+      var field = entries[i].field;
+      if (!visible(field)) continue;
+      var raw = String(entries[i].control.value || '').replace(/^\s+|\s+$/g, '');
+      if (field.pattern) {
+        var pattern = null;
+        try { pattern = new RegExp(field.pattern, field.ignoreCase ? 'i' : ''); } catch (e) { pattern = null; }
+        if (pattern && !pattern.test(raw)) {
+          showError(field.patternMessage || 'Invalid value.');
+          try { entries[i].control.focus(); } catch (e2) { /* focus is optional */ }
+          return null;
+        }
+      }
+      values[field.name] = raw;
+    }
+    return values;
+  }
+  function init() {
+    document.getElementById('cancel').onclick = cancel;
+    document.onkeydown = function (event) {
+      var code = event && (event.keyCode || event.which);
+      if (code === 27) {
+        if (event && event.preventDefault) event.preventDefault();
+        cancel();
+      }
+    };
+    if (!storage() || !key) { failRequest(); return; }
+    spec = readSpec();
+    if (!spec) { failRequest(); return; }
+    document.getElementById('title').textContent = spec.title || 'MathType-rs';
+    document.getElementById('ok').textContent = spec.okLabel || 'OK';
+    document.getElementById('cancel').textContent = spec.cancelLabel || 'Cancel';
+    var container = document.getElementById('fields');
+    var fields = spec.fields || [];
+    for (var i = 0; i < fields.length; i++) addField(container, fields[i]);
+    updateVisibility();
+    document.getElementById('form').onsubmit = function (event) {
+      if (event && event.preventDefault) event.preventDefault();
+      var values = collectAndValidate();
+      if (!values) return false;
+      writeResult({ values: values });
+      return false;
+    };
+  }
+  init();
+})();
+</script>
+</body>
+</html>

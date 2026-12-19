@@ -32,6 +32,8 @@ class ServeAddinTests(unittest.TestCase):
             f.write("<script src='js/main.js'></script>\n")
         with open(os.path.join(self.addin, 'ribbon.xml'), 'w', encoding='utf-8') as f:
             f.write('<ribbon></ribbon>\n')
+        with open(os.path.join(self.addin, 'dialog.html'), 'w', encoding='utf-8') as f:
+            f.write('<!DOCTYPE html><title>dialog</title>\n')
         os.mkdir(os.path.join(self.addin, 'images'))
         with open(os.path.join(self.addin, 'images', 'check_bridge.png'), 'wb') as f:
             f.write(b'\x89PNG\r\n\x1a\n')
@@ -79,10 +81,10 @@ class ServeAddinTests(unittest.TestCase):
 
     def test_every_add_in_resource_is_served_without_client_side_caching(self):
         for path in ('/', '/index.html', '/main.js', '/js/main.js',
-                     '/ribbon.xml', '/images/check_bridge.png',
+                     '/ribbon.xml', '/dialog.html', '/images/check_bridge.png',
                      f'{ADDIN_PREFIX}/', f'{ADDIN_PREFIX}/index.html',
                      f'{ADDIN_PREFIX}/main.js', f'{ADDIN_PREFIX}/js/main.js',
-                     f'{ADDIN_PREFIX}/ribbon.xml',
+                     f'{ADDIN_PREFIX}/ribbon.xml', f'{ADDIN_PREFIX}/dialog.html',
                      f'{ADDIN_PREFIX}/images/check_bridge.png'):
             with self.subTest(path=path):
                 response, _ = self.get(path)

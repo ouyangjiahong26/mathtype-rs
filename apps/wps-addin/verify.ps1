@@ -98,8 +98,9 @@ Write-Host '=== 2. files and manifests ===' -ForegroundColor Cyan
 $ribbon = Join-Path $TargetDir 'ribbon.xml'
 $mainjs = Join-Path $TargetDir 'main.js'
 $jsmain = Join-Path $TargetDir 'js\main.js'
+$dialoghtml = Join-Path $TargetDir 'dialog.html'
 $images = Join-Path $TargetDir 'images'
-foreach ($f in @($ribbon, $mainjs, $jsmain)) {
+foreach ($f in @($ribbon, $mainjs, $jsmain, $dialoghtml)) {
     if (Test-Path -LiteralPath $f) { Ok "exists: $f" } else { Fail "missing: $f" }
 }
 if (Test-Path -LiteralPath $LinkDir) { Ok "add-in link exists: $LinkDir" } else { Fail "missing add-in link: $LinkDir" }
