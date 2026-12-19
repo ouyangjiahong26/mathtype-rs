@@ -102,7 +102,7 @@ var MESSAGES = {
     'msg.save_before_number': '请先保存文档，再执行“公式编号设置”。',
     'msg.save_before_format': '请先保存文档，再执行“格式化公式”。',
     'msg.save_before_batch': '请先保存文档，再执行“批量转换”。',
-    'msg.save_before_export_html': '请先保存文档，再执行“导出网页”。',
+    'msg.save_before_export_html': '请先保存文档。如果保存后仍提示未保存，请另存为 Word 文档（.docx）后重试，再执行“导出网页”。',
 
     // Prompts and their validation.
     'dialog.modify_break.operation': '修改什么：chapter（章号）/ section（节号）/ delete（删除断点）',
@@ -211,6 +211,7 @@ var MESSAGES = {
     'error.write_converted_failed': '写入转换后的文档失败：{message}\n路径：{path}',
     'error.write_png_failed': '写入 PNG 失败：{message}\n路径：{path}',
     'error.write_html_failed': '写入网页失败：{message}\n路径：{path}',
+    'error.document_location_unreadable': '无法读取文档路径或文件名：{message}\n请先保存文档，或另存为 Word 文档（.docx）后重试。',
     'error.replace_text_failed': '替换文本失败：{message}',
 
     // Results, notes and selection complaints.
@@ -334,7 +335,7 @@ var MESSAGES = {
     'msg.save_before_number': 'Save the document before running Equation Numbering Settings.',
     'msg.save_before_format': 'Save the document before running Format Equations.',
     'msg.save_before_batch': 'Save the document before running Batch Convert.',
-    'msg.save_before_export_html': 'Save the document before running Export Web Page.',
+    'msg.save_before_export_html': 'Save the document first. If it is still marked unsaved, save a copy as a Word document (.docx) and try again before running Export Web Page.',
 
     // Prompts and their validation.
     'dialog.modify_break.operation': 'What to change: chapter (the chapter number) / section (the section number) / delete (remove the break)',
@@ -443,6 +444,7 @@ var MESSAGES = {
     'error.write_converted_failed': 'Cannot write the converted document: {message}\nPath: {path}',
     'error.write_png_failed': 'Cannot write the PNG: {message}\nPath: {path}',
     'error.write_html_failed': 'Cannot write the web page: {message}\nPath: {path}',
+    'error.document_location_unreadable': 'Cannot read the document path or file name: {message}\nSave the document first, or save a copy as a Word document (.docx) and try again.',
     'error.replace_text_failed': 'Cannot replace the text: {message}',
 
     // Results, notes and selection complaints.
@@ -2795,11 +2797,40 @@ function bridgeOrLocalMessage(error) {
   return error && error.message ? error.message : String(error);
 }
 
+// The open document's location, read defensively: WPS can throw "No directory"
+// from path and name properties of a compatibility mode document. The error is
+// kept so commands can report it instead of failing silently. A Saved property
+// that cannot be read counts as unsaved, with its error kept for the prompt.
+function documentLocation(doc) {
+  var location = {
+    fullName: '',
+    path: '',
+    name: '',
+    saved: true,
+    savedError: null,
+    error: null
+  };
+  try {
+    location.fullName = String(doc.FullName || '');
+    location.path = String(doc.Path || '');
+    location.name = String(doc.Name || '');
+  } catch (e) {
+    location.error = e && e.message ? e.message : String(e);
+  }
+  try {
+    location.saved = doc.Saved !== false;
+  } catch (e2) {
+    location.saved = false;
+    location.savedError = e2 && e2.message ? e2.message : String(e2);
+  }
+  return location;
+}
+
 // <document directory>/<document stem><suffix>, with the host's own separator.
-function documentOutputPath(doc, suffix) {
-  var dir = doc.Path;
+// The directory and file name come from the caller, already read and checked.
+function documentOutputPath(dir, name, suffix) {
   var sep = dir.indexOf('\\') >= 0 ? '\\' : '/';
-  return dir + sep + stripExtension(doc.Name) + suffix;
+  return dir + sep + stripExtension(name) + suffix;
 }
 
 // The ordinal of the equation object the user has selected, or 0 when the
@@ -3002,7 +3033,7 @@ function OnExportPng(control) {
       alert(t('msg.select_equation_or_latex', { command: t('cmd.export_png') }));
       return;
     }
-    var outPath = documentOutputPath(doc, '.png');
+    var outPath = documentOutputPath(doc.Path, doc.Name, '.png');
     bridgePostBinary('from=latex&to=png', latex, function (err2, data) {
       if (err2) { alert(bridgeFailureMessage(err2)); return; }
       try {
@@ -3047,8 +3078,9 @@ function binaryStringToBytes(text) {
   return bytes;
 }
 
-function readDocumentBytes(app, doc) {
-  return app.FileSystem.readAsBinaryString(doc.FullName);
+function readDocumentBytes(app, doc, fullName) {
+  var path = fullName === undefined ? doc.FullName : fullName;
+  return app.FileSystem.readAsBinaryString(path);
 }
 
 // POST one document as raw bytes. `binary` selects the one-char-per-byte
@@ -3062,13 +3094,28 @@ function bridgePostDocument(path, data, binary, onDone) {
 }
 
 // WPS marks documents as unsaved in compatibility mode. Any command that reads
-// the file from disk works on that version, so say so before going ahead.
-function confirmDiskVersion(doc, actionKey) {
+// the file from disk works on that version, so say so before going ahead. A
+// Saved property that cannot be read counts as unsaved, and its host error is
+// added to the confirmation so the failure is never silent.
+function confirmDiskVersion(doc, actionKey, location) {
   var unsaved = true;
-  try { unsaved = doc.Saved === false; } catch (e) { unsaved = false; }
+  var detail = '';
+  if (location) {
+    unsaved = location.saved === false;
+    detail = location.savedError || '';
+  } else {
+    try {
+      unsaved = doc.Saved === false;
+    } catch (e) {
+      unsaved = true;
+      detail = e && e.message ? e.message : String(e);
+    }
+  }
   if (!unsaved) return true;
   try {
-    return wps.confirm(t('confirm.disk_version', { action: t(actionKey) }));
+    var message = t('confirm.disk_version', { action: t(actionKey) });
+    if (detail) message += '\n' + t('error.detail', { detail: detail });
+    return wps.confirm(message);
   } catch (e2) {
     return true;
   }
@@ -3124,7 +3171,7 @@ function numberEquationsWith(app, doc, style) {
     alert(t('error.read_document', { message: (e && e.message ? e.message : e) }));
     return;
   }
-  var outPath = documentOutputPath(doc, '-numbered.docx');
+  var outPath = documentOutputPath(doc.Path, doc.Name, '-numbered.docx');
   bridgePostDocument('/number?style=' + style + '&side=right', data, false,
     function (err, text) {
     if (err) { alert(bridgeFailureMessage(err)); return; }
@@ -3248,7 +3295,7 @@ function formatEquationsWith(app, doc, scope, source, preset) {
     alert(t('error.read_document', { message: (e && e.message ? e.message : e) }));
     return;
   }
-  var outPath = documentOutputPath(doc, '-formatted.docx');
+  var outPath = documentOutputPath(doc.Path, doc.Name, '-formatted.docx');
   bridgePostDocument('/format-equations?' + query, data, false,
     function (err, text) {
     if (err) { alert(bridgeFailureMessage(err)); return; }
@@ -3388,7 +3435,7 @@ function batchConvertWith(app, doc, format) {
     alert(t('error.read_document', { message: (e && e.message ? e.message : e) }));
     return;
   }
-  var outPath = documentOutputPath(doc, '-converted.docx');
+  var outPath = documentOutputPath(doc.Path, doc.Name, '-converted.docx');
   bridgePostDocument('/batch?to=' + format + '&mode=replace', data, false,
     function (err, text) {
     if (err) { alert(bridgeFailureMessage(err)); return; }
@@ -3455,19 +3502,28 @@ function OnExportHtml(control) {
   if (busyWithDocument('busy.export_html')) return;
   var app = hostApp();
   var doc = app.ActiveDocument;
-  if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
+  if (!doc) {
     alert(withSaveRisk(t('msg.save_before_export_html')));
     return;
   }
-  if (!confirmDiskVersion(doc, 'act.export_html')) return;
+  var where = documentLocation(doc);
+  if (where.error) {
+    alert(withSaveRisk(t('error.document_location_unreadable', { message: where.error })));
+    return;
+  }
+  if (!where.fullName || !where.path || !where.name) {
+    alert(withSaveRisk(t('msg.save_before_export_html')));
+    return;
+  }
+  if (!confirmDiskVersion(doc, 'act.export_html', where)) return;
   var data;
   try {
-    data = readDocumentBytes(app, doc);
+    data = readDocumentBytes(app, doc, where.fullName);
   } catch (e) {
     alert(t('error.read_document', { message: (e && e.message ? e.message : e) }));
     return;
   }
-  var outPath = documentOutputPath(doc, '.html');
+  var outPath = documentOutputPath(where.path, where.name, '.html');
   bridgePostDocument('/export-html', data, true, function (err, html) {
     if (err) { alert(bridgeFailureMessage(err)); return; }
     try {

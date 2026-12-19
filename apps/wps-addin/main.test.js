@@ -3126,6 +3126,153 @@ test('exports the document as an HTML page beside it', async () => {
   assert.match(host.state.alerts[0], /C:\\docs\\locked\.html/);
 });
 
+test('exports the HTML after confirming the disk version of a compatibility mode document', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: '<p>兼容模式</p>' };
+  });
+  context.OnExportHtml({});
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.match(host.state.requests[0], /\/export-html$/);
+  assert.deepStrictEqual(host.state.writes, [
+    { path: 'C:\\docs\\locked.html', data: '<p>兼容模式</p>', closed: false },
+  ]);
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /C:\\docs\\locked\.html/);
+});
+
+test('does not export the HTML when the disk version confirmation is declined', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  host.wps.confirm = () => {
+    host.state.confirmed += 1;
+    return false;
+  };
+  let requests = 0;
+  const context = load(host, () => {
+    requests += 1;
+    return { status: 200, body: '<p>x</p>' };
+  });
+  context.OnExportHtml({});
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.strictEqual(requests, 0);
+  assert.deepStrictEqual(host.state.writes, []);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('reports a document property error before exporting the HTML', async () => {
+  for (const field of ['FullName', 'Path', 'Name']) {
+    const host = makeHost();
+    Object.defineProperty(host.app.ActiveDocument, field, {
+      configurable: true,
+      get() {
+        throw new Error('No directory');
+      },
+    });
+    let requests = 0;
+    const context = load(host, () => {
+      requests += 1;
+      return { status: 200, body: '<p>x</p>' };
+    });
+    context.OnExportHtml({});
+    await flush();
+
+    assert.strictEqual(requests, 0, field + ' error sends no request');
+    assert.deepStrictEqual(host.state.writes, [], field + ' error writes no file');
+    assert.strictEqual(host.state.alerts.length, 1, field + ' error shows one alert');
+    assert.match(host.state.alerts[0], /No directory/);
+    assert.match(host.state.alerts[0], /另存为 Word 文档（\.docx）/);
+    assert.match(host.state.alerts[0], /保存前请先复制备份/);
+  }
+});
+
+test('confirms the disk version when the Saved property cannot be read', async () => {
+  const host = makeHost();
+  Object.defineProperty(host.app.ActiveDocument, 'Saved', {
+    configurable: true,
+    get() {
+      throw new Error('No directory');
+    },
+  });
+  const messages = [];
+  host.wps.confirm = (message) => {
+    host.state.confirmed += 1;
+    messages.push(message);
+    return true;
+  };
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: '<p>saved</p>' };
+  });
+  context.OnExportHtml({});
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.strictEqual(messages.length, 1);
+  assert.match(messages[0], /No directory/);
+  assert.match(messages[0], /导出网页/);
+  assert.match(host.state.requests[0], /\/export-html$/);
+  assert.strictEqual(host.state.writes.length, 1);
+});
+
+test('asks to save a document without a path or file name before exporting the HTML', async () => {
+  for (const field of ['FullName', 'Path', 'Name']) {
+    const host = makeHost();
+    host.app.ActiveDocument[field] = '';
+    let requests = 0;
+    const context = load(host, () => {
+      requests += 1;
+      return { status: 200, body: '<p>x</p>' };
+    });
+    context.OnExportHtml({});
+    await flush();
+
+    assert.strictEqual(requests, 0, field + ' missing sends no request');
+    assert.deepStrictEqual(host.state.writes, [], field + ' missing writes no file');
+    assert.strictEqual(host.state.alerts.length, 1, field + ' missing shows one alert');
+    assert.match(host.state.alerts[0], /请先保存文档/);
+    assert.match(host.state.alerts[0], /另存为 Word 文档（\.docx）/);
+    assert.match(host.state.alerts[0], /保存前请先复制备份/);
+  }
+});
+
+test('builds the HTML output path from the validated document location', async () => {
+  const host = makeHost();
+  const reads = { FullName: 0, Path: 0, Name: 0, Saved: 0 };
+  const values = {
+    FullName: 'C:\\docs\\locked.docx',
+    Path: 'C:\\docs',
+    Name: 'locked.docx',
+    Saved: true,
+  };
+  for (const field of Object.keys(values)) {
+    Object.defineProperty(host.app.ActiveDocument, field, {
+      configurable: true,
+      get() {
+        reads[field] += 1;
+        return values[field];
+      },
+    });
+  }
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return { status: 200, body: '<p>x</p>' };
+  });
+  context.OnExportHtml({});
+  await flush();
+
+  assert.deepStrictEqual(host.state.writes, [
+    { path: 'C:\\docs\\locked.html', data: '<p>x</p>', closed: false },
+  ]);
+  assert.deepStrictEqual(reads, { FullName: 1, Path: 1, Name: 1, Saved: 1 });
+});
+
 test('inserts a cross-reference at the caret paragraph and reopens the document', async () => {
   const host = makeHost();
   host.app.ActiveDocument.Saved = true;
