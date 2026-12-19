@@ -57,6 +57,21 @@ pub fn write_into_ole(ole: &[u8], stream: &[u8]) -> Result<Vec<u8>, MtefError> {
     Ok(compound.into_inner().into_inner())
 }
 
+/// Whether a compound file keeps its equation inside a `package` stream rather than at the top
+/// level, the shape a host such as WPS gives an embedded object when it saves a document.
+///
+/// A file that is not a compound file, or that holds a stream [`STREAM_NAMES`] names at the top
+/// level, is not wrapped.
+pub fn is_package_wrapped(bytes: &[u8]) -> bool {
+    if !is_compound_file(bytes) {
+        return false;
+    }
+    let Ok(compound) = CompoundFile::open(Cursor::new(bytes)) else {
+        return false;
+    };
+    equation_stream(&compound).is_none() && !package_streams(&compound).is_empty()
+}
+
 /// Build a fresh compound file holding `stream` as its equation, with the bookkeeping MathType
 /// writes around it.
 ///

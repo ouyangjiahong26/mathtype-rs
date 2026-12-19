@@ -929,7 +929,7 @@ pub(crate) fn document_health(request: Request) -> Reply {
             missing.push(index);
             continue;
         };
-        if object_is_wps_wrapped(&contents) {
+        if mt_mtef::is_package_wrapped(&contents) {
             wrapped.push(index);
         }
         if equation
@@ -952,41 +952,30 @@ pub(crate) fn document_health(request: Request) -> Reply {
     )
 }
 
-/// Whether a compound file keeps its equation inside a `package` stream rather than at the
-/// top level, the way WPS re-saves an embedded object.
-fn object_is_wps_wrapped(contents: &[u8]) -> bool {
-    if !contents.starts_with(&OLE2_MAGIC) {
-        return false;
-    }
-    let Ok(compound) = cfb::CompoundFile::open(std::io::Cursor::new(contents)) else {
-        return false;
-    };
-    let mut packaged = false;
-    for entry in compound.walk() {
-        if !entry.is_stream() {
-            continue;
-        }
-        let Some(name) = entry.path().file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if name.eq_ignore_ascii_case("Equation Native")
-            || name.eq_ignore_ascii_case("EquationNative")
-            || name.eq_ignore_ascii_case("Equation")
-        {
-            return false;
-        }
-        if name.eq_ignore_ascii_case("package") {
-            packaged = true;
-        }
-    }
-    packaged
-}
-
-/// Whether the tree has a literal `^` or `_` character node, the shape a WPS rewrite can
-/// leave where a script template used to be.
+/// Whether the tree has a literal `^` or `_` character node outside an all-upright text
+/// line, the shape a WPS rewrite can leave where a script template used to be.
+///
+/// MTEF has no record that separates a literal text run from characters written one by one,
+/// so an upright caret alone cannot tell a flattened script from `\text{2^10}`. A flattened
+/// script sits in a line that carries math-face characters as well, while an all-upright line
+/// such as `\text{a_b}` or a text-style underline is left alone.
 fn node_has_literal_script(node: &mt_core::Node) -> bool {
     match node {
-        mt_core::Node::Char(character) => matches!(character.ch, '^' | '_'),
+        mt_core::Node::Row(row) => {
+            let math_line = row.iter().any(|child| {
+                matches!(child, mt_core::Node::Char(character)
+                    if character.font != mt_core::Font::Upright)
+            });
+            row.iter().any(|child| match child {
+                mt_core::Node::Char(character) if matches!(character.ch, '^' | '_') => {
+                    math_line || character.font != mt_core::Font::Upright
+                }
+                other => node_has_literal_script(other),
+            })
+        }
+        mt_core::Node::Char(character) => {
+            matches!(character.ch, '^' | '_') && character.font != mt_core::Font::Upright
+        }
         other => (0..other.slot_count())
             .any(|index| other.slot(index).is_some_and(node_has_literal_script)),
     }
@@ -3031,6 +3020,22 @@ mod tests {
         );
     }
 
+    /// An object whose OLEObject element lost its `r:id` leaves no data part to read, the
+    /// other shape a second WPS save leaves, and is reported as missing too.
+    #[test]
+    fn document_health_lists_an_object_without_its_data_relationship() {
+        let reply = call(
+            "POST",
+            "/document-health",
+            &without_ole_relationship_id(&ole_docx()),
+        );
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        assert_eq!(
+            text(&reply),
+            "{\"equations\":1,\"missing_embeddings\":[1],\"wps_wrapped\":[],\"literal_scripts\":[],\"ok\":false}"
+        );
+    }
+
     /// An object wrapped in a package stream by a host save is flagged without being called
     /// missing; its equation stream is still readable through the wrapper.
     #[test]
@@ -3050,8 +3055,8 @@ mod tests {
         );
     }
 
-    /// A literal caret or underscore in an MTEF tree is flagged; a normal superscript
-    /// template is not.
+    /// A literal caret or underscore in a math line is flagged, while a normal script
+    /// template and all-upright text such as `\text{a_b}` are not.
     #[test]
     fn document_health_lists_literal_script_characters_only() {
         let literal = mt_tex::parse("E=mc\\^2").expect("the literal caret parses");
@@ -3064,15 +3069,28 @@ mod tests {
             "{\"equations\":1,\"missing_embeddings\":[],\"wps_wrapped\":[],\"literal_scripts\":[1],\"ok\":false}"
         );
 
-        let script = mt_tex::parse("E=mc^2").expect("the superscript parses");
-        let stream = mt_mtef::write(&script).value;
+        let flattened = mt_tex::parse("x\\_1\\^2+y").expect("the flattened script parses");
+        let stream = mt_mtef::write(&flattened).value;
         let bin = mt_mtef::ole::create_ole(&stream).expect("the compound file is written");
         let reply = call("POST", "/document-health", &ole_docx_with(&bin));
         assert_eq!(reply.status, 200, "{}", text(&reply));
         assert_eq!(
             text(&reply),
-            "{\"equations\":1,\"missing_embeddings\":[],\"wps_wrapped\":[],\"literal_scripts\":[],\"ok\":true}"
+            "{\"equations\":1,\"missing_embeddings\":[],\"wps_wrapped\":[],\"literal_scripts\":[1],\"ok\":false}"
         );
+
+        for tex in ["E=mc^2", "\\text{a_b}", "\\text{2^10}"] {
+            let math = mt_tex::parse(tex).expect("the equation parses");
+            let stream = mt_mtef::write(&math).value;
+            let bin = mt_mtef::ole::create_ole(&stream).expect("the compound file is written");
+            let reply = call("POST", "/document-health", &ole_docx_with(&bin));
+            assert_eq!(reply.status, 200, "{}", text(&reply));
+            assert_eq!(
+                text(&reply),
+                "{\"equations\":1,\"missing_embeddings\":[],\"wps_wrapped\":[],\"literal_scripts\":[],\"ok\":true}",
+                "{tex}"
+            );
+        }
     }
 
     #[test]
@@ -3096,6 +3114,28 @@ mod tests {
             }
             let mut data = Vec::new();
             entry.read_to_end(&mut data).expect("the part reads");
+            writer.start_file(name, options).expect("start the part");
+            writer.write_all(&data).expect("write the part");
+        }
+        writer.finish().expect("close the package").into_inner()
+    }
+
+    /// A copy of the document package whose OLEObject element has no `r:id` attribute.
+    fn without_ole_relationship_id(bytes: &[u8]) -> Vec<u8> {
+        use std::io::{Read, Write};
+        let mut source =
+            zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).expect("a zip archive");
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for index in 0..source.len() {
+            let mut entry = source.by_index(index).expect("an archive entry");
+            let name = entry.name().expect("the entry has a name").into_owned();
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).expect("the part reads");
+            if name == "word/document.xml" {
+                let xml = String::from_utf8(data).expect("document.xml is UTF-8");
+                data = xml.replace(" r:id=\"rIdObj1\"", "").into_bytes();
+            }
             writer.start_file(name, options).expect("start the part");
             writer.write_all(&data).expect("write the part");
         }
