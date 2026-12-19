@@ -5,6 +5,8 @@
   <img src="assets/banner.svg" alt="mathtype-rs" width="100%">
 </picture>
 
+[English](README_en.md) | [简体中文](README.md) | [繁體中文](README_zh-TW.md) | [日本語](README_ja.md) | [한국어](README_ko.md) | [Русский](README_ru.md) | [Français](README_fr.md) | [Deutsch](README_de.md) | [Español](README_es.md) | [Português](README_pt.md) | [العربية](README_ar.md)
+
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#许可)
 [![CI](https://github.com/ouyangjiahong26/mathtype-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/ouyangjiahong26/mathtype-rs/actions/workflows/ci.yml)
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
@@ -20,7 +22,7 @@ mathtype-rs 是 MathType 公式的读写工具。它提供桌面编辑器、Word
 
 ### 在 WPS 或 Linux 里改已有的 MathType 公式
 
-WPS 或 Linux 上的文档打开后，双击 MathType 公式没有反应，一个符号都改不了。装上 mathtype-rs，在工具栏点“编辑公式”，桌面编辑器打开选中的公式，改完按 Ctrl+S 写回原位置。Windows 上的 Word 与 WPS 还可以双击公式直接进编辑器。
+WPS 或 Linux 上的文档打开后，双击 MathType 公式没有反应，一个符号都改不了。装上 mathtype-rs，在工具栏点“编辑公式”，桌面编辑器打开选中的公式，改完按 Ctrl+S 写回原位置。Windows 上的 Word 与 WPS、三个系统上的 LibreOffice 还可以双击公式直接进编辑器，Word 要完整模式安装。Linux 版 WPS 没有对象激活机制，入口只有工具栏按钮。
 
 写回的是 MathType 原生格式，对象写 `Equation.DSMT4`，预览图、尺寸与垂直位置按原样保留。编号写的是 MathType 的域，引用写的是指向编号书签的 REF 域。MathType 用户拿到文档照样双击就能改。
 
@@ -33,7 +35,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
   --bibliography refs.bib --csl /path/to/gb-t-7714-2015-numeric.csl
 ```
 
-`\input` 递归展开，封面、目录、分页与参考文献命令交给 pandoc 前去掉。版式按 `school-thesis` 预设或只写差异的 INI 文件排，章节表格、标题与正文字体字号、页面与页码、行间公式编号、题注与参考文献位置都可配置。
+版式按 `school-thesis` 预设或只写差异的 INI 文件排，`\input` 递归展开，预设键与可配置项见 [docs/cli.md](docs/cli.md)。
 
 ### 其它命令行能力
 
@@ -46,7 +48,7 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | 重设公式首选项 | `mathtype-rs format-equations doc.docx --preset compact` |
 | 导出网页 | `mathtype-rs export-html doc.docx web/ --script=katex --math=mathml` |
 | 剪贴板互通 | `mathtype-rs clip-copy` 与 `mathtype-rs clip-paste` |
-| 本地转换服务 | `mathtype-rs --serve`，临时端口加发现文件与令牌，加载项与 LibreOffice 加载项都走它 |
+| 本地转换服务 | `mathtype-rs --serve`，临时端口加发现文件与令牌，WPS 加载项与 LibreOffice 扩展经它调用，Word 加载项的公式命令不经它，只在“检查转换服务”时探活 |
 
 命令的全部参数、默认值、字体设置与 LaTeX 到 docx 的预设键见 [docs/cli.md](docs/cli.md)。
 
@@ -67,76 +69,53 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 
 ## 安装
 
-从 GitHub Release 下载对应平台的产物：
+从 [GitHub Release](https://github.com/ouyangjiahong26/mathtype-rs/releases) 下载对应平台的产物。各平台的安装步骤、卸载与常见问题见[项目主页的安装一节](https://ouyangjiahong26.github.io/mathtype-rs/#install)与各版本 Release 说明的“安装”部分，源文件在 [docs/releases](docs/releases)。下面只列入口。
 
-| 平台 | 文件 | 作用 |
+| 平台 | 产物 | 内容 |
 | --- | --- | --- |
-| Windows x64 | `mathtype-rs-<版本>-windows-x64-setup.exe` | 一次装好编辑器、Word 加载项、OLE 对象服务器、WPS 加载项与 LibreOffice 扩展 |
-| Windows x64 | `mathtype-rs-<版本>-windows-x64.zip` | 免安装，解压后运行 `install.ps1` |
-| Windows ARM64 | `mathtype-rs-<版本>-windows-arm64-setup.exe` | 同上，编辑器与转换桥为原生 ARM64 |
-| Windows ARM64 | `mathtype-rs-<版本>-windows-arm64.zip` | 同上，免安装 |
-| Linux amd64 | `mathtype-rs_<版本>_amd64.deb` | 安装编辑器、WPS 加载项文件、LibreOffice 扩展与转换桥用户单元 |
-| Linux amd64 | `mathtype-rs-<版本>-linux-amd64.tar.gz` | 免安装，解压后运行 `apps/wps-addin/install-linux.sh` |
-| Linux arm64 | `mathtype-rs_<版本>_arm64.deb` | 同上，编辑器与转换桥为原生 ARM64 |
-| Linux arm64 | `mathtype-rs-<版本>-linux-arm64.tar.gz` | 同上，免安装 |
-| macOS Apple Silicon | `mathtype-rs-<版本>-macos-arm64.tar.gz` | 免安装，解压后把 `mathtype-rs` 放进 PATH，步骤与 LibreOffice 扩展安装见包内 `README.txt` |
+| Windows x64 与 ARM64 | `mathtype-rs-<版本>-windows-<架构>-setup.exe`，或同名 `.zip`，解压后运行 `install.ps1` | 编辑器、Word 加载项、OLE 对象服务器、WPS 加载项与 LibreOffice 扩展 |
+| Linux amd64 与 arm64 | `mathtype-rs_<版本>_<架构>.deb`，或 `mathtype-rs-<版本>-linux-<架构>.tar.gz`，解压后运行 `apps/wps-addin/install-linux.sh` | 编辑器、WPS 加载项文件、LibreOffice 扩展与转换桥用户单元 |
+| macOS Apple Silicon | `mathtype-rs-<版本>-macos-arm64.tar.gz`，步骤见包内 `README.txt` | 编辑器、命令行与 LibreOffice 扩展 |
 
-<https://github.com/ouyangjiahong26/mathtype-rs/releases>
+`<架构>` 在 Windows 取 `x64` 或 `arm64`，在 Linux 取 `amd64` 或 `arm64`。
 
-Windows ARM64 安装包要求 Windows 11 ARM64 并支持 x64 模拟。包里的编辑器与转换桥是原生 ARM64，Word 加载项与 OLE 对象服务器保持 x64。ARM64 Windows 上的 Office 与 WPS 以 ARM64EC 进程运行，进程内 COM 组件只能加载 x64 或 ARM64EC，纯 ARM64 DLL 无法加载。x64 的 OLE 对象服务器通过进程外 COM 被 ARM64EC 宿主调用。取舍见 [ADR 0019](docs/adr/0019-arm64-release-artifacts.md)。
-
-Windows 安装包启动时选择完整模式或精简模式：
-
-| 模式 | 安装位置 | 权限 | OLE 对象服务器 | Word 内嵌公式 |
-| --- | --- | --- | --- | --- |
-| 完整 | `%ProgramFiles%\mathtype-rs` | 需要提权 | 机器级注册 | 可插入，可双击编辑 |
-| 精简 | `%LOCALAPPDATA%\Programs\mathtype-rs` | 当前用户 | 不注册 | 不可用，安装向导会说明原因 |
-
-静默安装用 `/ALLUSERS` 选完整模式，`/CURRENTUSER` 选精简模式，两者都支持 `/SILENT` 与 `/VERYSILENT`。用户数据在 `%APPDATA%\mathtype-rs`，升级与卸载默认保留。从“应用和功能”卸载，免安装包用 `install.ps1 -Uninstall` 卸载，用 `-Scope Machine` 安装的再加同一参数。
-
-Windows 也可以在 PowerShell 里用一行命令安装。脚本下载最新发布包，按 `SHA256SUMS` 核对后安装：
+Windows 推荐在 PowerShell 里一行安装，脚本下载最新发布包，按 `SHA256SUMS` 核对后安装，默认精简模式：
 
 ```powershell
 irm https://ouyangjiahong26.github.io/mathtype-rs/install-mathtype-rs.ps1.txt | iex
 ```
 
-默认装精简模式。完整模式需要管理员权限，参数通过脚本块形式传入：
+精简模式按当前用户安装，不注册 OLE 对象服务器，Word 里不能插入与双击编辑公式。完整模式需要管理员权限，参数经脚本块传入：
 
 ```powershell
 & ([scriptblock]::Create((irm https://ouyangjiahong26.github.io/mathtype-rs/install-mathtype-rs.ps1.txt))) -Scope Machine
 ```
 
-脚本源码在 [installer/windows/install-mathtype-rs.ps1](installer/windows/install-mathtype-rs.ps1)。安装包没有数字签名，手动下载后运行会看到“Windows 已保护你的电脑”，选“更多信息”，再选“仍要运行”。一行命令安装的文件由脚本直接下载，不经过浏览器。winget 渠道的清单与提交步骤见 [docs/winget.md](docs/winget.md)。
+脚本源码在 [installer/windows/install-mathtype-rs.ps1](installer/windows/install-mathtype-rs.ps1)。安装包没有数字签名，手动下载运行时 SmartScreen 会拦一次，处理步骤见项目主页。一行安装的文件由脚本直接下载，不经过浏览器。winget 渠道见 [docs/winget.md](docs/winget.md)。
 
-Linux deb：
+Linux 用 deb：
 
 ```bash
-sudo apt install ./mathtype-rs_<版本>_<架构>.deb   # 架构取 amd64 或 arm64
+sudo apt install ./mathtype-rs_<版本>_<架构>.deb
 mathtype-rs-install-addons   # 为当前用户注册 WPS 加载项与 LibreOffice 扩展
 ```
 
-转换桥由 `/usr/lib/systemd/user/mathtype-rs-bridge.service` 在登录后启动。移除前先运行 `mathtype-rs-remove-addons` 清掉用户级注册，再卸载包。
-
-macOS 解压后按包内 `README.txt` 安装：可执行文件放进 `/usr/local/bin`，LibreOffice 扩展用 `unopkg add` 注册，转换桥路径写进用户数据目录的 `install.json`（`XDG_DATA_HOME/mathtype-rs` 或 `~/.local/share/mathtype-rs`）。产物未做代码签名，Gatekeeper 拦下时右键图标选“打开”。
-
-加载项的平台差异与卸载步骤见 [docs/wps-addin-install.md](docs/wps-addin-install.md)、[docs/wps-addin-linux-install.md](docs/wps-addin-linux-install.md) 与 [docs/word-addin-install.md](docs/word-addin-install.md)。
+从源码检出安装加载项、各宿主的平台差异与常见问题见 [docs/wps-addin-install.md](docs/wps-addin-install.md)、[docs/wps-addin-linux-install.md](docs/wps-addin-linux-install.md) 与 [docs/word-addin-install.md](docs/word-addin-install.md)。
 
 ### 平台边界
 
 | 事项 | 现状 |
 | --- | --- |
-| Linux 上双击公式 | 没有 COM 与类注册机制，宿主对第三方对象的双击既不激活也不报错。入口是工具栏的“编辑公式”按钮，实测见 [docs/wps-activation-report.md](docs/wps-activation-report.md) |
+| 双击进编辑器 | Windows 上的 Word 与 WPS、三个系统上的 LibreOffice 都可以，Word 要完整模式安装。Linux 版 WPS 没有 COM 与类注册机制，`ole-server` 只在 Windows 运行，双击打不开编辑器，入口是工具栏的“编辑公式”按钮，实测见 [docs/wps-activation-report.md](docs/wps-activation-report.md) |
 | 公式插入 | 不关闭文档，也不要求先保存。加载项让转换桥生成单段 docx，再由宿主插入光标处，未保存的内容不受影响 |
 | 编号复位、章节断点、交叉引用 | 按磁盘文件改写，写回时短暂关闭重开，要求文档已保存 |
 | 图形编辑器 | 需要桌面环境与 OpenGL，Linux 上走 Wayland 或 X11 |
-| Windows ARM64 图形驱动 | 编辑器用 OpenGL 3.3 及以上。设备驱动不提供时，安装微软的 OpenGL/OpenCL/Vulkan 兼容包。模拟运行的 x64 包同样受此限制 |
-| Windows ARM64 加载项 | ARM64 Office 与 WPS 以 ARM64EC 进程加载 x64 或 ARM64EC 的进程内组件。ARM64 包提供 x64 加载项与对象服务器，编辑器与转换桥为原生 ARM64 |
-| macOS 加载项 | LibreOffice for Mac 可用。WPS for Mac 的 JS 加载项入口未验证，包不带 WPS 加载项。Word for Mac 不支持 COM 加载项，Word 加载项与 OLE 对象服务器不在 macOS 范围内 |
-| macOS 代码签名 | 产物未做签名与公证，首次运行按 Gatekeeper 提示处理，见包内 `README.txt` |
+| Windows ARM64 | 安装包要求 Windows 11 ARM64 并支持 x64 模拟。编辑器与转换桥是原生 ARM64，Word 加载项与 OLE 对象服务器保持 x64，由 ARM64EC 的 Office 与 WPS 加载。编辑器用 OpenGL 3.3 及以上，设备驱动不提供时装微软的 OpenGL/OpenCL/Vulkan 兼容包。取舍见 [ADR 0019](docs/adr/0019-arm64-release-artifacts.md) |
+| macOS | Word for Mac 不支持 COM 加载项，Word 加载项与 OLE 对象服务器不在 macOS 范围内。WPS for Mac 的 JS 加载项入口未验证，包不带 WPS 加载项。产物未签名与公证，首次运行按 Gatekeeper 提示处理，见包内 `README.txt` |
 
 ## 从源码编译
 
-需要 Rust 1.85 及以上，edition 2024。编辑器：
+需要 Rust 1.85 及以上，edition 2024。编辑器与命令行：
 
 ```bash
 cargo build --release -p mathtype-rs
@@ -145,9 +124,9 @@ target/release/mathtype-rs --version
 
 也可以用 `cargo install --git https://github.com/ouyangjiahong26/mathtype-rs mathtype-rs` 装到 PATH。
 
-三个加载项分开构建。Word 加载项与对象服务器要在 Windows 上编译，WPS 加载项是 `apps/wps-addin` 的脚本与功能区文件，LibreOffice 扩展用 `python3 apps/libreoffice-addin/build_oxt.py` 打包。安装包与 deb 由 `ci/release/package-windows.ps1`、`ci/release/package-linux.sh` 与 `ci/release/package-macos.sh` 构建。
+三个加载项分开构建：Word 加载项与对象服务器要在 Windows 上编译，WPS 加载项是 `apps/wps-addin` 的脚本与功能区文件，LibreOffice 扩展用 `python3 apps/libreoffice-addin/build_oxt.py` 打包。安装包与 deb 由 `ci/release/` 下的三个打包脚本构建。
 
-默认构建不带 MathType 的 Euclid 字母面，预览会回退到 Latin Modern Math。需要与 MathType 一致的预览时，先从本机 MathType 安装取字体，再以 `euclid-fonts` 特性构建：
+默认构建不带 MathType 的 Euclid 字母面，预览回退到 Latin Modern Math。需要与 MathType 一致的预览时，运行 `tools/fetch-fonts.sh`（Windows 用 `tools\fetch-fonts.ps1`）从本机 MathType 安装取字体，再以 `euclid-fonts` 特性构建，用 `--font-report` 核对五个字母面的来源。字体目录由 `MATHTYPE_RS_FONT_DIR` 指定，用法见脚本开头。字体不随仓库分发，边界见 [ADR 0018](docs/adr/0018-euclid-fonts-private-repo-and-embedding.md)。
 
 ```bash
 tools/fetch-fonts.sh
@@ -155,15 +134,9 @@ cargo build --release -p mathtype-rs --features euclid-fonts
 target/release/mathtype-rs --font-report
 ```
 
-Windows 用 `tools\fetch-fonts.ps1`。脚本按 SHA-256 核对五个文件，字体装在别处时用 `MATHTYPE_RS_FONT_DIR` 指定目录。`--font-report` 里五个字母面应显示 `source: embedded in the executable`。
-
-没有 MathType 的机器可以装官方试用版：
-
-<https://www.mathtype.com/download/>
-
-按 EULA 2.4，试用到期后字体仍保留在本机，装完再运行脚本即可。字体不随仓库分发，对外分发按 [MathType EULA](third-party-licenses/MathType-EULA-2026.pdf) 处理。
-
 ## 文档
+
+项目主页、教程与下列文档目前只有中文版。
 
 | 文档 | 内容 |
 | --- | --- |
@@ -171,26 +144,24 @@ Windows 用 `tools\fetch-fonts.ps1`。脚本按 SHA-256 核对五个文件，字
 | [从 LaTeX 到 docx 教程](https://ouyangjiahong26.github.io/mathtype-rs/tutorial/latex-to-docx/) | 四阶段教程，站内子路径 |
 | [docs/cli.md](docs/cli.md) | 命令行全部参数与示例 |
 | [docs/architecture.md](docs/architecture.md) | 设计约束、crate 地图、格式互通、宿主集成、对象存储 |
-| [docs/testing.md](docs/testing.md) | 验证命令、外部依赖与 CI |
+| 加载项安装文档 | [WPS（Windows）](docs/wps-addin-install.md)、[WPS（Linux）](docs/wps-addin-linux-install.md)、[Word](docs/word-addin-install.md) 的手工安装、验证、卸载与常见问题 |
+| [docs/testing.md](docs/testing.md) | 验证命令、外部依赖、CI |
+| [docs/releases](docs/releases) | 各版本 Release 说明的源文件 |
 | [docs/adr](docs/adr) | 架构决策记录 |
-| [docs/templates](docs/templates) | 文档、ADR、注释与提交信息的骨架 |
+| [docs/templates](docs/templates) | 文档、ADR、注释、提交信息的骨架 |
 | [GLOSSARY.md](GLOSSARY.md) | 领域词汇，提到领域概念时以它为准 |
 | [AGENTS.md](AGENTS.md) | 协作与写作约定 |
 
 ## 贡献指南
 
-提交前先读 [AGENTS.md](AGENTS.md) 与 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。issue 与 PR 按 `.github/ISSUE_TEMPLATE/` 与 `.github/PULL_REQUEST_TEMPLATE.md` 写，AI 标记只加在标题上，提交标题不加。
-
-每个 crate 自带测试，验证命令为 `cargo test -p <crate>`，全工作区用 `cargo test --workspace`。改动加载项时同时跑对应目录的 Python 或 JavaScript 测试，站点改动跑 `bash ci/pages/build.sh` 与 `bash ci/pages/check.sh`。
-
-14 个库 crate 的公开 API 从 1.1.0 起冻结，新增能力走可加性路径，破坏性改动进 2.0.0，规则见 [ADR 0014](docs/adr/0014-public-api-freeze-at-1.1.md)。新增第三方依赖要在提交说明里给出理由。提交标题用逗号、冒号或空格分隔语义，不用破折号，写法见 [docs/templates/commit.md](docs/templates/commit.md)。
+协作与写作约定见 [AGENTS.md](AGENTS.md)，issue、PR 与分支规则见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)，验证命令与 CI 见 [docs/testing.md](docs/testing.md)。
 
 ## 致谢
 
 字体：
 
-- [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math)：随 `mt-render` 分发的数学字体，采用 GUST Font License 1.0 与 LPPL 1.3c，原文见 [third-party-licenses](third-party-licenses/README.md)。
-- MathType 的 Euclid Math One、Euclid Math Two、Euclid Fraktur 与粗体变体：不放在源码仓库与 crate 源码包里，也不单独分发。字体存于私有仓库，发布构建按 MathType EULA 2.4.2 内嵌五个字母面，协议原文见 [third-party-licenses/MathType-EULA-2026.pdf](third-party-licenses/MathType-EULA-2026.pdf)，来源与范围见 `assets/fonts/mathtype/NOTICE`，边界见 [ADR 0018](docs/adr/0018-euclid-fonts-private-repo-and-embedding.md)。源码构建从本机 MathType 安装或 `MATHTYPE_RS_FONT_DIR` 读取。
+- [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math)：`mt-render` 随包分发的数学字体，许可原文见 [third-party-licenses](third-party-licenses/README.md)。
+- MathType 的 Euclid Math One、Euclid Math Two、Euclid Fraktur 与粗体变体：不放在源码仓库与 crate 源码包里，也不单独分发。发布构建内嵌五个字母面，字体存于私有仓库，来源与范围见 `assets/fonts/mathtype/NOTICE`，边界见 [ADR 0018](docs/adr/0018-euclid-fonts-private-repo-and-embedding.md)。
 - [Noto Serif CJK SC](https://github.com/notofonts/noto-cjk)：`mt-render` 测试用的汉字子集 `crates/mt-render/tests/data/cjk-subset.otf`，采用 SIL Open Font License 1.1，来源与许可证原文见同目录 `NOTICE`。
 
 依赖：

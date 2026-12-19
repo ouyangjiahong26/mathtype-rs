@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mathtype-rs：让 Word、WPS、LibreOffice 文档里的公式可编辑</title>
-<meta name="description" content="mathtype-rs 把 Word、WPS、LibreOffice 文档里的 MathType 公式变成可编辑对象，也能把 LaTeX 源码转成带编号与交叉引用的 docx。Windows 与 Linux 的 x64 与 ARM64 有发布包。">
+<meta name="description" content="mathtype-rs 把 Word、WPS、LibreOffice 文档里的 MathType 公式变成可编辑对象，也能把 LaTeX 源码转成带编号与交叉引用的 docx。Windows 与 Linux 的 x64 与 ARM64、macOS Apple Silicon 有发布包。">
 <link rel="canonical" href="https://ouyangjiahong26.github.io/mathtype-rs/">
 <meta property="og:title" content="mathtype-rs：让文档里的公式可编辑">
 <meta property="og:description" content="桌面编辑器与 Word、WPS、LibreOffice 加载项共用一套公式树，命令行把 LaTeX 转成带编号与交叉引用的 docx。">
@@ -25,7 +25,7 @@
   "@type": "SoftwareApplication",
   "name": "mathtype-rs",
   "applicationCategory": "ProductivityApplication",
-  "operatingSystem": "Windows x64, Windows ARM64, Linux amd64, Linux arm64",
+  "operatingSystem": "Windows x64, Windows ARM64, Linux amd64, Linux arm64, macOS Apple Silicon",
   "offers": {
     "@type": "Offer",
     "price": "0",
@@ -71,10 +71,11 @@
         <p class="eyebrow">mathtype-rs</p>
         <h1 id="hero-title">Linux 版 WPS 文字里，双击 MathType 公式没有反应。</h1>
         <p class="lede">装上 mathtype-rs，在文档工具栏点“编辑公式”，公式在桌面编辑器里打开。改完按 Ctrl+S 写回原位，编号与正文交叉引用不动。</p>
-        <p class="scope">入口分三类：桌面编辑器，Word、WPS、LibreOffice 三个加载项，命令行。Windows 与 Linux 的 x64 与 ARM64 有发布包，macOS 没有发布包。</p>
+        <p class="scope">入口分三类：桌面编辑器，Word、WPS、LibreOffice 三个加载项，命令行。Windows 与 Linux 的 x64 与 ARM64、macOS Apple Silicon 有发布包。</p>
         <div class="actions">
           <a class="button" href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">下载 Windows 版</a>
           <a class="button" href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">下载 Linux 版</a>
+          <a class="button" href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">下载 macOS 版</a>
           <a class="button secondary" href="tutorial/latex-to-docx/">读 LaTeX 到 docx 教程</a>
           <a class="button ghost" href="#roundtrip">看四步写回</a>
         </div>
@@ -413,7 +414,7 @@ unzip -p 论文.docx word/document.xml | grep -o 'SEQ MTEqn' | wc -l</code></pre
     <div class="wrap">
       <div class="section-head">
         <h2 id="install-title">安装与平台</h2>
-        <p>下载按钮统一指向 releases/latest，不写死版本号。Windows 与 Linux 的产物、宿主矩阵与限制如下。</p>
+        <p>下载按钮统一指向 releases/latest，不写死版本号。Windows、Linux 与 macOS 的产物、宿主矩阵与限制如下。</p>
       </div>
       <div class="install-grid">
         <div class="install-card" id="install-windows">
@@ -476,6 +477,25 @@ mathtype-rs --version</code></pre>
           </div>
           <p>卸载时先运行 apps/wps-addin/uninstall-linux.sh 与 unopkg remove org.cislunarspace.mathtyper.addin 清掉用户级注册，再删除 ~/.local/bin/mathtype-rs。这两条要解压目录里的脚本，保留该目录或重新解压后再运行。deb 卸载前运行 mathtype-rs-remove-addons，再卸载包。</p>
         </div>
+        <div class="install-card" id="install-macos">
+          <h3>macOS Apple Silicon</h3>
+          <p>tar.gz 免安装，包里有编辑器、命令行与 LibreOffice 扩展。解压后把可执行文件放进 PATH，再安装 LibreOffice 扩展并登记编辑器路径。</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>复制</button></div>
+            <pre><code>tar -xzf mathtype-rs-&lt;版本&gt;-macos-arm64.tar.gz
+sudo mkdir -p /usr/local/bin
+sudo cp mathtype-rs /usr/local/bin/
+/Applications/LibreOffice.app/Contents/MacOS/unopkg add \
+    apps/libreoffice-addin/mathtype-rs-libreoffice-addin.oxt
+mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/mathtype-rs"
+printf '{"editor":"/usr/local/bin/mathtype-rs"}\n' \
+    > "${XDG_DATA_HOME:-$HOME/.local/share}/mathtype-rs/install.json"
+mathtype-rs --version</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>卸载扩展用 unopkg remove org.cislunarspace.mathtyper.addin。产物未签名与公证，首次运行被 Gatekeeper 拦下时右键图标选“打开”，或运行 xattr -d com.apple.quarantine mathtype-rs。</p>
+          <p>包不带 WPS 加载项。Word for Mac 不支持 COM 加载项，Word 加载项与 OLE 对象服务器不在 macOS 范围内。</p>
+        </div>
       </div>
       <div class="table-scroll">
         <table>
@@ -485,20 +505,21 @@ mathtype-rs --version</code></pre>
           </thead>
           <tbody>
             <tr><td>Windows x64 与 ARM64</td><td>Word</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面编辑器需要图形环境</td><td>Word 加载项，双击对象</td></tr>
-            <tr><td>Windows x64 与 ARM64</td><td>WPS</td><td>能</td><td>docx 里的 MathType 对象</td><td>同上</td><td>WPS 加载项</td></tr>
-            <tr><td>Windows x64 与 ARM64</td><td>LibreOffice</td><td>能</td><td>docx 里的 MathType 对象</td><td>同上</td><td>LibreOffice 扩展</td></tr>
+            <tr><td>Windows x64 与 ARM64</td><td>WPS</td><td>能</td><td>docx 里的 MathType 对象</td><td>同上</td><td>WPS 加载项，双击对象</td></tr>
+            <tr><td>Windows x64 与 ARM64</td><td>LibreOffice</td><td>能</td><td>docx 里的 MathType 对象</td><td>同上</td><td>LibreOffice 扩展，双击对象</td></tr>
             <tr><td>Windows x64 与 ARM64</td><td>命令行</td><td>能</td><td>tex 到 docx，单条公式转换</td><td>无</td><td>终端</td></tr>
             <tr><td>Linux amd64 与 arm64</td><td>WPS</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面环境与 OpenGL</td><td>WPS 加载项，工具栏“编辑公式”</td></tr>
-            <tr><td>Linux amd64 与 arm64</td><td>LibreOffice</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面环境与 OpenGL</td><td>LibreOffice 扩展</td></tr>
+            <tr><td>Linux amd64 与 arm64</td><td>LibreOffice</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面环境与 OpenGL</td><td>LibreOffice 扩展，双击对象</td></tr>
             <tr><td>Linux amd64 与 arm64</td><td>命令行</td><td>能</td><td>tex 到 docx，单条公式转换</td><td>无</td><td>终端</td></tr>
-            <tr><td>macOS</td><td>无发布包</td><td>不能</td><td>不适用</td><td>不适用</td><td>没有发布包</td></tr>
+            <tr><td>macOS Apple Silicon</td><td>LibreOffice</td><td>能</td><td>docx 里的 MathType 对象</td><td>桌面环境与 OpenGL</td><td>LibreOffice 扩展，双击对象</td></tr>
+            <tr><td>macOS Apple Silicon</td><td>命令行</td><td>能</td><td>tex 到 docx，单条公式转换</td><td>无</td><td>终端</td></tr>
           </tbody>
         </table>
       </div>
       <div class="prose">
         <h3>边界</h3>
         <ul>
-          <li>没有 macOS 发布包。桌面编辑器与命令行的 macOS 源码构建支持状态没有在发布验收里覆盖。</li>
+          <li>macOS 只有 Apple Silicon 包，带编辑器、命令行与 LibreOffice 扩展，不带 WPS 加载项。Word for Mac 不支持 COM 加载项，Word 加载项与 OLE 对象服务器不在 macOS 范围内。产物未签名与公证。</li>
           <li>Windows 安装包没有数字签名。浏览器下载的安装包首次运行会被 SmartScreen 拦一次，一行命令安装不经过浏览器下载。</li>
           <li>Linux 版 WPS 双击公式没有反应，入口是工具栏的“编辑公式”按钮。</li>
           <li>Linux 版 WPS 第一次加载加载项需要在界面里确认一次。</li>
