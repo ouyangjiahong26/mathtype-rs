@@ -93,7 +93,7 @@
           <button id="btnCheckBridge" label="Check Conversion Service"
                   onAction="OnCheckBridge" getImage="GetImage"
                   screentip="Check the local conversion service"
-                  supertip="Visit /health of the local conversion service to confirm the equation conversion service is up and responding."/>
+                  supertip="Visit /health of the local conversion service to confirm the equation conversion service is up and responding, and check the saved .docx for equation objects rewritten by WPS or missing embedded data."/>
         </group>
       </tab>
     </tabs>

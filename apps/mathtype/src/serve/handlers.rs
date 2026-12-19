@@ -898,6 +898,113 @@ pub(crate) fn equation_of(request: Request) -> Reply {
     )
 }
 
+/// POST /document-health — a health report for the formula objects in a document.
+///
+/// The WPS add-in calls this after its service health probe. It reports objects whose
+/// embedded data part or relationship is gone (a WPS re-save dropped them), objects a host
+/// wrapped in a `package` stream (WPS rewrites objects this way when it saves the document),
+/// and objects whose MTEF tree carries literal `^` or `_` characters (WPS can flatten a
+/// script template into those characters). Object indices count from one in the same order
+/// as `/equation`.
+pub(crate) fn document_health(request: Request) -> Reply {
+    let document = match open_document(&request.body) {
+        Ok(document) => document,
+        Err(message) => return Reply::text(400, &message),
+    };
+    let filters = request.equation_filters();
+    let equations = matching_equations(&document, &filters);
+    let mut missing = Vec::new();
+    let mut wrapped = Vec::new();
+    let mut literal = Vec::new();
+    for (position, equation) in equations.iter().enumerate() {
+        let index = position + 1;
+        let mt_docx::EquationKind::Ole { part, .. } = &equation.kind else {
+            continue;
+        };
+        let Some(part) = part else {
+            missing.push(index);
+            continue;
+        };
+        let Some(Ok(contents)) = document.part(part) else {
+            missing.push(index);
+            continue;
+        };
+        if object_is_wps_wrapped(&contents) {
+            wrapped.push(index);
+        }
+        if equation
+            .math
+            .as_ref()
+            .is_some_and(|math| node_has_literal_script(&math.body))
+        {
+            literal.push(index);
+        }
+    }
+    let ok = missing.is_empty() && wrapped.is_empty() && literal.is_empty();
+    Reply::json(
+        200,
+        Json::object()
+            .number("equations", equations.len())
+            .raw("missing_embeddings", &json_indices(&missing))
+            .raw("wps_wrapped", &json_indices(&wrapped))
+            .raw("literal_scripts", &json_indices(&literal))
+            .boolean("ok", ok),
+    )
+}
+
+/// Whether a compound file keeps its equation inside a `package` stream rather than at the
+/// top level, the way WPS re-saves an embedded object.
+fn object_is_wps_wrapped(contents: &[u8]) -> bool {
+    if !contents.starts_with(&OLE2_MAGIC) {
+        return false;
+    }
+    let Ok(compound) = cfb::CompoundFile::open(std::io::Cursor::new(contents)) else {
+        return false;
+    };
+    let mut packaged = false;
+    for entry in compound.walk() {
+        if !entry.is_stream() {
+            continue;
+        }
+        let Some(name) = entry.path().file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("Equation Native")
+            || name.eq_ignore_ascii_case("EquationNative")
+            || name.eq_ignore_ascii_case("Equation")
+        {
+            return false;
+        }
+        if name.eq_ignore_ascii_case("package") {
+            packaged = true;
+        }
+    }
+    packaged
+}
+
+/// Whether the tree has a literal `^` or `_` character node, the shape a WPS rewrite can
+/// leave where a script template used to be.
+fn node_has_literal_script(node: &mt_core::Node) -> bool {
+    match node {
+        mt_core::Node::Char(character) => matches!(character.ch, '^' | '_'),
+        other => (0..other.slot_count())
+            .any(|index| other.slot(index).is_some_and(node_has_literal_script)),
+    }
+}
+
+/// A JSON array of one-based object indices, for [`document_health`].
+fn json_indices(indices: &[usize]) -> String {
+    let mut out = String::from("[");
+    for (position, index) in indices.iter().enumerate() {
+        if position > 0 {
+            out.push(',');
+        }
+        out.push_str(&index.to_string());
+    }
+    out.push(']');
+    out
+}
+
 /// POST /object?latex=<latex> — a MathType object ready for a host to embed.
 ///
 /// Answers JSON `{"ole": <base64>, "png": <base64>, "width": px, "height": px}`: the
@@ -2894,6 +3001,105 @@ mod tests {
         let reply = call("POST", "/equation-of", &wrap_in_package(&object));
         assert_eq!(reply.status, 200, "{}", text(&reply));
         assert!(text(&reply).contains("\\frac"), "{}", text(&reply));
+    }
+
+    /// POST /document-health reports a clean document as healthy, counting its equation
+    /// objects and leaving all three problem lists empty.
+    #[test]
+    fn document_health_answers_a_clean_document() {
+        let reply = call("POST", "/document-health", &ole_docx());
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        assert_eq!(
+            text(&reply),
+            "{\"equations\":1,\"missing_embeddings\":[],\"wps_wrapped\":[],\"literal_scripts\":[],\"ok\":true}"
+        );
+    }
+
+    /// A document whose embedding part is gone, the state a second WPS save leaves, is
+    /// reported with the object's one-based index.
+    #[test]
+    fn document_health_lists_an_object_without_its_embedding() {
+        let reply = call(
+            "POST",
+            "/document-health",
+            &without_embedding_part(&ole_docx()),
+        );
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        assert_eq!(
+            text(&reply),
+            "{\"equations\":1,\"missing_embeddings\":[1],\"wps_wrapped\":[],\"literal_scripts\":[],\"ok\":false}"
+        );
+    }
+
+    /// An object wrapped in a package stream by a host save is flagged without being called
+    /// missing; its equation stream is still readable through the wrapper.
+    #[test]
+    fn document_health_lists_a_package_wrapped_object() {
+        let math = mt_tex::parse("2^3").expect("the equation parses");
+        let stream = mt_mtef::write(&math).value;
+        let bin = mt_mtef::ole::create_ole(&stream).expect("the compound file is written");
+        let reply = call(
+            "POST",
+            "/document-health",
+            &ole_docx_with(&wrap_in_package(&bin)),
+        );
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        assert_eq!(
+            text(&reply),
+            "{\"equations\":1,\"missing_embeddings\":[],\"wps_wrapped\":[1],\"literal_scripts\":[],\"ok\":false}"
+        );
+    }
+
+    /// A literal caret or underscore in an MTEF tree is flagged; a normal superscript
+    /// template is not.
+    #[test]
+    fn document_health_lists_literal_script_characters_only() {
+        let literal = mt_tex::parse("E=mc\\^2").expect("the literal caret parses");
+        let stream = mt_mtef::write(&literal).value;
+        let bin = mt_mtef::ole::create_ole(&stream).expect("the compound file is written");
+        let reply = call("POST", "/document-health", &ole_docx_with(&bin));
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        assert_eq!(
+            text(&reply),
+            "{\"equations\":1,\"missing_embeddings\":[],\"wps_wrapped\":[],\"literal_scripts\":[1],\"ok\":false}"
+        );
+
+        let script = mt_tex::parse("E=mc^2").expect("the superscript parses");
+        let stream = mt_mtef::write(&script).value;
+        let bin = mt_mtef::ole::create_ole(&stream).expect("the compound file is written");
+        let reply = call("POST", "/document-health", &ole_docx_with(&bin));
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        assert_eq!(
+            text(&reply),
+            "{\"equations\":1,\"missing_embeddings\":[],\"wps_wrapped\":[],\"literal_scripts\":[],\"ok\":true}"
+        );
+    }
+
+    #[test]
+    fn document_health_rejects_a_body_that_is_not_a_docx() {
+        let reply = call("POST", "/document-health", b"hello");
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+    }
+
+    /// A copy of the document package without any of its embedding parts.
+    fn without_embedding_part(bytes: &[u8]) -> Vec<u8> {
+        use std::io::{Read, Write};
+        let mut source =
+            zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).expect("a zip archive");
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for index in 0..source.len() {
+            let mut entry = source.by_index(index).expect("an archive entry");
+            let name = entry.name().expect("the entry has a name").into_owned();
+            if name.starts_with("word/embeddings/") {
+                continue;
+            }
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).expect("the part reads");
+            writer.start_file(name, options).expect("start the part");
+            writer.write_all(&data).expect("write the part");
+        }
+        writer.finish().expect("close the package").into_inner()
     }
 
     #[test]

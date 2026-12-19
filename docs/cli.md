@@ -191,6 +191,7 @@ mathtype-rs --serve --allow-origin http://127.0.0.1:4000
 # POST /convert?from=latex&to=omml
 # POST /document/register?path=<当前文档>
 # GET  /health
+# POST /document-health
 ```
 
 只绑定回环地址，随进程退出而结束，供不能启动进程的宿主加载项调用，与命令行共用同一套转换实现。宿主侧怎么接见 [architecture.md](architecture.md) 的宿主集成一节。
@@ -207,3 +208,5 @@ mathtype-rs --serve --allow-origin http://127.0.0.1:4000
 接收 `path` 与 `out` 的端点只允许用户主目录、桥暂存目录（用户数据目录下的 `mathtype-rs-bridge`）和通过 `POST /document/register?path=` 登记的 docx。路径先规范化，越界或符号链接逃逸返回 403。WPS 加载项在每个文件级命令前登记当前文档。`/format-equations` 的 `preset` 只接受内置预设。请求体上限为 64 MiB。
 
 插入端点 `POST /object`、`POST /snippet`、`POST /objectize` 把公式写成 MathType 嵌入对象，默认按 12 磅（小四）排版：对象流声明的字号表 full 为 12，预览图按同一张表渲染，插入小四正文的文档时公式与正文同级。剪贴板的位图回退也取这个字号，与同一份负载里的 MTEF 一致。
+
+`POST /document-health` 接受 `.docx` 容器字节，返回公式对象数量与缺少嵌入数据、被 WPS 包装、含字面 `^` 或 `_` 的对象序号列表，判定规则见 [wps-addin-linux-install.md](wps-addin-linux-install.md) 的“保存文档的数据风险”一节。

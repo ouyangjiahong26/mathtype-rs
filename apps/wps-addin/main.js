@@ -90,6 +90,7 @@ var MESSAGES = {
     'busy.export_html': '公式正在编辑器中编辑，请保存或取消后再导出网页。',
 
     // Save-first prompts.
+    'msg.save_risk_note': '注意：WPS 保存与另存会重写文档里的 MathType 公式对象，首次保存会包装对象并可能改写上下标，重新打开修改后再次保存可能丢失嵌入数据。保存前请先复制备份，需要继续在 WPS 里编辑时先用“批量转换…”生成 Office 原生公式副本。点“检查转换服务”可检查当前文档的公式对象。',
     'msg.save_before_action': '文档有未保存的修改（兼容模式打开也会这样标记）。\n{action}前请先保存文档（Ctrl+S）。\n如果保存后仍被标记为未保存，请另存为 Word 文档（.docx）后重试。',
     'msg.save_before_insert_break': '请先保存文档，再插入编号复位段。',
     'msg.save_before_modify_break': '请先保存文档，再修改章节断点。',
@@ -220,6 +221,14 @@ var MESSAGES = {
     'msg.docx_only_insert': '进程内插入只支持 Word 文档（.docx）。请把文档另存为 .docx 后再插入。',
     'msg.no_caret': '无法定位插入点，请将光标放在正文段落中再试。',
     'msg.health_ok': '转换服务正常（{base}）：{body}\n加载项版本：{version}',
+    'msg.health_document_ok': '文档公式对象检查：{equations} 个，未发现 WPS 改写或嵌入数据丢失。',
+    'msg.health_document_issues': '文档公式对象检查：{equations} 个公式对象中发现问题。',
+    'msg.health_document_none': '文档公式对象检查：磁盘版本里没有 MathType 公式对象。',
+    'msg.health_missing_embeddings': '第 {indices} 个公式对象缺少嵌入数据，只剩预览图，无法再编辑或转换。请从备份或 -converted.docx 等副本恢复。',
+    'msg.health_wps_wrapped': '第 {indices} 个公式对象已被 WPS 重新包装。继续在 WPS 中修改并保存可能丢失嵌入数据，请先复制备份，或用“批量转换…”转为 Office 原生公式副本。',
+    'msg.health_literal_scripts': '第 {indices} 个公式对象含字面 ^ 或 _，疑似被 WPS 改写，请在编辑器里核对并重新编辑。',
+    'msg.health_disk_version': '当前文档有未保存修改，检查的是磁盘上的已保存版本。',
+    'msg.health_check_failed': '文档公式对象检查失败：{message}',
     'msg.closed_document': '文档处于关闭状态，请手动打开：{path}\n（不要用 WPS“保存/另存”，那会重写整个文档并破坏 MathType 格式）',
     'msg.editing_equation': '正在编辑第 {index} 个公式',
     'msg.failure_copy_kept': '{message}\n\n副本保留在：{path}',
@@ -313,6 +322,7 @@ var MESSAGES = {
     'busy.export_html': 'An equation is being edited in the editor. Save or cancel it before exporting the web page.',
 
     // Save-first prompts.
+    'msg.save_risk_note': 'Caution: saving or saving as in WPS rewrites MathType equation objects in the document. The first save wraps objects and may rewrite scripts, and saving again after reopening and editing can drop the embedded data. Copy a backup before saving, and run Batch Convert first to make an Office native equation copy if you need to keep editing in WPS. Click Check Conversion Service to inspect the equation objects in the current document.',
     'msg.save_before_action': 'The document has unsaved changes (a document opened in compatibility mode is marked this way too).\nSave the document (Ctrl+S) before {action}.\nIf it is still marked unsaved after saving, save a copy as a Word document (.docx) and try again.',
     'msg.save_before_insert_break': 'Save the document before inserting a numbering reset paragraph.',
     'msg.save_before_modify_break': 'Save the document before modifying the chapter/section break.',
@@ -443,6 +453,14 @@ var MESSAGES = {
     'msg.docx_only_insert': 'In-process insertion supports Word documents (.docx) only. Save a copy as .docx before inserting.',
     'msg.no_caret': 'The insertion point cannot be located. Put the cursor in a body paragraph and try again.',
     'msg.health_ok': 'The conversion service is healthy ({base}): {body}\nAdd-in version: {version}',
+    'msg.health_document_ok': 'Document equation check: {equations} equation objects, no WPS rewrite or missing embedded data found.',
+    'msg.health_document_issues': 'Document equation check: problems found among {equations} equation objects.',
+    'msg.health_document_none': 'Document equation check: the saved copy has no MathType equation objects.',
+    'msg.health_missing_embeddings': 'Equation objects {indices} have no embedded data and only keep preview pictures, so they cannot be edited or converted. Restore them from a backup or a copy such as -converted.docx.',
+    'msg.health_wps_wrapped': 'Equation objects {indices} were repackaged by WPS. Editing and saving again in WPS can drop their embedded data. Copy a backup first, or use Batch Convert to make an Office native equation copy.',
+    'msg.health_literal_scripts': 'Equation objects {indices} contain literal ^ or _ characters that appear to come from a WPS rewrite. Check and edit them in the editor.',
+    'msg.health_disk_version': 'The document has unsaved changes. The check inspected the saved copy on disk.',
+    'msg.health_check_failed': 'Document equation check failed: {message}',
     'msg.closed_document': 'The document is closed. Open it manually: {path}\n(Do not use WPS Save or Save As: that rewrites the whole document and damages the MathType format.)',
     'msg.editing_equation': 'Editing equation {index}',
     'msg.failure_copy_kept': '{message}\n\nThe copy is kept at: {path}',
@@ -655,7 +673,7 @@ function bridgeFailureMessage(error) {
     // A document the bridge cannot find the object in is the user's next step, not a
     // rejected request: the equation reaches the file only once the host saves it.
     if (error.status === 400 && /no equation object/i.test(error.body || '')) {
-      return t('error.equation_object_missing');
+      return withSaveRisk(t('error.equation_object_missing'));
     }
     var title = error.status >= 500 ? t('error.bridge_server') : t('error.bridge_rejected');
     var detail = t('error.http_detail', { status: error.status });
@@ -1010,6 +1028,12 @@ function abandonedInsertionMessage(reason, latex) {
   return reason + t('msg.abandoned_saved_to', { path: path });
 }
 
+// WPS rewrites MathType objects when it saves a document. Every prompt asking the
+// user to save first carries this note so a backup is made before the rewrite.
+function withSaveRisk(message) {
+  return message + '\n' + t('msg.save_risk_note');
+}
+
 // Insert one equation object in the requested form.
 // The bridge rewrites the file on disk, so an insert closes the document first and
 // unsaved edits would be lost. Never offer to drop them: require a save and stop.
@@ -1018,7 +1042,7 @@ function requireSavedDocument(doc, actionKey) {
   var saved = true;
   try { saved = doc.Saved !== false; } catch (e) { saved = true; }
   if (saved) return true;
-  alert(t('msg.save_before_action', { action: t(actionKey) }));
+  alert(withSaveRisk(t('msg.save_before_action', { action: t(actionKey) })));
   return false;
 }
 
@@ -1612,7 +1636,7 @@ function insertBreak(kind) {
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
-    alert(t('msg.save_before_insert_break'));
+    alert(withSaveRisk(t('msg.save_before_insert_break')));
     return;
   }
   if (!requireSavedDocument(doc, 'act.insert_break')) return;
@@ -1955,7 +1979,7 @@ function modifyBreak() {
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
-    alert(t('msg.save_before_modify_break'));
+    alert(withSaveRisk(t('msg.save_before_modify_break')));
     return;
   }
   if (!requireSavedDocument(doc, 'act.modify_break')) return;
@@ -2011,10 +2035,93 @@ function modifyBreak() {
 
 function OnModifyBreak(control) { modifyBreak(); }
 
+// The comma or enumeration separator between object indices in the report.
+function formatDocumentIndices(indices) {
+  var parts = [];
+  for (var i = 0; i < indices.length; i++) parts.push(String(indices[i]));
+  return parts.join(addinLanguage() === 'zh-CN' ? '、' : ', ');
+}
+
+// Turn the bridge's /document-health JSON into the report lines shown under the
+// service health result.
+function describeDocumentHealth(answer, doc) {
+  var equations = answer && typeof answer.equations === 'number' ? answer.equations : 0;
+  var lines = [];
+  if (equations === 0) {
+    lines.push(t('msg.health_document_none'));
+  } else if (answer.ok) {
+    lines.push(t('msg.health_document_ok', { equations: equations }));
+  } else {
+    lines.push(t('msg.health_document_issues', { equations: equations }));
+    if (answer.missing_embeddings && answer.missing_embeddings.length) {
+      lines.push(t('msg.health_missing_embeddings', {
+        indices: formatDocumentIndices(answer.missing_embeddings)
+      }));
+    }
+    if (answer.wps_wrapped && answer.wps_wrapped.length) {
+      lines.push(t('msg.health_wps_wrapped', {
+        indices: formatDocumentIndices(answer.wps_wrapped)
+      }));
+    }
+    if (answer.literal_scripts && answer.literal_scripts.length) {
+      lines.push(t('msg.health_literal_scripts', {
+        indices: formatDocumentIndices(answer.literal_scripts)
+      }));
+    }
+  }
+  var unsaved = false;
+  try { unsaved = doc.Saved === false; } catch (e) { unsaved = false; }
+  if (unsaved) lines.push(t('msg.health_disk_version'));
+  return lines.join('\n');
+}
+
+// Check the saved .docx behind the open document. The disk copy is the only one
+// the bridge can inspect; a failed check appends a line and keeps the service
+// health verdict intact.
+function appendDocumentHealth(message, app, doc, onDone) {
+  var fullPath = '';
+  var name = '';
+  try { fullPath = String(doc.FullName || ''); } catch (e) { fullPath = ''; }
+  try { name = String(doc.Name || fullPath); } catch (e2) { name = fullPath; }
+  if (!fullPath || !/\.docx$/i.test(name)) { onDone(message); return; }
+  var data;
+  try {
+    data = readDocumentBytes(app, doc);
+  } catch (e3) {
+    onDone(message + '\n' + t('msg.health_check_failed', {
+      message: (e3 && e3.message ? e3.message : e3)
+    }));
+    return;
+  }
+  bridgePostDocument('/document-health', data, false, function (err, reply) {
+    if (err) {
+      onDone(message + '\n' + t('msg.health_check_failed', {
+        message: bridgeFailureMessage(err)
+      }));
+      return;
+    }
+    var answer;
+    try {
+      answer = JSON.parse(reply);
+    } catch (e4) {
+      onDone(message + '\n' + t('msg.health_check_failed', {
+        message: (e4 && e4.message ? e4.message : e4)
+      }));
+      return;
+    }
+    onDone(message + '\n' + describeDocumentHealth(answer, doc));
+  });
+}
+
 function OnCheckBridge(control) {
   bridgeGet('/health', function (err, body) {
     if (err) { alert(bridgeFailureMessage(err)); return; }
-    alert(t('msg.health_ok', { base: BRIDGE_BASE, body: body, version: addinVersion() }));
+    var message = t('msg.health_ok', { base: BRIDGE_BASE, body: body, version: addinVersion() });
+    var app = hostApp();
+    var doc = null;
+    try { doc = app.ActiveDocument; } catch (e) { doc = null; }
+    if (!doc) { alert(message); return; }
+    appendDocumentHealth(message, app, doc, function (finalMessage) { alert(finalMessage); });
   });
 }
 
@@ -2106,7 +2213,7 @@ function OnCrossReference(control) {
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
-    alert(t('msg.save_before_crossref'));
+    alert(withSaveRisk(t('msg.save_before_crossref')));
     return;
   }
   if (!requireSavedDocument(doc, 'act.insert_crossref')) return;
@@ -2303,7 +2410,7 @@ function activateEquationObject(app, index) {
   if (inserting) { alert(t('busy.insert_running_edit')); return; }
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
-    alert(t('msg.save_before_edit_equation'));
+    alert(withSaveRisk(t('msg.save_before_edit_equation')));
     return;
   }
   // Never call doc.Save() here: WPS's own writer re-serialises the whole document
@@ -2317,7 +2424,7 @@ function activateEquationObject(app, index) {
   if (unsaved) {
     var go = false;
     try {
-      go = wps.confirm(t('confirm.unsaved_edit_start'));
+      go = wps.confirm(withSaveRisk(t('confirm.unsaved_edit_start')));
     } catch (e1) { go = true; }
     if (!go) return;
   }
@@ -2638,7 +2745,7 @@ function OnCopyEquation(control) {
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path) {
-    alert(t('msg.save_before_copy_equation'));
+    alert(withSaveRisk(t('msg.save_before_copy_equation')));
     return;
   }
   var index = selectedEquationOrdinal(app);
@@ -2720,7 +2827,7 @@ function selectionLatexSource(app, onDone) {
   }
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName) {
-    onDone(new Error(t('msg.save_before_convert')), null);
+    onDone(new Error(withSaveRisk(t('msg.save_before_convert'))), null);
     return;
   }
   if (!confirmDiskVersion(doc, 'act.convert')) {
@@ -2886,7 +2993,7 @@ function OnExportPng(control) {
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.Path || !doc.Name) {
-    alert(t('msg.save_before_export_png'));
+    alert(withSaveRisk(t('msg.save_before_export_png')));
     return;
   }
   selectionLatexSource(app, function (err, latex) {
@@ -3049,7 +3156,7 @@ function OnNumberEquations(control) {
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert(t('msg.save_before_number'));
+    alert(withSaveRisk(t('msg.save_before_number')));
     return;
   }
   if (openWebDialog(numberingDialogSpec(), function (values) {
@@ -3199,7 +3306,7 @@ function OnFormatEquations(control) {
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert(t('msg.save_before_format'));
+    alert(withSaveRisk(t('msg.save_before_format')));
     return;
   }
   if (openWebDialog(formatDialogSpec(), function (values) {
@@ -3322,7 +3429,7 @@ function OnBatchConvert(control) {
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert(t('msg.save_before_batch'));
+    alert(withSaveRisk(t('msg.save_before_batch')));
     return;
   }
   if (openWebDialog(batchDialogSpec(), function (values) {
@@ -3349,7 +3456,7 @@ function OnExportHtml(control) {
   var app = hostApp();
   var doc = app.ActiveDocument;
   if (!doc || !doc.FullName || !doc.Path || !doc.Name) {
-    alert(t('msg.save_before_export_html'));
+    alert(withSaveRisk(t('msg.save_before_export_html')));
     return;
   }
   if (!confirmDiskVersion(doc, 'act.export_html')) return;

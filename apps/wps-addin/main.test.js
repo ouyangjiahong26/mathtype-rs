@@ -4072,29 +4072,110 @@ test('copying an equation posts to a path the bridge routes', async () => {
   assert.deepStrictEqual(host.state.alerts, []);
 });
 
-test('the health check reports the installed add-in version', async () => {
+function healthResponder(documentAnswer) {
+  return (url) => {
+    if (url.indexOf('/document-health') >= 0) {
+      if (documentAnswer && typeof documentAnswer.status === 'number') return documentAnswer;
+      return { status: 200, body: JSON.stringify(documentAnswer) };
+    }
+    return { status: 200, body: 'ok' };
+  };
+}
+
+test('the health check reports the installed add-in version and checks the saved document', async () => {
   const host = makeHost();
   const installed = source.replace('__MATHTYPE_RS_VERSION__', '1.2.3');
-  const context = load(host, () => ({ status: 200, body: 'ok' }), installed);
+  const context = load(
+    host,
+    healthResponder({ equations: 2, missing_embeddings: [], wps_wrapped: [], literal_scripts: [], ok: true }),
+    installed
+  );
   context.OnCheckBridge();
-  await new Promise((resolve) => setImmediate(resolve));
+  await flush();
   assert.strictEqual(host.state.alerts.length, 1);
   assert.match(host.state.alerts[0], /转换服务正常/);
   assert.match(host.state.alerts[0], /加载项版本：1\.2\.3/);
+  assert.match(host.state.alerts[0], /文档公式对象检查：2 个，未发现 WPS 改写或嵌入数据丢失/);
+  assert.strictEqual(host.state.sent[1].url.replace(/^http:\/\/[^/]+/, ''), '/document-health');
+  assert.strictEqual(host.state.sent[1].method, 'POST');
+  assert.strictEqual(host.state.sent[1].headers['Content-Type'], 'application/octet-stream');
+  assert.strictEqual(host.state.sent[1].body.length, 'ORIGINAL'.length);
 });
 
 test('an unstamped source copy says it is not installed instead of showing the placeholder', async () => {
   const host = makeHost();
-  const context = load(host, () => ({ status: 200, body: 'ok' }));
+  const context = load(
+    host,
+    healthResponder({ equations: 0, missing_embeddings: [], wps_wrapped: [], literal_scripts: [], ok: true })
+  );
   context.OnCheckBridge();
-  await new Promise((resolve) => setImmediate(resolve));
+  await flush();
   assert.strictEqual(host.state.alerts.length, 1);
   assert.match(host.state.alerts[0], /加载项版本：未安装/);
   assert.doesNotMatch(host.state.alerts[0], /__MATHTYPE_RS_VERSION__/);
+  assert.match(host.state.alerts[0], /磁盘版本里没有 MathType 公式对象/);
+});
+
+test('the health check reports missing embeddings, WPS wrapping and literal scripts', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  const context = load(
+    host,
+    healthResponder({
+      equations: 3,
+      missing_embeddings: [1],
+      wps_wrapped: [2],
+      literal_scripts: [3],
+      ok: false,
+    })
+  );
+  context.OnCheckBridge();
+  await flush();
+  assert.strictEqual(host.state.alerts.length, 1);
+  const report = host.state.alerts[0];
+  assert.match(report, /转换服务正常/);
+  assert.match(report, /第 1 个公式对象缺少嵌入数据/);
+  assert.match(report, /第 2 个公式对象已被 WPS 重新包装/);
+  assert.match(report, /第 3 个公式对象含字面 \^ 或 _/);
+  assert.match(report, /当前文档有未保存修改，检查的是磁盘上的已保存版本。/);
+});
+
+test('the health check keeps the service verdict when the document check fails', async () => {
+  const host = makeHost();
+  const context = load(host, healthResponder({ status: 500, body: 'cannot inspect' }));
+  context.OnCheckBridge();
+  await flush();
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.match(host.state.alerts[0], /转换服务正常/);
+  assert.match(host.state.alerts[0], /文档公式对象检查失败/);
+});
+
+test('the health check does not inspect a document that is not saved as docx', async () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Name = 'locked.wps';
+  const context = load(host, healthResponder({ equations: 0, missing_embeddings: [], wps_wrapped: [], literal_scripts: [], ok: true }));
+  context.OnCheckBridge();
+  await flush();
+  assert.strictEqual(host.state.alerts.length, 1);
+  assert.strictEqual(host.state.sent.length, 1);
+  assert.match(host.state.alerts[0], /转换服务正常/);
 });
 
 // The bridge publishes its port and bearer token in the user data directory.
 // The source copy derives that directory from the host; the installers stamp it.
+
+test('save-first prompts warn that WPS saving rewrites equation objects', () => {
+  const host = makeHost();
+  host.app.ActiveDocument.Saved = false;
+  const context = load(host, () => ({ status: 200, body: 'ok' }));
+  assert.strictEqual(context.requireSavedDocument(host.app.ActiveDocument, 'act.insert_break'), false);
+  assert.match(host.state.alerts[0], /请先保存文档/);
+  assert.match(host.state.alerts[0], /保存与另存会重写文档里的 MathType 公式对象/);
+  assert.match(host.state.alerts[0], /批量转换/);
+  const failure = context.bridgeFailureMessage(context.bridgeHttpError(400, 'no equation object 2 in the document'));
+  assert.match(failure, /文档里没有可编辑的公式对象/);
+  assert.match(failure, /保存前请先复制备份/);
+});
 
 const DISCOVERY_PATH = 'C:\\Users\\me\\AppData\\Roaming\\mathtype-rs\\bridge.json';
 
