@@ -1689,7 +1689,7 @@ function insertBreak(kind) {
           alert(message + closedDocumentMessage(fullPath));
           return;
         }
-        console.log('[MathTypeRs] ' + message);
+        alert(message);
       });
   });
 }
@@ -1967,7 +1967,7 @@ function modifyBreakWith(app, doc, operation, value) {
           alert(message + '\n' + closedDocumentMessage(fullPath));
           return;
         }
-        console.log('[MathTypeRs] ' + message);
+        alert(message);
       });
   });
 }
@@ -2199,7 +2199,7 @@ function crossReferenceWith(app, doc, target) {
         alert(message + closedDocumentMessage(fullPath));
         return;
       }
-      console.log('[MathTypeRs] ' + message);
+      alert(message);
     });
 }
 
