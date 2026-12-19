@@ -4,6 +4,25 @@
 
 v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `GitLab !NNN` 都是极狐 GitLab 的 issue 与合并请求编号。
 
+## v1.4.2
+
+1.4.2 修了 Word 加载项的一个崩溃问题：加载项返回功能区标记时把 Word 传入的功能区 ID 字符串释放掉，Word 2019 随后再次释放同一字符串，关闭 Word 时进程以 0xc0000374 崩溃并自动重启。现在加载项不再释放这个字符串。README 精简为入口并补齐十份译文，项目主页与架构文档修正 macOS 与 Linux 版 WPS 的陈旧表述。Windows 与 macOS 产物仍未做代码签名。
+
+### 加载项与安装
+
+- Word 加载项不再释放宿主传入的功能区 ID，关闭 Word 时不再以堆损坏崩溃。Word 通过 `IRibbonExtensibility::GetCustomUI` 传入的 RibbonID 字符串归 Word 所有，加载项只应读取，原实现把它声明为 `BSTR` 按值传入，实现返回时 `BSTR` 的析构调用 `SysFreeString`，Word 随后再次释放同一字符串，对应报告里的关闭 Word 时 `0xc0000374` 崩溃。接口声明把 `ribbon_id` 改为 `*const u16`，实现同步改为裸指针参数，接口 ABI 不变。新增回归测试确认调用返回后字符串内容仍然完好，返回的功能区标记包含 `<customUI`。Windows Server 2025 与 Word 2024 开启 Application Verifier 页堆后，停用加载项与修复版加载项均正常退出，1.4.1 的加载项关闭时触发堆损坏（#245、#248）
+
+### 文档
+
+- README 精简为入口，安装一节只留产物表、Windows 一行安装与 Linux deb 入口命令，并新增 `README_en.md`、`README_zh-TW.md`、`README_ja.md`、`README_ko.md`、`README_ru.md`、`README_fr.md`、`README_de.md`、`README_es.md`、`README_pt.md`、`README_ar.md` 十份译文。译文与源文行数一致，代码块、链接目标与图片地址不变，`AGENTS.md` 补充多语言 README 的同步维护规则（#246、#247）
+- 项目主页补上 macOS 发布包、下载按钮、安装卡片与宿主矩阵，README 与 `docs/architecture.md` 把“Linux 上宿主”收窄为 Linux 版 WPS，双击进编辑器的入口按 Word、WPS 与 LibreOffice 写准（#246、#247）
+
+### 升级须知
+
+- 工作区 19 个包升到 1.4.2。本版没有公开 API 变化，依赖声明写 `mt-* = "1.4"` 的代码不必改。
+- Word 加载项随 Windows 安装包与 zip 分发，升级后需安装本版产物才能修复关闭 Word 时的崩溃。
+- winget 清单在仓库里停在 1.4.0，1.4.1 与 1.4.2 的清单在该版本 Release 后按 `docs/winget.md` 补。
+
 ## v1.4.1
 
 1.4.1 修了 WPS 加载项的一个提示问题：兼容模式文档里刚插入的公式在保存前只存在于 WPS 内存中，双击编辑或转为 LaTeX 时转换桥在磁盘副本里找不到公式对象，加载项把 HTTP 400 的原文弹给用户。现在改为中英文说明，提示先在 WPS 里保存文档再试一次。安装文档补充 WPS 首次加载时的 VBA 环境提示、找不到公式对象时的处理方式，仓库里的 winget 清单补到 1.4.0。Windows 与 macOS 产物仍未做代码签名。
