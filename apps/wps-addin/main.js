@@ -781,7 +781,8 @@ function selectionLatex() {
 
 // The selection when an insert starts: its range, the selected plain text
 // without a trailing paragraph mark, and whether that text can seed the
-// editor. A selected equation object is not text to seed from.
+// editor. A selected equation object is not text to seed from, but the inline
+// insert still replaces its range.
 function selectionSnapshot(app) {
   var sel = app.Selection;
   var start = 0;
@@ -793,24 +794,31 @@ function selectionSnapshot(app) {
   var text = '';
   try { text = sel.Text; } catch (e2) { text = ''; }
   if (typeof text !== 'string') text = text == null ? '' : String(text);
-  var trailing = 0;
-  while (trailing < text.length) {
-    var ch = text.charAt(text.length - 1 - trailing);
-    if (ch !== '\r' && ch !== '\n') break;
-    trailing++;
-  }
-  if (trailing > 0) {
-    text = text.substring(0, text.length - trailing);
-    if (end - start >= trailing) end -= trailing;
-    else end = start;
+  var hasEquation = selectedEquationForConversion(app) !== 0;
+  if (!hasEquation) {
+    var trailing = 0;
+    while (trailing < text.length) {
+      var ch = text.charAt(text.length - 1 - trailing);
+      if (ch !== '\r' && ch !== '\n') break;
+      trailing++;
+    }
+    if (trailing > 0) {
+      text = text.substring(0, text.length - trailing);
+      if (end - start >= trailing) end -= trailing;
+      else end = start;
+    }
   }
   if (end < start) end = start;
-  var selectable = end > start && !isBlank(text) && selectedEquationForConversion(app) === 0;
+  var hasSelection = end > start;
+  var plain = hasEquation ? '' : text;
+  var selectable = hasSelection && !isBlank(plain);
   return {
     start: start,
-    end: selectable ? end : start,
-    text: selectable ? text : '',
-    selectable: selectable
+    end: end,
+    text: plain,
+    seed: selectable ? plain : '',
+    selectable: selectable,
+    hasSelection: hasSelection
   };
 }
 
@@ -950,12 +958,21 @@ function composeEmptyResult(err) {
   return /editor produced no equation|编辑器没有产出公式/i.test(err.body || '');
 }
 
+// The bridge parses a request line of at most 8 KiB. Leave room for the method,
+// the token and the version so a long selection cannot break /compose.
+var COMPOSE_QUERY_LIMIT = 8000;
+
 // POST /compose?token=... and answer the editor's final result. The token publishes
 // every save the editor makes while it stays open, so a save reaches the document
 // before the editor closes.
 function bridgeCompose(token, seed, onDone) {
   var query = '/compose?token=' + encodeURIComponent(token);
-  if (seed) query += '&seed=' + encodeURIComponent(seed);
+  if (seed) {
+    var encoded = encodeURIComponent(seed);
+    if (query.length + '&seed='.length + encoded.length <= COMPOSE_QUERY_LIMIT) {
+      query += '&seed=' + encoded;
+    }
+  }
   bridgeXhr('POST', query, '',
     { contentType: 'text/plain; charset=utf-8', timeout: 3600000 },
     function (err, response) {
@@ -1142,7 +1159,9 @@ function selectComposeAnchor(live, onDone) {
           live.para = at.index;
           target = at.paragraph;
         }
+        var paragraphEnd = target.Range.End;
         target.Range.InsertParagraphAfter();
+        live.insertStart = paragraphEnd;
         live.equationPara = live.para + 1;
         live.paragraphCreated = true;
       }
@@ -1169,10 +1188,41 @@ function markComposeAnchor(live, start, end) {
   } catch (e) { /* the next save falls back to the caret */ }
 }
 
+// WPS returns a live view from Range.ParagraphFormat; Duplicate is the snapshot
+// that can be assigned back after the host replaces the paragraph.
+function duplicateParagraphFormat(format) {
+  try {
+    var duplicate = format.Duplicate;
+    if (typeof duplicate === 'function') duplicate = duplicate.call(format);
+    if (duplicate) return duplicate;
+  } catch (e) { /* no duplicate on this host */ }
+  return format;
+}
+
+// The paragraph format the inline insert is about to replace with a snippet
+// paragraph: the host gives the imported paragraph its own properties, so the
+// original paragraph's format has to be captured before the first save.
+function captureParagraphFormat(doc, paragraphIndex, position) {
+  try {
+    var paragraph = null;
+    if (paragraphIndex > 0) {
+      try { paragraph = doc.Paragraphs.Item(paragraphIndex); } catch (e0) { paragraph = null; }
+    }
+    if (!paragraph) {
+      var at = paragraphAtPosition(doc, position);
+      if (at) paragraph = at.paragraph;
+    }
+    if (!paragraph) return null;
+    var format = paragraph.Range.ParagraphFormat;
+    return format ? duplicateParagraphFormat(format) : null;
+  } catch (e) { return null; }
+}
+
 // The imported snippet is one paragraph. The host leaves the rest of an inline
 // paragraph, or an extra empty paragraph for a display insert, after the snippet's
 // paragraph mark, so mark the equation content and delete that mark to merge the
-// remainder back into its own paragraph.
+// remainder back into its own paragraph. The merged paragraph carries the snippet's
+// properties, so an inline insert puts the original paragraph format back.
 function settleComposeInsertion(live, doc, start) {
   var inserted = paragraphAtPosition(doc, start);
   if (!inserted) return;
@@ -1181,6 +1231,15 @@ function settleComposeInsertion(live, doc, start) {
   markComposeAnchor(live, start, contentEnd);
   if (inserted.index < doc.Paragraphs.Count && contentEnd < inserted.end) {
     doc.Range(contentEnd, inserted.end).Delete();
+  }
+  if (live.form === 'inline' && live.paragraphFormat) {
+    try {
+      var settled = paragraphAtPosition(doc, start);
+      if (settled) {
+        settled.paragraph.Range.ParagraphFormat =
+          duplicateParagraphFormat(live.paragraphFormat);
+      }
+    } catch (e) { /* the host has no paragraph format to restore */ }
   }
 }
 
@@ -1195,7 +1254,13 @@ function removeEmptyParagraphAt(doc, position) {
   var at = paragraphAtPosition(doc, position);
   if (!at) return;
   if (at.end - at.start > 1) return;
-  try { doc.Range(at.end - 1, at.end).Delete(); } catch (e) { /* leave it */ }
+  // Removing the empty paragraph's own mark merges the following paragraph into
+  // it and keeps the empty paragraph's formatting. Removing the previous mark
+  // merges the empty one back into the paragraph before it instead.
+  try {
+    if (at.start > 0) doc.Range(at.start - 1, at.start).Delete();
+    else doc.Range(at.end - 1, at.end).Delete();
+  } catch (e) { /* leave it */ }
 }
 
 // Undo an insertion that has not been recorded as complete yet: an empty paragraph
@@ -1251,6 +1316,7 @@ function applyComposeLatex(live, latex, onDone) {
   }
   live.applying = true;
   fetchSnippet(live.form, latex, live, function (err, snippet) {
+    if (live.aborted) { live.applying = false; onDone(null); return; }
     if (err) { live.applying = false; onDone(err); return; }
     var path = tempPath('.docx');
     try {
@@ -1261,6 +1327,12 @@ function applyComposeLatex(live, latex, onDone) {
       return;
     }
     selectComposeAnchor(live, function (err2, start) {
+      if (live.aborted) {
+        removeTempFile(path);
+        live.applying = false;
+        onDone(null);
+        return;
+      }
       if (err2) {
         removeTempFile(path);
         live.applying = false;
@@ -1330,6 +1402,15 @@ function pollComposeSession(live) {
   });
 }
 
+// Wait for a snippet import already in flight before touching the document.
+function whenComposeIdle(live, run) {
+  if (live.applying) {
+    setTimeout(function () { whenComposeIdle(live, run); }, 50);
+    return;
+  }
+  run();
+}
+
 // The editor closed: apply its last state, remove the temporary anchor, and clean up
 // an insertion the user cancelled.
 function finalizeCompose(live, answer) {
@@ -1380,21 +1461,25 @@ function insertEquationObject(form) {
   var token = 'compose-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
   var selection = selectionSnapshot(app);
   var para = caretParagraphIndex(app) || 0;
-  if (!para && selection.selectable) {
+  if (!para && selection.hasSelection) {
     var at = paragraphAtPosition(doc, selection.start);
     if (at) para = at.index;
   }
+  var paragraphFormat = form === 'inline'
+    ? captureParagraphFormat(doc, para, selection.start)
+    : null;
   var live = {
     token: token,
     form: form,
     fullPath: name,
     path: path ? name : '',
     para: para || 0,
-    seed: selection.selectable ? selection.text : '',
+    seed: selection.seed,
     selectionStart: selection.start,
     selectionEnd: selection.end,
-    selectionText: selection.selectable ? selection.text : '',
-    hasSelection: selection.selectable,
+    selectionText: selection.text,
+    hasSelection: selection.hasSelection,
+    paragraphFormat: paragraphFormat,
     selectionConsumed: false,
     paragraphCreated: false,
     equationPara: 0,
@@ -1405,6 +1490,7 @@ function insertEquationObject(form) {
     done: false,
     lastLatex: '',
     appliedRevision: 0,
+    aborted: false,
     pollTimer: null
   };
   inserting = true;
@@ -1414,8 +1500,11 @@ function insertEquationObject(form) {
         live.done = true;
         if (live.pollTimer) { clearTimeout(live.pollTimer); live.pollTimer = null; }
         if (composeEmptyResult(err)) {
-          if (live.inserted || live.selectionConsumed || live.paragraphCreated) revertComposeInsertion(live);
-          inserting = false;
+          live.aborted = true;
+          whenComposeIdle(live, function () {
+            if (live.inserted || live.selectionConsumed || live.paragraphCreated) revertComposeInsertion(live);
+            inserting = false;
+          });
           return;
         }
         if (live.inserted) dropComposeAnchor(live);

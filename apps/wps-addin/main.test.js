@@ -97,6 +97,10 @@ function makeHost() {
     selectionText: 'x',
     bookmarks: new Map(),
     rangeDeletes: [],
+    markDeletes: [],
+    paragraphFormat: { Alignment: 0, LeftIndent: 0 },
+    paragraphFormatRestored: [],
+    beforeParagraphItem: null,
     writeFails: null,
     selected: 0,
   };
@@ -170,6 +174,9 @@ function makeHost() {
         state.selectionEnd = to;
       },
       Delete() {
+        if (state.text.slice(from, to).indexOf('\r') >= 0) {
+          state.markDeletes.push({ start: from, end: to });
+        }
         editText(from, to, '');
       },
       InsertAfter(value) {
@@ -177,6 +184,28 @@ function makeHost() {
       },
       InsertParagraphAfter() {
         editText(to, to, '\r');
+      },
+      get ParagraphFormat() {
+        const source = state.paragraphFormat;
+        const format = {
+          Alignment: source.Alignment,
+          LeftIndent: source.LeftIndent,
+        };
+        Object.defineProperty(format, 'Duplicate', {
+          get() {
+            return { Alignment: format.Alignment, LeftIndent: format.LeftIndent };
+          },
+        });
+        return format;
+      },
+      set ParagraphFormat(value) {
+        state.paragraphFormatRestored.push({ start: from, end: to, format: value });
+        if (value) {
+          state.paragraphFormat = {
+            Alignment: value.Alignment,
+            LeftIndent: value.LeftIndent,
+          };
+        }
       },
     };
   }
@@ -193,6 +222,7 @@ function makeHost() {
         return paragraphRanges().length;
       },
       Item(index) {
+        if (typeof state.beforeParagraphItem === 'function') state.beforeParagraphItem(index);
         const entry = paragraphRanges()[index - 1];
         if (!entry) throw new Error('no such paragraph');
         return makeParagraph(entry);
@@ -765,6 +795,53 @@ test('seeds every insert form with the selected LaTeX text', async () => {
   }
 });
 
+test('omits a selection too long to carry in the compose request line', async () => {
+  const host = makeHost();
+  const long = 'a'.repeat(9000);
+  selectPlainLatex(host, 'A', long, 'B');
+  const context = load(host, insertResponder(host, { latex: 'x+1' }));
+  context.insertEquationObject('display');
+  await flush();
+
+  const compose = host.state.requests.find((url) => url.indexOf('/compose') >= 0);
+  assert.ok(compose, 'the editor still opens');
+  assert.ok(compose.indexOf('seed=') < 0, 'the oversized seed is left out');
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('an inline insert replaces a selected equation object without seeding from it', async () => {
+  const host = makeHost();
+  host.state.text = 'A' + OBJECT + 'B\r';
+  host.state.selectionStart = 1;
+  host.state.selectionEnd = 2;
+  host.state.selectionText = '';
+  const context = load(host, insertResponder(host, { latex: 'x+1' }));
+  context.insertEquationObject('inline');
+  await flush();
+
+  const compose = host.state.requests.find((url) => url.indexOf('/compose') >= 0);
+  assert.ok(compose, 'the editor opens');
+  assert.ok(compose.indexOf('seed=') < 0, 'the selected object is not a seed');
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.app.ActiveDocument.Paragraphs.Count, 1);
+  assert.deepStrictEqual(host.state.alerts, []);
+});
+
+test('restores the inline paragraph format after the host replaces the paragraph', async () => {
+  const host = makeHost();
+  host.state.paragraphFormat = { Alignment: 2, LeftIndent: 72 };
+  selectPlainLatex(host, 'A', '\\sqrt{x}', 'B');
+  const context = load(host, insertResponder(host, { latex: 'x+1' }));
+  context.insertEquationObject('inline');
+  await flush();
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A' + OBJECT + 'B']);
+  assert.strictEqual(host.state.paragraphFormatRestored.length, 1);
+  const restored = host.state.paragraphFormatRestored[0];
+  assert.strictEqual(restored.format.Alignment, 2);
+  assert.strictEqual(restored.format.LeftIndent, 72);
+});
+
 test('keeps an inline insert inside its paragraph at the middle and the end', async () => {
   const middle = makeHost();
   placeCaret(middle, 'AA', 'BB');
@@ -900,6 +977,88 @@ test('a bridge empty-result rejection after a live save restores the document', 
     assert.deepStrictEqual(host.state.alerts, [], 'an empty editor is not reported as a failure');
     assert.strictEqual(host.state.bookmarks.size, 0);
   }
+});
+
+test('an empty-result rejection waits for an import that is still in flight', async () => {
+  const host = makeHost();
+  selectPlainLatex(host, 'A', '\\sqrt{x}', 'B');
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    if (url.indexOf('/compose') >= 0) return { defer: true };
+    if (url.indexOf('/session/document') >= 0) return { status: 200, body: 'x+1' };
+    if (url.indexOf('/session?') >= 0) {
+      return {
+        status: 200,
+        body: JSON.stringify({ revision: 1, active: true, cancelled: false }),
+      };
+    }
+    if (url.indexOf('/snippet') >= 0) return { defer: true };
+    return { status: 200, body: '{"ok":true}' };
+  });
+  context.insertEquationObject('display');
+  await sleep(320);
+  assert.ok(
+    host.state.requests.some((url) => url.indexOf('/snippet') >= 0),
+    'the live save is importing its snippet'
+  );
+  context.__release('/compose', { status: 400, body: '编辑器没有产出公式' });
+  await sleep(80);
+  context.__release('/snippet', { status: 200, body: 'SNIPPET' });
+  await sleep(180);
+
+  assert.deepStrictEqual(paragraphTexts(host), ['A\\sqrt{x}B']);
+  assert.strictEqual(host.state.inserted.length, 0, 'the aborted import writes nothing');
+  assert.deepStrictEqual(host.state.alerts, []);
+  assert.strictEqual(host.state.bookmarks.size, 0);
+});
+
+test('cancelling a display session between two paragraphs merges the empty paragraph back', async () => {
+  const host = makeHost();
+  host.state.text = 'first\rsecond\rthird\r';
+  host.state.selectionStart = 8;
+  host.state.selectionEnd = 8;
+  host.state.selectionText = '';
+  const context = load(host, liveSaveResponder(host, 'x+1'));
+  context.insertEquationObject('display');
+  await sleep(320);
+  assert.deepStrictEqual(paragraphTexts(host), ['first', 'second', OBJECT, 'third']);
+  context.__release('/compose', {
+    status: 200,
+    body: '{"latex":"","cancelled":true,"revision":1}',
+  });
+  await sleep(140);
+
+  assert.deepStrictEqual(paragraphTexts(host), ['first', 'second', 'third']);
+  assert.strictEqual(host.app.ActiveDocument.Paragraphs.Count, 3);
+  const removed = host.state.markDeletes[host.state.markDeletes.length - 1];
+  assert.deepStrictEqual(
+    removed,
+    { start: 'first\rsecond'.length, end: 'first\rsecond'.length + 1 },
+    'the empty paragraph merges into the paragraph before it'
+  );
+});
+
+test('rolls back a created display paragraph when reading it fails', async () => {
+  const host = makeHost();
+  host.state.text = 'first\rsecond\rthird\r';
+  host.state.selectionStart = 8;
+  host.state.selectionEnd = 8;
+  host.state.selectionText = '';
+  const original = host.state.text;
+  let threw = false;
+  host.state.beforeParagraphItem = () => {
+    if (!threw && host.state.text !== original) {
+      threw = true;
+      throw new Error('paragraph read refused');
+    }
+  };
+  const context = load(host, insertResponder(host, { latex: 'x+1' }));
+  context.insertEquationObject('display');
+  await flush();
+
+  assert.strictEqual(threw, true, 'the paragraph read failed after creating it');
+  assert.deepStrictEqual(paragraphTexts(host), ['first', 'second', 'third']);
+  assert.strictEqual(host.state.alerts.length, 1);
 });
 
 test('a blank live save removes the equation and a later save inserts it again', async () => {
