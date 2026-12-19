@@ -3221,6 +3221,42 @@ test('confirms the disk version when the Saved property cannot be read', async (
   assert.strictEqual(host.state.writes.length, 1);
 });
 
+test('other disk commands treat an unreadable Saved property as unsaved', async () => {
+  const host = makeHost();
+  Object.defineProperty(host.app.ActiveDocument, 'Saved', {
+    configurable: true,
+    get() {
+      throw new Error('No directory');
+    },
+  });
+  const messages = [];
+  host.wps.confirm = (message) => {
+    host.state.confirmed += 1;
+    messages.push(message);
+    return true;
+  };
+  const context = load(host, (url) => {
+    host.state.requests.push(url);
+    return {
+      status: 200,
+      body: JSON.stringify({
+        count: 1,
+        docx: Buffer.from('NUMBERED').toString('base64'),
+      }),
+    };
+  });
+  context.window.prompt = () => 'plain';
+  context.OnNumberEquations({});
+  await flush();
+
+  assert.strictEqual(host.state.confirmed, 1);
+  assert.strictEqual(messages.length, 1);
+  assert.match(messages[0], /No directory/);
+  assert.match(messages[0], /公式编号设置/);
+  assert.match(host.state.requests[0], /\/number\?style=plain&side=right$/);
+  assert.strictEqual(host.state.writes.length, 1);
+});
+
 test('asks to save a document without a path or file name before exporting the HTML', async () => {
   for (const field of ['FullName', 'Path', 'Name']) {
     const host = makeHost();
