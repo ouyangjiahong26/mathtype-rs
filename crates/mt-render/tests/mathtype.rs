@@ -225,6 +225,19 @@ fn both_backends_follow_the_selected_face() {
 }
 
 #[test]
+fn proper_inclusion_relations_draw_ink_from_euclid_math_two() {
+    let metrics = letter_face_metrics!();
+    for ch in ['\u{228A}', '\u{228B}', '\u{2ACB}', '\u{2ACC}'] {
+        let tree = boxes(&Math::new(Node::symbol(ch, Class::Rel)), &metrics);
+        let image = render(&tree, &style(), metrics.faces(), &RenderOptions::default());
+        assert!(
+            image.rgba.iter().any(|byte| *byte != 0),
+            "{ch:?} drew no ink"
+        );
+    }
+}
+
+#[test]
 fn latin_modern_alone_keeps_the_variant_glyph_as_fallback() {
     let metrics = FaceMetrics::parse(MATH_FONT, 0).expect("Latin Modern parses");
     let ch = math_variant('A', Font::Script);

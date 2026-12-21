@@ -49,7 +49,8 @@ const RELATIONS: &[char] = &[
     '\u{2209}', '\u{2282}', '\u{2283}', '\u{2286}', '\u{2287}', '\u{2192}', '\u{2190}', '\u{2194}',
     '\u{21D2}', '\u{21D4}', '\u{21A6}', '\u{2191}', '\u{2193}', '\u{27F9}', '\u{27FA}', '\u{223C}',
     '\u{221D}', '\u{2245}', '\u{225C}', '\u{2323}', '\u{2254}', '\u{2255}', '\u{220B}', '\u{2225}',
-    '\u{2223}', '\u{2224}', '\u{22A5}', '\u{224D}', '\u{226A}', '\u{226B}', '\u{227D}',
+    '\u{2223}', '\u{2224}', '\u{22A5}', '\u{224D}', '\u{226A}', '\u{226B}', '\u{227D}', '\u{228A}',
+    '\u{228B}', '\u{2ACB}', '\u{2ACC}',
 ];
 
 const OPENERS: &[char] = &[
@@ -217,10 +218,15 @@ pub fn symbol_position(ch: char) -> Option<(Font, u8)> {
 /// Euclid Math Two carries relations the Symbol and MT Extra encodings do not place, at the
 /// positions of its own `EuclidMath2` encoding. Its glyph `succeedsequal` at `B1` draws the
 /// succeeds-or-equal relation, which MathType's AMS TeX translator spells `\succcurlyeq` for
-/// MTCode `0x227D`.
+/// MTCode `0x227D`. `subsetnotequal` and `supersetnotequal` at `D6` and `D7` draw `⊊` and `⊋`,
+/// and `subsetornotdbleql` and `supersetornotdbleql` at `DC` and `DD` draw `⫋` and `⫌`.
 pub fn euclid_math_two_position(ch: char) -> Option<u8> {
     match ch {
         '\u{227D}' => Some(0xB1),
+        '\u{228A}' => Some(0xD6),
+        '\u{228B}' => Some(0xD7),
+        '\u{2ACB}' => Some(0xDC),
+        '\u{2ACC}' => Some(0xDD),
         _ => None,
     }
 }
@@ -723,6 +729,30 @@ mod tests {
             is_symbol_face('\u{227D}'),
             "MathType draws the relation from a face other than the text face"
         );
+    }
+
+    #[test]
+    fn proper_inclusion_relations_are_relations_in_the_euclid_math_two_face() {
+        use super::euclid_math_two_position;
+        for (ch, position) in [
+            ('\u{228A}', 0xD6),
+            ('\u{228B}', 0xD7),
+            ('\u{2ACB}', 0xDC),
+            ('\u{2ACC}', 0xDD),
+        ] {
+            assert_eq!(class_of_char(ch), Class::Rel, "{ch:?}");
+            assert_eq!(
+                class_of_char_with(ch, Convention::Markup),
+                Class::Rel,
+                "{ch:?} is a relation in the markup convention too"
+            );
+            assert!(
+                is_symbol_face(ch),
+                "{ch:?} is drawn from a face other than the text face"
+            );
+            assert_eq!(euclid_math_two_position(ch), Some(position), "{ch:?}");
+        }
+        assert_eq!(euclid_math_two_position('\u{2ACD}'), None);
     }
 
     #[test]

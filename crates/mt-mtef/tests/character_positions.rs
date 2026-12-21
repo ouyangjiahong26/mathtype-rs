@@ -326,6 +326,40 @@ fn succeeds_or_equal_takes_the_euclid_math_two_position() {
 }
 
 #[test]
+fn proper_inclusion_relations_take_their_euclid_math_two_positions() {
+    // MathType's Symbol and MT Extra encodings do not place the proper inclusion signs. Its
+    // Euclid Math Two face carries them at the positions of its own encoding, and a record
+    // without the position byte draws a blank glyph in MathType.
+    for (ch, record_bytes) in [
+        ('\u{228A}', [0x02, 0x04, 0x7f, 0x8a, 0x22, 0xd6]),
+        ('\u{228B}', [0x02, 0x04, 0x7f, 0x8b, 0x22, 0xd7]),
+        ('\u{2ACB}', [0x02, 0x04, 0x7f, 0xcb, 0x2a, 0xdc]),
+        ('\u{2ACC}', [0x02, 0x04, 0x7f, 0xcc, 0x2a, 0xdd]),
+    ] {
+        let bytes = record(ch, Class::Rel, Font::Upright);
+        assert!(
+            holds(&bytes, &record_bytes),
+            "{ch:?} takes Euclid Math Two at its own position: {bytes:02x?}"
+        );
+        assert!(
+            holds_text(&bytes, "Euclid Math Two"),
+            "{ch:?} declares the face the record points at"
+        );
+        let parsed = parse_bare(&bytes).expect("the written stream reads");
+        assert_eq!(
+            parsed.body,
+            single(ch, Class::Rel, Font::Upright),
+            "{ch:?} reads back as a text-face relation"
+        );
+        assert_eq!(
+            write_bare(&Math::new(parsed.body)),
+            bytes,
+            "{ch:?} is written back unchanged"
+        );
+    }
+}
+
+#[test]
 fn colon_equals_is_written_as_the_colon_and_equal_glyphs() {
     // MathType has no glyph for U+2254 in any of its faces. The character spells a colon and an
     // equals sign, which is how mathtools builds `\coloneqq`, so the stream carries both glyphs.
