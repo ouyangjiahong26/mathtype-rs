@@ -131,6 +131,19 @@ fn attribute_values_are_escaped() {
 }
 
 #[test]
+fn a_proper_inclusion_relation_is_written_as_a_plain_character() {
+    for ch in ['\u{228A}', '\u{228B}', '\u{2ACB}', '\u{2ACC}'] {
+        let math = Math::new(Node::symbol(ch, mt_core::faces::class_of_char(ch)));
+        let document = write(&math);
+        assert!(
+            document.contains(&format!("<m:t>{ch}</m:t>")),
+            "{ch:?} missing from {document}"
+        );
+        assert!(!document.contains("double-struck"), "{document}");
+    }
+}
+
+#[test]
 fn text_that_needs_its_whitespace_asks_for_it() {
     let padded = write(&Math::new(Node::text(" a ")));
     assert!(

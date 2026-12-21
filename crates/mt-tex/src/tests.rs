@@ -1516,6 +1516,22 @@ fn standard_writes_coloneqq_as_the_colon_and_equals() {
 }
 
 #[test]
+fn proper_inclusion_relations_use_their_macros() {
+    for (name, ch) in [
+        ("subsetneq", '\u{228A}'),
+        ("supsetneq", '\u{228B}'),
+        ("subsetneqq", '\u{2ACB}'),
+        ("supsetneqq", '\u{2ACC}'),
+    ] {
+        let input = format!("A \\{name} B");
+        check(&input, ro(vec![v('A'), sym(ch, Class::Rel), v('B')]));
+        let math = parse(&input).unwrap();
+        assert_eq!(to_latex(&math), format!("A\\{name} B"));
+        assert_eq!(to_latex_standard(&math), format!("A\\{name} B"));
+    }
+}
+
+#[test]
 fn standard_writes_slashed_fractions_inline() {
     let no_bar = parse("\\genfrac{}{}{}{}{T}{2}").unwrap();
     assert_eq!(to_latex_standard(&no_bar), "T/2");
@@ -1785,6 +1801,10 @@ const STANDARD_MACROS: &[&str] = &[
     "supset",
     "subseteq",
     "supseteq",
+    "subsetneq",
+    "supsetneq",
+    "subsetneqq",
+    "supsetneqq",
     "succcurlyeq",
     "in",
     "notin",
@@ -1845,6 +1865,7 @@ fn standard_samples() -> Vec<Math> {
         "\\begin{gathered} a & b \\\\ c & d \\end{gathered}",
         "\\cup _{c\\in J}",
         "Q \\succcurlyeq 0",
+        "A \\subsetneq B \\supsetneq C \\subsetneqq D \\supsetneqq E",
         "\\frac{a}{b}+\\sqrt{x_i^2}",
         "30\\degree",
         "\\omicron",

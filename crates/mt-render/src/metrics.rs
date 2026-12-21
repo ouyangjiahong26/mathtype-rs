@@ -2664,6 +2664,35 @@ mod tests {
     }
 
     #[test]
+    fn proper_inclusion_relations_take_their_euclid_math_two_positions() {
+        let committed = committed_letter_faces!();
+        let face =
+            std::fs::read(committed.join("eumat2.ttf")).expect("the committed face is readable");
+        let dir = fixture(&[("eumat2.ttf", &face)]);
+        let faces = Faces::from_dir(&dir).expect("the faces load");
+        let letter = faces
+            .slot(super::Slot::DoubleStruck)
+            .expect("the letter face is loaded");
+        for (ch, name) in [
+            ('\u{228A}', "subsetnotequal"),
+            ('\u{228B}', "supersetnotequal"),
+            ('\u{2ACB}', "subsetornotdbleql"),
+            ('\u{2ACC}', "supersetornotdbleql"),
+        ] {
+            let (selected, glyph) = faces
+                .glyph(ch, Font::Upright)
+                .unwrap_or_else(|| panic!("{ch:?} resolves"));
+            assert!(std::ptr::eq(selected, letter), "{ch:?} took another face");
+            assert_eq!(
+                Some(name),
+                letter.glyph_name(glyph),
+                "{ch:?} took another glyph"
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_letterlike_symbol_the_extra_face_lacks_keeps_its_letter_face() {
         let committed = committed_letter_faces!();
         let read = |name: &str| -> &'static [u8] {

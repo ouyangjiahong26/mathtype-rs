@@ -55,6 +55,20 @@ fn the_document_declares_the_mathml_namespace() {
 }
 
 #[test]
+fn a_proper_inclusion_relation_is_an_operator_without_a_variant() {
+    for ch in ['\u{228A}', '\u{228B}', '\u{2ACB}', '\u{2ACC}'] {
+        let math = Math::new(Node::symbol(ch, mt_core::faces::class_of_char(ch)));
+        let document = write(&math);
+        assert!(
+            document.contains(&format!("<m:mo>{ch}</m:mo>")),
+            "{ch:?} not written as an operator: {document}"
+        );
+        assert!(!document.contains("mathvariant"), "{document}");
+        assert!(!document.contains("mt-class"), "{document}");
+    }
+}
+
+#[test]
 fn a_class_mathml_would_not_infer_from_the_character_is_marked() {
     let marked = write(&Math::new(Node::symbol('/', Class::Ord)));
     assert!(marked.contains("mt-class-ord"), "{marked}");
