@@ -12,7 +12,6 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
-![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## 简介
 
@@ -75,7 +74,6 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | --- | --- | --- |
 | Windows x64 与 ARM64 | `mathtype-rs-<版本>-windows-<架构>-setup.exe`，或同名 `.zip`，解压后运行 `install.ps1` | 编辑器、Word 加载项、OLE 对象服务器、WPS 加载项与 LibreOffice 扩展 |
 | Linux amd64 与 arm64 | `mathtype-rs_<版本>_<架构>.deb`，或 `mathtype-rs-<版本>-linux-<架构>.tar.gz`，解压后运行 `apps/wps-addin/install-linux.sh` | 编辑器、WPS 加载项文件、LibreOffice 扩展与转换桥用户单元 |
-| macOS Apple Silicon | `mathtype-rs-<版本>-macos-arm64.tar.gz`，步骤见包内 `README.txt` | 编辑器、命令行与 LibreOffice 扩展 |
 
 `<架构>` 在 Windows 取 `x64` 或 `arm64`，在 Linux 取 `amd64` 或 `arm64`。
 
@@ -111,7 +109,6 @@ mathtype-rs-install-addons   # 为当前用户注册 WPS 加载项与 LibreOffic
 | 编号复位、章节断点、交叉引用 | 按磁盘文件改写，写回时短暂关闭重开，要求文档已保存 |
 | 图形编辑器 | 需要桌面环境与 OpenGL，Linux 上走 Wayland 或 X11 |
 | Windows ARM64 | 安装包要求 Windows 11 ARM64 并支持 x64 模拟。编辑器与转换桥是原生 ARM64，Word 加载项与 OLE 对象服务器保持 x64，由 ARM64EC 的 Office 与 WPS 加载。编辑器用 OpenGL 3.3 及以上，设备驱动不提供时装微软的 OpenGL/OpenCL/Vulkan 兼容包。取舍见 [ADR 0019](docs/adr/0019-arm64-release-artifacts.md) |
-| macOS | Word for Mac 不支持 COM 加载项，Word 加载项与 OLE 对象服务器不在 macOS 范围内。WPS for Mac 的 JS 加载项入口未验证，包不带 WPS 加载项。产物未签名与公证，首次运行按 Gatekeeper 提示处理，见包内 `README.txt` |
 
 ## 从源码编译
 

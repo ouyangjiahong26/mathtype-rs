@@ -12,7 +12,6 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
-![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## 概要
 
@@ -75,7 +74,6 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | --- | --- | --- |
 | Windows x64 と ARM64 | `mathtype-rs-<バージョン>-windows-<アーキテクチャ>-setup.exe`、または同名の `.zip`。展開後に `install.ps1` を実行します | エディタ、Word アドイン、OLE オブジェクトサーバー、WPS アドイン、LibreOffice 拡張機能 |
 | Linux amd64 と arm64 | `mathtype-rs_<バージョン>_<アーキテクチャ>.deb`、または `mathtype-rs-<バージョン>-linux-<アーキテクチャ>.tar.gz`。展開後に `apps/wps-addin/install-linux.sh` を実行します | エディタ、WPS アドインのファイル、LibreOffice 拡張機能、変換ブリッジの systemd ユーザー unit |
-| macOS Apple Silicon | `mathtype-rs-<バージョン>-macos-arm64.tar.gz`。手順はパッケージ内の `README.txt` を参照してください | エディタ、コマンドライン、LibreOffice 拡張機能 |
 
 `<アーキテクチャ>` は Windows では `x64` または `arm64`、Linux では `amd64` または `arm64` になります。
 
@@ -111,7 +109,6 @@ mathtype-rs-install-addons   # 現在のユーザーに WPS アドインと Libr
 | 番号のリセット、章・節の区切り、相互参照 | ディスク上のファイルを書き換えます。書き戻すときに文書を一度閉じて開き直すため、文書が保存済みである必要があります |
 | GUI エディタ | デスクトップ環境と OpenGL が必要です。Linux では Wayland または X11 を使います |
 | Windows ARM64 | インストーラーは Windows 11 ARM64 と x64 エミュレーションのサポートを要求します。エディタと変換ブリッジはネイティブ ARM64 で、Word アドインと OLE オブジェクトサーバーは x64 のままで、ARM64EC の Office と WPS から読み込まれます。エディタは OpenGL 3.3 以上を使い、デバイスドライバーが提供していない場合は Microsoft の OpenGL/OpenCL/Vulkan 互換パッケージをインストールします。判断の経緯は [ADR 0019](docs/adr/0019-arm64-release-artifacts.md) を参照してください |
-| macOS | Word for Mac は COM アドインに対応していないため、Word アドインと OLE オブジェクトサーバーは macOS の範囲外です。WPS for Mac の JS アドインの入口は検証しておらず、パッケージに WPS アドインは同梱しません。成果物は署名も公証もされていないため、初回実行時は Gatekeeper の指示に従ってください。詳しくはパッケージ内の `README.txt` を参照してください |
 
 ## ソースからビルド
 

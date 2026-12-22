@@ -12,7 +12,6 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
-![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## Übersicht
 
@@ -75,7 +74,6 @@ Laden Sie die Artefakte für Ihre Plattform von [GitHub Release](https://github.
 | --- | --- | --- |
 | Windows x64 und ARM64 | `mathtype-rs-<Version>-windows-<Arch>-setup.exe`, oder das gleichnamige `.zip`, nach dem Entpacken `install.ps1` ausführen | Editor, Word-Add-in, OLE-Objektserver, WPS-Add-in und LibreOffice-Erweiterung |
 | Linux amd64 und arm64 | `mathtype-rs_<Version>_<Arch>.deb`, oder `mathtype-rs-<Version>-linux-<Arch>.tar.gz`, nach dem Entpacken `apps/wps-addin/install-linux.sh` ausführen | Editor, Dateien des WPS-Add-ins, LibreOffice-Erweiterung und User-Unit der Bridge |
-| macOS Apple Silicon | `mathtype-rs-<Version>-macos-arm64.tar.gz`, die Schritte stehen in der im Paket enthaltenen `README.txt` | Editor, Kommandozeile und LibreOffice-Erweiterung |
 
 `<Arch>` ist unter Windows `x64` oder `arm64`, unter Linux `amd64` oder `arm64`.
 
@@ -111,7 +109,6 @@ Die Installation der Add-ins aus einem ausgecheckten Quellcode, die Plattformunt
 | Nummerierung zurücksetzen, Kapitelumbrüche, Querverweise | Die Datei auf der Festplatte wird umgeschrieben, beim Zurückschreiben wird das Dokument kurz geschlossen und wieder geöffnet, es muss gespeichert sein |
 | Grafischer Editor | Braucht eine Desktop-Umgebung und OpenGL, unter Linux über Wayland oder X11 |
 | Windows ARM64 | Das Installationspaket verlangt Windows 11 ARM64 mit Unterstützung für x64-Emulation. Editor und Bridge sind natives ARM64, Word-Add-in und OLE-Objektserver bleiben x64 und werden von den ARM64EC-Varianten von Office und WPS geladen. Der Editor nutzt OpenGL 3.3 oder neuer, liefert der Gerätetreiber das nicht, installieren Sie das OpenGL/OpenCL/Vulkan-Kompatibilitätspaket von Microsoft. Die Abwägungen stehen in [ADR 0019](docs/adr/0019-arm64-release-artifacts.md) |
-| macOS | Word for Mac unterstützt keine COM-Add-ins, Word-Add-in und OLE-Objektserver liegen nicht im Umfang für macOS. Der Einstieg über das JS-Add-in in WPS for Mac ist nicht überprüft, das Paket enthält kein WPS-Add-in. Die Artefakte sind weder signiert noch notarisiert, beim ersten Start folgen Sie den Hinweisen von Gatekeeper, siehe die im Paket enthaltene `README.txt` |
 
 ## Aus dem Quellcode bauen
 
