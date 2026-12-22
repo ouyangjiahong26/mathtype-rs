@@ -4,6 +4,30 @@
 
 v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `GitLab !NNN` 都是极狐 GitLab 的 issue 与合并请求编号。
 
+## v1.7.0
+
+1.7.0 修了批量转换的两处问题。不含显式上下限的命名运算符写出时不再生成空的上下限模板，MathType 7 可以正常打开这类转换出的对象。新建 MathType 嵌入对象的尺寸、基线与预览画布改为按 MathType 7 自身排版的对象框写入，在 Word 里用 MathType 更新保存后公式不再跳动。`mt-render` 的 `Padding` 新增逐边留白的构造方法。macOS 预编译包停止发布，macOS 需要从源码构建。Windows、Linux 产物仍未做代码签名。
+
+### 批量转换
+
+- 无上下限命名运算符写出时不再生成空的上下限模板，MathType 7 可以正常打开批量转换生成的嵌入对象。含无显式上下限的 `\max`、`\min` 等命名运算符的公式经 batch-convert 以 `ole`、`replace` 生成对象后，此前 Word 提示“用于创建此对象的程序是 Equation”。原因是这类公式经 OMML 读回后得到上下限均为空的 `Node::Limits`，MTEF 写出仍生成选择器 23、variation 为 0 的上下限模板。现在上下限均为空时只写基内容，显式下标、显式上标、显式上下限的写法保持原有模板，回归测试覆盖九个命名运算符、六种写法（#274、#276）
+- 新建 MathType 嵌入对象的尺寸、基线与预览画布按 MathType 7 自身排版的对象框写入。此前对象宽高取自本侧渲染器按 Latin Modern 排出的 PNG 像素，文档在 Word 里用 MathType 原样更新保存后，`w:dxaOrig`、`w:dyaOrig`、`w:position`、所在行行高都会变化，公式在页面上跳动。`mt-batch` 新增私有模块 `compat` 与静态字形度量表，按 MathType 7 的排版规则从公式树直接算出对象框，不依赖本机 MathType、系统字体、图形接口。新建对象的宽高、基线下移、预览画布都取自这个框，行间公式也按框的深度下移，`docs/cli.md` 同步更新（#275、#277）
+
+### 公开 API
+
+- `mt-render` 的 `Padding` 新增公开构造方法 `sides`、公开字段 `sides_em`，四边分别以 em 设置留白。`Padding::new`、`Padding::uniform` 的行为不变，`with_horizontal`、`with_vertical` 在逐边留白上同时设置左右或上下两边（#275、#277）
+
+### 发布与 CI
+
+- 停止发布 macOS 预编译包，Release 只收集 Linux、Windows 共八个产物。`ci.yml` 删除 `build-macos` 作业，`report-checks`、`release` 不再依赖它，规则集文件保留九个必需检查，与线上规则集一致。删除 `ci/release/package-macos.sh`、`installer/macos/`，11 份 README、项目主页、`ci/README.md`、`docs/testing.md` 同步删去 macOS 预编译包说明，应用本身的 macOS 支持代码、历史发布说明不变（#278、#279）
+
+### 升级须知
+
+- 工作区 19 个包升到 1.7.0。本版没有破坏性 API 变化，依赖声明写 `mt-* = "1.6"` 的代码不必改。`mt-render::Padding` 新增公开字段 `sides_em`、构造方法 `sides`，结构体已标记 `#[non_exhaustive]`，按结构体字面量构造 `Padding` 的下游代码需要改用 `Padding::new`、`Padding::uniform`、`Padding::sides`。
+- 批量转换新建的 OLE 对象改用 MathType 7 排版规则计算的对象框，宽高、基线下移、预览画布、行间公式的 `w:position` 随对象框变化。无显式上下限的命名运算符不再写出空的上下限模板，对应公式的 MTEF 字节输出随之改变。
+- macOS 不再提供预编译包，需要从源码构建，构建方式见仓库 README。Linux、Windows 仍提供 deb、tar.gz、安装包、免安装 zip 共八个产物。
+- winget 清单在仓库里停在 1.4.0，1.5.0、1.6.0、1.7.0 的清单在各自版本 Release 后按 `docs/winget.md` 补。
+
 ## v1.6.0
 
 1.6.0 给桌面编辑器新增帮助与更新页面，用户可以在界面里查看当前版本、检查 GitHub 最新发布，并打开文档、教程、反馈与发布记录。真包含关系符 `⊊`、`⊋`、`⫋`、`⫌` 改写入 Euclid Math Two 面，OMML、LaTeX 与预览不再把它们当成双线字母或显示空白。Windows 与 macOS 产物仍未做代码签名。
