@@ -73,7 +73,7 @@ bash ci/wasm-size.sh
 
 rlib 字节数不能代替这些数字。release 配置开了 thin LTO，rlib 里存的是 LLVM bitcode，同一提交上 `libmt_docx.rlib` 是 1 347 788 字节，而链接产物只有 577 835 字节。
 
-`mt-render` 在 wasm32 下有一条 `matches_face` 未使用的警告，不影响测量与产物。CI 的 `wasm-size` 作业跑同一条命令，按 `ci/wasm-size-budget.txt` 的上限判定，超出时作业失败并在提交状态上可见。上限取初测值加 5%，向上取整到 1 KiB。该状态不在规则集的十个必需检查里，与 `semver` 相同。
+`mt-render` 在 wasm32 下有一条 `matches_face` 未使用的警告，不影响测量与产物。CI 的 `wasm-size` 作业跑同一条命令，按 `ci/wasm-size-budget.txt` 的上限判定，超出时作业失败并在提交状态上可见。上限取初测值加 5%，向上取整到 1 KiB。该状态不在规则集的九个必需检查里，与 `semver` 相同。
 
 ## 外部依赖
 
