@@ -172,6 +172,8 @@
 //!   scripts as under/over material when it carries any, and as the text it spells when it
 //!   carries none; both read back without the operator wrapper.
 //! * The alignment of a [`mt_core::Limits`] node has no record and reads back as centred.
+//! * A [`mt_core::Limits`] node with neither under nor over material has no limits template:
+//!   it writes as its base and reads back as that base rather than as empty limits.
 //! * A slot that is drawn but empty — an empty script, limit or root index — is written as an
 //!   empty line and reads back as present and empty; a line that is not drawn at all reads back
 //!   as an absent slot.
