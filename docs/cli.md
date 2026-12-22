@@ -96,7 +96,7 @@ mathtype-rs batch-convert doc.docx --to omath --mode replace --json
 mathtype-rs batch-convert doc.docx --to ole --mode replace
 ```
 
-`--mode` 取 `report`（默认，只出清单与统计，不改文档）、`export`（逐项产出文件，不改文档）、`replace`（文档内替换，默认写 `<名>-converted.docx`）。`--to` 取 `latex`、`mathml`、`omath`、`png`、`ole`。`ole` 把公式写成 MathType 嵌入对象，只适用于 `report` 与 `replace`。新建对象使用 `Equation.DSMT4`，按当前样式与 DPI 渲染 PNG 预览，并写入形状尺寸。行内对象所在的 run 按公式基线偏移下移，与行内图片一致。原位置已是嵌入对象时保留原预览、尺寸与垂直位置。`--dpi`（默认 300）与 `--size`（默认 12 磅）设预览图的分辨率与排版磅值。`--out` 在 `replace` 下是输出 docx 路径，在 `report` 与 `export` 下是输出目录（默认 `<名>-batch`）。`--dry-run` 只打印预览统计，`--json` 额外写出机器可读的 `report.json`。单条公式失败只逐项记录并回调，不中断整篇。
+`--mode` 取 `report`（默认，只出清单与统计，不改文档）、`export`（逐项产出文件，不改文档）、`replace`（文档内替换，默认写 `<名>-converted.docx`）。`--to` 取 `latex`、`mathml`、`omath`、`png`、`ole`。`ole` 把公式写成 MathType 嵌入对象，只适用于 `report` 与 `replace`。新建对象使用 `Equation.DSMT4`，宽、高与基线按 MathType 7 自己排版同一公式时给出的对象框写入：框取墨迹四周各留 2 磅，再向上取整到整磅，字形度量与模板规则取自仓库内置的静态表，不依赖本机的 MathType 与字体。默认字号下，文档在 Word 里用 MathType 原样更新保存后，对象的宽、高、垂直位置与所在行行距保持不变；`--size` 改变排版磅值时各尺寸按比例换算，取整可能与 MathType 相差 1 磅。PNG 预览画在同样尺寸的画布上，公式落在 MathType 排它的位置。对象所在的 run 按框的基线下移，行间公式也一样，这是 MathType 更新对象后的写法，下移不改变行高。原位置已是嵌入对象时保留原预览、尺寸与垂直位置。`--dpi`（默认 300）与 `--size`（默认 12 磅）设预览图的分辨率与排版磅值。`--out` 在 `replace` 下是输出 docx 路径，在 `report` 与 `export` 下是输出目录（默认 `<名>-batch`）。`--dry-run` 只打印预览统计，`--json` 额外写出机器可读的 `report.json`。单条公式失败只逐项记录并回调，不中断整篇。
 
 ## 重设公式首选项
 

@@ -36,6 +36,8 @@ use mt_layout::layout;
 use mt_render::RenderOptions;
 use mt_render::metrics::FaceMetrics;
 
+mod compat;
+mod compat_glyphs;
 mod format;
 
 pub use format::{
@@ -865,11 +867,16 @@ fn convert_item(
                 // is rendered for it.
                 let (preview, note) = match &equation.kind {
                     EquationKind::Omath { .. } => {
-                        let inline = block_is_inline(doc, equation.block);
-                        let preview = render_png(&math, options, &preferences, inline)?;
+                        // The frame MathType gives the object when it typesets the equation itself,
+                        // so an update that saves the equation unchanged keeps the object in place.
+                        // MathType lowers every object it updates by the frame's depth, display
+                        // equations included, so the run is lowered the same way whatever the
+                        // paragraph holds.
+                        let frame = compat::object_box(&math, options.size);
+                        let preview = render_object_preview(&math, options, &preferences, frame)?;
                         let (width, height) = (preview.width, preview.height);
                         (
-                            Some(image_data(placed_preview(inline, preview), item, options)),
+                            Some(object_image_data(preview, item, frame)),
                             format!("，预览 {width}×{height} px"),
                         )
                     }
@@ -990,6 +997,101 @@ fn image_data(preview: Preview, item: &PlanItem, options: &Options) -> mt_docx::
 
 /// English Metric Units per typographic point: 914400 per inch, 72 points per inch.
 const EMU_PER_POINT: f64 = 12700.0;
+
+/// Renders the preview of a new MathType object into the frame MathType gives the equation.
+///
+/// The editor's rendering of the equation is padded to the frame's size, with the equation's
+/// baseline where the frame puts it, so the picture shows the formula where MathType draws it.
+/// The editor's typesetting differs from MathType's, so a rendering that would not fit the frame
+/// is rasterised smaller until it does rather than cropped.
+fn render_object_preview(
+    math: &Math,
+    options: &Options,
+    preferences: &mt_mtef::Preferences,
+    frame: compat::ObjectBox,
+) -> Result<Preview, String> {
+    let metrics = FaceMetrics::load();
+    // The stream written beside this picture declares these sizes, so the cached preview and
+    // MathType's typesetting of the same object agree. The faces stay the preview's own.
+    let style = mt_style_preset::layout_style_from_sizes(preferences);
+    let boxes = layout(math, &metrics, &style);
+    let width = f64::from(frame.width) / 32.0;
+    let height = f64::from(frame.height) / 32.0;
+    let depth = f64::from(frame.depth) / 32.0;
+    let scale = options.dpi / 72.0;
+    let tight = mt_render::Padding::new(0.0, 0.0);
+    let ink = mt_render::image_bounds_with_padding(&boxes, &style, metrics.faces(), tight);
+    let (ink_width, ink_top, ink_depth) = (ink.2 - ink.0, -ink.1, ink.3);
+    // The editor's typesetting is shrunk when it is larger than the frame, each side on its own:
+    // the ink has to stay inside the width, above the frame's baseline share and below it.
+    let ratio = |frame: f64, ink: f64| {
+        if ink > 0.0 {
+            frame / ink
+        } else {
+            f64::INFINITY
+        }
+    };
+    let fit = ratio(width, ink_width)
+        .min(ratio(height - depth, ink_top))
+        .min(ratio(depth, ink_depth))
+        .min(1.0);
+    // Padding is laid out in the layout's points, where the picture covers the frame enlarged
+    // by the shrink, so each side gets the frame's share of that enlarged box less its ink.
+    let em = style.size;
+    let padding = mt_render::Padding::sides(
+        ((width / fit - ink_width) / 2.0 / em).max(0.0),
+        ((height - depth) / fit - ink_top).max(0.0) / em,
+        ((width / fit - ink_width) / 2.0 / em).max(0.0),
+        (depth / fit - ink_depth).max(0.0) / em,
+    );
+    let render = RenderOptions::default().with_scale(scale * fit);
+    let picture =
+        mt_render::image_metrics_with_padding(&boxes, &style, metrics.faces(), &render, padding);
+    let (width, height) = (picture.width, picture.height);
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels > MAX_RENDER_PIXELS {
+        return Err(format!(
+            "图片会渲染为 {width}×{height} 像素（{pixels} 总量），超过 {MAX_RENDER_PIXELS} 像素上限；降低 --dpi 或缩短公式"
+        ));
+    }
+    let bytes =
+        mt_render::render_png_with_padding(&boxes, &style, metrics.faces(), &render, padding)
+            .map_err(|error| format!("cannot rasterise: {error}"))?;
+    // The frame's depth is where the host puts the text baseline, so that is the distance the
+    // host is told to lower the object by.
+    let baseline_emu = (depth * EMU_PER_POINT).round() as u32;
+    Ok(Preview {
+        bytes,
+        width,
+        height,
+        baseline_emu,
+    })
+}
+
+/// The picture a new MathType object carries: the PNG on a canvas the size of the frame, with the
+/// extent and the baseline MathType's own typesetting gives the equation.
+fn object_image_data(
+    preview: Preview,
+    item: &PlanItem,
+    frame: compat::ObjectBox,
+) -> mt_docx::ImageData {
+    let Preview {
+        bytes,
+        baseline_emu,
+        ..
+    } = preview;
+    mt_docx::ImageData {
+        bytes,
+        extension: "png".to_owned(),
+        content_type: "image/png".to_owned(),
+        name: format!("equation-{}", item.index),
+        extent_emu: (
+            (f64::from(frame.width) / 32.0 * EMU_PER_POINT).round() as u32,
+            (f64::from(frame.height) / 32.0 * EMU_PER_POINT).round() as u32,
+        ),
+        baseline_emu,
+    }
+}
 
 /// Renders one tree to a PNG preview. An inline `preview` is part of the text line, so its width
 /// must be the equation's own width; the side padding would show as a gap between the text and
