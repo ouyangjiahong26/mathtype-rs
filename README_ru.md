@@ -12,7 +12,6 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
-![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## Введение
 
@@ -75,7 +74,6 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | --- | --- | --- |
 | Windows x64 и ARM64 | `mathtype-rs-<версия>-windows-<архитектура>-setup.exe` или одноимённый `.zip`, после распаковки запустите `install.ps1` | Редактор, надстройка Word, сервер объектов OLE, надстройка WPS и расширение LibreOffice |
 | Linux amd64 и arm64 | `mathtype-rs_<версия>_<архитектура>.deb` или `mathtype-rs-<версия>-linux-<архитектура>.tar.gz`, после распаковки запустите `apps/wps-addin/install-linux.sh` | Редактор, файлы надстройки WPS, расширение LibreOffice и пользовательские юниты моста преобразования |
-| macOS Apple Silicon | `mathtype-rs-<версия>-macos-arm64.tar.gz`, шаги описаны в `README.txt` внутри пакета | Редактор, командная строка и расширение LibreOffice |
 
 `<архитектура>` в Windows принимает значение `x64` или `arm64`, в Linux принимает значение `amd64` или `arm64`.
 
@@ -111,7 +109,6 @@ mathtype-rs-install-addons   # Регистрирует надстройку WPS
 | Сброс нумерации, разрыв главы или раздела, перекрёстные ссылки | Изменения вносятся в файл на диске, при записи документ на короткое время закрывается и открывается снова, документ должен быть сохранён |
 | Графический редактор | Нужны рабочее окружение и OpenGL, в Linux используется Wayland или X11 |
 | Windows ARM64 | Установочный пакет требует Windows 11 ARM64 с поддержкой эмуляции x64. Редактор и мост преобразования собраны нативно для ARM64, надстройка Word и сервер объектов OLE остаются в x64 и загружаются в Office и WPS на ARM64EC. Редактору нужен OpenGL 3.3 или новее, если драйвер устройства его не предоставляет, установите пакет совместимости OpenGL/OpenCL/Vulkan от Microsoft. Компромиссы описаны в [ADR 0019](docs/adr/0019-arm64-release-artifacts.md) |
-| macOS | Word для Mac не поддерживает надстройки COM, надстройка Word и сервер объектов OLE не входят в область macOS. Вход через JS-надстройку в WPS для Mac не проверен, пакет не содержит надстройку WPS. Артефакты не подписаны и не нотаризованы, при первом запуске следуйте подсказкам Gatekeeper, см. `README.txt` внутри пакета |
 
 ## Сборка из исходного кода
 

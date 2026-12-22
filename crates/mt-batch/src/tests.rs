@@ -877,6 +877,119 @@ fn replace_mode_turns_every_formula_into_an_embedded_object() {
     drop(dir);
 }
 
+fn contains_bytes(bytes: &[u8], record: &[u8]) -> bool {
+    bytes.windows(record.len()).any(|window| window == record)
+}
+
+fn collect_text(node: &Node, out: &mut String) {
+    match node {
+        Node::Char(ch) => out.push(ch.ch),
+        Node::Text(text) => out.push_str(&text.text),
+        Node::Error(text) => out.push_str(text),
+        _ => {
+            for index in 0..node.slot_count() {
+                if let Some(slot) = node.slot(index) {
+                    collect_text(slot, out);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn named_operators_avoid_empty_limits_templates_in_every_form() {
+    let names = [
+        "lim", "max", "min", "sup", "inf", "det", "gcd", "limsup", "liminf",
+    ];
+    for name in names {
+        let cases = [
+            (format!("\\{name}(0, 1)"), None),
+            (format!("\\{name}_{{k=1}}"), Some(0x10)),
+            (format!("\\{name}^{{25}}"), Some(0x20)),
+            (format!("\\{name}_{{k=1}}^{{25}}"), Some(0x30)),
+            (format!("\\{name}\\left(0, 1\\right)"), None),
+            (format!("C_{{p,\\{name}}}"), None),
+        ];
+        for (source, variation) in cases {
+            let tree = mt_tex::parse(&source).unwrap_or_else(|error| panic!("{source}: {error}"));
+            let omml = mt_omml::write(&tree).value;
+            let read = mt_omml::parse(&omml).unwrap_or_else(|error| panic!("{source}: {error}"));
+            let stream = mt_mtef::write(&read).value;
+            assert!(
+                !contains_bytes(&stream, &[0x03, 0x00, 0x17, 0x00, 0x00]),
+                "{source} wrote an empty limits template: {stream:02x?}"
+            );
+            if let Some(variation) = variation {
+                let record = [0x03, 0x00, 0x17, variation, 0x00];
+                assert!(
+                    contains_bytes(&stream, &record),
+                    "{source} did not write limits variation {variation:#x}: {stream:02x?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn batch_convert_turns_named_operators_without_limits_into_openable_objects() {
+    let names = [
+        "lim", "max", "min", "sup", "inf", "det", "gcd", "limsup", "liminf",
+    ];
+    let mut sources: Vec<(String, &str)> = Vec::new();
+    for name in names {
+        for source in [
+            format!("\\{name}(0, 1)"),
+            format!("\\{name}_{{k=1}}"),
+            format!("\\{name}^{{25}}"),
+            format!("\\{name}_{{k=1}}^{{25}}"),
+            format!("\\{name}\\left(0, 1\\right)"),
+            format!("C_{{p,\\{name}}}"),
+        ] {
+            sources.push((source, name));
+        }
+    }
+    let mut xml = documents_open();
+    for (source, _) in &sources {
+        xml.push_str("<w:p>");
+        xml.push_str(&mt_omml::write(&mt_tex::parse(source).unwrap()).value);
+        xml.push_str("</w:p>");
+    }
+    xml.push_str("</w:body></w:document>");
+    let bytes = pack(&xml, empty_rels(), &[]);
+    let dir = temp_dir("named-operator-limits");
+    let outcome = run(
+        &bytes,
+        &options(TargetFormat::Ole, Mode::Replace, &dir),
+        &mut keep_going,
+    )
+    .unwrap();
+    assert_eq!(outcome.report.total, sources.len());
+    assert_eq!(outcome.report.succeeded, sources.len());
+    assert!(outcome.report.failures.is_empty());
+    let rewritten = outcome.docx.expect("replace mode returns the container");
+    let doc = Document::open(&rewritten).unwrap();
+    let equations = doc.equations();
+    assert_eq!(equations.len(), sources.len());
+    for (equation, (source, name)) in equations.iter().zip(sources.iter()) {
+        let math = equation.math.as_ref().expect("the object reads back");
+        let mut text = String::new();
+        collect_text(&math.body, &mut text);
+        assert!(text.contains(name), "{source} read back as {text}");
+    }
+    let parts = embedding_parts(&rewritten);
+    assert_eq!(parts.len(), sources.len());
+    for (part_name, part) in parts {
+        let stream = mt_mtef::read_from_ole(&part)
+            .expect("the compound file reads")
+            .expect("an equation stream");
+        assert!(
+            !contains_bytes(&stream, &[0x03, 0x00, 0x17, 0x00, 0x00]),
+            "{part_name} holds an empty limits template: {stream:02x?}"
+        );
+    }
+    drop(dir);
+}
+
 #[test]
 fn an_overline_character_becomes_a_single_rule_object() {
     // Pandoc writes `\bar` as an `m:acc` over U+203E; the object it becomes must draw one line,

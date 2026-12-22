@@ -1902,6 +1902,23 @@ fn a_mixed_fence_writes_the_private_glyph_on_the_double_bar_side() {
 }
 
 #[test]
+fn a_limits_node_without_material_writes_only_its_base() {
+    let math = Math::new(limits(Node::variable('x'), None, None));
+    let bytes = write_bare(&math);
+
+    assert!(
+        !holds(&bytes, &[0x03, 0x00, 0x17, 0x00, 0x00]),
+        "a limits node with no limits must not write an empty limits template: {bytes:02x?}"
+    );
+    let read_back = parse_bare(&bytes).expect("the written stream reads");
+    assert_eq!(
+        read_back,
+        Math::new(Node::row([Node::variable('x')])),
+        "the base is what remains after reading"
+    );
+}
+
+#[test]
 fn a_limits_template_sets_its_limits_at_the_script_size() {
     let math = Math::new(Node::row([limits(
         Node::row([

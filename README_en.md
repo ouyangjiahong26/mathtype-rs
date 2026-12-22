@@ -12,7 +12,6 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
-![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## Introduction
 
@@ -75,7 +74,6 @@ Download the artifacts for your platform from [GitHub Release](https://github.co
 | --- | --- | --- |
 | Windows x64 and ARM64 | `mathtype-rs-<version>-windows-<arch>-setup.exe`, or the `.zip` with the same name, then run `install.ps1` after extracting | Editor, Word add-in, OLE object server, WPS add-in, and LibreOffice extension |
 | Linux amd64 and arm64 | `mathtype-rs_<version>_<arch>.deb`, or `mathtype-rs-<version>-linux-<arch>.tar.gz`, then run `apps/wps-addin/install-linux.sh` after extracting | Editor, WPS add-in files, LibreOffice extension, and bridge user units |
-| macOS Apple Silicon | `mathtype-rs-<version>-macos-arm64.tar.gz`, steps are in `README.txt` inside the package | Editor, command line, and LibreOffice extension |
 
 `<arch>` is `x64` or `arm64` on Windows, and `amd64` or `arm64` on Linux.
 
@@ -111,7 +109,6 @@ Installing the add-ins from a source checkout, platform differences between host
 | Numbering reset, chapter breaks, cross-references | Rewrites the file on disk, briefly closing and reopening it when writing back, and requires the document to be saved |
 | Graphical editor | Requires a desktop environment and OpenGL. On Linux it runs on Wayland or X11 |
 | Windows ARM64 | The installer requires Windows 11 ARM64 with x64 emulation support. The editor and the bridge are native ARM64, while the Word add-in and the OLE object server remain x64 and are loaded by the ARM64EC builds of Office and WPS. The editor uses OpenGL 3.3 or later. If the device driver does not provide it, install Microsoft's OpenGL/OpenCL/Vulkan compatibility pack. For the trade-offs see [ADR 0019](docs/adr/0019-arm64-release-artifacts.md) |
-| macOS | Word for Mac does not support COM add-ins, so the Word add-in and the OLE object server are out of scope on macOS. The JS add-in entry point of WPS for Mac is unverified, and the package does not include the WPS add-in. The artifacts are not signed or notarized. Follow the Gatekeeper prompts on first run, and see `README.txt` inside the package |
 
 ## Building from source
 

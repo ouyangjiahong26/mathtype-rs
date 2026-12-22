@@ -12,7 +12,6 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
-![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## 소개
 
@@ -75,7 +74,6 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | --- | --- | --- |
 | Windows x64와 ARM64 | `mathtype-rs-<버전>-windows-<아키텍처>-setup.exe` 또는 같은 이름의 `.zip`, 압축을 풀고 `install.ps1` 실행 | 편집기, Word 추가 기능, OLE 개체 서버, WPS 추가 기능과 LibreOffice 확장 기능 |
 | Linux amd64와 arm64 | `mathtype-rs_<버전>_<아키텍처>.deb` 또는 `mathtype-rs-<버전>-linux-<아키텍처>.tar.gz`, 압축을 풀고 `apps/wps-addin/install-linux.sh` 실행 | 편집기, WPS 추가 기능 파일, LibreOffice 확장 기능과 변환 브리지 사용자 유닛 |
-| macOS Apple Silicon | `mathtype-rs-<버전>-macos-arm64.tar.gz`, 단계는 패키지 안의 `README.txt`에 있습니다 | 편집기, 명령줄과 LibreOffice 확장 기능 |
 
 `<아키텍처>`는 Windows에서 `x64` 또는 `arm64`, Linux에서 `amd64` 또는 `arm64`입니다.
 
@@ -111,7 +109,6 @@ mathtype-rs-install-addons   # 현재 사용자를 위해 WPS 추가 기능과 L
 | 번호 초기화, 장/절 구분, 상호 참조 | 디스크의 파일을 기준으로 다시 쓰며, 쓸 때 잠시 닫았다가 다시 열므로 문서가 저장되어 있어야 합니다 |
 | 그래픽 편집기 | 데스크톱 환경과 OpenGL이 필요하며 Linux에서는 Wayland 또는 X11을 씁니다 |
 | Windows ARM64 | 설치 패키지는 Windows 11 ARM64와 x64 에뮬레이션 지원을 요구합니다. 편집기와 변환 브리지는 네이티브 ARM64이고 Word 추가 기능과 OLE 개체 서버는 x64를 유지하며, ARM64EC인 Office와 WPS가 로드합니다. 편집기는 OpenGL 3.3 이상을 쓰고, 장치 드라이버가 제공하지 않으면 Microsoft의 OpenGL/OpenCL/Vulkan 호환 패키지를 설치합니다. 선택 이유는 [ADR 0019](docs/adr/0019-arm64-release-artifacts.md)를 참조합니다 |
-| macOS | Word for Mac은 COM 추가 기능을 지원하지 않아 Word 추가 기능과 OLE 개체 서버는 macOS 범위에 들어가지 않습니다. WPS for Mac의 JS 추가 기능 진입점은 검증하지 않았고 패키지에 WPS 추가 기능을 넣지 않습니다. 산출물은 서명과 공증을 거치지 않았으므로 처음 실행할 때는 Gatekeeper 안내에 따라 처리하며, 자세한 내용은 패키지 안의 `README.txt`를 참조합니다 |
 
 ## 소스에서 빌드
 

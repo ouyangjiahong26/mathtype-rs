@@ -12,7 +12,6 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
-![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## Introdução
 
@@ -75,7 +74,6 @@ Baixe em [GitHub Release](https://github.com/ouyangjiahong26/mathtype-rs/release
 | --- | --- | --- |
 | Windows x64 e ARM64 | `mathtype-rs-<versão>-windows-<arquitetura>-setup.exe`, ou o `.zip` de mesmo nome, execute `install.ps1` após descompactar | Editor, suplemento do Word, servidor de objetos OLE, suplemento do WPS e extensão do LibreOffice |
 | Linux amd64 e arm64 | `mathtype-rs_<versão>_<arquitetura>.deb`, ou `mathtype-rs-<versão>-linux-<arquitetura>.tar.gz`, execute `apps/wps-addin/install-linux.sh` após descompactar | Editor, arquivos do suplemento do WPS, extensão do LibreOffice e unidade de usuário da ponte de conversão |
-| macOS Apple Silicon | `mathtype-rs-<versão>-macos-arm64.tar.gz`, os passos estão no `README.txt` do pacote | Editor, linha de comando e extensão do LibreOffice |
 
 `<arquitetura>` é `x64` ou `arm64` no Windows, e `amd64` ou `arm64` no Linux.
 
@@ -111,7 +109,6 @@ A instalação dos suplementos a partir de um checkout do código-fonte, as dife
 | Reinício da numeração, quebras de capítulo e referências cruzadas | Reescritos a partir do arquivo em disco, com um breve fechamento e reabertura ao gravar, e o documento precisa estar salvo |
 | Editor gráfico | Requer ambiente de desktop e OpenGL, e no Linux funciona por Wayland ou X11 |
 | Windows ARM64 | O instalador exige o Windows 11 ARM64 com suporte à emulação x64. O editor e a ponte de conversão são ARM64 nativos, e o suplemento do Word e o servidor de objetos OLE permanecem x64, carregados pelo Office e pelo WPS ARM64EC. O editor usa OpenGL 3.3 ou superior, e se o driver do dispositivo não o fornecer, instale o pacote de compatibilidade OpenGL/OpenCL/Vulkan da Microsoft. Os prós e contras estão em [ADR 0019](docs/adr/0019-arm64-release-artifacts.md) |
-| macOS | O Word for Mac não suporta suplementos COM, e o suplemento do Word e o servidor de objetos OLE não fazem parte do escopo no macOS. A entrada de suplementos JS do WPS for Mac não foi verificada, e o pacote não inclui o suplemento do WPS. O artefato não é assinado nem notarizado, e na primeira execução siga as orientações do Gatekeeper, conforme o `README.txt` do pacote |
 
 ## Compilação a partir do código-fonte
 

@@ -12,7 +12,6 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
-![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## نظرة عامة
 
@@ -75,7 +74,6 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | --- | --- | --- |
 | Windows x64 و ARM64 | `mathtype-rs-<الإصدار>-windows-<المعمارية>-setup.exe`، أو ملف `.zip` بالاسم نفسه، وبعد فك الضغط شغّل `install.ps1` | المحرر، وإضافة Word، وخادم كائنات OLE، وإضافة WPS، وامتداد LibreOffice |
 | Linux amd64 و arm64 | `mathtype-rs_<الإصدار>_<المعمارية>.deb`، أو `mathtype-rs-<الإصدار>-linux-<المعمارية>.tar.gz`، وبعد فك الضغط شغّل `apps/wps-addin/install-linux.sh` | المحرر، وملفات إضافة WPS، وامتداد LibreOffice، ووحدة المستخدم لجسر التحويل |
-| macOS Apple Silicon | `mathtype-rs-<الإصدار>-macos-arm64.tar.gz`، والخطوات في `README.txt` داخل الحزمة | المحرر، وسطر الأوامر، وامتداد LibreOffice |
 
 `<المعمارية>` تأخذ القيمة `x64` أو `arm64` على Windows، و `amd64` أو `arm64` على Linux.
 
@@ -111,7 +109,6 @@ mathtype-rs-install-addons   # تسجيل إضافة WPS وامتداد LibreOff
 | إعادة ضبط الترقيم، وفواصل الفصول، والمراجع المتقاطعة | تُعدَّل في الملف الموجود على القرص، فيُغلق المستند ويُعاد فتحه لبرهة عند الكتابة مرة أخرى، ويشترط أن يكون المستند محفوظاً |
 | المحرر الرسومي | يحتاج إلى بيئة سطح مكتب و OpenGL، ويعمل على Linux عبر Wayland أو X11 |
 | Windows ARM64 | تتطلب حزمة التثبيت Windows 11 ARM64 مع دعم محاكاة x64. المحرر وجسر التحويل أصليان على ARM64، أما إضافة Word وخادم كائنات OLE فيبقيان على x64 ويُحمَّلان من Office و WPS المبنيين على ARM64EC. يستخدم المحرر OpenGL 3.3 أو أحدث، وإذا لم توفر برامج تشغيل الجهاز ذلك فثبّت حزمة التوافق OpenGL/OpenCL/Vulkan من Microsoft. مبررات الاختيار في [ADR 0019](docs/adr/0019-arm64-release-artifacts.md) |
-| macOS | لا يدعم Word for Mac إضافات COM، فإضافة Word وخادم كائنات OLE خارج نطاق macOS. مدخل إضافات JS في WPS for Mac غير مُتحقَّق منه، ولا تتضمن الحزمة إضافة WPS. ملفات الإصدار غير موقّعة ولا مصدَّقة، فاتبع تعليمات Gatekeeper عند أول تشغيل، والتفاصيل في `README.txt` داخل الحزمة |
 
 ## البناء من الشيفرة المصدرية
 
