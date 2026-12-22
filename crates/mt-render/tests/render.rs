@@ -427,6 +427,66 @@ fn options_keep_the_single_padding_field() {
     assert_eq!(options.padding(), Padding::uniform(0.5));
 }
 
+/// The four sides are set one by one for a picture that must fill a frame: each side is padded
+/// by its own value, and the two-axis builders keep working on such a padding by changing the
+/// pair of sides they name.
+#[test]
+fn sides_padding_pads_each_side_on_its_own() {
+    let faces = faces();
+    let tree = sample();
+    let size = style().size;
+    let tight = Padding::new(0.0, 0.0);
+    let (x0, y0, x1, y1) = image_bounds_with_padding(&tree, &style(), &faces, tight);
+    let sides = Padding::sides(1.0, 2.0, 3.0, 4.0);
+    let (sx0, sy0, sx1, sy1) = image_bounds_with_padding(&tree, &style(), &faces, sides);
+    assert!((sx0 - (x0 - size)).abs() < 1e-9, "left side {}", sx0 - x0);
+    assert!(
+        (sy0 - (y0 - 2.0 * size)).abs() < 1e-9,
+        "top side {}",
+        sy0 - y0
+    );
+    assert!(
+        (sx1 - (x1 + 3.0 * size)).abs() < 1e-9,
+        "right side {}",
+        sx1 - x1
+    );
+    assert!(
+        (sy1 - (y1 + 4.0 * size)).abs() < 1e-9,
+        "bottom side {}",
+        sy1 - y1
+    );
+    let (hx0, hy0, hx1, hy1) =
+        image_bounds_with_padding(&tree, &style(), &faces, sides.with_horizontal(0.5));
+    assert!(
+        (hx0 - (x0 - 0.5 * size)).abs() < 1e-9,
+        "left after with_horizontal"
+    );
+    assert!(
+        (hx1 - (x1 + 0.5 * size)).abs() < 1e-9,
+        "right after with_horizontal"
+    );
+    assert_eq!(
+        (hy0, hy1),
+        (sy0, sy1),
+        "with_horizontal touched the vertical sides"
+    );
+    let (vx0, vy0, vx1, vy1) =
+        image_bounds_with_padding(&tree, &style(), &faces, sides.with_vertical(1.5));
+    assert_eq!(
+        (vx0, vx1),
+        (sx0, sx1),
+        "with_vertical touched the horizontal sides"
+    );
+    assert!(
+        (vy0 - (y0 - 1.5 * size)).abs() < 1e-9,
+        "top after with_vertical"
+    );
+    assert!(
+        (vy1 - (y1 + 1.5 * size)).abs() < 1e-9,
+        "bottom after with_vertical"
+    );
+}
+
 /// The two axes are independent: a render can drop the side band while keeping the vertical air
 /// that places the baseline, which is what a picture placed inline needs.
 #[test]

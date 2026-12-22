@@ -398,8 +398,8 @@ fn picture_extent(xml: &str) -> Option<(u32, u32)> {
     Some((width.parse().ok()?, height.parse().ok()?))
 }
 
-/// The half-points the pipeline should lower `source` by, from the same layout and faces.
-fn expected_lowering(source: &str, options: &Options) -> i32 {
+/// The half-points the pipeline lowers a picture of `source` by, from the same layout and faces.
+fn expected_picture_lowering(source: &str, options: &Options) -> i32 {
     let math = mt_tex::parse(source).unwrap();
     let metrics = mt_render::metrics::FaceMetrics::load();
     let preferences = mt_mtef::default_preferences_at(options.size);
@@ -408,10 +408,17 @@ fn expected_lowering(source: &str, options: &Options) -> i32 {
     let render = mt_render::RenderOptions::default().with_scale(options.dpi / 72.0);
     let picture = mt_render::image_metrics(&tree, &style, metrics.faces(), &render);
     let baseline_emu = (picture.baseline * crate::EMU_PER_POINT).round() as u32;
-    // `w:position` counts half-points of 6350 EMU and rounds to the nearest one.
     ((baseline_emu + 6350 / 2) / 6350) as i32
 }
 
+/// The half-points the pipeline lowers an object replacing `source` by: the depth of the frame
+/// MathType gives the equation, in half-points of 6350 EMU rounded to the nearest one.
+fn expected_lowering(source: &str, options: &Options) -> i32 {
+    let math = mt_tex::parse(source).unwrap();
+    let frame = crate::compat::object_box(&math, options.size);
+    let baseline_emu = (f64::from(frame.depth) / 32.0 * crate::EMU_PER_POINT).round() as u32;
+    ((baseline_emu + 6350 / 2) / 6350) as i32
+}
 /// The pixel size of the first PNG embedded in `docx`.
 fn first_picture_size(docx: &[u8]) -> (u32, u32) {
     let mut archive =
@@ -497,7 +504,7 @@ fn inline_pictures_are_lowered_by_the_formula_baseline() {
             picture_lowering(&xml).unwrap_or_else(|| panic!("{source} is not lowered: {xml}"));
         assert_eq!(
             lowering,
-            -expected_lowering(source, &options),
+            -expected_picture_lowering(source, &options),
             "{source} is lowered by the wrong amount"
         );
         let (width, height) = first_picture_size(&docx);
@@ -567,9 +574,9 @@ fn an_objects_paragraph_decides_whether_its_picture_is_lowered() {
     }
 }
 
-/// An object replacing an inline formula is lowered by the preview's distance to the formula
-/// baseline, the same offset an inline picture gets: without it the bottom padding and the
-/// layout depth raise the object above the surrounding text.
+/// An object replacing an inline formula is lowered by the depth of the frame MathType gives
+/// the equation, the same offset an inline picture gets from its layout: without it the object
+/// sits on the text baseline and the formula rises above the surrounding text.
 #[test]
 fn inline_objects_are_lowered_by_the_formula_baseline() {
     let mut seen: Vec<i32> = Vec::new();
@@ -624,30 +631,33 @@ fn an_objects_stream_declares_the_run_size() {
             expected,
             "size {size}: the object's typesize table"
         );
-        widths.push(first_picture_size(&docx).0);
+        // The picture is the frame MathType gives the equation at that size, up to the rounding
+        // of the frame to whole points and of the picture to whole pixels.
+        let width = first_picture_size(&docx).0;
+        let frame = crate::compat::object_box(&mt_tex::parse("x_0").unwrap(), size);
+        let pixels = (f64::from(frame.width) / 32.0 * options.dpi / 72.0).ceil() as i32;
+        assert!(
+            ((width as i32) - pixels).abs() <= 1,
+            "size {size}: {width} px wide, the frame is {pixels} px"
+        );
+        widths.push(width);
         drop(dir);
     }
-    // An inline preview carries no side padding, so its width is the equation box rounded up to
-    // whole pixels: the size ratio holds up to that rounding, not to a fixed percentage.
-    let scaled = 1.5 * f64::from(widths[0]);
     assert!(
-        (f64::from(widths[1]) - scaled).abs() <= 1.0,
-        "the preview follows the table's full size: {widths:?}"
+        widths[1] > widths[0],
+        "the preview does not grow with the size: {widths:?}"
     );
 }
 
 /// An object alone in its paragraph is a display equation whether an Office Math run or a MathType
-/// object carries it, so it is placed by its box and carries no lowering.
+/// object carries it, but MathType lowers every object it updates by the frame's depth, display
+/// equations included. The run is lowered the same way up front, so an update keeps the position.
 #[test]
-fn display_objects_are_not_lowered() {
+fn display_objects_are_lowered_by_the_frame_depth() {
     let bytes = two_display_fixture();
     let dir = temp_dir("object-display");
-    let outcome = run(
-        &bytes,
-        &options(TargetFormat::Ole, Mode::Replace, &dir),
-        &mut keep_going,
-    )
-    .unwrap();
+    let options = options(TargetFormat::Ole, Mode::Replace, &dir);
+    let outcome = run(&bytes, &options, &mut keep_going).unwrap();
     let doc = Document::open(&outcome.docx.unwrap()).unwrap();
     let xml = doc.document_xml().to_owned();
     assert_eq!(
@@ -655,10 +665,27 @@ fn display_objects_are_not_lowered() {
         2,
         "both formulas became objects: {xml}"
     );
-    assert!(
-        !xml.contains("w:position"),
-        "a display object is lowered: {xml}"
-    );
+    for (equation, source) in doc.equations().iter().zip(["x^2", "\\frac{a}{b}"]) {
+        let mt_docx::Block::Paragraph(paragraph) = &doc.blocks()[equation.block] else {
+            panic!("the display paragraph vanished");
+        };
+        assert!(
+            matches!(paragraph.items[equation.item], mt_docx::Item::Object { .. }),
+            "{source} is not an object"
+        );
+        // The lowering is a run property written ahead of the object, so the whole paragraph is
+        // the markup to read.
+        let markup = &doc.document_xml()[paragraph.range.clone()];
+        let lowering = match markup.split_once("<w:position w:val=\"") {
+            Some((_, rest)) => rest.split_once('"').unwrap().0,
+            None => "0",
+        };
+        assert_eq!(
+            lowering.parse::<i32>().ok(),
+            Some(-expected_lowering(source, &options)),
+            "{source}: the display object is not lowered by the frame's depth: {markup}"
+        );
+    }
     drop(dir);
 }
 
@@ -1418,7 +1445,8 @@ fn a_new_preview_shape_type_declares_the_namespaces_it_uses() {
     );
 }
 
-/// New objects carry a rendered PNG whose size the shape and the object agree on.
+/// New objects carry a PNG the size of the frame MathType gives the equation, and the shape
+/// and the object take their size from that frame, not from the picture's pixels.
 #[test]
 fn ole_replace_writes_a_preview_with_a_matching_size() {
     let bytes = fixture(2);
@@ -1453,31 +1481,43 @@ fn ole_replace_writes_a_preview_with_a_matching_size() {
         assert_eq!(&picture[..4], b"\x89PNG", "the preview is a PNG");
         let width = u32::from_be_bytes(picture[16..20].try_into().unwrap());
         let height = u32::from_be_bytes(picture[20..24].try_into().unwrap());
-        let twips =
-            |pixels: u32| (f64::from(pixels) * 914400.0 / options.dpi / 635.0).round() as u32;
+        let source = formulas()[position];
+        let frame = crate::compat::object_box(&mt_tex::parse(source).unwrap(), options.size);
+        // The frame is in whole points; the picture is that size at the run's resolution, give or
+        // take the rounding to whole pixels.
+        let pixels = |points: i32| (f64::from(points) / 32.0 * options.dpi / 72.0).round() as i32;
+        assert!(
+            ((width as i32) - pixels(frame.width)).abs() <= 1,
+            "{source}: {width} px wide, the frame is {} px",
+            pixels(frame.width)
+        );
+        assert!(
+            ((height as i32) - pixels(frame.height)).abs() <= 1,
+            "{source}: {height} px tall, the frame is {} px",
+            pixels(frame.height)
+        );
         assert_eq!(
             attribute_in(markup, "w:dxaOrig"),
-            twips(width).to_string(),
-            "object width agrees with the picture"
+            (frame.width / 32 * 20).to_string(),
+            "{source}: the object width is not the frame's"
         );
         assert_eq!(
             attribute_in(markup, "w:dyaOrig"),
-            twips(height).to_string(),
-            "object height agrees with the picture"
+            (frame.height / 32 * 20).to_string(),
+            "{source}: the object height is not the frame's"
         );
-        let points = |pixels: u32| f64::from(pixels) * 72.0 / options.dpi;
+        let points = |value: i32| f64::from(value) / 32.0;
         assert!(
-            markup.contains(&format!("width:{:.1}pt", points(width))),
-            "shape width agrees with the picture: {markup}"
+            markup.contains(&format!("width:{:.1}pt;", points(frame.width))),
+            "{source}: the shape width is not the frame's: {markup}"
         );
         assert!(
-            markup.contains(&format!("height:{:.1}pt", points(height))),
-            "shape height agrees with the picture: {markup}"
+            markup.contains(&format!("height:{:.1}pt", points(frame.height))),
+            "{source}: the shape height is not the frame's: {markup}"
         );
     }
     drop(dir);
 }
-
 /// Rewriting an existing object keeps its preview picture and original size.
 #[test]
 fn ole_replace_preserves_an_existing_object_preview() {
@@ -1565,38 +1605,36 @@ fn first_picture_ink(docx: &[u8]) -> (u32, u32, u32, u32) {
     (width, height, left, right)
 }
 
-/// An inline formula's preview carries no horizontal margin: the object is as wide as the
-/// equation's own box, so Word shows no gap before or after the formula. The vertical padding
-/// stays, because the object's height and baseline offset depend on it.
+/// A new object's preview is a picture the size of the frame MathType gives the equation, with
+/// the editor's rendering of the formula centred in it: the formula sits where MathType draws
+/// it, and the frame, not the picture's pixels, decides the object's size and its lowering.
 #[test]
-fn inline_object_previews_carry_no_horizontal_margin() {
+fn object_previews_fill_the_frame_mathtype_gives() {
     for source in ["x", "g", "x_0", "T"] {
         let bytes = inline_formula_fixture(source);
-        let dir = temp_dir("inline-preview-margin");
+        let dir = temp_dir("inline-preview-frame");
         let options = options(TargetFormat::Ole, Mode::Replace, &dir);
         let outcome = run(&bytes, &options, &mut keep_going).unwrap();
         let docx = outcome.docx.unwrap();
         let (width, height, left, right) = first_picture_ink(&docx);
-        let (padded_width, padded_height) = default_preview_size(source, &options);
-        assert_eq!(
-            height, padded_height,
-            "{source}: the vertical padding changed"
-        );
-        let pad = 0.3 * options.size * options.dpi / 72.0;
-        let band = f64::from(padded_width - width) / 2.0;
+        let frame = crate::compat::object_box(&mt_tex::parse(source).unwrap(), options.size);
+        let pixels = |points: i32| (f64::from(points) / 32.0 * options.dpi / 72.0).round() as i32;
         assert!(
-            (band - pad).abs() <= 1.0,
-            "{source}: {band} pixels trimmed per side, expected {pad}"
+            ((width as i32) - pixels(frame.width)).abs() <= 1,
+            "{source}: {width} px wide, the frame is {} px",
+            pixels(frame.width)
         );
-        // The glyph keeps its own side bearing, which is a fraction of the padding; what must be
-        // gone is the 0.3 em band the renderer added.
-        let (before, after) = (f64::from(left), f64::from(width - right - 1));
         assert!(
-            before < pad / 2.0 && after < pad / 2.0,
-            "{source}: {before} and {after} transparent columns in {width}x{height}, padding is {pad}"
+            ((height as i32) - pixels(frame.height)).abs() <= 1,
+            "{source}: {height} px tall, the frame is {} px",
+            pixels(frame.height)
         );
-        // The object is as wide as the new picture, and it is still a MathType object lowered by
-        // its baseline: the width shrinks, nothing else about the carrier changes.
+        // MathType keeps 2 pt around the ink and the editor's typesetting is the narrower of the
+        // two here, so the picture leaves the frame's edge free of ink on every side.
+        assert!(
+            left >= 1 && right + 1 < width,
+            "{source}: the ink reaches the edge of the frame in {width}x{height}"
+        );
         let doc = Document::open(&docx).unwrap();
         assert_eq!(
             doc.equations().len(),
@@ -1608,37 +1646,89 @@ fn inline_object_previews_carry_no_horizontal_margin() {
             xml.contains("ProgID=\"Equation.DSMT4\""),
             "{source}: the ProgID changed: {xml}"
         );
-        let twips = (f64::from(width) * 914400.0 / options.dpi / 635.0).round() as u32;
         assert!(
-            xml.contains(&format!("w:dxaOrig=\"{twips}\"")),
-            "{source}: the object width does not match {width} pixels: {xml}"
+            xml.contains(&format!("w:dxaOrig=\"{}\"", frame.width / 32 * 20)),
+            "{source}: the object width is not the frame's: {xml}"
         );
-        let points = f64::from(width) * 72.0 / options.dpi;
         assert!(
-            xml.contains(&format!("width:{points:.1}pt")),
-            "{source}: the shape width does not match {width} pixels: {xml}"
+            xml.contains(&format!("w:dyaOrig=\"{}\"", frame.height / 32 * 20)),
+            "{source}: the object height is not the frame's: {xml}"
         );
         assert_eq!(
-            xml.matches("w:position").count(),
-            1,
-            "{source}: the inline object lost its baseline lowering: {xml}"
+            picture_lowering(&xml),
+            Some(-expected_lowering(source, &options)),
+            "{source}: the object is not lowered by the frame's depth: {xml}"
         );
         drop(dir);
     }
 }
 
-/// A formula alone in its paragraph is display maths: its preview keeps the padding on all sides,
-/// and centring it is unaffected.
+/// The editor's typesetting of some formulas is wider than MathType's frame; such a picture
+/// is rasterised smaller so that it still fills the frame exactly, edge to edge, instead of
+/// being cropped or leaving the frame larger than the picture.
 #[test]
-fn display_object_previews_keep_their_horizontal_margin() {
-    let bytes = one_display_fixture("\\frac{a}{b}");
-    let dir = temp_dir("display-preview-margin");
+fn a_preview_wider_than_its_frame_is_shrunk_to_fill_it() {
+    let source = "\\sin x";
+    let bytes = inline_formula_fixture(source);
+    let dir = temp_dir("inline-preview-shrunk");
     let options = options(TargetFormat::Ole, Mode::Replace, &dir);
     let outcome = run(&bytes, &options, &mut keep_going).unwrap();
     let docx = outcome.docx.unwrap();
     let (width, height, left, right) = first_picture_ink(&docx);
-    let (padded_width, padded_height) = default_preview_size("\\frac{a}{b}", &options);
-    assert_eq!((width, height), (padded_width, padded_height));
+    let frame = crate::compat::object_box(&mt_tex::parse(source).unwrap(), options.size);
+    let pixels = |points: i32| (f64::from(points) / 32.0 * options.dpi / 72.0).ceil() as i32;
+    assert!(
+        ((width as i32) - pixels(frame.width)).abs() <= 1,
+        "{width} px wide, the frame is {} px",
+        pixels(frame.width)
+    );
+    assert!(
+        ((height as i32) - pixels(frame.height)).abs() <= 1,
+        "{height} px tall, the frame is {} px",
+        pixels(frame.height)
+    );
+    // The width is what limits the shrink, so the layout fills the frame from edge to edge and
+    // only the glyph's own side bearing stays free of ink: less than the 2 pt MathType keeps.
+    let margin = 2.0 * options.dpi / 72.0;
+    assert!(
+        f64::from(left) < margin,
+        "the ink starts at column {left} of {width}"
+    );
+    assert!(
+        f64::from(width - right - 1) < margin,
+        "the ink ends at column {right} of {width}"
+    );
+    let doc = Document::open(&docx).unwrap();
+    let xml = doc.document_xml().to_owned();
+    assert!(
+        xml.contains(&format!("w:dxaOrig=\"{}\"", frame.width / 32 * 20)),
+        "{xml}"
+    );
+    drop(dir);
+}
+
+/// A formula alone in its paragraph is display maths: its preview fills the frame as well, and
+/// centring it is unaffected.
+#[test]
+fn display_object_previews_fill_their_frame() {
+    let bytes = one_display_fixture("\\frac{a}{b}");
+    let dir = temp_dir("display-preview-frame");
+    let options = options(TargetFormat::Ole, Mode::Replace, &dir);
+    let outcome = run(&bytes, &options, &mut keep_going).unwrap();
+    let docx = outcome.docx.unwrap();
+    let (width, height, left, right) = first_picture_ink(&docx);
+    let frame = crate::compat::object_box(&mt_tex::parse("\\frac{a}{b}").unwrap(), options.size);
+    let pixels = |points: i32| (f64::from(points) / 32.0 * options.dpi / 72.0).ceil() as i32;
+    assert!(
+        ((width as i32) - pixels(frame.width)).abs() <= 1,
+        "{width} px wide, the frame is {} px",
+        pixels(frame.width)
+    );
+    assert!(
+        ((height as i32) - pixels(frame.height)).abs() <= 1,
+        "{height} px tall, the frame is {} px",
+        pixels(frame.height)
+    );
     assert!(left > 5, "the ink reaches the left edge at column {left}");
     assert!(
         right + 6 < width,

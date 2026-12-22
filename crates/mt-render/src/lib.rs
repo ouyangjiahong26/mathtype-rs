@@ -99,14 +99,22 @@ impl RenderOptions {
 ///
 /// [`RenderOptions`] carries one value for both axes. A picture placed inline needs no side
 /// padding while keeping the vertical air that places its baseline, so the functions that take a
-/// [`Padding`] let the caller set the two axes apart.
+/// [`Padding`] let the caller set the two axes apart, and [`Padding::sides`] sets the four sides
+/// one by one for a picture that must fill a frame of a given size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Padding {
-    /// Padding left and right of the ink box.
+    /// Padding left and right of the ink box, when [`Padding::sides_em`] is `None`. A padding
+    /// built by [`Padding::sides`] carries its left and right sides in [`Padding::sides_em`]
+    /// instead, and this stays at zero.
     pub horizontal_em: f64,
-    /// Padding above and below the ink box.
+    /// Padding above and below the ink box, when [`Padding::sides_em`] is `None`. A padding
+    /// built by [`Padding::sides`] carries its top and bottom sides in [`Padding::sides_em`]
+    /// instead, and this stays at zero.
     pub vertical_em: f64,
+    /// Padding of each side on its own, as `(left, top, right, bottom)` in em, when the sides
+    /// differ; `None` keeps the two-axis padding above.
+    pub sides_em: Option<(f64, f64, f64, f64)>,
 }
 
 impl Padding {
@@ -115,6 +123,7 @@ impl Padding {
         Self {
             horizontal_em,
             vertical_em,
+            sides_em: None,
         }
     }
 
@@ -123,15 +132,36 @@ impl Padding {
         Self::new(em, em)
     }
 
-    /// The horizontal padding.
+    /// The padding of each side, `(left, top, right, bottom)`, in em of the full size.
+    pub fn sides(left_em: f64, top_em: f64, right_em: f64, bottom_em: f64) -> Self {
+        Self {
+            horizontal_em: 0.0,
+            vertical_em: 0.0,
+            sides_em: Some((left_em, top_em, right_em, bottom_em)),
+        }
+    }
+
+    /// The horizontal padding: both sides of a two-axis padding, or the left and right sides of a
+    /// per-side padding.
     pub fn with_horizontal(mut self, em: f64) -> Self {
-        self.horizontal_em = em;
+        if let Some((left, _, right, _)) = self.sides_em.as_mut() {
+            *left = em;
+            *right = em;
+        } else {
+            self.horizontal_em = em;
+        }
         self
     }
 
-    /// The vertical padding.
+    /// The vertical padding: both sides of a two-axis padding, or the top and bottom sides of a
+    /// per-side padding.
     pub fn with_vertical(mut self, em: f64) -> Self {
-        self.vertical_em = em;
+        if let Some((_, top, _, bottom)) = self.sides_em.as_mut() {
+            *top = em;
+            *bottom = em;
+        } else {
+            self.vertical_em = em;
+        }
         self
     }
 }
@@ -329,9 +359,16 @@ fn padded_bounds(
     padding: Padding,
 ) -> (f64, f64, f64, f64) {
     let (x0, y0, x1, y1) = ink_bounds(items, tree, 0.0);
-    let pad_x = padding.horizontal_em * style.size;
-    let pad_y = padding.vertical_em * style.size;
-    (x0 - pad_x, y0 - pad_y, x1 + pad_x, y1 + pad_y)
+    let size = style.size;
+    let (left, top, right, bottom) = match padding.sides_em {
+        Some((left, top, right, bottom)) => (left * size, top * size, right * size, bottom * size),
+        None => {
+            let pad_x = padding.horizontal_em * size;
+            let pad_y = padding.vertical_em * size;
+            (pad_x, pad_y, pad_x, pad_y)
+        }
+    };
+    (x0 - left, y0 - top, x1 + right, y1 + bottom)
 }
 
 /// The picture a render produces: its size and where the equation's baseline sits inside it.
