@@ -648,12 +648,17 @@ impl Writer<'_> {
     }
 
     /// Write a limits template. The variation names the slots that are present, which is what
-    /// MathType reads; a missing slot still keeps its line so the order stays fixed.
+    /// MathType reads; a missing slot still keeps its line so the order stays fixed. A node with
+    /// neither slot has no limits template MathType accepts, so it writes as its base alone.
     ///
     /// MathType keeps the base of a limits template at the enclosing size, sets the limits one
     /// preset below it, and returns the list to its own size after the template. The limit size
     /// record follows the base line.
     fn limits(&mut self, base: &Node, under: Option<&Node>, over: Option<&Node>) {
+        if under.is_none() && over.is_none() {
+            self.node(base);
+            return;
+        }
         let variation =
             if under.is_some() { 0x0010 } else { 0 } | if over.is_some() { 0x0020 } else { 0 };
         let outer = self.style;
