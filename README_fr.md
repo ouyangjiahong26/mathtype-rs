@@ -12,7 +12,6 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
-![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## Présentation
 
@@ -75,7 +74,6 @@ Téléchargez les artefacts de votre plateforme depuis [GitHub Release](https://
 | --- | --- | --- |
 | Windows x64 et ARM64 | `mathtype-rs-<version>-windows-<arch>-setup.exe`, ou le `.zip` du même nom, puis lancer `install.ps1` après extraction | Éditeur, complément Word, serveur d’objets OLE, complément WPS et extension LibreOffice |
 | Linux amd64 et arm64 | `mathtype-rs_<version>_<arch>.deb`, ou `mathtype-rs-<version>-linux-<arch>.tar.gz`, puis lancer `apps/wps-addin/install-linux.sh` après extraction | Éditeur, fichiers du complément WPS, extension LibreOffice et unités utilisateur systemd de la passerelle de conversion |
-| macOS Apple Silicon | `mathtype-rs-<version>-macos-arm64.tar.gz`, les étapes sont dans `README.txt` dans le paquet | Éditeur, ligne de commande et extension LibreOffice |
 
 `<arch>` vaut `x64` ou `arm64` sous Windows, et `amd64` ou `arm64` sous Linux.
 
@@ -111,7 +109,6 @@ L’installation des compléments depuis un checkout des sources, les différenc
 | Réinitialisation de la numérotation, sauts de chapitre, renvois | Réécrit le fichier sur disque, en le fermant puis en le rouvrant brièvement au moment de l’écriture, et exige que le document soit enregistré |
 | Éditeur graphique | Nécessite un environnement de bureau et OpenGL. Sous Linux, il fonctionne avec Wayland ou X11 |
 | Windows ARM64 | Le programme d’installation exige Windows 11 ARM64 avec prise en charge de l’émulation x64. L’éditeur et la passerelle sont en ARM64 natif, tandis que le complément Word et le serveur d’objets OLE restent en x64 et sont chargés par les versions ARM64EC d’Office et de WPS. L’éditeur utilise OpenGL 3.3 ou une version ultérieure. Si le pilote du périphérique ne le fournit pas, installez le pack de compatibilité OpenGL/OpenCL/Vulkan de Microsoft. Pour les compromis, voir [ADR 0019](docs/adr/0019-arm64-release-artifacts.md) |
-| macOS | Word for Mac ne prend pas en charge les compléments COM, le complément Word et le serveur d’objets OLE sont donc hors périmètre sous macOS. Le point d’entrée du complément JS de WPS for Mac n’est pas vérifié, et le paquet n’inclut pas le complément WPS. Les artefacts ne sont ni signés ni notariés. Suivez les invites de Gatekeeper au premier lancement, voir `README.txt` dans le paquet |
 
 ## Compiler depuis les sources
 

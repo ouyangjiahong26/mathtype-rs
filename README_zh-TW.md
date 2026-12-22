@@ -12,7 +12,6 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
-![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## 簡介
 
@@ -75,7 +74,6 @@ mathtype-rs docx main.tex -o out.docx --preset school-thesis \
 | --- | --- | --- |
 | Windows x64 與 ARM64 | `mathtype-rs-<版本>-windows-<架構>-setup.exe`，或同名 `.zip`，解壓縮後執行 `install.ps1` | 編輯器、Word 增益集、OLE 物件伺服器、WPS 增益集與 LibreOffice 擴充套件 |
 | Linux amd64 與 arm64 | `mathtype-rs_<版本>_<架構>.deb`，或 `mathtype-rs-<版本>-linux-<架構>.tar.gz`，解壓縮後執行 `apps/wps-addin/install-linux.sh` | 編輯器、WPS 增益集檔案、LibreOffice 擴充套件與轉換橋使用者單元 |
-| macOS Apple Silicon | `mathtype-rs-<版本>-macos-arm64.tar.gz`，步驟見套件內 `README.txt` | 編輯器、命令列與 LibreOffice 擴充套件 |
 
 `<架構>` 在 Windows 取 `x64` 或 `arm64`，在 Linux 取 `amd64` 或 `arm64`。
 
@@ -111,7 +109,6 @@ mathtype-rs-install-addons   # 為目前使用者註冊 WPS 增益集與 LibreOf
 | 編號重設、章節斷點、交叉參照 | 依磁碟檔案改寫，寫回時短暫關閉再重新開啟，要求文件已儲存 |
 | 圖形編輯器 | 需要桌面環境與 OpenGL，Linux 上走 Wayland 或 X11 |
 | Windows ARM64 | 安裝套件要求 Windows 11 ARM64 並支援 x64 模擬。編輯器與轉換橋是原生 ARM64，Word 增益集與 OLE 物件伺服器保持 x64，由 ARM64EC 的 Office 與 WPS 載入。編輯器用 OpenGL 3.3 及以上，裝置驅動程式不提供時安裝微軟的 OpenGL/OpenCL/Vulkan 相容性套件。取捨見 [ADR 0019](docs/adr/0019-arm64-release-artifacts.md) |
-| macOS | Word for Mac 不支援 COM 增益集，Word 增益集與 OLE 物件伺服器不在 macOS 範圍內。WPS for Mac 的 JS 增益集入口尚未驗證，套件不含 WPS 增益集。產物未簽署與公證，首次執行時依 Gatekeeper 提示處理，見套件內 `README.txt` |
 
 ## 從原始碼編譯
 

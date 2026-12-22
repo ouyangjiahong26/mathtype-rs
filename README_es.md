@@ -12,7 +12,6 @@
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)
 ![Windows x64/ARM64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4)
 ![Linux amd64/arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624)
-![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-999999)
 
 ## Introducción
 
@@ -75,7 +74,6 @@ Descargue de [GitHub Release](https://github.com/ouyangjiahong26/mathtype-rs/rel
 | --- | --- | --- |
 | Windows x64 y ARM64 | `mathtype-rs-<versión>-windows-<arquitectura>-setup.exe`, o el `.zip` del mismo nombre, descomprímalo y ejecute `install.ps1` | Editor, complemento de Word, servidor de objetos OLE, complemento de WPS y extensión de LibreOffice |
 | Linux amd64 y arm64 | `mathtype-rs_<versión>_<arquitectura>.deb`, o `mathtype-rs-<versión>-linux-<arquitectura>.tar.gz`, descomprímalo y ejecute `apps/wps-addin/install-linux.sh` | Editor, archivos del complemento de WPS, extensión de LibreOffice y unidad de usuario del puente de conversión |
-| macOS Apple Silicon | `mathtype-rs-<versión>-macos-arm64.tar.gz`, los pasos están en el `README.txt` del paquete | Editor, línea de comandos y extensión de LibreOffice |
 
 `<arquitectura>` toma el valor `x64` o `arm64` en Windows, y `amd64` o `arm64` en Linux.
 
@@ -111,7 +109,6 @@ La instalación de los complementos desde una copia del código fuente, las dife
 | Reinicio de numeración, saltos de capítulo o sección y referencias cruzadas | Reescriben el archivo en disco y al escribir lo cierran y lo vuelven a abrir por un instante, por lo que el documento debe estar guardado |
 | Editor gráfico | Requiere un entorno de escritorio y OpenGL, en Linux funciona con Wayland o X11 |
 | Windows ARM64 | El instalador requiere Windows 11 ARM64 con compatibilidad con la emulación x64. El editor y el puente de conversión son ARM64 nativo, el complemento de Word y el servidor de objetos OLE siguen siendo x64 y los cargan Office y WPS bajo ARM64EC. El editor usa OpenGL 3.3 o superior, si el controlador del dispositivo no lo ofrece instale el paquete de compatibilidad OpenGL/OpenCL/Vulkan de Microsoft. Las contrapartidas de esta decisión se explican en [ADR 0019](docs/adr/0019-arm64-release-artifacts.md) |
-| macOS | Word for Mac no admite complementos COM, por lo que el complemento de Word y el servidor de objetos OLE quedan fuera del ámbito de macOS. La entrada del complemento JS de WPS for Mac no se ha verificado y el paquete no incluye el complemento de WPS. Los artefactos no están firmados ni notarizados, en la primera ejecución siga las indicaciones de Gatekeeper, consulte el `README.txt` del paquete |
 
 ## Compilar desde el código fuente
 
