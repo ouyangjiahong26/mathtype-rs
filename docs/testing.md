@@ -21,6 +21,14 @@ cargo check -p mt-docx --no-default-features
 cargo tree -p mt-docx --no-default-features -e normal
 ```
 
+`mt-numbering` 的片段 API 也可以在关闭默认特性时单独构建，`clippy` 作业会跑这一项。默认开启的 `editor` 特性提供使用 `mt-docx` 与 `mt-omml` 的文档级入口，关闭后依赖只剩 `mt-core` 与 `quick-xml`，不编译 `mt-docx`、`mt-omml`、`mt-mtef`、`cfb` 与 `zip`。作业另外查依赖树，出现这些包即失败：
+
+```bash
+cargo check -p mt-numbering --no-default-features
+cargo test -p mt-numbering --no-default-features --lib
+cargo tree -p mt-numbering --no-default-features -e normal
+```
+
 `mt-omml` 的 `tests/host_roundtrip.rs` 是持有编辑器的宿主替换并回写公式对象的往返测试，对应 ADR 0021。它只用 `mt-mtef` 与 `mt-omml`，文档表示为部件名到字节的映射，不打开容器，断言未触及的部件逐字节不变、对象结构与预览关系正确。`clippy` 作业查 `mt-omml` 含开发依赖的依赖树，出现 `mt-docx` 或 `zip` 即失败：
 
 ```bash

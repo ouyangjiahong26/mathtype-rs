@@ -10,6 +10,14 @@
 cargo add mt-numbering
 ```
 
+## 特性
+
+默认开启的 `editor` 特性提供使用 `mt_docx::Document` 与 `mt-omml` 的文档级入口。关闭默认特性后只剩片段 API，依赖只有 `mt-core` 与 `quick-xml`，不编译 `zip` 与 `cfb`。
+
+```toml
+mt-numbering = { version = "1.7", default-features = false }
+```
+
 ## 用法
 
 ```rust

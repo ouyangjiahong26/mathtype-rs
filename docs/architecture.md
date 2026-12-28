@@ -162,7 +162,7 @@ WPS 打开并保存文档后会把对象再包一层：外层复合文件只剩 
 | `mt-html` | .docx 导出为网页：结构映射为 HTML，公式为行内 MathML 或 PNG，图片入 `media/` 目录或 data URI 内嵌 |
 | `mt-style-preset` | 样式预设的文本格式、内置预设，与 `LayoutStyle`、MTEF 偏好的互转 |
 | `mt-batch` | 文档级批量转换：枚举全篇公式、预览统计、逐项转换（清单、导出、替换三种模式）、失败逐项记录、中止回调 |
-| `mt-numbering` | 公式编号与交叉引用：SEQ、MACROBUTTON、REF 域生成，编号段落组装，章与节复位域，编号设置持久化 |
+| `mt-numbering` | 公式编号与交叉引用：SEQ、MACROBUTTON、REF 域生成，编号段落组装，章与节复位域，编号设置持久化。关闭默认特性时只剩片段 API，不编译 `mt-docx` 与 `zip` |
 | `mt-layout` | 公式树排成带位置的盒子树。字形度量抽象，间距表与字体槽可由预设注入 |
 | `mt-render` | 盒子树输出到屏幕、PNG、SVG、EPS、EMF |
 | `mt-edit` | 编辑模型：光标导航、模板插入、撤销、面板内容 |

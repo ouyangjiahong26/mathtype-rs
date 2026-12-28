@@ -7,10 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["editor"]
+# Document-level helpers that take an mt_docx::Document or convert equations through mt-omml.
+# Without it the crate is the pure fragment builders over mt-core and quick-xml.
+editor = ["dep:mt-docx", "dep:mt-omml"]
+
 [dependencies]
 mt-core.workspace = true
-mt-docx.workspace = true
-mt-omml.workspace = true
+mt-docx = { workspace = true, optional = true }
+mt-omml = { workspace = true, optional = true }
 quick-xml = "0.42"
 
 [dev-dependencies]

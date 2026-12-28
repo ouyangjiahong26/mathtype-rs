@@ -43,10 +43,14 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "editor")))]
+mod fragment_tests;
+#[cfg(all(test, feature = "editor"))]
 mod tests;
 
+#[cfg(feature = "editor")]
 use mt_core::Math;
+#[cfg(feature = "editor")]
 use mt_docx::{Document, DocxError, Position};
 
 /// The SEQ counter that numbers equations.
@@ -67,6 +71,7 @@ pub const BOOKMARK_NUMBER_MIN: usize = 100_000;
 /// Last number MathType gives a `ZEqnNum` bookmark.
 pub const BOOKMARK_NUMBER_MAX: usize = 999_999;
 /// Name of the bookmark that carries the persisted settings.
+#[cfg(feature = "editor")]
 const SETTINGS_BOOKMARK: &str = "MTNumberSettings";
 /// Where the number's tab stop sits: the right margin of an A4 page with 3 cm side margins,
 /// in twentieths of a point.
@@ -555,6 +560,7 @@ pub const EQUATION_SECTION_STYLE: &str = "MTEquationSection";
 
 /// The style definition this crate adds when the document lacks one: hidden, red, like the
 /// style MathType writes.
+#[cfg(feature = "editor")]
 const EQUATION_SECTION_STYLE_XML: &str = concat!(
     "<w:style w:type=\"character\" w:customStyle=\"1\" w:styleId=\"MTEquationSection\">",
     "<w:name w:val=\"MTEquationSection\"/>",
@@ -614,6 +620,7 @@ pub fn equation_section_paragraph(chapter: usize, section: usize) -> String {
 
 /// Adds MathType's equation section character style to the document's style table when it is
 /// missing, so the break's label inherits the hidden formatting MathType gives it.
+#[cfg(feature = "editor")]
 pub fn ensure_equation_section_style(document: &mut Document) -> Result<(), DocxError> {
     let Some(styles) = document.part("word/styles.xml") else {
         return Ok(());
@@ -696,6 +703,7 @@ pub fn reference_runs(bookmark: &str, number: usize) -> String {
 /// A numbering field found while scanning, with where it sits.
 struct Found {
     /// Byte offset of the field's instruction text.
+    #[cfg_attr(not(feature = "editor"), allow(dead_code))]
     offset: usize,
     /// The bookmark that marks the number. MathType keeps it inside the field display, around
     /// the visible label; older documents wrapped it around the whole field.
@@ -832,6 +840,7 @@ fn scan_numbered(xml: &str) -> Vec<Found> {
 }
 
 /// Every numbered equation in the document, in document order, with its block and bookmark.
+#[cfg(feature = "editor")]
 pub fn enumerate(document: &Document) -> Vec<NumberedEquation> {
     let xml = document.document_xml();
     scan_numbered(xml)
@@ -885,6 +894,7 @@ pub fn next_bookmark_number(xml: &str, after: usize) -> usize {
 }
 
 /// A bookmark name and id no existing bookmark uses: the next free `ZEqnNum` number.
+#[cfg(feature = "editor")]
 pub fn unique_bookmark(document: &Document) -> (String, i32) {
     unique_bookmark_in_xml(document.document_xml())
 }
@@ -1088,6 +1098,7 @@ fn field_instruction_segments(paragraph: &str) -> (String, Vec<(usize, usize, us
 /// A value the paragraph does not carry is an error, not a reason to change its spelling. An
 /// equation section repeats the pair in its `Equation Chapter m Section k` instruction, which
 /// is rewritten along with the field codes.
+#[cfg(feature = "editor")]
 pub fn rewrite_break_paragraph(
     paragraph: &str,
     chapter: Option<usize>,
@@ -1123,6 +1134,7 @@ pub fn rewrite_break_paragraph(
 /// Word splits a field instruction across several w:instrText runs, so an edit's span may cover
 /// more than one run. The replacement text goes into the first run the span touches and the
 /// remaining affected runs lose their part of the span, keeping the run boundaries intact.
+#[cfg(feature = "editor")]
 fn apply_instruction_edits(
     paragraph: &str,
     segments: &[(usize, usize, usize)],
@@ -1249,6 +1261,7 @@ pub fn last_break_value_in_xml(xml: &str, kind: BreakKind) -> Option<usize> {
 ///
 /// Both spellings count: the plain reset paragraph the add-ins write and MathType's equation
 /// section, whose instruction carries the chapter and section values together.
+#[cfg(feature = "editor")]
 pub fn breaks(document: &Document) -> Vec<Break> {
     let xml = document.document_xml();
     let mut found: Vec<Break> = Vec::new();
@@ -1268,6 +1281,7 @@ pub fn breaks(document: &Document) -> Vec<Break> {
 
 /// The break governing the portion of the document that contains paragraph `block`: the last
 /// break at or before it.
+#[cfg(feature = "editor")]
 pub fn nearest_break(document: &Document, block: usize) -> Option<Break> {
     breaks(document)
         .into_iter()
@@ -1277,6 +1291,7 @@ pub fn nearest_break(document: &Document, block: usize) -> Option<Break> {
 /// The block that starts the numbering segment `block` falls in: the paragraph after the
 /// nearest break, and for paragraph numbering also after the nearest Heading 1. Every break
 /// writes `SEQ MTEqn \r 0`, so any kind restarts the equation counter.
+#[cfg(feature = "editor")]
 fn restart_block(document: &Document, block: usize, style: NumberStyle) -> usize {
     let after_break = breaks(document)
         .into_iter()
@@ -1296,6 +1311,7 @@ fn restart_block(document: &Document, block: usize, style: NumberStyle) -> usize
     after_break.max(after_heading)
 }
 
+#[cfg(feature = "editor")]
 fn heading_one(style: &str) -> bool {
     let style = style.trim();
     style.eq_ignore_ascii_case("Heading1")
@@ -1307,6 +1323,7 @@ fn heading_one(style: &str) -> bool {
 /// own numbering state: the chapter and section values in force and the equation's sequence
 /// number within them. `block` is the paragraph the equation is inserted after; equations in
 /// that paragraph and earlier count toward the sequence.
+#[cfg(feature = "editor")]
 pub fn next_numbers(
     document: &Document,
     block: usize,
@@ -1337,6 +1354,7 @@ pub fn next_numbers(
 ///
 /// Only the named paragraph changes: the values are absolute resets, so later breaks keep
 /// theirs. A value the break does not carry is an error, not a reason to change its spelling.
+#[cfg(feature = "editor")]
 pub fn modify_break(
     document: &mut Document,
     number: usize,
@@ -1367,6 +1385,7 @@ pub fn modify_break(
 
 /// Deletes the break numbered `number`: its whole hidden paragraph goes away, so the portion
 /// it started joins the one before it.
+#[cfg(feature = "editor")]
 pub fn delete_break(document: &mut Document, number: usize) -> Result<Break, DocxError> {
     let target = breaks(document)
         .into_iter()
@@ -1383,6 +1402,7 @@ pub fn delete_break(document: &mut Document, number: usize) -> Result<Break, Doc
 /// The value a new break of `kind` takes: one past the nearest preceding break carrying that
 /// counter, or 1 when none precedes it. `before` is the block the new break goes after; `None`
 /// means the end of the body.
+#[cfg(feature = "editor")]
 pub fn next_break_value(document: &Document, kind: BreakKind, before: Option<usize>) -> usize {
     let value = breaks(document)
         .into_iter()
@@ -1409,6 +1429,7 @@ pub fn numbered_in_xml(xml: &str) -> Vec<(usize, String)> {
 // ------------------------------------------------------------------ settings
 
 /// The settings marker's text: `MTNumberStyle=<style>;MTNumberSide=<side>`.
+#[cfg(feature = "editor")]
 fn settings_text(style: NumberStyle, side: Side) -> String {
     format!(
         "MTNumberStyle={};MTNumberSide={}",
@@ -1418,6 +1439,7 @@ fn settings_text(style: NumberStyle, side: Side) -> String {
 }
 
 /// The settings marker as run-level markup, hidden inside its bookmark.
+#[cfg(feature = "editor")]
 fn settings_runs(style: NumberStyle, side: Side, id: i32) -> String {
     bookmark_runs(
         SETTINGS_BOOKMARK,
@@ -1431,6 +1453,7 @@ fn settings_runs(style: NumberStyle, side: Side, id: i32) -> String {
 /// The marker is one hidden run, so one search finds it; a host that split the run would lose
 /// the marker, and the defaults answer instead — the worst outcome is renumbering in the
 /// default style, never a broken document.
+#[cfg(feature = "editor")]
 pub fn read_settings(document: &Document) -> (NumberStyle, Side) {
     parse_settings(document.document_xml())
 }
@@ -1456,6 +1479,7 @@ pub fn parse_settings(xml: &str) -> (NumberStyle, Side) {
 }
 
 /// Writes the settings marker, replacing an existing one.
+#[cfg(feature = "editor")]
 pub fn write_settings(
     document: &mut Document,
     style: NumberStyle,
@@ -1505,6 +1529,7 @@ pub fn write_settings(
 /// At [`Position::BodyEnd`] a new paragraph is built with the tab stop in its properties;
 /// elsewhere the markup joins the paragraph the position names, whose properties gain the tab
 /// stop when they lack one.
+#[cfg(feature = "editor")]
 pub fn insert_numbered(
     document: &mut Document,
     position: Position,
@@ -1543,6 +1568,7 @@ pub fn insert_numbered(
 /// there are none. `w:tabs` sits early in the schema's property order, so it is put first in
 /// an existing `w:pPr`; hosts read documents whose properties are out of order all the same,
 /// and the tests re-parse every fragment this writes.
+#[cfg(feature = "editor")]
 pub fn ensure_tab_stop(document: &mut Document, block: usize, side: Side) -> Result<(), DocxError> {
     let paragraph = document.paragraphs().find(|(index, _)| *index == block);
     let Some((_, paragraph)) = paragraph else {
@@ -1583,6 +1609,7 @@ pub fn ensure_tab_stop(document: &mut Document, block: usize, side: Side) -> Res
 
 /// The stops a numbered paragraph needs: the center stop for the equation and, on the
 /// right, the stop for the number.
+#[cfg(feature = "editor")]
 fn required_stops(side: Side) -> &'static [(&'static str, i64)] {
     match side {
         Side::Right => &[("center", CENTER_TAB), ("right", MARGIN_TAB)],
@@ -1593,6 +1620,7 @@ fn required_stops(side: Side) -> &'static [(&'static str, i64)] {
 /// Appends a number to every equation the document already holds — or only the one `only`
 /// names, 1-based among equations — in reverse document order, so earlier coordinates stay
 /// valid while later ones shift. Returns how many equations were numbered.
+#[cfg(feature = "editor")]
 pub fn number_existing(
     document: &mut Document,
     style: NumberStyle,
@@ -1654,6 +1682,7 @@ pub fn number_existing(
 
 /// Inserts a chapter or section break at the end of the body: the hidden paragraph of reset
 /// fields, numbered one past the nearest preceding break of its kind.
+#[cfg(feature = "editor")]
 pub fn insert_break(document: &mut Document, kind: BreakKind) -> Result<usize, DocxError> {
     let index = next_break_value(document, kind, None);
     document.insert_fragment(Position::BodyEnd, &break_paragraph(kind, index))?;
@@ -1662,6 +1691,7 @@ pub fn insert_break(document: &mut Document, kind: BreakKind) -> Result<usize, D
 
 /// Inserts a chapter or section break after paragraph `block`, numbered one past the nearest
 /// preceding break of its kind, so it never reuses a value an edited or deleted break left.
+#[cfg(feature = "editor")]
 pub fn insert_break_after(
     document: &mut Document,
     kind: BreakKind,
@@ -1677,6 +1707,7 @@ pub fn insert_break_after(
 
 /// Inserts a cross-reference to a numbered equation: the REF field on the target's bookmark,
 /// at the position named. Returns the bookmark the reference points at.
+#[cfg(feature = "editor")]
 pub fn insert_reference(
     document: &mut Document,
     position: Position,

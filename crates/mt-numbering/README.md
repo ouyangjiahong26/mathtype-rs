@@ -14,6 +14,14 @@ Equation numbering and cross-references built from Word fields. The crate does n
 cargo add mt-numbering
 ```
 
+## Features
+
+The default `editor` feature enables the document-level helpers that take an `mt_docx::Document` or convert equations through `mt-omml`. Disable default features for the fragment builders alone: the crate then depends only on `mt-core` and `quick-xml` and compiles neither `zip` nor `cfb`.
+
+```toml
+mt-numbering = { version = "1.7", default-features = false }
+```
+
 ## Usage
 
 ```rust
