@@ -86,6 +86,16 @@ jobs:
             echo "只读索引不该依赖上面的包" >&2
             exit 1
           fi
+      # mt-numbering 关掉默认特性后只剩片段 API，宿主自己写 document.xml 时不该带上
+      # mt-docx 与 zip。与只读索引相同，编译通过之外还要直接查依赖树。
+      - name: 检查 mt-numbering 的片段模式
+        run: |
+          cargo check -p mt-numbering --no-default-features
+          tree="$(cargo tree -p mt-numbering --no-default-features -e normal)"
+          if printf '%s\n' "$tree" | grep -E '(mt-docx|mt-omml|mt-mtef|cfb|zip) v[0-9]'; then
+            echo "片段模式不该依赖上面的包" >&2
+            exit 1
+          fi
       # 持有编辑器的宿主自己写主部件，只靠 mt-mtef 与 mt-omml 替换公式对象，mt-omml 的
       # tests/host_roundtrip.rs 走通这条路径。测试一旦链接 mt-docx 或 zip 就不再是这条路径。
       - name: 检查宿主往返测试的依赖树
