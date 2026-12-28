@@ -91,6 +91,7 @@ jobs:
       - name: 检查 mt-numbering 的片段模式
         run: |
           cargo check -p mt-numbering --no-default-features
+          cargo test -p mt-numbering --no-default-features --lib
           tree="$(cargo tree -p mt-numbering --no-default-features -e normal)"
           if printf '%s\n' "$tree" | grep -E '(mt-docx|mt-omml|mt-mtef|cfb|zip) v[0-9]'; then
             echo "片段模式不该依赖上面的包" >&2

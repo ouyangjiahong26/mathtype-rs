@@ -25,6 +25,7 @@ cargo tree -p mt-docx --no-default-features -e normal
 
 ```bash
 cargo check -p mt-numbering --no-default-features
+cargo test -p mt-numbering --no-default-features --lib
 cargo tree -p mt-numbering --no-default-features -e normal
 ```
 
