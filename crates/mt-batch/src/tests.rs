@@ -415,7 +415,7 @@ fn expected_picture_lowering(source: &str, options: &Options) -> i32 {
 /// MathType gives the equation, in half-points of 6350 EMU rounded to the nearest one.
 fn expected_lowering(source: &str, options: &Options) -> i32 {
     let math = mt_tex::parse(source).unwrap();
-    let frame = crate::compat::object_box(&math, options.size);
+    let frame = mt_layout::object_box(&math, options.size);
     let baseline_emu = (f64::from(frame.depth) / 32.0 * crate::EMU_PER_POINT).round() as u32;
     ((baseline_emu + 6350 / 2) / 6350) as i32
 }
@@ -634,7 +634,7 @@ fn an_objects_stream_declares_the_run_size() {
         // The picture is the frame MathType gives the equation at that size, up to the rounding
         // of the frame to whole points and of the picture to whole pixels.
         let width = first_picture_size(&docx).0;
-        let frame = crate::compat::object_box(&mt_tex::parse("x_0").unwrap(), size);
+        let frame = mt_layout::object_box(&mt_tex::parse("x_0").unwrap(), size);
         let pixels = (f64::from(frame.width) / 32.0 * options.dpi / 72.0).ceil() as i32;
         assert!(
             ((width as i32) - pixels).abs() <= 1,
@@ -1482,7 +1482,7 @@ fn ole_replace_writes_a_preview_with_a_matching_size() {
         let width = u32::from_be_bytes(picture[16..20].try_into().unwrap());
         let height = u32::from_be_bytes(picture[20..24].try_into().unwrap());
         let source = formulas()[position];
-        let frame = crate::compat::object_box(&mt_tex::parse(source).unwrap(), options.size);
+        let frame = mt_layout::object_box(&mt_tex::parse(source).unwrap(), options.size);
         // The frame is in whole points; the picture is that size at the run's resolution, give or
         // take the rounding to whole pixels.
         let pixels = |points: i32| (f64::from(points) / 32.0 * options.dpi / 72.0).round() as i32;
@@ -1617,7 +1617,7 @@ fn object_previews_fill_the_frame_mathtype_gives() {
         let outcome = run(&bytes, &options, &mut keep_going).unwrap();
         let docx = outcome.docx.unwrap();
         let (width, height, left, right) = first_picture_ink(&docx);
-        let frame = crate::compat::object_box(&mt_tex::parse(source).unwrap(), options.size);
+        let frame = mt_layout::object_box(&mt_tex::parse(source).unwrap(), options.size);
         let pixels = |points: i32| (f64::from(points) / 32.0 * options.dpi / 72.0).round() as i32;
         assert!(
             ((width as i32) - pixels(frame.width)).abs() <= 1,
@@ -1675,7 +1675,7 @@ fn a_preview_wider_than_its_frame_is_shrunk_to_fill_it() {
     let outcome = run(&bytes, &options, &mut keep_going).unwrap();
     let docx = outcome.docx.unwrap();
     let (width, height, left, right) = first_picture_ink(&docx);
-    let frame = crate::compat::object_box(&mt_tex::parse(source).unwrap(), options.size);
+    let frame = mt_layout::object_box(&mt_tex::parse(source).unwrap(), options.size);
     let pixels = |points: i32| (f64::from(points) / 32.0 * options.dpi / 72.0).ceil() as i32;
     assert!(
         ((width as i32) - pixels(frame.width)).abs() <= 1,
@@ -1717,7 +1717,7 @@ fn display_object_previews_fill_their_frame() {
     let outcome = run(&bytes, &options, &mut keep_going).unwrap();
     let docx = outcome.docx.unwrap();
     let (width, height, left, right) = first_picture_ink(&docx);
-    let frame = crate::compat::object_box(&mt_tex::parse("\\frac{a}{b}").unwrap(), options.size);
+    let frame = mt_layout::object_box(&mt_tex::parse("\\frac{a}{b}").unwrap(), options.size);
     let pixels = |points: i32| (f64::from(points) / 32.0 * options.dpi / 72.0).ceil() as i32;
     assert!(
         ((width as i32) - pixels(frame.width)).abs() <= 1,

@@ -2,28 +2,36 @@
 //!
 //! When Word opens an embedded MathType object and saves it back unchanged, MathType recomputes
 //! the object's frame from its own typesetting: the width, the height above the baseline and the
-//! depth below it, each rounded up to whole points. An object created by this crate must declare
-//! the same frame up front, or the update moves the formula on its line (issue #275).
+//! depth below it, each rounded up to whole points. A host that creates a new object must declare
+//! the same frame up front, or MathType's update moves the formula on its line (issue #275).
 //!
 //! This module reproduces that typesetting from the equation tree and the static glyph tables in
-//! [`super::compat_glyphs`], without MathType, system fonts or a graphics context. The rules were
-//! measured against MathType 7's own output for the default preferences (full size 12 pt,
+//! [`crate::object_box_glyphs`], without MathType, system fonts or a graphics context. The rules
+//! were measured against MathType 7's own output for the default preferences (full size 12 pt,
 //! factory spacing): the ink of every glyph and rule, the gaps between atoms by kind, the script
 //! anchors of each base glyph, and the frame rules of every template. The frame is the ink
-//! bounding box padded by 2 pt on each side and rounded up to whole points; `--size` scales the
+//! bounding box padded by 2 pt on each side and rounded up to whole points; `points` scales the
 //! type sizes and the measured constants proportionally, which keeps the common constructs exact
 //! at the default size and close to MathType elsewhere.
 
 use mt_core::faces::{extra_code, is_integral_sign, symbol_code};
 use mt_core::{AccentKind, Char, Class, Delim, Font, FracKind, Math, MatrixKind, Node, Size};
 
-use super::compat_glyphs::{Face, metric};
+use crate::object_box_glyphs::{Face, metric};
 
-/// The frame of an object: width, height above the baseline and depth below it, in 1/32 pt.
+/// The frame MathType 7 gives an equation: width, height above the baseline and depth below it.
+///
+/// All three values are in 1/32 pt and are multiples of 32, because the frame is rounded up to
+/// whole points. A host creating a MathType object writes `width` and `height` to
+/// `w:dxaOrig`/`w:dyaOrig` and the preview extents, and lowers the run by `depth`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ObjectBox {
+#[non_exhaustive]
+pub struct ObjectBox {
+    /// The object width, in 1/32 pt, rounded up to whole points.
     pub width: i32,
+    /// The height above the baseline, in 1/32 pt, rounded up to whole points.
     pub height: i32,
+    /// The depth below the baseline, in 1/32 pt, rounded up to whole points.
     pub depth: i32,
 }
 
@@ -301,7 +309,7 @@ fn face_of(ch: char, font: Font, cls: Class) -> (Face, bool, u32) {
 fn glyph(ctx: &Ctx, ch: char, font: Font, cls: Class, size: i32) -> Laid {
     let (face, italic, code) = face_of(ch, font, cls);
     let m = metric(face, italic, code).map_or_else(
-        || super::compat_glyphs::Metric {
+        || crate::object_box_glyphs::Metric {
             adv: 32,
             left: 0,
             right: 32,
@@ -1692,14 +1700,28 @@ fn apply_font(body: &Node, font: Font) -> Node {
 /// The frame MathType 7 gives `math` when it typesets the equation at a full size of `points`.
 ///
 /// The frame is the ink bounding box padded by 2 pt on every side, with the width, the ascent and
-/// the descent each rounded up to whole points; the height is the ascent plus the descent.
-pub(crate) fn object_box(math: &Math, points: f64) -> ObjectBox {
+/// the descent each rounded up to whole points; the height is the ascent plus the descent. The
+/// result is in 1/32 pt, the unit of [`ObjectBox`].
+///
+/// ```
+/// use mt_core::{Math, Node};
+/// use mt_layout::object_box;
+///
+/// let math = Math::new(Node::row([Node::variable('x')]));
+/// let frame = object_box(&math, 12.0);
+/// assert_eq!(frame.width % 32, 0);
+/// assert_eq!(frame.height % 32, 0);
+/// assert_eq!(frame.depth % 32, 0);
+/// ```
+pub fn object_box(math: &Math, points: f64) -> ObjectBox {
     let ctx = Ctx::new(points);
     let node = ctx.lay(&math.body, ctx.sizes.full);
+    let ascent = ceil32(node.a);
+    let descent = ceil32(node.d);
     ObjectBox {
         width: ceil32(128 + node.r - node.l),
-        height: node.a + node.d,
-        depth: node.d,
+        height: ascent + descent,
+        depth: descent,
     }
 }
 
@@ -1924,6 +1946,18 @@ mod tests {
             assert_eq!(frame.height % 32, 0, "{source}");
             assert_eq!(frame.depth % 32, 0, "{source}");
             assert!(frame.depth < frame.height, "{source}");
+        }
+    }
+
+    #[test]
+    fn every_frame_is_rounded_up_to_whole_points_at_other_sizes() {
+        for points in [8.0, 10.5, 13.5, 14.4, 18.0, 24.0] {
+            for (source, _) in MEASURED {
+                let frame = frame(source, points);
+                assert_eq!(frame.width % 32, 0, "{source} at {points} pt");
+                assert_eq!(frame.height % 32, 0, "{source} at {points} pt");
+                assert_eq!(frame.depth % 32, 0, "{source} at {points} pt");
+            }
         }
     }
 }

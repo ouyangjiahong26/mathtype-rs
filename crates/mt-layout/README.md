@@ -31,6 +31,19 @@ assert!(svg.contains("<text"));
 assert!(boxes.width() > 0.0);
 ```
 
+## Object box
+
+`object_box(&math, points)` returns the frame MathType 7 gives the equation when it typesets at a full size of `points`: width, height above the baseline and depth below it. The three values are in 1/32 pt and are multiples of 32. A host creating a new MathType object converts width and height to twips for `w:dxaOrig` and `w:dyaOrig`, and depth to negative half-points for the run's `w:position`. The preview canvas uses the same width and height. It depends only on `mt-core` and reads no font files.
+
+```rust
+use mt_core::{Math, Node};
+use mt_layout::{ObjectBox, object_box};
+
+let math = Math::new(Node::row([Node::variable('x')]));
+let frame: ObjectBox = object_box(&math, 12.0);
+assert_eq!(frame.width % 32, 0);
+```
+
 ## Scope
 
 The layout engine reads no font files. Callers supply the font metrics through `FaceMetrics`. `to_svg` writes text-based SVG and needs an installed math font to display it. Use `mt-render` when the output must carry glyph outlines.

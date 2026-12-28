@@ -32,12 +32,10 @@ use std::path::Path;
 
 use mt_core::{Loss, Math};
 use mt_docx::{Document, Equation, EquationKind, Replacement, RunStyle};
-use mt_layout::layout;
+use mt_layout::{ObjectBox, layout, object_box};
 use mt_render::RenderOptions;
 use mt_render::metrics::FaceMetrics;
 
-mod compat;
-mod compat_glyphs;
 mod format;
 
 pub use format::{
@@ -872,7 +870,7 @@ fn convert_item(
                         // MathType lowers every object it updates by the frame's depth, display
                         // equations included, so the run is lowered the same way whatever the
                         // paragraph holds.
-                        let frame = compat::object_box(&math, options.size);
+                        let frame = object_box(&math, options.size);
                         let preview = render_object_preview(&math, options, &preferences, frame)?;
                         let (width, height) = (preview.width, preview.height);
                         (
@@ -1008,7 +1006,7 @@ fn render_object_preview(
     math: &Math,
     options: &Options,
     preferences: &mt_mtef::Preferences,
-    frame: compat::ObjectBox,
+    frame: ObjectBox,
 ) -> Result<Preview, String> {
     let metrics = FaceMetrics::load();
     // The stream written beside this picture declares these sizes, so the cached preview and
@@ -1070,11 +1068,7 @@ fn render_object_preview(
 
 /// The picture a new MathType object carries: the PNG on a canvas the size of the frame, with the
 /// extent and the baseline MathType's own typesetting gives the equation.
-fn object_image_data(
-    preview: Preview,
-    item: &PlanItem,
-    frame: compat::ObjectBox,
-) -> mt_docx::ImageData {
+fn object_image_data(preview: Preview, item: &PlanItem, frame: ObjectBox) -> mt_docx::ImageData {
     let Preview {
         bytes,
         baseline_emu,

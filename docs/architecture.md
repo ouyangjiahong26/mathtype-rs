@@ -120,6 +120,8 @@ sequenceDiagram
 3. 编辑之后 `mt_omml::parse` 把片段读回公式树，`mt_mtef::write` 与 `write_into_ole` 把它落回对象部件。
 4. 主部件由宿主自己改，预览图片的关系与对象的形状、尺寸沿用原来的。
 
+新建 MathType 公式对象时，宿主先用 `mt_layout::object_box` 按 MathType 7 的排版规则取得对象框，框的宽、基线以上高度与基线以下深度以 1/32 磅计，宽与高换算成 twips 写入 `w:dxaOrig` 与 `w:dyaOrig`，深度换算成半磅并取负写入所在 run 的 `w:position`，预览画布使用同一宽高，再用 `mt_mtef::write` 与 `mt_mtef::create_ole` 生成对象部件。`mt-layout` 只依赖 `mt-core`，这条路径不引入 `mt-render`、`mt-docx`、`zip` 或 `cfb`。
+
 `mt-docx` 关闭 `editor` 后只剩只读索引，宿主可以拿它读位置，它不写任何部件。规则、被否的做法与代价见 [ADR 0021](adr/0021-single-writer-of-the-main-part.md)，`mt-omml` 的 `tests/host_roundtrip.rs` 是这条路径的可运行参照。
 
 ## 应用
@@ -163,7 +165,7 @@ WPS 打开并保存文档后会把对象再包一层：外层复合文件只剩 
 | `mt-style-preset` | 样式预设的文本格式、内置预设，与 `LayoutStyle`、MTEF 偏好的互转 |
 | `mt-batch` | 文档级批量转换：枚举全篇公式、预览统计、逐项转换（清单、导出、替换三种模式）、失败逐项记录、中止回调 |
 | `mt-numbering` | 公式编号与交叉引用：SEQ、MACROBUTTON、REF 域生成，编号段落组装，章与节复位域，编号设置持久化。关闭默认特性时只剩片段 API，不编译 `mt-docx` 与 `zip` |
-| `mt-layout` | 公式树排成带位置的盒子树。字形度量抽象，间距表与字体槽可由预设注入 |
+| `mt-layout` | 公式树排成带位置的盒子树。字形度量抽象，间距表与字体槽可由预设注入。另按 MathType 7 规则计算新建嵌入对象的对象框 |
 | `mt-render` | 盒子树输出到屏幕、PNG、SVG、EPS、EMF |
 | `mt-edit` | 编辑模型：光标导航、模板插入、撤销、面板内容 |
 | `apps/mathtype` | 桌面编辑器，同一份二进制还提供转换命令行与回环 HTTP 转换接口 |
