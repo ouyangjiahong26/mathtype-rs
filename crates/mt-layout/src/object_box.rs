@@ -1951,7 +1951,7 @@ mod tests {
 
     #[test]
     fn every_frame_is_rounded_up_to_whole_points_at_other_sizes() {
-        for points in [8.0, 10.5, 14.4, 24.0] {
+        for points in [8.0, 10.5, 13.5, 14.4, 18.0, 24.0] {
             for (source, _) in MEASURED {
                 let frame = frame(source, points);
                 assert_eq!(frame.width % 32, 0, "{source} at {points} pt");
