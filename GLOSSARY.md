@@ -57,6 +57,7 @@
 | 单位 (units) | 公式各层记长度用的单位并不统一。公式树的字号与微调用 1/32 磅的整数，布局结果以磅计，间距表以满尺寸的百分比计。MTEF 的尺寸字段带单位半字节（英寸、厘米、磅、派卡、百分比），界面标尺可选磅、英寸、厘米、派卡，样张版式可写厘米、磅、twips。跨层换算在各自的边界上做，不在公式树里混存 | `mt_core::Size`、`mt_core::Nudge`、`mt_layout::Box`、`mt_layout::Spacing`、`mt_mtef::Unit`、`mt_docx_layout::preset::Unit`、`apps/mathtype/src/main.rs` 的 `RulerUnit` |
 | 转换器 (translator) | 公式树与某外部格式之间的双向映射 | `mt-tex` / `mt-mathml` / `mt-omml` / `mt-mtef` |
 | 嵌入对象 (embedded object) | Word/WPS/LibreOffice 文档中以对象形式存的公式，带可重新编辑的数据流。Linux 宿主上落成 MathType 对象（`Equation.DSMT4`，数据为 OLE 复合文件），双击由加载项接管 | `mt-mtef` |
+| 对象框 (object box) | Word 文档里 MathType 嵌入对象的外框：宽、基线以上高度与基线以下深度，单位为 1/32 磅。取公式墨迹外框四周各留 2 磅再向上取整到整磅，新建对象按 MathType 7 的排版规则算出这个框，写入对象尺寸、基线下移与预览画布，使 Word 里用 MathType 更新保存后公式不跳动 | `mt_layout::ObjectBox`、`mt_layout::object_box` |
 | 加载项 (add-in) | 宿主应用里提供公式命令的扩展 | `apps/`（Word、WPS、LibreOffice）|
 | 转换桥 (bridge) | 宿主与核心之间的回环 HTTP 接口，供不能启动进程的加载项调用，与命令行共用同一套转换实现 | `apps/mathtype/src/serve/mod.rs` |
 | 调用方令牌 (caller token) | 转换桥启动时生成的 32 字节随机数，以十六进制写进发现文件。除 `OPTIONS` 预检外，每个请求都要带 `Authorization: Bearer <令牌>`，缺失或错误时在读请求体之前返回 401 | `apps/mathtype/src/serve/auth.rs` |

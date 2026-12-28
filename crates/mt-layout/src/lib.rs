@@ -24,6 +24,9 @@
 //! template argument slots are laid out one nesting level deeper, and the pieces that have to grow
 //! (delimiters, radicals, accents) are fitted to the material they cover. All the numbers the
 //! engine uses live in [`constants`].
+//!
+//! The crate also computes the object box MathType 7 gives an equation it typesets itself
+//! ([`object_box`]), for hosts that create new MathType objects without spawning MathType.
 
 #![forbid(unsafe_code)]
 
@@ -32,6 +35,8 @@ pub mod constants;
 mod fences;
 mod layout;
 mod metrics;
+mod object_box;
+mod object_box_glyphs;
 mod spacing;
 mod style;
 mod svg;
@@ -40,6 +45,7 @@ mod variants;
 pub use boxed::Box;
 pub use layout::{RowAnchor, layout, layout_with_anchors};
 pub use metrics::{ApproxMetrics, FontMetrics, GlyphVariant, PieceFace};
+pub use object_box::{ObjectBox, object_box};
 pub use spacing::Spacing;
 pub use style::{LayoutStyle, StyleFonts};
 pub use svg::{to_svg, view_box};

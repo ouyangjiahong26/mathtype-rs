@@ -27,6 +27,19 @@ assert!(svg.contains("<text"));
 assert!(boxes.width() > 0.0);
 ```
 
+## 对象框
+
+`object_box(&math, points)` 返回 MathType 7 在 `points` 全尺寸下排版公式得到的对象框：宽度、基线以上高度与基线以下深度。三个值以 1/32 磅计，都是 32 的倍数。宿主新建 MathType 对象时用这个框设置 `w:dxaOrig`、`w:dyaOrig`、run 的基线下移与预览画布，只依赖 `mt-core`，不读字体文件。
+
+```rust
+use mt_core::{Math, Node};
+use mt_layout::{ObjectBox, object_box};
+
+let math = Math::new(Node::row([Node::variable('x')]));
+let frame: ObjectBox = object_box(&math, 12.0);
+assert_eq!(frame.width % 32, 0);
+```
+
 ## 范围
 
 布局不读字体文件，字体的度量由调用方提供的 `FaceMetrics` 给出。`to_svg` 输出文本形式的 SVG，显示时依赖系统里安装的数学字体。需要带字形轮廓的图片时用 `mt-render`。
