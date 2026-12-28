@@ -1716,10 +1716,12 @@ fn apply_font(body: &Node, font: Font) -> Node {
 pub fn object_box(math: &Math, points: f64) -> ObjectBox {
     let ctx = Ctx::new(points);
     let node = ctx.lay(&math.body, ctx.sizes.full);
+    let ascent = ceil32(node.a);
+    let descent = ceil32(node.d);
     ObjectBox {
         width: ceil32(128 + node.r - node.l),
-        height: node.a + node.d,
-        depth: node.d,
+        height: ascent + descent,
+        depth: descent,
     }
 }
 
@@ -1944,6 +1946,18 @@ mod tests {
             assert_eq!(frame.height % 32, 0, "{source}");
             assert_eq!(frame.depth % 32, 0, "{source}");
             assert!(frame.depth < frame.height, "{source}");
+        }
+    }
+
+    #[test]
+    fn every_frame_is_rounded_up_to_whole_points_at_other_sizes() {
+        for points in [8.0, 10.5, 14.4, 24.0] {
+            for (source, _) in MEASURED {
+                let frame = frame(source, points);
+                assert_eq!(frame.width % 32, 0, "{source} at {points} pt");
+                assert_eq!(frame.height % 32, 0, "{source} at {points} pt");
+                assert_eq!(frame.depth % 32, 0, "{source} at {points} pt");
+            }
         }
     }
 }
