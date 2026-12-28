@@ -124,10 +124,15 @@ fn find_windres() -> Option<PathBuf> {
         Ok("x86") => "i686-w64-mingw32",
         _ => "x86_64-w64-mingw32",
     };
-    let names = [format!("{prefix}-windres.exe"), String::from("windres.exe")];
+    let suffix = env::consts::EXE_SUFFIX;
+    let names = [
+        format!("{prefix}-windres{suffix}"),
+        format!("windres{suffix}"),
+    ];
     let path = env::var_os("PATH")?;
-    for dir in env::split_paths(&path) {
-        for name in &names {
+    let dirs: Vec<PathBuf> = env::split_paths(&path).collect();
+    for name in &names {
+        for dir in &dirs {
             let candidate = dir.join(name);
             if candidate.is_file() {
                 return Some(candidate);
