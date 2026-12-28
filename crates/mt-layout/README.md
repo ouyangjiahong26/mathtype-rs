@@ -33,7 +33,7 @@ assert!(boxes.width() > 0.0);
 
 ## Object box
 
-`object_box(&math, points)` returns the frame MathType 7 gives the equation when it typesets at a full size of `points`: width, height above the baseline and depth below it. The three values are in 1/32 pt and are multiples of 32. A host creating a new MathType object converts width and height to twips for `w:dxaOrig` and `w:dyaOrig`, and depth to half-points for the run's `w:position`; the preview canvas uses the same width and height. It depends only on `mt-core` and reads no font files.
+`object_box(&math, points)` returns the frame MathType 7 gives the equation when it typesets at a full size of `points`: width, height above the baseline and depth below it. The three values are in 1/32 pt and are multiples of 32. A host creating a new MathType object converts width and height to twips for `w:dxaOrig` and `w:dyaOrig`, and depth to negative half-points for the run's `w:position`. The preview canvas uses the same width and height. It depends only on `mt-core` and reads no font files.
 
 ```rust
 use mt_core::{Math, Node};

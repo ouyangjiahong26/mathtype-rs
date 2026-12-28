@@ -29,7 +29,7 @@ assert!(boxes.width() > 0.0);
 
 ## 对象框
 
-`object_box(&math, points)` 返回 MathType 7 在 `points` 全尺寸下排版公式得到的对象框：宽度、基线以上高度与基线以下深度。三个值以 1/32 磅计，都是 32 的倍数。宿主新建 MathType 对象时把宽与高换算成 twips 写入 `w:dxaOrig` 与 `w:dyaOrig`，把深度换算成半磅写入所在 run 的 `w:position`，预览画布使用同一宽高。它只依赖 `mt-core`，不读字体文件。
+`object_box(&math, points)` 返回 MathType 7 在 `points` 全尺寸下排版公式得到的对象框：宽度、基线以上高度与基线以下深度。三个值以 1/32 磅计，都是 32 的倍数。宿主新建 MathType 对象时把宽与高换算成 twips 写入 `w:dxaOrig` 与 `w:dyaOrig`，把深度换算成半磅并取负写入所在 run 的 `w:position`，预览画布使用同一宽高。它只依赖 `mt-core`，不读字体文件。
 
 ```rust
 use mt_core::{Math, Node};
