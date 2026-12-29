@@ -593,11 +593,28 @@ def resolved_page(source, href):
     return rel(target)
 
 
+def image_targets(name):
+    targets = set()
+    for tag, attr, value, _ in documents[name].refs:
+        if tag not in ("img", "source") or attr not in ("src", "srcset"):
+            continue
+        target = resolved_page(name, value)
+        targets.add(target if target is not None else value)
+    return targets
+
+
 for zh_name, en_name, _, _ in PAIRS:
     if ids_by_file.get(zh_name) != ids_by_file.get(en_name):
         missing = sorted(ids_by_file.get(zh_name, set()) - ids_by_file.get(en_name, set()))
         extra = sorted(ids_by_file.get(en_name, set()) - ids_by_file.get(zh_name, set()))
         fail(f"{en_name}: id set differs from {zh_name}: missing {missing}, extra {extra}")
+    zh_images = image_targets(zh_name)
+    en_images = image_targets(en_name)
+    if zh_images != en_images:
+        fail(
+            f"{en_name}: image references differ from {zh_name}: "
+            f"missing {sorted(zh_images - en_images)}, extra {sorted(en_images - zh_images)}"
+        )
     for name in (zh_name, en_name):
         doc = documents[name]
         seen = {"zh-CN": [], "en": []}
@@ -695,7 +712,7 @@ home_links = [
 tutorial_links = [
     value
     for tag, attr, value, _ in not_found.refs
-    if tag == "a" and value.endswith("/tutorial/latex-to-docx/")
+    if tag == "a" and value.endswith("/mathtype-rs/tutorial/latex-to-docx/")
 ]
 readme_links = [
     value
