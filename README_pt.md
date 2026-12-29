@@ -19,9 +19,9 @@ O mathtype-rs é uma ferramenta de leitura e escrita de fórmulas do MathType. E
 
 ## Casos de uso
 
-### Editar fórmulas MathType já existentes no WPS ou no Linux
+### Editar fórmulas MathType já existentes no WPS no Windows, no WPS no Linux e em outros editores de documentos do Linux
 
-Em um documento aberto no WPS ou no Linux, o duplo clique numa fórmula MathType não tem resposta e nenhum símbolo pode ser alterado. Com o mathtype-rs instalado, clique em “Edit Equation” na barra de ferramentas, o editor de desktop abre a fórmula selecionada e, depois de editar, pressione Ctrl+S para gravá-la de volta na posição original. No Word e no WPS no Windows, e no LibreOffice nos três sistemas, o duplo clique na fórmula também abre o editor diretamente, e o Word exige a instalação em modo completo. O WPS para Linux não tem mecanismo de ativação de objetos, e a única entrada é o botão da barra de ferramentas.
+Em um documento aberto no WPS no Windows, no WPS no Linux ou em outro editor de documentos do Linux, se nem o MathType nem o mathtype-rs estiverem instalados, o duplo clique numa fórmula MathType não tem resposta e nenhum símbolo pode ser alterado. Depois de instalar o suplemento mathtype-rs no WPS no Windows ou no Linux, clique em “Edit Equation” na barra de ferramentas, o editor de desktop abre a fórmula selecionada e, depois de editar, pressione Ctrl+S para gravá-la de volta na posição original. O Word e o WPS no Windows também abrem o editor diretamente com um duplo clique na fórmula, e o Word exige a instalação em modo completo. O WPS para Linux não tem mecanismo de ativação de objetos, e a única entrada é o botão da barra de ferramentas. A extensão do LibreOffice nos três sistemas oferece botões na barra de ferramentas e entradas de menu, e também permite abrir o editor com um duplo clique na fórmula.
 
 O que é gravado de volta é o formato nativo do MathType, com o objeto escrito como `Equation.DSMT4`, e a imagem de pré-visualização, o tamanho e a posição vertical são preservados como estavam. A numeração é gravada como campos do MathType, e as referências como campos REF que apontam para o indicador da numeração. Usuários do MathType que receberem o documento continuam podendo editar com um duplo clique.
 
