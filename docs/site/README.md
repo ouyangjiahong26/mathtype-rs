@@ -1,16 +1,17 @@
 # 项目主页
 
-`docs/site/` 是 GitHub Pages 的源文件。根地址发布项目主页，教程发布到 `tutorial/latex-to-docx/`。站点不使用前端框架、打包器、npm 依赖或运行时第三方请求。
+`docs/site/` 是 GitHub Pages 的源文件。根地址发布中文项目主页，教程发布到 `tutorial/latex-to-docx/`；英文版主页与教程分别发布到 `en/` 与 `en/tutorial/latex-to-docx/`。站点不使用前端框架、打包器、npm 依赖或运行时第三方请求。
 
 ## 文件
 
 | 文件 | 作用 |
 | --- | --- |
-| `index.html` | 项目主页 |
+| `index.html` | 项目主页中文版 |
+| `en/index.html` | 项目主页英文版，组装到 `/en/` |
 | `404.html` | 404 页，内联样式与脚本，脚本从 `location.pathname` 推算项目站点根 |
 | `assets/site.css` | 站点样式，颜色只取 `docs/brand/tokens.css` 的角色变量 |
 | `assets/site.js` | 截图大图对话框、命令复制与小幅增强，关闭脚本后内容仍完整 |
-| `sitemap.xml` | 主页与教程两个绝对 URL |
+| `sitemap.xml` | 主页与教程的中英文四个绝对 URL |
 | `assets/images/` | 提交到仓库的派生图片，组装时原样复制 |
 | `install-mathtype-rs.ps1.txt` | 一行命令安装脚本，组装时从 `installer/windows/install-mathtype-rs.ps1` 复制并改名。GitHub Pages 对未知扩展名返回二进制类型，`irm` 只把纯文本解码成字符串，所以文件名带 `.txt`。脚本只含 ASCII，Windows PowerShell 5.1 按文件读取、`irm` 按文本读取，两条路径才得到同样内容 |
 
@@ -51,7 +52,7 @@ bash ci/pages/build.sh
 bash ci/pages/check.sh
 ```
 
-`build.sh` 只复制仓库里的文件，组装到 `public/`，不需要 Pillow、rsvg-convert 或其他图像工具。`check.sh` 用 python3 标准库检查必需产物、站内链接与锚点、根绝对路径、禁止文件与过期文案、canonical 与 Open Graph、sitemap、教程子路径、`@font-face` 与 CDN 地址。
+`build.sh` 只复制仓库里的文件，组装到 `public/`，不需要 Pillow、rsvg-convert 或其他图像工具。`check.sh` 用 python3 标准库检查必需产物、站内链接与锚点、根绝对路径、禁止文件与过期文案、canonical 与 Open Graph、`hreflang` 互指、语言切换入口、中英文对应页面的节 id 对齐、语言相关的 `lang` 与 `og:locale`、sitemap 四条 URL、教程子路径、`@font-face` 与 CDN 地址。
 
 本地按项目站点子路径预览：
 
@@ -62,7 +63,7 @@ cp -R public /tmp/pages-preview/mathtype-rs
 python3 -m http.server --directory /tmp/pages-preview 8000
 ```
 
-然后打开 <http://localhost:8000/mathtype-rs/> 与 <http://localhost:8000/mathtype-rs/tutorial/latex-to-docx/>。
+然后打开 <http://localhost:8000/mathtype-rs/>、<http://localhost:8000/mathtype-rs/en/>、<http://localhost:8000/mathtype-rs/tutorial/latex-to-docx/> 与 <http://localhost:8000/mathtype-rs/en/tutorial/latex-to-docx/>。
 
 ## AVIF 与 WebP
 

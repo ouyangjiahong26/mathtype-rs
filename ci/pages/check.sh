@@ -41,6 +41,8 @@ required = [
     "404.html",
     "sitemap.xml",
     "tutorial/latex-to-docx/index.html",
+    "en/index.html",
+    "en/tutorial/latex-to-docx/index.html",
     "assets/site.css",
     "assets/site.js",
     "install-mathtype-rs.ps1.txt",
@@ -256,6 +258,7 @@ class Document(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.name = name
         self.refs = []
+        self.anchors = []
         self.images = []
         self.ids = set()
         self.metas = {}
@@ -306,6 +309,7 @@ class Document(HTMLParser):
         if tag == "link":
             self.links.append(data)
         if tag == "a":
+            self.anchors.append(data)
             classes = (data.get("class") or "").split()
             if "skip-link" in classes and (data.get("href") or "").startswith("#"):
                 self.skip = True
@@ -351,6 +355,41 @@ for path in sorted(public.rglob("*.html")):
 
 ids_by_file = {name: doc.ids for name, doc in documents.items()}
 
+SITE = "https://ouyangjiahong26.github.io/mathtype-rs"
+
+LANG_BY_PAGE = {
+    "index.html": "zh-CN",
+    "en/index.html": "en",
+    "404.html": "zh-CN",
+    "tutorial/latex-to-docx/index.html": "zh-CN",
+    "en/tutorial/latex-to-docx/index.html": "en",
+}
+OG_LOCALE = {"zh-CN": "zh_CN", "en": "en_US"}
+CANONICAL = {
+    "index.html": f"{SITE}/",
+    "en/index.html": f"{SITE}/en/",
+    "tutorial/latex-to-docx/index.html": f"{SITE}/tutorial/latex-to-docx/",
+    "en/tutorial/latex-to-docx/index.html": f"{SITE}/en/tutorial/latex-to-docx/",
+    "404.html": f"{SITE}/404.html",
+}
+PAIRS = [
+    ("index.html", "en/index.html", f"{SITE}/", f"{SITE}/en/"),
+    (
+        "tutorial/latex-to-docx/index.html",
+        "en/tutorial/latex-to-docx/index.html",
+        f"{SITE}/tutorial/latex-to-docx/",
+        f"{SITE}/en/tutorial/latex-to-docx/",
+    ),
+]
+HOME_SECTIONS = ["roundtrip", "hosts", "compare", "evidence", "latex-to-docx", "install", "install-windows", "more"]
+TUTORIAL_SECTIONS = ["command", "stages", "not-ours", "artifact", "open", "fonts", "limits", "verify"]
+REQUIRED_IDS = {
+    "index.html": HOME_SECTIONS,
+    "en/index.html": HOME_SECTIONS,
+    "tutorial/latex-to-docx/index.html": TUTORIAL_SECTIONS,
+    "en/tutorial/latex-to-docx/index.html": TUTORIAL_SECTIONS,
+}
+
 
 def resolve_reference(source, value):
     value = value.strip()
@@ -381,8 +420,13 @@ def resolve_reference(source, value):
 
 
 for name, doc in documents.items():
-    if doc.lang != "zh-CN":
-        fail(f"{name}: html lang must be zh-CN")
+    expected_lang = LANG_BY_PAGE.get(name)
+    if expected_lang is None:
+        fail(f"{name}: unexpected HTML page")
+    elif doc.lang != expected_lang:
+        fail(f"{name}: html lang must be {expected_lang}")
+    if expected_lang and doc.metas.get("og:locale") != OG_LOCALE[expected_lang]:
+        fail(f"{name}: og:locale must be {OG_LOCALE[expected_lang]}")
     if not doc.title:
         fail(f"{name}: missing title")
     if doc.h1 != 1:
@@ -392,6 +436,20 @@ for name, doc in documents.items():
             fail(f"{name}: missing {landmark} landmark")
     if not doc.skip:
         fail(f"{name}: missing skip link to body content")
+    for required_id in REQUIRED_IDS.get(name, []):
+        if required_id not in doc.ids:
+            fail(f"{name}: missing section id {required_id}")
+    for zh_name, en_name, zh_url, en_url in PAIRS:
+        if name not in (zh_name, en_name):
+            continue
+        alternates = {}
+        for link in doc.links:
+            rel_value = (link.get("rel") or "").lower().split()
+            if "alternate" in rel_value and link.get("hreflang"):
+                alternates[link["hreflang"]] = link.get("href", "")
+        expected_alternates = {"zh-CN": zh_url, "en": en_url, "x-default": zh_url}
+        if alternates != expected_alternates:
+            fail(f"{name}: hreflang alternates must be {expected_alternates}, found {alternates}")
     for image in doc.images:
         if "alt" not in image:
             fail(f"{name}: img without alt: {image.get('src', '')}")
@@ -490,8 +548,8 @@ for forbidden in ("box-shadow", "linear-gradient", "radial-gradient"):
 if re.search(r"@import", css, flags=re.IGNORECASE):
     fail("assets/site.css: @import is not allowed")
 
-# No raw hex in the home page, 404 page or site stylesheet.
-for name in ("index.html", "404.html", "assets/site.css", "assets/site.js"):
+# No raw hex in the home pages, 404 page or site stylesheet.
+for name in ("index.html", "en/index.html", "404.html", "assets/site.css", "assets/site.js"):
     text = texts.get(name, "")
     for match in re.finditer(r"#[0-9a-fA-F]{3,8}\b", text):
         fail(f"{name}: raw hex colour {match.group(0)}")
@@ -513,74 +571,113 @@ for name, doc in documents.items():
     ):
         if not doc.metas.get(key):
             fail(f"{name}: missing meta {key}")
-    if not any((link.get("rel") or "").lower() == "canonical" for link in doc.links):
+    canonical = ""
+    for link in doc.links:
+        if (link.get("rel") or "").lower() == "canonical":
+            canonical = link.get("href", "")
+    if not canonical:
         fail(f"{name}: missing canonical link")
+    elif canonical != CANONICAL.get(name):
+        fail(f"{name}: wrong canonical {canonical!r}")
+    if doc.metas.get("og:url") != canonical:
+        fail(f"{name}: og:url must match canonical")
+
+# Language switch links and bilingual section parity.
+def resolved_page(source, href):
+    resolved = resolve_reference(source, href)
+    if not resolved or resolved[0] != "local":
+        return None
+    target = resolved[1]
+    if not target.exists():
+        return None
+    return rel(target)
+
+
+for zh_name, en_name, _, _ in PAIRS:
+    if ids_by_file.get(zh_name) != ids_by_file.get(en_name):
+        missing = sorted(ids_by_file.get(zh_name, set()) - ids_by_file.get(en_name, set()))
+        extra = sorted(ids_by_file.get(en_name, set()) - ids_by_file.get(zh_name, set()))
+        fail(f"{en_name}: id set differs from {zh_name}: missing {missing}, extra {extra}")
+    for name in (zh_name, en_name):
+        doc = documents[name]
+        seen = {"zh-CN": [], "en": []}
+        for attrs in doc.anchors:
+            lang_code = attrs.get("hreflang")
+            if lang_code in seen:
+                seen[lang_code].append((resolved_page(name, attrs.get("href", "")), attrs.get("aria-current")))
+        expected_targets = {"zh-CN": zh_name, "en": en_name}
+        for lang_code, target_name in expected_targets.items():
+            if not seen[lang_code]:
+                fail(f"{name}: missing language switch link for {lang_code}")
+                continue
+            for target, current in seen[lang_code]:
+                if target != target_name:
+                    fail(f"{name}: language switch link {lang_code} must point to {target_name}, found {target}")
+                if lang_code == doc.lang and current != "true":
+                    fail(f"{name}: current language switch link must set aria-current=true")
+                if lang_code != doc.lang and current == "true":
+                    fail(f"{name}: non-current language switch link must not set aria-current")
 
 # Home page metadata and content.
-index = documents["index.html"]
-index_meta = index.metas
-
-canonical = ""
-for link in index.links:
-    if (link.get("rel") or "").lower() == "canonical":
-        canonical = link.get("href", "")
-if canonical != "https://ouyangjiahong26.github.io/mathtype-rs/":
-    fail(f"index.html: wrong canonical {canonical!r}")
-if index_meta.get("og:image") != "https://ouyangjiahong26.github.io/mathtype-rs/assets/brand/social-preview.png":
-    fail("index.html: og:image must be the absolute social preview URL")
-if index_meta.get("og:url") != "https://ouyangjiahong26.github.io/mathtype-rs/":
-    fail("index.html: wrong og:url")
-
-download_links = [
-    value
-    for tag, attr, value, _ in index.refs
-    if tag == "a" and "releases/latest" in value
-]
-if len(download_links) < 2:
-    fail("index.html: expected Windows and Linux download links to releases/latest")
-if "releases/tag/" in index.raw or "releases/download/" in index.raw:
-    fail("index.html: download links must not pin a tag or asset URL")
-
-for needle in [
-    'srcset=',
-    'sizes=',
-    'loading=',
-    'decoding=',
-    'fetchpriority=',
-    "<details",
-    "<summary",
-    "<dialog",
-    "<math",
-    'rel="stylesheet"',
-]:
-    if needle not in index.raw:
-        fail(f"index.html: missing required markup {needle}")
-
-for script in index.jsonld:
-    try:
-        data = json.loads(script)
-    except json.JSONDecodeError as error:
-        fail(f"index.html: invalid JSON-LD: {error}")
-        continue
-    if data.get("@type") != "SoftwareApplication":
-        fail("index.html: JSON-LD must use SoftwareApplication")
-    if str(data.get("offers", {}).get("price")) != "0":
-        fail("index.html: JSON-LD price must be 0")
-    if "releases/latest" not in data.get("downloadUrl", ""):
-        fail("index.html: JSON-LD downloadUrl must point to releases/latest")
-    for field in (
-        "name",
-        "description",
-        "applicationCategory",
-        "operatingSystem",
-        "codeRepository",
-        "license",
-    ):
-        if not data.get(field):
-            fail(f"index.html: JSON-LD is missing {field}")
+for home_name in ("index.html", "en/index.html"):
+    home = documents[home_name]
+    if home.metas.get("og:image") != f"{SITE}/assets/brand/social-preview.png":
+        fail(f"{home_name}: og:image must be the absolute social preview URL")
+    download_links = [
+        value
+        for tag, attr, value, _ in home.refs
+        if tag == "a" and "releases/latest" in value
+    ]
+    if len(download_links) < 2:
+        fail(f"{home_name}: expected Windows and Linux download links to releases/latest")
+    if "releases/tag/" in home.raw or "releases/download/" in home.raw:
+        fail(f"{home_name}: download links must not pin a tag or asset URL")
+    for needle in [
+        'srcset=',
+        'sizes=',
+        'loading=',
+        'decoding=',
+        'fetchpriority=',
+        "<details",
+        "<summary",
+        "<dialog",
+        "<math",
+        'rel="stylesheet"',
+    ]:
+        if needle not in home.raw:
+            fail(f"{home_name}: missing required markup {needle}")
+    for script in home.jsonld:
+        try:
+            data = json.loads(script)
+        except json.JSONDecodeError as error:
+            fail(f"{home_name}: invalid JSON-LD: {error}")
+            continue
+        if data.get("@type") != "SoftwareApplication":
+            fail(f"{home_name}: JSON-LD must use SoftwareApplication")
+        if str(data.get("offers", {}).get("price")) != "0":
+            fail(f"{home_name}: JSON-LD price must be 0")
+        if "releases/latest" not in data.get("downloadUrl", ""):
+            fail(f"{home_name}: JSON-LD downloadUrl must point to releases/latest")
+        if data.get("inLanguage") != home.lang:
+            fail(f"{home_name}: JSON-LD inLanguage must be {home.lang}")
+        for field in (
+            "name",
+            "description",
+            "applicationCategory",
+            "operatingSystem",
+            "codeRepository",
+            "license",
+        ):
+            if not data.get(field):
+                fail(f"{home_name}: JSON-LD is missing {field}")
 
 if "--font-math" not in css:
     fail("assets/site.css: math examples must use --font-math")
+
+site_js = (public / "assets/site.js").read_text(encoding="utf-8")
+for needle in ("document.documentElement.lang", "已复制", "Copied"):
+    if needle not in site_js:
+        fail(f"assets/site.js: missing bilingual copy support {needle}")
 
 # 404 page metadata.
 not_found = documents["404.html"]
@@ -609,32 +706,37 @@ if not home_links:
     fail("404.html: missing link to the project home")
 if not tutorial_links:
     fail("404.html: missing link to the tutorial subpath")
+en_home_links = [
+    value
+    for tag, attr, value, _ in not_found.refs
+    if tag == "a" and value.endswith("/mathtype-rs/en/")
+]
+en_tutorial_links = [
+    value
+    for tag, attr, value, _ in not_found.refs
+    if tag == "a" and value.endswith("/mathtype-rs/en/tutorial/latex-to-docx/")
+]
+if not en_home_links:
+    fail("404.html: missing link to the English home page")
+if not en_tutorial_links:
+    fail("404.html: missing link to the English tutorial")
+if 'lang="en"' not in not_found.raw:
+    fail("404.html: missing English text")
 if not readme_links:
     fail("404.html: missing link to README")
 if "location.pathname" not in not_found.raw:
     fail("404.html: missing script that derives the site root from location.pathname")
 
-# Tutorial metadata and structure.
-tutorial = documents["tutorial/latex-to-docx/index.html"]
-tutorial_canonical = ""
-for link in tutorial.links:
-    if (link.get("rel") or "").lower() == "canonical":
-        tutorial_canonical = link.get("href", "")
-if tutorial_canonical != "https://ouyangjiahong26.github.io/mathtype-rs/tutorial/latex-to-docx/":
-    fail(f"tutorial: wrong canonical {tutorial_canonical!r}")
-if not tutorial.metas.get("description"):
-    fail("tutorial: missing description")
-for key in ("og:title", "og:description", "og:image", "og:url"):
-    if not tutorial.metas.get(key):
-        fail(f"tutorial: missing {key}")
-if "四个阶段" not in tutorial.raw:
-    fail("tutorial: missing four-stage structure")
-if 'id="stages"' not in tutorial.raw:
-    fail("tutorial: missing stages section")
-if "--csl /path/to/gb-t-7714-2015-numeric.csl" not in tutorial.raw:
-    fail("tutorial: --csl example must use a reader-provided path")
+# Tutorial structure.
+for tutorial_name in (
+    "tutorial/latex-to-docx/index.html",
+    "en/tutorial/latex-to-docx/index.html",
+):
+    tutorial = documents[tutorial_name]
+    if "--csl /path/to/gb-t-7714-2015-numeric.csl" not in tutorial.raw:
+        fail(f"{tutorial_name}: --csl example must use a reader-provided path")
 
-# Sitemap must contain exactly the two absolute URLs.
+# Sitemap must contain exactly the four absolute URLs.
 sitemap_path = public / "sitemap.xml"
 try:
     tree = ET.parse(sitemap_path)
@@ -645,12 +747,14 @@ else:
     locations = [node.text.strip() for node in tree.getroot().iter(namespace + "loc") if node.text]
     expected = [
         "https://ouyangjiahong26.github.io/mathtype-rs/",
+        "https://ouyangjiahong26.github.io/mathtype-rs/en/",
         "https://ouyangjiahong26.github.io/mathtype-rs/tutorial/latex-to-docx/",
+        "https://ouyangjiahong26.github.io/mathtype-rs/en/tutorial/latex-to-docx/",
     ]
     if locations != expected:
         fail(f"sitemap.xml: expected exactly {expected}, found {locations}")
-if sitemap_path.read_text(encoding="utf-8").count("<loc>") != 2:
-    fail("sitemap.xml: expected exactly two <loc> entries")
+if sitemap_path.read_text(encoding="utf-8").count("<loc>") != 4:
+    fail("sitemap.xml: expected exactly four <loc> entries")
 
 if errors:
     print("check.sh: site check failed", file=sys.stderr)

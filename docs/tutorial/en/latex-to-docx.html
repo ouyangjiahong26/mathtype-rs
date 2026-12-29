@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From LaTeX to docx: the mathtype-rs pipeline tutorial</title>
+<meta name="description" content="mathtype-rs turns LaTeX sources into Word documents whose equations are editable MathType embedded objects. This tutorial covers the four stages, the output structure, font sources, and current limits.">
+<link rel="canonical" href="https://ouyangjiahong26.github.io/mathtype-rs/en/tutorial/latex-to-docx/">
+<link rel="alternate" hreflang="zh-CN" href="https://ouyangjiahong26.github.io/mathtype-rs/tutorial/latex-to-docx/">
+<link rel="alternate" hreflang="en" href="https://ouyangjiahong26.github.io/mathtype-rs/en/tutorial/latex-to-docx/">
+<link rel="alternate" hreflang="x-default" href="https://ouyangjiahong26.github.io/mathtype-rs/tutorial/latex-to-docx/">
+<meta property="og:title" content="From LaTeX to docx: the mathtype-rs pipeline tutorial">
+<meta property="og:description" content="Four stages, output structure, font sources, and current limits. Equations are Equation.DSMT4 embedded objects inside the Word document.">
+<meta property="og:image" content="https://ouyangjiahong26.github.io/mathtype-rs/assets/brand/social-preview.png">
+<meta property="og:image:alt" content="mathtype-rs mark and social preview image">
+<meta property="og:url" content="https://ouyangjiahong26.github.io/mathtype-rs/en/tutorial/latex-to-docx/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="Canvas">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIiB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJtYXRodHlwZS1ycyDlupTnlKjlm77moIciPgogIDx0aXRsZT5tYXRodHlwZS1yczwvdGl0bGU+CiAgPGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJtZXRhbCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiIHgxPSIxODUiIHkxPSI3MCIgeDI9IjM0NSIgeTI9IjQ0MCI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIvPjxzdG9wIG9mZnNldD0iMzglIiBzdG9wLWNvbG9yPSIjRjBGNUY4Ii8+PHN0b3Agb2Zmc2V0PSI3MiUiIHN0b3AtY29sb3I9IiNDMkQwRDgiLz48c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiNGRkZGRkYiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz4KICA8cmVjdCB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgcng9IjExMiIgZmlsbD0iIzAzMjU1MCIvPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQxLjEgMzkuNCkgc2NhbGUoMC44NDYxNSkiPjxwYXRoIGQ9Ik0zMDIgOTIgQzI2NCA5MiAyNTQgMTI4IDI1NCAxNjggTDI1NCAzNDQgQzI1NCAzODQgMjQ0IDQyMCAyMDYgNDIwIiBmaWxsPSJub25lIiBzdHJva2U9IiNGRkZGRkYiIHN0cm9rZS13aWR0aD0iMTIwIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48cGF0aCBkPSJNMzAyIDkyIEMyNjQgOTIgMjU0IDEyOCAyNTQgMTY4IEwyNTQgMzQ0IEMyNTQgMzg0IDI0NCA0MjAgMjA2IDQyMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ1cmwoI21ldGFsKSIgc3Ryb2tlLXdpZHRoPSIxMjAiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvZz4KPC9zdmc+Cg==">
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #fbfaf7;
+    --ink: #032550;
+    --muted: #5a6672;
+    --rule: #dadee2;
+    --panel: #f4f5f7;
+    --code: #eceff2;
+    --accent: #032550;
+    --accent-soft: #e6eaf0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #0b1220;
+      --ink: #e9eff4;
+      --muted: #9aa7b4;
+      --rule: #22303f;
+      --panel: #141c2b;
+      --code: #1a2334;
+      --accent: #9fb6d6;
+      --accent-soft: #1a2334;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--page); }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background: var(--page);
+    font-family: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", SimSun, Georgia, serif;
+    font-size: 17px;
+    line-height: 1.85;
+  }
+  main {
+    max-width: 54rem;
+    margin: 0 auto;
+    padding: 3rem 1.5rem 5rem;
+  }
+  header { margin-bottom: 2rem; }
+  h1 {
+    font-size: 2.1rem;
+    line-height: 1.3;
+    margin: 0 0 0.75rem;
+    letter-spacing: 0.01em;
+  }
+  h2 {
+    font-size: 1.45rem;
+    line-height: 1.4;
+    margin: 3rem 0 1rem;
+    padding-bottom: 0.35rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  h3 {
+    font-size: 1.12rem;
+    line-height: 1.5;
+    margin: 2rem 0 0.6rem;
+  }
+  p { margin: 0.8rem 0; }
+  .lead { font-size: 1.06rem; color: var(--muted); }
+  .lang-switch { margin: 0 0 1rem; font-size: 0.92rem; color: var(--muted); }
+  .lang-switch a[aria-current="true"] { text-decoration: none; font-weight: 600; }
+  a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+  a:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  .skip-link {
+    position: absolute;
+    top: -5rem;
+    left: 1rem;
+    z-index: 10;
+    padding: 0.5rem 0.9rem;
+    background: var(--panel);
+    color: var(--ink);
+    border: 1px solid var(--ink);
+    border-radius: 0 0 6px 6px;
+    text-decoration: none;
+  }
+  .skip-link:focus { top: 0; }
+  nav {
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 1rem 1.4rem;
+    margin: 1.5rem 0 2rem;
+  }
+  nav p { margin: 0 0 0.4rem; color: var(--muted); font-size: 0.92rem; }
+  nav ol { margin: 0; padding-left: 1.4rem; }
+  nav li { margin: 0.15rem 0; }
+  ul, ol { padding-left: 1.6rem; }
+  li { margin: 0.35rem 0; }
+  code {
+    font-family: "JetBrains Mono", "Source Code Pro", "DejaVu Sans Mono", Consolas, monospace;
+    font-size: 0.88em;
+    background: var(--code);
+    border-radius: 4px;
+    padding: 0.1em 0.35em;
+  }
+  pre {
+    background: var(--code);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 1rem 1.2rem;
+    overflow-x: auto;
+    line-height: 1.6;
+  }
+  pre code { background: none; padding: 0; font-size: 0.86em; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1.2rem 0;
+    font-size: 0.95rem;
+  }
+  th, td {
+    text-align: left;
+    vertical-align: top;
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  th {
+    background: var(--panel);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  td code { white-space: nowrap; }
+  .note {
+    border-left: 3px solid var(--accent);
+    background: var(--accent-soft);
+    padding: 0.8rem 1.1rem;
+    margin: 1.2rem 0;
+    border-radius: 0 6px 6px 0;
+  }
+  .note p { margin: 0.3rem 0; }
+  .stage {
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 1.1rem 1.3rem 0.9rem;
+    margin: 1.2rem 0;
+  }
+  .stage h3 { margin-top: 0; }
+  .stage dl { margin: 0; }
+  .stage dt { color: var(--muted); font-size: 0.9rem; margin-top: 0.6rem; }
+  .stage dd { margin: 0.1rem 0 0; }
+  figure { margin: 1.2rem 0; }
+  figure img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--panel);
+  }
+  figcaption {
+    margin-top: 0.5rem;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  .figure-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+  footer {
+    margin-top: 4rem;
+    padding-top: 1.2rem;
+    border-top: 1px solid var(--rule);
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    @view-transition { navigation: auto; }
+  }
+  @media (max-width: 40rem) {
+    .figure-row { grid-template-columns: 1fr; }
+  }
+  @media print {
+    body { font-size: 11pt; }
+    main { max-width: none; padding: 0; }
+    nav { break-inside: avoid; }
+    pre, table, .stage, figure { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<main id="main">
+<header>
+  <p class="lang-switch"><a href="../../../tutorial/latex-to-docx/" hreflang="zh-CN" lang="zh-CN">简体中文</a> · <a href="./" hreflang="en" lang="en" aria-current="true">English</a></p>
+  <h1>From LaTeX to docx</h1>
+  <p class="lead">mathtype-rs turns a LaTeX manuscript into a Word document in which equations are MathType embedded objects. This tutorial covers the four stages of the pipeline, the output structure, font sources, and current limits.</p>
+</header>
+
+<nav>
+  <p>Contents</p>
+  <ol>
+    <li><a href="#command">One command</a></li>
+    <li><a href="#stages">The four stages and who does what</a></li>
+    <li><a href="#not-ours">What mathtype-rs does not do</a></li>
+    <li><a href="#artifact">Output structure</a></li>
+    <li><a href="#open">Opening in a host</a></li>
+    <li><a href="#fonts">Fonts and previews</a></li>
+    <li><a href="#limits">Current limits</a></li>
+    <li><a href="#verify">Verification</a></li>
+  </ol>
+</nav>
+
+<section id="command">
+  <h2>One command</h2>
+  <p>The fullest invocation gives the main file, output file, document layout preset, and bibliography:</p>
+  <pre><code>mathtype-rs docx main.tex -o out.docx \
+  --preset school-thesis \
+  --bibliography refs.bib \
+  --csl /path/to/gb-t-7714-2015-numeric.csl</code></pre>
+
+  <table>
+    <thead>
+      <tr><th>Option</th><th>Purpose</th><th>When needed</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>docx</code></td>
+        <td>The subcommand that selects the LaTeX to docx pipeline.</td>
+        <td>Always.</td>
+      </tr>
+      <tr>
+        <td><code>-o</code></td>
+        <td>Path of the output docx.</td>
+        <td>Always required.</td>
+      </tr>
+      <tr>
+        <td><code>--preset</code></td>
+        <td>A document layout preset. Built-in name <code>school-thesis</code>, or a path to an INI file.</td>
+        <td>When a thesis layout is wanted. Omit it and the layout stage does not run, keeping pandoc's default document.</td>
+      </tr>
+      <tr>
+        <td><code>--bibliography</code></td>
+        <td>Bibliography database passed to pandoc's <code>--citeproc</code>.</td>
+        <td>When the body has <code>\cite</code>. The default citation style and CSL are decided by pandoc.</td>
+      </tr>
+      <tr>
+        <td><code>--csl</code></td>
+        <td>Citation style file passed to pandoc. Use the path to a CSL file you provide.</td>
+        <td>When a bibliography format is required, such as the Chinese national numbered style. The repository does not ship a CSL file.</td>
+      </tr>
+      <tr>
+        <td><code>--pandoc</code></td>
+        <td>Path to the pandoc executable, overriding <code>[pandoc] binary</code> in the preset.</td>
+        <td>When pandoc is not on <code>PATH</code>, or a specific version is needed.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>pandoc is a runtime dependency and is looked up as <code>pandoc</code> on <code>PATH</code> by default. When it is missing or fails to run, the command exits with a non-zero status and prints the reason without writing an output file. On success it prints the stages that actually ran:</p>
+  <pre><code>Applied the document layout preset "school-thesis"
+12 equations were converted to MathType embedded objects
+Wrote out.docx</code></pre>
+  <p>When the document has no equations, the equation count line becomes <code>The document has no equations; the equation stage is skipped</code> and the document is still written. Without <code>--preset</code>, the layout line is not printed.</p>
+</section>
+
+<section id="stages">
+  <h2>The four stages and who does what</h2>
+  <p>The four stages run in order, and each stage's output is the next stage's input. The layout preset stage runs only when <code>--preset</code> is given; the other three always run.</p>
+
+  <table>
+    <thead>
+      <tr><th>Stage</th><th>Input</th><th>Output</th><th>Owner</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Expand and clean</td>
+        <td>The main tex file and the files it pulls in with <code>\input</code></td>
+        <td>A LaTeX body without preamble, table of contents, or page-break commands</td>
+        <td>The <code>docx</code> subcommand in <code>apps/mathtype</code></td>
+      </tr>
+      <tr>
+        <td>pandoc document conversion</td>
+        <td>The cleaned LaTeX body, bibliography database, and style</td>
+        <td>A docx byte stream</td>
+        <td>pandoc</td>
+      </tr>
+      <tr>
+        <td>Document layout</td>
+        <td>The docx byte stream and the layout preset</td>
+        <td>The reflowed docx byte stream</td>
+        <td><code>mt-docx-layout</code></td>
+      </tr>
+      <tr>
+        <td>Equation object replacement</td>
+        <td>Every Office equation in the docx byte stream</td>
+        <td>A docx whose equations are <code>Equation.DSMT4</code> embedded objects</td>
+        <td><code>mt-batch</code>, <code>mt-mtef</code>, <code>mt-docx</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="stage">
+    <h3>1. Expand and clean</h3>
+    <dl>
+      <dt>Input</dt>
+      <dd>The main tex file. Files it references with <code>\input{...}</code> are resolved relative to the main file's directory, and <code>.tex</code> is appended when there is no extension. An <code>\input</code> commented out with <code>%</code> is not expanded.</dd>
+      <dt>What it does</dt>
+      <dd>
+        <ul>
+          <li>Recursively expands <code>\input</code> up to 64 levels and reports a circular reference beyond that.</li>
+          <li>Keeps only the body between <code>\begin{document}</code> and <code>\end{document}</code>.</li>
+          <li>Without a preset, removes the <code>titlepage</code> environment and <code>\tableofcontents</code>, <code>\newpage</code>, and <code>\printbibliography</code>, and rewrites <code>\diffmark</code> to <code>\hl</code>. Those parts do not enter the docx.</li>
+          <li>With a preset, removes environments and commands according to the preset's <code>[strip]</code> section and replaces <code>\macro</code> with the given text according to <code>[macros]</code>.</li>
+          <li>With a preset, reads each display equation's number attributes, <code>\tag</code>, and <code>\label</code>, and turns <code>\eqref</code> and <code>\ref</code> pointing at equations into markers the layout stage recognizes.</li>
+        </ul>
+      </dd>
+      <dt>Output</dt>
+      <dd>A LaTeX body written to pandoc's standard input. This step does not interpret TeX semantics; it only does text-level expansion, removal, and replacement.</dd>
+    </dl>
+  </div>
+
+  <div class="stage">
+    <h3>2. pandoc document conversion</h3>
+    <p>The command runs pandoc with the main file's directory as the working directory:</p>
+    <pre><code>pandoc --from=latex --to=docx --citeproc --output=-</code></pre>
+    <p>The preset's <code>[pandoc] args</code> follow the default arguments, and repeated default arguments are not added twice. <code>--bibliography</code> and <code>--csl</code> are converted to absolute paths before being passed to pandoc. Without <code>--pandoc</code>, the preset's <code>[pandoc] binary</code> is used, and without that, <code>pandoc</code>.</p>
+    <p>pandoc handles the structural mapping of sections, lists, tables, figures, footnotes, and citations. mathtype-rs only guarantees that the body handed to pandoc is LaTeX pandoc understands; it does no typesetting here.</p>
+  </div>
+
+  <div class="stage">
+    <h3>3. Document layout</h3>
+    <p>This stage runs only when <code>--preset</code> is given. It opens pandoc's docx, reflows it paragraph by paragraph, and writes it back:</p>
+    <ul>
+      <li>Puts the body into a single-column two-row chapter table, forming the chapter frame and heading rule.</li>
+      <li>Sets the font, size, bold and italic, alignment, line spacing, first-line indent, and space before and after for the body and the five heading levels.</li>
+      <li>Sets page size, margins, and the footer page-number field.</li>
+      <li>Numbering to the right of display equations. Numbers are written as <code>SEQ MTEqn</code> fields wrapped in <code>MACROBUTTON MTPlaceRef</code>, with <code>ZEqnNum</code> number bookmarks. Chapter or section numbering inserts a hidden paragraph before the chapter or section that resets the counter. Only numbered environments such as <code>equation</code> and <code>align</code> get numbers; <code>equation*</code>, <code>\[...\]</code>, and <code>$$...$$</code> stay centered without numbers. Styles and start values come from the preset's <code>[equation]</code> section, overridable with <code>--equation-numbering</code> and <code>--equation-start</code>.</li>
+      <li>Figure and table caption labels and <code>SEQ</code> fields.</li>
+      <li>Bibliography placement and hanging indent.</li>
+    </ul>
+    <p>The layout stage is deliberately ordered before equation replacement. At this point display equations are still Office equations, so numbering is handled by the equation paragraph. Numbering after the equations become embedded objects would see a changed paragraph structure.</p>
+    <p>Without <code>--preset</code> this step is skipped, the docx keeps pandoc's default layout, and there are no equation numbers.</p>
+  </div>
+
+  <div class="stage">
+    <h3>4. Equation object replacement</h3>
+    <p>The last step always runs. It enumerates every Office equation in the docx, writes the equation tree as MTEF, and wraps it in a MathType OLE compound document:</p>
+    <ul>
+      <li><code>mt-batch</code> processes them one at a time in replace mode, rewriting in reverse document order so earlier edits do not move later equations.</li>
+      <li><code>mt-mtef</code> writes the <code>Equation Native</code> stream and generates the <code>Equation.DSMT4</code> object bookkeeping stream.</li>
+      <li><code>mt-docx</code> puts objects under <code>word/embeddings/</code>, previews under <code>word/media/</code>, and writes object shapes and relationships in <code>word/document.xml</code>.</li>
+      <li>Previews are rendered at 600 dpi with equations typeset at 12 points; shape sizes are recorded in points in VML styles.</li>
+    </ul>
+    <p>If any equation fails, the command prints its index, position, and reason, exits with a non-zero status, and writes no output file. The file named by <code>-o</code> is written only when everything succeeds.</p>
+  </div>
+</section>
+
+<section id="not-ours">
+  <h2>What mathtype-rs does not do</h2>
+  <p>Drawing the lines of responsibility makes it clear who to ask when something goes wrong.</p>
+  <ul>
+    <li>It does not do LaTeX typesetting. Pagination, float placement, line breaking, and PDF output are out of scope; Word and the layout preset decide the page appearance.</li>
+    <li>It does not implement full TeX semantics. Apart from <code>\input</code> expansion, preset macro replacement, and environment removal, other commands go to pandoc unchanged. Custom macros, conditionals, and counters are not evaluated during cleaning.</li>
+    <li>It does not generate bibliography formatting. <code>--citeproc</code> and the CSL style decide the bibliography entries and in-text citations.</li>
+    <li>It does not control Word's final display. When fonts are missing locally, preview glyphs fall back according to the preview font stack; the equation data in the docx is unaffected.</li>
+    <li>It does not convert docx back to LaTeX. The reverse direction has its own entry point and is not part of this tutorial.</li>
+    <li>It does not number lines in multi-line alignment environments. <code>align</code>, <code>gather</code>, and similar environments count as one display equation, and inline <code>\nonumber</code> does not affect numbering.</li>
+  </ul>
+</section>
+
+<section id="artifact">
+  <h2>Output structure</h2>
+  <p>A docx is a zip container. The parts related to equations after conversion are:</p>
+
+  <table>
+    <thead>
+      <tr><th>Part</th><th>Content</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>word/document.xml</code></td>
+        <td>The body and the object shape of each equation. Shapes carry <code>o:ole</code>, sizes are written in points, and relationships point to the object and preview image.</td>
+      </tr>
+      <tr>
+        <td><code>word/embeddings/oleObjectN.bin</code></td>
+        <td>The OLE compound document of one equation, containing the <code>Equation Native</code> stream. N starts at 1 and does not collide with existing parts.</td>
+      </tr>
+      <tr>
+        <td><code>word/media/imageN.png</code></td>
+        <td>The preview image for the equation at 600 dpi. Machines without MathType display equations through it.</td>
+      </tr>
+      <tr>
+        <td><code>word/_rels/document.xml.rels</code></td>
+        <td>Relationship entries for objects and images.</td>
+      </tr>
+      <tr>
+        <td><code>[Content_Types].xml</code></td>
+        <td>Registers content types for <code>bin</code> and <code>png</code>.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>Opening an <code>oleObjectN.bin</code> shows four streams:</p>
+  <table>
+    <thead>
+      <tr><th>Stream</th><th>Purpose</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>\x01CompObj</code></td><td>Object identity, including the ProgID <code>Equation.DSMT4</code>. Word uses it to decide which application opens the object on double-click.</td></tr>
+      <tr><td><code>\x01Ole</code></td><td>OLE state.</td></tr>
+      <tr><td><code>\x03ObjInfo</code></td><td>Object bookkeeping.</td></tr>
+      <tr><td><code>Equation Native</code></td><td>The equation itself, an MTEF byte stream.</td></tr>
+    </tbody>
+  </table>
+
+  <p>The root storage class identifier of the compound document is <code>0002CE03-0000-0000-C000-000000000046</code>, the MathType class. MathType claims objects by ProgID and this class identifier, so this tool does not change either value.</p>
+
+  <p>The first 28 bytes of <code>Equation Native</code> are a header; the 4-byte little-endian integer at offset 8 records the length of the equation data that follows. MTEF starts after the header, and that is the data MathType reads and writes when editing on double-click. The preview image is only a bitmap for display and does not participate in editing. Replacing the preview does not change the equation, and deleting it leaves an empty box in Word.</p>
+</section>
+
+<section id="open">
+  <h2>Opening in a host</h2>
+  <p>The output is a standard docx. Equations show their preview images, and double-clicking opens the <code>Equation.DSMT4</code> service registered on the machine. The three images below come from the same thesis-euler.docx. The MathType-rs entry in the ribbon or menu comes from a separately installed add-in; installation steps are in <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/word-addin-install.md">Word add-in</a>, <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/wps-addin-install.md">WPS add-in</a>, and <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/README_en.md#installation">the installation section of the README</a>.</p>
+  <figure>
+    <picture>
+      <source type="image/avif" srcset="../../../assets/images/word-addin-640.avif 640w, ../../../assets/images/word-addin.avif 1280w" sizes="(max-width: 54rem) calc(100vw - 3rem), 51rem">
+      <source type="image/webp" srcset="../../../assets/images/word-addin-640.webp 640w, ../../../assets/images/word-addin.webp 1280w" sizes="(max-width: 54rem) calc(100vw - 3rem), 51rem">
+      <img src="../../../assets/images/word-addin-640.png" srcset="../../../assets/images/word-addin-640.png 640w, ../../../assets/images/word-addin.png 1280w" sizes="(max-width: 54rem) calc(100vw - 3rem), 51rem" width="1280" height="768" alt="Word with thesis-euler.docx open, showing the MathType-rs ribbon and three equations with preview images" loading="lazy" decoding="async">
+    </picture>
+    <figcaption>Word: the MathType-rs ribbon tab, with three equations as embedded objects numbered (3.1) to (3.3).</figcaption>
+  </figure>
+  <div class="figure-row">
+    <figure>
+      <picture>
+        <source type="image/avif" srcset="../../../assets/images/wps-addin-640.avif 640w, ../../../assets/images/wps-addin.avif 1280w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem">
+        <source type="image/webp" srcset="../../../assets/images/wps-addin-640.webp 640w, ../../../assets/images/wps-addin.webp 1280w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem">
+        <img src="../../../assets/images/wps-addin-640.png" srcset="../../../assets/images/wps-addin-640.png 640w, ../../../assets/images/wps-addin.png 1280w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem" width="1280" height="768" alt="WPS Writer with thesis-euler.docx open, showing the MathType-rs ribbon" loading="lazy" decoding="async">
+      </picture>
+      <figcaption>WPS Writer: the ribbon entry for the same docx.</figcaption>
+    </figure>
+    <figure>
+      <picture>
+        <source type="image/avif" srcset="../../../assets/images/libreoffice-addin-600.avif 600w, ../../../assets/images/libreoffice-addin.avif 1200w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem">
+        <source type="image/webp" srcset="../../../assets/images/libreoffice-addin-600.webp 600w, ../../../assets/images/libreoffice-addin.webp 1200w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem">
+        <img src="../../../assets/images/libreoffice-addin-600.png" srcset="../../../assets/images/libreoffice-addin-600.png 600w, ../../../assets/images/libreoffice-addin.png 1200w" sizes="(max-width: 40rem) calc(100vw - 3rem), 25rem" width="1200" height="720" alt="LibreOffice Writer with thesis-euler.docx open, showing MathType-rs in the menu bar" loading="lazy" decoding="async">
+      </picture>
+      <figcaption>LibreOffice Writer: MathType-rs next to the Tools menu.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="fonts">
+  <h2>Fonts and previews</h2>
+  <p>Preview glyphs come from fonts on the machine or in the configuration directory. Equation data and previews are independent; changing fonts only changes the preview.</p>
+  <ul>
+    <li>Latin Modern Math is compiled into <code>mt-render</code> and distributed with the binary. The editor canvas draws with it, and preview alphabets fall back to it when MathType fonts are missing.</li>
+    <li>Body, sans-serif, monospace, Symbol, MT Extra, Fences, Euclid, Euclid Symbol, Euclid Extra, and CJK faces are read from the machine at runtime. For CJK, SimSun is preferred, then Noto CJK, Source Han Serif, PingFang, and Songti in that order.</li>
+    <li>Release builds embed the five Euclid alphabets <code>eumat1.ttf</code>, <code>eumat1b.ttf</code>, <code>eumat2.ttf</code>, <code>eufrak.ttf</code>, and <code>eufrakb.ttf</code>, and <code>--font-report</code> marks them <code>source: embedded in the executable</code>. Source builds do not include these fonts by default; first copy them from a local MathType into the ignored build directory with <code>tools/fetch-fonts.sh</code>, then build with <code>--features euclid-fonts</code>. The repository's <code>assets/fonts/mathtype/</code> contains only <code>NOTICE</code>, no font files.</li>
+    <li>When ViewPlus <code>Tiger.ttf</code>, <code>Symbol Tiger.ttf</code>, and <code>Mt Extra Tiger.ttf</code> are in the directory, they replace the faces of the Fences, Symbol, and MT Extra slots respectively. Same-named fonts installed on the machine are not picked up automatically.</li>
+  </ul>
+
+  <p>Before converting, check which files the preview will use:</p>
+  <pre><code>mathtype-rs --font-report</code></pre>
+  <p><code>--font-report</code> is a global option, not an option of the <code>docx</code> subcommand. It lists per slot the file actually used, source, family, subfamily, version, PostScript name, and units per em, and marks missing slots and substitute faces. A substitute face's family, bold and italic, PostScript name, or units per em do not match genuine MathType fonts; it passes the family check, but glyphs may differ.</p>
+  <p>Missing fonts do not make conversion fail. The slot falls back to an available face, and previews may differ from MathType output. Release builds already embed the five Euclid alphabets. Matching MathType previews also needs genuine Times New Roman in four styles, Arial in four styles, Courier New, Symbol, MT Extra, SimSun, and the Fences, Euclid, Euclid Symbol, and Euclid Extra families.</p>
+</section>
+
+<section id="limits">
+  <h2>Current limits</h2>
+  <ul>
+    <li>Multi-line alignment environments (<code>align</code>, <code>gather</code>, and so on) are numbered as one display equation; per-line numbering and inline <code>\nonumber</code> are not supported.</li>
+    <li>Equation cross-references inside footnotes are not turned into <code>REF</code> fields and are left to pandoc as ordinary references. <code>\tag*</code> and custom number formats are also out of scope.</li>
+    <li>Machines without MathType or the mathtype-rs object server can only see previews. The object and equation data are both in the document, but double-clicking finds no local service that can open <code>Equation.DSMT4</code>, so the equation cannot be edited.</li>
+    <li>Release artifacts provide eight files for Windows x64 and ARM64 and Linux amd64 and arm64, plus <code>SHA256SUMS</code>; download links are at <a href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">releases/latest</a>. The Windows ARM64 package requires Windows 11 ARM64 with x64 emulation; the editor and conversion bridge are native ARM64, while the Word add-in and OLE object server are x64. pandoc is a runtime dependency to install separately. Windows installers are Authenticode-signed in releases with a signing certificate configured; unsigned versions follow the SmartScreen steps in the release notes, and Linux packages require glibc 2.35 or later.</li>
+    <li>Only the LaTeX to docx direction is covered. Converting equations in a docx back to LaTeX is not part of this pipeline.</li>
+  </ul>
+</section>
+
+<section id="verify">
+  <h2>Verification</h2>
+  <ol>
+    <li>Before converting, run <code>--font-report</code> and confirm that key slots are not missing or substitutes. Missing fonts only affect the preview, so you can convert first and add them later.</li>
+    <li>Run the conversion command and note the equation count it prints. If the count is 0 while the source has equations, check whether the cleaning stage removed the environment containing them.</li>
+    <li>Count the embedded objects in the container; it should equal the printed count:
+      <pre><code>unzip -l out.docx 'word/embeddings/*'</code></pre>
+    </li>
+    <li>Open the docx in Word and check the chapter layout, page numbers, captions, and bibliography placement. Equations show preview images rather than empty boxes or Office equation placeholders.</li>
+    <li>Double-click an equation. With MathType installed, it should open MathType and load the equation; save back to Word and the preview updates.</li>
+    <li>Zoom in on the preview; a 600 dpi image should stay sharp at high zoom. If the image is blurry while the equation is editable, the problem is in the preview, not the equation data.</li>
+  </ol>
+  <div class="note">
+    <p>When a preview shows as a gray box, first confirm that <code>word/media</code> has the matching image, then confirm the object shape in <code>word/document.xml</code> points to it. When both are present, the problem is usually local image decoding or the Word version, not the equation data.</p>
+  </div>
+</section>
+
+<footer>
+  <p><a href="../../">Back to project home</a>. Source: <code>docs/tutorial/en/latex-to-docx.html</code>. For the full reference on options and preset keys see <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/cli.md"><code>docs/cli.md</code></a>.</p>
+</footer>
+</main>
+</body>
+</html>

@@ -217,6 +217,30 @@ pre code {
   border-block-end-color: var(--ink);
 }
 
+.lang-nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.8rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lang-nav a {
+  font-size: var(--step-1);
+  text-decoration: none;
+}
+
+.lang-nav a[aria-current="true"] {
+  font-weight: 600;
+}
+
+.footer-lang {
+  margin-block-start: 1.5rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--rule);
+}
+
 /* 首屏 */
 
 .hero {
@@ -985,6 +1009,7 @@ math {
   }
 
   .site-nav,
+  .lang-nav,
   .skip-link,
   .actions,
   .copy,
