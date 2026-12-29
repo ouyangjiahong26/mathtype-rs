@@ -19,9 +19,9 @@ mathtype-rs ist ein Werkzeug zum Lesen und Schreiben von MathType-Formeln. Es bi
 
 ## Anwendungsfälle
 
-### Vorhandene MathType-Formeln in WPS oder unter Linux bearbeiten
+### Vorhandene MathType-Formeln in WPS unter Windows, WPS unter Linux und anderen Linux-Dokumenteditoren bearbeiten
 
-Öffnet man ein Dokument in WPS oder unter Linux, passiert beim Doppelklick auf eine MathType-Formel nichts, kein einziges Symbol lässt sich ändern. Nach der Installation von mathtype-rs genügt ein Klick auf „Edit Equation“ in der Symbolleiste. Der Desktop-Editor öffnet die ausgewählte Formel, nach dem Bearbeiten wird sie mit Ctrl+S an die ursprüngliche Stelle zurückgeschrieben. In Word und WPS unter Windows sowie in LibreOffice auf allen drei Systemen öffnet ein Doppelklick auf die Formel zudem direkt den Editor, für Word ist die Installation im vollständigen Modus nötig. Die Linux-Version von WPS hat keinen Mechanismus zur Objektaktivierung, der einzige Einstieg ist die Schaltfläche in der Symbolleiste.
+Öffnet man ein Dokument in WPS unter Windows, WPS unter Linux oder einem anderen Linux-Dokumenteditor ohne MathType, passiert beim Doppelklick auf eine MathType-Formel nichts, kein einziges Symbol lässt sich ändern. Nach der Installation des Add-ins mathtype-rs in WPS unter Windows oder Linux genügt ein Klick auf „Edit Equation“ in der Symbolleiste. Der Desktop-Editor öffnet die ausgewählte Formel, nach dem Bearbeiten wird sie mit Ctrl+S an die ursprüngliche Stelle zurückgeschrieben. Word und WPS unter Windows öffnen den Editor zudem per Doppelklick auf die Formel, für Word ist die Installation im vollständigen Modus nötig. Die Linux-Version von WPS hat keinen Mechanismus zur Objektaktivierung, der einzige Einstieg ist die Schaltfläche in der Symbolleiste. Die LibreOffice-Erweiterung auf allen drei Systemen bietet Schaltflächen in der Symbolleiste und Menüeinträge und öffnet den Editor zudem per Doppelklick auf die Formel.
 
 Zurückgeschrieben wird das native MathType-Format, das Objekt wird als `Equation.DSMT4` geschrieben, Vorschaubild, Größe und vertikale Position bleiben unverändert erhalten. Die Nummer wird als MathType-Feld geschrieben, der Verweis als REF-Feld, das auf das Lesezeichen der Nummer zeigt. Wer das Dokument mit MathType öffnet, kann die Formeln weiterhin per Doppelklick bearbeiten.
 

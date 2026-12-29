@@ -19,9 +19,9 @@ mathtype-rs 是 MathType 公式的读写工具。它提供桌面编辑器、Word
 
 ## 业务场景
 
-### 在 WPS 或 Linux 里改已有的 MathType 公式
+### 在 Windows 上的 WPS、Linux 上的 WPS、Linux 上的其他文档编辑工具里改已有的 MathType 公式
 
-WPS 或 Linux 上的文档打开后，双击 MathType 公式没有反应，一个符号都改不了。装上 mathtype-rs，在工具栏点“编辑公式”，桌面编辑器打开选中的公式，改完按 Ctrl+S 写回原位置。Windows 上的 Word 与 WPS、三个系统上的 LibreOffice 还可以双击公式直接进编辑器，Word 要完整模式安装。Linux 版 WPS 没有对象激活机制，入口只有工具栏按钮。
+在 Windows 上的 WPS、Linux 上的 WPS、Linux 上的其他文档编辑工具里，没有 MathType 时双击 MathType 公式没有反应，一个符号都改不了。两个系统上的 WPS 装上 mathtype-rs 加载项后，在工具栏点“编辑公式”，桌面编辑器打开选中的公式，改完按 Ctrl+S 写回原位置。Windows 上的 Word 与 WPS 还可以双击公式直接进编辑器，Word 要完整模式安装。Linux 版 WPS 没有对象激活机制，入口只有工具栏按钮。三个系统上的 LibreOffice 扩展提供工具栏按钮、菜单入口，也支持双击公式直接进编辑器。
 
 写回的是 MathType 原生格式，对象写 `Equation.DSMT4`，预览图、尺寸与垂直位置按原样保留。编号写的是 MathType 的域，引用写的是指向编号书签的 REF 域。MathType 用户拿到文档照样双击就能改。
 
