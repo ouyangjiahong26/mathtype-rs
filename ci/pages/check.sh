@@ -735,6 +735,8 @@ for tutorial_name in (
     tutorial = documents[tutorial_name]
     if "--csl /path/to/gb-t-7714-2015-numeric.csl" not in tutorial.raw:
         fail(f"{tutorial_name}: --csl example must use a reader-provided path")
+    if "assets/site.js" not in tutorial.raw:
+        fail(f"{tutorial_name}: missing site.js script for the language switch")
 
 # Sitemap must contain exactly the four absolute URLs.
 sitemap_path = public / "sitemap.xml"
