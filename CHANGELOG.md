@@ -4,6 +4,26 @@
 
 v0.9.0 及之后的 `#NNN` 是 GitHub 编号，v0.8.0 及之前的 `#NNN` 与 `GitLab !NNN` 都是极狐 GitLab 的 issue 与合并请求编号。
 
+## v1.8.0
+
+1.8.0 面向在宿主里新建 MathType 公式对象的开发者。`mt-layout` 公开按 MathType 7 排版规则计算对象框的 `ObjectBox` 与 `object_box`，只依赖 `mt-core`、`mt-layout`、`mt-mtef` 与 `mt-omml` 就能完成新建对象。`mt-numbering` 新增默认开启的 `editor` 特性，只用编号片段的宿主不必再引入 `mt-docx` 与 `zip`。Windows GNU 工具链从源码构建时改用 windres 嵌入图标，主程序可以正常链接。三项都是可加性变化，没有破坏性 API 变化。Windows、Linux 产物仍未做代码签名。
+
+### 公开 API
+
+- `mt-layout` 公开 `ObjectBox` 与 `object_box(math: &Math, points: f64) -> ObjectBox`，按 MathType 7 的排版规则从公式树算出对象框。`width`、`height`、`depth` 三个字段单位为 1/32 磅，分别表示宽度、总高度与基线以下深度，总高度是基线以上高度与深度之和，三个值都向上取整到整磅。此前这套计算是 `mt-batch` 的私有模块，只依赖 `mt-core`、`mt-mtef` 与 `mt-omml` 的宿主用 `mt_mtef::write` 与 `mt_mtef::create_ole` 新建 MathType 对象时取不到对象框，也不应为此引入 `mt-batch` 与 `mt-render`。`mt-batch` 删除私有模块改为调用公开 API，批量转换、预览画布与行间公式下移的行为不变。`mt-layout` 只依赖 `mt-core`，中英文 README、`docs/architecture.md` 与 `GLOSSARY.md` 同步写明对象框到 twips 与 `w:position` 负半磅的换算（issue #282、PR #284）
+- `mt-numbering` 新增默认开启的 `editor` 特性，`mt-docx` 与 `mt-omml` 改为可选依赖。关闭后依赖只剩 `mt-core` 与 `quick-xml`，`numbered_inline`、`numbered_paragraph`、`break_paragraph`、`bookmark_runs`、`reference_runs`、`numbered_in_xml`、`bookmark_watermarks`、`parse_settings` 等片段与字符串入口保持可用，签名不变。`enumerate`、`read_settings`、`write_settings`、`insert_numbered` 等接收 `mt_docx::Document` 或返回 `DocxError` 的文档级入口只在 `editor` 开启时出现，默认特性下的公开 API 与行为不变。`clippy` 作业加入关闭默认特性的构建、片段测试与依赖树检查，出现 `mt-docx`、`mt-omml`、`mt-mtef`、`cfb` 或 `zip` 即失败。中英文 README、`docs/testing.md`、`docs/architecture.md` 与 `ci/README.md` 同步说明（issue #281、PR #283）
+
+### 构建
+
+- Windows GNU 目标的主程序构建脚本改用 windres 嵌入图标资源。此前用 Windows SDK 的 rc.exe 生成 icon.res，GNU ld 链接时报告 file format not recognized，主程序及其集成测试、二进制测试目标全部链接失败。现在构建脚本按 `CARGO_CFG_TARGET_ENV` 选择资源编译方式，MSVC 目标继续用 rc.exe，GNU 目标在 PATH 上查找与目标架构匹配的带前缀或无前缀 windres.exe，以 COFF 输出生成 icon.o。找不到资源编译器时仍然构建失败，不跳过图标嵌入。`docs/brand/README.md` 同步说明两种方式（issue #285、PR #286）
+
+### 升级须知
+
+- 工作区 19 个包升到 1.8.0。本版没有破坏性 API 变化，依赖声明写 `mt-* = "1.7"` 的代码不必改。`mt_layout::ObjectBox` 是新增的公开类型，结构体标记了 `#[non_exhaustive]`。
+- `mt-numbering` 新增默认开启的 `editor` 特性，默认特性下的公开 API 与行为不变。只用片段 API 的宿主可以写 `default-features = false`，去掉 `mt-docx`、`mt-omml`、`mt-mtef`、`cfb` 与 `zip`，关闭后接收 `Document` 或返回 `DocxError` 的文档级入口不可用。
+- Windows GNU 工具链从源码构建主程序时需要 PATH 上有 windres，缺少时构建失败并明确报错。MSVC 工具链继续用 rc.exe，不受影响。
+- winget 清单在仓库里停在 1.4.0，1.5.0 到 1.8.0 的清单在各自版本 Release 后按 `docs/winget.md` 补。
+
 ## v1.7.0
 
 1.7.0 修了批量转换的两处问题。不含显式上下限的命名运算符写出时不再生成空的上下限模板，MathType 7 可以正常打开这类转换出的对象。新建 MathType 嵌入对象的尺寸、基线与预览画布改为按 MathType 7 自身排版的对象框写入，在 Word 里用 MathType 更新保存后公式不再跳动。`mt-render` 的 `Padding` 新增逐边留白的构造方法。macOS 预编译包停止发布，macOS 需要从源码构建。Windows、Linux 产物仍未做代码签名。
