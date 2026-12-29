@@ -5,6 +5,20 @@
   const dialogImage = document.getElementById('lightbox-image');
   const closeButton = dialog ? dialog.querySelector('[data-close]') : null;
   let lastTrigger = null;
+  const english = document.documentElement.lang.toLowerCase().startsWith('en');
+  const copyLabels = english
+    ? {
+        copied: 'Copied',
+        failedStatus: 'Copy failed. Select the command and copy it manually.',
+        failedButton: 'Copy failed; select and copy manually',
+        copy: 'Copy',
+      }
+    : {
+        copied: '已复制',
+        failedStatus: '复制失败，请手动选中命令复制。',
+        failedButton: '复制失败，请手动选中命令复制',
+        copy: '复制',
+      };
 
   document.querySelectorAll('[data-lightbox]').forEach((trigger) => {
     trigger.addEventListener('click', (event) => {
@@ -54,15 +68,15 @@
       try {
         await navigator.clipboard.writeText(text);
         if (status) {
-          status.textContent = '已复制';
+          status.textContent = copyLabels.copied;
         } else {
-          button.textContent = '已复制';
+          button.textContent = copyLabels.copied;
         }
       } catch (error) {
         if (status) {
-          status.textContent = '复制失败，请手动选中命令复制。';
+          status.textContent = copyLabels.failedStatus;
         } else {
-          button.textContent = '复制失败，请手动选中命令复制';
+          button.textContent = copyLabels.failedButton;
         }
         if (code && window.getSelection) {
           const range = document.createRange();
@@ -76,9 +90,23 @@
         if (status) {
           status.textContent = '';
         } else {
-          button.textContent = '复制';
+          button.textContent = copyLabels.copy;
         }
       }, 4000);
     });
   });
+
+  const languageLinks = Array.from(document.querySelectorAll('a[hreflang]'));
+  const syncLanguageHashes = () => {
+    languageLinks.forEach((link) => {
+      let base = link.getAttribute('data-base-href');
+      if (base === null) {
+        base = (link.getAttribute('href') || '').split('#')[0];
+        link.setAttribute('data-base-href', base);
+      }
+      link.setAttribute('href', base + window.location.hash);
+    });
+  };
+  syncLanguageHashes();
+  window.addEventListener('hashchange', syncLanguageHashes);
 })();

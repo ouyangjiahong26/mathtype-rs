@@ -28,6 +28,7 @@ mkdir -p "${PUBLIC}"
 
 # Site pages, styles and scripts.
 copy "${ROOT}/docs/site/index.html" "${PUBLIC}/index.html"
+copy "${ROOT}/docs/site/en/index.html" "${PUBLIC}/en/index.html"
 copy "${ROOT}/docs/site/404.html" "${PUBLIC}/404.html"
 copy "${ROOT}/docs/site/sitemap.xml" "${PUBLIC}/sitemap.xml"
 copy "${ROOT}/docs/site/assets/site.css" "${PUBLIC}/assets/site.css"
@@ -61,8 +62,9 @@ for src in "${ROOT}"/docs/site/assets/images/*; do
   copy "${src}" "${PUBLIC}/assets/images/$(basename "${src}")"
 done
 
-# The tutorial is the only docs page published besides the site pages.
+# The tutorial is the only docs page published besides the site pages, in both languages.
 copy "${ROOT}/docs/tutorial/latex-to-docx.html" "${PUBLIC}/tutorial/latex-to-docx/index.html"
+copy "${ROOT}/docs/tutorial/en/latex-to-docx.html" "${PUBLIC}/en/tutorial/latex-to-docx/index.html"
 
 # Fixed timestamps make repeated assemblies byte-for-byte comparable.
 find "${PUBLIC}" -exec touch -t 200001010000.00 {} +

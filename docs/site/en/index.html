@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mathtype-rs: editable equations in Word, WPS, and LibreOffice documents</title>
+<meta name="description" content="mathtype-rs turns MathType equations in Word, WPS, and LibreOffice documents into editable objects, and converts LaTeX sources into docx files with numbering and cross-references. Release packages cover x64 and ARM64 on Windows and Linux.">
+<link rel="canonical" href="https://ouyangjiahong26.github.io/mathtype-rs/en/">
+<link rel="alternate" hreflang="zh-CN" href="https://ouyangjiahong26.github.io/mathtype-rs/">
+<link rel="alternate" hreflang="en" href="https://ouyangjiahong26.github.io/mathtype-rs/en/">
+<link rel="alternate" hreflang="x-default" href="https://ouyangjiahong26.github.io/mathtype-rs/">
+<meta property="og:title" content="mathtype-rs: editable equations in your documents">
+<meta property="og:description" content="The desktop editor and the Word, WPS, and LibreOffice add-ins share one equation tree; the command line turns LaTeX into docx files with numbering and cross-references.">
+<meta property="og:image" content="https://ouyangjiahong26.github.io/mathtype-rs/assets/brand/social-preview.png">
+<meta property="og:image:alt" content="mathtype-rs mark and social preview image">
+<meta property="og:url" content="https://ouyangjiahong26.github.io/mathtype-rs/en/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="Canvas">
+<link rel="icon" href="../assets/brand/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/brand/tokens.css">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "mathtype-rs",
+  "inLanguage": "en",
+  "applicationCategory": "ProductivityApplication",
+  "operatingSystem": "Windows x64, Windows ARM64, Linux amd64, Linux arm64",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "CNY"
+  },
+  "downloadUrl": "https://github.com/ouyangjiahong26/mathtype-rs/releases/latest",
+  "codeRepository": "https://github.com/ouyangjiahong26/mathtype-rs",
+  "license": [
+    "https://github.com/ouyangjiahong26/mathtype-rs/blob/main/LICENSE-MIT",
+    "https://github.com/ouyangjiahong26/mathtype-rs/blob/main/LICENSE-APACHE"
+  ],
+  "description": "mathtype-rs turns MathType equations in Word, WPS, and LibreOffice documents into editable objects, and converts LaTeX sources into docx files with numbering and cross-references."
+}
+</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="./" aria-label="mathtype-rs home">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/lockup-dark.svg">
+        <img src="../assets/brand/lockup-light.svg" alt="mathtype-rs" width="488" height="156">
+      </picture>
+    </a>
+    <nav class="site-nav" aria-label="Main navigation">
+      <ul>
+        <li><a href="#roundtrip">Four-step write-back</a></li>
+        <li><a href="#hosts">Add-ins</a></li>
+        <li><a href="#evidence">Capabilities and evidence</a></li>
+        <li><a href="#install">Install</a></li>
+        <li><a href="tutorial/latex-to-docx/">Tutorial</a></li>
+      </ul>
+    </nav>
+    <nav class="lang-nav" aria-label="Language">
+      <ul>
+        <li><a href="../" hreflang="zh-CN" lang="zh-CN">简体中文</a></li>
+        <li><a href="./" hreflang="en" lang="en" aria-current="true">English</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">mathtype-rs</p>
+        <h1 id="hero-title">In WPS Writer on Linux, double-clicking a MathType equation does nothing.</h1>
+        <p class="lede">Install mathtype-rs, click Edit Equation on the document toolbar, and the equation opens in the desktop editor. Change it and press Ctrl+S to write it back in place; the number and the cross-references in the text stay put.</p>
+        <p class="scope">There are three kinds of entry point: the desktop editor, add-ins for Word, WPS, and LibreOffice, and the command line. Release packages cover x64 and ARM64 on Windows and Linux.</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">Download for Windows</a>
+          <a class="button" href="https://github.com/ouyangjiahong26/mathtype-rs/releases/latest">Download for Linux</a>
+          <a class="button secondary" href="tutorial/latex-to-docx/">Read the LaTeX to docx tutorial</a>
+          <a class="button ghost" href="#roundtrip">See the four-step write-back</a>
+        </div>
+        <p class="scope">Installers are not digitally signed, so Windows shows “Windows protected your PC” when you run one. Choose “More info”, then “Run anyway”. Installing with the one-line command avoids this prompt; see <a href="#install-windows">Windows installation</a>.</p>
+        <p class="attribution">mathtype-rs is an independent implementation and is not affiliated with the vendor of MathType. MathType is a trademark of Design Science; the name is used here only to describe the compatible object format.</p>
+        <noscript>
+          <p class="scope">With scripts disabled, the page remains readable, screenshot links open the full image directly, and commands can be selected and copied.</p>
+        </noscript>
+      </div>
+      <figure class="figure-card">
+        <a class="figure-zoom" href="../assets/images/editor-hero-1800.png" data-lightbox data-full="../assets/images/editor-hero-1800.png" data-alt="mathtype-rs desktop editor window showing Euler's identity e to the iπ power plus 1 equals 0 at 400% zoom">
+          <picture>
+            <source type="image/avif" srcset="../assets/images/editor-hero-900.avif 900w, ../assets/images/editor-hero-1800.avif 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem">
+            <source type="image/webp" srcset="../assets/images/editor-hero-900.webp 900w, ../assets/images/editor-hero-1800.webp 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem">
+            <img src="../assets/images/editor-hero-900.png" srcset="../assets/images/editor-hero-900.png 900w, ../assets/images/editor-hero-1800.png 1800w" sizes="(max-width: 60rem) calc(100vw - 4rem), 34rem" width="1800" height="1080" alt="mathtype-rs desktop editor window showing Euler's identity e to the iπ power plus 1 equals 0 at 400% zoom" loading="eager" decoding="async" fetchpriority="high">
+          </picture>
+        </a>
+        <figcaption>Real interface: the mathtype-rs desktop editor with e^{iπ} + 1 = 0 on a 400% zoom canvas. Screenshot from a repository build.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="roundtrip" class="section" aria-labelledby="roundtrip-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="roundtrip-title">The round trip of one equation</h2>
+        <p>The promo video The Round Trip of One Equation splits the process into four steps. Each caption states whether the image is a real screenshot, a layout re-creation, or typeset or rendered by mathtype-rs.</p>
+      </div>
+      <div class="steps-wrap">
+        <ol class="steps">
+          <li class="step">
+            <h3>Equation (3.1) on the paper page</h3>
+            <p>The Euler formula in main.tex is e^{iπ} = −1. In the docx it is an Equation.DSMT4 object whose preview is rendered by mathtype-rs.</p>
+            <figure class="figure formula">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="../assets/images/eq31-before-dark.svg">
+                <img src="../assets/images/eq31-before.svg" alt="Rendering of paper equation (3.1), e to the iπ power equals minus 1" width="119" height="46" loading="lazy" decoding="async">
+              </picture>
+              <figcaption>Paper equation (3.1) rendered by mathtype-rs, corresponding to eq:euler in promo/assets/thesis/main.tex.</figcaption>
+            </figure>
+          </li>
+          <li class="step">
+            <h3>Edit Equation in the add-in</h3>
+            <p>Select the equation and click Edit Equation on the ribbon. The add-in hands the equation to the conversion bridge, and the desktop editor opens the same equation.</p>
+            <figure class="figure">
+              <a class="figure-zoom" href="../assets/images/wps-addin.png" data-lightbox data-full="../assets/images/wps-addin.png" data-alt="The MathType-rs add-in in the WPS Writer ribbon">
+                <img src="../assets/images/wps-ribbon.png" width="1280" height="168" alt="The MathType-rs add-in in the WPS Writer ribbon showing inline equation, display equation, numbering, edit, and convert commands" loading="lazy" decoding="async">
+              </a>
+              <figcaption>Real interface: the MathType-rs add-in in the WPS Writer ribbon. Screenshot from a Windows virtual machine.</figcaption>
+            </figure>
+          </li>
+          <li class="step">
+            <h3>Edit it keystroke by keystroke in the editor</h3>
+            <p>Put the cursor in the equation and change e^{iπ} = −1 to e^{iπ} + 1 = 0. The canvas updates as you type.</p>
+            <div class="figure-pair">
+              <figure class="figure">
+                <a class="figure-zoom" href="../assets/images/editor-start-1800.png" data-lightbox data-full="../assets/images/editor-start-1800.png" data-alt="mathtype-rs desktop editor window showing the Euler formula e to the iπ power equals minus 1 before editing">
+                  <picture>
+                    <source type="image/avif" srcset="../assets/images/editor-start-900.avif 900w, ../assets/images/editor-start-1800.avif 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem">
+                    <source type="image/webp" srcset="../assets/images/editor-start-900.webp 900w, ../assets/images/editor-start-1800.webp 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem">
+                    <img src="../assets/images/editor-start-900.png" srcset="../assets/images/editor-start-900.png 900w, ../assets/images/editor-start-1800.png 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem" width="1800" height="1080" alt="mathtype-rs desktop editor window showing the Euler formula e to the iπ power equals minus 1 before editing" loading="lazy" decoding="async">
+                  </picture>
+                </a>
+                <figcaption>Real interface: before editing, e^{iπ} = −1. Screenshot from promo/assets/editor/edit-01-window.png.</figcaption>
+              </figure>
+              <figure class="figure">
+                <a class="figure-zoom" href="../assets/images/editor-final-1800.png" data-lightbox data-full="../assets/images/editor-final-1800.png" data-alt="mathtype-rs desktop editor window showing Euler's identity e to the iπ power plus 1 equals 0 after editing">
+                  <picture>
+                    <source type="image/avif" srcset="../assets/images/editor-final-900.avif 900w, ../assets/images/editor-final-1800.avif 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem">
+                    <source type="image/webp" srcset="../assets/images/editor-final-900.webp 900w, ../assets/images/editor-final-1800.webp 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem">
+                    <img src="../assets/images/editor-final-900.png" srcset="../assets/images/editor-final-900.png 900w, ../assets/images/editor-final-1800.png 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 18rem" width="1800" height="1080" alt="mathtype-rs desktop editor window showing Euler's identity e to the iπ power plus 1 equals 0 after editing" loading="lazy" decoding="async">
+                  </picture>
+                </a>
+                <figcaption>Real interface: after editing, e^{iπ} + 1 = 0. Screenshot from promo/assets/editor/edit-05-window.png.</figcaption>
+              </figure>
+            </div>
+          </li>
+          <li class="step">
+            <h3>Write it back as it was</h3>
+            <p>Press Ctrl+S to write it back. The object is still an Equation.DSMT4, equation number (3.1) and the reference (3.1) in the text point to the same bookmark, and the rest of the document's parts are untouched.</p>
+            <figure class="figure">
+              <a class="figure-zoom" href="../assets/images/paper-page-1800.png" data-lightbox data-full="../assets/images/paper-page-1800.png" data-alt="Paper page re-created in the thesis-euler.docx layout, with equation (3.1) matching the reference (3.1) in the text">
+                <picture>
+                  <source type="image/avif" srcset="../assets/images/paper-page-900.avif 900w, ../assets/images/paper-page-1800.avif 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 24rem">
+                  <source type="image/webp" srcset="../assets/images/paper-page-900.webp 900w, ../assets/images/paper-page-1800.webp 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 24rem">
+                  <img src="../assets/images/paper-page-900.png" srcset="../assets/images/paper-page-900.png 900w, ../assets/images/paper-page-1800.png 1800w" sizes="(max-width: 30rem) calc(100vw - 4rem), 24rem" width="900" height="1273" alt="Paper page re-created in the thesis-euler.docx layout, with equation (3.1) matching the reference (3.1) in the text" loading="lazy" decoding="async">
+                </picture>
+              </a>
+              <figcaption>A paper page re-created in the thesis-euler.docx layout, not a Word screenshot. Equation (3.1) and the reference (3.1) stay in sync.</figcaption>
+            </figure>
+            <div class="writeback">
+              <div class="writeback-row">
+                <picture>
+                  <source media="(prefers-color-scheme: dark)" srcset="../assets/images/eq31-after-dark.svg">
+                  <img src="../assets/images/eq31-after.svg" alt="Equation rendering after write-back, e to the iπ power plus 1 equals 0" width="150" height="46" loading="lazy" decoding="async">
+                </picture>
+                <span class="eq-number">(3.1)</span>
+              </div>
+              <p class="writeback-ref">From equation (3.1), the rotation factor returns to its starting point after one full turn, that is</p>
+            </div>
+            <p>The equations are rendered by mathtype-rs. The number and the reference in the text are re-created in the thesis-euler.docx layout; both point to (3.1).</p>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section id="hosts" class="section" aria-labelledby="hosts-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="hosts-title">The three add-ins inside their hosts</h2>
+        <p>WPS, LibreOffice, and Word can all open the same equation from the ribbon or menu. Screenshots come from a Windows virtual machine and a Linux desktop; they are cropped only, never redrawn.</p>
+      </div>
+      <div class="figure-triple">
+        <figure class="figure-card">
+          <a class="figure-zoom" href="../assets/images/wps-addin.png" data-lightbox data-full="../assets/images/wps-addin.png" data-alt="The MathType-rs ribbon in WPS Writer">
+            <picture>
+              <source type="image/avif" srcset="../assets/images/wps-addin-640.avif 640w, ../assets/images/wps-addin.avif 1280w" sizes="(max-width: 48rem) calc(100vw - 4rem), 22rem">
+              <source type="image/webp" srcset="../assets/images/wps-addin-640.webp 640w, ../assets/images/wps-addin.webp 1280w" sizes="(max-width: 48rem) calc(100vw - 4rem), 22rem">
+              <img src="../assets/images/wps-addin-640.png" srcset="../assets/images/wps-addin-640.png 640w, ../assets/images/wps-addin.png 1280w" sizes="(max-width: 48rem) calc(100vw - 4rem), 22rem" width="1280" height="768" alt="The MathType-rs ribbon in WPS Writer showing insert equation, numbering, edit, and convert commands" loading="lazy" decoding="async">
+            </picture>
+          </a>
+          <figcaption>WPS Writer: the MathType-rs ribbon tab.</figcaption>
+        </figure>
+        <figure class="figure-card">
+          <a class="figure-zoom" href="../assets/images/libreoffice-addin.png" data-lightbox data-full="../assets/images/libreoffice-addin.png" data-alt="The MathType-rs menu in LibreOffice Writer">
+            <picture>
+              <source type="image/avif" srcset="../assets/images/libreoffice-addin-600.avif 600w, ../assets/images/libreoffice-addin.avif 1200w" sizes="(max-width: 48rem) calc(100vw - 4rem), 22rem">
+              <source type="image/webp" srcset="../assets/images/libreoffice-addin-600.webp 600w, ../assets/images/libreoffice-addin.webp 1200w" sizes="(max-width: 48rem) calc(100vw - 4rem), 22rem">
+              <img src="../assets/images/libreoffice-addin-600.png" srcset="../assets/images/libreoffice-addin-600.png 600w, ../assets/images/libreoffice-addin.png 1200w" sizes="(max-width: 48rem) calc(100vw - 4rem), 22rem" width="1200" height="720" alt="The MathType-rs menu open in LibreOffice Writer, showing insert, numbering, edit, and convert commands" loading="lazy" decoding="async">
+            </picture>
+          </a>
+          <figcaption>LibreOffice Writer: MathType-rs in the menu bar.</figcaption>
+        </figure>
+        <figure class="figure-card">
+          <a class="figure-zoom" href="../assets/images/word-addin.png" data-lightbox data-full="../assets/images/word-addin.png" data-alt="The MathType-rs ribbon in Word">
+            <picture>
+              <source type="image/avif" srcset="../assets/images/word-addin-640.avif 640w, ../assets/images/word-addin.avif 1280w" sizes="(max-width: 48rem) calc(100vw - 4rem), 22rem">
+              <source type="image/webp" srcset="../assets/images/word-addin-640.webp 640w, ../assets/images/word-addin.webp 1280w" sizes="(max-width: 48rem) calc(100vw - 4rem), 22rem">
+              <img src="../assets/images/word-addin-640.png" srcset="../assets/images/word-addin-640.png 640w, ../assets/images/word-addin.png 1280w" sizes="(max-width: 48rem) calc(100vw - 4rem), 22rem" width="1280" height="768" alt="The MathType-rs ribbon in Word showing insert equation, numbering, edit, and convert commands" loading="lazy" decoding="async">
+            </picture>
+          </a>
+          <figcaption>Word: the MathType-rs ribbon tab.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="compare" class="section" aria-labelledby="compare-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="compare-title">The watershed between LaTeX and Word</h2>
+        <p>With the same main.tex, pandoc produces OMML equations directly, while mathtype-rs produces Equation.DSMT4 embedded objects. Both docx files are generated from the current main.tex on the spot; the mathtype-rs side uses the release package from releases/latest, and no illustration stands in for a real run.</p>
+      </div>
+      <div class="compare">
+        <div class="compare-card">
+          <h3>Converting with pandoc directly</h3>
+          <p>Equations are native Word OMML. Double-clicking opens the Word equation editor; numbering and cross-references follow pandoc's output.</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>Copy</button></div>
+            <pre><code>pandoc promo/assets/thesis/main.tex -o /tmp/pandoc.docx
+unzip -p /tmp/pandoc.docx word/document.xml | grep -o '&lt;m:oMath' | wc -l</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>Expected result: the count is greater than 0, and document.xml contains m:oMath nodes.</p>
+          <figure class="figure formula">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="../assets/images/eq-3.1-omml-dark.png">
+              <img src="../assets/images/eq-3.1-omml.png" alt="OMML rendering of Euler's equation (3.1) produced directly by pandoc" width="536" height="208" loading="lazy" decoding="async">
+            </picture>
+            <figcaption>Render of the OMML equation (3.1) generated by pandoc, from promo/assets/thesis/eq-3.1-omml.png.</figcaption>
+          </figure>
+        </div>
+        <div class="compare-card">
+          <h3>Converting with mathtype-rs</h3>
+          <p>Equations become Equation.DSMT4 embedded objects with MathType number fields. A recipient with a service that can open this object can double-click to edit it.</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>Copy</button></div>
+            <pre><code>mathtype-rs docx promo/assets/thesis/main.tex -o thesis-euler.docx --preset school-thesis --equation-numbering chapter
+unzip -p thesis-euler.docx word/document.xml | grep -o 'Equation.DSMT4' | wc -l</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>Expected result: the count is greater than 0, and document.xml contains Equation.DSMT4.</p>
+          <figure class="figure formula">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="../assets/images/eq-3.1-euler-dark.png">
+              <img src="../assets/images/eq-3.1-euler.png" alt="Preview of the Equation.DSMT4 object written back by mathtype-rs, Euler's equation e to the iπ power equals minus 1" width="312" height="144" loading="lazy" decoding="async">
+            </picture>
+            <figcaption>Preview of the Equation.DSMT4 object written back by mathtype-rs, from promo/assets/thesis/eq-3.1-euler.png.</figcaption>
+          </figure>
+        </div>
+      </div>
+      <details>
+        <summary>Equivalent on Windows PowerShell</summary>
+        <div class="code-block">
+          <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>Copy</button></div>
+          <pre><code>Copy-Item .\thesis-euler.docx $env:TEMP\thesis-euler.zip -Force
+Expand-Archive $env:TEMP\thesis-euler.zip $env:TEMP\thesis-euler -Force
+(Select-String -Path $env:TEMP\thesis-euler\word\document.xml -Pattern 'Equation.DSMT4' -AllMatches).Matches.Count</code></pre>
+          <p class="copy-status" role="status" aria-live="polite"></p>
+        </div>
+        <p>Swap thesis-euler for pandoc and the pattern for m:oMath to get the equivalent check for the OMML side.</p>
+      </details>
+      <p>This home page does not host the two docx files; it provides main.tex, equation previews, and commands. Readers can generate and check them themselves.</p>
+    </div>
+  </section>
+
+  <section id="evidence" class="section" aria-labelledby="evidence-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="evidence-title">Capabilities and evidence</h2>
+        <p>Each claim comes with a command you can run or a reproducible manual step. Commands run on the release package from releases/latest. The two GUI promises are shown with manual steps; screenshots of the editor and of the written-back document are in the four steps above.</p>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <caption>Capability, command or manual step, expected result</caption>
+          <thead>
+            <tr><th scope="col">Claim</th><th scope="col">Command or manual step</th><th scope="col">Expected result</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>After write-back the object is an Equation.DSMT4 embedded object.</td>
+              <td>
+                <div class="cmd"><code>mathtype-rs batch-convert doc.docx --to ole --mode replace
+unzip -p doc-converted.docx word/document.xml | grep -o 'Equation.DSMT4' | wc -l</code><button type="button" class="copy" data-copy>Copy</button></div>
+              </td>
+              <td>Count greater than 0. A MathType embedded object is written, not an Office equation.</td>
+            </tr>
+            <tr>
+              <td>A single equation converts between LaTeX and formats such as OMML.</td>
+              <td>
+                <div class="cmd"><code>mathtype-rs '\frac{a}{b}' --to omml
+mathtype-rs '\frac{a}{b}' --to latex</code><button type="button" class="copy" data-copy>Copy</button></div>
+              </td>
+              <td>The first output contains m:oMath; the second outputs \frac{a}{b}. --to also accepts mathml, mtef, svg, png, emf, and eps.</td>
+            </tr>
+            <tr>
+              <td>LaTeX to docx generates equation objects and number fields.</td>
+              <td>
+                <div class="cmd"><code>mathtype-rs docx promo/assets/thesis/main.tex -o thesis-euler.docx --preset school-thesis --equation-numbering chapter
+unzip -p thesis-euler.docx word/document.xml | grep -o 'SEQ MTEqn' | wc -l</code><button type="button" class="copy" data-copy>Copy</button></div>
+              </td>
+              <td>The command prints the applied document layout preset and the equation count; the SEQ MTEqn count is greater than 0.</td>
+            </tr>
+            <tr>
+              <td>Release binaries embed five Euclid alphabets.</td>
+              <td><div class="cmd"><code>mathtype-rs --font-report</code><button type="button" class="copy" data-copy>Copy</button></div></td>
+              <td>All five alphabets show source: embedded in the executable.</td>
+            </tr>
+            <tr>
+              <td>Recipients can still edit.</td>
+              <td>A Word recipient needs a local service that can open Equation.DSMT4, usually MathType. A WPS or LibreOffice recipient who installs mathtype-rs edits through the add-in and the conversion bridge.</td>
+              <td>Double-clicking the object or clicking the toolbar entry opens the equation; edits can be saved back to the document.</td>
+            </tr>
+            <tr>
+              <td>Numbering and cross-references do not change.</td>
+              <td>In Word, press Ctrl+A and then F9 to update fields, then check the display equation numbers and the references in the text.</td>
+              <td>Numbers stay consecutive, references still point to the right equations, and the text is not renumbered.</td>
+            </tr>
+            <tr>
+              <td>Write-back touches only the target equation.</td>
+              <td>Count the objects under word/embeddings before write-back, count them again after, and check the previews and text paragraphs of the other equations.</td>
+              <td>The object count is unchanged; other equations and body paragraphs are untouched.</td>
+            </tr>
+            <tr>
+              <td>Double-click limitation in WPS on Linux.</td>
+              <td>Double-click an equation in WPS Writer on Linux.</td>
+              <td>Nothing happens. The entry point is the Edit Equation button on the toolbar.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <details>
+        <summary>Equivalent on Windows PowerShell</summary>
+        <div class="code-block">
+          <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>Copy</button></div>
+          <pre><code>mathtype-rs '\frac{a}{b}' --to omml
+mathtype-rs '\frac{a}{b}' --to latex
+Copy-Item doc-converted.docx $env:TEMP\converted.zip -Force
+Expand-Archive $env:TEMP\converted.zip $env:TEMP\converted -Force
+(Select-String -Path $env:TEMP\converted\word\document.xml -Pattern 'Equation.DSMT4' -AllMatches).Matches.Count
+(mathtype-rs --font-report | Select-String 'source: embedded in the executable').Count</code></pre>
+          <p class="copy-status" role="status" aria-live="polite"></p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section id="latex-to-docx" class="section" aria-labelledby="latex-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="latex-title">From main.tex to 论文.docx</h2>
+        <p>This pipeline hands the LaTeX body to pandoc, reflows it into the document layout preset, and then replaces the Office equations with MathType embedded objects.</p>
+      </div>
+      <div class="prose">
+        <h3>Input</h3>
+        <p>The main file is promo/assets/thesis/main.tex, which has three equation environments: Euler's identity, periodicity, and the general form. The command recursively expands \input relative to the main file's directory and reads equation labels and \eqref references. Commands for the cover, table of contents, page breaks, and bibliography are stripped before the body is handed to pandoc.</p>
+        <div class="math-example">
+          <div class="math-block">
+            <math xmlns="http://www.w3.org/1998/Math/MathML" display="block" aria-label="Euler's formula, e to the iπ power equals minus 1">
+              <mrow>
+                <msup>
+                  <mi>e</mi>
+                  <mrow><mi>i</mi><mi>π</mi></mrow>
+                </msup>
+                <mo>=</mo>
+                <mo>−</mo>
+                <mn>1</mn>
+              </mrow>
+            </math>
+          </div>
+          <pre class="latex-source"><code>e^{i\pi} = -1</code></pre>
+        </div>
+        <h3>Command</h3>
+        <div class="code-block">
+          <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>Copy</button></div>
+          <pre><code>mathtype-rs docx promo/assets/thesis/main.tex -o 论文.docx --preset school-thesis --equation-numbering chapter</code></pre>
+          <p class="copy-status" role="status" aria-live="polite"></p>
+        </div>
+        <p>pandoc is a runtime dependency and is looked up on PATH by default. Only --preset generates equation numbers and cross-references; --equation-numbering chapter numbers them by chapter. school-thesis is a specific document layout, not a general template. With a bibliography, add --bibliography refs.bib and --csl /path/to/gb-t-7714-2015-numeric.csl; you provide both files, and the repository does not ship a CSL file.</p>
+        <h3>Output</h3>
+        <p>The output is one docx. Equation objects are in word/embeddings/oleObjectN.bin, previews are in word/media/imageN.png, and the body and object shapes are in word/document.xml. Display equation numbers are native MathType fields with ZEqnNum number bookmarks.</p>
+        <h3>Check</h3>
+        <div class="code-block">
+          <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>Copy</button></div>
+          <pre><code>unzip -l 论文.docx 'word/embeddings/*'
+unzip -p 论文.docx word/document.xml | grep -o 'SEQ MTEqn' | wc -l</code></pre>
+          <p class="copy-status" role="status" aria-live="polite"></p>
+        </div>
+        <p>The number of embedded objects should equal the equation count the command prints. Open the file in Word and check the chapter layout, page numbers, captions, and bibliography placement. Equations show preview images; double-clicking opens a service permitted to open Equation.DSMT4.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="install" class="section" aria-labelledby="install-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="install-title">Installation and platforms</h2>
+        <p>Download buttons always point to releases/latest and never pin a version. The Windows and Linux artifacts, host matrix, and limits follow; macOS is build-from-source only.</p>
+      </div>
+      <div class="install-grid">
+        <div class="install-card" id="install-windows">
+          <h3>Windows x64 and ARM64</h3>
+          <p>Installers are not digitally signed. Installing with the one-line PowerShell command avoids the SmartScreen prompt: the script downloads the latest release package, verifies it against SHA256SUMS, and installs it.</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>Copy</button></div>
+            <pre><code>irm https://ouyangjiahong26.github.io/mathtype-rs/install-mathtype-rs.ps1.txt | iex</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>By default it installs the latest version in compact mode. Full mode requires administrator privileges; replace the line above with the following one:</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>Copy</button></div>
+            <pre><code>&amp; ([scriptblock]::Create((irm https://ouyangjiahong26.github.io/mathtype-rs/install-mathtype-rs.ps1.txt))) -Scope Machine</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>You can read the <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/installer/windows/install-mathtype-rs.ps1">script source</a> before running it.</p>
+          <p>Full mode installs to Program Files with elevation and registers the machine-wide OLE object server, so Word can insert and double-click embedded equations. Compact mode installs per user, needs no administrator privileges, does not register OLE, and leaves Word embedded equations unavailable.</p>
+          <p>When you download an installer manually, Windows shows “Windows protected your PC” when you run it:</p>
+          <ol>
+            <li>Click “More info”; the dialog shows a “Run anyway” button.</li>
+            <li>Make sure the app name in the dialog matches the file name on the Release page, then click “Run anyway”.</li>
+          </ol>
+          <p>The installer then lets you choose full or compact mode. For a silent install use the command below; for compact mode replace /ALLUSERS with /CURRENTUSER:</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>Copy</button></div>
+            <pre><code>.\mathtype-rs-&lt;version&gt;-windows-&lt;arch&gt;-setup.exe /ALLUSERS /SILENT</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>For the portable zip, extract it and run install.ps1 -Scope Machine in an administrator PowerShell; omit the parameter for compact mode.</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">powershell</span><button type="button" class="copy" data-copy>Copy</button></div>
+            <pre><code>Expand-Archive mathtype-rs-&lt;version&gt;-windows-&lt;arch&gt;.zip -DestinationPath $env:LOCALAPPDATA\Programs\mathtype-rs
+powershell -ExecutionPolicy Bypass -File $env:LOCALAPPDATA\Programs\mathtype-rs\install.ps1 -Scope Machine</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>Uninstall from Apps and Features; for the portable package run install.ps1 -Uninstall -Scope Machine, omitting -Scope Machine for compact mode.</p>
+          <p>The ARM64 package requires Windows 11 ARM64 with x64 emulation. The editor and conversion bridge in the package are native ARM64; the Word add-in and OLE object server are x64 and are loaded by ARM64EC Office and WPS or called through out-of-process COM. Replace x64 with arm64 in the download file names.</p>
+        </div>
+        <div class="install-card">
+          <h3>Linux amd64 and arm64</h3>
+          <p>The deb installs the editor, WPS add-in files, the LibreOffice extension, and the bridge user units. The package is built on Debian 12 and requires glibc 2.35 or later.</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>Copy</button></div>
+            <pre><code>sudo apt install ./mathtype-rs_&lt;version&gt;_&lt;arch&gt;.deb
+mathtype-rs-install-addons</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>The tar.gz is portable. Extract it, put the executable in a directory on PATH, then pass it to the WPS install script with --binary and register the LibreOffice extension with unopkg.</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>Copy</button></div>
+            <pre><code>tar -xzf mathtype-rs-&lt;version&gt;-linux-&lt;arch&gt;.tar.gz
+mkdir -p ~/.local/bin
+mv mathtype-rs ~/.local/bin/
+apps/wps-addin/install-linux.sh --binary "$HOME/.local/bin/mathtype-rs"
+unopkg add -f apps/libreoffice-addin/mathtype-rs-libreoffice-addin.oxt
+export PATH="$HOME/.local/bin:$PATH"
+mathtype-rs --version</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>Before uninstalling, run apps/wps-addin/uninstall-linux.sh and unopkg remove org.cislunarspace.mathtyper.addin to clear the user-level registrations, then delete ~/.local/bin/mathtype-rs. These commands use scripts from the extracted directory, so keep that directory or extract again before running them. For a deb, run mathtype-rs-remove-addons before removing the package.</p>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <caption>Host matrix</caption>
+          <thead>
+            <tr><th scope="col">Operating system</th><th scope="col">Host</th><th scope="col">Supported</th><th scope="col">Input and output</th><th scope="col">GUI requirement</th><th scope="col">Entry point</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Windows x64 and ARM64</td><td>Word</td><td>Yes</td><td>MathType objects in docx</td><td>Desktop editor needs a graphical environment</td><td>Word add-in, double-click the object</td></tr>
+            <tr><td>Windows x64 and ARM64</td><td>WPS</td><td>Yes</td><td>MathType objects in docx</td><td>Same as above</td><td>WPS add-in, double-click the object</td></tr>
+            <tr><td>Windows x64 and ARM64</td><td>LibreOffice</td><td>Yes</td><td>MathType objects in docx</td><td>Same as above</td><td>LibreOffice extension, double-click the object</td></tr>
+            <tr><td>Windows x64 and ARM64</td><td>Command line</td><td>Yes</td><td>tex to docx, single equation conversion</td><td>None</td><td>Terminal</td></tr>
+            <tr><td>Linux amd64 and arm64</td><td>WPS</td><td>Yes</td><td>MathType objects in docx</td><td>Desktop environment and OpenGL</td><td>WPS add-in, Edit Equation on the toolbar</td></tr>
+            <tr><td>Linux amd64 and arm64</td><td>LibreOffice</td><td>Yes</td><td>MathType objects in docx</td><td>Desktop environment and OpenGL</td><td>LibreOffice extension, double-click the object</td></tr>
+            <tr><td>Linux amd64 and arm64</td><td>Command line</td><td>Yes</td><td>tex to docx, single equation conversion</td><td>None</td><td>Terminal</td></tr>
+            <tr><td>macOS Apple Silicon (build from source)</td><td>LibreOffice</td><td>Yes</td><td>MathType objects in docx</td><td>Desktop environment and OpenGL</td><td>LibreOffice extension, double-click the object</td></tr>
+            <tr><td>macOS Apple Silicon (build from source)</td><td>Command line</td><td>Yes</td><td>tex to docx, single equation conversion</td><td>None</td><td>Terminal</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="prose">
+        <h3>Limits</h3>
+        <ul>
+          <li>macOS has no prebuilt package and requires a source build; the editor, command line, and LibreOffice extension are available, without the WPS add-in. Word for Mac does not support COM add-ins, so the Word add-in and OLE object server are outside the macOS scope.</li>
+          <li>Windows installers are not digitally signed. An installer downloaded through a browser is stopped once by SmartScreen on first run; the one-line install does not go through a browser download.</li>
+          <li>In WPS on Linux, double-clicking an equation does nothing; the entry point is the Edit Equation button on the toolbar.</li>
+          <li>WPS on Linux asks you to confirm once the first time it loads the add-in.</li>
+          <li>When WPS on Linux writes back, the document closes briefly and reopens. The add-in lets the conversion bridge modify the copy on disk directly instead of calling the host's save.</li>
+          <li>The graphical editor on Linux needs a desktop environment and OpenGL, over Wayland or X11.</li>
+          <li>LaTeX to docx takes .tex input; document-level batch conversion takes .docx input.</li>
+          <li>Recipient editing depends on the host. A Word recipient needs a service that can open Equation.DSMT4, usually MathType. A WPS or LibreOffice recipient who installs mathtype-rs edits through the add-in and the conversion bridge.</li>
+        </ul>
+        <details>
+          <summary>Build the full preview from source</summary>
+          <p>The default build does not include the five Euclid alphabets, so previews fall back to Latin Modern Math and calligraphic and double-struck letters differ from MathType. Release builds embed all five alphabets.</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>Copy</button></div>
+            <pre><code>tools/fetch-fonts.sh
+cargo build --release -p mathtype-rs --features euclid-fonts
+target/release/mathtype-rs --font-report</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+          <p>On Windows use tools\fetch-fonts.ps1. The fonts are used under the MathType EULA and are not redistributed separately. The font directory is in .gitignore and is never committed.</p>
+        </details>
+        <details>
+          <summary>Verify and uninstall</summary>
+          <p>After installing on Windows, run the version check with the full path in PowerShell and confirm the add-ins appear in Word, WPS, and LibreOffice. Uninstall from Apps and Features; for the portable package run install.ps1 -Uninstall, adding -Scope Machine for full mode.</p>
+          <pre><code>&amp; "$env:LOCALAPPDATA\Programs\mathtype-rs\mathtype-rs.exe" --version</code></pre>
+          <p>After installing on Linux, check the version and the bridge user unit.</p>
+          <div class="code-block">
+            <div class="code-head"><span class="code-label">bash</span><button type="button" class="copy" data-copy>Copy</button></div>
+            <pre><code>mathtype-rs --version
+systemctl --user status mathtype-rs-bridge.service
+# deb
+mathtype-rs-remove-addons
+sudo apt remove mathtype-rs
+# tar.gz: run inside the extracted directory
+apps/wps-addin/uninstall-linux.sh
+unopkg remove org.cislunarspace.mathtyper.addin
+rm ~/.local/bin/mathtype-rs</code></pre>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section id="more" class="section" aria-labelledby="more-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="more-title">Keep reading</h2>
+        <p>The tutorial lives on a subpath of this site. Other documentation links to GitHub blob URLs and is not copied into the site.</p>
+      </div>
+      <ul class="link-grid">
+        <li><a href="tutorial/latex-to-docx/">From LaTeX to docx</a><span>A four-stage tutorial on this site.</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/cli.md">Command line</a><span>All options, defaults, and examples.</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/architecture.md">Architecture</a><span>Design constraints, crate map, and format interop.</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/testing.md">Testing</a><span>Verification commands, external dependencies, and CI.</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/word-addin-install.md">Word add-in installation</a><span>The Word add-in and object server on Windows.</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/wps-addin-install.md">WPS add-in installation</a><span>The WPS add-in on Windows.</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/docs/wps-addin-linux-install.md">Linux WPS add-in installation</a><span>Differences and activation steps on Linux.</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/tree/main/docs/adr">Architecture decision records</a><span>Settled interfaces and trade-offs.</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/CHANGELOG.md">CHANGELOG</a><span>Changes per version.</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/releases">GitHub Releases</a><span>Release artifacts and notes for each version.</span></li>
+        <li><a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/promo/README.md">Promo video and assets</a><span>Asset sources, generation commands, and license boundaries.</span></li>
+        <li><a href="../assets/brand/NOTICE">Brand asset sources</a><span>Sources and licenses for the mark, wordmark, and button icons.</span></li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-grid">
+    <div>
+      <h2>License</h2>
+      <p>Code is licensed under MIT OR Apache-2.0; see <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/LICENSE-MIT">LICENSE-MIT</a> and <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/LICENSE-APACHE">LICENSE-APACHE</a> for the full text. Original sources: <a href="https://opensource.org/license/mit">opensource.org/license/mit</a> and <a href="https://www.apache.org/licenses/LICENSE-2.0.txt">apache.org/licenses/LICENSE-2.0.txt</a>.</p>
+      <p>Latin Modern Math is distributed with mt-render under the GUST Font License 1.0 and LPPL 1.3c; see <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/third-party-licenses/GUST-FONT-LICENSE.txt">GUST-FONT-LICENSE.txt</a> and <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/third-party-licenses/LPPL-1.3c.txt">LPPL-1.3c.txt</a>. Original sources: <a href="https://www.gust.org.pl/fonts/licenses/GUST-FONT-LICENSE.txt">gust.org.pl</a> and <a href="https://mirrors.ctan.org/macros/latex/base/lppl.txt">CTAN</a>.</p>
+      <p>MathType's Euclid fonts are distributed with release artifacts under MathType EULA 2.4.2 and may not be redistributed separately or modified. The source repository and crate source packages do not contain these fonts. The agreement is at <a href="https://github.com/ouyangjiahong26/mathtype-rs/blob/main/third-party-licenses/MathType-EULA-2026.pdf">MathType-EULA-2026.pdf</a>, originally at <a href="https://docs.wiris.com/en_US/mathtype-office-tools/mathtype-for-office-tools-end-user-license-agreement">docs.wiris.com</a>.</p>
+      <p>The promo audio masters are not distributed with the repository or the site. Sources of page assets are listed in the captions and docs/site/README.md.</p>
+    </div>
+    <div>
+      <h2>Trademarks and independent implementation</h2>
+      <p>MathType is a trademark of Design Science, now part of Wiris. mathtype-rs is an independent implementation and is not affiliated with those vendors. The name MathType is used only to describe the compatible object format.</p>
+      <p>Sources and licenses for the mark, banners, and button icons are in <a href="../assets/brand/NOTICE">assets/brand/NOTICE</a>.</p>
+      <p>The site uses no web fonts, third-party CDNs, or analytics scripts. The theme follows the system only and has no manual toggle.</p>
+    </div>
+  </div>
+  <div class="wrap">
+    <nav class="lang-nav footer-lang" aria-label="Language">
+      <ul>
+        <li><a href="../" hreflang="zh-CN" lang="zh-CN">简体中文</a></li>
+        <li><a href="./" hreflang="en" lang="en" aria-current="true">English</a></li>
+      </ul>
+    </nav>
+  </div>
+</footer>
+
+<dialog id="lightbox" class="lightbox" aria-labelledby="lightbox-title">
+  <div class="lightbox-inner">
+    <div class="lightbox-head">
+      <h2 id="lightbox-title">Image preview</h2>
+      <button type="button" class="copy" data-close>Close</button>
+    </div>
+    <img id="lightbox-image" src="../assets/images/editor-final-1800.png" alt="mathtype-rs desktop editor window" width="1800" height="1080" loading="lazy" decoding="async">
+  </div>
+</dialog>
+</body>
+</html>
