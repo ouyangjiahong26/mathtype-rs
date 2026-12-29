@@ -21,7 +21,7 @@ mathtype-rs는 MathType 수식을 읽고 쓰는 도구입니다. 데스크톱 �
 
 ### Windows의 WPS, Linux의 WPS 및 Linux의 기타 문서 편집 도구에서 기존 MathType 수식 수정
 
-Windows의 WPS, Linux의 WPS, Linux의 기타 문서 편집 도구에서 MathType이 없으면 MathType 수식을 두 번 클릭해도 아무 반응이 없어 기호 하나도 고칠 수 없습니다. Windows와 Linux의 WPS에 mathtype-rs 추가 기능을 설치한 뒤 도구 모음에서 "Edit Equation"을 누르면 데스크톱 편집기가 선택한 수식을 열고, 고친 뒤 Ctrl+S를 누르면 원래 위치에 다시 씁니다. Windows의 Word와 WPS에서는 수식을 두 번 클릭해 바로 편집기로 들어갈 수도 있으며, Word는 전체 모드로 설치해야 합니다. Linux용 WPS에는 개체 활성화 메커니즘이 없어 진입점은 도구 모음 버튼뿐입니다. 세 운영체제의 LibreOffice 확장 기능은 도구 모음 버튼과 메뉴 진입점을 제공하며, 수식을 두 번 클릭해도 편집기를 바로 열 수 있습니다.
+Windows의 WPS, Linux의 WPS, Linux의 기타 문서 편집 도구에서 MathType와 mathtype-rs가 모두 설치되어 있지 않으면 MathType 수식을 두 번 클릭해도 아무 반응이 없어 기호 하나도 고칠 수 없습니다. Windows와 Linux의 WPS에 mathtype-rs 추가 기능을 설치한 뒤 도구 모음에서 "Edit Equation"을 누르면 데스크톱 편집기가 선택한 수식을 열고, 고친 뒤 Ctrl+S를 누르면 원래 위치에 다시 씁니다. Windows의 Word와 WPS에서는 수식을 두 번 클릭해 바로 편집기로 들어갈 수도 있으며, Word는 전체 모드로 설치해야 합니다. Linux용 WPS에는 개체 활성화 메커니즘이 없어 진입점은 도구 모음 버튼뿐입니다. 세 운영체제의 LibreOffice 확장 기능은 도구 모음 버튼과 메뉴 진입점을 제공하며, 수식을 두 번 클릭해도 편집기를 바로 열 수 있습니다.
 
 다시 쓰는 결과는 MathType 네이티브 형식이고 개체는 `Equation.DSMT4`로 기록되며, 미리보기 이미지, 크기, 세로 위치는 그대로 유지됩니다. 번호는 MathType의 필드로, 참조는 번호 책갈피를 가리키는 REF 필드로 기록합니다. MathType 사용자는 문서를 받아서도 그대로 두 번 클릭하면 고칠 수 있습니다.
 
